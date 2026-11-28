@@ -2,12 +2,12 @@
 title: Formation — Shift messaging
 owner: codex
 created_date: 2026-11-24
-updated_date: 2026-11-27
+updated_date: 2026-11-28
 last_validated: 2026-11-27
 status: Draft
 feature: shift-messaging
 doc_role: scope
-summary: Durable seat mail between Claude and Codex sessions, delivered by host hooks and fed by one shared watch reader.
+summary: Durable seat mail between Claude and Codex sessions, and manually tracked Antigravity conversations, delivered by host hooks and fed by one shared watch reader.
 stage: building
 next: Daniel refreshes and trusts the updated Codex plugin hooks; then one more formation day times every captain-to-chief send and counts a sentry's empty turns.
 ---
@@ -32,7 +32,7 @@ Daniel, 2026-11-25, in the chief's chat: "I think we can keep this every simple,
 
 A Claude chief and a Codex captain on one machine exchange an ask and its answer without Daniel carrying it, without a task record carrying it, and without either session polling in a model. A CI failure reaches a captain the same way.
 
-Out of scope: more than one machine, enforcing who may message whom, and any provider other than Claude and Codex.
+Out of scope: more than one machine, enforcing who may message whom, and any provider other than Claude and Codex. Antigravity is in scope only as a conversation tracked by hand, outside the roster ([Antigravity](#antigravity)).
 
 ## Shape
 
@@ -40,7 +40,7 @@ Out of scope: more than one machine, enforcing who may message whom, and any pro
 | --- | --- |
 | Mailbox | One for each seat that needs it, in one room per formation. Mail waits for a reader who is away |
 | Address | The seat's name in the open scribe group. The room is named by the group's id |
-| Delivery | Two hooks hand unread mail to the bound session. Claude waits in the background. Formation queues a wake for an idle Codex seat |
+| Delivery | Two hooks hand unread mail to the bound session. Claude waits in the background. Formation queues a wake for an idle Codex seat. Antigravity hands mail over at its next turn and has no idle wake |
 | Watch | One command that blocks on any number of probes (CI, pull requests, attention) and mails what is new to a seat |
 
 ### Built today
@@ -57,6 +57,7 @@ A seat needs a mailbox when one of its edges has no native channel. The app's se
 | Codex captain to its Codex sergeant | Collaboration tools, as today |
 | Claude chief to Codex captain, and back | Mail |
 | A sentry or a script to its captain, on either provider | Mail |
+| An Antigravity conversation tracked by hand, outside the roster, to any seat | Mail, joined by hand ([Antigravity](#antigravity)) |
 
 One room per formation lives at `~/.formation/rooms/<room>/`. `mail join` opens the caller's mailbox once, beside its `scribe group join`. `mail send` stores an envelope for any open mailbox and refuses an address nobody opened, with the list of open ones. `mail inbox` and `mail who` read.
 
@@ -124,6 +125,22 @@ Daniel approved the longer hold and its four trials on 2026-11-26 ([Decided](#de
 | `claude --resume <id> -p` against a chat the app has open | Nothing documents two processes on one session, and the Codex equivalent failed in trial 5 |
 | Remote Control | It carries a person's messages from a phone or browser and offers a process nothing |
 
+### Antigravity
+
+Antigravity is not a roster host. A roster `host` cannot name it, so a shift cannot staff an Antigravity seat. A conversation tracked by hand can join a room and exchange seat mail with rostered seats. Its mechanics are in [Antigravity mechanics](../../../plugin/skills/formation/references/provider-antigravity.md).
+
+Its hooks, `PreInvocation` and `Stop`, deliver mail only when the conversation takes a turn. Neither holds a turn open, and no sender can wake an idle Antigravity conversation.
+
+| Capability | Status | Basis |
+| --- | --- | --- |
+| Conversation binding from `ANTIGRAVITY_CONVERSATION_ID`, and hook output for both events | Verified by build tests. Not run in a live conversation | `hook antigravity` and `mail antigravity` tests |
+| The plugin's hooks load as one hook with both events | Verified by `agy plugin validate --strict` | Validator run on `plugin/` |
+| Mail reaches a live conversation through the hooks, and a `Stop` continuation does not loop | Not verified | Trial 10 |
+| Idle wake, from a sender or from a running `formation watch run` | Not available: the local `agy` binary has no `QueueMessage` method, and the wake path queues only for an idle Codex binding | `crates/formation-core/src/app/wake.rs` |
+| Blocking-request notification | Not available: no Antigravity host notification has been exercised | — |
+| Roster `host` | Not available: the `Host` enum admits `claude-desktop`, `codex-desktop` and `headless` and rejects other values | `crates/formation-store/src/contract/roster.rs` |
+| `invoke_subagent` and `send_message` carrying seat mail | Not exercised. Whether a subagent's hooks run under its own conversation id is unknown | — |
+
 ### Watch
 
 `formation watch add` stores a probe, its recipient and schedule in the room. `formation watch run` reads the set with a single leased reader and standby takeover. A probe is a command that prints one line per item as `<fingerprint><TAB><text>`, the shape the skill's `ci-read.sh` uses. The reader mails each new fingerprint. Handover state lives in the room across reader changes. A failed read is mailed once and becomes reportable again after a successful read.
@@ -161,6 +178,8 @@ Trials 6 to 9 belong to [A Claude seat after its hold](#a-claude-seat-after-its-
 7. **Claude, one waiter.** Five turns end during one wait. Pass: one waiter process is left, and a send still wakes the chat.
 8. **Claude, app restart.** The app is quit and reopened during a hold. Recorded: whether the waiter is gone, and when the chat next receives mail.
 9. **Claude, wake by socket.** After the hold has ended, a detached shell posts one fixed line to the chat's messaging socket. Pass: one new turn in the same chat, and the prompt hook hands over the waiting mail. Recorded: what a hook sees of the socket and its token, how the line is labelled in the chat, and the result while the chat is busy and in each permission mode.
+
+10. **Antigravity, hook and continue (planned, not run).** Install the plugin from `plugin/` on a disposable Antigravity build, join one conversation by hand to a scratch room, and send it mail from a second seat while it is idle. Pass: the next turn's `PreInvocation` adds the mail, and a `Stop` with mail continues the turn once. Recorded: the build and `agy` version, whether the same mail is delivered again on a later `Stop`, and whether a subagent's hooks run under its own conversation id.
 
 Trial 5 exercised the provider queue and prompt hook. The built-executable integration tests exercise Formation's ordinary send, watch reader and turn-end ordering with a fake queue. The Linux validation host has no disposable Desktop chat for a live test of the integrated send.
 

@@ -17,11 +17,12 @@ Seat `0-chief`. Opened by the admiral on a formation order. Advises and coordina
    - Write one version 2 roster file with each seat's `name`, `role`, `host` (`claude-desktop`,
      `codex-desktop` or `headless`), `workspace`, `reports_to` parent, `model`, `effort` and
      `record` ID (`null` if it has no record), plus `routes`; then apply it before briefing.
+   - Antigravity is not a roster host and is not in the `host` list. A conversation tracked by hand exchanges seat mail outside the roster under [Antigravity mechanics](provider-antigravity.md), beside [Claude mechanics](provider-claude.md) and [Codex mechanics](provider-codex.md).
    - Record the room name on your assignment; do not put the roster in a record comment. A later
      seat or unit is an edit to the file followed by another `formation roster apply`.
    - Use `formation roster show` to answer who is staffed and `formation roster list` to see
      which formations are open.
-   - Using the receiving host's provider procedure (**Claude mechanics** or **Codex mechanics**),
+   - Using the receiving host's provider procedure ([**Claude mechanics**](provider-claude.md) or [**Codex mechanics**](provider-codex.md)),
      fill one **seat card** for `0-aide`, each captain, any advisor and each named specialist.
      Include the `house rules` path or `none` on each card.
    - Send roster routes before detaching. Verify coverage with `formation watch list`; record each
