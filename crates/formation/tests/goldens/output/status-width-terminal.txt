@@ -1,0 +1,6 @@
+room width-room, active
+seats     2 joined: chief, worker
+inbox     2 waiting on worker
+watches   reader not live, 0 on
+recent    00:00  chief  → worker  Long bodies keep thei…  #2
+          00:00  chief  → worker  hello  #1

@@ -106,12 +106,21 @@ pub struct OnTerminal {
     pub stderr: String,
 }
 
-/// Run `cmd` with stdout on a pseudo-terminal, so `is_terminal` is true, and stderr piped.
+/// Run `cmd` with stdout on a 120-column pseudo-terminal, so `is_terminal` is true, and stderr
+/// piped.
 #[cfg(unix)]
 #[allow(dead_code, reason = "test crates that never use a terminal skip this")]
-pub fn on_terminal(mut cmd: Command) -> OnTerminal {
+pub fn on_terminal(cmd: Command) -> OnTerminal {
+    on_terminal_sized(cmd, 120)
+}
+
+/// Run `cmd` with stdout on a pseudo-terminal `columns` wide and 24 rows, so `is_terminal` is true
+/// and the command reads that width, and stderr piped.
+#[cfg(unix)]
+#[allow(dead_code, reason = "test crates that never use a terminal skip this")]
+pub fn on_terminal_sized(mut cmd: Command, columns: u16) -> OnTerminal {
     use std::io::Read;
-    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     let (mut master, mut slave) = (-1, -1);
     // SAFETY: both out-pointers are valid and the optional arguments may be null.
     let opened = unsafe {
@@ -126,6 +135,15 @@ pub fn on_terminal(mut cmd: Command) -> OnTerminal {
     assert_eq!(opened, 0, "{}", std::io::Error::last_os_error());
     // SAFETY: `openpty` returned two open descriptors that nothing else owns.
     let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+    let size = libc::winsize {
+        ws_row: 24,
+        ws_col: columns,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    // SAFETY: `slave` is an open terminal, and `size` outlives the call that reads it.
+    let resized = unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, &raw const size) };
+    assert_eq!(resized, 0, "{}", std::io::Error::last_os_error());
     let child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::from(slave))

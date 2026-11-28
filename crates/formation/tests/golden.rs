@@ -11,10 +11,20 @@ use std::io::Write;
 use std::process::{Output, Stdio};
 use std::time::Duration;
 use support::SpawnedChild;
+use unicode_width::UnicodeWidthStr;
 
 const EXAMPLE: &[u8] = include_bytes!("../../../examples/roster.json");
 
 const HUMAN: [(&str, &str); 1] = [("FORMATION_FORMAT", "human")];
+
+/// Wider than a 120-column recent row, with a wide character before the cut.
+const LONG_BODY: &str = concat!(
+    "Long bodies keep their opening words 界 then a marker, ",
+    "and the receipt stays at the end of the row.",
+);
+
+/// The pseudo-terminal width for the narrow status snapshot.
+const TERMINAL_COLUMNS: u16 = 60;
 
 fn run(args: &[&str], input: &[u8]) -> Output {
     let root = TempRoot::new("FORMATION").unwrap();
@@ -1513,4 +1523,95 @@ fn status_output_is_read_only() {
     goldens
         .check("output/status.json", &redact_timestamps(&json))
         .unwrap();
+}
+
+#[test]
+fn status_recent_rows_fit_the_width() {
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    let root = TempRoot::new("FORMATION").unwrap();
+    let cwd = std::fs::canonicalize(root.home()).unwrap();
+    let room = "width-room";
+    for seat in ["chief", "worker"] {
+        in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
+    }
+    for (id, body) in [("short", "hello"), ("long", LONG_BODY)] {
+        in_room(
+            &root,
+            &cwd,
+            &[
+                "mail", "send", "worker", "--room", room, "--as", "chief", "--id", id, "--body",
+                body,
+            ],
+        );
+    }
+    let args = ["status", "--room", room, "--as", "worker"];
+    let piped = in_room(&root, &cwd, &args);
+    let json = in_room(
+        &root,
+        &cwd,
+        &["status", "--room", room, "--as", "worker", "--json"],
+    );
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    // Sent times differ by minute, so each one is replaced with a placeholder of the same width.
+    let normalize_width = |text: &str| {
+        let mut text = text.to_owned();
+        for message in value["recent"].as_array().unwrap() {
+            let sent = message["sent"].as_str().unwrap();
+            text = text.replace(&sent[11..16], "00:00");
+        }
+        text
+    };
+    assert_rows_fit(&piped, 120);
+    goldens
+        .check("output/status-width-pipe.txt", &normalize_width(&piped))
+        .unwrap();
+    #[cfg(unix)]
+    {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.current_dir(&cwd).args(args).env("NO_COLOR", "1");
+        let terminal = support::on_terminal_sized(command, TERMINAL_COLUMNS);
+        assert!(terminal.status.success(), "{}", terminal.stderr);
+        let narrow = usize::from(TERMINAL_COLUMNS);
+        assert_rows_fit(&terminal.stdout, narrow);
+        goldens
+            .check(
+                "output/status-width-terminal.txt",
+                &normalize_width(&terminal.stdout),
+            )
+            .unwrap();
+    }
+}
+
+/// The recent-mail rows, one per message: the lines after the watches line.
+fn recent_rows(text: &str) -> Vec<&str> {
+    text.lines()
+        .skip_while(|line| !line.starts_with("watches"))
+        .skip(1)
+        .collect()
+}
+
+/// Check that two recent rows, newest first, fit `limit` display columns. The long row is cut
+/// with a marker and still ends with its receipt, and the short row keeps its whole body.
+fn assert_rows_fit(text: &str, limit: usize) {
+    let rows = recent_rows(text);
+    let [long, short] = rows.as_slice() else {
+        panic!("expected two recent rows: {text}");
+    };
+    for row in [long, short] {
+        let width = UnicodeWidthStr::width(*row);
+        assert!(width <= limit, "{row:?} is {width} columns, over {limit}");
+    }
+    assert!(
+        long.ends_with("…  #2"),
+        "{long:?} lacks a marker and receipt"
+    );
+    let long_width = UnicodeWidthStr::width(*long);
+    assert!(
+        long_width + 1 >= limit,
+        "{long:?} is {long_width} columns, short of {limit}"
+    );
+    assert!(
+        short.ends_with("hello  #1") && !short.contains('…'),
+        "{short:?} is not a whole fitting row"
+    );
 }
