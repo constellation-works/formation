@@ -36,14 +36,14 @@ Units are solo (a captain), duo (plus a sentry), trio (plus a sergeant) and squa
 
 ## Quick start
 
-**You need:** Rust at or above the `rust-version` in [Cargo.toml](Cargo.toml), `jq`, and Claude Code or Codex on PATH, on macOS or Linux.
+**You need:** Rust at or above the `rust-version` in [Cargo.toml](Cargo.toml), `jq`, Claude Code, and Codex on PATH, on macOS or Linux. Add `agy` to PATH to install the Antigravity plugin too.
 
 ```sh
 git clone https://github.com/constellation-works/formation && cd formation
 make update-plugins
 ```
 
-1. `make update-plugins` installs the `formation` CLI into `~/.cargo/bin` and the plugin (the skill and its hooks) into both clients. Keep the checkout where it is.
+1. `make update-plugins` installs the `formation` CLI into `~/.cargo/bin` and the plugin (the skill and its hooks) into Claude Code and Codex. It also installs the Antigravity plugin when `agy` is on PATH. Keep the checkout where it is.
 2. Open a new chat, because hooks load only when a chat starts. Codex asks you to review and trust the hooks once.
 3. Check the example roster offline: `formation roster check --json < examples/roster.json` prints `{"version":1,"seats":4,"routes":5}`.
 4. Try the mailbox from a shell: `formation mail join chief --room trial`, then `formation mail who --room trial --as chief`.

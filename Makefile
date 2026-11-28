@@ -34,7 +34,7 @@ help:
 	@echo "  make standards-check  Run the vendored standards check (docs/standards/check.sh)"
 	@echo "  make feature-board    Regenerate the design feature board"
 	@echo "  make ci               Everything above; what CI runs"
-	@echo "  make update-plugins   Install the Formation CLI and refresh its Codex and Claude plugins"
+	@echo "  make update-plugins   Install Formation and refresh its Claude, Codex, and Antigravity plugins"
 	@echo "  make build | fmt | install | clean"
 
 build:
@@ -182,6 +182,11 @@ update-plugins: install
 	if [ "$$installed_sha" != "$$checkout_sha" ]; then echo "error: Claude plugin gitCommitSha is '$$installed_sha', expected checkout HEAD '$$checkout_sha'." >&2; exit 1; fi; \
 	plugin_path=$$(printf '%s\n' "$$plugin_record" | jq -r '.installPath // empty'); \
 	if [ -z "$$plugin_path" ] || [ ! -f "$$plugin_path/hooks/claude.json" ]; then echo "error: Claude plugin cache is missing hooks/claude.json." >&2; exit 1; fi
+	@if command -v agy >/dev/null 2>&1; then \
+		agy plugin install "$$PWD/plugin"; \
+	else \
+		echo "Skipping Antigravity plugin install (agy is not on PATH)."; \
+	fi
 
 clean:
 	$(CARGO) clean
