@@ -30,19 +30,19 @@ pub struct View {
 struct Status;
 
 impl App for Status {
-    type Command = ();
+    type Command = usize;
 
     type Outcome = View;
 
-    fn room_access(_: &()) -> RoomAccess<'_> {
+    fn room_access(_: &usize) -> RoomAccess<'_> {
         RoomAccess::OptionalMember
     }
 
-    fn audit(_: &()) -> Option<&'static str> {
+    fn audit(_: &usize) -> Option<&'static str> {
         None
     }
 
-    fn run(ctx: &Ctx<'_>, _: ()) -> Result<View, Error> {
+    fn run(ctx: &Ctx<'_>, limit: usize) -> Result<View, Error> {
         let mail = ctx.mail()?;
         let snapshot = mail.store.read_strict()?;
         let seat = match &mail.caller {
@@ -82,7 +82,7 @@ impl App for Status {
                 with: None,
                 since: None,
                 no_watch: false,
-                limit: 5,
+                limit: i64::try_from(limit).unwrap_or(i64::MAX),
                 receipts: None,
             },
         )?;
@@ -99,6 +99,6 @@ impl App for Status {
 }
 
 /// Read the status of the caller's room without changing it.
-pub fn exec<R>(env: &Env, finish: impl FnOnce(Result<View, Error>) -> R) -> R {
-    runtime::exec::<Status, R>(env, (), finish)
+pub fn exec<R>(env: &Env, limit: usize, finish: impl FnOnce(Result<View, Error>) -> R) -> R {
+    runtime::exec::<Status, R>(env, limit, finish)
 }

@@ -1431,12 +1431,15 @@ fn status_output_is_read_only() {
     for seat in ["chief", "worker", "other"] {
         in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
     }
-    for (to, id) in [("worker", "one"), ("other", "two")] {
+    for (to, id, body) in [
+        ("worker", "one", "hello\nsecond line"),
+        ("other", "two", "hello"),
+    ] {
         in_room(
             &root,
             &cwd,
             &[
-                "mail", "send", to, "--room", room, "--as", "chief", "--id", id, "--body", "hello",
+                "mail", "send", to, "--room", room, "--as", "chief", "--id", id, "--body", body,
             ],
         );
     }
@@ -1466,8 +1469,46 @@ fn status_output_is_read_only() {
             .map(|seat| (seat.seen, seat.undelivered, seat.unacknowledged))
             .collect::<Vec<_>>()
     );
+    let normalize_status = |text: &str| {
+        let sent = value["recent"][0]["sent"].as_str().unwrap();
+        text.replace(&sent[11..16], "<time>")
+    };
+    let full = in_room(
+        &root,
+        &cwd,
+        &["status", "--room", room, "--as", "worker", "--full"],
+    );
+    let recent = in_room(
+        &root,
+        &cwd,
+        &["status", "--room", room, "--as", "chief", "--recent", "1"],
+    );
+    let hidden = in_room(
+        &root,
+        &cwd,
+        &["status", "--room", room, "--as", "worker", "--recent", "0"],
+    );
+    assert!(!hidden.contains("recent"));
+    assert!(!text.contains('\x1b'));
+    #[cfg(unix)]
+    for no_color in [false, true] {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.current_dir(&cwd).args(args).env_remove("NO_COLOR");
+        if no_color {
+            command.env("NO_COLOR", "1");
+        }
+        let output = support::on_terminal(command);
+        assert!(output.status.success(), "{}", output.stderr);
+        assert_eq!(output.stdout.contains("\x1b[2m"), !no_color);
+    }
     goldens
-        .check("output/status.txt", &redact_timestamps(&text))
+        .check("output/status-full.txt", &normalize_status(&full))
+        .unwrap();
+    goldens
+        .check("output/status-recent.txt", &normalize_status(&recent))
+        .unwrap();
+    goldens
+        .check("output/status.txt", &normalize_status(&text))
         .unwrap();
     goldens
         .check("output/status.json", &redact_timestamps(&json))
