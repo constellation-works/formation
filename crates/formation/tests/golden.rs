@@ -513,6 +513,88 @@ fn roster_apply_replaces_without_changing_joined_seats() {
 }
 
 #[test]
+fn roster_accepts_antigravity_host_and_rejects_unknown_host() {
+    let roster = serde_json::json!({
+        "version": 2,
+        "seats": [
+            {"name": "chief", "role": "chief", "host": "claude-desktop"},
+            {"name": "captain", "role": "captain", "host": "codex-desktop", "workspace": "app"},
+            {"name": "sentry", "role": "sentry", "host": "headless", "reports_to": "chief"},
+            {"name": "antigravity", "role": "worker", "host": "antigravity", "reports_to": "chief"}
+        ],
+        "routes": []
+    });
+    let bytes = serde_json::to_vec(&roster).unwrap();
+    assert!(formation_store::decode(&bytes).is_ok());
+
+    let checked = run(&["roster", "check", "--json"], &bytes);
+    assert!(checked.status.success(), "{:?}", checked.stderr);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&checked.stdout).unwrap()["seats"],
+        4
+    );
+
+    let mut version_one = roster.clone();
+    version_one["version"] = 1.into();
+    for seat in version_one["seats"].as_array_mut().unwrap() {
+        seat.as_object_mut().unwrap().remove("reports_to");
+    }
+    let version_one = run(
+        &["roster", "check", "--json"],
+        &serde_json::to_vec(&version_one).unwrap(),
+    );
+    assert!(version_one.status.success(), "{:?}", version_one.stderr);
+
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room_path = root.path().join("room");
+    let room = room_path.to_str().unwrap();
+    in_room(
+        &root,
+        &root.home(),
+        &["mail", "join", "chief", "--room", room],
+    );
+    let mut apply = root
+        .command(env!("CARGO_BIN_EXE_formation"))
+        .args(["roster", "apply", "--room", room, "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    apply.stdin.take().unwrap().write_all(&bytes).unwrap();
+    let applied = apply.wait_with_output().unwrap();
+    assert!(applied.status.success(), "{:?}", applied.stderr);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&applied.stdout).unwrap()["seats"],
+        4
+    );
+
+    let mut unknown = roster;
+    unknown["seats"][3]["host"] = "unknown-host".into();
+    let unknown_bytes = serde_json::to_vec(&unknown).unwrap();
+    assert!(formation_store::decode(&unknown_bytes).is_err());
+    assert!(!run(&["roster", "check"], &unknown_bytes).status.success());
+
+    let mut apply_unknown = root
+        .command(env!("CARGO_BIN_EXE_formation"))
+        .args(["roster", "apply", "--room", room])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    apply_unknown
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&unknown_bytes)
+        .unwrap();
+    let rejected = apply_unknown.wait_with_output().unwrap();
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("invalid_roster"));
+}
+
+#[test]
 fn roster_check_creates_no_room() {
     let root = TempRoot::new("FORMATION").unwrap();
     let room = root.path().join("missing-room");

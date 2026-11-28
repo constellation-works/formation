@@ -39,10 +39,11 @@ env -u FORMATION_ROOM formation mail who
 
 5. Before briefing any seat, write and apply one version 2 roster for the full lineup:
    - In `roster.json`, include each seat's `name`, `role`, `host` (`claude-desktop`,
-     `codex-desktop` or `headless`), `workspace`, `reports_to` parent, `model`, `effort` and
+     `codex-desktop`, `antigravity` or `headless`), `workspace`, `reports_to` parent, `model`, `effort` and
      `record` ID (`null` if it has no record), plus `routes` as `from`/`to` seat pairs (`[]` if none).
    - Apply it with `formation roster apply --room "$group" --json < roster.json`. This stores
      the roster in the room; a check alone does not apply it or grant authority.
+   - Formation Rule 1 still applies: the roster grants no routes. Antigravity idle wake and blocking-request desktop notifications are unavailable until qualified on that host.
    - If a seat or unit is added later, edit this file and apply the full roster again.
 6. When the house file names a grants file, load it now that the roster is applied: `formation grant load --room "$group" < <grants file>`.
    - The load stores the file's standing grants and withholds as house entries and adds the file's classes. It replaces the entries an earlier load stored, leaves the room's day grants alone, and changes nothing when the file is already loaded.
@@ -51,6 +52,7 @@ env -u FORMATION_ROOM formation mail who
 7. Carry open requests from the previous formation into this room: `formation request carry --from <previous group id>`. It copies each open request with its id and history, skips settled ones, and maps a holder missing from the new roster to the chief. Then `formation request list --waiting admiral` gives the queue to report in step 10.
 8. The chief runs `formation grant list` and records each active grant or withhold on the shift assignment, including its class, effect, target, workspace, limit, `entered_by` and `source`. `entered_by` says who entered it; `source` says where and when the admiral gave it. For each seat, fill the card's `settles` line from `formation grant list --seat <seat>`. After grant-change mail, refresh the affected seat's list before briefing it.
 9. Use the provider procedure. Fill one seat card (`assets/seat-card.md`) for the aide, each captain, any advisor and each named specialist with the absolute `skill` path, `house rules` path (or `none`), role file, unit, group/room, record ID and crew, workspace selector, repo and base branch, parent, allowed recipients, repair mode, attention ownership, effective `settles` list from the command above, handoff summary and open-item counts.
+   - Select [Claude mechanics](provider-claude.md), [Codex mechanics](provider-codex.md) or [Antigravity mechanics](provider-antigravity.md) according to each seat's host.
    - A captain owning its workspace’s attention registers `attention` (when Orbit is configured) and `ci` in the room watch set and starts `formation watch run` in the background; other captains join `formation watch run` as standbys through the shared room.
    - A captain in a resident-owned workspace avoids duplicate attention monitoring and registers no `attention` watch while the resident owns attention.
    - Keep the chief’s fallback probes unconfigured until the seat-network design settles their recipient (`0-aide` vs `0-chief`).

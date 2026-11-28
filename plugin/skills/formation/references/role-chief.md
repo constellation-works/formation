@@ -15,14 +15,14 @@ Seat `0-chief`. Opened by the admiral on a formation order. Advises and coordina
 6. Open the shift Scribe group with the admiral's actual typed line and join once (`scribe group join <group> --as 0-chief --author <your model name> --role chief`). Join Formation mail once (`formation mail join --json`, or `formation mail join 0-chief --room <group> --json` if Scribe is unavailable) so you have a seat folder (`seat_dir`) and cross-provider mail. If you received a seat card, save it to `<seat_dir>/card.md`.
 7. Apply the room roster, record the room and staff seats:
    - Write one version 2 roster file with each seat's `name`, `role`, `host` (`claude-desktop`,
-     `codex-desktop` or `headless`), `workspace`, `reports_to` parent, `model`, `effort` and
+     `codex-desktop`, `antigravity` or `headless`), `workspace`, `reports_to` parent, `model`, `effort` and
      `record` ID (`null` if it has no record), plus `routes`; then apply it before briefing.
-   - Antigravity is not a roster host and is not in the `host` list. A conversation tracked by hand exchanges seat mail outside the roster under [Antigravity mechanics](provider-antigravity.md), beside [Claude mechanics](provider-claude.md) and [Codex mechanics](provider-codex.md).
+   - Formation Rule 1 still applies: the roster grants no routes. Antigravity seats follow [Antigravity mechanics](provider-antigravity.md); idle wake and blocking-request desktop notifications remain unavailable until qualified on that host.
    - Record the room name on your assignment; do not put the roster in a record comment. A later
      seat or unit is an edit to the file followed by another `formation roster apply`.
    - Use `formation roster show` to answer who is staffed and `formation roster list` to see
      which formations are open.
-   - Using the receiving host's provider procedure ([**Claude mechanics**](provider-claude.md) or [**Codex mechanics**](provider-codex.md)),
+   - Using the receiving host's provider procedure ([**Claude mechanics**](provider-claude.md), [**Codex mechanics**](provider-codex.md) or [**Antigravity mechanics**](provider-antigravity.md)),
      fill one **seat card** for `0-aide`, each captain, any advisor and each named specialist.
      Include the `house rules` path or `none` on each card.
    - Send roster routes before detaching. Verify coverage with `formation watch list`; record each
