@@ -7,7 +7,7 @@ last_validated: 2026-11-27
 status: Draft
 feature: shift-messaging
 doc_role: scope
-summary: Durable seat mail between Claude and Codex sessions, and manually tracked Antigravity conversations, delivered by host hooks and fed by one shared watch reader.
+summary: Durable seat mail between Claude, Codex and Antigravity roster seats, delivered by host hooks and fed by one shared watch reader.
 stage: building
 next: Daniel refreshes and trusts the updated Codex plugin hooks; then one more formation day times every captain-to-chief send and counts a sentry's empty turns.
 ---
@@ -30,9 +30,9 @@ Daniel, 2026-11-25, in the chief's chat: "I think we can keep this every simple,
 
 ## Goal
 
-A Claude chief and a Codex captain on one machine exchange an ask and its answer without Daniel carrying it, without a task record carrying it, and without either session polling in a model. A CI failure reaches a captain the same way.
+A Claude chief and a Codex captain on one machine exchange an ask and its answer without Daniel carrying it, without a task record carrying it, and without either session polling in a model. A CI failure reaches a captain the same way. Antigravity conversations can also be staffed as roster seats and receive mail through their hooks.
 
-Out of scope: more than one machine, enforcing who may message whom, and any provider other than Claude and Codex. Antigravity is in scope only as a conversation tracked by hand, outside the roster ([Antigravity](#antigravity)).
+Out of scope: more than one machine, enforcing who may message whom, and providers other than Claude, Codex and Antigravity. Antigravity is a supported roster host; idle wake and blocking-request desktop notifications remain unavailable until qualified on the receiving host ([Antigravity](#antigravity)).
 
 ## Shape
 
@@ -40,7 +40,7 @@ Out of scope: more than one machine, enforcing who may message whom, and any pro
 | --- | --- |
 | Mailbox | One for each seat that needs it, in one room per formation. Mail waits for a reader who is away |
 | Address | The seat's name in the open scribe group. The room is named by the group's id |
-| Delivery | Two hooks hand unread mail to the bound session. Claude waits in the background. Formation queues a wake for an idle Codex seat. Antigravity hands mail over at its next turn and has no idle wake |
+| Delivery | Host hooks hand unread mail to the bound session. Claude waits in the background. Formation queues a wake for a qualified idle Codex seat. Antigravity hands mail over at its next turn and has no idle wake or blocking-request desktop notification |
 | Watch | One command that blocks on any number of probes (CI, pull requests, attention) and mails what is new to a seat |
 
 ### Built today
@@ -57,7 +57,7 @@ A seat needs a mailbox when one of its edges has no native channel. The app's se
 | Codex captain to its Codex sergeant | Collaboration tools, as today |
 | Claude chief to Codex captain, and back | Mail |
 | A sentry or a script to its captain, on either provider | Mail |
-| An Antigravity conversation tracked by hand, outside the roster, to any seat | Mail, joined by hand ([Antigravity](#antigravity)) |
+| An Antigravity roster seat to any joined mail seat | Mail, delivered by its hooks on a turn; the roster itself grants no route ([Antigravity](#antigravity)) |
 
 One room per formation lives at `~/.formation/rooms/<room>/`. `mail join` opens the caller's mailbox once, beside its `scribe group join`. `mail send` stores an envelope for any open mailbox and refuses an address nobody opened, with the list of open ones. `mail inbox` and `mail who` read.
 
@@ -127,7 +127,7 @@ Daniel approved the longer hold and its four trials on 2026-11-26 ([Decided](#de
 
 ### Antigravity
 
-Antigravity is not a roster host. A roster `host` cannot name it, so a shift cannot staff an Antigravity seat. A conversation tracked by hand can join a room and exchange seat mail with rostered seats. Its mechanics are in [Antigravity mechanics](../../../plugin/skills/formation/references/provider-antigravity.md).
+Antigravity is a roster host: set `host` to `antigravity` to staff its conversation as a seat. The roster describes seats and proposed routes but grants no routes. Its hooks deliver mail on a turn; idle wake and blocking-request desktop notifications remain unavailable until qualified on the receiving host. Its mechanics are in [Antigravity mechanics](../../../plugin/skills/formation/references/provider-antigravity.md).
 
 Its hooks, `PreInvocation` and `Stop`, deliver mail only when the conversation takes a turn. Neither holds a turn open, and no sender can wake an idle Antigravity conversation.
 
@@ -137,8 +137,8 @@ Its hooks, `PreInvocation` and `Stop`, deliver mail only when the conversation t
 | The plugin's hooks load as one hook with both events | Verified by `agy plugin validate --strict` | Validator run on `plugin/` |
 | Mail reaches a live conversation through the hooks, and a `Stop` continuation does not loop | Not verified | Trial 10 |
 | Idle wake, from a sender or from a running `formation watch run` | Not available: the local `agy` binary has no `QueueMessage` method, and the wake path queues only for an idle Codex binding | `crates/formation-core/src/app/wake.rs` |
-| Blocking-request notification | Not available: no Antigravity host notification has been exercised | — |
-| Roster `host` | Not available: the `Host` enum admits `claude-desktop`, `codex-desktop` and `headless` and rejects other values | `crates/formation-store/src/contract/roster.rs` |
+| Blocking-request desktop notification | Not available: no Antigravity host notification has been qualified | — |
+| Roster `host: antigravity` | Supported | `crates/formation-store/src/contract/roster.rs` |
 | `invoke_subagent` and `send_message` carrying seat mail | Not exercised. Whether a subagent's hooks run under its own conversation id is unknown | — |
 
 ### Watch

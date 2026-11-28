@@ -26,7 +26,7 @@ Contents:
 
 ### Watch boundaries and shared reader
 
-- Watch Orbit attention (when configured) and CI only. Do not wait on another seat's Formation mailbox or poll it for incoming mail: host plugin hooks deliver Formation mail directly to joined Claude and Codex sessions. If a headless seat has no hooks, that seat reads and acknowledges its own mail directly with `formation mail inbox` and `formation mail ack`.
+- Watch Orbit attention (when configured) and CI only. Do not wait on another seat's Formation mailbox or poll it for incoming mail: host plugin hooks deliver Formation mail directly to joined Claude, Codex and Antigravity sessions. Idle wake remains separately qualified per receiving host. If a headless seat has no hooks, that seat reads and acknowledges its own mail directly with `formation mail inbox` and `formation mail ack`.
 - Claim a desktop wake only after the receiving host shows a subsequent turn in that exact chat. A subagent completion alone does not start a turn in an idle Codex parent.
 - The room's shared watch set (`formation watch add`) and leased reader (`formation watch run`) are primary; standbys join through the shared room. Probes run in the active reader's environment and saved `cwd`; `read failed` in `watch list` and one failure mail flag a broken probe until a clean read recovers.
 - Test any ad hoc probe before adding it with `formation watch check -- <command>`, inspect state with `formation watch list [--json]`, pause or resume for `rest`/`watch` orders, drop temporary watches with `formation watch remove <name> [--to <seat>]`, and use `formation watch stop` only at deliberate shift close-out.

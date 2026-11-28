@@ -104,6 +104,8 @@ pub enum Host {
     ClaudeDesktop,
     /// A session in Codex Desktop.
     CodexDesktop,
+    /// A session in Antigravity.
+    Antigravity,
     /// A session controlled by a background host.
     Headless,
 }

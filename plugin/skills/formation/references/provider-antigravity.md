@@ -1,6 +1,6 @@
 # Antigravity mechanics
 
-Antigravity is not a roster host. A roster `host` admits only `claude-desktop`, `codex-desktop` and `headless`, and the decoder rejects any other value, so the roster cannot staff an Antigravity seat. This reference covers one case: an Antigravity conversation that someone tracks by hand and joins to a room to exchange seat mail with rostered Claude and Codex seats. It does not make Antigravity a supported host, and it grants no wake and no route.
+Antigravity is a supported roster host with the wire value `antigravity`. Include it in a seat's `host` when staffing an Antigravity conversation. A roster describes seats and proposed routes; it grants no communication route or wake capability. Idle wake and blocking-request desktop notifications are unavailable until qualified on the receiving Antigravity host.
 
 ## Join seat mail
 
@@ -31,8 +31,7 @@ Antigravity's subagent tools, `invoke_subagent` and `send_message`, carry work b
 These capabilities are unavailable or unqualified for Antigravity. Do not claim them.
 
 - **Idle wake.** Nothing outside the conversation starts a turn in an idle Antigravity conversation. The local `agy` binary has no `QueueMessage` method, and Formation's wake path queues only for an idle Codex binding. An idle seat reads its mail on its next turn. A running `formation watch run` stores mail for the seat and does not wake it.
-- **Blocking-request notification.** No Antigravity notification has been run. The chief falls back to the next turn's list, `formation request list --waiting admiral`.
-- **Roster host.** An Antigravity `host` changes the roster contract and its consumers. That needs its own task and host qualification.
+- **Blocking-request desktop notification.** No Antigravity notification has been qualified. The chief falls back to the next turn's list, `formation request list --waiting admiral`.
 
 ## Verified and unverified
 
@@ -46,4 +45,5 @@ These capabilities are unavailable or unqualified for Antigravity. Do not claim 
 | Unnamed join through Scribe | Not verified | None |
 | Subagent hook identity | Not known | None |
 | `invoke_subagent` and `send_message` with seat mail | Not exercised | None |
-| Idle wake, blocking notification, roster host | Not available | See Not available |
+| Roster host `antigravity` | Supported | `Host::Antigravity` in `crates/formation-store/src/contract/roster.rs` |
+| Idle wake and blocking-request desktop notification | Not available | See Not available |
