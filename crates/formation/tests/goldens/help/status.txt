@@ -5,5 +5,7 @@ Usage: formation status [OPTIONS]
 Options:
       --room <NAME|PATH>  Room name or directory path
       --as <SEAT>         Calling seat (defaults to the session seat or terminal admiral)
+      --full              Print full recent message bodies
+      --recent <RECENT>   Number of recent messages to show [default: 5]
       --json              Print JSON, overriding $FORMATION_FORMAT
   -h, --help              Print help

@@ -14,6 +14,12 @@ pub(crate) struct Status {
     /// Calling seat (defaults to the session seat or terminal admiral).
     #[arg(long = "as", value_name = "SEAT")]
     seat: Option<String>,
+    /// Print full recent message bodies.
+    #[arg(long)]
+    full: bool,
+    /// Number of recent messages to show.
+    #[arg(long, default_value_t = 5)]
+    recent: usize,
     /// Print JSON, overriding $FORMATION_FORMAT.
     #[arg(long)]
     json: bool,
@@ -22,5 +28,7 @@ pub(crate) struct Status {
 pub(crate) fn run(env: Env, args: Status) -> ExitCode {
     let mode = crate::output::resolve_mode(args.json);
     let env = env.with_mail_options(args.room, args.seat);
-    status::exec(&env, |result| crate::output::status(result, mode))
+    status::exec(&env, args.recent, |result| {
+        crate::output::status(result, mode, args.full)
+    })
 }

@@ -1,0 +1,6 @@
+room status-room, active
+seats     3 joined: chief, other, worker
+inbox     1 waiting on worker
+watches   reader not live, 0 on
+recent    <time>  chief  → worker  hello
+                                  second line  #1
