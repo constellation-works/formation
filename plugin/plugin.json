@@ -1,0 +1,9 @@
+{
+  "name": "formation",
+  "version": "0.1.0",
+  "description": "Exchange local Formation seat mail with Antigravity conversations tracked by hand, alongside Claude and Codex sessions.",
+  "author": {
+    "name": "Constellation Works"
+  },
+  "license": "MIT"
+}
