@@ -3,6 +3,8 @@
 # `src/**/tests/` is declared (`mod tests;`) by its parent module, and every
 # unit-test file inside it is declared in that directory's `mod.rs`.
 # An undeclared module or file compiles to nothing, so its tests silently never run.
+# A `tests/mod.rs` only wires modules: tests of a module's own file live in
+# `tests/<source_file>.rs`, so `mod.rs` holds nothing but `mod` declarations.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -44,6 +46,16 @@ while IFS= read -r file; do
     fail=1
   fi
 done < <(find crates -path '*/src/*' -path '*/tests/*' -name '*.rs' | sort)
+
+# 3. Every `tests/mod.rs` holds only `mod` declarations (plus comments, blank lines and attributes).
+while IFS= read -r file; do
+  body=$(grep -vE '^[[:space:]]*(//.*|#!?\[.*\])?[[:space:]]*$' "$file" \
+    | grep -vE '^[[:space:]]*(pub(\([^)]*\))?[[:space:]]+)?mod[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]*;[[:space:]]*(//.*)?$' || true)
+  if [[ -n "$body" ]]; then
+    echo "test-modules: $file holds more than \`mod\` declarations; move the tests to tests/<source_file>.rs" >&2
+    fail=1
+  fi
+done < <(find crates -path '*/src/*' -path '*/tests/mod.rs' | sort)
 
 if [[ "$fail" -eq 0 ]]; then
   echo "test-modules: ok"
