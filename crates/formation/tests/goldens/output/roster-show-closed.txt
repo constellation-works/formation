@@ -1,4 +1,5 @@
-room earlier, closed <timestamp> by chief, roster applied <timestamp> by chief
-admiral
-├─ captain  captain  app  —  —  —  not joined
-└─ chief  chief  —  —  —  —  seen <timestamp>, 0 unread
+room earlier, closed 00:00 by chief, roster applied 00:00 by chief
+SEAT        RANK     WORKSPACE  MODEL  EFFORT  RECORD  PRESENCE    UNREAD
+admiral     -        -          -      -       -       -                -
+├─ captain  captain  app        -      -       -       not joined       -
+└─ chief    chief    -          -      -       -       seen 00:00       0

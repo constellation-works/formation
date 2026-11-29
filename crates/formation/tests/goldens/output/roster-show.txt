@@ -1,5 +1,7 @@
-room show-room, active, roster applied <timestamp> by chief
-admiral
-└─ chief  chief  —  opus  high  record-id  held, 0 unread
-   └─ worker  worker  —  —  —  —  not joined
-not on the roster: extra (seen never, 1 unread)
+room show-room, active, roster applied 00:00 by chief
+SEAT               RANK    WORKSPACE  MODEL  EFFORT  RECORD     PRESENCE    UNREAD
+admiral            -       -          -      -       -          -                -
+└─ chief           chief   -          opus   high    record-id  held             0
+   └─ worker       worker  -          -      -       -          not joined       -
+not on the roster
+extra              -       -          -      -       -          never seen       1

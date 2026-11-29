@@ -1,11 +1,14 @@
 //! Roster command output: wire shape and human view.
 
+use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::Summary;
 use formation_core::app::roster::{Close, Listing, Outcome, Room, Status, View, ViewSeat};
 use std::io::{self, Write};
 use std::process::ExitCode;
 
 use super::Mode;
+use super::common::terminal;
+use super::common::time::{short_time, today};
 
 pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode) -> ExitCode {
     match result {
@@ -38,7 +41,7 @@ fn view_output(view: &View, mode: Mode) -> ExitCode {
     if mode == Mode::Json {
         return super::common::json::write_json(&serde_json::json!(view));
     }
-    finished(write_view(&mut io::stdout().lock(), view))
+    view_human(view, mode)
 }
 
 fn close_output(close: &Close, mode: Mode) -> ExitCode {
@@ -77,7 +80,9 @@ fn list_output(list: &Listing, mode: Mode) -> ExitCode {
     if list.rooms.is_empty() {
         return ExitCode::SUCCESS;
     }
-    finished(write_list(&mut io::stdout().lock(), &list.rooms))
+    let mut sink = Sink::stdio(terminal::decide(mode));
+    let written = sink.emit(&(), |_| list_table(&list.rooms));
+    terminal::finish(sink, written)
 }
 
 fn finished(result: io::Result<()>) -> ExitCode {
@@ -88,35 +93,24 @@ fn finished(result: io::Result<()>) -> ExitCode {
     }
 }
 
-fn write_list(out: &mut impl Write, rooms: &[Room]) -> io::Result<()> {
-    const HEADER: [&str; 8] = [
-        "ROOM",
-        "STATUS",
-        "OPENED",
-        "CLOSED",
-        "CLOSED BY",
-        "SEATS",
-        "WORKSPACES",
-        "LAST SEEN",
-    ];
-    let rows: Vec<_> = rooms.iter().map(room_cells).collect();
-    let widths: [usize; 8] = std::array::from_fn(|column| {
-        rows.iter().fold(HEADER[column].len(), |width, row| {
-            width.max(row[column].chars().count())
-        })
-    });
-    let header = HEADER.map(str::to_owned);
-    for row in std::iter::once(&header).chain(&rows) {
-        for (column, cell) in row.iter().enumerate() {
-            let width = widths[column];
-            match column {
-                5 => write!(out, "{cell:>width$}  ")?,
-                7 => writeln!(out, "{cell}")?,
-                _ => write!(out, "{cell:<width$}  ")?,
-            }
-        }
+fn list_table(rooms: &[Room]) -> Table {
+    let mut table = Table::new(
+        [
+            "ROOM",
+            "STATUS",
+            "OPENED",
+            "CLOSED",
+            "CLOSED BY",
+            "SEATS",
+            "WORKSPACES",
+            "LAST SEEN",
+        ]
+        .map(Column::new),
+    );
+    for room in rooms {
+        table.push(room_cells(room).map(Cell::new));
     }
-    Ok(())
+    table
 }
 
 fn room_cells(room: &Room) -> [String; 8] {
@@ -132,93 +126,156 @@ fn room_cells(room: &Room) -> [String; 8] {
     [
         room.room.escape_debug().to_string(),
         room.status.as_str().to_owned(),
-        room.opened_at.as_deref().unwrap_or("-").to_owned(),
-        room.closed_at.as_deref().unwrap_or("-").to_owned(),
+        short_time(room.opened_at.as_deref(), today()).unwrap_or_else(|| "-".into()),
+        short_time(room.closed_at.as_deref(), today()).unwrap_or_else(|| "-".into()),
         room.closed_by.as_deref().unwrap_or("-").to_owned(),
         seats,
         workspaces,
-        room.last_seen.as_deref().unwrap_or("-").to_owned(),
+        short_time(room.last_seen.as_deref(), today()).unwrap_or_else(|| "-".into()),
     ]
 }
 
-fn write_view(out: &mut impl Write, view: &View) -> io::Result<()> {
-    write!(out, "room {}, {}", view.room, view.status.as_str())?;
+fn view_human(view: &View, mode: Mode) -> ExitCode {
+    let mut sink = Sink::stdio(terminal::decide(mode));
+    let mut title = format!("room {}, {}", view.room, view.status.as_str());
     if view.status == Status::Closed {
-        write!(
-            out,
+        title.push_str(&format!(
             " {} by {}",
-            view.closed_at.as_deref().unwrap_or("unknown"),
+            short_time(view.closed_at.as_deref(), today()).unwrap_or_else(|| "unknown".into()),
             view.closed_by.as_deref().unwrap_or("unknown")
-        )?;
+        ));
     }
     if view.roster_applied {
-        writeln!(
-            out,
+        title.push_str(&format!(
             ", roster applied {} by {}",
-            view.applied_at.as_deref().unwrap_or("unknown"),
+            short_time(view.applied_at.as_deref(), today()).unwrap_or_else(|| "unknown".into()),
             view.applied_by.as_deref().unwrap_or("unknown")
-        )?;
-        writeln!(out, "admiral")?;
-        children(out, &view.seats, None, "")?;
+        ));
     } else {
-        writeln!(out, ", no roster applied")?;
+        title.push_str(", no roster applied");
     }
-    for seat in &view.not_on_roster {
-        if view.roster_applied {
-            write!(out, "not on the roster: ")?;
-        }
-        writeln!(out, "{} ({})", seat.name, state(seat))?;
+    let mut written = sink.emit_text(&(), |_| title);
+    if written.is_ok() {
+        written = sink.emit(&(), |_| view_table(view));
     }
-    Ok(())
+    terminal::finish(sink, written)
 }
 
-fn children(
-    out: &mut impl Write,
-    seats: &[ViewSeat],
-    parent: Option<&str>,
-    indent: &str,
-) -> io::Result<()> {
+fn view_table(view: &View) -> Table {
+    if !view.roster_applied {
+        let mut table = Table::new([
+            Column::new("SEAT"),
+            Column::new("PRESENCE"),
+            Column::new("UNREAD").right(),
+        ]);
+        for seat in &view.not_on_roster {
+            table.push([
+                Cell::new(&seat.name),
+                Cell::new(presence(seat)),
+                Cell::new(seat.undelivered.to_string()),
+            ]);
+        }
+        return table;
+    }
+    let mut table = Table::new(
+        [
+            "SEAT",
+            "RANK",
+            "WORKSPACE",
+            "MODEL",
+            "EFFORT",
+            "RECORD",
+            "PRESENCE",
+            "UNREAD",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, name)| {
+            if index == 7 {
+                Column::new(name).right()
+            } else {
+                Column::new(name)
+            }
+        }),
+    );
+    table.push([
+        Cell::new("admiral"),
+        Cell::absent(),
+        Cell::absent(),
+        Cell::absent(),
+        Cell::absent(),
+        Cell::absent(),
+        Cell::absent(),
+        Cell::absent(),
+    ]);
+    children(&mut table, &view.seats, None, "");
+    if !view.not_on_roster.is_empty() {
+        table.push([
+            Cell::new("not on the roster"),
+            Cell::new(""),
+            Cell::new(""),
+            Cell::new(""),
+            Cell::new(""),
+            Cell::new(""),
+            Cell::new(""),
+            Cell::new(""),
+        ]);
+    }
+    for seat in &view.not_on_roster {
+        table.push([
+            Cell::new(&seat.name),
+            Cell::absent(),
+            Cell::absent(),
+            Cell::absent(),
+            Cell::absent(),
+            Cell::absent(),
+            Cell::new(presence(seat)),
+            Cell::new(seat.undelivered.to_string()),
+        ]);
+    }
+    table
+}
+
+fn children(table: &mut Table, seats: &[ViewSeat], parent: Option<&str>, indent: &str) {
     let matches: Vec<_> = seats
         .iter()
         .filter(|seat| seat.reports_to.as_deref() == parent)
         .collect();
     for (index, seat) in matches.iter().enumerate() {
         let last = index + 1 == matches.len();
-        let live = seat
-            .live
-            .as_ref()
-            .map_or_else(|| "not joined".to_owned(), state);
-        writeln!(
-            out,
-            "{}{} {}  {}  {}  {}  {}  {}  {}",
-            indent,
-            if last { "└─" } else { "├─" },
-            seat.name,
-            seat.role,
-            seat.workspace.as_deref().unwrap_or("—"),
-            seat.model.as_deref().unwrap_or("—"),
-            seat.effort.as_deref().unwrap_or("—"),
-            seat.record.as_deref().unwrap_or("—"),
-            live
-        )?;
+        table.push([
+            Cell::new(format!(
+                "{}{} {}",
+                indent,
+                if last { "└─" } else { "├─" },
+                seat.name
+            )),
+            Cell::new(&seat.role),
+            Cell::from(seat.workspace.clone()),
+            Cell::from(seat.model.clone()),
+            Cell::from(seat.effort.clone()),
+            Cell::from(seat.record.clone()),
+            Cell::new(
+                seat.live
+                    .as_ref()
+                    .map_or_else(|| "not joined".into(), presence),
+            ),
+            Cell::from(seat.live.as_ref().map(|live| live.undelivered.to_string())),
+        ]);
         children(
-            out,
+            table,
             seats,
             Some(&seat.name),
             &format!("{}{}", indent, if last { "   " } else { "│  " }),
-        )?;
+        );
     }
-    Ok(())
 }
 
-fn state(seat: &formation_core::app::mail::SeatStatus) -> String {
+fn presence(seat: &formation_core::app::mail::SeatStatus) -> String {
     if seat.held == Some(true) {
-        format!("held, {} unread", seat.undelivered)
+        "held".into()
     } else {
-        format!(
-            "seen {}, {} unread",
-            seat.seen.as_deref().unwrap_or("never"),
-            seat.undelivered
-        )
+        short_time(seat.seen.as_deref(), today())
+            .map_or_else(|| "never seen".into(), |time| format!("seen {time}"))
     }
 }
