@@ -3,17 +3,17 @@ title: Formation — Terminal output overview
 owner: claude
 created_date: 2026-11-28
 updated_date: 2026-11-28
-status: Draft
+status: Accepted
 feature: terminal-output
 doc_role: overview
-stage: idea
-next: The operator reviews this proposal; on approval, build the shared writer and move `mail log` onto it.
+stage: building
+next: Build the shared table writer, the width and colour resolver and the short time, and move `status` and `mail log` onto them (build step 1).
 summary: Every read command renders through one table writer that fits the terminal, shows short times and cuts only prose, so a mail log row is one line again.
 ---
 
 # Formation — Terminal output overview
 
-A proposal. Nothing here is built. It extends to every read command the changes `formation status` got for its recent mail: short times, aligned seats and text cut to the terminal's width. The [design](2_design.md) holds the rules and a before and after for each command, and the [decisions](4_decisions.md) hold the choices a later table must follow.
+The operator approved this design on 2026-11-28. Nothing is built yet. It extends to every read command the changes `formation status` got for its recent mail: short times, aligned seats and text cut to the terminal's width. The [design](2_design.md) holds the rules and a before and after for each command, and the [decisions](4_decisions.md) hold the choices a later table must follow.
 
 ## 1. Motivation
 

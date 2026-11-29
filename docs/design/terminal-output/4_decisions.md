@@ -3,19 +3,19 @@ title: Formation — Terminal output decisions
 owner: claude
 created_date: 2026-11-28
 updated_date: 2026-11-28
-status: Draft
+status: Accepted
 feature: terminal-output
 doc_role: decisions
-summary: Proposed standing rules for human tables and times, and the open choice on piped status.
+summary: Standing rules for human tables and times, and the removal of the piped status cut.
 ---
 
 # Formation — Terminal output decisions
 
-Every entry is proposed with the [design](2_design.md) and takes effect only when the operator approves it.
+The operator approved every entry with the [design](2_design.md) on 2026-11-28. None is built yet.
 
 ## A table fits the terminal by cutting prose only
 
-**Recorded:** 2026-11 · proposal, not built
+**Recorded:** 2026-11 · approved, not built
 
 ### Context
 
@@ -34,7 +34,7 @@ The alternatives were to cut prose to a fixed length, which wastes a wide termin
 
 ## One short time in every human view
 
-**Recorded:** 2026-11 · proposal, not built
+**Recorded:** 2026-11 · approved, not built
 
 ### Context
 
@@ -51,7 +51,7 @@ A human view prints a time in the one form `status` uses, in UTC, and never mixe
 
 ## Piped status and the 120-column cut
 
-**Recorded:** 2026-11 · open, the operator's choice
+**Recorded:** 2026-11 · approved, not built
 
 ### Context
 
@@ -59,9 +59,9 @@ A human view prints a time in the one form `status` uses, in UTC, and never mixe
 
 ### Decision
 
-Open. Recommended: remove the cut, so the piped form follows `§R15`, and let `--recent` bound the text. Keeping the cut is a deviation from `STD-01@4 §R15` and is recorded here if chosen.
+Remove the cut, so the piped form follows `§R15`, and let `--recent` bound the text. The alternative was to keep the cut for cost and record it as a deviation from `STD-01@4 §R15`.
 
 ### Consequences
 
-- Removing it: a piped `status` prints each recent first line whole.
+- A piped `status` prints each recent first line whole.
 - Cost: a seat that pipes `status` reads up to five whole first lines per call.

@@ -3,7 +3,7 @@ title: Formation — Terminal output design
 owner: claude
 created_date: 2026-11-28
 updated_date: 2026-11-28
-status: Draft
+status: Accepted
 feature: terminal-output
 doc_role: design
 summary: The house rules for every human view and the proposed output of each read command, with one table writer and one width and colour resolver.
@@ -11,7 +11,7 @@ summary: The house rules for every human view and the proposed output of each re
 
 # Formation — Terminal output design
 
-This document proposes how every read command prints for a person. None of it is built: each "Now" block is what the command prints today, and each "Proposed" block is the design. The reasons are in the [overview](1_overview.md).
+This document says how every read command will print for a person. The operator approved it on 2026-11-28 and none of it is built yet: each "Now" block is what the command prints today, and each "Proposed" block is the design. The reasons are in the [overview](1_overview.md).
 
 Out of scope: JSON output, the piped default of a command, what a command reads or who may read it, hook delivery text, and the one-line confirmations of the writing commands.
 
@@ -164,7 +164,7 @@ A blocking request says `blocking` on the first line. One that is not says nothi
 
 ## 9. `status`
 
-One change. Its recent mail falls back to 120 columns when no width is known, which cuts piped output against STD-01@4 §R15. Under rule 2 the piped form prints each first line whole. If a seat reading `status` through a shell should keep the 120-column cut for cost, that is a recorded deviation and the operator's choice ([decisions](4_decisions.md#piped-status-and-the-120-column-cut)).
+One change. Its recent mail falls back to 120 columns when no width is known, which cuts piped output against STD-01@4 §R15. Under rule 2 the piped form prints each first line whole. The operator approved removing the cut ([decisions](4_decisions.md#piped-status-and-the-120-column-cut)).
 
 ## 10. Compatibility
 
