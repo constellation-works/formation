@@ -45,7 +45,7 @@ Out of scope: any change to JSON output, to the piped default of a command, to w
 - **Column kind.** Every table column is fixed (a name, a state, a time), a number, or prose. Only prose is ever cut.
 - **Width.** One resolver gives the terminal's width, or none. With none, nothing is cut.
 - **Short time.** The one form a time takes in a human view: `HH:MM` today, `MM-DD HH:MM` earlier this year, `YYYY-MM-DD` before that, in UTC.
-- **Optional column.** A column a command may drop when the terminal is too narrow for its fixed columns. The detail command still prints it.
+- **Optional column.** A column a list may leave out on a narrow terminal, in an order the list states. A detail command or the JSON still carries it.
 
 ## 4. At a Glance
 
@@ -69,4 +69,4 @@ Three steps, each landing alone, then one that waits for the kit:
 1. Take `cw-cli`, move the short time and the body wrapping into `output/common`, and move `status` and `mail log` onto the kit's table and terminal decision.
 2. `mail inbox`, `mail show`, `mail who` and `mail sent`.
 3. `roster show`, `roster list`, `watch list`, `grant list`, `request list` and `request show`.
-4. When the kit can leave out an empty column and drop an optional one: `RE` leaves `mail log` when no row is a reply, and `request list` drops its optional columns on a narrow terminal. Until then `RE` always prints and `request list` cuts only its prose columns.
+4. When the kit can leave out an empty column and drop an optional one: `RE` leaves `mail log` when no row is a reply, and each list leaves out its optional columns, in its stated order, on a narrow terminal. Until then `RE` always prints and the lists cut only their prose columns.
