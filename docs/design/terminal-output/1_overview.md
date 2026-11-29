@@ -6,14 +6,14 @@ updated_date: 2026-11-29
 status: Accepted
 feature: terminal-output
 doc_role: overview
-stage: building
-next: Add the kit’s empty and optional column rules and apply their declared drop order (build step 4).
+stage: shipped
+next: Colour the tables and put the thread `--full` bodies under their rows, as the design says.
 summary: Every read command renders through one table writer that fits the terminal, shows short times and cuts only prose, so a mail log row is one line again.
 ---
 
 # Formation — Terminal output overview
 
-The operator approved this design on 2026-11-28. Build steps 1 through 3 are built: `status`, `mail log`, `mail inbox`, `mail show`, `mail who`, `mail sent`, the roster views, `watch list`, `grant list` and the request views use the shared output conventions. It extends to every read command the changes `formation status` got for its recent mail: short times, aligned seats and text cut to the terminal's width. The [design](2_design.md) holds the rules and a before and after for each command, and the [decisions](4_decisions.md) hold the choices a later table must follow.
+The operator approved this design on 2026-11-28. All four build steps are built: `status`, `mail log`, `mail inbox`, `mail show`, `mail who`, `mail sent`, the roster views, `watch list`, `grant list` and the request views use the shared output conventions, and each list leaves out its empty and optional columns on a terminal. Two details of the design still print differently ([design](2_design.md)). It extends to every read command the changes `formation status` got for its recent mail: short times, aligned seats and text cut to the terminal's width. The [design](2_design.md) holds the rules and a before and after for each command, and the [decisions](4_decisions.md) hold the choices a later table must follow.
 
 ## 1. Motivation
 
@@ -60,13 +60,13 @@ Out of scope: any change to JSON output, to the piped default of a command, to w
 
 STD-01@4 §R14 says a cell never wraps, and §R15 says how a cut value is marked. Neither says a table must be made to fit, so a table wider than the terminal met both rules while the terminal wrapped it. Nothing in the standard covers how a time reads in a human view.
 
-[Rules 1 and 3](2_design.md#1-house-rules) are proposed to the canon as additions to STD-01, through its intake. If the canon takes them, the design cites them and drops its own wording. Until then they are local rules and deviate from nothing.
+The canon has since taken [rules 1 and 3](2_design.md#1-house-rules): the adopted [STD-01@6](../../standards/STD-01-cli-surface/STD-01.md) holds the fit of a table, with a declared order for its optional columns, as §R37, and the short time as §R38. The design's wording adds the kit's detail, such as the 20-column trigger.
 
 ## 6. Build
 
-Three steps, each landing alone, then one that waits for the kit:
+Four steps, each landing alone, all built:
 
 1. Take `cw-cli`, move the short time and the body wrapping into `output/common`, and move `status` and `mail log` onto the kit's table and terminal decision.
 2. `mail inbox`, `mail show`, `mail who` and `mail sent`.
 3. `roster show`, `roster list`, `watch list`, `grant list`, `request list` and `request show`.
-4. When the kit can leave out an empty column and drop an optional one: `RE` leaves `mail log` when no row is a reply, and each list leaves out its optional columns, in its stated order, on a narrow terminal. Until then `RE` always prints and the lists cut only their prose columns.
+4. On the kit's rules for empty and optional columns: `RE` leaves `mail log` when no row is a reply, and each list leaves out its optional columns, in its stated order, on a narrow terminal.

@@ -271,6 +271,18 @@ fn mail_sent_output() {
     goldens
         .check("output/mail-sent.txt", &redact_short_times(&human.stdout))
         .unwrap();
+    let narrow = on_columns(&root, &cwd, 35, &sent);
+    assert_eq!(left_out(&narrow.stderr), ["ID"]);
+    assert_eq!(
+        headers(&narrow.stdout, "RECEIPT"),
+        ["RECEIPT", "TIME", "TO", "STATE"]
+    );
+    assert_every_column(
+        &root,
+        &cwd,
+        &sent,
+        &["RECEIPT", "TIME", "TO", "STATE", "ID"],
+    );
 }
 
 #[test]
@@ -397,6 +409,52 @@ fn watch_list_output() {
             ),
         )
         .unwrap();
+    #[cfg(unix)]
+    {
+        let list = ["watch", "--room", &room, "--as", "scribe-0-capt", "list"];
+        let every = [
+            "NAME",
+            "TO",
+            "EVERY (s)",
+            "STATE",
+            "LAST READ",
+            "RESULT",
+            "SENT",
+            "ADDED BY",
+        ];
+        assert_every_column(&root, &cwd, &list, &every);
+        // No watch has been read, so `LAST READ` and `RESULT` are empty in every row and go
+        // without a notice, and the rest fits.
+        let unread = on_columns(&root, &cwd, 80, &list);
+        assert_eq!(
+            headers(&unread.stdout, "NAME"),
+            ["NAME", "TO", "EVERY (s)", "STATE", "SENT", "ADDED BY"]
+        );
+        assert!(left_out(&unread.stderr).is_empty(), "{}", unread.stderr);
+        let store = formation_store::Store::open(root.path()).unwrap();
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        store
+            .write(|tx| {
+                for entry in tx.watch().list()? {
+                    tx.watch().record_read(&entry, now, "ok, 0 items")?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        for (columns, gone) in [
+            (100, &[][..]),
+            (80, &["ADDED BY"][..]),
+            (70, &["SENT", "ADDED BY"][..]),
+            (60, &["EVERY (s)", "SENT", "ADDED BY"][..]),
+        ] {
+            let output = on_columns(&root, &cwd, columns, &list);
+            assert_eq!(left_out(&output.stderr), gone, "at {columns}");
+            assert!(!output.stdout.contains('…'), "{}", output.stdout);
+            for whole in ["attention", "scribe-0-capt", "paused", "ok, 0 items"] {
+                assert!(output.stdout.contains(whole), "{}", output.stdout);
+            }
+        }
+    }
 }
 
 #[test]
@@ -842,6 +900,60 @@ fn grant_list_output() {
             assert!(output.stdout.contains('…'));
         }
     }
+    #[cfg(unix)]
+    {
+        let list = ["grant", "list", "--room", &room];
+        for (columns, gone) in [
+            (120, &[][..]),
+            (105, &["FLAGS"][..]),
+            (90, &["ENTERED BY", "FLAGS"][..]),
+            (80, &["FROM", "ENTERED BY", "FLAGS"][..]),
+        ] {
+            let output = on_columns(&root, &cwd, columns, &list);
+            assert_eq!(left_out(&output.stderr), gone, "at {columns}");
+            assert_eq!(output.stdout.lines().count(), 4, "{}", output.stdout);
+            for whole in ["withhold", "captain", "direction", "operator", "standing"] {
+                assert!(output.stdout.contains(whole), "{}", output.stdout);
+            }
+        }
+        assert_every_column(
+            &root,
+            &cwd,
+            &list,
+            &[
+                "ID",
+                "EFFECT",
+                "TO",
+                "CLASS",
+                "WORKSPACE",
+                "FOR",
+                "FROM",
+                "ENTERED BY",
+                "FLAGS",
+                "LIMIT",
+            ],
+        );
+        // One seat's view: `FLAGS` is empty in every row, and `FROM` stays while it fits.
+        let seat = ["grant", "list", "--room", &room, "--seat", "site-capt"];
+        let output = on_columns(&root, &cwd, 80, &seat);
+        assert!(left_out(&output.stderr).is_empty(), "{}", output.stderr);
+        assert_eq!(
+            headers(&output.stdout, "CLASS"),
+            ["CLASS", "WORKSPACE", "FROM", "LIMIT"]
+        );
+        let output = on_columns(&root, &cwd, 36, &seat);
+        assert_eq!(left_out(&output.stderr), ["FROM"]);
+        assert_eq!(
+            headers(&output.stdout, "CLASS"),
+            ["CLASS", "WORKSPACE", "LIMIT"]
+        );
+        assert_every_column(
+            &root,
+            &cwd,
+            &seat,
+            &["CLASS", "WORKSPACE", "FROM", "FLAGS", "LIMIT"],
+        );
+    }
     goldens
         .check(
             "output/grant-list-room.txt",
@@ -943,31 +1055,23 @@ fn request_output() {
         .unwrap();
     #[cfg(unix)]
     {
-        for columns in [80, 120, 200] {
-            let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
-            command
-                .args(["request", "list", "--room", room])
-                .env("NO_COLOR", "1")
-                .env_remove("COLUMNS");
-            let output = support::on_terminal_sized(command, columns);
-            assert!(output.status.success(), "{}", output.stderr);
-            assert_eq!(output.stdout.lines().count(), 2);
+        for (columns, gone) in [
+            (
+                80,
+                &["OPTIONS", "RECOMMEND", "SETTLED BY", "CHOICE", "GRANT"][..],
+            ),
+            (120, &["OPTIONS", "RECOMMEND"][..]),
+            (200, &[][..]),
+        ] {
+            let list = ["request", "list", "--room", room];
+            let output = on_columns(&root, &root.home(), columns, &list);
+            assert_eq!(left_out(&output.stderr), gone, "at {columns}");
+            assert_eq!(output.stdout.lines().count(), 2, "{}", output.stdout);
             let row = output.stdout.lines().nth(1).unwrap();
-            for fixed in [
-                id,
-                "settled",
-                "land",
-                "a: Land | b: Wait",
-                "app-captain",
-                "catalog",
-            ] {
-                assert!(row.contains(fixed), "{row}");
+            for whole in [id, "settled", "land"] {
+                assert!(row.contains(whole), "{row}");
             }
-            if columns == 200 {
-                assert_table_width(&output.stdout, 200, 2);
-            } else {
-                assert!(row.contains('…'), "{row}");
-            }
+            assert_eq!(row.contains('…'), columns == 80, "{row}");
         }
         let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
         command
@@ -989,6 +1093,139 @@ fn request_output() {
             &redact_short_times(&normalize(shown)),
         )
         .unwrap();
+    // With no width the list is its tab-separated rows, every field of them.
+    let piped = run(&["request", "list", "--room", room], b"");
+    let piped = String::from_utf8(piped.stdout).unwrap();
+    assert_eq!(piped.lines().next().unwrap().split('\t').count(), 11);
+    #[cfg(unix)]
+    request_list_drops_optional_columns_in_order(&root, room);
+}
+
+/// A second request, settled under a grant with a limit, gives every optional column a value. They
+/// go in order as the terminal narrows, and `request show` prints each of them.
+#[cfg(unix)]
+fn request_list_drops_optional_columns_in_order(root: &TempRoot, room: &str) {
+    const LIMIT: &str = "reversible workspace settings only";
+    let cwd = root.home();
+    in_room(
+        root,
+        &cwd,
+        &[
+            "grant",
+            "add",
+            "--room",
+            room,
+            "--as",
+            "chief",
+            "--to",
+            "app-captain",
+            "--class",
+            "design",
+            "--workspace",
+            "app",
+            "--limit",
+            LIMIT,
+            "--source",
+            "operator chat",
+        ],
+    );
+    let opened = in_room(
+        root,
+        &cwd,
+        &[
+            "request",
+            "open",
+            "--room",
+            room,
+            "--as",
+            "app-captain",
+            "--json",
+            "--class",
+            "design",
+            "--record",
+            "reviewed-change",
+            "--ask",
+            "Land the reviewed change?",
+            "--option",
+            "a: Land",
+            "--option",
+            "b: Wait",
+            "--recommend",
+            "a",
+            "--settle",
+            "a",
+        ],
+    );
+    let opened: serde_json::Value = serde_json::from_str(&opened).unwrap();
+    let list = ["request", "list", "--room", room];
+    for (columns, gone) in [
+        (170, &[][..]),
+        (155, &["OPTIONS"][..]),
+        (138, &["OPTIONS", "RECOMMEND"][..]),
+        (128, &["OPTIONS", "RECOMMEND", "GRANT"][..]),
+        (110, &["OPTIONS", "RECOMMEND", "GRANT", "LIMIT"][..]),
+    ] {
+        let output = on_columns(root, &cwd, columns, &list);
+        assert_eq!(left_out(&output.stderr), gone, "at {columns}");
+    }
+    let narrow = on_columns(root, &cwd, 80, &list);
+    assert_eq!(
+        left_out(&narrow.stderr),
+        [
+            "OPTIONS",
+            "RECOMMEND",
+            "SETTLED BY",
+            "CHOICE",
+            "GRANT",
+            "LIMIT"
+        ]
+    );
+    // `HOLDER` is empty in every row, so it goes without a notice.
+    assert_eq!(
+        headers(&narrow.stdout, "ID"),
+        ["ID", "STATE", "CLASS", "ASK"]
+    );
+    let shown = in_room(
+        root,
+        &cwd,
+        &[
+            "request",
+            "show",
+            opened["id"].as_str().unwrap(),
+            "--room",
+            room,
+        ],
+    );
+    for printed in [
+        "a  Land",
+        "b  Wait",
+        "asker recommends a",
+        "a, by app-captain at",
+        "(grant 1)",
+        LIMIT,
+    ] {
+        assert!(shown.contains(printed), "{printed}: {shown}");
+    }
+    // A terminal that reports no width cuts nothing and leaves no column out.
+    let unsized_terminal = on_columns(root, &cwd, 0, &list);
+    assert_eq!(
+        headers(&unsized_terminal.stdout, "ID"),
+        [
+            "ID",
+            "STATE",
+            "HOLDER",
+            "CLASS",
+            "ASK",
+            "OPTIONS",
+            "RECOMMEND",
+            "SETTLED BY",
+            "CHOICE",
+            "GRANT",
+            "LIMIT"
+        ]
+    );
+    assert!(!unsized_terminal.stdout.contains('…'));
+    assert!(left_out(&unsized_terminal.stderr).is_empty());
 }
 
 #[test]
@@ -1147,6 +1384,91 @@ fn roster_show_compares_planned_and_joined_without_touching_presence() {
     let missing = run(&["roster", "show"], b"");
     assert!(!missing.status.success());
     assert!(String::from_utf8_lossy(&missing.stderr).contains("room_required"));
+    #[cfg(unix)]
+    {
+        let list = ["roster", "show", room];
+        // No seat of the golden room has a workspace, so the empty column goes without a notice
+        // and the rest fits 80 columns.
+        let output = on_columns(&root, &cwd, 80, &list);
+        assert!(left_out(&output.stderr).is_empty(), "{}", output.stderr);
+        assert_eq!(
+            headers(&output.stdout, "SEAT"),
+            [
+                "SEAT", "RANK", "MODEL", "EFFORT", "RECORD", "PRESENCE", "UNREAD"
+            ]
+        );
+        let output = on_columns(&root, &cwd, 60, &list);
+        assert_eq!(left_out(&output.stderr), ["RECORD"]);
+        assert_every_column(
+            &root,
+            &cwd,
+            &list,
+            &[
+                "SEAT",
+                "RANK",
+                "WORKSPACE",
+                "MODEL",
+                "EFFORT",
+                "RECORD",
+                "PRESENCE",
+                "UNREAD",
+            ],
+        );
+        roster_show_drops_optional_columns_in_order(&root, &cwd);
+    }
+}
+
+/// A room where every optional column of `roster show` has a value.
+#[cfg(unix)]
+fn roster_show_drops_optional_columns_in_order(root: &TempRoot, cwd: &std::path::Path) {
+    let room = "full-room";
+    in_room(root, cwd, &["mail", "join", "chief", "--room", room]);
+    let roster = br#"{"version":2,"routes":[],"seats":[
+        {"name":"chief","role":"chief","host":"headless"},
+        {"name":"captain","role":"captain","host":"headless","reports_to":"chief",
+         "workspace":"orbit","model":"opus","effort":"high",
+         "record":"reviewed-change-record"}]}"#;
+    let mut child = root
+        .command(env!("CARGO_BIN_EXE_formation"))
+        .args(["roster", "apply", "--room", room])
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(roster).unwrap();
+    assert!(child.wait_with_output().unwrap().status.success());
+    let show = ["roster", "show", room];
+    for (columns, gone) in [
+        (100, &[][..]),
+        (80, &["RECORD"][..]),
+        (65, &["EFFORT", "RECORD"][..]),
+        (55, &["MODEL", "EFFORT", "RECORD"][..]),
+        (45, &["WORKSPACE", "MODEL", "EFFORT", "RECORD"][..]),
+    ] {
+        let output = on_columns(root, cwd, columns, &show);
+        assert_eq!(left_out(&output.stderr), gone, "at {columns}");
+        assert!(!output.stdout.contains('…'), "{}", output.stdout);
+        for whole in ["└─ captain", "not joined"] {
+            assert!(output.stdout.contains(whole), "{}", output.stdout);
+        }
+    }
+    let json = in_room(root, cwd, &["roster", "show", room, "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let captain = json["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seat| seat["name"] == "captain")
+        .unwrap();
+    for (field, value) in [
+        ("workspace", "orbit"),
+        ("model", "opus"),
+        ("effort", "high"),
+        ("record", "reviewed-change-record"),
+    ] {
+        assert_eq!(captain[field], value);
+    }
 }
 
 #[test]
@@ -1267,6 +1589,36 @@ fn roster_close_and_list_preserve_the_first_close_and_mail() {
         let output = support::on_terminal_sized(command, columns);
         assert!(output.status.success(), "{}", output.stderr);
         assert_table_width(&output.stdout, columns as usize, 3);
+    }
+    #[cfg(unix)]
+    {
+        let list = ["roster", "list"];
+        for (columns, gone) in [
+            (80, &["CLOSED BY"][..]),
+            (70, &["CLOSED BY", "WORKSPACES"][..]),
+        ] {
+            let output = on_columns(&root, cwd, columns, &list);
+            assert_eq!(left_out(&output.stderr), gone, "at {columns}");
+            assert!(!output.stdout.contains('…'), "{}", output.stdout);
+            for whole in ["earlier", "closed", "1/2 held", "1 joined (no roster)"] {
+                assert!(output.stdout.contains(whole), "{}", output.stdout);
+            }
+        }
+        assert_every_column(
+            &root,
+            cwd,
+            &list,
+            &[
+                "ROOM",
+                "STATUS",
+                "OPENED",
+                "CLOSED",
+                "CLOSED BY",
+                "SEATS",
+                "WORKSPACES",
+                "LAST SEEN",
+            ],
+        );
     }
     let before = room_files(&cwd.join(".formation"));
     let list = in_room(&root, cwd, &["roster", "list"]);
@@ -1637,6 +1989,109 @@ fn mail_log_and_show_output() {
     assert!(row.contains("  watch probe-watch  "), "{row:?}");
 }
 
+#[cfg(unix)]
+#[test]
+fn mail_log_leaves_out_empty_and_optional_columns() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.path().to_str().unwrap();
+    let cwd = std::fs::canonicalize(root.home()).unwrap();
+    for seat in ["formation-capt", "formation-chief"] {
+        in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
+    }
+    let send = |sender: &str, recipient: &str, id: &str, extra: &[&str]| {
+        let mut args = vec![
+            "mail",
+            "send",
+            recipient,
+            "--as",
+            sender,
+            "--room",
+            room,
+            "--id",
+            id,
+            "--body",
+            "A first line long enough that a narrow terminal has to cut it short",
+        ];
+        args.extend_from_slice(extra);
+        in_room(&root, &cwd, &args);
+    };
+    send("formation-chief", "formation-capt", "ask", &[]);
+    let log = ["mail", "log", "--as", "formation-chief", "--room", room];
+    let threads = [
+        "mail",
+        "log",
+        "--threads",
+        "--as",
+        "formation-chief",
+        "--room",
+        room,
+    ];
+    let flat_columns = ["RECEIPT", "TIME", "FROM", "TO", "STATE", "RE", "FIRST LINE"];
+    let thread_columns = ["RECEIPT", "TIME", "SEATS", "COUNT", "STATE", "FIRST LINE"];
+    let without = |gone: &[&str], columns: &[&'static str]| -> Vec<&'static str> {
+        columns
+            .iter()
+            .copied()
+            .filter(|name| !gone.contains(name))
+            .collect()
+    };
+
+    // No envelope is a reply: `RE` goes without a notice, and stays where no width is known.
+    let output = on_columns(&root, &cwd, 120, &log);
+    assert_eq!(
+        headers(&output.stdout, "RECEIPT"),
+        without(&["RE"], &flat_columns)
+    );
+    assert!(left_out(&output.stderr).is_empty(), "{}", output.stderr);
+    assert_every_column(&root, &cwd, &log, &flat_columns);
+
+    send(
+        "formation-capt",
+        "formation-chief",
+        "answer",
+        &["--re", "1"],
+    );
+    let output = on_columns(&root, &cwd, 120, &log);
+    assert_eq!(headers(&output.stdout, "RECEIPT"), flat_columns);
+
+    for (columns, args, all, gone) in [
+        (90, &log[..], &flat_columns[..], &[][..]),
+        (80, &log[..], &flat_columns[..], &["RE"][..]),
+        (76, &log[..], &flat_columns[..], &["STATE", "RE"][..]),
+        (90, &threads[..], &thread_columns[..], &[][..]),
+        (80, &threads[..], &thread_columns[..], &["STATE"][..]),
+    ] {
+        let output = on_columns(&root, &cwd, columns, args);
+        assert_eq!(left_out(&output.stderr), gone, "at {columns}");
+        assert_eq!(headers(&output.stdout, "RECEIPT"), without(gone, all));
+        let header = output.stdout.lines().next().unwrap();
+        let prose = header.find("FIRST LINE").unwrap();
+        for row in output.stdout.lines().skip(1) {
+            assert!(row.contains("formation-chief"), "{row}");
+            let first_line: String = row.chars().skip(prose).collect();
+            assert!(UnicodeWidthStr::width(first_line.as_str()) >= 20, "{row}");
+            assert!(first_line.ends_with('…'), "{row}");
+        }
+    }
+    assert_every_column(&root, &cwd, &threads, &thread_columns);
+    // `mail show` prints the reply link and the state the narrow log leaves out.
+    let show = [
+        "mail",
+        "show",
+        "2",
+        "--as",
+        "formation-chief",
+        "--room",
+        room,
+    ];
+    let output = on_columns(&root, &cwd, 80, &show);
+    assert!(
+        output.stdout.contains("  stored  re #1  "),
+        "{}",
+        output.stdout
+    );
+}
+
 /// Each `HH:MM` in `text` replaced with `00:00`, which keeps a short time's width.
 fn redact_short_times(text: &str) -> String {
     let bytes = text.as_bytes();
@@ -1956,6 +2411,77 @@ fn assert_rows_fit(text: &str, limit: usize) {
         short.ends_with("hello  #1") && !short.contains('…'),
         "{short:?} is not a whole fitting row"
     );
+}
+
+/// `formation <args>` with stdout on an uncoloured terminal `columns` wide, where zero is a
+/// terminal that reports no width. It succeeds, and no table line is wider than a known width.
+#[cfg(unix)]
+fn on_columns(
+    root: &TempRoot,
+    cwd: &std::path::Path,
+    columns: u16,
+    args: &[&str],
+) -> support::OnTerminal {
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command
+        .current_dir(cwd)
+        .args(args)
+        .env("NO_COLOR", "1")
+        .env_remove("COLUMNS");
+    let output = support::on_terminal_sized(command, columns);
+    assert!(output.status.success(), "{args:?}: {}", output.stderr);
+    if columns > 0 {
+        // The `roster show` summary is a sentence above its table, not a table line.
+        let table = output
+            .stdout
+            .lines()
+            .filter(|line| !line.starts_with("room "));
+        for line in table {
+            let width = UnicodeWidthStr::width(line);
+            assert!(width <= usize::from(columns), "{line:?} over {columns}");
+        }
+    }
+    output
+}
+
+/// The column names of the table whose header line starts with `first`.
+#[cfg(unix)]
+fn headers<'a>(text: &'a str, first: &str) -> Vec<&'a str> {
+    let header = text.lines().find(|line| line.starts_with(first)).unwrap();
+    header
+        .split("  ")
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+/// The columns stderr names as left out to fit the terminal, in table order.
+#[cfg(unix)]
+fn left_out(stderr: &str) -> Vec<&str> {
+    stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("left out to fit the terminal: "))
+        .flat_map(|names| names.split(", "))
+        .collect()
+}
+
+/// A list with no known width, through a pipe or on a terminal that reports none, prints every
+/// column, cuts nothing and says nothing is left out.
+#[cfg(unix)]
+fn assert_every_column(root: &TempRoot, cwd: &std::path::Path, args: &[&str], columns: &[&str]) {
+    let piped = in_room_env(root, cwd, &[HUMAN[0], ("COLUMNS", "20")], args);
+    assert!(piped.status.success(), "{piped:?}");
+    let piped_stdout = String::from_utf8(piped.stdout).unwrap();
+    let piped_stderr = String::from_utf8(piped.stderr).unwrap();
+    let unsized_terminal = on_columns(root, cwd, 0, args);
+    for (text, stderr) in [
+        (piped_stdout, piped_stderr),
+        (unsized_terminal.stdout, unsized_terminal.stderr),
+    ] {
+        assert_eq!(headers(&text, columns[0]), columns, "{text}");
+        assert!(!text.contains('…'), "{text}");
+        assert!(left_out(&stderr).is_empty(), "{stderr}");
+    }
 }
 
 #[cfg(unix)]

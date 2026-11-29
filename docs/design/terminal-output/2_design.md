@@ -13,7 +13,7 @@ summary: The house rules for every human view and the proposed output of each re
 
 This document says how every read command will print for a person. The operator approved it on 2026-11-28. Each "Now" block is what the command printed before the build, and each "Proposed" block is the design. The reasons are in the [overview](1_overview.md).
 
-**Built** (steps 1 through 3 of the [overview's build](1_overview.md#6-build)): sections 2 through 9, for mail, status, roster, watch, grant and request views. Three parts of them wait: section 2's leaving out of `RE` (rule 5) and of optional columns waits for step 4, the `mail log --threads --full` bodies print after the table rather than under its rows (the kit's table cannot hold a body under a row; `mail log --full` has no table and prints each envelope as the header line of section 3 with its wrapped body), and the tables are not coloured yet. The roster and watch views use the same uncut human table through a pipe, including short times. Grant and request lists cut only prose on a terminal; fixed columns and prose floors can exceed the width until step 4 supplies optional drops. Request list retains its tab-separated piped form.
+**Built** (all four steps of the [overview's build](1_overview.md#6-build)): sections 2 through 9, for mail, status, roster, watch, grant and request views, with the empty and optional columns of rules 1 and 5. Two parts print differently: the `mail log --threads --full` bodies print after the table rather than under its rows (the kit's table cannot hold a body under a row; `mail log --full` has no table and prints each envelope as the header line of section 3 with its wrapped body), and the tables are not coloured yet. The roster and watch views use the same human table through a pipe, with every column, nothing cut and short times. Request list retains its tab-separated piped form.
 
 Out of scope: JSON output, the piped default of a command, what a command reads or who may read it, hook delivery text, and the one-line confirmations of the writing commands.
 
@@ -46,7 +46,7 @@ Each list states which columns it can lose and in what order. No table is reorde
 | `request list` | `OPTIONS`, `RECOMMEND`, `GRANT`, `LIMIT` | `request show` |
 
 - **When they go.** The kit leaves them out while a prose column would be cut below 20 columns, or while the table is still wider than the terminal. A list with no prose column loses them only in the second case.
-- **After them,** the kit leaves out further columns from the right and keeps the first, so no line is ever wider than the terminal. Stderr names every column left out.
+- **After them,** the kit leaves out further columns from the right and keeps the first, so no line is ever wider than the terminal. Stderr names every column left out to fit. A column that rule 5 leaves out is not named.
 - **With no width** every column prints.
 
 ## 2. `mail log`
@@ -183,7 +183,7 @@ A blocking request says `blocking` on the first line. One that is not says nothi
 - **Width and colour are the kit's `Terminal`,** the one decision STD-01@4 §R17 asks for. `status` stops reading the terminal itself.
 - **The output mode stays Formation's.** Mail keeps JSON as its piped form and `FORMATION_FORMAT` keeps its values, so Formation resolves the mode as it does today and passes the result to the kit as the requested format. The kit never reads `FORMATION_FORMAT` for a decision.
 - **The short time and the body wrapping are one function each,** moved out of `status` into `output/common`.
-- **A rule the kit lacks is added to the kit,** not written here. Two are missing today: leaving out a column that is empty in every row (rule 5) and leaving out optional columns in a stated order (rule 1). The views that need them get them in build step 4 ([decisions](4_decisions.md#tables-and-the-terminal-decision-come-from-the-shared-kit)).
+- **A rule the kit lacks is added to the kit,** not written here. Leaving out a column that is empty in every row (rule 5) and leaving out optional columns in a stated order (rule 1) reached the views that way, in build step 4 ([decisions](4_decisions.md#tables-and-the-terminal-decision-come-from-the-shared-kit)).
 
 ## 9. `status`
 

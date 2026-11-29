@@ -8,21 +8,6 @@ use std::process::ExitCode;
 
 use super::common::{Mode, terminal};
 
-const ROOM_HEADER: [&str; 10] = [
-    "ID",
-    "EFFECT",
-    "TO",
-    "CLASS",
-    "WORKSPACE",
-    "FOR",
-    "FROM",
-    "ENTERED BY",
-    "FLAGS",
-    "LIMIT",
-];
-
-const SEAT_HEADER: [&str; 5] = ["CLASS", "WORKSPACE", "FROM", "FLAGS", "LIMIT"];
-
 pub(crate) fn write(out: &Outcome) -> ExitCode {
     super::common::json::write_json(&payload(out))
 }
@@ -169,76 +154,65 @@ fn effective_payload(entry: &EffectiveEntry) -> Value {
     })
 }
 
+/// Every grant in the room. On a narrow terminal the kit leaves out `FLAGS`, then `ENTERED BY`,
+/// then `FROM`; `--json` carries all three.
 fn room_table(grants: &[GrantView]) -> Table {
-    let rows: Vec<[String; 10]> = grants
-        .iter()
-        .map(|grant| {
-            [
-                grant.id.to_string(),
-                grant.effect.as_str().to_owned(),
-                grant.to.clone(),
-                grant.class.clone(),
-                grant.workspace.clone(),
-                grant.lifetime.as_str().to_owned(),
-                origin_cell(grant.origin).to_owned(),
-                grant.entered_by.clone().unwrap_or_else(|| "-".to_owned()),
-                flags_cell(grant.self_entered).to_owned(),
-                grant.limit.clone().unwrap_or_else(|| "-".to_owned()),
-            ]
-        })
-        .collect();
-    let mut table = Table::new(ROOM_HEADER.into_iter().enumerate().map(|(index, name)| {
-        let column = Column::new(name);
-        if index == 0 {
-            column.right()
-        } else if index == 9 {
-            column.truncatable()
-        } else {
-            column
-        }
-    }));
-    for row in rows {
-        table.push(row.map(Cell::new));
+    let mut table = Table::new([
+        Column::new("ID").right(),
+        Column::new("EFFECT"),
+        Column::new("TO"),
+        Column::new("CLASS"),
+        Column::new("WORKSPACE"),
+        Column::new("FOR"),
+        Column::new("FROM").optional(3),
+        Column::new("ENTERED BY").optional(2),
+        Column::new("FLAGS").optional(1),
+        Column::new("LIMIT").truncatable(),
+    ]);
+    for grant in grants {
+        table.push([
+            Cell::new(grant.id.to_string()),
+            Cell::new(grant.effect.as_str()),
+            Cell::new(grant.to.as_str()),
+            Cell::new(grant.class.as_str()),
+            Cell::new(grant.workspace.as_str()),
+            Cell::new(grant.lifetime.as_str()),
+            Cell::new(origin_cell(grant.origin)),
+            Cell::from(grant.entered_by.clone()),
+            Cell::from(flags_cell(grant.self_entered)),
+            Cell::from(grant.limit.clone()),
+        ]);
     }
     table
 }
 
+/// One seat's authority, losing `FLAGS` before `FROM` on a narrow terminal, as the room list does.
 fn effective_table(entries: &[EffectiveEntry]) -> Table {
-    let mut table = Table::new(SEAT_HEADER.into_iter().enumerate().map(|(index, name)| {
-        let column = Column::new(name);
-        if index == 4 {
-            column.truncatable()
-        } else {
-            column
-        }
-    }));
-    for row in effective_rows(entries) {
-        table.push(row.map(Cell::new));
+    let mut table = Table::new([
+        Column::new("CLASS"),
+        Column::new("WORKSPACE"),
+        Column::new("FROM").optional(3),
+        Column::new("FLAGS").optional(1),
+        Column::new("LIMIT").truncatable(),
+    ]);
+    for entry in entries {
+        let kind = match entry.origin {
+            GrantOrigin::HouseFile => format!("house {}", entry.from_kind()),
+            GrantOrigin::Catalog | GrantOrigin::Room => entry.from_kind().to_owned(),
+        };
+        let from = match entry.grant_id {
+            Some(id) => format!("{kind} {id}"),
+            None => kind,
+        };
+        table.push([
+            Cell::new(entry.class.as_str()),
+            Cell::new(entry.workspace.as_str()),
+            Cell::new(from),
+            Cell::from(flags_cell(entry.self_entered)),
+            Cell::from(entry.limit.clone()),
+        ]);
     }
     table
-}
-
-fn effective_rows(entries: &[EffectiveEntry]) -> Vec<[String; 5]> {
-    entries
-        .iter()
-        .map(|entry| {
-            let kind = match entry.origin {
-                GrantOrigin::HouseFile => format!("house {}", entry.from_kind()),
-                GrantOrigin::Catalog | GrantOrigin::Room => entry.from_kind().to_owned(),
-            };
-            let from = match entry.grant_id {
-                Some(id) => format!("{kind} {id}"),
-                None => kind,
-            };
-            [
-                entry.class.clone(),
-                entry.workspace.clone(),
-                from,
-                flags_cell(entry.self_entered).to_owned(),
-                entry.limit.clone().unwrap_or_else(|| "-".to_owned()),
-            ]
-        })
-        .collect()
 }
 
 fn origin_cell(origin: GrantOrigin) -> &'static str {
@@ -248,6 +222,6 @@ fn origin_cell(origin: GrantOrigin) -> &'static str {
     }
 }
 
-fn flags_cell(self_entered: bool) -> &'static str {
-    if self_entered { "self-entered" } else { "-" }
+fn flags_cell(self_entered: bool) -> Option<&'static str> {
+    self_entered.then_some("self-entered")
 }

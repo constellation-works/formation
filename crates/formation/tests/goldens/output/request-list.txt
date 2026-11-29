@@ -1,2 +1,2 @@
-ID                                          STATE    HOLDER  CLASS  ASK       OPTIONS            RECOMMEND  SETTLED BY   CHOICE    GRANT  LIMIT
-<request>  settled  -       land   Land th…  a: Land | b: Wait  a          app-captain  a       catalog  -
+ID                                          STATE    CLASS  ASK                        SETTLED BY   CHOICE    GRANT
+<request>  settled  land   Land the reviewed change?  app-captain  a       catalog

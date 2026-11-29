@@ -93,45 +93,41 @@ fn finished(result: io::Result<()>) -> ExitCode {
     }
 }
 
+/// One row per room. A narrow terminal loses `CLOSED BY`, then `WORKSPACES`; `--json` carries both.
 fn list_table(rooms: &[Room]) -> Table {
-    let mut table = Table::new(
-        [
-            "ROOM",
-            "STATUS",
-            "OPENED",
-            "CLOSED",
-            "CLOSED BY",
-            "SEATS",
-            "WORKSPACES",
-            "LAST SEEN",
-        ]
-        .map(Column::new),
-    );
+    let mut table = Table::new([
+        Column::new("ROOM"),
+        Column::new("STATUS"),
+        Column::new("OPENED"),
+        Column::new("CLOSED"),
+        Column::new("CLOSED BY").optional(1),
+        Column::new("SEATS"),
+        Column::new("WORKSPACES").optional(2),
+        Column::new("LAST SEEN"),
+    ]);
     for room in rooms {
-        table.push(room_cells(room).map(Cell::new));
+        table.push(room_cells(room));
     }
     table
 }
 
-fn room_cells(room: &Room) -> [String; 8] {
+fn room_cells(room: &Room) -> [Cell; 8] {
     let seats = match room.seats.planned {
         Some(planned) => format!("{}/{planned} held", room.seats.held),
         None => format!("{} joined (no roster)", room.seats.joined),
     };
-    let workspaces = if room.workspaces.is_empty() {
-        "-".to_owned()
-    } else {
-        room.workspaces.join(", ").escape_debug().to_string()
-    };
+    let workspaces = (!room.workspaces.is_empty())
+        .then(|| room.workspaces.join(", ").escape_debug().to_string());
+    let stamp = |value: Option<&str>| Cell::from(short_time(value, today()));
     [
-        room.room.escape_debug().to_string(),
-        room.status.as_str().to_owned(),
-        short_time(room.opened_at.as_deref(), today()).unwrap_or_else(|| "-".into()),
-        short_time(room.closed_at.as_deref(), today()).unwrap_or_else(|| "-".into()),
-        room.closed_by.as_deref().unwrap_or("-").to_owned(),
-        seats,
-        workspaces,
-        short_time(room.last_seen.as_deref(), today()).unwrap_or_else(|| "-".into()),
+        Cell::new(room.room.escape_debug().to_string()),
+        Cell::new(room.status.as_str()),
+        stamp(room.opened_at.as_deref()),
+        stamp(room.closed_at.as_deref()),
+        Cell::from(room.closed_by.clone()),
+        Cell::new(seats),
+        Cell::from(workspaces),
+        stamp(room.last_seen.as_deref()),
     ]
 }
 
@@ -177,27 +173,18 @@ fn view_table(view: &View) -> Table {
         }
         return table;
     }
-    let mut table = Table::new(
-        [
-            "SEAT",
-            "RANK",
-            "WORKSPACE",
-            "MODEL",
-            "EFFORT",
-            "RECORD",
-            "PRESENCE",
-            "UNREAD",
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(index, name)| {
-            if index == 7 {
-                Column::new(name).right()
-            } else {
-                Column::new(name)
-            }
-        }),
-    );
+    // A narrow terminal loses `RECORD`, then `EFFORT`, `MODEL` and `WORKSPACE`; `--json` carries
+    // all four.
+    let mut table = Table::new([
+        Column::new("SEAT"),
+        Column::new("RANK"),
+        Column::new("WORKSPACE").optional(4),
+        Column::new("MODEL").optional(3),
+        Column::new("EFFORT").optional(2),
+        Column::new("RECORD").optional(1),
+        Column::new("PRESENCE"),
+        Column::new("UNREAD").right(),
+    ]);
     table.push([
         Cell::new("admiral"),
         Cell::absent(),
