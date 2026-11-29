@@ -8,6 +8,8 @@ created_date: 2026-11-25
 updated_date: 2026-11-29
 last_validated: 2026-11-25
 related: [STD-02-rust-architecture-and-errors, STD-09-project-docs]
+binds:
+  globs: ["**/*.rs"]
 ---
 
 # Source style
