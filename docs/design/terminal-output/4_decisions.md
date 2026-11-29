@@ -11,7 +11,7 @@ summary: Standing rules for human tables and times, the shared kit as their one 
 
 # Formation — Terminal output decisions
 
-The operator approved every entry with the [design](2_design.md) on 2026-11-28. None is built yet.
+The operator approved every entry with the [design](2_design.md) on 2026-11-28, and the entry on optional columns on 2026-11-29. None is built yet.
 
 ## A table fits the terminal by cutting prose only
 
@@ -67,6 +67,25 @@ The alternative was the first design: a writer in `output/common`. It would have
 
 - One implementation of the table rules across the operator's command lines.
 - Cost: two views wait for the kit. `RE` always prints in `mail log`, and `request list` cuts only its prose columns, until the kit can leave out an empty column and drop an optional one. Formation also takes two more kit crates, and must always pass the kit an explicit format, since the kit would read `FORMATION_FORMAT=human` as an unknown value.
+
+## Each list states which columns it loses first
+
+**Recorded:** 2026-11 · approved, not built
+
+### Context
+
+The design said optional columns are dropped from the right. That put a table's column order in charge of what a reader loses: `roster list` would have lost `WORKSPACES` before `CLOSED BY`, because `WORKSPACES` sits further right. The first fix considered was to reorder each table so its least-needed columns sat rightmost.
+
+### Decision
+
+Each list declares its optional columns to the kit with the order they are left out in, and no table is reordered. The kit leaves them out, in that order, while prose would be cut below 20 columns or the table is wider than the terminal, and after them leaves out further columns from the right, so a table never runs past the terminal. The [design](2_design.md#optional-columns) holds the order for each list.
+
+The alternative, reordering the tables, would have tied what a table looks like at full width to what it must lose at 80 columns, in every command line that uses the kit.
+
+### Consequences
+
+- Every list fits an 80-column terminal, and a reader keeps the columns the list is opened for.
+- Cost: on a narrow terminal a reader sees fewer columns and reads stderr, a detail command or the JSON for the rest. Each new column of a list needs a decision on whether it is optional and where it falls in the order.
 
 ## Piped status and the 120-column cut
 
