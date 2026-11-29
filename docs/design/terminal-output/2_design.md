@@ -13,7 +13,7 @@ summary: The house rules for every human view and the proposed output of each re
 
 This document says how every read command will print for a person. The operator approved it on 2026-11-28. Each "Now" block is what the command printed before the build, and each "Proposed" block is the design. The reasons are in the [overview](1_overview.md).
 
-**Built** (step 1 of the [overview's build](1_overview.md#6-build)): sections 2, 8 and 9, for `mail log` and `status`. Three parts of them wait: section 2's leaving out of `RE` (rule 5) and of optional columns waits for step 4, `--full` prints each body after the table rather than under its row until step 2, and the `mail log` table is not coloured yet. Sections 3 to 7 are not built.
+**Built** (steps 1 and 2 of the [overview's build](1_overview.md#6-build)): sections 2, 3, 4, 8 and 9, for `mail log`, `mail inbox`, `mail show`, `mail who`, `mail sent` and `status`. Three parts of them wait: section 2's leaving out of `RE` (rule 5) and of optional columns waits for step 4, the `mail log --threads --full` bodies print after the table rather than under its rows (the kit's table cannot hold a body under a row; `mail log --full` has no table and prints each envelope as the header line of section 3 with its wrapped body), and the tables are not coloured yet. Sections 5 to 7 are not built.
 
 Out of scope: JSON output, the piped default of a command, what a command reads or who may read it, hook delivery text, and the one-line confirmations of the writing commands.
 

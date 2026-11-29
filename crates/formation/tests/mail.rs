@@ -1209,26 +1209,32 @@ fn a_terminal_gets_human_output_for_every_verb_and_json_overrides_a_human_prefer
     let lines: Vec<&str> = who.stdout.lines().collect();
     assert_eq!(
         lines[0].split_whitespace().collect::<Vec<_>>(),
-        ["SEAT", "UNDELIVERED", "UNACKNOWLEDGED", "HELD", "SEEN"]
+        ["SEAT", "HELD", "SEEN", "UNDELIVERED", "UNACKNOWLEDGED"]
     );
     assert_eq!(
         lines[1].split_whitespace().collect::<Vec<_>>(),
-        ["admiral", "0", "0", "-", "-"]
+        ["admiral", "-", "-", "0", "0"]
     );
     assert_eq!(
         lines[2].split_whitespace().collect::<Vec<_>>(),
-        ["captain", "1", "1", "no", "-"]
+        ["captain", "no", "-", "1", "1"]
     );
-    assert_eq!(
-        lines[3].split_whitespace().collect::<Vec<_>>()[..4],
-        ["chief", "0", "0", "yes"]
-    );
+    let chief = lines[3].split_whitespace().collect::<Vec<_>>();
+    assert_eq!(chief[..2], ["chief", "yes"]);
+    assert_eq!(chief[3..], ["0", "0"]);
+    // The counts sit under the right edge of their headers.
+    assert!(lines[0].ends_with("UNACKNOWLEDGED") && lines[1].ends_with("              0"));
     assert!(serde_json::from_str::<Value>(&who.stdout).is_err());
 
     let inbox = on_terminal(&room, "captain", None, &["inbox"]);
-    assert!(inbox.stdout.starts_with("Receipt 1 from chief (id t-1)\n"));
+    let header = inbox.stdout.lines().next().unwrap();
+    let parts: Vec<&str> = header.split("  ").collect();
+    assert_eq!(parts.len(), 5, "{header}");
+    assert_eq!(parts[0], "#1");
+    assert_eq!(parts[2], "chief → captain");
+    assert_eq!(parts[3], "stored");
+    assert_eq!(parts[4], "id t-1");
     assert!(inbox.stdout.contains("\n  first\n  second\n"));
-    assert!(inbox.stdout.contains("delivered -\n"));
 
     let sent = on_terminal(&room, "chief", None, &["sent"]);
     let header: Vec<&str> = sent
@@ -1238,7 +1244,7 @@ fn a_terminal_gets_human_output_for_every_verb_and_json_overrides_a_human_prefer
         .unwrap()
         .split_whitespace()
         .collect();
-    assert_eq!(header, ["RECEIPT", "ID", "RECIPIENT", "SENT", "STATE"]);
+    assert_eq!(header, ["RECEIPT", "TIME", "TO", "STATE", "ID"]);
 
     let ack = on_terminal(&room, "captain", None, &["ack", "1"]);
     assert_eq!(ack.stdout, "Acknowledged receipt 1\n");
@@ -1332,7 +1338,8 @@ fn piped_output_keeps_the_json_envelopes_and_every_verb_accepts_json() {
     assert_eq!(inbox["messages"][0]["receipt"], 1);
 
     let human = piped_with(&room, "captain", Some("human"), &["inbox"]);
-    assert!(text(&human.stdout).starts_with("Receipt 1 from chief (id p-1)\n"));
+    assert!(text(&human.stdout).starts_with("#1  "));
+    assert!(text(&human.stdout).contains("  chief → captain  stored  id p-1\n  hello\n"));
 
     let tsv = room.run("chief", &["sent"]);
     assert!(text(&tsv.stdout).starts_with("1\tp-1\tcaptain\t"));

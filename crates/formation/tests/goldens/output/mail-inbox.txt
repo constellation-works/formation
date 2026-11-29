@@ -1,8 +1,6 @@
-Receipt 1 from chief (id in-1)
-Sent <timestamp>, delivered -
+#1  00:00  chief → captain  stored  id in-1
   CI finished
 
-Receipt 2 from chief (id in-2)
-Sent <timestamp>, delivered -
+#2  00:00  chief → captain  stored  id in-2
   first line
   second line

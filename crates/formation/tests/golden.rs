@@ -182,7 +182,7 @@ fn mail_who_output() {
     goldens
         .check(
             "output/mail-who.txt",
-            &redact_timestamps(std::str::from_utf8(&human.stdout).unwrap()),
+            &redact_short_times(std::str::from_utf8(&human.stdout).unwrap()),
         )
         .unwrap();
 }
@@ -217,8 +217,54 @@ fn mail_inbox_output() {
     goldens
         .check(
             "output/mail-inbox.txt",
-            &redact_timestamps(std::str::from_utf8(&human.stdout).unwrap()),
+            &redact_short_times(std::str::from_utf8(&human.stdout).unwrap()),
         )
+        .unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn mail_sent_output() {
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.path().to_str().unwrap().to_owned();
+    let cwd = std::fs::canonicalize(root.home()).unwrap();
+    for seat in ["captain", "chief"] {
+        in_room(&root, &cwd, &["mail", "join", seat, "--room", &room]);
+    }
+    for (id, body) in [("sent-1", "CI finished"), ("sent-2", "second line")] {
+        in_room(
+            &root,
+            &cwd,
+            &[
+                "mail", "send", "captain", "--room", &room, "--as", "chief", "--id", id, "--body",
+                body,
+            ],
+        );
+    }
+    let sent = ["mail", "sent", "--room", &room, "--as", "chief"];
+    // JSON and the piped tab-separated rows are the contract scripts read.
+    let mut json = sent.to_vec();
+    json.push("--json");
+    goldens
+        .check(
+            "output/mail-sent.json",
+            &redact_timestamps(&in_room(&root, &cwd, &json)),
+        )
+        .unwrap();
+    goldens
+        .check(
+            "output/mail-sent-piped.txt",
+            &redact_timestamps(&in_room(&root, &cwd, &sent)),
+        )
+        .unwrap();
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.current_dir(&cwd).args(sent);
+    let human = support::on_terminal(cmd);
+    assert!(human.status.success(), "{}", human.stderr);
+    assert!(human.stderr.is_empty());
+    goldens
+        .check("output/mail-sent.txt", &redact_short_times(&human.stdout))
         .unwrap();
 }
 
@@ -1459,7 +1505,12 @@ fn mail_log_and_show_output() {
     let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
     cmd.current_dir(&cwd)
         .args(["mail", "log", "--room", room, "--full", "--limit", "100"]);
-    assert!(support::on_terminal(cmd).stdout.contains("probe\nfull"));
+    // Each line of a body keeps its indent under the header line.
+    assert!(
+        support::on_terminal(cmd)
+            .stdout
+            .contains("\n  probe\n  full\n")
+    );
     // A watch's mail names the watch as its sender.
     let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
     cmd.current_dir(&cwd).args([
@@ -1550,15 +1601,36 @@ fn mail_log_rows_fit_the_width() {
                 "{cut:?} is not cut by one marker"
             );
         }
-        // `--full` keeps the table and wraps each body after it to the width.
-        let full = on_terminal(columns, &["--full"]);
+        // `--full` has no table: each envelope is its header line with the body wrapped under it,
+        // newest first, and every line of a body keeps its indent.
+        let full = redact_short_times(&on_terminal(columns, &["--full"]));
         assert!(
             full.lines()
-                .all(|line| UnicodeWidthStr::width(line) <= usize::from(columns))
+                .all(|line| UnicodeWidthStr::width(line) <= usize::from(columns)),
+            "{full}"
         );
-        assert!(!full.contains(long), "{full}");
-        assert!(full.contains("\nReceipt 1:\nEach envelope"), "{full}");
+        assert!(!full.contains(long) && !full.contains("RECEIPT"), "{full}");
+        assert!(
+            full.starts_with(concat!(
+                "#2  00:00  worker → chief  stored  re #1  id answer\n  short answer\n\n",
+                "#1  00:00  chief → worker  stored  id long\n  Each envelope",
+            )),
+            "{full}"
+        );
+        assert!(
+            full.lines()
+                .skip(5)
+                .filter(|line| !line.is_empty())
+                .all(|line| line.starts_with("  ")),
+            "{full}"
+        );
     }
+    goldens
+        .check(
+            "output/mail-log-full-terminal.txt",
+            &redact_short_times(&on_terminal(80, &["--full"])),
+        )
+        .unwrap();
     goldens
         .check(
             "output/mail-log-width-terminal.txt",

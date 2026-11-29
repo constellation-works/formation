@@ -18,7 +18,10 @@ pub(super) fn run(
     loop {
         let mail = read_snapshot(&store.read()?, &seat)?;
         if !mail.is_empty() || start.elapsed() >= timeout {
-            return Ok(Outcome::Inbox(mail));
+            return Ok(Outcome::Inbox {
+                seat,
+                messages: mail,
+            });
         }
 
         let remaining = timeout.saturating_sub(start.elapsed());

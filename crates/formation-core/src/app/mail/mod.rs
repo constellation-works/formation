@@ -15,7 +15,6 @@ use formation_store::SessionId;
 use formation_store::Store;
 use formation_store::Tx;
 use formation_store::contract::ADMIRAL;
-use formation_store::contract::Message;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -26,7 +25,7 @@ use crate::runtime::App;
 use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
 
-pub use formation_store::contract::{LogMessage, SentMessage};
+pub use formation_store::contract::{LogMessage, Message, SentMessage};
 
 pub(super) const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -112,7 +111,12 @@ pub enum Outcome {
         held: bool,
     },
     /// Pending envelopes.
-    Inbox(Vec<Message>),
+    Inbox {
+        /// Seat whose mailbox was read, the recipient of every envelope.
+        seat: String,
+        /// Pending envelopes, oldest first.
+        messages: Vec<Message>,
+    },
     /// Sent envelopes and the total before applying the limit.
     SentHistory {
         /// Matching envelopes in newest-first order.
@@ -314,7 +318,7 @@ impl<'a> App for Mail<'a> {
             Outcome::Joined { seat, .. } => Some(seat.clone()),
             Outcome::Sent { receipt, .. } | Outcome::Ack(receipt) => Some(receipt.to_string()),
             Outcome::Seats(_)
-            | Outcome::Inbox(_)
+            | Outcome::Inbox { .. }
             | Outcome::SentHistory { .. }
             | Outcome::Log { .. }
             | Outcome::Threads { .. }
