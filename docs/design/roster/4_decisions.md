@@ -2,7 +2,7 @@
 title: Formation — Roster view decisions
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-11-27
+updated_date: 2026-11-29
 status: Draft
 feature: roster
 doc_role: decisions
@@ -15,7 +15,7 @@ summary: The roster close syntax, list output and command layout.
 
 **Code anchors:** `crates/formation/src/command/roster/close.rs::Close`
 
-The [approved close syntax](1_scope.md#status-and-close) runs from a joined
+The [approved close syntax](2_design.md#status-and-close) runs from a joined
 session without a confirmation flag. This is a narrow exception to
 `STD-01@4 §R5` because the stamp is permanent and prevents future roster
 applies. Close keeps room records, mail and watches available, and a repeated
@@ -28,7 +28,7 @@ would add a separate acknowledgment before the marker is recorded.
 
 **Code anchors:** `crates/formation/src/output/roster.rs::write_list`
 
-The [approved list view](1_scope.md#roster-list) uses column headings so a
+The [approved list view](2_design.md#roster-list) uses column headings so a
 reader can distinguish opening time, closure and presence. The headings also
 appear when piped, a deviation from `STD-01@4 §R9`. Scripts can use the JSON
 array. Empty matches use the regular list empty state.
@@ -46,3 +46,5 @@ from the move-only precursor in `STD-02@10 §R49`.
 
 Cost: The mechanical move and behavior changes share a review. A standalone
 move would need a separate delivery.
+
+## Task References

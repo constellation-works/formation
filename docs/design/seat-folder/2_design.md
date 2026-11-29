@@ -1,40 +1,17 @@
 ---
-title: Formation — Seat folder
+title: Formation — Seat folder design
 owner: claude
-created_date: 2026-11-27
-updated_date: 2026-11-27
+created_date: 2026-11-29
+updated_date: 2026-11-29
 status: Draft
 feature: seat-folder
-doc_role: scope
-summary: Each seat gets a folder inside its room for the files it keeps between turns, created and reported by `mail join`.
-stage: building
-next: Build the folder creation and the `seat_dir` field in `mail join`, then point the briefs at it.
+doc_role: design
+summary: Room-relative seat folders, join output, atomic session binding and folder lifetime.
 ---
 
-# Formation — Seat folder
+# Formation — Seat folder design
 
-Daniel chose the location on 2026-11-27 ([Decided](#decided)). Creating and reporting the folder from `mail join` is proposed here and not yet reviewed.
-
-## Problem
-
-A seat keeps a few files between turns: the probe scripts its watches run, the asks it is holding for one batched message, its mute list and a log. The briefs call the place `{scratch}` and say nothing about where it is. In practice the captain filled it with a folder under the checkout's scratch directory, `tmp/<group>/<seat>/`.
-
-That directory is declared scratch: the umbrella ignores it and anyone may clear it. These files are not scratch. A watch stores the command line of its probe, and the reader runs that script every interval for as long as the room has a reader.
-
-| Observed | Cause |
-| --- | --- |
-| 2026-11-27: the operator cleared the scratch directory during a shift. A sergeant's six watches lost their probe scripts, and its held and mute files were gone. It rebuilt them from its own transcript | Live seat state was stored where scratch is stored |
-| 2026-11-21: a captain's context was cleared. Its wake loop and the script it ran were gone with the old session scratchpad, and the captain re-created them from its handoff | The same, with the session scratchpad as the place |
-
-Formation already keeps a directory per room, `<home>/rooms/<room>/`, holding the inbox and the watch set. The probes that the watch set names lived outside it.
-
-## Goal
-
-- A seat's files are in a place that clearing scratch, cleaning a checkout or refreshing the session does not touch.
-- Every seat finds that place the same way, whichever provider it runs on and however the room was selected.
-- The files live exactly as long as the room's mail and watches do.
-
-Out of scope: a schema for what a seat stores, a command to list or clean seat folders, more than one machine, and moving any of this into the room's database. The files stay plain files the seat writes with its own tools.
+[Overview](1_overview.md) · [Decisions](4_decisions.md)
 
 ## Shape
 
@@ -97,11 +74,11 @@ Nothing in Formation deletes a room directory today, and this adds no deletion. 
 
 ## Decided
 
-Daniel, 2026-11-27 (UTC), in the chief's chat, to a proposal of `~/.formation/rooms/<group>/seats/<seat>/` against a gitignored folder in the checkout: "go with ~/.formation".
+On 2026-11-27 (UTC) the operator chose the room directory over a gitignored folder in the checkout.
 
 1. **Seat files live in the room directory,** under `seats/<seat>/`.
 
-Open, proposed above: `mail join` creates the folder and reports it as `seat_dir`.
+The approval covered the location. The draft also proposed creating the folder in `mail join` and reporting it as `seat_dir`.
 
 Corrected 2026-11-27. The first build bound the seat before it checked the folder, so a refused join left a visible seat with no session pointer. A pre-created 0755 folder at a Codex captain's join produced that state: the seat answered to `--room` and `--as` while its own session had no route and its hook stayed silent. Join now checks the folder first and commits the binding and the pointer together.
 
@@ -137,4 +114,8 @@ Each through the built executable, as the mail tests are today, except the two r
 | Unsafe folders stay refused | A symlinked folder and a folder open to group (0770) each refuse with `seat_dir_unavailable` and change nothing |
 | Existing output is unchanged | The first-join test asserts `seat`, `rebound` and `replaced_session` beside the new field. No golden captures join output |
 
+## Concerns & Honest Limitations
+
 Not verified by tests: the 15-second lock timeout, which rests on the shared kit's lock; a join killed between the pointer write and the commit; the refusal of a foreign-owned folder, which rests on the shared kit's directory check and needs a second user; a non-UTF-8 room path, which join refuses because `seat_dir` is a JSON string; and that every brief's use of `{scratch}` reads correctly with the new meaning. That is read once when the plugin text changes.
+
+## Task References

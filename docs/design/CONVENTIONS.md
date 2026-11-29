@@ -2,7 +2,7 @@
 title: Design Doc Conventions
 owner: claude
 created_date: 2026-11-24
-updated_date: 2026-11-28
+updated_date: 2026-11-29
 status: Accepted
 type: design
 summary: How feature design docs under docs/design are laid out, named and tracked.
@@ -10,21 +10,21 @@ summary: How feature design docs under docs/design are laid out, named and track
 
 # Design Doc Conventions
 
-How design docs under `docs/design/<feature>/` are laid out, condensed from
-Orbit's `docs/design/CONVENTIONS.md` (the source this template follows).
+Formation follows [STD-06@5](../standards/STD-06-design-docs-and-feature-tracking/STD-06.md)
+for design docs and feature tracking.
 
 ## 1. Folder layout
 
-Copy [`1_scope.md`](_templates/1_scope.md) for a small change to an existing
-mechanism. Add `4_decisions.md` when a decision meets the criteria below.
-
-Use the full track for a subsystem that needs several design documents.
+Start every feature with an [overview](_templates/1_overview.md), a
+[design](_templates/2_design.md) and a [decisions file](_templates/4_decisions.md).
+The decisions file can start empty. Add a [vision](_templates/3_vision.md) when
+there are open questions or future directions to record.
 
 ```
 docs/design/<feature>/
 ├── 1_overview.md     what and why
 ├── 2_design.md       how it works today; ends with Concerns & Honest Limitations
-├── 3_vision.md       open questions and directions, labelled as speculation
+├── 3_vision.md       optional open questions and directions, labelled as speculation
 ├── 4_decisions.md    titled decisions with Context · Decision · Consequences (Cost:)
 ├── specs/            one prescriptive mechanism contract per file
 └── references/       glossary and other lookup docs
@@ -33,21 +33,25 @@ docs/design/<feature>/
 Start a feature by copying the scaffold:
 
 ```sh
-mkdir -p docs/design/<feature>
-cp docs/design/_templates/{1_overview,2_design,3_vision,4_decisions}.md docs/design/<feature>/
-cp -r docs/design/_templates/{specs,references} docs/design/<feature>/
-mv docs/design/<feature>/specs/_mechanism.md docs/design/<feature>/specs/<mechanism>.md
+feature=example-feature
+mkdir -p "docs/design/$feature"
+cp docs/design/_templates/1_overview.md \
+   docs/design/_templates/2_design.md \
+   docs/design/_templates/4_decisions.md \
+   "docs/design/$feature/"
 ```
 
-Folder names are lowercase, hyphenated and singular. No `README.md`,
-roadmap, changelog or tutorial inside a feature folder.
+Folder names are lowercase, hyphenated and singular. Use only the numbered
+files above at the top level. Add `specs/` for mechanism contracts and
+`references/` for lookup material as needed.
 
 ## 2. Frontmatter and sections
 
 Every numbered doc keeps the frontmatter from `_templates/` (`title` equals
 the H1, `status` is `Draft` until reviewed, then `Accepted`; `doc_role`
 matches the filename). The entry document also carries the delivery `stage`
-and `next` step. Run `make feature-board` after changing either field. A
+and `next` step. Keep `next` to one short line and name the task when one
+exists. Run `make feature-board` after changing either field. A
 document that cites public tasks ends with a **Task References** section.
 
 The scaffolds carry `YYYY-MM-DD` placeholders in `created_date` and

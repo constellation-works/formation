@@ -1,41 +1,17 @@
 ---
-title: Formation — Delegated authority
+title: Formation — Delegated authority design
 owner: claude
-created_date: 2026-11-27
-updated_date: 2026-11-27
+created_date: 2026-11-29
+updated_date: 2026-11-29
 status: Accepted
 feature: delegated-authority
-doc_role: scope
-summary: Authority becomes a record the admiral changes with one command, every ask above a captain's row is a request that goes to the chief first, and the admiral reads one list of what no seat may settle.
-stage: building
-next: In the operator's repository, move the thirteen dated directions into the grants file and name it in the house file, then verify on the next formation day.
+doc_role: design
+summary: Authority classes, grants, request routing, settlement and the roster rules that support them.
 ---
 
-# Formation — Delegated authority
+# Formation — Delegated authority design
 
-The operator approved this scope on 2026-11-27 ([Decided](#decided)). Phases 0, 1, 2 and 4 are built: the authority and request commands, the public skill's request rule, and the notice rule in the chief and provider references. Phase 3 is built in this repository: the grants file, `formation grant load` and the start and close-out steps. What is left before `shipped` is the operator's part, writing the file and naming it in the house file.
-
-The notice rule is written as not available on both Claude and Codex: no run has exercised a host notification from a chief's session, so each provider reference sends the chief to its next turn's list.
-
-## Problem
-
-Every decision above a captain's row reaches the admiral, and it reaches him in whichever chat the asking seat happens to be.
-
-| Observed | Cause |
-| --- | --- |
-| 2026-11-27: the operator answered asks in the chief's chat, the advisor's chat and a captain's chat. One design was approved twice, once in each of two chats. A liaison seat was added mid-shift to carry decisions to him | A captain may ask the admiral directly whenever he is in its chat, and so may the advisor. No seat is the one place an ask waits |
-| The same day the chief settled nothing above a captain's row. Two wording fixes to shared standards that changed no version, and a workspace's validation setting, each waited for the admiral | The chief holds no row. [Authority](../../../plugin/skills/formation/references/authority.md) says it advises and coordinates and does not approve, merge or ship |
-| The operator's copy of the skill carries thirteen dated directions as paragraphs under its authority table: who may use a tracker override, who starts drains, one captain's completion flag, what a sergeant may rewrite | A grant is prose. No command reads it, the public plugin cannot carry it, and a seat learns its reach by reading the whole section |
-| The chief keeps the list of what waits for the admiral by hand, as lines in comments on its own record, rewritten at each wake | An ask is free text in a mail body. Formation has no record of one |
-
-## Goal
-
-- An ask above a captain's row waits in one place, with the chief, and the admiral reads one list: what no seat may settle.
-- The admiral widens or narrows what a rank or a seat may settle with one command, for a day or as a standing choice, and takes it back the same way.
-- A decision made on the admiral's behalf names the grant it relied on, and the admiral can list every such decision and overturn one.
-- Authority is Formation's own record. It reads nothing from a tracker and changes nothing a tracker or a host permits.
-
-Out of scope: stopping a session from acting outside its row (Formation records who may decide; a host's permissions and a tracker's capabilities decide what a call can do), the unit line-ups, mail delivery, and what any rank settles by default today.
+[Overview](1_overview.md) · [Decisions](4_decisions.md)
 
 ## Shape
 
@@ -93,7 +69,7 @@ formation grant check --seat <seat> --class <class> [--workspace <workspace>]
 - **`withhold` narrows a default.** It is how a direction that takes a default away is recorded, such as one that leaves landing in a workspace to the admiral for a day: the same record as a grant, with the opposite effect.
 - **Who enters a grant.** The admiral from a terminal, or the seat in whose chat he said it. A grant entered by the seat that gains from it is marked `self-entered` in every list.
 - **A change is mailed.** `add`, `withhold` and `revoke` send one envelope to each joined seat whose reach changed, so no seat learns of it from a relay.
-- **Standing grants are a file.** The [house file](../role-reference/1_scope.md#house-rules) names a grants file in the operator's own repository, in the grant's own fields. The chief loads it at start with `formation grant load`. A day grant becomes standing only by a change to that file, which the admiral approves as a diff. At close the chief lists the day's grants once and asks which to keep.
+- **Standing grants are a file.** The [house file](../role-reference/2_design.md#house-rules) names a grants file in the operator's own repository, in the grant's own fields. The chief loads it at start with `formation grant load`. A day grant becomes standing only by a change to that file, which the admiral approves as a diff. At close the chief lists the day's grants once and asks which to keep.
 
 The grants file is a JSON document of version 1, read from standard input by `formation grant load --room <room>`:
 
@@ -206,7 +182,7 @@ A grant suits a class whose decisions a later change can reverse, because the lo
 | File | Change |
 | --- | --- |
 | [Authority](../../../plugin/skills/formation/references/authority.md) | The table is keyed by class. The chief's line becomes: it holds `staffing` and what it is granted |
-| Role files and seat card ([role references](../role-reference/1_scope.md)) | "You settle" names `grant list`. The captain, advisor and aide files gain the request rule; the chief file gains triage, the list and the log |
+| Role files and seat card ([role references](../role-reference/1_overview.md)) | "You settle" names `grant list`. The captain, advisor and aide files gain the request rule; the chief file gains triage, the list and the log |
 | [Records](../../../plugin/skills/formation/references/records.md) | Inside a formation an open item is a request. The decision tag is unchanged |
 | Start and close-out | Start applies the roster, loads standing grants and carries open requests. Close lists the day's grants |
 | Evaluation cases | A captain with an ask above its row; a chief with and without a covering grant |
@@ -259,4 +235,8 @@ The operator, 2026-11-27, in the advisor's chat, approved the scope as drafted. 
 | An open request survives the close | After `request carry`, the request has the same id and holder in the new room |
 | Fewer chats wait on the admiral | On the first formation day after phase 0, count the chats in which a seat ended a turn with a question for him. The day this was written the count was three |
 
+## Concerns & Honest Limitations
+
 Not verified by a check: that a holder judges a limit as the admiral meant it. The log shows the limit beside each choice so that he can see where it was read too widely. Formation also cannot tell the admiral from a session, because every seat runs as his user. A grant is a record with an audit trail and a `self-entered` mark, and carries the same trust as his relayed words do today.
+
+## Task References

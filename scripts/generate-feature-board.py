@@ -35,11 +35,9 @@ def render():
     for directory in sorted(DESIGN.iterdir()):
         if not directory.is_dir() or directory.name.startswith(("_", ".")):
             continue
-        entries = [directory / name for name in ("1_scope.md", "1_overview.md")]
-        entries = [path for path in entries if path.is_file()]
-        if len(entries) != 1:
-            raise ValueError(f"{directory.name}: expected exactly one design entry document")
-        path = entries[0]
+        path = directory / "1_overview.md"
+        if not path.is_file() or list(directory.glob("1_*.md")) != [path]:
+            raise ValueError(f"{directory.name}: expected 1_overview.md as the sole design entry")
         fields = entry_fields(path)
         features[fields["stage"]].append((path.relative_to(DESIGN), fields))
 

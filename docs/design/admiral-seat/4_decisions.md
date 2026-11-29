@@ -2,7 +2,7 @@
 title: Formation — Admiral seat decisions
 owner: claude
 created_date: 2026-11-28
-updated_date: 2026-11-28
+updated_date: 2026-11-29
 status: Draft
 feature: admiral-seat
 doc_role: decisions
@@ -15,7 +15,7 @@ summary: How a call is judged attached to a terminal, which admiral calls are au
 
 **Code anchors:** `crates/formation/src/output/common/mod.rs::attached_to_terminal`
 
-The [scope](1_scope.md#who-the-caller-is) makes a call with no agent session and
+The [design](2_design.md#who-the-caller-is) makes a call with no agent session and
 no `--as` the admiral's when it is attached to a terminal, and the operator's
 shell often pipes one stream: `formation mail inbox | less` pipes stdout and
 `echo hi | formation mail send` pipes stdin. Formation captures, once per
@@ -32,7 +32,7 @@ controlling terminal, so the narrower stream probe was kept.
 
 **Code anchors:** `crates/formation-core/src/app/mail/mod.rs::admiral_audit`
 
-The scope asks for every admiral call in the audit trail, and
+The design asks for every admiral call in the audit trail, and
 `STD-01@4 §R31` forbids a command that only reports from writing. `mail inbox`
 and `mail who` write for every seat, because they renew its presence. For the
 admiral, who has no presence, they write the audit event instead. `mail sent`
@@ -54,3 +54,5 @@ says the envelope was sent from a terminal.
 
 Cost: Another column on every envelope, read with a fallback for rooms an
 earlier build wrote.
+
+## Task References

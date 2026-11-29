@@ -1,38 +1,18 @@
 ---
-title: Formation — Shift messaging
+title: Formation — Shift messaging design
 owner: codex
-created_date: 2026-11-24
-updated_date: 2026-11-28
+created_date: 2026-11-29
+updated_date: 2026-11-29
 last_validated: 2026-11-27
 status: Draft
 feature: shift-messaging
-doc_role: scope
-summary: Durable seat mail between Claude, Codex and Antigravity roster seats, delivered by host hooks and fed by one shared watch reader.
-stage: building
-next: Daniel refreshes and trusts the updated Codex plugin hooks; then one more formation day times every captain-to-chief send and counts a sentry's empty turns.
+doc_role: design
+summary: Seat addressing, host delivery, shared watch mail and evidence from desktop trials.
 ---
 
-# Formation — Shift messaging
+# Formation — Shift messaging design
 
-Daniel approved this shape on 2026-11-25 ([Decided](#decided)). A formation on 2026-11-26 showed that the Codex hold delayed typed input. Daniel approved the queue wake after trial 5 on the receiving desktop build. The same day he approved [a longer Claude hold](#a-claude-seat-after-its-hold) and four trials of it.
-
-## Problem
-
-Daniel talks mainly to a chief and an aide, and at times to the captain of a workspace. Claude sessions reach each other through the app's session messages, and a Codex parent reaches its children through the collaboration tools. Nothing crosses the two.
-
-The formation of 2026-11-25 ran one Codex captain among Claude sessions on one Mac, and showed three costs:
-
-1. **Chief to Codex captain.** The chief wrote a comment that began `FOR <seat>` on the captain's task record, and the captain found it when it next read the record. Two sessions on one machine talked through a tracker on another, and the record filled with routing notes.
-2. **Codex captain to chief.** Nothing woke the chief. It read the captain's record at a fallback check twice an hour, so an answer could wait 40 minutes.
-3. **The sentry polls in a model.** Each read is a turn even when nothing changed, which is why a pace script rations them ([Formation design](../formation/2_design.md#ranks)).
-
-Daniel, 2026-11-25, in the chief's chat: "I think we can keep this every simple, with mailbox for each unit that requires it, and a subagent can poll the mailbox along with other things that requires watch (mostly for codex crew for our use-case - but can be used for ci/PR/etc). for the sender address, for formation, we can use active scribe group's unit name." And, since a Codex child cannot wake its parent: "then hook is the best option?"
-
-## Goal
-
-A Claude chief and a Codex captain on one machine exchange an ask and its answer without Daniel carrying it, without a task record carrying it, and without either session polling in a model. A CI failure reaches a captain the same way. Antigravity conversations can also be staffed as roster seats and receive mail through their hooks.
-
-Out of scope: more than one machine, enforcing who may message whom, and providers other than Claude, Codex and Antigravity. Antigravity is a supported roster host; idle wake and blocking-request desktop notifications remain unavailable until qualified on the receiving host ([Antigravity](#antigravity)).
+[Overview](1_overview.md) · [Decisions](4_decisions.md)
 
 ## Shape
 
@@ -84,7 +64,7 @@ Claude's Stop hook uses `asyncRewake` and exits with code 2 when mail arrives, w
 
 ### Typed input during a Codex hold
 
-Daniel, 2026-11-26, in the chief's chat: "when I talk to codex captains directly in the chat, the messages don't seem to be going through. messages via mailbox works. why?"
+On 2026-11-26 the operator reported that mailbox delivery worked while typed messages to Codex captains appeared to stall.
 
 The old Stop hook waited inside the turn, which kept typed input pending. Seven of fifteen typed messages waited during the observed formation, one for the full 1,800 seconds. [Typed-input observation](#codex-typed-input-observation-2026-11-26)
 
@@ -145,7 +125,7 @@ Its hooks, `PreInvocation` and `Stop`, deliver mail only when the conversation t
 
 `formation watch add` stores a probe, its recipient and schedule in the room. `formation watch run` reads the set with a single leased reader and standby takeover. A probe is a command that prints one line per item as `<fingerprint><TAB><text>`, the shape the skill's `ci-read.sh` uses. The reader mails each new fingerprint. Handover state lives in the room across reader changes. A failed read is mailed once and becomes reportable again after a successful read.
 
-The binary runs probes without a model. New sources use new scripts. A caller that needs the result in its own turn uses `formation watch wait` to block for new items. The [watch set scope](../watch/1_scope.md) describes how seats change the set while a reader runs and how to list the reader and each watch's last result.
+The binary runs probes without a model. New sources use new scripts. A caller that needs the result in its own turn uses `formation watch wait` to block for new items. The [watch set design](../watch/2_design.md) describes how seats change the set while a reader runs and how to list the reader and each watch's last result.
 
 ### What changes in the first build
 
@@ -199,6 +179,8 @@ The first day was the formation of 2026-11-25 to 2026-11-26: a Claude chief with
 - **Baselines from 2026-11-25.** The 40-minute wait has unverified provenance, since no dated record cited here supports it. The sentry baseline of one turn per read describes the read pattern; no count was recorded, so it is unverified as a measured figure.
 - **Hook start.** The chief-side plugin setup log for 2026-11-26 records the Claude plugin's `installedAt` time as 00:12:02Z. After reload, the first observed Stop-hook self-test was sent at 00:13:23Z and read at 00:13:27Z. The recorded install time is distinct from the first observed test delivery.
 
+On the next formation day, time every captain-to-chief send and count the sentry's empty turns after the operator refreshes and trusts the Codex hooks.
+
 What broke that day:
 
 - The Claude plugin cache had no mail hooks until the operator refreshed it at 00:12Z; before that the chief read mail with a hand-run wait.
@@ -212,7 +194,7 @@ What broke that day:
 
 ## Decided
 
-Daniel, 2026-11-25, in the chief's chat, to the four questions this scope asked: "yes to all."
+On 2026-11-25 the operator approved the four recommendations in the initial design.
 
 1. **A seat is a name.** The key files go ([decision](4_decisions.md#a-seat-is-a-name-not-a-credential)).
 2. **Mail is delivered by the two hooks.** The cost is one review of the plugin's hooks in Codex, repeated whenever the hook file changes.
@@ -221,11 +203,7 @@ Daniel, 2026-11-25, in the chief's chat, to the four questions this scope asked:
 5. **A Codex seat holds nothing and is woken by `codex queue`,** as [Typed input during a Codex hold](#typed-input-during-a-codex-hold) describes. The Claude hold stays.
 6. **The Claude hold spans the shift, with one waiter per seat,** and trials 6 to 9 run, as [A Claude seat after its hold](#a-claude-seat-after-its-hold) describes. The line to a sender and the socket wake are not decided.
 
-He also said who runs the Codex side: "I will have astra execute them and figure out if things are working for codex."
-
-Daniel, 2026-11-26 (UTC), in the chief's chat, on the trial 5 result: "looks like we are good to go". The question put to him before the trial was whether to run it and, if it passed, replace the Codex hold with the wake.
-
-Daniel, 2026-11-26 (UTC), in the chief's chat, to "Build the longer Claude mail hold now and run the four tests?": "Yes to both".
+The operator assigned the Codex trials to the Astra crew. On 2026-11-26 (UTC) the operator confirmed the queue cutover after trial 5 and approved building the longer Claude hold and running its four trials.
 
 ## Evidence
 
@@ -273,7 +251,7 @@ These observations qualify the inbox and the Codex child's ability to receive. B
 
 ### Codex Stop-hook trial, 2026-11-25
 
-A shell sender and a captain in Codex Desktop shared a throwaway Formation 0.1.0 room on macOS. Daniel confirmed, “I reviewed and trusted it and will type during the hold”.
+A shell sender and a captain in Codex Desktop shared a throwaway Formation 0.1.0 room on macOS. The operator reviewed and trusted the hook and agreed to type during the hold.
 
 1. **Build and configuration.** Desktop 26.1120.41243, bundled Codex CLI 0.171.0-alpha.13.2. The trusted project’s temporary `.codex/hooks.json` was:
 
@@ -299,7 +277,7 @@ A shell sender and a captain in Codex Desktop shared a throwaway Formation 0.1.0
    The command read the Stop event from stdin. For the armed captain it waited on `formation mail inbox --wait` in intervals of up to 900 seconds and returned the first unread envelope as the reason for a block. The captain acknowledged each receipt after seeing the body in this chat.
 
 2. **Scheduled deliveries.** The shell sent `trial-1`, `trial-2` and `trial-3` at 30, 300 and 600 seconds after arming. Each arrived as a hook prompt in the same chat with the sender’s exact body. Their distinct body suffixes were `565c872788`, `43b8c70245` and `fbf0c381b0`; the captain acknowledged receipts 1, 2 and 3 respectively.
-3. **Typed input.** Daniel typed “hold probe”. The second hook invocation returned receipt 2 after 240 seconds. The chat showed its envelope followed by Daniel’s message before the captain replied. Daniel reported, “It appeared immediately in the chat”. The captain received it, and the hook log shows that the mailbox receipt released the hold.
+3. **Typed input.** The operator typed the trial string `hold probe`. The second hook invocation returned receipt 2 after 240 seconds. The chat showed its envelope followed by the typed line before the captain replied. The operator reported that the typed line appeared immediately in the chat. The captain received it, and the hook log shows that the mailbox receipt released the hold.
 4. **Long hold.** The largest timeout tried and accepted was 1,900 seconds. A single Stop invocation held for 1,810.7 seconds across multiple CLI waits, then delivered `long-hold` with the body `Formation long-hold check afd3398470`. The captain acknowledged receipt 4. The maximum accepted timeout remains undetermined.
 5. **Session identity.** All four deliveries passed the hook’s exact comparison between stdin’s `session_id` and the value read from `CODEX_THREAD_ID` in the captain’s shell.
 6. **Child Stop events.** A child completed its assigned turn. Its recorded lifecycle and the trial log did not establish whether its own Stop ran or included `agent_id`. The hook filtered on the captain’s session ID before it logged events, so a child with its own ID would leave no entry there.
@@ -320,7 +298,7 @@ Three Codex captains ran in Codex Desktop during one formation, with the plugin'
 
 ### Claude asyncRewake trial, 2026-11-25
 
-Run in one Claude desktop Code session on macOS: Claude Code 2.1.332, desktop app 7.37095.0, formation 0.1.0. The session under trial was a formation captain. Daniel approved loading the hook and agreed to type during a wait ("Yes to both"), and approved the rerun after the first run was stopped ("Yes, rerun").
+Run in one Claude desktop Code session on macOS: Claude Code 2.1.332, desktop app 7.37095.0, formation 0.1.0. The session under trial was a formation captain. The operator approved loading the hook, agreed to type during a wait and approved the rerun after the first run was stopped.
 
 1. **Configuration: observed.** A scratch plugin, installed at local scope, shipped one Stop hook: `{"type": "command", "command": "sh stop-hook.sh", "asyncRewake": true, "timeout": 3600}`. The script joined a scratch room as `seat` and looped on `formation mail inbox --wait 60`. On mail it acknowledged each receipt, printed the envelope to stderr and exited with code 2. With no mail after 3,300 seconds it exited with code 0. A second seat sent from a detached shell script.
 2. **Stop accepts `asyncRewake`: observed.** The session went idle while the hook ran, and took turns normally during the wait. Daniel typed twice during a 33-minute wait (`/compact`, then a question). The turn ran as usual and the waiting hook process survived it. Each turn that ended during a wait fired Stop again, which started a second hook process beside the first.
@@ -336,4 +314,12 @@ Two limits showed up that the design did not expect:
 
 `wake works with limits:` the hook must check `session_id` against its seat, because the plugin loads in every session in the folder; it must keep one waiter per seat, because Stop fires again on each turn end during a wait; and a hold longer than 55 minutes is untested.
 
+## Concerns & Honest Limitations
+
 Read against these limits, the shipped `formation hook` finds its seat from `session_id` and exits when the session holds none, which covers the first. It keeps no single-waiter guard: a seat can hold several waiters for up to its 540-second hold, and delivery runs in one write transaction, so only one of them hands the mail over.
+
+## Task References
+
+- [openai/codex#61901](https://github.com/openai/codex/issues/61901) reports a parent waking on its children's messages.
+- [openai/codex#61773](https://github.com/openai/codex/issues/61773) requests an external wake API for desktop chats.
+- [openai/codex#63220](https://github.com/openai/codex/issues/63220) requests that agent messages wake idle chats.

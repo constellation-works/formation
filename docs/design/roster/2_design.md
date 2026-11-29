@@ -1,40 +1,17 @@
 ---
-title: Formation — Roster view
+title: Formation — Roster view design
 owner: claude
-created_date: 2026-11-27
-updated_date: 2026-11-27
+created_date: 2026-11-29
+updated_date: 2026-11-29
 status: Accepted
 feature: roster
-doc_role: scope
-summary: Two read commands list the formations in the home and show one formation's seats beside their live state, and a recorded close tells an ended formation from a running one.
-stage: shipped
-next: Maintain the roster commands and skill guidance together.
+doc_role: design
+summary: Roster listing and seat views, presence, the room close marker and compatibility.
 ---
 
-# Formation — Roster view
+# Formation — Roster view design
 
-The operator approved this scope on 2026-11-27 ([Decided](#decided)).
-
-## Problem
-
-Nobody can ask Formation who is in a formation, or which formations exist.
-
-| Observed | Cause |
-| --- | --- |
-| 2026-11-27: the day's roster was written six times, as comments on the chief's record: at the start, then for each seat or unit that was added | The roster is prose on a record. `formation roster check` validates a draft and stores nothing, so no command prints the line-up |
-| The same day one seat joined the room without being on any roster, and a staffed sergeant never joined. Neither was visible from one place | `formation mail who` lists the seats that joined, with no rank, workspace or parent. The comment lists the seats that were planned. Nothing compares the two |
-| The home directory held three rooms, one of them closed that morning. Nothing on disk told it from the running one | Close-out stops the watches and closes the notes group. The room itself records no end |
-
-The [delegated-authority scope](../delegated-authority/1_scope.md#the-roster-in-the-room) already puts each seat's rank, workspace and parent in the room with `roster apply`. This scope adds the way to read it.
-
-## Goal
-
-- One command lists every formation in the home and says whether each is still open.
-- One command shows a formation: each seat with its rank, workspace, model, record and parent, beside whether it is joined and reachable now.
-- The planned seats and the joined seats are compared in that view.
-- A formation's end is recorded in its room.
-
-Out of scope: editing a roster from the view, a history of roster changes, a room that lives outside the home, and a pane or page. `--json` is what a pane would read later.
+[Overview](1_overview.md) · [Decisions](4_decisions.md)
 
 ## Shape
 
@@ -149,4 +126,8 @@ The operator, 2026-11-27, approved the scope as drafted. The approval reached hi
 | The end is recorded | After `roster close`, the room lists as `closed` with the time, a second close changes nothing, and `roster apply` is refused with `room_closed` |
 | The roster is written once | On the first formation day after the skill change, the chief's record names the room and carries no roster comment |
 
+## Concerns & Honest Limitations
+
 Not verified by a check: that a seat marked `held` is doing its job. Presence says a session renewed its seat within the last minute and a half, and nothing more.
+
+## Task References

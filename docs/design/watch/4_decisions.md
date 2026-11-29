@@ -2,7 +2,7 @@
 title: Formation — Watch decisions
 owner: claude
 created_date: 2026-11-26
-updated_date: 2026-11-26
+updated_date: 2026-11-29
 status: Draft
 feature: watch
 doc_role: decisions
@@ -15,9 +15,11 @@ summary: Watch listing, command retirement and the local reader trust boundary.
 
 **Recorded:** 2026-11
 
+**Code anchors:** `crates/formation/src/output/watch.rs::write_list`
+
 ### Context
 
-`STD-01@4 §R9` asks a piped command for tab-separated records with no header, and §R12 keeps everything but the payload off stdout. The [watch scope](1_scope.md#seeing-what-is-watched) approves a `watch list` that opens with the reader's state and then a headed table, because the reader line is what tells a seat that nothing is reading its watches. A pipeline that dropped it would hide the failure `list` exists to show.
+`STD-01@4 §R9` asks a piped command for tab-separated records with no header, and §R12 keeps everything but the payload off stdout. The [watch design](2_design.md#seeing-what-is-watched) approves a `watch list` that opens with the reader's state and then a headed table, because the reader line is what tells a seat that nothing is reading its watches. A pipeline that dropped it would hide the failure `list` exists to show.
 
 ### Decision
 
@@ -35,7 +37,7 @@ summary: Watch listing, command retirement and the local reader trust boundary.
 
 **Code anchors:** `crates/formation/src/command/watch/mod.rs::Action`
 
-The [approved blocking form](1_scope.md#the-blocking-form) moves probe arguments to `watch wait` and moves the mailed form to `watch add` and `watch run`. Formation has yet to tag its first release. Keeping the old forms with deprecation warnings until a release would keep two ways to start polling and retain an unleased mailing path. Under this exception to `STD-01@4 §R35`, the parser rejects both old forms now.
+The [approved blocking form](2_design.md#the-blocking-form) moves probe arguments to `watch wait` and moves the mailed form to `watch add` and `watch run`. Formation has yet to tag its first release. Keeping the old forms with deprecation warnings until a release would keep two ways to start polling and retain an unleased mailing path. Under this exception to `STD-01@4 §R35`, the parser rejects both old forms now.
 
 Cost: callers must migrate their commands. Existing room handover state carries over.
 
@@ -45,7 +47,7 @@ Cost: callers must migrate their commands. Existing room handover state carries 
 
 **Code anchors:** `crates/formation-core/src/app/watch/reader.rs::Reader`, `crates/formation-core/src/app/watch/poll.rs::send_changes`, `crates/formation/src/command/watch/probe.rs::run_probe`
 
-The [approved reader](1_scope.md#the-reader) uses the reader's environment and the directory saved by the seat. Seats that can write this private room already run commands as the same OS user. The lease regulates concurrency within that group (`STD-05@1 §R5`). Probe items and first-line failures use the existing room mail and failure records. The last-read result stores a count or failure state.
+The [approved reader](2_design.md#the-reader) uses the reader's environment and the directory saved by the seat. Seats that can write this private room already run commands as the same OS user. The lease regulates concurrency within that group (`STD-05@1 §R5`). Probe items and first-line failures use the existing room mail and failure records. The last-read result stores a count or failure state.
 
 The alternatives were per-command environment and directory allowlists and a redactor before writing probe output to room mail. The approved probe contract retains the reader's environment, saved directory and bounded probe text (`STD-05@1 §R6`, §R10, §R12, §R13 and §R14). This contract applies to commands supplied by cooperating seats in the private local room.
 
@@ -66,5 +68,7 @@ The alternative was to give the probe the Operator capability. That widens an un
 ### Consequences
 
 - A watch must be added with the host-qualified selector from `orbit.workspace.list`. A workspace-only selector exits 2 before any Orbit call.
-- The background reader does not cover run failures, stuck runs, stale claims or host health. A resident or the operator reads them on the authorized path, and a captain reports a `capability` degradation to the operator.
+- Cost: The background reader does not cover run failures, stuck runs, stale claims or host health. A resident or the operator reads them on the authorized path, and a captain reports a `capability` degradation to the operator.
 - The owner-pinned reads do not see an unrelated offline host. A selected owner that is unreachable still fails the read, because the owner's degradation is in scope.
+
+## Task References
