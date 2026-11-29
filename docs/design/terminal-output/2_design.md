@@ -34,7 +34,8 @@ Each list states which columns it can lose and in what order. No table is reorde
 
 | List | Left out, first to last | Still shown by |
 | --- | --- | --- |
-| `mail log`, `mail log --threads` | `RE`, `STATE` | `mail show` |
+| `mail log` | `RE`, `STATE` | `mail show` |
+| `mail log --threads` | `STATE` | `mail show` |
 | `mail sent` | `ID` | `mail show`, JSON |
 | `roster show` | `RECORD`, `EFFORT`, `MODEL`, `WORKSPACE` | JSON |
 | `roster list` | `CLOSED BY`, `WORKSPACES` | JSON |
