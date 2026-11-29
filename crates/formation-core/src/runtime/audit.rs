@@ -1,7 +1,5 @@
 //! Fail-open audit guard owned by the runtime.
 
-use super::Ctx;
-use crate::composition::Caller;
 use cw_base::Error;
 use formation_store::contract::ADMIRAL;
 use formation_store::contract::AuditEvent;
@@ -9,6 +7,9 @@ use formation_store::contract::AuditStatus;
 use formation_store::{Store, Tx};
 use std::time::Instant;
 use time::OffsetDateTime;
+
+use super::Ctx;
+use crate::composition::Caller;
 
 pub(super) struct AuditGuard<'a> {
     store: &'a Store,

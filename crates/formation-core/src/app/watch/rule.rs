@@ -1,8 +1,9 @@
 //! Pure validation, line-contract parsing, and formatting rules for `formation watch`.
 
-use super::{Error, refused};
 use std::collections::HashSet;
 use std::time::Duration;
+
+use super::{Error, refused};
 
 /// Default interval between probe polls in seconds.
 pub const DEFAULT_EVERY_SECONDS: u64 = 120;

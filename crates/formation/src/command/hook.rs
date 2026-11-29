@@ -1,7 +1,5 @@
 //! Decode host inputs and map the delivery outcome to the host protocol.
 
-use super::common::probe::{SignalGuard, stop_requested};
-use crate::output;
 use clap::{Args, ValueEnum};
 use formation_core::Env;
 use formation_core::app::hook::{self, Command, Event, Session};
@@ -9,6 +7,9 @@ use serde_json::Value;
 use std::io::{self, Read};
 use std::process::ExitCode;
 use std::time::Duration;
+
+use super::common::probe::{SignalGuard, stop_requested};
+use crate::output;
 
 const MAX_BYTES: u64 = 1024 * 1024;
 

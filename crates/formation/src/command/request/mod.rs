@@ -1,10 +1,11 @@
 //! Map request subcommands and their flags to application operations.
 
-use crate::output;
 use clap::{Args, Subcommand};
 use formation_core::Env;
 use formation_core::app::request::{self, Action, Change, Command, Filter};
 use std::process::ExitCode;
+
+use crate::output;
 
 #[derive(Args)]
 pub(crate) struct Request {

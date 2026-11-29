@@ -1,10 +1,11 @@
 //! Submit the fixed wake line through the supervised subprocess boundary.
 
-use super::probe::{run_process, stop_requested};
 use formation_core::app::watch::{ProbeLimits, ProbeOutput};
 use std::ffi::OsString;
 use std::process::Command;
 use std::time::Duration;
+
+use super::probe::{run_process, stop_requested};
 
 const WAKE_LINE: &str = "Formation: mail is waiting for this seat. \
     Formation queued this line. The operator did not type it.";

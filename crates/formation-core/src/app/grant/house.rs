@@ -4,13 +4,14 @@
 //! house adds to the catalog. It adds a class and never removes one, and it cannot make
 //! `grant` or `credentials` grantable.
 
-use super::catalog::{self, CATALOG, ClassSpec, DefaultHolder};
-use super::rule;
 use cw_base::{Error, Kind};
 use formation_store::RosterSeat;
 use formation_store::contract::{GrantEffect, GrantTargetKind, HouseClass, identifier};
 use serde::Deserialize;
 use std::collections::BTreeSet;
+
+use super::catalog::{self, CATALOG, ClassSpec, DefaultHolder};
+use super::rule;
 
 /// The only file version this build reads.
 pub const VERSION: u32 = 1;

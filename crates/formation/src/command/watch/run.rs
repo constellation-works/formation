@@ -1,12 +1,13 @@
 //! `formation watch run` argument mapping.
 
-use super::probe::ShellProbeRunner;
-use crate::command::common::probe::SignalGuard;
-use crate::output;
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::watch::reader;
 use std::process::ExitCode;
+
+use super::probe::ShellProbeRunner;
+use crate::command::common::probe::SignalGuard;
+use crate::output;
 
 /// Read the room's watches, or wait as a standby while another reader holds the lease.
 #[derive(Args)]

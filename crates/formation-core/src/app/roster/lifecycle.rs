@@ -1,14 +1,15 @@
 //! Room discovery and close decisions.
 
-use super::caller_seat;
-use crate::composition;
-use crate::runtime::{Ctx, held};
 use cw_base::{Error, Kind};
 use formation_store::Store;
 use formation_store::contract::rfc3339;
 use std::collections::BTreeSet;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+
+use super::caller_seat;
+use crate::composition;
+use crate::runtime::{Ctx, held};
 
 /// The two room lifecycle states.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]

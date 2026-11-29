@@ -1,12 +1,13 @@
 //! A read-only view of one room at a single point in time.
 
-use crate::Env;
-use crate::composition::Caller;
-use crate::runtime::{self, App, Ctx, RoomAccess};
 use cw_base::{Error, Kind};
 use formation_store::LogQuery;
 use formation_store::contract::{ADMIRAL, LogMessage, Message, RequestState};
 use std::collections::BTreeMap;
+
+use crate::Env;
+use crate::composition::Caller;
+use crate::runtime::{self, App, Ctx, RoomAccess};
 
 /// The information displayed by status.
 #[derive(serde::Serialize)]

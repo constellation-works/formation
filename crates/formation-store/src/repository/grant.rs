@@ -1,12 +1,13 @@
 //! Room grant queries and row mapping.
 
+use cw_base::Error;
+use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
+
 use crate::contract::{
     GrantEffect, GrantLifetime, GrantOrigin, GrantRecord, GrantTargetKind, HouseClass, NewGrant,
     RevokeStatus,
 };
 use crate::error;
-use cw_base::Error;
-use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
 
 const SELECT_COLUMNS: &str = "id, effect, target_kind, target, class, workspace, limit_text, \
     lifetime, source, entered_by, entered_at, entered_at_ns, revoked_at, revoked_by, origin";

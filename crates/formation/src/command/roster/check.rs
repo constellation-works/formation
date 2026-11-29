@@ -1,11 +1,12 @@
 //! Roster validation arguments.
 
-use super::input;
-use crate::output;
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::roster::Command;
 use std::process::ExitCode;
+
+use super::input;
+use crate::output;
 
 /// Validate one version 1 or 2 JSON roster on stdin (maximum 256 KiB).
 #[derive(Args)]

@@ -1,11 +1,12 @@
 //! `formation mail sent` argument mapping.
 
-use crate::output::{self, Mode};
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::mail;
 use formation_core::app::mail::Command;
 use std::process::ExitCode;
+
+use crate::output::{self, Mode};
 
 /// List this seat's most recent sends and their delivery state.
 #[derive(Args)]

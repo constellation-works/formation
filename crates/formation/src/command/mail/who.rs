@@ -1,11 +1,12 @@
 //! `formation mail who` argument mapping.
 
-use crate::output::{self, Mode};
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::mail;
 use formation_core::app::mail::Command;
 use std::process::ExitCode;
+
+use crate::output::{self, Mode};
 
 /// List every joined seat, not only those seen lately: undelivered, unacknowledged, held, seen.
 #[derive(Args)]

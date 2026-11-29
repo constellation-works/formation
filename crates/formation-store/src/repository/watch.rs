@@ -1,10 +1,11 @@
 //! The watch set, handed watch fingerprints and active probe failure records.
 
-use crate::contract::{NewWatch, WatchEntry, WatchHandover, WatchLeaseStatus, WatchState};
-use crate::error;
 use cw_base::Error;
 use cw_sqlite::rusqlite::types::Type;
 use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
+
+use crate::contract::{NewWatch, WatchEntry, WatchHandover, WatchLeaseStatus, WatchState};
+use crate::error;
 
 /// The watch set visible in a committed read.
 pub struct WatchRead<'a> {

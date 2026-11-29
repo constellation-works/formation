@@ -1,10 +1,11 @@
 //! `formation grant add` argument mapping.
 
-use crate::output;
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::grant;
 use std::process::ExitCode;
+
+use crate::output;
 
 /// Grant an authority class to a rank or seat for the day.
 #[derive(Args)]

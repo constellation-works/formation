@@ -1,25 +1,19 @@
 //! Convert `formation mail` CLI arguments into application commands.
 
 mod ack;
-
 mod inbox;
-
 mod join;
-
 mod log;
-
-mod show;
-
 mod send;
-
 mod sent;
-
+mod show;
 mod who;
 
-use crate::output;
 use clap::{Args, Subcommand};
 use formation_core::Env;
 use std::process::ExitCode;
+
+use crate::output;
 
 #[derive(Args)]
 pub(crate) struct Mail {

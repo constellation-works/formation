@@ -1,12 +1,13 @@
 //! `formation mail inbox` argument mapping.
 
-use crate::output::{self, Mode};
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::mail;
 use formation_core::app::mail::Command;
 use std::process::ExitCode;
 use std::time::Duration;
+
+use crate::output::{self, Mode};
 
 /// Read unacknowledged messages or wait for up to 900 seconds.
 #[derive(Args)]

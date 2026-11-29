@@ -1,15 +1,14 @@
 //! CLI composition, dispatch and output.
 
 mod cli;
-
 mod command;
-
 mod output;
 
 use clap::Parser;
+use std::process::ExitCode;
+
 use command::Command;
 use command::common::codex_wake;
-use std::process::ExitCode;
 
 /// Run Formation using one snapshot of its environment.
 pub fn run(env: formation_core::Env) -> ExitCode {

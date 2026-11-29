@@ -1,11 +1,12 @@
 //! The bounded roster input shared by check and apply.
 
-use crate::command::common::stdin;
-use crate::output;
 use formation_core::Env;
 use formation_core::app::roster::{self, Command};
 use std::io;
 use std::process::ExitCode;
+
+use crate::command::common::stdin;
+use crate::output;
 
 const MAX_BYTES: u64 = 256 * 1024;
 

@@ -1,9 +1,10 @@
 //! Message queries and row mapping.
 
-use crate::contract::{DeliveryState, LogMessage, Message, SentMessage, ThreadLink, rfc3339};
-use crate::error;
 use cw_base::Error;
 use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
+
+use crate::contract::{DeliveryState, LogMessage, Message, SentMessage, ThreadLink, rfc3339};
+use crate::error;
 
 const INBOX_PAGE_SIZE: i64 = 32;
 

@@ -1,20 +1,13 @@
 //! Translate CLI arguments into Formation app commands.
 
 pub(crate) mod common;
-
 pub(crate) mod grant;
-
 pub(crate) mod hook;
-
 pub(crate) mod mail;
-
 pub(crate) mod request;
-
 pub(crate) mod roster;
-
-pub(crate) mod watch;
-
 pub(crate) mod status;
+pub(crate) mod watch;
 
 use clap::Subcommand;
 

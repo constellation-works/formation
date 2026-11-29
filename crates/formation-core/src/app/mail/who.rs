@@ -1,6 +1,7 @@
+use formation_store::contract::rfc3339;
+
 use super::{ADMIRAL, Error, Outcome, SeatRef, SeatStatus, Store, touch};
 use crate::runtime;
-use formation_store::contract::rfc3339;
 
 pub(super) fn run(store: &Store, caller: SeatRef<'_>, now: i64) -> Result<Outcome, Error> {
     store.write(|tx| {

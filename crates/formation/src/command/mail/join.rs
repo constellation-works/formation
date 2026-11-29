@@ -1,6 +1,5 @@
 //! `formation mail join` argument mapping and Scribe seat discovery.
 
-use crate::output::{self, Mode};
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::mail;
@@ -8,6 +7,8 @@ use formation_core::app::mail::Command;
 use std::io::Read;
 use std::process::{Command as ProcessCommand, ExitCode, Stdio};
 use std::time::{Duration, Instant};
+
+use crate::output::{self, Mode};
 
 /// Register this seat, or rebind it to this session.
 #[derive(Args)]

@@ -1,9 +1,10 @@
 //! Shared JSON stdout serialization for Formation commands.
 
-use super::error::failure;
 use serde_json::Value;
 use std::io::{self, Write};
 use std::process::ExitCode;
+
+use super::error::failure;
 
 pub(crate) fn write_json(value: &Value) -> ExitCode {
     let mut out = io::stdout().lock();

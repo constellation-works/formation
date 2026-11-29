@@ -1,8 +1,9 @@
 //! Applied roster records, separate from session bindings.
 
-use crate::error;
 use cw_base::Error;
 use cw_sqlite::rusqlite::{Connection, params};
+
+use crate::error;
 
 /// One applied seat.
 #[derive(Clone, Debug, PartialEq, Eq)]

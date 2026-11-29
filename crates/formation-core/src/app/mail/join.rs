@@ -1,8 +1,9 @@
 mod claim;
 
+use std::path::Path;
+
 use super::{Error, Outcome, SessionId, Store};
 use claim::Claim;
-use std::path::Path;
 
 /// The session-to-room pointer a join from a provider session records.
 #[derive(Clone, Copy)]

@@ -1,13 +1,14 @@
 //! `formation watch wait` argument mapping.
 
-use super::probe::ShellProbeRunner;
-use crate::command::common::probe::SignalGuard;
-use crate::output;
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::watch;
 use std::process::ExitCode;
 use std::time::Duration;
+
+use super::probe::ShellProbeRunner;
+use crate::command::common::probe::SignalGuard;
+use crate::output;
 
 /// Block until a caller-supplied probe returns new items or a read failure.
 #[derive(Args)]

@@ -1,10 +1,11 @@
 //! Roster detail arguments.
 
-use crate::output;
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::roster::{self, Command};
 use std::process::ExitCode;
+
+use crate::output;
 
 /// Show a room's roster and seat presence.
 #[derive(Args)]

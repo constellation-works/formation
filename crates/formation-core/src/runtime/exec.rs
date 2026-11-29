@@ -1,10 +1,11 @@
 //! Every app enters through the same composition, dispatch and audit boundary.
 
+use cw_base::Error;
+
 use super::Ctx;
 use super::audit::AuditGuard;
 use crate::composition::Caller;
 use crate::{Env, composition};
-use cw_base::Error;
 
 pub(crate) enum RoomAccess<'a> {
     None,

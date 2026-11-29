@@ -1,15 +1,18 @@
 //! Room-scoped authority grants, withholds, effective lists and checks.
 
 pub mod catalog;
-
 mod house;
-
 mod load;
-
 mod rule;
-
 #[cfg(test)]
 mod tests;
+
+use cw_base::{Error, Kind};
+use formation_store::contract::{
+    ADMIRAL, GrantOrigin as Origin, GrantRecord, HouseClass, NewGrant, RevokeStatus, rfc3339,
+};
+use formation_store::{RosterSeat, Snapshot, Store, Tx};
+use std::collections::HashSet;
 
 use crate::Env;
 use crate::composition::Caller;
@@ -17,16 +20,11 @@ use crate::runtime;
 use crate::runtime::App;
 use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
+
 pub use catalog::{CATALOG, ClassSpec, DefaultHolder};
-use cw_base::{Error, Kind};
-use formation_store::contract::{
-    ADMIRAL, GrantOrigin as Origin, GrantRecord, HouseClass, NewGrant, RevokeStatus, rfc3339,
-};
 pub use formation_store::contract::{GrantEffect, GrantLifetime, GrantOrigin, GrantTargetKind};
-use formation_store::{RosterSeat, Snapshot, Store, Tx};
 pub use load::Loaded;
 pub use rule::{ALL_WORKSPACES, EffectiveEntry, EffectiveSeat};
-use std::collections::HashSet;
 
 /// A grant operation.
 pub enum Command<'a> {

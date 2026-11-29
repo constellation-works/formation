@@ -1,10 +1,11 @@
 //! `formation watch pause` argument mapping.
 
-use crate::output;
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::watch::set;
 use std::process::ExitCode;
+
+use crate::output;
 
 /// Keep a watch but stop reading it.
 #[derive(Args)]

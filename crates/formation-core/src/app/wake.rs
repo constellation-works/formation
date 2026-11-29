@@ -1,9 +1,10 @@
 //! Best-effort wake after committing new mail.
 
-use crate::composition::is_hook_room;
-use crate::runtime::Ctx;
 use cw_base::Error;
 use formation_store::SessionId;
+
+use crate::composition::is_hook_room;
+use crate::runtime::Ctx;
 
 pub(super) fn after_commit(ctx: &Ctx<'_>, recipient: &str, queue: &dyn Fn(&str) -> bool) {
     match claim(ctx, recipient) {

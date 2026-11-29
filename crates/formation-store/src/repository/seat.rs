@@ -1,9 +1,10 @@
 //! Seat bindings and last-seen timestamps.
 
-use crate::contract::{HookProvider, Mailbox, SessionId};
-use crate::error;
 use cw_base::Error;
 use cw_sqlite::rusqlite::{Connection, OptionalExtension, params};
+
+use crate::contract::{HookProvider, Mailbox, SessionId};
+use crate::error;
 
 /// Seats visible in a committed read.
 pub struct SeatsRead<'a> {

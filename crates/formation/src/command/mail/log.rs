@@ -1,10 +1,11 @@
 //! Read-only room history arguments.
 
-use crate::output::{self, Mode};
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::mail::{self, Command, LogOptions};
 use std::process::ExitCode;
+
+use crate::output::{self, Mode};
 
 /// List room mail, newest first.
 #[derive(Args)]

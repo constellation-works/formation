@@ -1,5 +1,11 @@
 //! Commit each request change and its envelope together, then run the normal mail wake.
 
+use cw_base::Error;
+use formation_store::contract::{ADMIRAL, Request, RequestAdvice, RequestSettlement, RequestState};
+use formation_store::{RosterSeat, Tx};
+use std::path::Path;
+use time::OffsetDateTime;
+
 use super::rule::{self, Failure};
 use super::{Action, Change, Open};
 use crate::app::grant;
@@ -7,11 +13,6 @@ use crate::app::mail::{Outcome as MailOutcome, SeatRef, send};
 use crate::app::wake;
 use crate::composition::Caller;
 use crate::runtime::Ctx;
-use cw_base::Error;
-use formation_store::contract::{ADMIRAL, Request, RequestAdvice, RequestSettlement, RequestState};
-use formation_store::{RosterSeat, Tx};
-use std::path::Path;
-use time::OffsetDateTime;
 
 struct Mutation<'a> {
     tx: &'a Tx<'a>,

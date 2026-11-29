@@ -1,9 +1,10 @@
-use super::thread::Threads;
-use super::{ADMIRAL, Error, LogOptions, Outcome, SeatRef, Store, refused};
 use formation_store::{LogQuery, Snapshot};
 use std::collections::HashMap;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
+
+use super::thread::Threads;
+use super::{ADMIRAL, Error, LogOptions, Outcome, SeatRef, Store, refused};
 
 pub(in crate::app) fn caller(
     snapshot: &Snapshot,

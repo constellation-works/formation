@@ -1,10 +1,11 @@
 //! Room listing arguments.
 
-use crate::output;
 use clap::{Args, ValueEnum};
 use formation_core::Env;
 use formation_core::app::roster::{self, Command, Status};
 use std::process::ExitCode;
+
+use crate::output;
 
 /// List rooms in the Formation home, newest first.
 #[derive(Args)]

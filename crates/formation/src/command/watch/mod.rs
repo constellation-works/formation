@@ -1,23 +1,14 @@
 //! Convert `formation watch` CLI arguments into watch application commands.
 
 mod add;
-
 mod check;
-
 mod list;
-
 mod pause;
-
 mod probe;
-
 mod remove;
-
 mod resume;
-
 mod run;
-
 mod stop;
-
 mod wait;
 
 use clap::{Args, Subcommand};

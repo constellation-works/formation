@@ -10,8 +10,9 @@ use cw_testkit::{Goldens, TempRoot, redact_timestamps};
 use std::io::Write;
 use std::process::{Output, Stdio};
 use std::time::Duration;
-use support::SpawnedChild;
 use unicode_width::UnicodeWidthStr;
+
+use support::SpawnedChild;
 
 const EXAMPLE: &[u8] = include_bytes!("../../../examples/roster.json");
 

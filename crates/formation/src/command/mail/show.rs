@@ -1,10 +1,11 @@
 //! Read one envelope.
 
-use crate::output::{self, Mode};
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::mail::{self, Command};
 use std::process::ExitCode;
+
+use crate::output::{self, Mode};
 
 /// Show an envelope and its thread in full.
 #[derive(Args)]

@@ -1,9 +1,10 @@
 //! Append-only command outcomes.
 
+use cw_sqlite::rusqlite::{Connection, OptionalExtension};
+
 use crate::contract::AuditEvent;
 use crate::error;
 use crate::error::Failure;
-use cw_sqlite::rusqlite::{Connection, OptionalExtension};
 
 /// Audit records inside one write.
 pub struct Audit<'a> {

@@ -3,7 +3,6 @@
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
-
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{File, Item, ItemImpl, ItemMod, ItemTrait, ItemUse, UseTree};
@@ -15,32 +14,67 @@ struct Source<'a> {
 }
 
 impl Source<'_> {
+    fn blank_lines(&self, previous: usize, next: usize) -> usize {
+        let Some(gap) = self.lines.get(previous..next - 1) else {
+            return 0;
+        };
+        let mut blanks = 0;
+        let mut comment_depth = 0;
+
+        // Between item spans, only whitespace and comments remain.
+        for line in gap {
+            if comment_depth == 0 && line.trim().is_empty() {
+                blanks += 1;
+            }
+            let mut rest = line.as_bytes();
+            while let [first, second, tail @ ..] = rest {
+                match (*first, *second) {
+                    (b'/', b'/') if comment_depth == 0 => break,
+                    (b'/', b'*') => comment_depth += 1,
+                    (b'*', b'/') if comment_depth > 0 => comment_depth -= 1,
+                    _ => {
+                        rest = &rest[1..];
+                        continue;
+                    }
+                }
+                rest = tail;
+            }
+        }
+        blanks
+    }
+
     fn report(&mut self, line: usize, message: &str) {
         self.failures
             .push(format!("{}:{line}: {message}", self.path.display()));
     }
 
     fn separate(&mut self, previous: usize, next: usize) {
-        if previous > 0
-            && next > previous
-            && !self.lines[previous..next - 1]
-                .iter()
-                .any(|line| line.trim().is_empty())
-        {
+        if previous > 0 && next > previous && self.blank_lines(previous, next) == 0 {
             self.report(next, "missing blank line before item");
         }
     }
 
     fn items(&mut self, mut previous: usize, items: &[Item]) {
         let mut was_import = false;
+        let mut was_mod_declaration = false;
 
         for item in items {
             let import = matches!(item, Item::Use(_));
-            if !(import && was_import) {
-                self.separate(previous, item.span().start().line);
+            let mod_declaration = matches!(item, Item::Mod(module) if module.content.is_none());
+            let mut start = item.span().start().line;
+            while start > previous + 1 && self.lines[start - 2].trim_start().starts_with("//") {
+                start -= 1;
+            }
+            if mod_declaration && was_mod_declaration {
+                if self.blank_lines(previous, start) > 1 {
+                    self.report(start, "more than one blank line inside mod block");
+                }
+            } else if !(import && was_import) {
+                self.separate(previous, start);
             }
             previous = item.span().end().line;
             was_import = import;
+            was_mod_declaration = mod_declaration;
         }
     }
 
@@ -205,5 +239,29 @@ fn grouped_imports_and_adjacent_methods_are_reported() -> Result<(), Box<dyn Err
             .iter()
             .any(|failure| failure.contains("fixture.rs:8: missing blank"))
     );
+    Ok(())
+}
+
+#[test]
+fn mod_declarations_form_a_block() -> Result<(), Box<dyn Error>> {
+    for (fixture, expected) in [
+        ("mod a;\n/// B\n#[cfg(test)]\nmod b;\n\nfn f() {}", 0),
+        ("mod a;\n\nmod b;", 0),
+        ("mod a; mod b;", 0),
+        ("mod a;\n/* B\n\n/* nested */\n\n*/\nmod b;", 0),
+        ("mod a;\n\n\nmod b;", 1),
+        ("mod a;\n// B\nmod b;\nfn f() {}", 1),
+        ("fn f() {}\n// A\nmod a;", 1),
+        ("fn f() {}\n/* A\n\n*/\nmod a;", 1),
+    ] {
+        let mut failures = Vec::new();
+        let mut check = Source {
+            lines: fixture.lines().collect(),
+            path: Path::new("fixture.rs"),
+            failures: &mut failures,
+        };
+        check.visit_file(&syn::parse_file(fixture)?);
+        assert_eq!(failures.len(), expected, "{fixture}: {failures:?}");
+    }
     Ok(())
 }

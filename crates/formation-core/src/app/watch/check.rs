@@ -1,11 +1,12 @@
 //! Dry-run one watch command: run it once, parse what it prints, and change nothing in the room.
 
-use super::{Error, ProbeLimits, ProbeOutput, ProbeRunner, refused, rule, set};
-use crate::Env;
-use crate::runtime::{self, App, Ctx, RoomAccess};
 use std::marker::PhantomData;
 use std::path::Path;
 use std::time::Duration;
+
+use super::{Error, ProbeLimits, ProbeOutput, ProbeRunner, refused, rule, set};
+use crate::Env;
+use crate::runtime::{self, App, Ctx, RoomAccess};
 
 /// A dry run of one watch command.
 pub struct Command<'a> {
