@@ -2,7 +2,7 @@
 title: "Overview: session formations"
 owner: claude
 created_date: 2026-11-15
-updated_date: 2026-11-25
+updated_date: 2026-11-29
 status: Accepted
 feature: formation
 doc_role: overview
@@ -13,7 +13,7 @@ summary: "Overview: named line-ups of Claude desktop sessions that a lead sessio
 
 # Overview: session formations
 
-The [shift-messaging design](../shift-messaging/1_scope.md) covers the inbox and desktop delivery criteria.
+The [shift-messaging design](../shift-messaging/2_design.md) covers the inbox and desktop delivery criteria.
 
 Bearing: Daniel approved this design on 2026-11-15 and commissioned the first skill. The parts
 already exist. The Claude desktop app lets a session start

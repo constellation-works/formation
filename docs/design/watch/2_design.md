@@ -1,48 +1,17 @@
 ---
-title: Formation — Watch set
+title: Formation — Watch set design
 owner: claude
-created_date: 2026-11-26
-updated_date: 2026-11-26
+created_date: 2026-11-29
+updated_date: 2026-11-29
 status: Accepted
 feature: watch
-doc_role: scope
-summary: A watch set kept in the room that seats change while it runs, one reader with standbys, and a command that lists what is being watched.
-stage: building
-next: Build the probe check, then the stopped-reader hook.
+doc_role: design
+summary: The room watch set, leased reader and standbys, probe contract, notices and verification.
 ---
 
-# Formation — Watch set
+# Formation — Watch set design
 
-Daniel approved this shape on 2026-11-26 ([Decided](#decided)). The room stores the watch set and runs it with a leased reader and standbys.
-
-## Problem
-
-`formation watch` already runs any command as a probe and mails a seat what is new ([shift messaging](../shift-messaging/1_scope.md#watch), [usage](../../usage.md#watching)). The plugin ships two probes: Orbit attention for a workspace, and red CI on a repository's base branch and open pull requests. A seat can write a script and watch it today.
-
-Daniel, 2026-11-26 (UTC), in the designer's chat: "formation watch direly needs dynamic watch capability. right now, it can only watch mailbox, correct? for the squad to be effective, they would able to watch change detections in orbit.attention, red CI checks of PR's in selected repo, etc. it should be dynamic enough such that agent can write up a script and watch over a set of things."
-
-The probes he asks for exist, and he could not tell. The formation of that day showed why:
-
-| Observed on 2026-11-26 | Cause |
-| --- | --- |
-| Daniel took `watch` for a mailbox reader | No command shows what a room watches. The room stores what was sent and never which watches exist |
-| One watch process was running for three captains, started by a captain for itself | The plugin tells only a sentry to start one, and no sentry had joined the room. Nobody could see the gap |
-| The one running watch was started with `--timeout 3600` | When it ends, nothing restarts it and no seat is told |
-
-Reading the code adds four limits. No incident has shown them yet.
-
-1. **The probes are fixed at launch.** They are arguments of the process, so adding or dropping one means stopping and restarting it.
-2. **One interval and one recipient** serve every probe of a process.
-3. **A fingerprint is remembered for the life of the room.** Orbit hashes an attention item's condition state into its fingerprint. A condition that clears and returns in the same state is never sent again.
-4. **A trial run consumes what it finds.** Running a new probe once without `--to` hands its items over, so the real watch stays silent about them.
-
-## Goal
-
-- A seat adds, changes or drops a watch with one command while every other watch keeps running.
-- One command shows what the room watches, when each watch was last read, and whether anything is reading.
-- A reader that stops is noticed by the seats that depend on it within one of their turns.
-
-Out of scope: more than one machine, rules on who may add a watch (a room admits cooperating seats under one OS account), a model inside the watch, and new probes. A new thing to watch stays a new script.
+[Overview](1_overview.md) · [Decisions](4_decisions.md)
 
 ## Shape
 
@@ -156,7 +125,7 @@ A watch's mail carries text from outside the formation: a check's name, an atten
 
 ## Decided
 
-Daniel, 2026-11-26 (UTC), in the designer's chat, to "Approve the watch set design with my three recommended answers?": "Yes, all three".
+On 2026-11-26 (UTC) the operator approved all three recommendations.
 
 1. **The shape is the set in the room,** one reader with standbys, and `watch list`.
 2. **When no reader is left, the hooks tell the affected seats.** A reader started by a hook is trialled after the first build, and is added only if `gh` and `orbit` probes run in the hook's environment and the process outlives the hook.
@@ -190,8 +159,10 @@ Each through the built executable, as the watch tests are today.
 
 Then one formation day: every captain's watches appear in `watch list` at the start and at the close, and the day's stopped-reader lines are counted.
 
-Unresolved risks:
+## Concerns & Honest Limitations
 
 - **One environment for all probes.** A probe that passes `check` in its author's shell can fail in the reader's. The failure is visible, and the fix is the seat's own reader or a probe that finds its tools itself.
 - **A stored command runs later in another process.** Any process that can write the room can have the reader run a command. Today's room has the same boundary: every seat already runs a shell under the one OS account.
 - **A reader in a session's background shell lives as long as that shell.** How long each provider keeps one alive after a turn is not measured. The standbys and the stopped-reader line are the cover, and the formation day measures how often they are needed.
+
+## Task References

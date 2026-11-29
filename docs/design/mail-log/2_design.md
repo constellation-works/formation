@@ -1,38 +1,17 @@
 ---
-title: Formation — Mail log and status
+title: Formation — Mail log and status design
 owner: claude
-created_date: 2026-11-27
-updated_date: 2026-11-28
+created_date: 2026-11-29
+updated_date: 2026-11-29
 status: Accepted
 feature: mail-log
-doc_role: scope
-summary: The admiral reads every envelope in a room with one command, replies link into threads, and one status screen shows the room, his inbox and the latest mail.
-stage: building
-next: Build the read-only room status screen (build step 3).
+doc_role: design
+summary: Room and seat mail views, reply links, thread grouping and the read-only room status screen.
 ---
 
-# Formation — Mail log and status
+# Formation — Mail log and status design
 
-The operator approved this scope on 2026-11-27 ([Decided](#decided)). It builds on the admiral-seat scope, which makes a terminal call the admiral's.
-
-## Problem
-
-The operator cannot read what his seats said to each other without opening each chat.
-
-| Observed | Cause |
-| --- | --- |
-| 2026-11-27: one room held more than 120 envelopes, and no command listed them | `mail inbox` shows the caller's unacknowledged mail and `mail sent` the caller's own sends. Nothing reads the room |
-| Seats cite earlier mail in prose, by receipt number or by a made-up id | An envelope has a sender, a recipient, an id, a body and delivery times. It has no field for the mail it answers |
-| Seeing a shift at a glance takes a command per subject: seats, watches, and soon the roster and the requests | Each record has its own read command and nothing puts them on one screen |
-
-## Goal
-
-- One command lists a room's mail, newest first, for the admiral.
-- A reply is linked to what it answers, so a matter can be followed from its first message to its last.
-- One command prints the state of the current formation on one screen: the room, the seats, the admiral's inbox, the open requests and the latest mail.
-- Every view has a JSON form, so a pane or a window built later reads the same commands.
-
-Out of scope: a graphical view or a tmux layout (below), searching message text, and editing or deleting mail.
+[Overview](1_overview.md) · [Decisions](4_decisions.md)
 
 ## Shape
 
@@ -65,7 +44,7 @@ A thread is a set of envelopes that are linked. Nothing is guessed from ids or f
 | Link | Where it comes from |
 | --- | --- |
 | A reply | `mail send --re <receipt>` stores the receipt of the envelope it answers |
-| A request | Every envelope the request commands send carries its request ([delegated authority](../delegated-authority/1_scope.md#requests)) |
+| A request | Every envelope the request commands send carries its request ([delegated authority](../delegated-authority/2_design.md#requests)) |
 
 - **`--re` is optional** and takes a receipt the caller sent or received. An unknown receipt, or one the caller is no party to, is refused. The admiral may reply to any.
 - **`mail log --threads` prints one line per thread:** the latest activity, the seats in it, the count, the first message's first line, and how far the last envelope got. An envelope with no link is a thread of one.
@@ -138,3 +117,5 @@ The operator, 2026-11-27, approved the scope as drafted. The approval reached hi
 | A pane can read it | `status --json` and `mail log --json` carry every field the text shows |
 
 Not verified by a check: that the first line of a message says what matters. The log shows first lines because seats are told to lead with the outcome; a seat that buries it makes a poor line.
+
+## Task References

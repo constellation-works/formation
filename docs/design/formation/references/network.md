@@ -2,7 +2,7 @@
 title: "Reference: the session network"
 owner: claude
 created_date: 2026-11-16
-updated_date: 2026-11-26
+updated_date: 2026-11-29
 status: Draft
 feature: formation
 doc_role: reference
@@ -30,7 +30,7 @@ The chief sends work orders to captains. Each captain propagates those orders th
 
 ## Watch and dispatch
 
-A `formation watch` process runs attention, CI and other probes on an interval and mails findings on change. The [shift-messaging design](../../shift-messaging/1_scope.md#watch) describes probe output and deduplication. The process handles the timed reading, and a seat responds when it receives an item. A quiet workspace can wake its captain. A busy workspace can wake a sergeant at lower model and context cost. The [watch set scope](../../watch/1_scope.md) covers changing and listing the watches of a running room.
+A `formation watch` process runs attention, CI and other probes on an interval and mails findings on change. The [shift-messaging design](../../shift-messaging/2_design.md#watch) describes probe output and deduplication. The process handles the timed reading, and a seat responds when it receives an item. A quiet workspace can wake its captain. A busy workspace can wake a sergeant at lower model and context cost. The [watch set design](../../watch/2_design.md) covers changing and listing the watches of a running room.
 
 A captain or the chief can request a sentry when a squad needs someone to direct incoming work among its sergeants and lieutenants. Once the chief or Daniel approves the request, the captain can start it as a direct report. The sentry dispatches incoming work within its squad. Details of dispatch, recordkeeping and return routes are open below.
 
@@ -38,7 +38,7 @@ The chief's scheduled fallback check moves to change-detecting watch probes. The
 
 ## What it limits
 
-- Local Formation mail uses seat names, and mail delivery depends on the host's hooks and the exact receiving chat. The [shift-messaging trials](../../shift-messaging/1_scope.md#evidence) document the observed Claude and Codex behavior.
+- Local Formation mail uses seat names, and mail delivery depends on the host's hooks and the exact receiving chat. The [shift-messaging trials](../../shift-messaging/2_design.md#evidence) document the observed Claude and Codex behavior.
 - A mail receipt records delivery. The addressed seat's task records action or resolution.
 - The host controls native session starts, effort limits, detachment and turn-end notes. The original [unit design](../2_design.md#chain-of-command) describes those staffing relationships.
 - Local sessions and their watches depend on the host being available. A stopped or failed probe cannot establish a clean read.

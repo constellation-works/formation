@@ -2,7 +2,7 @@
 title: Formation — Shift messaging decisions
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-11-25
+updated_date: 2026-11-29
 status: Draft
 feature: shift-messaging
 doc_role: decisions
@@ -13,7 +13,7 @@ summary: Standing decisions for seat mail, starting with why a seat is a name an
 
 ## A seat is a name, not a credential
 
-**Recorded:** 2026-11 · Daniel, in the chief's chat, to "Drop the key files and let a seat be a name?": "yes to all."
+**Recorded:** 2026-11 · The operator approved dropping the key files and using seat names.
 
 ### Context
 
@@ -53,6 +53,14 @@ The alternative was to keep both spellings accepted as warning no-ops until a fi
 
 **Recorded:** 2026-11 · Approved shift-messaging hook design and command contract.
 
+**Code anchors:** `crates/formation/src/command/hook.rs::run`, `crates/formation/src/command/hook.rs::host_session`
+
 Claude Code interprets exit 2 as a request to wake or continue the session and reads the payload on stderr. The hook reserves that response for Claude Stop mail. Hook failures, including invalid command arguments and a failed write to the host, use exit 1 and a single diagnostic line. This adapts `STD-01@4 §R12`, `STD-01@4 §R13` and `STD-01@4 §R20` to that protocol.
 
 The host owns the input JSON and includes fields for other hook behaviors. Formation consumes `session_id` and the presence of `agent_id` and accepts the rest of the host document, under a narrow exception to `STD-01@4 §R29`. [Claude Code hooks](https://code.claude.com/docs/en/hooks), [Codex hooks](https://learn.chatgpt.com/docs/hooks)
+
+The alternative was to use the standard CLI exit codes and reject unrecognized input fields. That would prevent Claude Stop mail from waking the seat and make hooks fail when the host supplies fields Formation does not use.
+
+Cost: Hook exits and output need host-specific interpretation, and extra host fields receive no validation.
+
+## Task References
