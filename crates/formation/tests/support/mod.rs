@@ -1,5 +1,10 @@
 //! Own and reap processes started by CLI test fixtures.
 #![allow(clippy::unwrap_used, reason = "fixture failures should panic")]
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "a test helper runs the built binary and a pty; production code may not"
+)]
 
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};

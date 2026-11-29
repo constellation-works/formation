@@ -3,6 +3,10 @@
     clippy::unwrap_used,
     reason = "unrecoverable integration fixture errors"
 )]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test runs the built binary; production code may not"
+)]
 
 use cw_testkit::TempRoot;
 use serde_json::{Value, json};

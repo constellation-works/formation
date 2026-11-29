@@ -1,4 +1,8 @@
 //! Check the STD-12 rules that stable rustfmt and Clippy do not enforce.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test reads source files; production code reaches files through cw_fs"
+)]
 
 use std::error::Error;
 use std::fs;

@@ -33,6 +33,10 @@ pub(super) fn run(mut env: Env, explicit_room: bool, args: Join, mode: Mode) -> 
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "starts the scribe CLI, which Formation reaches only as a child process"
+)]
 fn run_scribe() -> Result<Vec<u8>, String> {
     let mut child = ProcessCommand::new("scribe")
         .args(["group", "list", "--json"])

@@ -15,7 +15,16 @@
 #      other dev edges are free. A crate without a policy fails the check, so
 #      a new member forces a decision. Needs cargo and jq.
 #   2. Module edges inside a crate, as grep and grouped-import bans over
-#      non-test sources.
+#      non-test sources. Only what a crate edge, item visibility and Clippy
+#      cannot state is here.
+#
+# Clippy states the file, environment, process and standard-stream boundaries
+# (STD-02 R3, R5, R6, R15): `clippy.toml` disallows the paths, `make clippy`
+# fails on a use outside the module that carries the reasoned
+# `#![expect(clippy::disallowed_methods, ...)]`, and the crate edges above ban
+# the rest (`tempfile`, `rustix`, `cw_fs` and `rusqlite` outside their crates).
+# This script holds the module rules and `std::net`, which has no
+# `disallowed-*` entry because no Formation crate may name it at all.
 #
 # The layer order is written down in ARCHITECTURE.md; change it and this
 # script in the same commit (STD-02 R6).
@@ -219,15 +228,15 @@ STORE=crates/formation-store/src
 CORE=crates/formation-core/src
 CLI=crates/formation/src
 
-# Store: no code here names a file, process or network primitive; it reaches
-# private seat credentials through the kit's cw-fs and the inbox
-# database through the kit's cw-sqlite. driver/ sets each mechanism up and
+# Store: no code here names a network primitive (files and processes are
+# Clippy's); it reaches private seat credentials through the kit's cw-fs and
+# the inbox database through the kit's cw-sqlite. driver/ sets each mechanism up and
 # returns its handle; repository/ holds each record's use of it (its SQL and
 # row mapping); audit events are another kind of stored record;
 # contracts are shapes that know nothing of how they are stored and hold no
 # rule (R4).
-ban "$STORE"         'std::(fs|net|process)|tempfile::|rustix::'           "the store reaches files through cw_fs"
-ban_import "$STORE"  'std' 'fs|net|process'                                "the store reaches files through cw_fs"
+ban "$STORE"         'std::net'                                            "no crate of Formation opens a network socket"
+ban_import "$STORE"  'std' 'net'                                           "no crate of Formation opens a network socket"
 ban "$STORE/contract/audit.rs" 'cw_fs::|cw_sqlite\b'                           "audit contracts must not do I/O"
 ban "$STORE/contract" 'crate::(db|driver|repository|store|Store)|super::super::|cw_fs::|cw_sqlite\b|rusqlite\b' "contracts are record shapes; they must not import db, the driver, repository, the store, file access or SQLite"
 ban_import "$STORE/contract" 'crate' 'db|driver|repository|store|Store'    "contracts are record shapes; they must not import db, the driver, repository or the store"
@@ -258,25 +267,16 @@ fi
 # No mechanism in the store's public surface: a public item names no
 # rusqlite or cw_sqlite type. (A pub(crate) item may.)
 ban "$STORE"         '^[[:space:]]*pub[[:space:]]+(fn|struct|enum|type|use|const|static|trait)[^;{]*(rusqlite|cw_sqlite|Connection|Transaction|Reader|\bDb\b)' "the store's public surface names no rusqlite or cw_sqlite type"
-# The store receives a resolved root (R3).
-ban "$STORE"         'std::env\b|home_dir|current_dir'                      "the store crate must not read the environment or discover paths"
-ban_import "$STORE"  'std' 'env'                                           "the store crate must not read the environment or discover paths"
 
-# Core: apps, runtime and composition. Nothing in the core touches a file or
-# a process; it reaches the data directory through the store (R5).
-ban "$CORE"          'std::(fs|net|process)|tempfile::|rustix::|cw_fs\b|cw_sqlite\b|rusqlite\b'  "the core reaches files only through formation-store"
+# Core: apps, runtime and composition. Nothing in the core touches a file, a
+# process or the environment outside composition.rs (Clippy); it reaches the
+# data directory through the store (R5).
+ban "$CORE"          'std::net'                                            "no crate of Formation opens a network socket"
 # The record-access seam: the core reaches a record only through
 # snapshot.<record>() and tx.<record>(), never a repository by its path.
 ban "$CORE"          'formation_store::repository\b'                       "the core reaches a record through snapshot.<record>() or tx.<record>(), never formation_store::repository"
 ban_import "$CORE"   'formation_store' 'repository'                         "the core reaches a record through snapshot.<record>() or tx.<record>(), never formation_store::repository"
-ban_import "$CORE"   'std' 'fs|net|process'                                "the core reaches files only through formation-store"
-# Only composition reads the host: environment variables and paths (R3).
-for path in "$CORE"/*; do
-  name=$(basename "$path")
-  case "$name" in composition.rs | tests) continue ;; esac
-  ban "$path" 'std::env\b|home_dir|current_dir'                             "core/$name: only composition.rs reads the environment or discovers paths"
-  ban_import "$path" 'std' 'env'                                           "core/$name: only composition.rs reads the environment or discovers paths"
-done
+ban_import "$CORE"   'std' 'net'                                           "no crate of Formation opens a network socket"
 # The runtime sits below the apps; apps depend on it, never the reverse (R1).
 ban "$CORE/runtime"  'crate::app'                                         "runtime must not import an app"
 ban_import "$CORE/runtime" 'crate' 'apps?'                                  "runtime must not import an app"
@@ -298,11 +298,10 @@ for rules in "$CORE"/app/*/rule.rs "$CORE"/app/*/rules; do
   ban_import "$rules" 'crate' 'runtime|composition'                       "${rules#"$CORE"/}: rules are pure functions over record shapes"
 done
 
-# Binary: argument declarations, the mapping to an app, rendering (R2). It
-# names only the core, and its handlers open no store and read no environment.
-ban "crates/formation" 'formation_store|cw_(base|fs|sqlite)\b|rusqlite\b'    "the binary names only formation-core"
-ban "$CLI/command"  'std::(env|fs)|Store\b|Runtime|Ctx\b'               "a command handler maps arguments to an app command; it reads no environment and opens no store"
-ban_import "$CLI/command" 'std' 'env|fs'                                  "a command handler maps arguments to an app command; it reads no environment and opens no store"
+# Binary: argument declarations, the mapping to an app, rendering (R2). Its
+# crate edge names only the core, and its handlers open no store (they read no
+# environment or file either, which Clippy checks).
+ban "$CLI/command"  'Store\b|Runtime|Ctx\b'                             "a command handler maps arguments to an app command and opens no store"
 # Rendering is derived from payloads only; it never reaches back up (R1).
 ban "$CLI/output"    'crate::(cli|command)'                                "output must not import cli or commands"
 ban_import "$CLI/output" 'crate' 'cli|command'                             "output must not import cli or commands"

@@ -8,6 +8,11 @@
     )
 )]
 #![cfg(unix)]
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "a test sets up fixture files and runs the built binary; production code may not"
+)]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -30,6 +35,20 @@ fn copy_script(name: &str, dest_root: &Path) -> PathBuf {
     fs::copy(&src, &dst).unwrap();
     fs::set_permissions(&dst, fs::Permissions::from_mode(0o755)).unwrap();
     dst
+}
+
+/// Runs a script the test just wrote. Another test thread may fork while the file is still open
+/// for writing, which makes the first `exec` fail with "Text file busy"; the file frees at once.
+fn run_script(script: &Path) -> std::process::Output {
+    for _ in 0..20 {
+        match Command::new(script).output() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            result => return result.unwrap(),
+        }
+    }
+    Command::new(script).output().unwrap()
 }
 
 #[test]
@@ -87,7 +106,7 @@ fn check_test_modules_fails_when_parent_lacks_mod_tests() {
     )
     .unwrap();
 
-    let out = Command::new(&script).output().unwrap();
+    let out = run_script(&script);
     assert_ne!(
         out.status.code(),
         Some(0),
@@ -102,21 +121,193 @@ fn check_test_modules_fails_when_parent_lacks_mod_tests() {
 }
 
 #[test]
-fn check_dependency_direction_catches_grouped_std_fs_import() {
+fn check_dependency_direction_catches_grouped_std_net_import() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let script = copy_script("check-dependency-direction.sh", root);
 
     let core = root.join("crates/formation-core/src");
     fs::create_dir_all(&core).unwrap();
-    fs::write(core.join("lib.rs"), "use std::{fmt, fs};\n").unwrap();
+    fs::write(core.join("lib.rs"), "use std::{fmt, net};\n").unwrap();
 
-    let out = Command::new(&script).output().unwrap();
+    let out = run_script(&script);
     assert!(!out.status.success());
     assert!(
         String::from_utf8_lossy(&out.stderr)
-            .contains("the core reaches files only through formation-store")
+            .contains("no crate of Formation opens a network socket")
     );
+}
+
+#[test]
+fn check_dependency_direction_leaves_clippys_file_and_environment_bans_to_clippy() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let script = copy_script("check-dependency-direction.sh", root);
+
+    // Clippy states these; a duplicate grep here would be a second, disagreeing rule.
+    let core = root.join("crates/formation-core/src");
+    fs::create_dir_all(&core).unwrap();
+    fs::write(
+        core.join("lib.rs"),
+        "use std::{env, fs};\npub fn f() { let _ = env::var(\"X\"); let _ = fs::read(\"y\"); }\n",
+    )
+    .unwrap();
+
+    let out = run_script(&script);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stderr.contains("crates/formation-core/src/lib.rs"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn check_terminal_guard_keeps_the_color_and_format_variables_in_the_output_layer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let script = copy_script("check-terminal-guard.sh", root);
+
+    let output = root.join("crates/formation/src/output");
+    fs::create_dir_all(&output).unwrap();
+    fs::write(
+        output.join("mod.rs"),
+        "pub const COLOR: &str = \"NO_COLOR\";\n",
+    )
+    .unwrap();
+    let out = run_script(&script);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let command = root.join("crates/formation/src/command");
+    fs::create_dir_all(&command).unwrap();
+    fs::write(
+        command.join("mod.rs"),
+        "pub const COLOR: &str = \"NO_COLOR\";\n",
+    )
+    .unwrap();
+    let out = run_script(&script);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("crates/formation/src/command/mod.rs"),
+        "{stderr}"
+    );
+}
+
+/// Runs `cargo clippy` over a throwaway library whose only configuration is this repository's
+/// `clippy.toml` and the print-macro denials of its workspace lint table.
+fn clippy_over(files: &[(&str, &str)]) -> std::process::Output {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::copy(repo_root().join("clippy.toml"), root.join("clippy.toml")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n\
+         [lints.clippy]\nprint_stdout = \"deny\"\nprint_stderr = \"deny\"\n",
+    )
+    .unwrap();
+    for (name, text) in files {
+        let path = root.join("src").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+        .args(["clippy", "--offline", "--quiet", "--", "-D", "warnings"])
+        .current_dir(root)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn clippy_rejects_a_stream_file_or_environment_access_outside_the_output_layer() {
+    let out = clippy_over(&[
+        ("lib.rs", "pub mod output;\npub mod report;\n"),
+        ("output/mod.rs", "//! The output layer.\n"),
+        (
+            "report.rs",
+            r#"use std::io::{self, IsTerminal, Write};
+
+pub fn report() {
+    let _ = writeln!(io::stdout().lock(), "result");
+    let _ = writeln!(std::io::stderr(), "diagnostic");
+    let _ = io::stdin().is_terminal();
+    let _ = std::fs::read_to_string("record");
+    let _ = std::env::var("HOME");
+    println!("direct");
+}
+"#,
+        ),
+    ]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for expected in [
+        "std::io::stdout",
+        "std::io::stderr",
+        "std::io::IsTerminal::is_terminal",
+        "std::fs::read_to_string",
+        "std::env::var",
+        "print_stdout",
+    ] {
+        assert!(stderr.contains(expected), "no {expected} in: {stderr}");
+    }
+}
+
+#[test]
+fn clippy_accepts_streams_in_the_output_layer_and_its_log_subscriber() {
+    let out = clippy_over(&[
+        ("lib.rs", "pub mod output;\n"),
+        (
+            "output/mod.rs",
+            r#"//! The output layer.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the one output layer owns the standard streams"
+)]
+
+pub mod logging;
+
+use std::io::{self, IsTerminal, Write};
+
+pub fn render() -> bool {
+    let _ = writeln!(io::stdout().lock(), "result");
+    let _ = writeln!(io::stderr().lock(), "diagnostic");
+    io::stdout().is_terminal()
+}
+"#,
+        ),
+        (
+            "output/logging.rs",
+            "pub fn writer() -> fn() -> std::io::Stderr {\n    std::io::stderr\n}\n",
+        ),
+    ]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn clippy_fails_an_exemption_the_module_no_longer_uses() {
+    let out = clippy_over(&[
+        ("lib.rs", "pub mod output;\n"),
+        (
+            "output/mod.rs",
+            r#"#![expect(
+    clippy::disallowed_methods,
+    reason = "the one output layer owns the standard streams"
+)]
+
+pub fn render() {}
+"#,
+        ),
+    ]);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("unfulfilled"), "{stderr}");
 }
 
 #[test]

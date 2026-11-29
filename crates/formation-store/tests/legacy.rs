@@ -1,5 +1,11 @@
 //! Exercise the shipped unversioned SQLite format at the public store boundary.
 
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "a test sets up and reads back fixture files; production code uses cw_fs"
+)]
+
 use cw_sqlite::rusqlite::Connection;
 use formation_store::contract::{HookProvider, NewWatch, WatchHandover};
 use formation_store::{SessionId, Store};

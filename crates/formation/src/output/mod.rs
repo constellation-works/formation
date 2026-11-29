@@ -1,4 +1,12 @@
 //! Single owner of Formation's stdout, stderr, and diagnostic rendering.
+//!
+//! This layer alone writes the standard streams, asks whether one is a terminal
+//! and reads the output-format variable (STD-02 R15); `clippy.toml` refuses
+//! every other module. It also installs the log subscriber on stderr.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the one output layer owns stdout, stderr, terminal queries and the format variable"
+)]
 
 mod common;
 mod grant;

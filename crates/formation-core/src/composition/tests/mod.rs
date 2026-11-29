@@ -1,4 +1,8 @@
 #![allow(clippy::unwrap_used, reason = "fixture failures should panic")]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test reads fixture files back; production code reaches files through cw_fs"
+)]
 
 use formation_store::Store;
 use std::collections::BTreeMap;
