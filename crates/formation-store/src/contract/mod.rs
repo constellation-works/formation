@@ -9,7 +9,7 @@ mod watch;
 
 use std::fmt;
 
-pub use audit::{AuditEvent, AuditStatus};
+pub use audit::{AuditEvent, AuditInput, AuditStatus};
 pub use grant::{
     GrantEffect, GrantLifetime, GrantOrigin, GrantRecord, GrantTargetKind, HouseClass, NewGrant,
     RevokeStatus,
@@ -24,7 +24,8 @@ pub use watch::{
 pub const ADMIRAL: &str = "admiral";
 
 /// Provider observed in a host hook for a session binding.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum HookProvider {
     /// Claude Code.
     Claude,

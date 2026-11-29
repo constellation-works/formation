@@ -5,11 +5,12 @@ mod rule;
 
 use cw_base::Error;
 use formation_store::Snapshot;
+use formation_store::contract::AuditInput;
 
 use crate::Env;
 use crate::composition::Caller;
 use crate::runtime;
-use crate::runtime::{App, Ctx, RoomAccess};
+use crate::runtime::{App, AuditAction, Ctx, RoomAccess};
 
 pub use formation_store::contract::{
     Request, RequestAdvice, RequestOption, RequestSettlement, RequestState,
@@ -126,18 +127,13 @@ impl<'a> App for RequestApp<'a> {
         RoomAccess::OptionalMember
     }
 
-    fn audit(cmd: &Command<'a>) -> Option<&'static str> {
+    fn audit(cmd: &Command<'a>) -> Option<AuditAction> {
         match cmd {
-            Command::Change { change, .. } => Some(match change {
-                Change::Open(_) => "request open",
-                Change::Existing { action, .. } => match action {
-                    Action::Advise { .. } => "request advise",
-                    Action::Settle { .. } => "request settle",
-                    Action::Pass { .. } => "request pass",
-                    Action::Reopen { .. } => "request reopen",
-                },
-            }),
-            Command::Carry(_) => Some("request carry"),
+            Command::Change { change, .. } => Some(audit_change(change)),
+            Command::Carry(_) => Some(AuditAction::new(
+                "request carry",
+                [("from", AuditInput::Redacted)],
+            )),
             Command::List(_) | Command::Show(_) => None,
         }
     }
@@ -178,6 +174,61 @@ impl<'a> App for RequestApp<'a> {
 /// Run a request operation and hand its typed result to the surface.
 pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Outcome, Error>) -> R) -> R {
     runtime::exec::<RequestApp<'_>, R>(env, cmd, finish)
+}
+
+fn audit_change(change: &Change) -> AuditAction {
+    match change {
+        Change::Open(open) => AuditAction::new(
+            "request open",
+            [
+                ("class", AuditInput::Redacted),
+                ("record", AuditInput::Redacted),
+                ("ask", AuditInput::Redacted),
+                ("options", AuditInput::Redacted),
+                ("recommendation", AuditInput::Redacted),
+                ("blocking", AuditInput::Flag(open.blocking)),
+                (
+                    "workspace",
+                    AuditInput::redacted_if(open.workspace.is_some()),
+                ),
+                ("settle", AuditInput::redacted_if(open.settle.is_some())),
+            ],
+        ),
+        Change::Existing { action, .. } => match action {
+            Action::Advise { .. } => AuditAction::new(
+                "request advise",
+                [
+                    ("id", AuditInput::Redacted),
+                    ("option", AuditInput::Redacted),
+                    ("note", AuditInput::Redacted),
+                ],
+            ),
+            Action::Settle { note, source, .. } => AuditAction::new(
+                "request settle",
+                [
+                    ("id", AuditInput::Redacted),
+                    ("option", AuditInput::Redacted),
+                    ("note", AuditInput::redacted_if(note.is_some())),
+                    ("source", AuditInput::redacted_if(source.is_some())),
+                ],
+            ),
+            Action::Pass { option, note } => AuditAction::new(
+                "request pass",
+                [
+                    ("id", AuditInput::Redacted),
+                    ("option", AuditInput::redacted_if(option.is_some())),
+                    ("note", AuditInput::redacted_if(note.is_some())),
+                ],
+            ),
+            Action::Reopen { admiral } => AuditAction::new(
+                "request reopen",
+                [
+                    ("id", AuditInput::Redacted),
+                    ("admiral", AuditInput::Flag(*admiral)),
+                ],
+            ),
+        },
+    }
 }
 
 fn read_snapshot(ctx: &Ctx<'_>) -> Result<Snapshot, Error> {

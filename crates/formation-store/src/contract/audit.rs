@@ -1,14 +1,15 @@
 //! The audit log's record shape.
 //!
-//! The core's audit guard builds one [`AuditEvent`] per mutating command;
-//! read-only commands are never audited, because they must not write
-//! (STD-01 R31). An event holds stable identifiers only: the actor, the
-//! command path, the record it acted on, the outcome and a stable error code.
-//! Never argument values or error text, which can carry note contents or
-//! paths (STD-05 R13). The audit repository owns persistence.
+//! The core's audit boundary records command and hook-delivery outcomes.
+//! An event holds stable identifiers and structured input evidence (STD-08 R11).
+//! Free-form input values and error text stay out of the record (STD-05 R13).
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::time::Duration;
 use time::OffsetDateTime;
+
+use super::HookProvider;
 
 /// How an audited command ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,6 +20,36 @@ pub enum AuditStatus {
     /// The command returned an error, or never reported a result (a panic or
     /// an early return), which reads as failure, never as success (STD-02 R29).
     Failure,
+}
+
+/// The evidence retained for a named audit input.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuditInput {
+    /// A supplied value withheld from the audit log.
+    Redacted,
+    /// An optional input whose value was omitted.
+    Absent,
+    /// A numeric record identifier.
+    Integer(i64),
+    /// A typed command flag.
+    Flag(bool),
+    /// A wait or interval.
+    Duration(Duration),
+    /// The host provider for a hook delivery.
+    Provider(HookProvider),
+}
+
+impl AuditInput {
+    /// Record only whether a protected optional input was supplied.
+    #[must_use]
+    pub fn redacted_if(present: bool) -> Self {
+        if present {
+            Self::Redacted
+        } else {
+            Self::Absent
+        }
+    }
 }
 
 /// One audited command.
@@ -38,6 +69,9 @@ pub struct AuditEvent {
     pub terminal: bool,
     /// The command path, such as `note add`.
     pub command: String,
+    /// Evidence keyed by input name. `None` denotes a row written before inputs were recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<BTreeMap<String, AuditInput>>,
     /// How it ended.
     pub status: AuditStatus,
     /// The id of the record it acted on, when it names one.
