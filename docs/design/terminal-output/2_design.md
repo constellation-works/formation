@@ -17,7 +17,7 @@ Out of scope: JSON output, the piped default of a command, what a command reads 
 
 ## 1. House rules
 
-These hold for every human view. Each exists because of a row in the table above.
+These hold for every human view. Each exists because of a row in the [overview's table](1_overview.md#1-motivation).
 
 1. **A table fits the terminal.** Each column is declared fixed, number or prose. Fixed and number columns keep their natural width. Prose columns share what is left and are cut at the tail with one `…`. When the fixed columns alone are wider than the terminal, optional columns are dropped from the right, in an order the command declares, and stderr names them.
 2. **No width, no cut.** The width comes from `COLUMNS`, then from the terminal. When neither gives one, nothing is cut. Piped and JSON output are never cut.
