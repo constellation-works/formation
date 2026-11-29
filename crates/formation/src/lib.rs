@@ -11,6 +11,10 @@ use command::Command;
 use command::common::codex_wake;
 
 /// Run Formation using one snapshot of its environment.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the composition root reads the arguments and the wake children's variables once"
+)]
 pub fn run(env: formation_core::Env) -> ExitCode {
     let args = match cli::Cli::try_parse() {
         Ok(args) => args,

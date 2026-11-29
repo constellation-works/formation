@@ -3,6 +3,11 @@
     clippy::unwrap_used,
     reason = "failed integration fixtures should panic"
 )]
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "a test sets up fixture files and runs the built binary; production code may not"
+)]
 
 mod support;
 

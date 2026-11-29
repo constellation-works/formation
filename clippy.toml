@@ -15,3 +15,66 @@ module-item-order-groupings = [
 ]
 # STD-12 R23: struct literals list fields in declaration order (named or shorthand).
 check-inconsistent-struct-field-initializers = true
+
+# STD-02 R6 and R15: the stream, file, environment and process boundaries,
+# resolved by Clippy however the code spells the path. `cargo clippy
+# --all-targets -- -D warnings` (`make clippy`) fails on any use outside the
+# module that owns the boundary, so the source scripts keep only the rules a
+# path cannot state.
+#
+# Files belong to the kit's cw_fs, reached through formation-store, so no
+# shipped module is exempt from the file entries. The remaining entries name
+# the one module that owns each boundary, and that module carries a
+# module-level `#![expect(clippy::disallowed_methods, reason = "...")]`: the
+# CLI's `output/` layer for the standard streams, terminal queries and the
+# output-format variable, `composition.rs` for the core's environment, and the
+# four modules that start a probe or a wake child. A test target that sets up
+# fixture files or runs the built binary says so in its own `#![expect]`.
+disallowed-types = [
+  { path = "std::fs::File", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::OpenOptions", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::ReadDir", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::DirEntry", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::DirBuilder", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::Metadata", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::Permissions", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::FileType", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::process::Child", reason = "start a child only in an adapter module that carries an #![expect] for it" },
+]
+disallowed-methods = [
+  { path = "std::fs::canonicalize", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::copy", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::create_dir", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::create_dir_all", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::exists", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::hard_link", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::metadata", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::read", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::read_dir", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::read_link", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::read_to_string", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::remove_dir", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::remove_dir_all", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::remove_file", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::rename", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::set_permissions", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::soft_link", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::symlink_metadata", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::fs::write", reason = "file access goes through cw_fs in formation-store" },
+  { path = "std::io::stdout", reason = "only the CLI's output layer (crates/formation/src/output) writes stdout; return a payload for it to render" },
+  { path = "std::io::stderr", reason = "only the CLI's output layer (crates/formation/src/output) writes stderr; log through tracing" },
+  { path = "std::io::IsTerminal::is_terminal", reason = "only the CLI's output layer decides terminal behavior; read output::attached_to_terminal or the mode it resolves" },
+  { path = "std::env::var", reason = "read the environment only in the crate's composition root and pass the value in" },
+  { path = "std::env::var_os", reason = "read the environment only in the crate's composition root and pass the value in" },
+  { path = "std::env::vars", reason = "read the environment only in the crate's composition root and pass the values in" },
+  { path = "std::env::vars_os", reason = "read the environment only in the crate's composition root and pass the values in" },
+  { path = "std::env::args", reason = "read the arguments once, in the binary's run, and pass the parsed values in" },
+  { path = "std::env::args_os", reason = "read the arguments once, in the binary's run, and pass the parsed values in" },
+  { path = "std::env::current_dir", reason = "resolve the working directory in the composition root and pass it in" },
+  { path = "std::env::home_dir", reason = "resolve the home directory in the composition root and pass it in" },
+  { path = "std::process::Command::output", reason = "start a child only in an adapter module that carries an #![expect] for it" },
+  { path = "std::process::Command::status", reason = "start a child only in an adapter module that carries an #![expect] for it" },
+  { path = "std::process::Command::spawn", reason = "start a child only in an adapter module that carries an #![expect] for it" },
+  { path = "std::process::exit", reason = "return an ExitCode from main; exit skips destructors" },
+  { path = "std::process::abort", reason = "return an error; abort skips destructors" },
+]

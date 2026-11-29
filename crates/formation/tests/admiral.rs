@@ -1,6 +1,10 @@
 //! The admiral: a terminal call with no agent session, through independent CLI processes.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, reason = "fixture failures should panic")]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test sets up fixture files and runs the built binary; production code may not"
+)]
 
 #[allow(dead_code, reason = "this crate needs only the terminal helper")]
 mod support;

@@ -1,4 +1,11 @@
 //! Process environment captured once and composed per invocation.
+//!
+//! This is the one core module that reads the process environment (STD-02 R3);
+//! `clippy.toml` refuses every other read.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "the core's one read of the process environment, at its composition root"
+)]
 
 use cw_base::{Error, Kind};
 use formation_store::contract::ADMIRAL;

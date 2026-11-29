@@ -1,3 +1,9 @@
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "a test sets fixture file modes; production code reaches files through cw_fs"
+)]
+
 use cw_base::{Error, Kind};
 use formation_store::{SessionId, Store};
 
