@@ -1,3 +1,10 @@
+---
+type: guide
+summary: Command-by-command use of roster checks, the plugin install, the mailbox, hooks, watches and delegated authority.
+created_date: 2026-11-24
+updated_date: 2026-11-28
+---
+
 # Checking a shift roster
 
 Run `formation roster check < roster.json` for a count of seats and directed routes, or add `--json` for machine-readable output. It accepts one UTF-8 JSON document up to 256 KiB. Success exits 0. Invalid documents exit 1 with a diagnostic on stderr. Invalid CLI arguments exit 2.

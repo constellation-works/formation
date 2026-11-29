@@ -2,7 +2,7 @@
 title: Formation decisions
 owner: codex
 created_date: 2026-11-24
-updated_date: 2026-11-26
+updated_date: 2026-11-28
 status: Draft
 feature: formation
 doc_role: decisions
@@ -154,3 +154,17 @@ The operator, in the task that added mail output modes, asked for human and JSON
 ### Consequences
 
 Cost: a pipeline that wants fields from `who` or `inbox` reads JSON rather than `cut -f`. Revisit with a breaking-change notice under STD-01@4 §R35 if the piped default ever moves to tab-separated rows.
+
+## The changelog carries no frontmatter
+
+### Context
+
+STD-09@4 §R15 asks every root Markdown document for `type` and `summary` frontmatter. §R20 says a change never edits `CHANGELOG.md`; it is compiled at release time.
+
+### Decision
+
+`CHANGELOG.md` stays without frontmatter, and `scripts/generate-docs-index.py` lists it under a fixed summary. This deviates from STD-09@4 §R15 for that one file so that §R20 holds.
+
+### Consequences
+
+Cost: the index text for the changelog lives in the generator, not in the file. Revisit when release compilation writes frontmatter.

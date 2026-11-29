@@ -1,4 +1,4 @@
-.PHONY: help build test goldens fmt fmt-check clippy deny structure standards-check docs-check feature-board ci-fast ci-lint ci install update-plugins clean
+.PHONY: help build test goldens fmt fmt-check clippy deny structure standards-check docs-check docs-index feature-board ci-fast ci-lint ci install update-plugins clean
 
 CARGO ?= cargo
 # Every build uses the committed Cargo.lock as is; a stale lock fails instead
@@ -33,6 +33,7 @@ help:
 	@echo "  make goldens UPDATE=1 Regenerate goldens after an intended surface change"
 	@echo "  make standards-check  Run the vendored standards check (docs/standards/check.sh)"
 	@echo "  make feature-board    Regenerate the design feature board"
+	@echo "  make docs-index       Regenerate docs/INDEX.md from document summaries"
 	@echo "  make ci               Everything above; what CI runs"
 	@echo "  make update-plugins   Install Formation and refresh its Claude, Codex, and Antigravity plugins"
 	@echo "  make build | fmt | install | clean"
@@ -129,6 +130,10 @@ docs-check:
 	python3 scripts/check-readme.py
 	python3 scripts/check-skill.py
 	python3 scripts/generate-feature-board.py --check
+	python3 scripts/generate-docs-index.py --check
+
+docs-index:
+	python3 scripts/generate-docs-index.py
 
 feature-board:
 	python3 scripts/generate-feature-board.py

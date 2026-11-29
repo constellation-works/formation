@@ -2,8 +2,10 @@
 title: Design Doc Conventions
 owner: claude
 created_date: 2026-11-24
-updated_date: 2026-11-25
+updated_date: 2026-11-28
 status: Accepted
+type: design
+summary: How feature design docs under docs/design are laid out, named and tracked.
 ---
 
 # Design Doc Conventions
