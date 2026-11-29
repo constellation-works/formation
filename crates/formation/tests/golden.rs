@@ -368,7 +368,9 @@ fn watch_list_output() {
         &["pause", "release", "--to", "orbit-0-capt"],
     );
 
-    let normalize = |text: String| redact_timestamps(&text).replace(cwd.to_str().unwrap(), "<cwd>");
+    let normalize = |text: String| {
+        redact_short_times(&redact_timestamps(&text)).replace(cwd.to_str().unwrap(), "<cwd>")
+    };
     goldens
         .check(
             "output/watch-list.txt",
@@ -378,7 +380,10 @@ fn watch_list_output() {
     goldens
         .check(
             "output/watch-list.json",
-            &normalize(watch("scribe-0-capt", &["list", "--json"])),
+            &redact_timestamps(
+                &watch("scribe-0-capt", &["list", "--json"])
+                    .replace(cwd.to_str().unwrap(), "<cwd>"),
+            ),
         )
         .unwrap();
 }
@@ -432,7 +437,10 @@ fn watch_reader_list_output() {
         .check("output/watch-list-live.json", &normalize(live_json))
         .unwrap();
     goldens
-        .check("output/watch-list-live.txt", &normalize(watch(&["list"])))
+        .check(
+            "output/watch-list-live.txt",
+            &redact_short_times(&normalize(watch(&["list"]))),
+        )
         .unwrap();
 
     watch(&["stop"]);
@@ -447,7 +455,10 @@ fn watch_reader_list_output() {
         )
         .unwrap();
     goldens
-        .check("output/watch-list-stopped.txt", &stopped(&["list"]))
+        .check(
+            "output/watch-list-stopped.txt",
+            &redact_short_times(&stopped(&["list"])),
+        )
         .unwrap();
 }
 
@@ -903,9 +914,27 @@ fn request_output() {
     goldens
         .check("output/request-show.json", &normalize(out))
         .unwrap();
+    #[cfg(unix)]
+    {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command
+            .args(["request", "list", "--room", room])
+            .env("NO_COLOR", "1");
+        let output = support::on_terminal_sized(command, 120);
+        assert!(output.status.success(), "{}", output.stderr);
+        goldens
+            .check(
+                "output/request-list.txt",
+                &output.stdout.replace(id, "<request>"),
+            )
+            .unwrap();
+    }
     let shown = run(&["request", "show", id, "--room", room], b"");
     goldens
-        .check("output/request-show.txt", &normalize(shown))
+        .check(
+            "output/request-show.txt",
+            &redact_short_times(&normalize(shown)),
+        )
         .unwrap();
 }
 
@@ -1051,7 +1080,10 @@ fn roster_show_compares_planned_and_joined_without_touching_presence() {
     );
     let human = in_room(&root, &cwd, &["roster", "show", room]);
     goldens
-        .check("output/roster-show.txt", &redact_timestamps(&human))
+        .check(
+            "output/roster-show.txt",
+            &redact_short_times(&redact_timestamps(&human)),
+        )
         .unwrap();
     goldens
         .check(
@@ -1114,7 +1146,10 @@ fn roster_close_and_list_preserve_the_first_close_and_mail() {
 
     let show = in_room(&root, cwd, &["roster", "show", "earlier"]);
     goldens
-        .check("output/roster-show-closed.txt", &redact_timestamps(&show))
+        .check(
+            "output/roster-show-closed.txt",
+            &redact_short_times(&redact_timestamps(&show)),
+        )
         .unwrap();
     let show = in_room(&root, cwd, &["roster", "show", "earlier", "--json"]);
     let show: serde_json::Value = serde_json::from_str(&show).unwrap();
@@ -1163,7 +1198,10 @@ fn roster_close_and_list_preserve_the_first_close_and_mail() {
     let before = room_files(&cwd.join(".formation"));
     let list = in_room(&root, cwd, &["roster", "list"]);
     goldens
-        .check("output/roster-list.txt", &redact_timestamps(&list))
+        .check(
+            "output/roster-list.txt",
+            &redact_short_times(&redact_timestamps(&list)),
+        )
         .unwrap();
     let list = in_room(&root, cwd, &["roster", "list", "--json"]);
     goldens

@@ -1,5 +1,7 @@
 //! Grant command output: wire shapes and human tables.
 
+use super::common::{Mode, terminal};
+use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::app::grant::{EffectiveEntry, EffectiveSeat, GrantOrigin, GrantView, Outcome};
 use serde_json::{Value, json};
 use std::io::{self, Write};
@@ -34,11 +36,9 @@ pub(crate) fn room_list(grants: &[GrantView], json: bool) -> ExitCode {
     if grants.is_empty() {
         return ExitCode::SUCCESS;
     }
-    match write_room_table(&mut io::stdout().lock(), grants) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
-        Err(error) => super::common::error::failure(&error),
-    }
+    let mut sink = Sink::stdio(terminal::decide(Mode::Human));
+    let written = sink.emit(&(), |_| room_table(grants));
+    terminal::finish(sink, written)
 }
 
 pub(crate) fn seat_list(effective: &EffectiveSeat, json: bool) -> ExitCode {
@@ -55,11 +55,24 @@ pub(crate) fn seat_list(effective: &EffectiveSeat, json: bool) -> ExitCode {
     if effective.settles.is_empty() && effective.withheld.is_empty() {
         return ExitCode::SUCCESS;
     }
-    match write_seat_tables(&mut io::stdout().lock(), effective) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
-        Err(error) => super::common::error::failure(&error),
+    let mut sink = Sink::stdio(terminal::decide(Mode::Human));
+    let mut written = Ok(());
+    if !effective.settles.is_empty() {
+        written = sink.emit(&(), |_| effective_table(&effective.settles));
     }
+    if written.is_ok() && !effective.withheld.is_empty() {
+        written = sink.emit_text(&(), |_| {
+            if effective.settles.is_empty() {
+                "Withheld:".into()
+            } else {
+                "\nWithheld:".into()
+            }
+        });
+        if written.is_ok() {
+            written = sink.emit(&(), |_| effective_table(&effective.withheld));
+        }
+    }
+    terminal::finish(sink, written)
 }
 
 fn payload(out: &Outcome) -> Value {
@@ -155,7 +168,7 @@ fn effective_payload(entry: &EffectiveEntry) -> Value {
     })
 }
 
-fn write_room_table(out: &mut impl Write, grants: &[GrantView]) -> io::Result<()> {
+fn room_table(grants: &[GrantView]) -> Table {
     let rows: Vec<[String; 10]> = grants
         .iter()
         .map(|grant| {
@@ -173,23 +186,31 @@ fn write_room_table(out: &mut impl Write, grants: &[GrantView]) -> io::Result<()
             ]
         })
         .collect();
-    write_table(out, &ROOM_HEADER, &rows, &[0])
+    let mut table = Table::new(ROOM_HEADER.into_iter().enumerate().map(|(i, name)| {
+        let c = Column::new(name);
+        if i == 0 {
+            c.right()
+        } else if i == 9 {
+            c.truncatable()
+        } else {
+            c
+        }
+    }));
+    for row in rows {
+        table.push(row.map(Cell::new));
+    }
+    table
 }
 
-fn write_seat_tables(out: &mut impl Write, effective: &EffectiveSeat) -> io::Result<()> {
-    if !effective.settles.is_empty() {
-        let rows = effective_rows(&effective.settles);
-        write_table(out, &SEAT_HEADER, &rows, &[])?;
+fn effective_table(entries: &[EffectiveEntry]) -> Table {
+    let mut table = Table::new(SEAT_HEADER.into_iter().enumerate().map(|(i, name)| {
+        let column = Column::new(name);
+        if i == 4 { column.truncatable() } else { column }
+    }));
+    for row in effective_rows(entries) {
+        table.push(row.map(Cell::new));
     }
-    if !effective.withheld.is_empty() {
-        if !effective.settles.is_empty() {
-            writeln!(out)?;
-        }
-        writeln!(out, "Withheld:")?;
-        let rows = effective_rows(&effective.withheld);
-        write_table(out, &SEAT_HEADER, &rows, &[])?;
-    }
-    Ok(())
+    table
 }
 
 fn effective_rows(entries: &[EffectiveEntry]) -> Vec<[String; 5]> {
@@ -224,39 +245,4 @@ fn origin_cell(origin: GrantOrigin) -> &'static str {
 
 fn flags_cell(self_entered: bool) -> &'static str {
     if self_entered { "self-entered" } else { "-" }
-}
-
-fn write_table<const COLS: usize>(
-    out: &mut impl Write,
-    header: &[&str; COLS],
-    rows: &[[String; COLS]],
-    numeric: &[usize],
-) -> io::Result<()> {
-    let widths: Vec<usize> = (0..COLS)
-        .map(|column| {
-            rows.iter()
-                .map(|row| row[column].chars().count())
-                .chain([header[column].len()])
-                .max()
-                .unwrap_or(0)
-        })
-        .collect();
-    let header_row: [String; COLS] = header.map(str::to_owned);
-    for row in std::iter::once(&header_row).chain(rows) {
-        let mut line = String::new();
-        for (column, cell) in row.iter().enumerate() {
-            if column > 0 {
-                line.push_str("  ");
-            }
-            let width = widths[column];
-            let last = column + 1 == COLS;
-            match (numeric.contains(&column), last) {
-                (true, _) => line.push_str(&format!("{cell:>width$}")),
-                (false, true) => line.push_str(cell),
-                (false, false) => line.push_str(&format!("{cell:<width$}")),
-            }
-        }
-        writeln!(out, "{line}")?;
-    }
-    Ok(())
 }

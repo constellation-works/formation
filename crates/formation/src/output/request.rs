@@ -1,5 +1,8 @@
 //! Request records as structured JSON, detail text and list rows.
 
+use super::common::time::{short_time, today};
+use super::common::{Mode, terminal};
+use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::Error;
 use formation_core::app::request::{Outcome, Request, RequestAdvice, RequestOption};
 use formation_core::app::request::{RequestSettlement, RequestState};
@@ -136,8 +139,16 @@ pub(crate) fn write(result: Result<Outcome, Error>, json: bool) -> ExitCode {
                 return write_json(&payloads);
             }
 
-            let (stdout, terminal) = super::common::stdout();
-            finish_io(write_rows(&mut stdout.lock(), &payloads, terminal))
+            let (stdout, is_terminal) = super::common::stdout();
+            if !is_terminal {
+                return finish_io(write_rows(&mut stdout.lock(), &payloads));
+            }
+            if payloads.is_empty() {
+                return ExitCode::SUCCESS;
+            }
+            let mut sink = Sink::stdio(terminal::decide(Mode::Human));
+            let written = sink.emit(&(), |_| request_table(&payloads));
+            terminal::finish(sink, written)
         }
         Err(error) if json => super::error(&error),
         Err(error) => {
@@ -155,121 +166,113 @@ fn write_json(payload: &impl Serialize) -> ExitCode {
 }
 
 fn write_detail(out: &mut impl Write, record: &Payload<'_>) -> io::Result<()> {
-    writeln!(out, "Request: {}", record.id)?;
-    writeln!(out, "State: {}", record.state)?;
+    writeln!(
+        out,
+        "request   {}, {}{}",
+        record.id,
+        record.state,
+        if record.blocking { ", blocking" } else { "" }
+    )?;
     if let Some(holder) = record.holder {
-        writeln!(out, "Holder: {holder}")?;
+        writeln!(out, "holder    {holder}")?;
     }
-    writeln!(out, "Asker: {}", record.asker)?;
-    writeln!(out, "Class: {} ({})", record.class, record.workspace)?;
-    writeln!(out, "Record: {}", record.record)?;
-    writeln!(out, "Opened: {}", timestamp(record.opened_at)?)?;
-    writeln!(out, "Updated: {}", timestamp(record.updated_at)?)?;
-    writeln!(out, "Blocking: {}", record.blocking)?;
-    writeln!(out, "Ask: {}", record.ask)?;
+    writeln!(out, "asker     {}", record.asker)?;
+    writeln!(out, "class     {} ({})", record.class, record.workspace)?;
+    writeln!(out, "record    {}", record.record)?;
+    writeln!(
+        out,
+        "opened    {}, updated {}",
+        short_stamp(record.opened_at)?,
+        short_stamp(record.updated_at)?
+    )?;
+    writeln!(out, "ask       {}", record.ask)?;
     for option in record.options {
-        writeln!(out, "  {}: {}", option.label, option.text)?;
+        writeln!(out, "            {}  {}", option.label, option.text)?;
     }
-    writeln!(out, "Recommended by asker: {}", record.recommendation)?;
+    writeln!(out, "advice    asker recommends {}", record.recommendation)?;
     for advice in record.advice {
         writeln!(
             out,
-            "Advice from {} at {}: {}",
+            "advice    {} recommends {} at {}",
             advice.seat,
-            timestamp(advice.at)?,
-            advice.option
+            advice.option,
+            short_stamp(advice.at)?
         )?;
         if let Some(note) = &advice.note {
-            writeln!(out, "  {note}")?;
+            writeln!(out, "            {note}")?;
         }
     }
     for settlement in record.overturned {
-        writeln!(
-            out,
-            "Overturned settlement by {}{} at {}: {}",
-            settlement.seat,
-            if settlement.terminal {
-                " (from a terminal)"
-            } else {
-                ""
-            },
-            timestamp(settlement.at)?,
-            settlement.option
-        )?;
+        write_settlement(out, "overturned", settlement)?;
     }
     if let Some(settlement) = record.settlement {
-        writeln!(
-            out,
-            "Settled by {}{} at {}: {} (grant {})",
-            settlement.seat,
-            if settlement.terminal {
-                " (from a terminal)"
-            } else {
-                ""
-            },
-            timestamp(settlement.at)?,
-            settlement.option,
-            grant(settlement)
-        )?;
-        if let Some(source) = &settlement.source {
-            writeln!(out, "Source: {source}")?;
-            if let Some(entered_by) = &settlement.entered_by {
-                writeln!(out, "Entered by: {entered_by}")?;
-            } else if !settlement.terminal {
-                writeln!(out, "Entered by: none")?;
-            }
-        }
-        if let Some(limit) = &settlement.limit {
-            writeln!(out, "Limit: {}", limit.escape_debug())?;
-        }
-        if let Some(note) = &settlement.note {
-            writeln!(out, "Note: {note}")?;
-        }
+        write_settlement(out, "settled", settlement)?;
     }
     Ok(())
 }
 
-fn write_rows(out: &mut impl Write, records: &[Payload<'_>], terminal: bool) -> io::Result<()> {
-    if records.is_empty() {
-        return Ok(());
-    }
-    let rows: Vec<_> = records.iter().map(Payload::row).collect();
-    if !terminal {
-        for row in rows {
-            writeln!(out, "{}", row.join("\t"))?;
-        }
-        return Ok(());
-    }
-
-    let mut widths = HEADER.map(str::len);
-    for row in &rows {
-        for (width, cell) in widths.iter_mut().zip(row) {
-            *width = (*width).max(cell.chars().count());
-        }
-    }
-    write_row(out, HEADER, &widths)?;
-    for row in &rows {
-        write_row(out, row.each_ref().map(String::as_str), &widths)?;
-    }
-    Ok(())
-}
-
-fn write_row(
+fn write_settlement(
     out: &mut impl Write,
-    cells: [&str; HEADER.len()],
-    widths: &[usize; HEADER.len()],
+    label: &str,
+    settlement: &RequestSettlement,
 ) -> io::Result<()> {
-    let columns = cells.len();
-    for (index, (cell, width)) in cells.into_iter().zip(widths).enumerate() {
-        if index + 1 == columns {
-            writeln!(out, "{cell}")?;
-        } else if HEADER[index] == "GRANT" {
-            write!(out, "{cell:>width$}  ")?;
+    writeln!(
+        out,
+        "{label:<10}{}, by {}{} at {} (grant {})",
+        settlement.option,
+        settlement.seat,
+        if settlement.terminal {
+            " (from a terminal)"
         } else {
-            write!(out, "{cell:width$}  ")?;
+            ""
+        },
+        short_stamp(settlement.at)?,
+        grant(settlement)
+    )?;
+    if let Some(source) = &settlement.source {
+        writeln!(out, "source    {source}")?;
+        if let Some(entered_by) = &settlement.entered_by {
+            writeln!(out, "entered   {entered_by}")?;
+        } else if !settlement.terminal {
+            writeln!(out, "entered   none")?;
         }
     }
+    if let Some(limit) = &settlement.limit {
+        writeln!(out, "limit     {}", limit.escape_debug())?;
+    }
+    if let Some(note) = &settlement.note {
+        writeln!(out, "note      {note}")?;
+    }
     Ok(())
+}
+
+fn short_stamp(value: OffsetDateTime) -> io::Result<String> {
+    let stamp = timestamp(value)?;
+    Ok(short_time(Some(&stamp), today()).unwrap_or(stamp))
+}
+
+fn write_rows(out: &mut impl Write, records: &[Payload<'_>]) -> io::Result<()> {
+    for record in records {
+        writeln!(out, "{}", record.row().join("\t"))?;
+    }
+    Ok(())
+}
+
+fn request_table(records: &[Payload<'_>]) -> Table {
+    let mut table = Table::new(HEADER.into_iter().enumerate().map(|(i, name)| {
+        let column = Column::new(name);
+        if i == 4 || i == 10 {
+            column.truncatable()
+        } else if i == 9 {
+            column.right()
+        } else {
+            column
+        }
+    }));
+    for record in records {
+        table.push(record.row().map(Cell::new));
+    }
+    table
 }
 
 fn grant(settlement: &RequestSettlement) -> String {
