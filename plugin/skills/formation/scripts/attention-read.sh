@@ -9,7 +9,8 @@
 # Both reads are pinned to the selector's owner host. This probe holds no Operator
 # capability, so it covers the owner's agent-readable task kinds only. It never asks
 # for the Operator-only runtime and host kinds (run_failed, run_stuck, claim_stale,
-# host_unhealthy); those are read on an authorized path (references/role-sentry.md#coverage).
+# host_unhealthy) or the Operator-only delivery kind (delivery_stale_base); those are read
+# on an authorized path (references/role-sentry.md#coverage).
 # Exit 0 with no output means nothing needs attention. A non-zero exit with one line
 # on stderr means the read failed, was truncated or degraded, the selector names no
 # owner (exit 2), or `orbit` is absent.
@@ -41,13 +42,14 @@ import sys
 # Orbit's maximum public page size (`per_workspace_item_cap` is 200).
 QUERY_LIMIT = 500
 
-# Operator-only runtime and host sources. Orbit answers an unprivileged read of
+# Operator-only runtime, host and delivery sources. Orbit answers an unprivileged read of
 # these with a `capability` degradation, so the probe never requests them.
 OPERATOR_KINDS = [
     "run_failed",
     "run_stuck",
     "claim_stale",
     "host_unhealthy",
+    "delivery_stale_base",
 ]
 
 # Agent-readable kinds that the sentry's digest covers. The fast read omits them;

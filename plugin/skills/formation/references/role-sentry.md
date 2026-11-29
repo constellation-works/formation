@@ -39,7 +39,7 @@ Contents:
 ### Hourly digest
 
 - On an hourly wake (or when a standalone wait returns `expired: true`), when Orbit is used, read the three low-urgency kinds via Orbit MCP `orbit.attention` (or `orbit --workspace "<ws_selector>" tool run orbit.attention` if MCP is unavailable) with `workspace: "<ws_selector>"`, `host: ["hm_<owner>"]` (the owner id in `<ws_selector>`), `kind: ["friction_untriaged", "notice_open", "review_waiting"]`, `older_than: "30m"`, and `limit: 20`.
-- Runtime and host kinds (`run_failed`, `run_stuck`, `claim_stale`, `host_unhealthy`) need Operator capability and are not part of this digest (see [Coverage](#coverage)).
+- Runtime, host and delivery kinds (`run_failed`, `run_stuck`, `claim_stale`, `host_unhealthy`, `delivery_stale_base`) need Operator capability and are not part of this digest (see [Coverage](#coverage)).
 - Drop lines covered by `<seat_dir>/mute` and send one message headed `digest` (or `digest: nothing new` when empty) to your reader. Report a failed read or a changed non-capability `degraded` entry once. Restart a standalone blocking wait if it expired.
 
 ### Control messages
@@ -53,10 +53,11 @@ Your reader or captain may send three control messages. Reply to none of them (e
 ### Coverage
 
 - The attention probe (`scripts/attention-read.sh`) holds no Operator capability. It accepts only a host-qualified selector (`hm_<owner>/ws_<name>` from `orbit.workspace.list`) and pins both of its reads to the owner host. A selector without an owner is refused before any read.
-- The probe covers every attention kind except the four Operator-only kinds: `run_failed`, `run_stuck`, `claim_stale` and `host_unhealthy`. The fast read omits the digest kinds (`friction_untriaged`, `notice_open`, `review_waiting`). The critical read returns only critical digest items. Your hourly digest reads the digest kinds in full.
+- The probe covers every attention kind except the five Operator-only kinds: `run_failed`, `run_stuck`, `claim_stale`, `host_unhealthy` and `delivery_stale_base`. The fast read omits the digest kinds (`friction_untriaged`, `notice_open`, `review_waiting`) and the five Operator-only kinds. The critical read returns only critical digest items. Your hourly digest reads the digest kinds in full.
+- Excluding a kind narrows what the probe asks for; it grants the probe nothing. The probe still holds no Operator capability, so an Operator-only kind is read only on the authorized path below.
 - Orbit answers an unprivileged read of the Operator-only kinds with a `capability` degradation, so the probe never requests them. They are read on an authorized path:
   - a live resident whose mandate covers the workspace (read-only); or
-  - an Operator session's own `orbit.attention` with `"host": ["hm_<owner>"]` and `"kind": ["run_failed", "run_stuck", "claim_stale", "host_unhealthy"]`.
+  - an Operator session's own `orbit.attention` with `"host": ["hm_<owner>"]` and `"kind": ["run_failed", "run_stuck", "claim_stale", "host_unhealthy", "delivery_stale_base"]`.
 - A `capability` degradation on a path means that path lacks the Operator capability. Report it to the admiral and never treat the empty result as clear.
 - Any other degraded entry, truncated page or malformed counts fails the probe's read closed. The reader keeps every remembered fingerprint, reports the failure once and resumes when a complete read returns.
 

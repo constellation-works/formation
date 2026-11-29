@@ -61,14 +61,14 @@ Cost: a stored probe can access the reader's working environment and include sen
 
 The attention probe ran with a workspace-only selector, so Orbit fanned each read out to every in-scope host. An unrelated offline host then degraded the read, and the probe failed closed on every snapshot. Its queries also requested the Operator-only kinds `run_failed`, `run_stuck`, `claim_stale` and `host_unhealthy`. The probe runs as a shell, which holds no Operator capability (see the [overview](../formation/1_overview.md#what-the-app-gives-and-limits)), so Orbit answers those kinds with a `capability` degradation, and the fail-closed read kept that as a permanent failure. The shell's credentials are the boundary, so the fix does not widen them.
 
-The probe accepts only a host-qualified selector and pins both reads to its owner with the `host` filter. The fast read excludes the digest kinds and the four Operator-only kinds. The critical read requests the digest kinds with `severity: critical` only. Any other degraded entry, truncation or malformed counts still fails the read closed. The Operator-only kinds move to an authorized path: a live resident whose mandate covers the workspace, or an Operator session's own Orbit read. [The sentry reference](../../../plugin/skills/formation/references/role-sentry.md#coverage) states the boundary.
+The probe accepts only a host-qualified selector and pins both reads to its owner with the `host` filter. The fast read excludes the digest kinds and the five Operator-only kinds. The critical read requests the digest kinds with `severity: critical` only. On 2026-11-29 `delivery_stale_base` joined the Operator-only set: Orbit answers an unprivileged read of it with a `capability` degradation, and that one degradation failed every read of the owner's findings until the fast read excluded it. Any other degraded entry, truncation or malformed counts still fails the read closed. The Operator-only kinds move to an authorized path: a live resident whose mandate covers the workspace, or an Operator session's own Orbit read. [The sentry reference](../../../plugin/skills/formation/references/role-sentry.md#coverage) states the boundary.
 
 The alternative was to give the probe the Operator capability. That widens an unprivileged process's credentials, which the change does not do. A workspace-only selector is not kept for compatibility: it names no owner to pin, so the probe refuses it.
 
 ### Consequences
 
 - A watch must be added with the host-qualified selector from `orbit.workspace.list`. A workspace-only selector exits 2 before any Orbit call.
-- Cost: The background reader does not cover run failures, stuck runs, stale claims or host health. A resident or the operator reads them on the authorized path, and a captain reports a `capability` degradation to the operator.
+- Cost: The background reader does not cover run failures, stuck runs, stale claims, host health or stale-base deliveries. A resident or the operator reads them on the authorized path, and a captain reports a `capability` degradation to the operator.
 - The owner-pinned reads do not see an unrelated offline host. A selected owner that is unreachable still fails the read, because the owner's degradation is in scope.
 
 ## Task References

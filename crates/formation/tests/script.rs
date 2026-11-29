@@ -558,6 +558,7 @@ print(json.dumps({{
             "run_stuck",
             "claim_stale",
             "host_unhealthy",
+            "delivery_stale_base",
         ])
     );
     assert_eq!(queries[1]["limit"], 500);
@@ -948,6 +949,7 @@ print(json.dumps({{
             "run_stuck",
             "claim_stale",
             "host_unhealthy",
+            "delivery_stale_base",
         ])
     );
     // The critical read asks for the digest kinds only, never an Operator-only kind.
@@ -956,6 +958,133 @@ print(json.dumps({{
         queries[1]["kind"],
         serde_json::json!(["friction_untriaged", "notice_open", "review_waiting"])
     );
+}
+
+#[test]
+fn attention_read_keeps_owner_findings_when_orbit_would_degrade_delivery_stale_base() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let queries_file = dir.path().join("queries.jsonl");
+
+    // Regression fixture: Orbit answers a read that includes the Operator-only
+    // `delivery_stale_base` source with a `capability` degradation.
+    let orbit = bin.join("orbit");
+    let fixture = format!(
+        r#"#!/usr/bin/env python3
+import json
+import sys
+from pathlib import Path
+
+OPERATOR_SOURCE = "delivery_stale_base"
+args = sys.argv[1:]
+assert args[:5] == ["--workspace", "hm_host/ws_demo", "tool", "run", "orbit.attention"], args
+assert args[5] == "--input", args
+query = json.loads(args[6])
+with Path("{queries}").open("a") as fh:
+    fh.write(json.dumps(query) + "\n")
+
+if query.get("kind") is None:
+    reads_operator_source = OPERATOR_SOURCE not in query.get("exclude_kind", [])
+else:
+    reads_operator_source = OPERATOR_SOURCE in query["kind"]
+if reads_operator_source:
+    print(json.dumps({{
+        "items": [],
+        "counts": {{"matching": 0, "returned": 0, "truncated": False}},
+        "degraded": [{{
+            "scope": "workspace:ws_demo",
+            "kind": OPERATOR_SOURCE,
+            "code": "capability",
+            "message": "This runtime source requires the Operator capability",
+        }}],
+    }}))
+    sys.exit(0)
+
+if query.get("severity") == "critical":
+    items = []
+else:
+    items = [{{
+        "id": "att_blocked_1",
+        "fingerprint": "fp_blocked_1",
+        "kind": "blocked",
+        "severity": "high",
+        "refs": {{"task_id": "TASK-3"}},
+        "reason": "waiting on a dependency",
+        "next": {{"command": "orbit task show TASK-3"}},
+    }}]
+
+print(json.dumps({{
+    "items": items,
+    "counts": {{"matching": len(items), "returned": len(items), "truncated": False}},
+    "degraded": [],
+}}))
+"#,
+        queries = queries_file.display(),
+    );
+    fs::write(&orbit, fixture).unwrap();
+    fs::set_permissions(&orbit, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let script = repo_root().join("plugin/skills/formation/scripts/attention-read.sh");
+    let out = Command::new(&script)
+        .arg("hm_host/ws_demo")
+        .env("PATH", prepend_path(&bin))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 1, "expected the owner's finding: {stdout}");
+    assert!(
+        lines[0].starts_with("fp_blocked_1\tblocked | high | TASK-3 | "),
+        "{stdout}"
+    );
+
+    let queries = read_queries(&queries_file);
+    assert_eq!(queries.len(), 2);
+    for query in &queries {
+        assert_eq!(query["host"], serde_json::json!(["hm_host"]));
+    }
+    assert!(
+        queries[0]["exclude_kind"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("delivery_stale_base")),
+        "fast read must exclude delivery_stale_base: {}",
+        queries[0]
+    );
+    assert_eq!(queries[1]["kind"].as_array().unwrap().len(), 3);
+    assert!(
+        !queries[1]["kind"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("delivery_stale_base")),
+        "critical read must not request delivery_stale_base: {}",
+        queries[1]
+    );
+
+    // The fixture degrades a request that includes the Operator source, so the
+    // exclusion above is what keeps the probe's read complete.
+    let pre_fix = Command::new(&orbit)
+        .args([
+            "--workspace",
+            "hm_host/ws_demo",
+            "tool",
+            "run",
+            "orbit.attention",
+            "--input",
+        ])
+        .arg(r#"{"host":["hm_host"],"kind":["delivery_stale_base"]}"#)
+        .output()
+        .unwrap();
+    assert!(pre_fix.status.success());
+    let degraded: serde_json::Value = serde_json::from_slice(&pre_fix.stdout).unwrap();
+    assert_eq!(degraded["degraded"][0]["kind"], "delivery_stale_base");
+    assert_eq!(degraded["degraded"][0]["code"], "capability");
 }
 
 #[test]
