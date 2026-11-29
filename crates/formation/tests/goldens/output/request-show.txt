@@ -1,13 +1,10 @@
-Request: <request>
-State: settled
-Asker: app-captain
-Class: land (app)
-Record: reviewed-change
-Opened: <timestamp>
-Updated: <timestamp>
-Blocking: false
-Ask: Land the reviewed change?
-  a: Land
-  b: Wait
-Recommended by asker: a
-Settled by app-captain at <timestamp>: a (grant catalog)
+request   <request>, settled
+asker     app-captain
+class     land (app)
+record    reviewed-change
+opened    00:00, updated 00:00
+ask       Land the reviewed change?
+            a  Land
+            b  Wait
+advice    asker recommends a
+settled   a, by app-captain at 00:00 (grant catalog)

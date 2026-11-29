@@ -102,14 +102,14 @@ formation watch stop
 `list` prints the reader state line followed by a table of watches:
 
 ```text
-reader: orbit-0-capt, pid 4711, last beat 2026-11-26T04:00:00Z; standby: scribe-0-capt, pid 4820, last beat 2026-11-26T04:00:02Z
-NAME       TO             EVERY (s)  STATE   LAST READ             RESULT       SENT  ADDED BY
-attention  orbit-0-capt         120  on      2026-11-26T03:59:30Z  ok, 3 items     5  orbit-0-capt
-ci         orbit-0-capt         300  on      2026-11-26T03:58:10Z  read failed     0  orbit-0-capt
-release    scribe-0-capt         60  paused  2026-11-26T02:00:00Z  ok, 0 items     1  0-chief
+reader: orbit-0-capt, pid 4711, last beat 04:00; standby: scribe-0-capt, pid 4820, last beat 04:00
+NAME       TO             EVERY (s)  STATE   LAST READ  RESULT       SENT  ADDED BY
+attention  orbit-0-capt         120  on      03:59      ok, 3 items     5  orbit-0-capt
+ci         orbit-0-capt         300  on      03:58      read failed     0  orbit-0-capt
+release    scribe-0-capt         60  paused  02:00      ok, 0 items     1  0-chief
 ```
 
-`list --json` exposes the same fields with `reader.state` set to `live`, `none` (printed as `reader: none` or `reader: none since <time>`) or `stopped` (`reader: stopped since <time>`). Timestamps are RFC 3339 UTC. `list` works against older rooms without upgrading them.
+`list --json` exposes the same fields with `reader.state` set to `live`, `none` (printed as `reader: none` or `reader: none since <time>`) or `stopped` (`reader: stopped since <time>`). Human times are short UTC times; JSON timestamps are RFC 3339 UTC. `list` works against older rooms without upgrading them.
 
 If the room has at least one `on` watch, `reader.state` is `none` and `watch stop` was not run, the next hook event for each seat that receives or added an `on` watch delivers a one-time notice: `watch: nothing has read this room's <n> watches since <time>. Start a reader: formation watch run`. Restart a reader from a live seat's shell to clear the gap.
 
@@ -155,7 +155,7 @@ formation grant check --seat chief --class direction
 
 `add` and `withhold` accept `--to` (a rank name or a seat in the applied roster), `--class`, `--workspace` (a workspace identifier or `all`, defaulting to `all`), optional `--limit`, `--for day` (default `day`; standing grants come from a grants file), and `--source` (required from a joined seat; optional from a terminal, where it defaults to `admiral`). `add` and `withhold` refuse `grant` and `credentials` with `class_not_grantable` and unknown classes with `unknown_class`.
 
-`grant list` without `--seat` prints active room grants and withholds; `--seat <seat>` prints what that seat settles now and any withheld entries, naming whether each line came from the `catalog`, a `grant` or a `withhold` (add `--json` for machine-readable output). Precedence follows seat over rank, a named workspace over `all`, room over house file over catalog, later over earlier, and a withhold over a grant entered at the same time. `grant check --seat <seat> --class <class> [--workspace <workspace>]` exits 0 with the covering JSON entry when the seat may settle that class in the workspace (defaulting to the seat's workspace, or `all`) and exits 1 with `not_authorized` otherwise.
+`grant list` without `--seat` prints active room grants and withholds; `--seat <seat>` prints what that seat settles now and any withheld entries, naming whether each line came from the `catalog`, a `grant` or a `withhold` (add `--json` for machine-readable output). On a terminal, the LIMIT prose is shortened when necessary; the full value remains in JSON. Precedence follows seat over rank, a named workspace over `all`, room over house file over catalog, later over earlier, and a withhold over a grant entered at the same time. `grant check --seat <seat> --class <class> [--workspace <workspace>]` exits 0 with the covering JSON entry when the seat may settle that class in the workspace (defaulting to the seat's workspace, or `all`) and exits 1 with `not_authorized` otherwise.
 
 `add`, `withhold`, `revoke` and `load` accept either a joined seat (from the session binding or `--as`) or the admiral from a terminal with no agent session and no `--as`, and record the caller as the entering (or revoking) seat. A grant entered by the admiral from a terminal records `admiral` as its entering seat and default source, is never marked `self-entered`, and marks its notification envelopes `terminal: true`. A non-terminal call with no seat, a session that has not joined, or a seat that has not joined is refused with `seat_required` and changes nothing; a script with no terminal is a missing identity, not an admiral. A grant entered by a joined seat whose holder is the caller's own seat or rank is marked `self-entered` in `grant list`. Every `add`, `withhold` and `revoke` mails one envelope to each joined seat whose effective authority changed and none to seats whose effective authority did not change. Audit events record only stable identifiers (never limit text or source).
 
@@ -181,6 +181,8 @@ formation request list --waiting admiral
 formation request list --settled-by chief --since 2026-01-01T00:00:00Z --json
 formation request show <request>
 ```
+
+`request list` shortens ASK and LIMIT on a terminal when needed; its piped form remains tab-separated. `request show` uses lowercase labels and retains the full details. Fixed columns can exceed a narrow terminal until optional column drops are available.
 
 `open` records a one-line ask, a record pointer, and two to four uniquely labeled options.
 `--recommend` names one of the labels. `--blocking` records that the asker's work is waiting.
@@ -239,7 +241,7 @@ seats. Without a room it uses the calling session's joined room. The tree shows
 reporting lines, rank, workspace, optional model, effort and record, and live
 presence and undelivered mail. Unjoined planned seats and joined seats absent
 from the roster are identified. The command does not renew presence. A room
-without an applied roster lists its joined seats. Version 2 roster seats may
+without an applied roster lists its joined seats under SEAT, PRESENCE and UNREAD. Human roster views use short UTC times and print the same uncut table through a pipe. Version 2 roster seats may
 include the optional string fields `model`, `effort` and `record`.
 
 Run `formation roster list [--status active|closed] [--json]` to see rooms under

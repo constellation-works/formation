@@ -221,8 +221,8 @@ fn open_reports_the_parent_and_delivers_through_the_hook() {
             .output()
             .unwrap(),
     );
-    assert!(opened_text.contains("Request: req-trial-"));
-    assert!(opened_text.contains(&format!("Holder: {CHIEF}")));
+    assert!(opened_text.contains("request   req-trial-"));
+    assert!(opened_text.contains(&format!("holder    {CHIEF}")));
 }
 
 fn seat(name: &str, role: &str, reports_to: Option<&str>) -> Value {

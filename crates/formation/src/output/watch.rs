@@ -1,5 +1,6 @@
 //! Watch command output: wire shape and JSON write.
 
+use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::app::watch::Outcome as WatchOutcome;
 use formation_core::app::watch::check;
 use formation_core::app::watch::reader;
@@ -7,6 +8,9 @@ use formation_core::app::watch::set::{Entry, Outcome as SetOutcome, Participant,
 use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::process::ExitCode;
+
+use super::common::time::{short_time, today};
+use super::common::{Mode, terminal};
 
 const HEADER: [&str; 8] = [
     "NAME",
@@ -145,60 +149,41 @@ pub(crate) fn list(reader: &Reader, watches: &[Entry], json: bool) -> ExitCode {
     if json {
         return super::common::json::write_json(&list_payload(reader, watches));
     }
-    match write_list(&mut io::stdout().lock(), reader, watches) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
-        Err(error) => super::common::error::failure(&error),
+    let mut sink = Sink::stdio(terminal::decide(Mode::Human));
+    let mut reader_text = Vec::new();
+    if let Err(error) = write_reader(&mut reader_text, reader) {
+        return super::common::error::failure(&error);
     }
+    let mut written = sink.emit_text(&(), |_| String::from_utf8_lossy(&reader_text).into_owned());
+    if written.is_ok() && !watches.is_empty() {
+        written = sink.emit(&(), |_| watch_table(watches));
+    }
+    terminal::finish(sink, written)
 }
 
-fn write_list(out: &mut impl Write, reader: &Reader, watches: &[Entry]) -> io::Result<()> {
-    write_reader(out, reader)?;
-    if watches.is_empty() {
-        return Ok(());
-    }
-    let rows: Vec<[String; 8]> = watches
-        .iter()
-        .map(|watch| {
-            [
-                watch.name.clone(),
-                watch.to.clone(),
-                watch.every.to_string(),
-                watch.state.as_str().to_owned(),
-                watch.last_read.clone().unwrap_or_else(|| "-".to_owned()),
-                watch.last_result.clone().unwrap_or_else(|| "-".to_owned()),
-                watch.sent.to_string(),
-                watch.added_by.clone(),
-            ]
-        })
-        .collect();
-    let widths: Vec<usize> = (0..HEADER.len())
-        .map(|column| {
-            rows.iter()
-                .map(|row| row[column].chars().count())
-                .chain([HEADER[column].len()])
-                .max()
-                .unwrap_or(0)
-        })
-        .collect();
-    let header: [String; 8] = HEADER.map(str::to_owned);
-    for row in std::iter::once(&header).chain(&rows) {
-        let mut line = String::new();
-        for (column, cell) in row.iter().enumerate() {
-            if column > 0 {
-                line.push_str("  ");
-            }
-            let width = widths[column];
-            let last = column + 1 == row.len();
-            match (NUMERIC.contains(&column), last) {
-                (true, _) => line.push_str(&format!("{cell:>width$}")),
-                (false, true) => line.push_str(cell),
-                (false, false) => line.push_str(&format!("{cell:<width$}")),
-            }
+fn watch_table(watches: &[Entry]) -> Table {
+    let mut table = Table::new(HEADER.into_iter().enumerate().map(|(index, name)| {
+        let column = Column::new(name);
+        if NUMERIC.contains(&index) {
+            column.right()
+        } else {
+            column
         }
-        writeln!(out, "{line}")?;
+    }));
+    let date = today();
+    for watch in watches {
+        table.push([
+            Cell::new(&watch.name),
+            Cell::new(&watch.to),
+            Cell::new(watch.every.to_string()),
+            Cell::new(watch.state.as_str()),
+            Cell::from(short_time(watch.last_read.as_deref(), date)),
+            Cell::from(watch.last_result.clone()),
+            Cell::new(watch.sent.to_string()),
+            Cell::new(&watch.added_by),
+        ]);
     }
-    Ok(())
+    table
 }
 
 fn write_reader(out: &mut impl Write, reader: &Reader) -> io::Result<()> {
@@ -208,7 +193,11 @@ fn write_reader(out: &mut impl Write, reader: &Reader) -> io::Result<()> {
         let state = if reader.stopped { "stopped" } else { "none" };
         write!(out, "reader: {state}")?;
         if let Some(since) = &reader.since {
-            write!(out, " since {since}")?;
+            write!(
+                out,
+                " since {}",
+                short_time(Some(since), today()).unwrap_or_else(|| "-".into())
+            )?;
         }
     }
     for standby in &reader.standbys {
@@ -224,7 +213,11 @@ fn write_participant(
 ) -> io::Result<()> {
     write!(out, "{label}{}, pid {}", participant.seat, participant.pid)?;
     if let Some(beat) = &participant.last_beat {
-        write!(out, ", last beat {beat}")?;
+        write!(
+            out,
+            ", last beat {}",
+            short_time(Some(beat), today()).unwrap_or_else(|| "-".into())
+        )?;
     }
     Ok(())
 }

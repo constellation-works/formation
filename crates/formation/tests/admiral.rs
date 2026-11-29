@@ -1055,12 +1055,12 @@ fn a_passed_request_lands_in_the_admirals_mailbox_and_terminal_settlement_clears
     assert!(
         shown_text
             .stdout
-            .contains("Settled by admiral (from a terminal) at "),
+            .contains("settled   a, by admiral (from a terminal) at "),
         "{}",
         shown_text.stdout
     );
     assert!(
-        shown_text.stdout.contains(": a (grant admiral)"),
+        shown_text.stdout.contains("(grant admiral)"),
         "{}",
         shown_text.stdout
     );
@@ -1253,8 +1253,8 @@ fn chat_settlement_from_a_joined_seat_keeps_source_and_clears_the_admirals_inbox
 
     let shown = home.terminal_cmd(None, &["request", "--room", "trial", "show", id]);
     assert!(shown.status.success(), "{}", shown.stderr);
-    assert!(shown.stdout.contains("Source: chief chat 14:00"));
-    assert!(shown.stdout.contains("Entered by: chief"));
+    assert!(shown.stdout.contains("source    chief chat 14:00"));
+    assert!(shown.stdout.contains("entered   chief"));
     assert!(!shown.stdout.contains("from a terminal"));
 
     // Settling through chat also clears the admiral's inbox envelope and waiting queue.
