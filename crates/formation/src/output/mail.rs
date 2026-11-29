@@ -1,7 +1,11 @@
 //! Mail command output: wire shapes and human views.
 
+mod envelope;
+#[cfg(test)]
+mod tests;
+
 use cw_cli::{Cell, Column, Sink, Table};
-use formation_core::app::mail::{LogMessage, Outcome, SentMessage, Thread};
+use formation_core::app::mail::{LogMessage, Message, Outcome, SeatStatus, SentMessage, Thread};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::io::{self, Write};
@@ -12,6 +16,7 @@ use super::common::Mode;
 use super::common::terminal;
 use super::common::text::wrap;
 use super::common::time::{short_time, today};
+use envelope::Envelope;
 
 #[derive(Serialize)]
 struct ThreadView<'a> {
@@ -35,6 +40,11 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
         Ok(Outcome::Log { messages, full }) if mode == Mode::Human => {
             log_history(&messages, full, mode)
         }
+        Ok(Outcome::Seats(seats)) if mode == Mode::Human => seats_view(&seats, mode),
+        Ok(Outcome::Inbox { seat, messages }) if mode == Mode::Human => {
+            inbox_view(&seat, &messages, mode)
+        }
+        Ok(Outcome::Show { thread, .. }) if mode == Mode::Human => show_view(&thread, mode),
         Ok(out) if mode == Mode::Human => human(&out),
         Ok(out) => super::common::json::write_json(&payload(&out)),
         Err(error) => failure(&error, mode),
@@ -75,7 +85,7 @@ fn payload(out: &Outcome) -> Value {
         Outcome::Sent { id, receipt, held } => {
             json!({"id": id, "receipt": receipt, "held": held})
         }
-        Outcome::Inbox(messages) => json!({"messages": messages}),
+        Outcome::Inbox { messages, .. } => json!({"messages": messages}),
         Outcome::SentHistory { messages, total } => sent_history_payload(messages, *total),
         Outcome::Log { messages, .. } => json!({"messages": messages}),
         Outcome::Threads { .. } => unreachable!("rendered with thread history"),
@@ -87,20 +97,6 @@ fn payload(out: &Outcome) -> Value {
 }
 
 fn human(out: &Outcome) -> ExitCode {
-    let empty = match out {
-        Outcome::Seats(seats) => seats.is_empty().then_some("No joined seats."),
-        Outcome::Inbox(messages) => messages.is_empty().then_some("No unacknowledged mail."),
-        Outcome::Joined { .. }
-        | Outcome::Sent { .. }
-        | Outcome::SentHistory { .. }
-        | Outcome::Log { .. }
-        | Outcome::Threads { .. }
-        | Outcome::Show { .. }
-        | Outcome::Ack(_) => None,
-    };
-    if let Some(notice) = empty {
-        let _ = writeln!(io::stderr().lock(), "{notice}");
-    }
     let mut stdout = io::stdout().lock();
     finish(write_human(&mut stdout, out))
 }
@@ -126,80 +122,17 @@ fn write_human(out: &mut impl Write, outcome: &Outcome) -> io::Result<()> {
             }
             writeln!(out, "Seat folder: {}", seat_dir.display())
         }
-        Outcome::Seats(seats) => {
-            let rows: Vec<[String; 5]> = seats
-                .iter()
-                .map(|seat| {
-                    [
-                        seat.name.clone(),
-                        seat.undelivered.to_string(),
-                        seat.unacknowledged.to_string(),
-                        match seat.held {
-                            Some(true) => "yes",
-                            Some(false) => "no",
-                            None => "-",
-                        }
-                        .to_owned(),
-                        seat.seen.clone().unwrap_or_else(|| "-".to_owned()),
-                    ]
-                })
-                .collect();
-            write_table(
-                out,
-                ["SEAT", "UNDELIVERED", "UNACKNOWLEDGED", "HELD", "SEEN"],
-                &rows,
-            )
-        }
+        Outcome::Seats(_) => unreachable!("rendered with the seat table"),
         Outcome::Sent { id, receipt, held } => writeln!(
             out,
             "Sent {id} as receipt {receipt}; recipient is {}",
             if *held { "present" } else { "not present" },
         ),
-        Outcome::Inbox(messages) => {
-            for (index, message) in messages.iter().enumerate() {
-                if index > 0 {
-                    writeln!(out)?;
-                }
-                writeln!(
-                    out,
-                    "Receipt {} from {}{} (id {})",
-                    message.receipt,
-                    message.sender,
-                    if message.terminal {
-                        ", sent from a terminal"
-                    } else {
-                        ""
-                    },
-                    message.id,
-                )?;
-                writeln!(
-                    out,
-                    "Sent {}, delivered {}",
-                    message.sent.as_deref().unwrap_or("-"),
-                    message.delivered.as_deref().unwrap_or("-"),
-                )?;
-                if let Some(name) = &message.watch_name {
-                    let added_by = message.watch_added_by.as_deref().unwrap_or("-");
-                    writeln!(out, "Watch {name}, added by {added_by}")?;
-                }
-                for line in message.body.lines() {
-                    writeln!(out, "  {line}")?;
-                }
-            }
-            Ok(())
-        }
-        Outcome::SentHistory { messages, .. } => write_sent_history(out, messages, true),
+        Outcome::Inbox { .. } => unreachable!("rendered with envelopes"),
+        Outcome::SentHistory { .. } => unreachable!("rendered with sent history"),
         Outcome::Log { .. } => unreachable!("rendered with log history"),
         Outcome::Threads { .. } => unreachable!("rendered with thread history"),
-        Outcome::Show { thread, .. } => {
-            for (index, message) in thread.iter().enumerate() {
-                if index > 0 {
-                    writeln!(out)?;
-                }
-                write_log_message(out, message)?;
-            }
-            Ok(())
-        }
+        Outcome::Show { .. } => unreachable!("rendered with envelopes"),
         Outcome::Ack(receipt) => writeln!(out, "Acknowledged receipt {receipt}"),
     }
 }
@@ -243,15 +176,79 @@ fn thread_history(threads: &[Thread], total: usize, full: bool, mode: Mode) -> E
     terminal::finish(sink, written)
 }
 
-/// The flat log for a person: the kit's table, then each whole body when `full` asks for them.
+/// The flat log for a person: the kit's table, or with `full` each envelope as the header line
+/// of `mail inbox` and its whole body, which a table has no row for.
 fn log_history(messages: &[LogMessage], full: bool, mode: Mode) -> ExitCode {
+    if full {
+        return envelope_view(messages.iter().map(Envelope::from), mode);
+    }
     let mut sink = Sink::stdio(terminal::decide(mode));
     let today = today();
-    let mut written = sink.emit(messages, |messages| log_table(messages, today));
-    if written.is_ok() && full {
-        written = write_bodies(&mut sink, messages.iter());
-    }
+    let written = sink.emit(messages, |messages| log_table(messages, today));
     terminal::finish(sink, written)
+}
+
+/// `mail inbox`: each unacknowledged envelope as a header line and its wrapped body.
+fn inbox_view(seat: &str, messages: &[Message], mode: Mode) -> ExitCode {
+    let mut sink = Sink::stdio(terminal::decide(mode));
+    if messages.is_empty() {
+        sink.notice("No unacknowledged mail.");
+    }
+    let envelopes = messages
+        .iter()
+        .map(|message| Envelope::inbox(message, seat));
+    emit_envelopes(sink, envelopes)
+}
+
+/// `mail show`: the thread's envelopes in receipt order, each as a header line and its body.
+fn show_view(thread: &[LogMessage], mode: Mode) -> ExitCode {
+    envelope_view(thread.iter().map(Envelope::from), mode)
+}
+
+fn envelope_view<'a>(envelopes: impl Iterator<Item = Envelope<'a>>, mode: Mode) -> ExitCode {
+    emit_envelopes(Sink::stdio(terminal::decide(mode)), envelopes)
+}
+
+fn emit_envelopes<'a>(mut sink: Sink, envelopes: impl Iterator<Item = Envelope<'a>>) -> ExitCode {
+    let text = envelope::text(envelopes, today(), sink.terminal().width());
+    let written = if text.is_empty() {
+        Ok(())
+    } else {
+        sink.emit_text(&(), |()| text)
+    };
+    terminal::finish(sink, written)
+}
+
+/// `mail who`: one row per joined seat.
+fn seats_view(seats: &[SeatStatus], mode: Mode) -> ExitCode {
+    let mut sink = Sink::stdio(terminal::decide(mode));
+    if seats.is_empty() {
+        sink.notice("No joined seats.");
+    }
+    let today = today();
+    let written = sink.emit(seats, |seats| seat_table(seats, today));
+    terminal::finish(sink, written)
+}
+
+/// Names first, then the two flags of presence, then the counts right-aligned.
+fn seat_table(seats: &[SeatStatus], today: Date) -> Table {
+    let mut table = Table::new([
+        Column::new("SEAT"),
+        Column::new("HELD"),
+        Column::new("SEEN"),
+        Column::new("UNDELIVERED").right(),
+        Column::new("UNACKNOWLEDGED").right(),
+    ]);
+    for seat in seats {
+        table.push([
+            Cell::new(seat.name.as_str()),
+            Cell::from(seat.held.map(|held| if held { "yes" } else { "no" })),
+            Cell::from(short_time(seat.seen.as_deref(), today)),
+            Cell::new(seat.undelivered.to_string()),
+            Cell::new(seat.unacknowledged.to_string()),
+        ]);
+    }
+    table
 }
 
 /// One row per envelope. `FIRST LINE` is the one column cut to fit; the receipt leads, because
@@ -341,62 +338,37 @@ fn write_bodies<'a>(
     sink.emit_text(&(), |()| text)
 }
 
-/// Write `mail who`'s header and rows, each column padded to its widest cell and the last left
-/// unpadded.
-fn write_table<const N: usize>(
-    out: &mut impl Write,
-    header: [&str; N],
-    rows: &[[String; N]],
-) -> io::Result<()> {
-    if rows.is_empty() {
-        return Ok(());
-    }
-    let widths: [usize; N] = std::array::from_fn(|column| {
-        rows.iter()
-            .map(|row| row[column].chars().count())
-            .max()
-            .unwrap_or(0)
-            .max(header[column].len())
-    });
-    let line = |cells: Vec<&str>| {
-        let last = cells.len() - 1;
-        let text: Vec<String> = cells
-            .iter()
-            .enumerate()
-            .map(|(column, cell)| {
-                if column == last {
-                    (*cell).to_owned()
-                } else {
-                    format!("{cell:<width$}", width = widths[column])
-                }
-            })
-            .collect();
-        text.join("  ")
-    };
-    writeln!(out, "{}", line(header.to_vec()))?;
-    for row in rows {
-        writeln!(out, "{}", line(row.iter().map(String::as_str).collect()))?;
-    }
-    Ok(())
-}
-
 fn sent_history(messages: &[SentMessage], total: i64, mode: Mode) -> ExitCode {
     if messages.is_empty() {
         let _ = writeln!(io::stderr().lock(), "No sent mail for this seat.");
     }
-    if mode == Mode::Json {
-        return super::common::json::write_json(&sent_history_payload(messages, total));
+    match mode {
+        Mode::Json => super::common::json::write_json(&sent_history_payload(messages, total)),
+        Mode::Human => {
+            let mut sink = Sink::stdio(terminal::decide(mode));
+            let today = today();
+            let written = sink.emit(messages, |messages| sent_table(messages, today));
+            if written.is_ok() && is_truncated(messages.len(), total) {
+                sink.notice(&format!(
+                    "Showing {} of {total} sent messages.",
+                    messages.len()
+                ));
+            }
+            terminal::finish(sink, written)
+        }
+        Mode::Piped => {
+            let mut stdout = io::stdout().lock();
+            let result = write_sent_rows(&mut stdout, messages);
+            if result.is_ok() && is_truncated(messages.len(), total) {
+                let _ = writeln!(
+                    io::stderr().lock(),
+                    "Showing {} of {total} sent messages.",
+                    messages.len(),
+                );
+            }
+            finish(result)
+        }
     }
-    let mut stdout = io::stdout().lock();
-    let result = write_sent_history(&mut stdout, messages, mode == Mode::Human);
-    if result.is_ok() && is_truncated(messages.len(), total) {
-        let _ = writeln!(
-            io::stderr().lock(),
-            "Showing {} of {total} sent messages.",
-            messages.len(),
-        );
-    }
-    finish(result)
 }
 
 fn sent_history_payload(messages: &[SentMessage], total: i64) -> Value {
@@ -411,88 +383,40 @@ fn is_truncated(count: usize, total: i64) -> bool {
     i64::try_from(count).is_ok_and(|count| count < total)
 }
 
-fn write_sent_history(
-    out: &mut impl Write,
-    messages: &[SentMessage],
-    terminal: bool,
-) -> io::Result<()> {
-    if terminal && !messages.is_empty() {
-        let receipt_width = messages
-            .iter()
-            .map(|message| message.receipt.to_string().len())
-            .max()
-            .unwrap_or(0)
-            .max(7);
-        let id_width = messages
-            .iter()
-            .map(|message| message.id.len())
-            .max()
-            .unwrap_or(0)
-            .max(2);
-        let recipient_width = messages
-            .iter()
-            .map(|message| message.recipient.len())
-            .max()
-            .unwrap_or(0)
-            .max(9);
-        writeln!(
-            out,
-            "{:>receipt_width$}  {:id_width$}  {:recipient_width$}  {:20}  STATE",
-            "RECEIPT", "ID", "RECIPIENT", "SENT",
-        )?;
-        for message in messages {
-            writeln!(
-                out,
-                "{:>receipt_width$}  {:id_width$}  {:recipient_width$}  {:20}  {}",
-                message.receipt,
-                message.id,
-                message.recipient,
-                message.sent.as_deref().unwrap_or("-"),
-                message.state.as_str(),
-            )?;
-        }
-    } else {
-        for message in messages {
-            writeln!(
-                out,
-                "{}\t{}\t{}\t{}\t{}",
-                message.receipt,
-                message.id,
-                message.recipient,
-                message.sent.as_deref().unwrap_or("-"),
-                message.state.as_str(),
-            )?;
-        }
+/// `mail sent` for a person, in the order of a `mail log` row; `ID` stays because a sender reads
+/// this list to find the key of a send it may retry.
+fn sent_table(messages: &[SentMessage], today: Date) -> Table {
+    let mut table = Table::new([
+        Column::new("RECEIPT").right(),
+        Column::new("TIME"),
+        Column::new("TO"),
+        Column::new("STATE"),
+        Column::new("ID"),
+    ]);
+    for message in messages {
+        table.push([
+            Cell::new(message.receipt.to_string()),
+            Cell::from(short_time(message.sent.as_deref(), today)),
+            Cell::new(message.recipient.as_str()),
+            Cell::new(message.state.as_str()),
+            Cell::new(message.id.as_str()),
+        ]);
     }
-    Ok(())
+    table
 }
 
-fn write_log_message(out: &mut impl Write, message: &LogMessage) -> io::Result<()> {
-    writeln!(out, "Receipt {} (id {})", message.receipt, message.id)?;
-    writeln!(out, "From {} to {}", message.sender, message.recipient)?;
-    writeln!(
-        out,
-        "Sent {}, delivered {}, state {}",
-        message.sent.as_deref().unwrap_or("-"),
-        message.delivered.as_deref().unwrap_or("-"),
-        message.state.as_str()
-    )?;
-    if message.terminal {
-        writeln!(out, "Sent from a terminal")?;
-    }
-    if let Some(receipt) = message.reply_to {
-        writeln!(out, "In reply to receipt {receipt}")?;
-    }
-    if let Some(request) = &message.request_id {
-        writeln!(out, "Request {request}")?;
-    }
-    if let Some(name) = &message.watch_name {
+/// The piped form of `mail sent`: tab-separated rows, which scripts parse.
+fn write_sent_rows(out: &mut impl Write, messages: &[SentMessage]) -> io::Result<()> {
+    for message in messages {
         writeln!(
             out,
-            "Watch {}, added by {}",
-            name,
-            message.watch_added_by.as_deref().unwrap_or("-")
+            "{}\t{}\t{}\t{}\t{}",
+            message.receipt,
+            message.id,
+            message.recipient,
+            message.sent.as_deref().unwrap_or("-"),
+            message.state.as_str(),
         )?;
     }
-    writeln!(out, "{}", message.body)
+    Ok(())
 }

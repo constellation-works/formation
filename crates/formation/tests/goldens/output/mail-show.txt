@@ -1,11 +1,6 @@
-Receipt 1 (id one)
-From alpha to beta
-Sent <timestamp>, delivered -, state stored
-first
-second
+#1  00:00  alpha → beta  stored  id one
+  first
+  second
 
-Receipt 2 (id two)
-From beta to gamma
-Sent <timestamp>, delivered -, state stored
-In reply to receipt 1
-other
+#2  00:00  beta → gamma  stored  re #1  id two
+  other

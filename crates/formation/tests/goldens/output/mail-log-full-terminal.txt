@@ -1,0 +1,8 @@
+#2  00:00  worker → chief  stored  re #1  id answer
+  short answer
+
+#1  00:00  chief → worker  stored  id long
+  Each envelope stays on one line, and its first line is cut at the width. Each
+  envelope stays on one line, and its first line is cut at the width. Each
+  envelope stays on one line, and its first line is cut at the width. Each
+  envelope stays on one line, and its first line is cut at the width.

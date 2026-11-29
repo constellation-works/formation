@@ -604,10 +604,13 @@ fn mail_from_the_terminal_is_the_admirals_and_the_hook_says_it_came_from_a_termi
     human.args(["mail", "--room", "trial", "inbox"]);
     let human = support::on_terminal(human);
     assert!(
-        human.stdout.starts_with(&format!(
-            "Receipt {} from admiral, sent from a terminal (id go-1)\n",
-            sent["receipt"]
-        )),
+        human.stdout.starts_with(&format!("#{}  ", sent["receipt"]))
+            && human
+                .stdout
+                .lines()
+                .next()
+                .is_some_and(|header| header.contains("  admiral (terminal) → captain  ")
+                    && header.ends_with("  id go-1")),
         "{}",
         human.stdout
     );
@@ -825,7 +828,7 @@ fn a_room_from_the_current_release_lists_the_admiral_once_opened() {
         .unwrap()
         .split_whitespace()
         .collect();
-    assert_eq!(row, ["admiral", "0", "0", "-", "-"]);
+    assert_eq!(row, ["admiral", "-", "-", "0", "0"]);
 }
 
 #[test]
