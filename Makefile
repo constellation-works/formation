@@ -66,12 +66,26 @@ clippy:
 	$(CARGO) clippy --workspace --all-targets $(LOCKED) -- -D warnings
 
 # Supply chain (STD-02 R23, STD-05 R23/R24): advisories, licenses, sources.
+# CI starts from a fresh DB so an incomplete cached checkout cannot poison it.
+# This directory name is cargo-deny 0.19.9's hash of the default RustSec URL.
+# Cloning explicitly also exposes Git errors that cargo-deny can otherwise mask.
 deny:
 	@set -e; if $(CARGO) deny --version >/dev/null 2>&1; then \
 		advisory_db="$${CARGO_HOME:-$$HOME/.cargo}/advisory-dbs"; \
 		parent="$$advisory_db"; \
 		while [ ! -e "$$parent" ] && [ ! -L "$$parent" ]; do parent=$$(dirname "$$parent"); done; \
-		if [ -d "$$parent" ] && [ -w "$$parent" ] && [ -x "$$parent" ] \
+		if [ "$(CI)" = "true" ]; then \
+			mkdir -p target/cargo-deny; \
+			dir=$$(mktemp -d target/cargo-deny/ci.XXXXXXXX); \
+			trap 'rm -rf "$$dir"' EXIT; \
+			db_path="$$dir/advisory-dbs"; \
+			mkdir -p "$$db_path"; \
+			git clone https://github.com/RustSec/advisory-db "$$db_path/advisory-db-3157b0e258782691" || { \
+				echo "error: could not clone the RustSec advisory database" >&2; exit 1; \
+			}; \
+			awk -v db="$$db_path" '{print} /^\[advisories\]$$/ {print "db-path = \"" db "\""}' deny.toml > "$$dir/config.toml"; \
+			$(CARGO) deny check --config "$$dir/config.toml"; \
+		elif [ -d "$$parent" ] && [ -w "$$parent" ] && [ -x "$$parent" ] \
 			&& { [ ! -e "$$advisory_db/db.lock" ] || [ -w "$$advisory_db/db.lock" ]; }; then \
 			$(CARGO) deny check; \
 		else \
