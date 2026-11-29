@@ -770,6 +770,11 @@ def check_item_order(path, lines, begin, end, depth, report):
 
 # -- R27 ---------------------------------------------------------------------
 
+TEST_SUPPORT_CFG = re.compile(
+    r'^\s*#\[\s*cfg\s*\(\s*feature\s*=\s*"test-support"\s*,?\s*\)\s*\]'
+)
+
+
 def use_group(lines, item, children):
     """Classify an import, keeping its attributes with the item."""
     if re.match(r"^pub\b", item.head):
@@ -781,8 +786,7 @@ def use_group(lines, item, children):
                 attrs.append("\n".join(line.text for line in lines[row:end + 1]))
                 row = end
             row += 1
-        if any(re.search(r'\bcfg\s*\(\s*feature\s*=\s*"test-support"\s*\)', attr)
-               for attr in attrs):
+        if any(TEST_SUPPORT_CFG.match(attr) for attr in attrs):
             return 3
         return 2
     target = re.sub(r"^use\s+", "", item.head)

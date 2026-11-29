@@ -27,8 +27,9 @@ class SourceStyleCases(unittest.TestCase):
     def test_mod_block(self):
         for gap in ("", "\n"):
             self.assertEqual(violations("mod a;\n" + gap + "/// B\n#[cfg(test)]\nmod b;\n\nfn f() {}"), [])
+        self.assertEqual(violations("mod a;\n/* B\n\n/* nested */\n\n*/\nmod b;"), [])
         self.assertTrue(any(x[2] == "R12" for x in violations("mod a;\n\n\nmod b;")))
-        for source in ("fn f() {}\nmod a;", "mod a;\nfn f() {}"):
+        for source in ("fn f() {}\nmod a;", "mod a;\nfn f() {}", "fn f() {}\n/* A\n\n*/\nmod a;"):
             self.assertTrue(any(x[2] == "R12" for x in violations(source)))
 
     def test_use_groups(self):
@@ -42,6 +43,7 @@ use crate::Thing;
 use child::Thing;
 
 /// public API
+#[doc = r#"Example: cfg(feature = "test-support")"#]
 pub(crate) use child::Other;
 
 #[cfg(feature = "test-support")]
@@ -54,7 +56,7 @@ pub use child::Helper;
             '#[cfg(feature = "test-support")]\npub use crate::A;\n\npub use crate::B;',
             "use std::fmt;\n\nuse other::Thing;",
             '#[cfg(feature = "test-support")]\npub use crate::A;\n\n'
-            '/// feature = "test-support"\npub use crate::B;', 
+            '/// feature = "test-support"\npub use crate::B;',
         ):
             result = violations(source)
             self.assertTrue(any(x[2] == "R27" and x[0] == "fixture.rs" and x[1] > 0 for x in result), result)

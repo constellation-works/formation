@@ -14,18 +14,42 @@ struct Source<'a> {
 }
 
 impl Source<'_> {
+    fn blank_lines(&self, previous: usize, next: usize) -> usize {
+        let Some(gap) = self.lines.get(previous..next - 1) else {
+            return 0;
+        };
+        let mut blanks = 0;
+        let mut comment_depth = 0;
+
+        // Between item spans, only whitespace and comments remain.
+        for line in gap {
+            if comment_depth == 0 && line.trim().is_empty() {
+                blanks += 1;
+            }
+            let mut rest = line.as_bytes();
+            while let [first, second, tail @ ..] = rest {
+                match (*first, *second) {
+                    (b'/', b'/') if comment_depth == 0 => break,
+                    (b'/', b'*') => comment_depth += 1,
+                    (b'*', b'/') if comment_depth > 0 => comment_depth -= 1,
+                    _ => {
+                        rest = &rest[1..];
+                        continue;
+                    }
+                }
+                rest = tail;
+            }
+        }
+        blanks
+    }
+
     fn report(&mut self, line: usize, message: &str) {
         self.failures
             .push(format!("{}:{line}: {message}", self.path.display()));
     }
 
     fn separate(&mut self, previous: usize, next: usize) {
-        if previous > 0
-            && next > previous
-            && !self.lines[previous..next - 1]
-                .iter()
-                .any(|line| line.trim().is_empty())
-        {
+        if previous > 0 && next > previous && self.blank_lines(previous, next) == 0 {
             self.report(next, "missing blank line before item");
         }
     }
@@ -42,11 +66,7 @@ impl Source<'_> {
                 start -= 1;
             }
             if mod_declaration && was_mod_declaration {
-                let blanks = self.lines[previous..start - 1]
-                    .iter()
-                    .filter(|line| line.trim().is_empty())
-                    .count();
-                if blanks > 1 {
+                if self.blank_lines(previous, start) > 1 {
                     self.report(start, "more than one blank line inside mod block");
                 }
             } else if !(import && was_import) {
@@ -227,9 +247,12 @@ fn mod_declarations_form_a_block() -> Result<(), Box<dyn Error>> {
     for (fixture, expected) in [
         ("mod a;\n/// B\n#[cfg(test)]\nmod b;\n\nfn f() {}", 0),
         ("mod a;\n\nmod b;", 0),
+        ("mod a; mod b;", 0),
+        ("mod a;\n/* B\n\n/* nested */\n\n*/\nmod b;", 0),
         ("mod a;\n\n\nmod b;", 1),
         ("mod a;\n// B\nmod b;\nfn f() {}", 1),
         ("fn f() {}\n// A\nmod a;", 1),
+        ("fn f() {}\n/* A\n\n*/\nmod a;", 1),
     ] {
         let mut failures = Vec::new();
         let mut check = Source {
