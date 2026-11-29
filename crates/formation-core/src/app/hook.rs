@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use super::mail::{HEARTBEAT_INTERVAL, POLL_INTERVAL};
 use crate::Env;
 use crate::composition::{Caller, is_hook_room};
-use crate::runtime::{self, App, Ctx, RoomAccess};
+use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 
 pub use formation_store::contract::HookProvider as Provider;
 
@@ -62,7 +62,7 @@ impl<'a> App for Hook<'a> {
         }
     }
 
-    fn audit(_: &Command<'a>) -> Option<&'static str> {
+    fn audit(_: &Command<'a>) -> Option<AuditAction> {
         // Each delivered receipt is audited in the transaction that marks it.
         None
     }
@@ -508,7 +508,7 @@ fn deliver_in_tx(
     let now = (ctx.clock)();
     for receipt in batch.receipts {
         messages.deliver(receipt, now.unix_timestamp())?;
-        runtime::record_delivery(ctx, tx, receipt, now, start)?;
+        runtime::record_delivery(ctx, tx, receipt, provider, now, start)?;
     }
     Ok(Some(batch.text))
 }

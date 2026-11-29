@@ -3,7 +3,7 @@
 use cw_base::Error;
 
 use super::Ctx;
-use super::audit::AuditGuard;
+use super::audit::{AuditAction, AuditGuard};
 use crate::composition::Caller;
 use crate::{Env, composition};
 
@@ -30,11 +30,11 @@ pub(crate) trait App {
 
     fn room_access(cmd: &Self::Command) -> RoomAccess<'_>;
 
-    fn audit(cmd: &Self::Command) -> Option<&'static str>;
+    fn audit(cmd: &Self::Command) -> Option<AuditAction>;
 
-    /// The audit name of a command the admiral calls. An app that admits the admiral also names
+    /// The audit action of a command the admiral calls. An app that admits the admiral also lists
     /// here the commands that write for every caller but audit no seat's call.
-    fn admiral_audit(cmd: &Self::Command) -> Option<&'static str> {
+    fn admiral_audit(cmd: &Self::Command) -> Option<AuditAction> {
         Self::audit(cmd)
     }
 
@@ -88,12 +88,12 @@ pub(crate) fn exec<A: App, R>(
         clock: time::OffsetDateTime::now_utc,
     };
     let mut guard = ctx.mail.as_ref().and_then(|mail| {
-        let name = if matches!(mail.caller, Caller::Admiral) {
+        let action = if matches!(mail.caller, Caller::Admiral) {
             A::admiral_audit(&cmd)
         } else {
             A::audit(&cmd)
         };
-        name.map(|name| AuditGuard::new(&mail.store, name, &ctx))
+        action.map(|action| AuditGuard::new(&mail.store, action, &ctx))
     });
     let result = A::run(&ctx, cmd);
     if let Some(guard) = &mut guard {

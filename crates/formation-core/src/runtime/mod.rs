@@ -6,7 +6,7 @@ mod presence;
 
 use crate::composition::MailContext;
 
-pub(crate) use audit::record_delivery;
+pub(crate) use audit::{AuditAction, record_delivery};
 pub(crate) use exec::{App, RoomAccess, exec};
 pub(crate) use presence::held;
 

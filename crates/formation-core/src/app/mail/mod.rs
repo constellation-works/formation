@@ -15,6 +15,7 @@ use formation_store::SessionId;
 use formation_store::Store;
 use formation_store::Tx;
 use formation_store::contract::ADMIRAL;
+use formation_store::contract::AuditInput;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -22,6 +23,7 @@ use crate::Env;
 use crate::composition::Caller;
 use crate::runtime;
 use crate::runtime::App;
+use crate::runtime::AuditAction;
 use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
 
@@ -207,11 +209,28 @@ impl<'a> App for Mail<'a> {
         }
     }
 
-    fn audit(cmd: &Command<'a>) -> Option<&'static str> {
+    fn audit(cmd: &Command<'a>) -> Option<AuditAction> {
         match cmd {
-            Command::Join(_) => Some("mail join"),
-            Command::Ack(_) => Some("mail ack"),
-            Command::Send { .. } => Some("mail send"),
+            Command::Join(_) => Some(AuditAction::new(
+                "mail join",
+                [("seat", AuditInput::Redacted)],
+            )),
+            Command::Ack(receipt) => Some(AuditAction::new(
+                "mail ack",
+                [("receipt", AuditInput::Integer(*receipt))],
+            )),
+            Command::Send { reply_to, .. } => Some(AuditAction::new(
+                "mail send",
+                [
+                    ("to", AuditInput::Redacted),
+                    ("id", AuditInput::Redacted),
+                    ("body", AuditInput::Redacted),
+                    (
+                        "reply_to",
+                        reply_to.map_or(AuditInput::Absent, AuditInput::Integer),
+                    ),
+                ],
+            )),
             Command::Who
             | Command::Inbox(_)
             | Command::Sent(_)
@@ -222,10 +241,13 @@ impl<'a> App for Mail<'a> {
 
     /// `who` and `inbox` write for every caller (a seat's heartbeat, the admiral's audit event).
     /// `sent` only reports, so it writes nothing for anyone (STD-01 R31).
-    fn admiral_audit(cmd: &Command<'a>) -> Option<&'static str> {
+    fn admiral_audit(cmd: &Command<'a>) -> Option<AuditAction> {
         match cmd {
-            Command::Who => Some("mail who"),
-            Command::Inbox(_) => Some("mail inbox"),
+            Command::Who => Some(AuditAction::new("mail who", [])),
+            Command::Inbox(wait) => Some(AuditAction::new(
+                "mail inbox",
+                [("wait", AuditInput::Duration(*wait))],
+            )),
             Command::Join(_)
             | Command::Ack(_)
             | Command::Send { .. }
@@ -315,9 +337,9 @@ impl<'a> App for Mail<'a> {
 
     fn target(out: &Outcome) -> Option<String> {
         match out {
-            Outcome::Joined { seat, .. } => Some(seat.clone()),
             Outcome::Sent { receipt, .. } | Outcome::Ack(receipt) => Some(receipt.to_string()),
-            Outcome::Seats(_)
+            Outcome::Joined { .. }
+            | Outcome::Seats(_)
             | Outcome::Inbox { .. }
             | Outcome::SentHistory { .. }
             | Outcome::Log { .. }

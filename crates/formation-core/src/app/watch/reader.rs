@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use super::poll::{ProbeVerdict, send_changes};
 use super::{ProbeLimits, ProbeRunner, rule, set};
 use crate::Env;
-use crate::runtime::{self, App, Ctx, RoomAccess};
+use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 
 const HEARTBEAT: Duration = Duration::from_secs(15);
 
@@ -49,7 +49,7 @@ impl<'a> App for ReaderApp<'a> {
         RoomAccess::Existing
     }
 
-    fn audit(_: &Command<'a>) -> Option<&'static str> {
+    fn audit(_: &Command<'a>) -> Option<AuditAction> {
         None
     }
 

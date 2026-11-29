@@ -2,14 +2,32 @@
 
 use cw_base::Error;
 use formation_store::contract::ADMIRAL;
-use formation_store::contract::AuditEvent;
-use formation_store::contract::AuditStatus;
+use formation_store::contract::{AuditEvent, AuditInput, AuditStatus, HookProvider};
 use formation_store::{Store, Tx};
+use std::collections::BTreeMap;
 use std::time::Instant;
 use time::OffsetDateTime;
 
 use super::Ctx;
 use crate::composition::Caller;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct AuditAction {
+    command: &'static str,
+    inputs: BTreeMap<String, AuditInput>,
+}
+
+impl AuditAction {
+    pub(crate) fn new<const N: usize>(
+        command: &'static str,
+        inputs: [(&'static str, AuditInput); N],
+    ) -> Self {
+        Self {
+            command,
+            inputs: BTreeMap::from_iter(inputs.map(|(name, value)| (name.to_owned(), value))),
+        }
+    }
+}
 
 pub(super) struct AuditGuard<'a> {
     store: &'a Store,
@@ -18,10 +36,10 @@ pub(super) struct AuditGuard<'a> {
 }
 
 impl<'a> AuditGuard<'a> {
-    pub(super) fn new(store: &'a Store, command: &str, ctx: &Ctx<'_>) -> Self {
+    pub(super) fn new(store: &'a Store, action: AuditAction, ctx: &Ctx<'_>) -> Self {
         Self {
             store,
-            event: event(ctx, command, (ctx.clock)()),
+            event: event(ctx, action, (ctx.clock)()),
             start: Instant::now(),
         }
     }
@@ -50,17 +68,28 @@ pub(crate) fn record_delivery(
     ctx: &Ctx<'_>,
     tx: &Tx<'_>,
     receipt: i64,
+    provider: HookProvider,
     at: OffsetDateTime,
     start: Instant,
 ) -> Result<(), Error> {
-    let mut event = event(ctx, "hook delivery", at);
+    let action = AuditAction::new(
+        "hook delivery",
+        [
+            ("receipt", AuditInput::Integer(receipt)),
+            ("provider", AuditInput::Provider(provider)),
+            ("recipient", AuditInput::Redacted),
+            ("session_id", AuditInput::Redacted),
+            ("body", AuditInput::Redacted),
+        ],
+    );
+    let mut event = event(ctx, action, at);
     event.status = AuditStatus::Success;
     event.target = Some(receipt.to_string());
     event.duration_ms = duration_ms(start);
     tx.audit().append(&event)
 }
 
-fn event(ctx: &Ctx<'_>, command: &str, at: OffsetDateTime) -> AuditEvent {
+fn event(ctx: &Ctx<'_>, action: AuditAction, at: OffsetDateTime) -> AuditEvent {
     let admiral = ctx
         .mail
         .as_ref()
@@ -70,7 +99,8 @@ fn event(ctx: &Ctx<'_>, command: &str, at: OffsetDateTime) -> AuditEvent {
         actor: ctx.actor.map(str::to_owned),
         caller: admiral.then(|| ADMIRAL.to_owned()),
         terminal: admiral,
-        command: command.into(),
+        command: action.command.into(),
+        inputs: Some(action.inputs),
         status: AuditStatus::Failure,
         target: None,
         error_code: None,
