@@ -28,9 +28,15 @@ make update-plugins
 2. Verify the example roster offline: `formation roster check --json < examples/roster.json` prints `{"version":1,"seats":4,"routes":5}`.
 
 <details>
-<summary>CLI only</summary>
+<summary>Install just the CLI</summary>
 
-Run `make install` from the checkout to install only the CLI. Roster checks work offline without a provider account, Orbit or a broker.
+For macOS or Linux on arm64 or x86_64, choose a tag from the [GitHub releases](https://github.com/constellation-works/formation/releases) and download its `install.sh` asset.
+
+```sh
+sh install.sh vX.Y.Z  # Replace vX.Y.Z with the release tag you chose.
+```
+
+The [installer](install.sh) uses `curl` and verifies the binary's SHA-256 before installing it to `~/.local/bin`. Set `FORMATION_INSTALL_DIR` to choose a different directory. Add that directory to `PATH` if needed, then run `formation --version`. To build the CLI from a checkout, run `make install`. Roster checks work offline without a provider account, Orbit or a broker.
 </details>
 
 ## Features
