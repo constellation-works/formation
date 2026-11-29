@@ -70,6 +70,7 @@ make update-plugins
 - [Formation skill](plugin/skills/formation/SKILL.md): how the chief staffs and runs a shift.
 - [Formation design](docs/design/formation/2_design.md): ranks, units and authority. The [overview](docs/design/formation/1_overview.md) holds the problem and the measures.
 - [Shift messaging](docs/design/shift-messaging/1_scope.md) and [watch set](docs/design/watch/1_scope.md): delivery and watch scope, and what has been verified.
+- [Documentation index](docs/INDEX.md): every repository document with a one-line summary.
 - [Feature board](docs/design/FEATURES.md): what is being built and what comes next.
 - [Architecture](ARCHITECTURE.md): crate boundaries and the dependency gate.
 - [Changelog](CHANGELOG.md): release history.

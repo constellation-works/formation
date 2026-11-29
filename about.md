@@ -1,4 +1,7 @@
 ---
+type: about
+created_date: 2026-11-24
+updated_date: 2026-11-28
 codebase: formation
 owner: daniel
 summary: Standalone shift coordination plugin for Claude and Codex desktop sessions and headless workers.

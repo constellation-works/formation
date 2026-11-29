@@ -1,3 +1,10 @@
+---
+type: architecture
+summary: Crate layering, the dependency gate and how a message flows through Formation.
+created_date: 2026-11-24
+updated_date: 2026-11-28
+---
+
 # Formation architecture
 
 Formation follows the app layout in the [Constellation Rust CLI template](https://github.com/constellation-works/rust-cli-template/tree/e67dfde). The workspace pins the shared kit crates to one satellites revision. [The dependency gate](scripts/check-dependency-direction.sh) checks crate edges, module boundaries, schema ownership and the presence of the scaffold.
