@@ -37,6 +37,14 @@ sh install.sh vX.Y.Z  # Replace vX.Y.Z with the release tag you chose.
 ```
 
 The [installer](install.sh) uses `curl` and verifies the binary's SHA-256 before installing it to `~/.local/bin`. Set `FORMATION_INSTALL_DIR` to choose a different directory. Add that directory to `PATH` if needed, then run `formation --version`. To build the CLI from a checkout, run `make install`. Roster checks work offline without a provider account, Orbit or a broker.
+
+To install through npm instead, use the [npm package](npm/README.md) once the operator has published the version matching a release:
+
+```sh
+npm install -g @orbit-tools/formation
+```
+
+The package version equals the release tag without its `v`. It downloads that release's binary for your platform, verifies its SHA-256 and exposes `formation`. See [releasing](RELEASING.md#publish-to-npm).
 </details>
 
 ## Features
