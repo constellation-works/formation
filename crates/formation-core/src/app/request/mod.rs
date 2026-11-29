@@ -1,15 +1,16 @@
 //! Room-scoped requests, advice, delegated settlements and routing.
 
 mod change;
-
 mod rule;
+
+use cw_base::Error;
+use formation_store::Snapshot;
 
 use crate::Env;
 use crate::composition::Caller;
 use crate::runtime;
 use crate::runtime::{App, Ctx, RoomAccess};
-use cw_base::Error;
-use formation_store::Snapshot;
+
 pub use formation_store::contract::{
     Request, RequestAdvice, RequestOption, RequestSettlement, RequestState,
 };

@@ -1,10 +1,11 @@
 //! Roster command output: wire shape and human view.
 
-use super::Mode;
 use formation_core::Summary;
 use formation_core::app::roster::{Close, Listing, Outcome, Room, Status, View, ViewSeat};
 use std::io::{self, Write};
 use std::process::ExitCode;
+
+use super::Mode;
 
 pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode) -> ExitCode {
     match result {

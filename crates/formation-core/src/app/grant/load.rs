@@ -1,15 +1,16 @@
 //! `grant load`: replace the house entries of a room with the grants file's.
 
+use cw_base::Error;
+use formation_store::Store;
+use formation_store::contract::{GrantLifetime, GrantOrigin, GrantRecord, HouseClass, NewGrant};
+use std::collections::HashSet;
+
 use super::house::{self, Entry, HouseFile};
 use super::{
     Audience, Change, Notifier, Outcome, catalog, notify_changed, require_joined_caller_tx,
     require_roster_tx, snapshot_effective,
 };
 use crate::composition::Caller;
-use cw_base::Error;
-use formation_store::Store;
-use formation_store::contract::{GrantLifetime, GrantOrigin, GrantRecord, HouseClass, NewGrant};
-use std::collections::HashSet;
 
 /// What a `grant load` changed.
 #[derive(Clone, Debug, PartialEq, Eq)]

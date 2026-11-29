@@ -1,10 +1,11 @@
 //! `formation watch list` argument mapping.
 
-use crate::output;
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::watch::set;
 use std::process::ExitCode;
+
+use crate::output;
 
 /// List every watch in the room and whether anything reads the set.
 #[derive(Args)]

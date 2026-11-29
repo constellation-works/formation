@@ -4,11 +4,12 @@
 //! it, which is never deleted; a session id cannot hold a `.`, so the two names never collide.
 //! Readers take no lock: a pointer is replaced atomically.
 
-use crate::contract::SessionId;
-use crate::error::Failure;
 use cw_base::Error;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use crate::contract::SessionId;
+use crate::error::Failure;
 
 /// Longer than the room database's lock wait, so a join queued behind one that is waiting for
 /// its room outlasts it.

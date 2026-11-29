@@ -1,7 +1,8 @@
 //! Private per-seat folders under `<room directory>/seats/`.
 
-use crate::error::Failure;
 use std::path::{Path, PathBuf};
+
+use crate::error::Failure;
 
 /// Create `<room>/seats/<seat>/` with owner-only modes if missing and return its absolute path.
 ///

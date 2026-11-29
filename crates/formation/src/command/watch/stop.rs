@@ -1,10 +1,11 @@
 //! `formation watch stop` argument mapping.
 
-use crate::output;
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::watch::set;
 use std::process::ExitCode;
+
+use crate::output;
 
 /// Stop the room's reader and all its standbys.
 #[derive(Args)]

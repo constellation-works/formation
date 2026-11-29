@@ -1,6 +1,7 @@
-use crate::app::mail::join::claim::Claim;
 use cw_base::{Error, Kind};
 use formation_store::{SessionId, Store};
+
+use crate::app::mail::join::claim::Claim;
 
 #[test]
 fn a_dropped_claim_puts_the_route_back() -> Result<(), Box<dyn std::error::Error>> {

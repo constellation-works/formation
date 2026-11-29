@@ -4,13 +4,14 @@
     reason = "unit tests panic on unexpected setup errors"
 )]
 
-use super::catalog::{self, CATALOG, DefaultHolder};
-use super::house;
-use super::rule::{effective_for_seat, evaluate_one, is_self_entered};
 use formation_store::RosterSeat;
 use formation_store::contract::{
     GrantEffect, GrantLifetime, GrantOrigin, GrantRecord, GrantTargetKind,
 };
+
+use super::catalog::{self, CATALOG, DefaultHolder};
+use super::house;
+use super::rule::{effective_for_seat, evaluate_one, is_self_entered};
 
 fn seat(name: &str, role: &str, workspace: Option<&str>, reports_to: Option<&str>) -> RosterSeat {
     RosterSeat {

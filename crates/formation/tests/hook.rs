@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::io::Write;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
+
 #[cfg(unix)]
 use support::SpawnedChild;
 

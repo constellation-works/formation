@@ -1,10 +1,11 @@
 //! `formation grant revoke` argument mapping.
 
-use crate::output;
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::grant;
 use std::process::ExitCode;
+
+use crate::output;
 
 /// Revoke an active grant or withhold by identifier.
 #[derive(Args)]

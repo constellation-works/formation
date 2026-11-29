@@ -1,9 +1,5 @@
 //! Run the room's watch set while holding its reader lease.
 
-use super::poll::{ProbeVerdict, send_changes};
-use super::{ProbeLimits, ProbeRunner, rule, set};
-use crate::Env;
-use crate::runtime::{self, App, Ctx, RoomAccess};
 use cw_base::{Error, Kind};
 use formation_store::Store;
 use formation_store::contract::{WatchEntry, WatchRole, WatchState};
@@ -14,6 +10,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread::Scope;
 use std::time::{Duration, Instant};
+
+use super::poll::{ProbeVerdict, send_changes};
+use super::{ProbeLimits, ProbeRunner, rule, set};
+use crate::Env;
+use crate::runtime::{self, App, Ctx, RoomAccess};
 
 const HEARTBEAT: Duration = Duration::from_secs(15);
 

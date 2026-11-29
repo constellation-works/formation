@@ -1,22 +1,23 @@
 //! Local seat and inbox operations.
 
 mod ack;
-
 pub(crate) mod inbox;
-
 mod join;
-
 pub(crate) mod log;
-
 mod rule;
-
 pub(super) mod send;
-
 mod sent;
-
 mod thread;
-
 pub(crate) mod who;
+
+use cw_base::{Error, Kind};
+use formation_store::SessionId;
+use formation_store::Store;
+use formation_store::Tx;
+use formation_store::contract::ADMIRAL;
+use formation_store::contract::Message;
+use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::Env;
 use crate::composition::Caller;
@@ -24,15 +25,8 @@ use crate::runtime;
 use crate::runtime::App;
 use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
-use cw_base::{Error, Kind};
-use formation_store::SessionId;
-use formation_store::Store;
-use formation_store::Tx;
-use formation_store::contract::ADMIRAL;
-use formation_store::contract::Message;
+
 pub use formation_store::contract::{LogMessage, SentMessage};
-use std::path::PathBuf;
-use std::time::Duration;
 
 pub(super) const POLL_INTERVAL: Duration = Duration::from_millis(500);
 

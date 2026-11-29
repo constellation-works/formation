@@ -1,14 +1,16 @@
 //! Watch set, leased reader and blocking probe wait.
 
 pub mod check;
-
 mod poll;
-
 pub mod reader;
-
 mod rule;
-
 pub mod set;
+
+use cw_base::{Error, Kind};
+use formation_store::SessionId;
+use formation_store::Store;
+use std::path::Path;
+use std::time::Duration;
 
 use crate::Env;
 use crate::composition::Caller;
@@ -16,14 +18,10 @@ use crate::runtime;
 use crate::runtime::App;
 use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
-use cw_base::{Error, Kind};
-use formation_store::SessionId;
-use formation_store::Store;
+
 pub use rule::{
     DEFAULT_EVERY_SECONDS, DEFAULT_WAIT_TIMEOUT_SECONDS, MIN_EVERY_SECONDS, PROBE_TIMEOUT_SECONDS,
 };
-use std::path::Path;
-use std::time::Duration;
 
 /// Execution bounds for a single probe run.
 #[derive(Clone, Copy, Debug)]

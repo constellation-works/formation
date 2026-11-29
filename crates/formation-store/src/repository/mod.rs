@@ -1,32 +1,23 @@
 //! Record repositories over read and write transactions.
 
 mod audit;
-
 mod grant;
-
 mod hook_waiter;
-
 mod message;
-
 mod request;
-
 mod room;
-
-mod seat;
-
 mod roster;
-
+mod seat;
 pub(crate) mod seat_dir;
-
 pub(crate) mod session;
-
 mod watch;
-
 mod watch_reader;
 
-use crate::driver::sqlite;
-pub use audit::Audit;
 use cw_sqlite::rusqlite::Connection;
+
+use crate::driver::sqlite;
+
+pub use audit::Audit;
 pub use grant::{GrantMut, GrantRead};
 pub use hook_waiter::{HookWaiter, HookWaiterRead};
 pub use message::{LogQuery, Messages, MessagesMut, PriorDelivery};

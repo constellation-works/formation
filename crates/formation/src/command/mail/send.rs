@@ -1,12 +1,13 @@
 //! `formation mail send` argument mapping.
 
-use crate::command::common::probe::SignalGuard;
-use crate::output::{self, Mode};
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::mail;
 use formation_core::app::mail::Command;
 use std::process::ExitCode;
+
+use crate::command::common::probe::SignalGuard;
+use crate::output::{self, Mode};
 
 /// Send to a joined seat, present or not. Reuse the ID when retrying.
 #[derive(Args)]

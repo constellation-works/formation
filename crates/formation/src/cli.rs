@@ -1,7 +1,8 @@
 //! Root command declaration.
 
-use crate::command::Command;
 use clap::Parser;
+
+use crate::command::Command;
 
 /// Coordinate local agent inboxes and check proposed shift rosters.
 #[derive(Parser)]

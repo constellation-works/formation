@@ -1,5 +1,6 @@
-use super::{Outcome, SeatRef, ack, join, send, who};
 use formation_store::Store;
+
+use super::{Outcome, SeatRef, ack, join, send, who};
 
 #[test]
 fn absence_holds_new_mail_and_preserves_replays() -> Result<(), Box<dyn std::error::Error>> {

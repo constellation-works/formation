@@ -1,14 +1,15 @@
 //! Room request rows and their stored options, advice and settlement.
 
-use crate::contract::{Request, RequestSettlement, RequestState};
-use crate::error;
-use crate::error::Failure;
 use cw_base::Error;
 use cw_sqlite::rusqlite::types::Type;
 use cw_sqlite::rusqlite::{Connection, Error as SqlError, OptionalExtension, Row, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
+
+use crate::contract::{Request, RequestSettlement, RequestState};
+use crate::error;
+use crate::error::Failure;
 
 const COLUMNS: &str = "id, asker, class, workspace, record, ask, options, recommendation,
     blocking, opened_at, updated_at, holder, settlement, advice, overturned";

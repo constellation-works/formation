@@ -1,12 +1,13 @@
 //! Status output in text and JSON.
 
-use super::Mode;
 use formation_core::app::status::View;
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+use super::Mode;
 
 pub(crate) fn write(
     result: Result<View, formation_core::Error>,

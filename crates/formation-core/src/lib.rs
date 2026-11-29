@@ -1,9 +1,7 @@
 //! Formation apps and their shared runtime.
 
 pub mod app;
-
 mod composition;
-
 mod runtime;
 
 /// Compatibility path for existing callers.

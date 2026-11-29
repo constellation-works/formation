@@ -1,9 +1,10 @@
 //! Per-seat hook waiter leases with monotonic fencing tokens.
 
-use crate::contract::SessionId;
-use crate::error;
 use cw_base::Error;
 use cw_sqlite::rusqlite::{Connection, OptionalExtension, params};
+
+use crate::contract::SessionId;
+use crate::error;
 
 /// Hook waiter lease state visible in a committed read.
 pub struct HookWaiterRead<'a> {

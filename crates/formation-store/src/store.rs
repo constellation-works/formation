@@ -1,13 +1,14 @@
 //! The room facade. SQLite handles and file mechanics stay within this crate.
 
+use cw_base::Error;
+use std::path::{Path, PathBuf};
+
 use crate::contract::SessionId;
 use crate::driver::sqlite;
 use crate::error::Failure;
 use crate::repository::SessionRoute;
 use crate::repository::Snapshot;
 use crate::repository::Tx;
-use cw_base::Error;
-use std::path::{Path, PathBuf};
 
 /// A private, same-user local room.
 pub struct Store {

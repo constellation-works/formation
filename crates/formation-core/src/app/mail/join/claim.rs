@@ -1,9 +1,10 @@
 //! One join's ownership of its session's route.
 
-use super::{Error, SessionId, Store};
 use cw_base::Kind;
 use formation_store::{SessionPointer, SessionRoute};
 use std::path::{Path, PathBuf};
+
+use super::{Error, SessionId, Store};
 
 /// One session's route, held for the length of a join.
 ///

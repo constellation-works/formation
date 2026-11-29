@@ -1,10 +1,11 @@
 //! `formation grant list` argument mapping.
 
-use crate::output;
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::grant;
 use std::process::ExitCode;
+
+use crate::output;
 
 /// List active room grants, or what one seat settles now.
 #[derive(Args)]

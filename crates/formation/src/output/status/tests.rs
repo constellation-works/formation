@@ -1,5 +1,6 @@
-use super::{short_time, take_width, wrap};
 use time::{Date, Month};
+
+use super::{short_time, take_width, wrap};
 
 #[test]
 fn utc_time_and_unknown() -> Result<(), time::error::ComponentRange> {

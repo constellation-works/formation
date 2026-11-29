@@ -1,16 +1,13 @@
 //! Formation record shapes.
 
 mod audit;
-
 mod grant;
-
 mod message;
-
 mod request;
-
+pub mod roster;
 mod watch;
 
-pub mod roster;
+use std::fmt;
 
 pub use audit::{AuditEvent, AuditStatus};
 pub use grant::{
@@ -19,7 +16,6 @@ pub use grant::{
 };
 pub use message::{DeliveryState, LogMessage, Mailbox, Message, SentMessage, ThreadLink, rfc3339};
 pub use request::{Request, RequestAdvice, RequestOption, RequestSettlement, RequestState};
-use std::fmt;
 pub use watch::{
     NewWatch, WatchEntry, WatchHandover, WatchLeaseStatus, WatchParticipant, WatchRole, WatchState,
 };

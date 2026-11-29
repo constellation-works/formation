@@ -11,6 +11,7 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 #[cfg(unix)]
 use std::time::Duration;
+
 #[cfg(unix)]
 use support::SpawnedChild;
 

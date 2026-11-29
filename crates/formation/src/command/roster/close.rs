@@ -1,10 +1,11 @@
 //! Room close arguments.
 
-use crate::output;
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::roster::{self, Command};
 use std::process::ExitCode;
+
+use crate::output;
 
 /// Record the room's close as the joined seat.
 #[derive(Args)]

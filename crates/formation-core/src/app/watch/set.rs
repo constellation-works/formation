@@ -1,15 +1,16 @@
 //! Manage and list the room's watch set, and stop its reader.
 
-use super::poll::{LISTED_SEATS, unknown_recipient};
-use super::{Error, SeatRef, caller_ref, refused, rule};
-use crate::Env;
-use crate::runtime;
-use crate::runtime::{App, Ctx, RoomAccess};
 use formation_store::contract::{
     NewWatch, WatchEntry, WatchLeaseStatus, WatchParticipant, WatchState, rfc3339,
 };
 use formation_store::{Snapshot, Store, Tx};
 use std::time::Duration;
+
+use super::poll::{LISTED_SEATS, unknown_recipient};
+use super::{Error, SeatRef, caller_ref, refused, rule};
+use crate::Env;
+use crate::runtime;
+use crate::runtime::{App, Ctx, RoomAccess};
 
 /// A watch set operation.
 pub enum Command {

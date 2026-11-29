@@ -1,9 +1,10 @@
 //! Reader registrations and the room's single watch lease.
 
-use crate::contract::{WatchLeaseStatus, WatchParticipant, WatchRole};
-use crate::error;
 use cw_base::Error;
 use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
+
+use crate::contract::{WatchLeaseStatus, WatchParticipant, WatchRole};
+use crate::error;
 
 /// Lease operations within a room write transaction.
 pub struct WatchLease<'a> {

@@ -1,12 +1,13 @@
 //! Pure validation, precedence evaluation and notification formatting for grants.
 
-use super::catalog::{ClassSpec, DefaultHolder, names_list};
 use cw_base::{Error, Kind};
 use formation_store::contract::{
     ADMIRAL, GrantEffect, GrantLifetime, GrantOrigin, GrantRecord, GrantTargetKind, identifier,
 };
 use formation_store::{Role, RosterSeat};
 use std::collections::BTreeSet;
+
+use super::catalog::{ClassSpec, DefaultHolder, names_list};
 
 /// Wildcard workspace matching every workspace in the room.
 pub const ALL_WORKSPACES: &str = "all";

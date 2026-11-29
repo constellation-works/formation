@@ -1,15 +1,10 @@
 //! Convert `formation grant` CLI arguments into grant application commands.
 
 mod add;
-
 mod check;
-
 mod list;
-
 mod load;
-
 mod revoke;
-
 mod withhold;
 
 use clap::{Args, Subcommand};

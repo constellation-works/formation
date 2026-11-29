@@ -1,11 +1,12 @@
 //! `formation grant load` argument mapping.
 
-use crate::command::common::stdin;
-use crate::output;
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::grant;
 use std::process::ExitCode;
+
+use crate::command::common::stdin;
+use crate::output;
 
 const MAX_BYTES: u64 = 256 * 1024;
 

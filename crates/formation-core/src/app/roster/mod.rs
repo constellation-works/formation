@@ -1,8 +1,10 @@
 //! Roster validation, presentation and room lifecycle.
 
 mod lifecycle;
-
 mod rule;
+
+use cw_base::Kind;
+use formation_store::Tx;
 
 use crate::Env;
 use crate::composition::Caller;
@@ -10,8 +12,7 @@ use crate::runtime;
 use crate::runtime::App;
 use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
-use cw_base::Kind;
-use formation_store::Tx;
+
 pub use lifecycle::{Close, Listing, Room, SeatCounts, Status, Unreadable};
 pub use rule::{Error, Summary, check};
 

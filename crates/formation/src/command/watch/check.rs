@@ -1,12 +1,13 @@
 //! `formation watch check` argument mapping.
 
-use super::probe::ShellProbeRunner;
-use crate::command::common::probe::SignalGuard;
-use crate::output;
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::watch::check;
 use std::process::ExitCode;
+
+use super::probe::ShellProbeRunner;
+use crate::command::common::probe::SignalGuard;
+use crate::output;
 
 /// Run a watch command once and print its items without changing the room.
 #[derive(Args)]

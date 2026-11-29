@@ -1,11 +1,12 @@
 //! `formation mail ack` argument mapping.
 
-use crate::output::{self, Mode};
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::mail;
 use formation_core::app::mail::Command;
 use std::process::ExitCode;
+
+use crate::output::{self, Mode};
 
 /// Mark a receipt in this seat's inbox as handled.
 #[derive(Args)]

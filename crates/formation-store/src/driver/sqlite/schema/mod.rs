@@ -1,17 +1,11 @@
 //! Append-only schema steps. The first two adopt pre-versioned Formation rooms.
 
 mod audit;
-
 mod grant;
-
 mod message;
-
 mod request;
-
 mod room;
-
 mod seat;
-
 mod watch;
 
 pub(crate) const SESSION_SCHEMA_VERSION: u32 = 4;

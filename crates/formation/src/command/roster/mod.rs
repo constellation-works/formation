@@ -1,15 +1,10 @@
 //! Roster verbs and dispatch.
 
 mod apply;
-
 mod check;
-
 mod close;
-
 mod input;
-
 mod list;
-
 mod show;
 
 use clap::{Args, Subcommand};

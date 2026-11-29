@@ -1,11 +1,12 @@
 //! Roster application arguments.
 
-use super::input;
-use crate::output;
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::roster::Command;
 use std::process::ExitCode;
+
+use super::input;
+use crate::output;
 
 /// Apply a version 2 JSON roster to an existing room.
 #[derive(Args)]

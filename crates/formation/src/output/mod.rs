@@ -1,20 +1,13 @@
 //! Single owner of Formation's stdout, stderr, and diagnostic rendering.
 
 mod common;
-
 mod grant;
-
 mod hook;
-
 mod mail;
-
 mod request;
-
 mod roster;
-
-mod watch;
-
 mod status;
+mod watch;
 
 pub(crate) use common::Mode;
 pub(crate) use common::attached_to_terminal;

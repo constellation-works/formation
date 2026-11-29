@@ -1,7 +1,8 @@
+use std::time::Instant;
+
 use super::{
     Ctx, Duration, Error, HEARTBEAT_INTERVAL, Outcome, POLL_INTERVAL, SeatRef, Store, touch,
 };
-use std::time::Instant;
 
 pub(super) fn run(
     ctx: &Ctx<'_>,

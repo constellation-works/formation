@@ -1,8 +1,9 @@
 //! Read and record the close of a room.
 
-use crate::error;
 use cw_base::Error;
 use cw_sqlite::rusqlite::{Connection, OptionalExtension, params};
+
+use crate::error;
 
 pub(super) fn closure(conn: &Connection) -> Result<Option<(i64, String)>, Error> {
     conn.query_row(

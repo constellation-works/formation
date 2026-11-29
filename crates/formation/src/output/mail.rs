@@ -1,11 +1,12 @@
 //! Mail command output: wire shapes and human views.
 
-use super::common::Mode;
 use formation_core::app::mail::{LogMessage, Outcome, SentMessage, Thread};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::process::ExitCode;
+
+use super::common::Mode;
 
 #[derive(Serialize)]
 struct ThreadView<'a> {

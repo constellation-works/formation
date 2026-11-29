@@ -1,22 +1,18 @@
 //! Shared output primitives used by two or more Formation commands.
 
 pub(crate) mod error;
-
 pub(crate) mod json;
-
 pub(crate) mod logging;
-
 pub(crate) mod mode;
-
 #[cfg(test)]
 mod tests;
+
+use std::io::{self, IsTerminal, Stdout};
 
 pub(crate) use error::error;
 pub(crate) use error::failure;
 pub(crate) use logging::init_logging;
 pub(crate) use mode::Mode;
-
-use std::io::{self, IsTerminal, Stdout};
 
 /// Whether the call is attached to a terminal: stdin, stdout or stderr is one.
 ///

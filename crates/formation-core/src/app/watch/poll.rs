@@ -1,13 +1,14 @@
 //! Polling loop, transactional handover deduplication, and mail delivery for `formation watch`.
 
-use super::{
-    Command, Ctx, Error, Failure, Item, Outcome, ProbeLimits, ProbeOutput, ProbeRunner, SeatRef,
-    Store, refused, rule, set,
-};
 use formation_store::Tx;
 use std::collections::HashSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
+
+use super::{
+    Command, Ctx, Error, Failure, Item, Outcome, ProbeLimits, ProbeOutput, ProbeRunner, SeatRef,
+    Store, refused, rule, set,
+};
 
 pub(super) const LISTED_SEATS: usize = 32;
 

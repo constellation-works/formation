@@ -1,13 +1,9 @@
 //! Formation record contracts and transactional storage.
 
 pub mod contract;
-
 mod driver;
-
 mod error;
-
 mod repository;
-
 mod store;
 
 /// Compatibility path for existing callers.

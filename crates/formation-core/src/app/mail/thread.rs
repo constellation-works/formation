@@ -1,8 +1,9 @@
 //! Group envelopes by explicit links and summarize the members visible in a view.
 
-use super::{LogMessage, Thread};
 use formation_store::contract::ThreadLink;
 use std::collections::{BTreeSet, HashMap};
+
+use super::{LogMessage, Thread};
 
 pub(super) struct Threads {
     roots: HashMap<i64, i64>,

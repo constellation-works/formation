@@ -1,9 +1,10 @@
 #![allow(clippy::unwrap_used, reason = "fixture failures should panic")]
 
-use super::{Env, resolve_admiral_room};
 use formation_store::Store;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+use super::{Env, resolve_admiral_room};
 
 fn snapshot(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     fn visit(root: &Path, directory: &Path, entries: &mut BTreeMap<PathBuf, Option<Vec<u8>>>) {

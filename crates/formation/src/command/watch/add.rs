@@ -1,12 +1,13 @@
 //! `formation watch add` argument mapping.
 
-use crate::output;
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::watch;
 use formation_core::app::watch::set;
 use std::process::ExitCode;
 use std::time::Duration;
+
+use crate::output;
 
 /// Add a watch to the room's set, or replace the one with the same name and recipient.
 #[derive(Args)]

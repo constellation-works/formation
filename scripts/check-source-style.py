@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The STD-12 source-style checks that stable rustfmt cannot make.
 
-Run through scripts/check-source-style.sh (R12, R13, R16, R19, R21, R22, R26) and
+Run through scripts/check-source-style.sh (R12, R13, R16, R19, R21, R22, R26, R27) and
 scripts/check-singular-names.sh (R1); each passes its mode as the first
 argument. Every tracked or new `.rs` file is read, apart from a file whose
 leading comment block says `@generated`, which STD-12 exempts. Each breach is
@@ -19,7 +19,8 @@ printed as file:line: rule: message, and any breach exits 1.
   it, each top-level item from the next, and each method of an `impl`
   (file-scope or in an inline module) from the member before and after it.
   Doc comments, comments and attributes belong to the item they precede, and
-  a comment inside a use block does not split it.
+  a comment inside a use block does not split it. Consecutive out-of-line
+  modules form a block with at most one intervening blank line.
 - R13: no line is longer than 100 characters, the width R11 and R13 fix;
   `rustfmt.toml` must not set `max_width` to anything else. A line that lies
   within one string literal (plain, byte, C or raw, maybe followed by the
@@ -45,6 +46,9 @@ printed as file:line: rule: message, and any breach exits 1.
   `&mut self` methods; `self` by value. Inside a group of functions, those
   with a `pub` visibility of any kind come before the private ones. Only the
   members of an impl written over several lines are read.
+- R27: imports form consecutive external, internal, re-export and test-support
+  re-export groups, with a blank line between present groups. Child modules
+  declared in the same scope count as internal.
 - R26: no path contains `super::super` (also `super::{super::…}`), read from
   the code with comments and string contents blanked.
 
@@ -353,16 +357,21 @@ def scan_units(path, lines, begin, end, depth, mode, report):
         unit_end = min(unit_end, end - 1)
         if USE_HEAD.match(head):
             kind = "use"
+        elif MOD_HEAD.match(head) and MOD_HEAD.match(head).group(5) == ";":
+            kind = "mod_decl"
         elif mode == "impl" and FN_HEAD.match(head):
             kind = "method"
         else:
             kind = "item"
-        if previous is not None and mode != "nested":
+        if previous is not None:
             gap = lines[previous[1] + 1 : unit_start]
             separated = any(between.is_blank() for between in gap)
             same_use_block = previous[0] == "use" and kind == "use"
+            same_mod_block = previous[0] == "mod_decl" and kind == "mod_decl"
+            if same_mod_block and sum(between.is_blank() for between in gap) > 1:
+                report(path, unit_start + 1, "R12", "more than one blank line inside mod block")
             grouped_members = mode == "impl" and "method" not in (previous[0], kind)
-            if not separated and not same_use_block and not grouped_members:
+            if not separated and not same_use_block and not same_mod_block and not grouped_members:
                 if mode == "impl":
                     where = "member of an impl"
                 elif "use" in (kind, previous[0]):
@@ -759,6 +768,53 @@ def check_item_order(path, lines, begin, end, depth, report):
                 check_item_order(path, lines, rows[0], rows[1], depth + 1, report)
 
 
+# -- R27 ---------------------------------------------------------------------
+
+def use_group(lines, item, children):
+    """Classify an import, keeping its attributes with the item."""
+    if re.match(r"^pub\b", item.head):
+        attrs = []
+        row = item.start
+        while row <= item.head_row:
+            if lines[row].code_text.lstrip().startswith("#["):
+                end = attribute_end(lines, row)
+                attrs.append("\n".join(line.text for line in lines[row:end + 1]))
+                row = end
+            row += 1
+        if any(re.search(r'\bcfg\s*\(\s*feature\s*=\s*"test-support"\s*\)', attr)
+               for attr in attrs):
+            return 3
+        return 2
+    target = re.sub(r"^use\s+", "", item.head)
+    first = re.match(r"(?:::)?(?:r#)?([A-Za-z_][A-Za-z0-9_]*)", target)
+    return 1 if first and first.group(1) in children | {"crate", "self", "super"} else 0
+
+
+def check_import_order(path, lines, begin, end, depth, report):
+    items = parse_items(lines, begin, end, depth)
+    children = {item.name for item in items if item.kind == "mod" and item.name}
+    previous = None
+    for item in items:
+        if item.kind == "use":
+            group = use_group(lines, item, children)
+            if previous is not None:
+                old_group, old_item = previous
+                if group < old_group:
+                    report(path, item.head_row + 1, "R27", "use groups are out of order")
+                gap = lines[old_item.end + 1:item.start]
+                if group != old_group and not any(line.is_blank() for line in gap):
+                    report(path, item.head_row + 1, "R27", "missing blank line between use groups")
+                if group == old_group and any(line.is_blank() for line in gap):
+                    report(path, item.head_row + 1, "R27", "blank line splits a use group")
+            previous = (group, item)
+        else:
+            previous = None
+        if item.kind == "mod":
+            rows = body_rows(lines, item, depth)
+            if rows is not None:
+                check_import_order(path, lines, rows[0], rows[1], depth + 1, report)
+
+
 # -- R26 ---------------------------------------------------------------------
 
 DEEP_SUPER = re.compile(r"\bsuper\s*::\s*(?:\{[^{}]*?\bsuper\b|super\b)")
@@ -877,9 +933,10 @@ def main():
             check_use_groups(path, lines, report)
             check_skips(path, lines, report)
             check_item_order(path, lines, 0, len(lines), 0, report)
+            check_import_order(path, lines, 0, len(lines), 0, report)
             check_deep_super(path, lines, report)
         label = "source-style"
-        rules = "R12, R13, R16, R19, R21, R22, R26"
+        rules = "R12, R13, R16, R19, R21, R22, R26, R27"
 
     if breaches:
         print("\n".join(breaches), file=sys.stderr)

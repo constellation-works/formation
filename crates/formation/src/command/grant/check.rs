@@ -1,10 +1,11 @@
 //! `formation grant check` argument mapping.
 
-use crate::output;
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::grant;
 use std::process::ExitCode;
+
+use crate::output;
 
 /// Check whether a seat may settle an authority class in a workspace.
 #[derive(Args)]
