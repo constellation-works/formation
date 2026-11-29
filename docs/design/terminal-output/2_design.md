@@ -2,7 +2,7 @@
 title: Formation — Terminal output design
 owner: claude
 created_date: 2026-11-28
-updated_date: 2026-11-28
+updated_date: 2026-11-29
 status: Accepted
 feature: terminal-output
 doc_role: design
@@ -158,9 +158,11 @@ A blocking request says `blocking` on the first line. One that is not says nothi
 
 ## 8. One writer, one resolver
 
-- **`output/common` gains a table writer** that takes the column kinds of rule 1 and the resolved width. The five hand-written writers are removed.
-- **`output/common` gains the width and colour resolver** STD-01@4 §R17 asks for. `status` stops reading the terminal itself.
-- **The short time is one function,** moved out of `status`.
+- **Tables are the kit's.** Formation takes `cw-cli`, the shared kit crate its sibling command lines render with, and every table is a kit `Table` written through the kit's `Sink`. The five hand-written writers are removed. A prose column is the kit's truncatable column.
+- **Width and colour are the kit's `Terminal`,** the one decision STD-01@4 §R17 asks for. `status` stops reading the terminal itself.
+- **The output mode stays Formation's.** Mail keeps JSON as its piped form and `FORMATION_FORMAT` keeps its values, so Formation resolves the mode as it does today and passes the result to the kit as the requested format. The kit never reads `FORMATION_FORMAT` for a decision.
+- **The short time and the body wrapping are one function each,** moved out of `status` into `output/common`.
+- **A rule the kit lacks is added to the kit,** not written here. Two are missing today: leaving out a column that is empty in every row (rule 5) and dropping optional columns (rule 1). The views that need them get them in build step 4 ([decisions](4_decisions.md#tables-and-the-terminal-decision-come-from-the-shared-kit)).
 
 ## 9. `status`
 

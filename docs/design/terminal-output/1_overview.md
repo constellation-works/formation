@@ -2,12 +2,12 @@
 title: Formation — Terminal output overview
 owner: claude
 created_date: 2026-11-28
-updated_date: 2026-11-28
+updated_date: 2026-11-29
 status: Accepted
 feature: terminal-output
 doc_role: overview
 stage: building
-next: Build the shared table writer, the width and colour resolver and the short time, and move `status` and `mail log` onto them (build step 1).
+next: Take the shared kit's table and terminal decision, and move `status` and `mail log` onto them (build step 1).
 summary: Every read command renders through one table writer that fits the terminal, shows short times and cuts only prose, so a mail log row is one line again.
 ---
 
@@ -36,7 +36,7 @@ Each of these passed review, because the adopted standard does not say a table m
 
 - A list row is one terminal line at any width, on every read command.
 - A time, a count, an absent value and a seat look the same on every screen.
-- One table writer and one resolver for width and colour, used by every renderer including `status`.
+- One table writer and one resolver for width and colour, used by every renderer including `status`. Both come from the shared kit the operator's other command lines already use.
 
 Out of scope: any change to JSON output, to the piped default of a command, to what a command reads or who may read it, to hook delivery text (a session reads it, not a person), and to the one-line confirmations of the writing commands.
 
@@ -51,10 +51,10 @@ Out of scope: any change to JSON output, to the piped default of a command, to w
 
 | Concern | File today | After |
 | --- | --- | --- |
-| Table writing | one writer each in `mail.rs`, `watch.rs`, `grant.rs`, `roster.rs` and `request.rs` under [`crates/formation/src/output/`](../../../crates/formation/src/output) | one writer in `output/common` |
-| Width and colour | read inside [`output/status.rs`](../../../crates/formation/src/output/status.rs) | one resolver in `output/common` |
-| Short time | a function in `output/status.rs` | the same function in `output/common` |
-| Output mode | [`output/common/mode.rs`](../../../crates/formation/src/output/common/mode.rs) | unchanged |
+| Table writing | one writer each in `mail.rs`, `watch.rs`, `grant.rs`, `roster.rs` and `request.rs` under [`crates/formation/src/output/`](../../../crates/formation/src/output) | the kit's `Table` (`cw-cli`) |
+| Width and colour | read inside [`output/status.rs`](../../../crates/formation/src/output/status.rs) | the kit's `Terminal` (`cw-cli`) |
+| Short time and body wrapping | functions in `output/status.rs` | the same functions in `output/common` |
+| Output mode | [`output/common/mode.rs`](../../../crates/formation/src/output/common/mode.rs) | unchanged; its result is passed to the kit as the requested format |
 
 ## 5. Standards
 
@@ -64,8 +64,9 @@ STD-01@4 §R14 says a cell never wraps, and §R15 says how a cut value is marked
 
 ## 6. Build
 
-Three steps, each landing alone:
+Three steps, each landing alone, then one that waits for the kit:
 
-1. The shared table writer, the width and colour resolver and the short-time function, with `status` and `mail log` moved onto them.
+1. Take `cw-cli`, move the short time and the body wrapping into `output/common`, and move `status` and `mail log` onto the kit's table and terminal decision.
 2. `mail inbox`, `mail show`, `mail who` and `mail sent`.
 3. `roster show`, `roster list`, `watch list`, `grant list`, `request list` and `request show`.
+4. When the kit can leave out an empty column and drop an optional one: `RE` leaves `mail log` when no row is a reply, and `request list` drops its optional columns on a narrow terminal. Until then `RE` always prints and `request list` cuts only its prose columns.

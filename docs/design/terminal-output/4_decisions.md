@@ -2,11 +2,11 @@
 title: Formation — Terminal output decisions
 owner: claude
 created_date: 2026-11-28
-updated_date: 2026-11-28
+updated_date: 2026-11-29
 status: Accepted
 feature: terminal-output
 doc_role: decisions
-summary: Standing rules for human tables and times, and the removal of the piped status cut.
+summary: Standing rules for human tables and times, the shared kit as their one implementation, and the removal of the piped status cut.
 ---
 
 # Formation — Terminal output decisions
@@ -48,6 +48,25 @@ A human view prints a time in the one form `status` uses, in UTC, and never mixe
 
 - Times line up down a column and across screens.
 - Cost: seconds are not shown, and today's rows show no date. A reader who needs either reads `--json`.
+
+## Tables and the terminal decision come from the shared kit
+
+**Recorded:** 2026-11 · approved, not built
+
+### Context
+
+The design first said to build one table writer and one width and colour resolver inside Formation. The shared kit already has both in `cw-cli`, and the operator's other command lines render with it. Formation pinned the kit's storage and base crates but not `cw-cli`, and had five table writers of its own.
+
+### Decision
+
+Formation takes `cw-cli`, with the kit crate that captures the environment for it, at the kit revision it already pins. Tables, width and colour come from the kit. Formation keeps its own output mode, because mail's piped form is JSON and `FORMATION_FORMAT` has its own values, and passes the resolved mode to the kit as the requested format. A table rule the kit lacks is added to the kit and reaches Formation by a revision bump. It is never written as a local writer.
+
+The alternative was the first design: a writer in `output/common`. It would have been a second implementation of the same rules, drifting from the one the other command lines use.
+
+### Consequences
+
+- One implementation of the table rules across the operator's command lines.
+- Cost: two views wait for the kit. `RE` always prints in `mail log`, and `request list` cuts only its prose columns, until the kit can leave out an empty column and drop an optional one. Formation also takes two more kit crates, and must always pass the kit an explicit format, since the kit would read `FORMATION_FORMAT=human` as an unknown value.
 
 ## Piped status and the 120-column cut
 
