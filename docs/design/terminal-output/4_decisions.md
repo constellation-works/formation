@@ -23,7 +23,7 @@ The operator approved every entry with the [design](2_design.md) on 2026-11-28, 
 
 ### Decision
 
-Every column of a human table is declared fixed, number or prose. On a terminal, prose columns share the width the others leave and are cut at the tail with one `…`. Fixed cells keep their full values except in the approved case of an [oversized leading fixed cell](#oversized-leading-fixed-cell). When the fixed columns alone are too wide, declared optional columns are dropped in the [order each list states](#each-list-states-which-columns-it-loses-first) and named on stderr. With no known width, nothing is cut. A new table declares its column kinds or it is not done.
+Every column of a human table is declared fixed, number or prose. On a terminal, prose columns share the width the others leave and are cut at the tail with one `…`. Fixed cells keep their full values except in the approved cases of an [oversized leading fixed cell](#oversized-leading-fixed-cell) and [remaining fixed-column overflow](#remaining-fixed-column-overflow). When the fixed columns alone are too wide, declared optional columns are dropped in the [order each list states](#each-list-states-which-columns-it-loses-first) and named on stderr. With no known width, nothing is cut. A new table declares its column kinds or it is not done.
 
 The alternatives were to cut prose to a fixed length, which wastes a wide terminal and wraps a narrow one, and to wrap a long cell inside its column, which makes a row several lines.
 
@@ -80,7 +80,7 @@ The design said optional columns are dropped from the right. That put a table's 
 
 Each list declares its optional columns to the kit with the order they are left out in, and no table is reordered. The kit leaves them out, in that order, while prose would be cut below 20 columns or the table is wider than the terminal, and after them leaves out further columns from the right, so a table never runs past the terminal. The [design](2_design.md#optional-columns) holds the order for each list.
 
-The declared priority follows [STD-01@6 §R37](../../standards/STD-01-cli-surface/STD-01.md): a command drops the columns it declared optional in the order it declares for them, the rightmost first among columns with the same order, and names them on stderr. Its fixed-cell rule has one Formation exception for an [oversized leading fixed cell](#oversized-leading-fixed-cell). §R37 starts those drops when the fixed columns alone are wider than the terminal. Starting them while prose would be cut below 20 columns is a rule of the kit.
+The declared priority follows [STD-01@6 §R37](../../standards/STD-01-cli-surface/STD-01.md): a command drops the columns it declared optional in the order it declares for them, the rightmost first among columns with the same order, and names them on stderr. Its fixed-cell rule has Formation exceptions for an [oversized leading fixed cell](#oversized-leading-fixed-cell) and [remaining fixed-column overflow](#remaining-fixed-column-overflow). §R37 starts those drops when the fixed columns alone are wider than the terminal. Starting them while prose would be cut below 20 columns is a rule of the kit.
 
 The alternative, reordering the tables, would have tied what a table looks like at full width to what it must lose at 80 columns, in every command line that uses the kit.
 
@@ -105,6 +105,12 @@ Daniel approved a Formation exception to [STD-01@6 §R37](../../standards/STD-01
 
 - A displayed fixed value that fits the terminal by itself stays whole.
 - An 80-column pseudo-terminal check of [PR #125](https://github.com/constellation-works/formation/pull/125) showed 79 characters and an ellipsis for a valid 96-character roster seat. `roster show --json` returned all 96 characters.
+
+## Remaining fixed-column overflow
+
+**Recorded:** 2026-11-29 · approved, built
+
+Daniel approved a Formation exception to [STD-01@6 §R37](../../standards/STD-01-cli-surface/STD-01.md#tables): if the table still exceeds the known width after declared optional columns are dropped, the kit drops further rightmost columns and names all omissions on stderr. JSON retains all fields. At 80 columns, two valid 45-character seats cause `mail log` to omit TO and `mail log --threads` to omit SEATS and COUNT. An independent macOS release-binary check recorded widths 61 and 14 respectively and confirmed both complete names in JSON. Readers can use JSON or a wider terminal to recover omitted values.
 
 ## Piped status and the 120-column cut
 
