@@ -1,7 +1,7 @@
 //! Manage and list the room's watch set, and stop its reader.
 
 use formation_store::contract::{
-    NewWatch, WatchEntry, WatchLeaseStatus, WatchParticipant, WatchState, rfc3339,
+    AuditInput, NewWatch, WatchEntry, WatchLeaseStatus, WatchParticipant, WatchState, rfc3339,
 };
 use formation_store::{Snapshot, Store, Tx};
 use std::time::Duration;
@@ -10,7 +10,7 @@ use super::poll::{LISTED_SEATS, unknown_recipient};
 use super::{Error, SeatRef, caller_ref, refused, rule};
 use crate::Env;
 use crate::runtime;
-use crate::runtime::{App, Ctx, RoomAccess};
+use crate::runtime::{App, AuditAction, Ctx, RoomAccess};
 
 /// A watch set operation.
 pub enum Command {
@@ -192,14 +192,22 @@ impl App for Set {
         RoomAccess::Existing
     }
 
-    fn audit(cmd: &Command) -> Option<&'static str> {
+    fn audit(cmd: &Command) -> Option<AuditAction> {
         match cmd {
-            Command::Add { .. } => Some("watch add"),
-            Command::Remove { .. } => Some("watch remove"),
-            Command::Pause { .. } => Some("watch pause"),
-            Command::Resume { .. } => Some("watch resume"),
+            Command::Add { to, every, .. } => Some(AuditAction::new(
+                "watch add",
+                [
+                    ("name", AuditInput::Redacted),
+                    ("to", AuditInput::redacted_if(to.is_some())),
+                    ("every", AuditInput::Duration(*every)),
+                    ("command", AuditInput::Redacted),
+                ],
+            )),
+            Command::Remove { to, .. } => Some(audit_watch_target("watch remove", to.is_some())),
+            Command::Pause { to, .. } => Some(audit_watch_target("watch pause", to.is_some())),
+            Command::Resume { to, .. } => Some(audit_watch_target("watch resume", to.is_some())),
             Command::List => None,
-            Command::Stop => Some("watch stop"),
+            Command::Stop => Some(AuditAction::new("watch stop", [])),
         }
     }
 
@@ -262,6 +270,16 @@ struct Request {
 /// Run a watch set operation and hand its typed outcome to the CLI surface.
 pub fn exec<R>(env: &Env, cmd: Command, finish: impl FnOnce(Result<Outcome, Error>) -> R) -> R {
     runtime::exec::<Set, R>(env, cmd, finish)
+}
+
+fn audit_watch_target(command: &'static str, has_recipient: bool) -> AuditAction {
+    AuditAction::new(
+        command,
+        [
+            ("name", AuditInput::Redacted),
+            ("to", AuditInput::redacted_if(has_recipient)),
+        ],
+    )
 }
 
 fn add(store: &Store, seat: SeatRef<'_>, now: i64, request: Request) -> Result<Outcome, Error> {

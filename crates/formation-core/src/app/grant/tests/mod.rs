@@ -378,9 +378,11 @@ fn self_entered_matches_caller_seat_or_rank() {
 }
 
 #[test]
-fn audit_metadata_holds_identifiers_only() {
+fn audit_metadata_redacts_grant_inputs_and_keeps_the_target_identifier() {
+    use formation_store::contract::AuditInput;
+
     use super::{Command, GrantApp, GrantView, Outcome};
-    use crate::runtime::App;
+    use crate::runtime::{App, AuditAction};
 
     let queue = |_: &str| false;
     let add_cmd = Command::Add {
@@ -392,7 +394,20 @@ fn audit_metadata_holds_identifiers_only() {
         source: Some("private admiral chat text".to_owned()),
         queue: &queue,
     };
-    assert_eq!(GrantApp::audit(&add_cmd), Some("grant add"));
+    assert_eq!(
+        GrantApp::audit(&add_cmd),
+        Some(AuditAction::new(
+            "grant add",
+            [
+                ("to", AuditInput::Redacted),
+                ("class", AuditInput::Redacted),
+                ("workspace", AuditInput::Redacted),
+                ("limit", AuditInput::Redacted),
+                ("lifetime", AuditInput::Redacted),
+                ("source", AuditInput::Redacted),
+            ],
+        ))
+    );
 
     let list_cmd = Command::List { seat: None };
     assert_eq!(GrantApp::audit(&list_cmd), None);

@@ -305,6 +305,10 @@ fn a_terminal_call_with_no_session_is_the_admiral_and_the_audit_says_so() {
     assert_eq!(last["status"], "success");
     assert_eq!(last["caller"], "admiral");
     assert_eq!(last["terminal"], true);
+    assert_eq!(
+        last["inputs"],
+        json!({"wait": {"duration": {"secs": 0, "nanos": 0}}})
+    );
 
     // Outside an agent session, `--as admiral` is the same as leaving `--as` out.
     json_of(&home.terminal(None, &["--as", "admiral", "inbox"]));
@@ -316,6 +320,7 @@ fn a_terminal_call_with_no_session_is_the_admiral_and_the_audit_says_so() {
 
     let row = admiral_row(&json_of(&home.terminal(None, &["who"])));
     assert_eq!(row, empty_admiral());
+    assert_eq!(home.audit().pop().unwrap()["inputs"], json!({}));
 }
 
 #[test]
@@ -540,6 +545,15 @@ fn mail_from_the_terminal_is_the_admirals_and_the_hook_says_it_came_from_a_termi
         (&event["command"], &event["caller"]),
         (&json!("mail send"), &json!("admiral"))
     );
+    assert_eq!(event["status"], "success");
+    assert_eq!(event["target"], sent["receipt"].to_string());
+    assert_eq!(
+        event["inputs"],
+        json!({"to": "redacted", "id": "redacted", "body": "redacted", "reply_to": "absent"})
+    );
+    let stored = event.to_string();
+    assert!(!stored.contains("Go ahead."));
+    assert!(!stored.contains("go-1"));
     let events = home.audit().len();
     let history = json_of(&home.terminal(None, &["sent"]));
     assert_eq!(history["total"], 1);
@@ -558,9 +572,15 @@ fn mail_from_the_terminal_is_the_admirals_and_the_hook_says_it_came_from_a_termi
             &original,
         ],
     ));
+    let reply_event = home.audit().pop().unwrap();
+    assert_eq!(
+        reply_event["inputs"]["reply_to"],
+        json!({"integer": sent["receipt"]})
+    );
 
     let mut hook = home
         .command(None)
+        .env("USER", "audit-hook-operator")
         .args(["hook", "--provider", "codex", "--event", "user-prompt"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -576,6 +596,38 @@ fn mail_from_the_terminal_is_the_admirals_and_the_hook_says_it_came_from_a_termi
     serde_json::to_writer(hook.stdin.take().unwrap(), &input).unwrap();
     let out = hook.wait_with_output().unwrap();
     assert!(out.status.success(), "{out:?}");
+    let deliveries: Vec<_> = home
+        .audit()
+        .into_iter()
+        .filter(|event| event["command"] == "hook delivery")
+        .collect();
+    assert_eq!(deliveries.len(), 2);
+    for (event, receipt) in deliveries.iter().zip([&sent["receipt"], &reply["receipt"]]) {
+        assert_eq!(event["actor"], "audit-hook-operator");
+        assert_eq!(event["status"], "success");
+        assert_eq!(event["target"], receipt.to_string());
+        assert!(event["at"].is_string());
+        assert_eq!(
+            event["inputs"],
+            json!({
+                "receipt": {"integer": receipt},
+                "provider": {"provider": "codex"},
+                "recipient": "redacted",
+                "session_id": "redacted",
+                "body": "redacted",
+            })
+        );
+        let stored = event.to_string();
+        for protected in [
+            CAPTAIN,
+            "Go ahead.",
+            "Start now.",
+            "Check the build.",
+            "/project",
+        ] {
+            assert!(!stored.contains(protected), "{stored}");
+        }
+    }
     let document: Value = serde_json::from_slice(&out.stdout).unwrap();
     let text = document["hookSpecificOutput"]["additionalContext"]
         .as_str()
@@ -618,6 +670,43 @@ fn mail_from_the_terminal_is_the_admirals_and_the_hook_says_it_came_from_a_termi
         "{}",
         human.stdout
     );
+}
+
+#[test]
+fn a_failed_send_audits_inputs_and_the_error_code_without_the_argument_values() {
+    let home = Home::new();
+    let out = home.piped(
+        Some(CHIEF),
+        &[
+            "--room",
+            "trial",
+            "send",
+            "secret-recipient",
+            "--id",
+            "secret-id",
+            "--body",
+            "private mail body",
+        ],
+    );
+    refused(&out, "unknown_recipient");
+    let event = home.audit().pop().unwrap();
+    assert_eq!(event["command"], "mail send");
+    assert_eq!(event["status"], "failure");
+    assert_eq!(event["error_code"], "unknown_recipient");
+    assert!(event["target"].is_null());
+    assert_eq!(
+        event["inputs"],
+        json!({"to": "redacted", "id": "redacted", "body": "redacted", "reply_to": "absent"})
+    );
+    let stored = event.to_string();
+    for protected in [
+        "secret-recipient",
+        "secret-id",
+        "private mail body",
+        "has not joined",
+    ] {
+        assert!(!stored.contains(protected), "{stored}");
+    }
 }
 
 #[test]

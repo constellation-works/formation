@@ -7,7 +7,7 @@
 )]
 
 use cw_sqlite::rusqlite::Connection;
-use formation_store::contract::{HookProvider, NewWatch, WatchHandover};
+use formation_store::contract::{AuditEvent, AuditStatus, HookProvider, NewWatch, WatchHandover};
 use formation_store::{SessionId, Store};
 use std::os::unix::fs::PermissionsExt;
 
@@ -60,6 +60,30 @@ fn drop_roster_details(connection: &Connection) -> cw_sqlite::rusqlite::Result<(
          ALTER TABLE roster_seat DROP COLUMN effort;
          ALTER TABLE roster_seat DROP COLUMN record;",
     )
+}
+
+#[test]
+fn a_pre_input_audit_event_remains_readable() -> Result<(), serde_json::Error> {
+    let fixture = r#"{
+        "at": "2026-11-27T12:00:00Z",
+        "actor": "operator",
+        "command": "mail join",
+        "status": "success",
+        "target": "captain",
+        "error_code": null,
+        "duration_ms": 3
+    }"#;
+    let event: AuditEvent = serde_json::from_str(fixture)?;
+    assert_eq!(event.command, "mail join");
+    assert_eq!(event.actor.as_deref(), Some("operator"));
+    assert_eq!(event.status, AuditStatus::Success);
+    assert_eq!(event.target.as_deref(), Some("captain"));
+    assert_eq!(event.inputs, None);
+    assert_eq!(
+        serde_json::to_value(event)?,
+        serde_json::from_str::<serde_json::Value>(fixture)?
+    );
+    Ok(())
 }
 
 #[test]

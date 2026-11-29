@@ -16,6 +16,7 @@ use crate::Env;
 use crate::composition::Caller;
 use crate::runtime;
 use crate::runtime::App;
+use crate::runtime::AuditAction;
 use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
 
@@ -129,7 +130,7 @@ impl<'a> App for Watch<'a> {
         RoomAccess::Existing
     }
 
-    fn audit(_: &Command<'a>) -> Option<&'static str> {
+    fn audit(_: &Command<'a>) -> Option<AuditAction> {
         None
     }
 

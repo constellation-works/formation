@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use crate::Env;
 use crate::composition::Caller;
-use crate::runtime::{self, App, Ctx, RoomAccess};
+use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 
 /// The information displayed by status.
 #[derive(serde::Serialize)]
@@ -39,7 +39,7 @@ impl App for Status {
         RoomAccess::OptionalMember
     }
 
-    fn audit(_: &usize) -> Option<&'static str> {
+    fn audit(_: &usize) -> Option<AuditAction> {
         None
     }
 

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::{Error, ProbeLimits, ProbeOutput, ProbeRunner, refused, rule, set};
 use crate::Env;
-use crate::runtime::{self, App, Ctx, RoomAccess};
+use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 
 /// A dry run of one watch command.
 pub struct Command<'a> {
@@ -46,7 +46,7 @@ impl<'a> App for Check<'a> {
         RoomAccess::Existing
     }
 
-    fn audit(_: &Command<'a>) -> Option<&'static str> {
+    fn audit(_: &Command<'a>) -> Option<AuditAction> {
         None
     }
 

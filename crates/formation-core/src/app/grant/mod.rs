@@ -9,7 +9,8 @@ mod tests;
 
 use cw_base::{Error, Kind};
 use formation_store::contract::{
-    ADMIRAL, GrantOrigin as Origin, GrantRecord, HouseClass, NewGrant, RevokeStatus, rfc3339,
+    ADMIRAL, AuditInput, GrantOrigin as Origin, GrantRecord, HouseClass, NewGrant, RevokeStatus,
+    rfc3339,
 };
 use formation_store::{RosterSeat, Snapshot, Store, Tx};
 use std::collections::HashSet;
@@ -18,6 +19,7 @@ use crate::Env;
 use crate::composition::Caller;
 use crate::runtime;
 use crate::runtime::App;
+use crate::runtime::AuditAction;
 use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
 
@@ -206,12 +208,34 @@ impl<'a> App for GrantApp<'a> {
         RoomAccess::OptionalMember
     }
 
-    fn audit(cmd: &Command<'a>) -> Option<&'static str> {
+    fn audit(cmd: &Command<'a>) -> Option<AuditAction> {
         match cmd {
-            Command::Add { .. } => Some("grant add"),
-            Command::Withhold { .. } => Some("grant withhold"),
-            Command::Revoke { .. } => Some("grant revoke"),
-            Command::Load { .. } => Some("grant load"),
+            Command::Add { limit, source, .. } | Command::Withhold { limit, source, .. } => {
+                let name = if matches!(cmd, Command::Add { .. }) {
+                    "grant add"
+                } else {
+                    "grant withhold"
+                };
+                Some(AuditAction::new(
+                    name,
+                    [
+                        ("to", AuditInput::Redacted),
+                        ("class", AuditInput::Redacted),
+                        ("workspace", AuditInput::Redacted),
+                        ("limit", AuditInput::redacted_if(limit.is_some())),
+                        ("lifetime", AuditInput::Redacted),
+                        ("source", AuditInput::redacted_if(source.is_some())),
+                    ],
+                ))
+            }
+            Command::Revoke { id, .. } => Some(AuditAction::new(
+                "grant revoke",
+                [("id", AuditInput::Integer(*id))],
+            )),
+            Command::Load { .. } => Some(AuditAction::new(
+                "grant load",
+                [("grants", AuditInput::Redacted)],
+            )),
             Command::List { .. } | Command::Check { .. } => None,
         }
     }

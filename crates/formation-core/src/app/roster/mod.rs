@@ -5,11 +5,13 @@ mod rule;
 
 use cw_base::Kind;
 use formation_store::Tx;
+use formation_store::contract::AuditInput;
 
 use crate::Env;
 use crate::composition::Caller;
 use crate::runtime;
 use crate::runtime::App;
+use crate::runtime::AuditAction;
 use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
 
@@ -100,10 +102,13 @@ impl App for Roster {
         }
     }
 
-    fn audit(cmd: &Command) -> Option<&'static str> {
+    fn audit(cmd: &Command) -> Option<AuditAction> {
         match cmd {
             Command::Check(_) | Command::Show | Command::List(_) | Command::Close => None,
-            Command::Apply(_) => Some("roster apply"),
+            Command::Apply(_) => Some(AuditAction::new(
+                "roster apply",
+                [("roster", AuditInput::Redacted)],
+            )),
         }
     }
 
