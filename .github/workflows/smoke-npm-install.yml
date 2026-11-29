@@ -1,0 +1,66 @@
+name: smoke npm install
+
+# Local job: checks the unpublished npm candidate on every change to it, with
+# fixtures only. Published job: installs an already published npm version and
+# checks the GitHub Release binary it downloads. It runs only on request,
+# because a tag push or a schedule would race the operator's npm publish.
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/smoke-npm-install.yml'
+      - 'Cargo.toml'
+      - 'examples/roster.json'
+      - 'npm/**'
+      - 'scripts/smoke-npm-install.sh'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published npm version to verify, as MAJOR.MINOR.PATCH (for example 0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  local:
+    name: Local candidate on ${{ matrix.os }}
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+      - name: Fixture tests
+        run: npm test --prefix npm
+      - name: Pack and drive the candidate package
+        run: scripts/smoke-npm-install.sh --local-package-check
+      - name: Self-test the version assertions
+        run: scripts/smoke-npm-install.sh --self-test
+
+  published:
+    name: Published ${{ inputs.version }} on ${{ matrix.os }}
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # One runner per supported platform: both macOS and Linux, arm64 and x86_64.
+        os: [macos-15, macos-15-intel, ubuntu-22.04, ubuntu-22.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+      - name: Install the published package and check its binary
+        env:
+          SMOKE_VERSION: ${{ inputs.version }}
+        run: scripts/smoke-npm-install.sh "$SMOKE_VERSION"

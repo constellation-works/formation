@@ -13,4 +13,6 @@ Run `make ci` from the repository root. It checks formatting, crate dependencies
 
 The source-style integration test parses Rust files to check spacing, imports, names and line width alongside stable rustfmt and Clippy. Run it alone with `cargo test --locked -p formation --test source_style`. The store integration tests check names against the live SQLite schema.
 
+The npm package under `npm/` has its own checks, which `make ci` does not run: `npm test --prefix npm` runs the fixture tests and `scripts/smoke-npm-install.sh --local-package-check` packs and drives the candidate. The `smoke npm install` workflow runs both on pull requests that touch `npm/`.
+
 Agent integration work targets `agent-main`. Release publication is a separate operator decision.

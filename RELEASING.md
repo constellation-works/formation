@@ -19,7 +19,7 @@ identified in the release handoff.
    SHA. Confirm hosted Linux and macOS CI for that SHA.
 2. Check `Cargo.toml`, all three Formation entries in `Cargo.lock`,
    `plugin/.claude-plugin/plugin.json`, `plugin/.codex-plugin/plugin.json`,
-   and `plugin/plugin.json` agree with the proposed version. Resolve any
+   `plugin/plugin.json` and `npm/package.json` agree with the proposed version. Resolve any
    discrepancy before release.
 3. Run `CI=true STANDARDS_STRICT=1 make ci` and
    `cargo build --locked --release --bin formation`. Check the binary version,
@@ -39,7 +39,40 @@ git tag -a v0.1.0 -m 'Formation v0.1.0'
 git push origin v0.1.0
 ```
 
-The tag push runs the [release workflow](.github/workflows/release.yml). Wait for all four native builds and installer smoke tests: `aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, and `x86_64-unknown-linux-gnu`. The workflow creates a GitHub draft with `install.sh`, one `formation-<target>` binary and one matching `.sha256` per target. Confirm the tag resolves to the approved SHA, check all eight binary and checksum assets and verify each SHA-256 against its downloaded binary. Review the draft and replace its generated notes with the version's section of [CHANGELOG.md](CHANGELOG.md). Publish the draft after review, then smoke-test `install.sh` from the published release using a disposable `FORMATION_INSTALL_DIR` and confirm the binary version. Do not move an existing tag; resolve a collision with Daniel. npm and Homebrew distribution are deferred.
+The tag push runs the [release workflow](.github/workflows/release.yml). Wait for all four native builds and installer smoke tests: `aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, and `x86_64-unknown-linux-gnu`. The workflow creates a GitHub draft with `install.sh`, one `formation-<target>` binary and one matching `.sha256` per target. Confirm the tag resolves to the approved SHA, check all eight binary and checksum assets and verify each SHA-256 against its downloaded binary. Review the draft and replace its generated notes with the version's section of [CHANGELOG.md](CHANGELOG.md). Publish the draft after review, then smoke-test `install.sh` from the published release using a disposable `FORMATION_INSTALL_DIR` and confirm the binary version. Do not move an existing tag; resolve a collision with Daniel. Homebrew distribution is deferred. npm follows the published release; see [Publish to npm](#publish-to-npm).
+
+## Publish to npm
+
+The `@orbit-tools/formation` package is a proxy: it carries no binary. Its postinstall downloads `formation-<target>` and `formation-<target>.sha256` from the GitHub Release whose tag is `v` plus the package version, checks the digest and installs nothing on a mismatch, a missing asset or an unsupported platform. The version is therefore the release tag, and a package version never installs any other release. npm publication is an operator action; no CI job publishes.
+
+Operator decisions, to confirm before the first public publish:
+
+- **Name.** Recommended: `@orbit-tools/formation`. The `@orbit-tools` scope already carries Orbit's package, `@orbit-tools/formation` was unclaimed on 2026-11-29, the unscoped `formation` belongs to another publisher, and `@constellation-works` is not an npm scope. A different name changes only `name` in `npm/package.json` and the commands in the READMEs.
+- **Access.** Publish rights on the chosen scope and its one-time password. The manifest sets `publishConfig.access` to `public`, which a scoped package needs.
+- **First version.** Recommended: `0.1.0`, the version of the verified `v0.1.0` release. The tag predates `npm/`, and a tag never moves, so publish from the reviewed `agent-main` commit that carries `npm/` and whose workspace version is still `0.1.0`. Choose `0.1.1` instead if the npm files must also sit in a release tag.
+
+Sequence, each step after the previous one:
+
+1. Confirm the GitHub Release for the version is published, not a draft, and lists all eight binary and checksum assets (see [Publish after confirmation](#publish-after-confirmation)). npm must never be ahead of its release.
+2. From a clean checkout of the reviewed commit, confirm `npm/package.json`, `Cargo.toml` and the tag agree, then run the pre-publish evidence, none of which needs the registry:
+
+   ```sh
+   npm test --prefix npm
+   scripts/smoke-npm-install.sh --local-package-check
+   cargo build --locked --release --bin formation
+   scripts/smoke-npm-install.sh --local-binary-check target/release/formation
+   cd npm && npm publish --dry-run
+   ```
+
+3. Publish from `npm/`, supplying the one-time password when prompted:
+
+   ```sh
+   cd npm && npm publish
+   ```
+
+4. Run Actions → `smoke npm install` → **Run workflow** with the version in `version`. It installs the published package on macOS and Linux, arm64 and x86_64, and checks the binary version, its SHA-256 against the release sidecar, and a roster check. This first live smoke must be green. It is not triggered by tags or a schedule, so it cannot fail for a package that is not yet published.
+
+npm versions are immutable. If the smoke is red, do not republish the version: fix forward with a patch release, and use `npm deprecate` for a broken version. Pull-request changes under `npm/` run the fixture tests and the local package check.
 
 ## Install
 

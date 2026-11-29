@@ -1,0 +1,51 @@
+{
+  "name": "@orbit-tools/formation",
+  "version": "0.1.0",
+  "description": "npm proxy for the Formation CLI. Downloads the matching native binary from GitHub Releases on install, verifies its SHA-256 and forwards all invocations.",
+  "bin": {
+    "formation": "bin/formation.js"
+  },
+  "scripts": {
+    "postinstall": "node scripts/install-binary.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "files": [
+    "bin/",
+    "scripts/",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "os": [
+    "darwin",
+    "linux"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/constellation-works/formation.git",
+    "directory": "npm"
+  },
+  "homepage": "https://github.com/constellation-works/formation",
+  "bugs": "https://github.com/constellation-works/formation/issues",
+  "license": "MIT",
+  "keywords": [
+    "formation",
+    "agents",
+    "coding-agents",
+    "cli"
+  ],
+  "config": {
+    "formation": {
+      "binaryRepo": "constellation-works/formation"
+    }
+  }
+}
