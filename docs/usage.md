@@ -2,7 +2,7 @@
 type: guide
 summary: Command-by-command use of roster checks, the plugin install, the mailbox, hooks, watches and delegated authority.
 created_date: 2026-11-24
-updated_date: 2026-11-28
+updated_date: 2026-11-29
 ---
 
 # Checking a shift roster
@@ -59,6 +59,10 @@ On a terminal, or with `FORMATION_FORMAT=human`, `mail who` prints one row per s
 The room is for cooperating processes on one machine under one OS account. Any joined seat can send to any joined seat in that room. The seat name is an accident guard and not a security boundary: any process under the same OS account can pass `--as`, read the database or act as any seat, so no authority or access control depends on a seat name. The CLI requires private directories (mode 0700) and private files (mode 0600). Keep the room on a local filesystem. The roster validator is independent of room membership.
 
 Existing rooms from earlier builds open in place and keep their seat names, messages and receipt numbers on the first database write. Early builds could create `inbox.sqlite3` with mode 0644 inside a private room. The shared SQLite driver requires an owner-only file. If the diagnostic identifies that permission issue, run `chmod 600 "<room>/inbox.sqlite3"` for your own room and retry. Newly created databases already use mode 0600.
+
+### Tables on a narrow terminal
+
+On a terminal with a known width (`COLUMNS`, else the terminal's columns), a list leaves out any column that is empty in every row. While the table is too wide, or its prose would be cut below 20 columns, it then leaves out its optional columns in a [stated order](design/terminal-output/2_design.md#optional-columns), and after them further columns from the right, and names those on stderr. If the leading fixed column alone is still wider than the terminal, it ends in an ellipsis. Use `--json` for the full value. With no known terminal width, every column prints in full.
 
 ## Hooks
 
@@ -182,7 +186,7 @@ formation request list --settled-by chief --since 2026-01-01T00:00:00Z --json
 formation request show <request>
 ```
 
-`request list` shortens ASK and LIMIT on a terminal when needed; its piped form remains tab-separated. `request show` uses lowercase labels and retains the full details. Fixed columns can exceed a narrow terminal until optional column drops are available.
+`request list` shortens ASK and LIMIT on a terminal when needed, and on a narrow one [leaves columns out](#tables-on-a-narrow-terminal), starting with OPTIONS, RECOMMEND, GRANT and LIMIT; its piped form remains tab-separated. `request show` uses lowercase labels and prints the full details.
 
 `open` records a one-line ask, a record pointer, and two to four uniquely labeled options.
 `--recommend` names one of the labels. `--blocking` records that the asker's work is waiting.
@@ -260,7 +264,7 @@ paths outside the home work with `show` and `close`.
 
 `formation mail send <seat> --id <id> --body <body> --re <receipt>` links a reply to an envelope you sent or received. The admiral can answer any receipt in the room. An unknown or inaccessible receipt returns `invalid_reply_receipt`. Retry with the same ID, recipient, body and reply receipt to receive the original receipt. Changing any of those send values under the same ID returns `message_conflict`. The receiving hook names the reply receipt or the request that produced the envelope.
 
-`formation mail log` reads room mail newest first, up to 50 envelopes by default. Each envelope is one row with the columns `RECEIPT`, `TIME`, `FROM`, `TO`, `STATE`, `RE` and `FIRST LINE`. `RECEIPT` is the value `mail show` takes. `TIME` is the short UTC time: `HH:MM` for today, `MM-DD HH:MM` for an earlier day this year and `YYYY-MM-DD` before that. `FROM` shows `watch <name>` for mail a watch produced. The `RE` column shows the answered receipt or the request ID, and `-` for neither. The sender's ID is in `mail show` and `--json`. On a terminal, `FIRST LINE` takes the width the other columns leave and is cut with one `…`. With no known width, such as `FORMATION_FORMAT=human` through a pipe, nothing is cut. Use `--threads` for one row per thread with the columns `RECEIPT` (the first visible envelope's receipt, which `mail show` takes), `TIME` and `STATE` of the latest visible envelope, `SEATS` (participating seats), `COUNT` (the envelope count) and `FIRST LINE` (the first visible envelope's first line). Replies and notifications for the same request group by their explicit links. Each envelope with no links is its own thread. `--seat`, `--with`, `--since` (RFC 3339) and `--no-watch` filter the envelopes before presentation. `--limit` caps threads in thread mode and envelopes in flat mode. `--full` prints no table: each envelope is the header line `mail inbox` prints, newest first, with its complete body under it, indented and wrapped at word boundaries to the terminal's width, or whole when no width is known. With `--threads`, `--full` still prints each complete body after the table, under its receipt.
+`formation mail log` reads room mail newest first, up to 50 envelopes by default. Each envelope is one row with the columns `RECEIPT`, `TIME`, `FROM`, `TO`, `STATE`, `RE` and `FIRST LINE`. `RECEIPT` is the value `mail show` takes. `TIME` is the short UTC time: `HH:MM` for today, `MM-DD HH:MM` for an earlier day this year and `YYYY-MM-DD` before that. `FROM` shows `watch <name>` for mail a watch produced. The `RE` column shows the answered receipt or the request ID, and `-` for neither. On a terminal, `RE` is left out when no listed envelope is a reply or answers a request, and a [narrow terminal](#tables-on-a-narrow-terminal) leaves out `RE` and then `STATE` (only `STATE` with `--threads`); `mail show` prints both. The sender's ID is in `mail show` and `--json`. On a terminal, `FIRST LINE` takes the width the other columns leave and is cut with one `…`. With no known width, such as `FORMATION_FORMAT=human` through a pipe, nothing is cut. Use `--threads` for one row per thread with the columns `RECEIPT` (the first visible envelope's receipt, which `mail show` takes), `TIME` and `STATE` of the latest visible envelope, `SEATS` (participating seats), `COUNT` (the envelope count) and `FIRST LINE` (the first visible envelope's first line). Replies and notifications for the same request group by their explicit links. Each envelope with no links is its own thread. `--seat`, `--with`, `--since` (RFC 3339) and `--no-watch` filter the envelopes before presentation. `--limit` caps threads in thread mode and envelopes in flat mode. `--full` prints no table: each envelope is the header line `mail inbox` prints, newest first, with its complete body under it, indented and wrapped at word boundaries to the terminal's width, or whole when no width is known. With `--threads`, `--full` still prints each complete body after the table, under its receipt.
 
 `formation mail show <receipt>` prints the complete thread in receipt order, each envelope as the header line and wrapped body described above. The admiral can read the room. A joined seat can show a receipt it sent or received, and the thread includes only envelopes it sent or received. Both commands leave delivery and presence unchanged. In `--json`, log entries carry `reply_to` and `request_id`. Thread mode returns `threads`, `total` and `truncated`. Show returns the requested `message` and the ordered `thread`, including that message.
 

@@ -13,19 +13,8 @@ use time::format_description::well_known::Rfc3339;
 use super::common::time::{short_time, today};
 use super::common::{Mode, terminal};
 
-const HEADER: [&str; 11] = [
-    "ID",
-    "STATE",
-    "HOLDER",
-    "CLASS",
-    "ASK",
-    "OPTIONS",
-    "RECOMMEND",
-    "SETTLED BY",
-    "CHOICE",
-    "GRANT",
-    "LIMIT",
-];
+/// The columns of `request list`, in table order and in the order of its piped rows.
+const COLUMNS: usize = 11;
 
 #[derive(Serialize)]
 struct Payload<'a> {
@@ -84,7 +73,8 @@ impl<'a> Payload<'a> {
         }
     }
 
-    fn row(&self) -> [String; HEADER.len()] {
+    /// One list row, `None` where the record has no value.
+    fn row(&self) -> [Option<String>; COLUMNS] {
         let options = self
             .options
             .iter()
@@ -98,25 +88,25 @@ impl<'a> Payload<'a> {
         let settlement = self.settlement.or_else(|| self.overturned.last());
         let limit = settlement
             .and_then(|settlement| settlement.limit.as_deref())
-            .map_or_else(|| "-".to_owned(), |limit| limit.escape_debug().to_string());
+            .map(|limit| limit.escape_debug().to_string());
+        let state = if self.overturned.is_empty() {
+            self.state
+        } else if self.settlement.is_some() {
+            "settled; overturned history"
+        } else {
+            "overturned"
+        };
         [
-            self.id.to_owned(),
-            if self.overturned.is_empty() {
-                self.state
-            } else if self.settlement.is_some() {
-                "settled; overturned history"
-            } else {
-                "overturned"
-            }
-            .to_owned(),
-            self.holder.unwrap_or("-").to_owned(),
-            self.class.to_owned(),
-            self.ask.to_owned(),
-            options,
-            recommendation.to_owned(),
-            settlement.map_or("-", |settled| &settled.seat).to_owned(),
-            settlement.map_or("-", |settled| &settled.option).to_owned(),
-            settlement.map_or_else(|| "-".to_owned(), grant),
+            Some(self.id.to_owned()),
+            Some(state.to_owned()),
+            self.holder.map(str::to_owned),
+            Some(self.class.to_owned()),
+            Some(self.ask.to_owned()),
+            Some(options),
+            Some(recommendation.to_owned()),
+            settlement.map(|settled| settled.seat.clone()),
+            settlement.map(|settled| settled.option.clone()),
+            settlement.map(grant),
             limit,
         ]
     }
@@ -254,24 +244,33 @@ fn short_stamp(value: OffsetDateTime) -> io::Result<String> {
 
 fn write_rows(out: &mut impl Write, records: &[Payload<'_>]) -> io::Result<()> {
     for record in records {
-        writeln!(out, "{}", record.row().join("\t"))?;
+        let row = record
+            .row()
+            .map(|cell| cell.unwrap_or_else(|| "-".to_owned()));
+        writeln!(out, "{}", row.join("\t"))?;
     }
     Ok(())
 }
 
+/// `ASK` and `LIMIT` are cut to fit. While prose would be too narrow to read, the kit leaves out
+/// `OPTIONS`, then `RECOMMEND`, then `GRANT`, then `LIMIT`; `request show` prints all of them.
 fn request_table(records: &[Payload<'_>]) -> Table {
-    let mut table = Table::new(HEADER.into_iter().enumerate().map(|(index, name)| {
-        let column = Column::new(name);
-        if index == 4 || index == 10 {
-            column.truncatable()
-        } else if index == 9 {
-            column.right()
-        } else {
-            column
-        }
-    }));
+    let columns: [Column; COLUMNS] = [
+        Column::new("ID"),
+        Column::new("STATE"),
+        Column::new("HOLDER"),
+        Column::new("CLASS"),
+        Column::new("ASK").truncatable(),
+        Column::new("OPTIONS").optional(1),
+        Column::new("RECOMMEND").optional(2),
+        Column::new("SETTLED BY"),
+        Column::new("CHOICE"),
+        Column::new("GRANT").right().optional(3),
+        Column::new("LIMIT").truncatable().optional(4),
+    ];
+    let mut table = Table::new(columns);
     for record in records {
-        table.push(record.row().map(Cell::new));
+        table.push(record.row().map(Cell::from));
     }
     table
 }

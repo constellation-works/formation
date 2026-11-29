@@ -252,15 +252,16 @@ fn seat_table(seats: &[SeatStatus], today: Date) -> Table {
 }
 
 /// One row per envelope. `FIRST LINE` is the one column cut to fit; the receipt leads, because
-/// `mail show` takes it.
+/// `mail show` takes it. `RE` is left out when no envelope links to a receipt or a request, and a
+/// narrow terminal loses `RE` and then `STATE`, which `mail show` prints.
 fn log_table(messages: &[LogMessage], today: Date) -> Table {
     let mut table = Table::new([
         Column::new("RECEIPT").right(),
         Column::new("TIME"),
         Column::new("FROM"),
         Column::new("TO"),
-        Column::new("STATE"),
-        Column::new("RE").right(),
+        Column::new("STATE").optional(2),
+        Column::new("RE").right().optional(1),
         Column::new("FIRST LINE").truncatable(),
     ]);
     for message in messages {
@@ -285,14 +286,15 @@ fn log_table(messages: &[LogMessage], today: Date) -> Table {
     table
 }
 
-/// One row per thread, led by the receipt of its first envelope, which `mail show` takes.
+/// One row per thread, led by the receipt of its first envelope, which `mail show` takes. A narrow
+/// terminal loses `STATE`, which `mail show` prints.
 fn thread_table(threads: &[ThreadView<'_>], today: Date) -> Table {
     let mut table = Table::new([
         Column::new("RECEIPT").right(),
         Column::new("TIME"),
         Column::new("SEATS"),
         Column::new("COUNT").right(),
-        Column::new("STATE"),
+        Column::new("STATE").optional(1),
         Column::new("FIRST LINE").truncatable(),
     ]);
     for thread in threads {
@@ -383,15 +385,16 @@ fn is_truncated(count: usize, total: i64) -> bool {
     i64::try_from(count).is_ok_and(|count| count < total)
 }
 
-/// `mail sent` for a person, in the order of a `mail log` row; `ID` stays because a sender reads
-/// this list to find the key of a send it may retry.
+/// `mail sent` for a person, in the order of a `mail log` row; it keeps `ID`, because a sender
+/// reads this list to find the key of a send it may retry. Only a narrow terminal loses it, and
+/// `mail show` and `--json` carry it.
 fn sent_table(messages: &[SentMessage], today: Date) -> Table {
     let mut table = Table::new([
         Column::new("RECEIPT").right(),
         Column::new("TIME"),
         Column::new("TO"),
         Column::new("STATE"),
-        Column::new("ID"),
+        Column::new("ID").optional(1),
     ]);
     for message in messages {
         table.push([

@@ -23,12 +23,12 @@ summary: Watch listing, command retirement and the local reader trust boundary.
 
 ### Decision
 
-`formation watch list` prints the reader line and the headed table whether or not stdout is a terminal. Cells never truncate and carry no escape codes. `--json` carries the same fields, with the reader state as an object. An empty set prints only the reader line, and the empty-state notice goes to stderr.
+`formation watch list` prints the reader line and the headed table whether or not stdout is a terminal. Cells never truncate and carry no escape codes. On a terminal with a known width, a column that is empty in every row is left out, and a narrow terminal may leave out `ADDED BY`, `SENT` and then `EVERY (s)`, and after them further columns from the right, naming them on stderr ([optional columns](../terminal-output/2_design.md#optional-columns)). Through a pipe every column prints. `--json` carries the same fields, with the reader state as an object. An empty set prints only the reader line, and the empty-state notice goes to stderr.
 
 ### Consequences
 
 - A script that reads the rows uses `--json`, which is the stable contract (`STD-01@4 §R10`).
-- Cost: `watch list | cut -f1` does not work; the text form is for people.
+- Cost: `watch list | cut -f1` does not work; the text form is for people. On a narrow terminal a reader sees fewer columns and reads `--json` for the rest.
 
 
 ## Retire the original watch flags before the first release

@@ -15,13 +15,13 @@ license = "MIT"
 repository = "https://github.com/constellation-works/formation"
 
 [workspace.dependencies]
-# Shared infrastructure pinned together at the scaffold revision. cw-testkit is dev-only.
-cw-app = { git = "https://github.com/constellation-works/satellites", rev = "493a18f618e6bb11e2b01e430a648c246245562a" }
-cw-base = { git = "https://github.com/constellation-works/satellites", rev = "493a18f618e6bb11e2b01e430a648c246245562a" }
-cw-cli = { git = "https://github.com/constellation-works/satellites", rev = "493a18f618e6bb11e2b01e430a648c246245562a" }
-cw-fs = { git = "https://github.com/constellation-works/satellites", rev = "493a18f618e6bb11e2b01e430a648c246245562a" }
-cw-sqlite = { git = "https://github.com/constellation-works/satellites", rev = "493a18f618e6bb11e2b01e430a648c246245562a" }
-cw-testkit = { git = "https://github.com/constellation-works/satellites", rev = "493a18f618e6bb11e2b01e430a648c246245562a" }
+# Shared infrastructure pinned together at one revision. cw-testkit is dev-only.
+cw-app = { git = "https://github.com/constellation-works/satellites", rev = "e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d" }
+cw-base = { git = "https://github.com/constellation-works/satellites", rev = "e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d" }
+cw-cli = { git = "https://github.com/constellation-works/satellites", rev = "e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d" }
+cw-fs = { git = "https://github.com/constellation-works/satellites", rev = "e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d" }
+cw-sqlite = { git = "https://github.com/constellation-works/satellites", rev = "e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d" }
+cw-testkit = { git = "https://github.com/constellation-works/satellites", rev = "e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d" }
 time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter"] }

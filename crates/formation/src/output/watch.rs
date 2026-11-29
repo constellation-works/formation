@@ -12,20 +12,6 @@ use std::process::ExitCode;
 use super::common::time::{short_time, today};
 use super::common::{Mode, terminal};
 
-const HEADER: [&str; 8] = [
-    "NAME",
-    "TO",
-    "EVERY (s)",
-    "STATE",
-    "LAST READ",
-    "RESULT",
-    "SENT",
-    "ADDED BY",
-];
-
-/// Columns that hold numbers are right-aligned.
-const NUMERIC: [usize; 2] = [2, 6];
-
 pub(crate) fn payload(out: WatchOutcome) -> Value {
     json!({
         "items": out.items
@@ -161,15 +147,19 @@ pub(crate) fn list(reader: &Reader, watches: &[Entry], json: bool) -> ExitCode {
     terminal::finish(sink, written)
 }
 
+/// One row per watch. A narrow terminal loses `ADDED BY`, then `SENT`, then `EVERY (s)`; `--json`
+/// carries all three.
 fn watch_table(watches: &[Entry]) -> Table {
-    let mut table = Table::new(HEADER.into_iter().enumerate().map(|(index, name)| {
-        let column = Column::new(name);
-        if NUMERIC.contains(&index) {
-            column.right()
-        } else {
-            column
-        }
-    }));
+    let mut table = Table::new([
+        Column::new("NAME"),
+        Column::new("TO"),
+        Column::new("EVERY (s)").right().optional(3),
+        Column::new("STATE"),
+        Column::new("LAST READ"),
+        Column::new("RESULT"),
+        Column::new("SENT").right().optional(2),
+        Column::new("ADDED BY").optional(1),
+    ]);
     let date = today();
     for watch in watches {
         table.push([

@@ -11,11 +11,11 @@ summary: Standing rules for human tables and times, the shared kit as their one 
 
 # Formation — Terminal output decisions
 
-The operator approved every entry with the [design](2_design.md) on 2026-11-28, and the entry on optional columns on 2026-11-29. Build step 1 built the entries on the shared kit and on piped status for `mail log` and `status`.
+The operator approved every entry with the [design](2_design.md) on 2026-11-28, and the entry on optional columns on 2026-11-29. Every entry is built: step 1 of the [build](1_overview.md#6-build) took the shared kit, and step 4 applied the optional columns.
 
 ## A table fits the terminal by cutting prose only
 
-**Recorded:** 2026-11 · approved, not built
+**Recorded:** 2026-11 · approved, built
 
 ### Context
 
@@ -23,7 +23,7 @@ The operator approved every entry with the [design](2_design.md) on 2026-11-28, 
 
 ### Decision
 
-Every column of a human table is declared fixed, number or prose. On a terminal, prose columns share the width the others leave and are cut at the tail with one `…`. A fixed cell is never cut: when the fixed columns alone are too wide, declared optional columns are dropped from the right and named on stderr. With no known width, nothing is cut. A new table declares its column kinds or it is not done.
+Every column of a human table is declared fixed, number or prose. On a terminal, prose columns share the width the others leave and are cut at the tail with one `…`. Fixed cells keep their full values except in the approved case of an [oversized leading fixed cell](#oversized-leading-fixed-cell). When the fixed columns alone are too wide, declared optional columns are dropped in the [order each list states](#each-list-states-which-columns-it-loses-first) and named on stderr. With no known width, nothing is cut. A new table declares its column kinds or it is not done.
 
 The alternatives were to cut prose to a fixed length, which wastes a wide terminal and wraps a narrow one, and to wrap a long cell inside its column, which makes a row several lines.
 
@@ -34,7 +34,7 @@ The alternatives were to cut prose to a fixed length, which wastes a wide termin
 
 ## One short time in every human view
 
-**Recorded:** 2026-11 · approved, not built
+**Recorded:** 2026-11 · approved, built
 
 ### Context
 
@@ -51,7 +51,7 @@ A human view prints a time in the one form `status` uses, in UTC, and never mixe
 
 ## Tables and the terminal decision come from the shared kit
 
-**Recorded:** 2026-11 · approved, built for `mail log` and `status`
+**Recorded:** 2026-11 · approved, built
 
 ### Context
 
@@ -66,11 +66,11 @@ The alternative was the first design: a writer in `output/common`. It would have
 ### Consequences
 
 - One implementation of the table rules across the operator's command lines.
-- Cost: two views wait for the kit. `RE` always prints in `mail log`, and `request list` cuts only its prose columns, until the kit can leave out an empty column and drop an optional one. Formation also takes two more kit crates, and must always pass the kit an explicit format, since the kit would read `FORMATION_FORMAT=human` as an unknown value.
+- Cost: a view waits for the kit when the kit lacks a rule, as the empty and optional columns did until a revision bump brought them. Formation also takes two more kit crates, and must always pass the kit an explicit format, since the kit would read `FORMATION_FORMAT=human` as an unknown value.
 
 ## Each list states which columns it loses first
 
-**Recorded:** 2026-11 · approved, not built
+**Recorded:** 2026-11 · approved, built
 
 ### Context
 
@@ -80,12 +80,31 @@ The design said optional columns are dropped from the right. That put a table's 
 
 Each list declares its optional columns to the kit with the order they are left out in, and no table is reordered. The kit leaves them out, in that order, while prose would be cut below 20 columns or the table is wider than the terminal, and after them leaves out further columns from the right, so a table never runs past the terminal. The [design](2_design.md#optional-columns) holds the order for each list.
 
+The declared priority follows [STD-01@6 §R37](../../standards/STD-01-cli-surface/STD-01.md): a command drops the columns it declared optional in the order it declares for them, the rightmost first among columns with the same order, and names them on stderr. Its fixed-cell rule has one Formation exception for an [oversized leading fixed cell](#oversized-leading-fixed-cell). §R37 starts those drops when the fixed columns alone are wider than the terminal. Starting them while prose would be cut below 20 columns is a rule of the kit.
+
 The alternative, reordering the tables, would have tied what a table looks like at full width to what it must lose at 80 columns, in every command line that uses the kit.
 
 ### Consequences
 
 - Every list fits an 80-column terminal, and a reader keeps the columns the list is opened for.
 - Cost: on a narrow terminal a reader sees fewer columns and reads stderr, a detail command or the JSON for the rest. Each new column of a list needs a decision on whether it is optional and where it falls in the order.
+
+## Oversized leading fixed cell
+
+**Recorded:** 2026-11-29 · approved, built
+
+### Context
+
+A single fixed value can be wider than the terminal. Formation accepts 96-character seat names, which cannot fit on one row in an 80-column terminal.
+
+### Decision
+
+Daniel approved a Formation exception to [STD-01@6 §R37](../../standards/STD-01-cli-surface/STD-01.md#tables). When a table with a known terminal width has only its leading fixed column left and that column alone is still too wide, the shared kit shortens it with one `…` to keep the row on one line. JSON and output without a known width keep the full value.
+
+### Consequences
+
+- A displayed fixed value that fits the terminal by itself stays whole.
+- An 80-column pseudo-terminal check of [PR #125](https://github.com/constellation-works/formation/pull/125) showed 79 characters and an ellipsis for a valid 96-character roster seat. `roster show --json` returned all 96 characters.
 
 ## Piped status and the 120-column cut
 
