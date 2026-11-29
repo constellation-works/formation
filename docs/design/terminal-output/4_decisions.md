@@ -11,7 +11,7 @@ summary: Standing rules for human tables and times, the shared kit as their one 
 
 # Formation — Terminal output decisions
 
-The operator approved every entry with the [design](2_design.md) on 2026-11-28, and the entry on optional columns on 2026-11-29. None is built yet.
+The operator approved every entry with the [design](2_design.md) on 2026-11-28, and the entry on optional columns on 2026-11-29. Build step 1 built the entries on the shared kit and on piped status for `mail log` and `status`.
 
 ## A table fits the terminal by cutting prose only
 
@@ -51,7 +51,7 @@ A human view prints a time in the one form `status` uses, in UTC, and never mixe
 
 ## Tables and the terminal decision come from the shared kit
 
-**Recorded:** 2026-11 · approved, not built
+**Recorded:** 2026-11 · approved, built for `mail log` and `status`
 
 ### Context
 
@@ -89,7 +89,7 @@ The alternative, reordering the tables, would have tied what a table looks like 
 
 ## Piped status and the 120-column cut
 
-**Recorded:** 2026-11 · approved, not built
+**Recorded:** 2026-11 · approved, built
 
 ### Context
 

@@ -1,0 +1,3 @@
+RECEIPT  TIME   FROM    TO      STATE   RE  FIRST LINE
+      2  00:00  worker  chief   stored   1  short answer
+      1  00:00  chief   worker  stored   -  Each envelope stays on one line, and its first line is cut at the width. Ea…

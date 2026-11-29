@@ -11,7 +11,9 @@ summary: The house rules for every human view and the proposed output of each re
 
 # Formation — Terminal output design
 
-This document says how every read command will print for a person. The operator approved it on 2026-11-28 and none of it is built yet: each "Now" block is what the command prints today, and each "Proposed" block is the design. The reasons are in the [overview](1_overview.md).
+This document says how every read command will print for a person. The operator approved it on 2026-11-28. Each "Now" block is what the command printed before the build, and each "Proposed" block is the design. The reasons are in the [overview](1_overview.md).
+
+**Built** (step 1 of the [overview's build](1_overview.md#6-build)): sections 2, 8 and 9, for `mail log` and `status`. Three parts of them wait: section 2's leaving out of `RE` (rule 5) and of optional columns waits for step 4, `--full` prints each body after the table rather than under its row until step 2, and the `mail log` table is not coloured yet. Sections 3 to 7 are not built.
 
 Out of scope: JSON output, the piped default of a command, what a command reads or who may read it, hook delivery text, and the one-line confirmations of the writing commands.
 

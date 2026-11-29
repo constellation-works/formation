@@ -7,13 +7,13 @@ status: Accepted
 feature: terminal-output
 doc_role: overview
 stage: building
-next: Take the shared kit's table and terminal decision, and move `status` and `mail log` onto them (build step 1).
+next: Move `mail inbox`, `mail show`, `mail who` and `mail sent` onto the shared kit (build step 2).
 summary: Every read command renders through one table writer that fits the terminal, shows short times and cuts only prose, so a mail log row is one line again.
 ---
 
 # Formation — Terminal output overview
 
-The operator approved this design on 2026-11-28. Nothing is built yet. It extends to every read command the changes `formation status` got for its recent mail: short times, aligned seats and text cut to the terminal's width. The [design](2_design.md) holds the rules and a before and after for each command, and the [decisions](4_decisions.md) hold the choices a later table must follow.
+The operator approved this design on 2026-11-28. Build step 1 is built: `status` and `mail log` render through the shared kit. It extends to every read command the changes `formation status` got for its recent mail: short times, aligned seats and text cut to the terminal's width. The [design](2_design.md) holds the rules and a before and after for each command, and the [decisions](4_decisions.md) hold the choices a later table must follow.
 
 ## 1. Motivation
 

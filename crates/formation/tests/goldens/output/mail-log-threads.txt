@@ -1,2 +1,2 @@
-TIME                  SEATS               COUNT  STATE   FIRST LINE
-<timestamp>  alpha, beta, gamma      2  stored  first
+RECEIPT  TIME   SEATS               COUNT  STATE   FIRST LINE
+      1  00:00  alpha, beta, gamma      2  stored  first

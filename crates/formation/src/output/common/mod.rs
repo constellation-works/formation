@@ -4,8 +4,11 @@ pub(crate) mod error;
 pub(crate) mod json;
 pub(crate) mod logging;
 pub(crate) mod mode;
+pub(in crate::output) mod terminal;
 #[cfg(test)]
 mod tests;
+pub(in crate::output) mod text;
+pub(in crate::output) mod time;
 
 use std::io::{self, IsTerminal, Stdout};
 
