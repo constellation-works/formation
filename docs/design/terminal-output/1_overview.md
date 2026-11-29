@@ -6,14 +6,14 @@ updated_date: 2026-11-29
 status: Accepted
 feature: terminal-output
 doc_role: overview
-stage: shipped
+stage: building
 next: Colour the tables and put the thread `--full` bodies under their rows, as the design says.
-summary: Every read command renders through one table writer that fits the terminal, shows short times and cuts only prose, so a mail log row is one line again.
+summary: Every read command renders through one table writer that fits the terminal, shows short times and keeps mail log rows on one line.
 ---
 
 # Formation — Terminal output overview
 
-The operator approved this design on 2026-11-28. All four build steps are built: `status`, `mail log`, `mail inbox`, `mail show`, `mail who`, `mail sent`, the roster views, `watch list`, `grant list` and the request views use the shared output conventions, and each list leaves out its empty and optional columns on a terminal. Two details of the design still print differently ([design](2_design.md)). It extends to every read command the changes `formation status` got for its recent mail: short times, aligned seats and text cut to the terminal's width. The [design](2_design.md) holds the rules and a before and after for each command, and the [decisions](4_decisions.md) hold the choices a later table must follow.
+The operator approved this design on 2026-11-28. All four build steps are built: `status`, `mail log`, `mail inbox`, `mail show`, `mail who`, `mail sent`, the roster views, `watch list`, `grant list` and the request views use the shared output conventions, and each list leaves out its empty and optional columns on a terminal. Table colour and threaded full-body placement remain to be built ([design](2_design.md)). It extends to every read command the changes `formation status` got for its recent mail: short times, aligned seats and text cut to the terminal's width. The [design](2_design.md) holds the rules and a before and after for each command, and the [decisions](4_decisions.md) hold the choices a later table must follow.
 
 ## 1. Motivation
 
@@ -42,7 +42,7 @@ Out of scope: any change to JSON output, to the piped default of a command, to w
 
 ## 3. Core Concepts
 
-- **Column kind.** Every table column is fixed (a name, a state, a time), a number, or prose. Only prose is ever cut.
+- **Column kind.** Every table column is fixed (a name, a state, a time), a number, or prose. Prose can be shortened. A leading fixed cell can also be shortened under the [R37 exception](4_decisions.md#oversized-leading-fixed-cell).
 - **Width.** One resolver gives the terminal's width, or none. With none, nothing is cut.
 - **Short time.** The one form a time takes in a human view: `HH:MM` today, `MM-DD HH:MM` earlier this year, `YYYY-MM-DD` before that, in UTC.
 - **Optional column.** A column a list may leave out on a narrow terminal, in an order the list states. A detail command or the JSON still carries it.

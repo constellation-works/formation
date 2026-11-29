@@ -62,7 +62,7 @@ Existing rooms from earlier builds open in place and keep their seat names, mess
 
 ### Tables on a narrow terminal
 
-On a terminal with a known width (`COLUMNS`, else the terminal's columns), a list leaves out any column that is empty in every row. While the table is too wide, or its prose would be cut below 20 columns, it then leaves out its optional columns in a [stated order](design/terminal-output/2_design.md#optional-columns), and after them further columns from the right, and names those on stderr. `--json` and the piped default of every command are unchanged, and with no known width every column prints.
+On a terminal with a known width (`COLUMNS`, else the terminal's columns), a list leaves out any column that is empty in every row. While the table is too wide, or its prose would be cut below 20 columns, it then leaves out its optional columns in a [stated order](design/terminal-output/2_design.md#optional-columns), and after them further columns from the right, and names those on stderr. If the leading fixed column alone is still wider than the terminal, it ends in an ellipsis. Use `--json` for the full value. With no known terminal width, every column prints in full.
 
 ## Hooks
 

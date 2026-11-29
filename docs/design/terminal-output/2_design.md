@@ -21,7 +21,7 @@ Out of scope: JSON output, the piped default of a command, what a command reads 
 
 These hold for every human view. Each exists because of a row in the [overview's table](1_overview.md#1-motivation).
 
-1. **A table fits the terminal.** Each column is declared fixed, number or prose. Fixed and number columns keep their natural width. Prose columns share what is left and are cut at the tail with one `…`. When prose would be cut below 20 columns, optional columns are left out in the order the command states, whatever their position, and stderr names them ([optional columns](#optional-columns)). A table never runs past the terminal.
+1. **A table fits the terminal.** Each column is declared fixed, number or prose. Fixed and number columns keep their natural width, with one [exception for an oversized leading fixed cell](4_decisions.md#oversized-leading-fixed-cell). Prose columns share what is left and are cut at the tail with one `…`. When prose would be cut below 20 columns, optional columns are left out in the order the command states, whatever their position, and stderr names them ([optional columns](#optional-columns)). A table never runs past the terminal.
 2. **No width, no cut.** The width comes from `COLUMNS`, then from the terminal. When neither gives one, nothing is cut. Piped and JSON output are never cut.
 3. **One short time.** `HH:MM` for today, `MM-DD HH:MM` for earlier this year, `YYYY-MM-DD` before that, all UTC. This is the form `status` uses now. The full stamp stays in JSON.
 4. **Numbers are right-aligned and an absent value is `-`,** in every table.
@@ -205,7 +205,7 @@ One change. Its recent mail falls back to 120 columns when no width is known, wh
 
 ## 12. Concerns & Honest Limitations
 
-- **A very narrow terminal shows few columns.** Once every optional column is gone, the kit leaves out further columns from the right and keeps the first. Below the first column's own width, that column is cut, which is the one case where a fixed cell is.
+- **A very narrow terminal shows few columns.** Once every optional column is gone, the kit leaves out further columns from the right and keeps the first. If the first column alone exceeds the terminal width, the kit shortens it with an ellipsis under the [R37 exception](4_decisions.md#oversized-leading-fixed-cell).
 - **The short time drops the seconds and, for today, the date.** Two envelopes sent in one minute show the same time. The receipt orders them, and JSON carries the full stamp.
 - **Every human golden changes.** The three build steps each rewrite the fixtures of the commands they move.
 - **The mocks are drawn by hand.** Column widths in this document are illustrative. The fixtures written in the build are the contract.
