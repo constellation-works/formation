@@ -1,12 +1,17 @@
 //! Mail command output: wire shapes and human views.
 
+use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::app::mail::{LogMessage, Outcome, SentMessage, Thread};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::process::ExitCode;
+use time::Date;
 
 use super::common::Mode;
+use super::common::terminal;
+use super::common::text::wrap;
+use super::common::time::{short_time, today};
 
 #[derive(Serialize)]
 struct ThreadView<'a> {
@@ -27,6 +32,9 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
             total,
             full,
         }) => thread_history(&threads, total, full, mode),
+        Ok(Outcome::Log { messages, full }) if mode == Mode::Human => {
+            log_history(&messages, full, mode)
+        }
         Ok(out) if mode == Mode::Human => human(&out),
         Ok(out) => super::common::json::write_json(&payload(&out)),
         Err(error) => failure(&error, mode),
@@ -181,48 +189,7 @@ fn write_human(out: &mut impl Write, outcome: &Outcome) -> io::Result<()> {
             Ok(())
         }
         Outcome::SentHistory { messages, .. } => write_sent_history(out, messages, true),
-        Outcome::Log { messages, full } => {
-            let rows: Vec<[String; 8]> = messages
-                .iter()
-                .map(|message| {
-                    [
-                        message.sent.clone().unwrap_or_else(|| "-".to_owned()),
-                        match &message.watch_name {
-                            Some(name) => format!("{} (watch {})", message.sender, name),
-                            None => message.sender.clone(),
-                        },
-                        message.recipient.clone(),
-                        message.state.as_str().to_owned(),
-                        message.receipt.to_string(),
-                        message
-                            .reply_to
-                            .map(|receipt| receipt.to_string())
-                            .or_else(|| message.request_id.clone())
-                            .unwrap_or_else(|| "-".to_owned()),
-                        message.id.clone(),
-                        first_line(message).to_owned(),
-                    ]
-                })
-                .collect();
-            write_table(
-                out,
-                [
-                    "TIME",
-                    "FROM",
-                    "TO",
-                    "STATE",
-                    "RECEIPT",
-                    "RE",
-                    "ID",
-                    "FIRST LINE",
-                ],
-                &rows,
-            )?;
-            if *full {
-                write_bodies(out, messages.iter())?;
-            }
-            Ok(())
-        }
+        Outcome::Log { .. } => unreachable!("rendered with log history"),
         Outcome::Threads { .. } => unreachable!("rendered with thread history"),
         Outcome::Show { thread, .. } => {
             for (index, message) in thread.iter().enumerate() {
@@ -264,60 +231,118 @@ fn thread_history(threads: &[Thread], total: usize, full: bool, mode: Mode) -> E
             "threads": views, "total": total, "truncated": truncated,
         }));
     }
-    let mut stdout = io::stdout().lock();
-    let result = write_threads(&mut stdout, &views, full);
-    if result.is_ok() && truncated {
-        let _ = writeln!(
-            io::stderr().lock(),
-            "Showing {} of {total} mail threads.",
-            views.len()
-        );
+    let mut sink = Sink::stdio(terminal::decide(mode));
+    let today = today();
+    let mut written = sink.emit(&views, |views| thread_table(views, today));
+    if written.is_ok() && full {
+        written = write_bodies(&mut sink, views.iter().flat_map(|thread| thread.messages));
     }
-    finish(result)
+    if written.is_ok() && truncated {
+        sink.notice(&format!("Showing {} of {total} mail threads.", views.len()));
+    }
+    terminal::finish(sink, written)
 }
 
-fn write_threads(out: &mut impl Write, threads: &[ThreadView<'_>], full: bool) -> io::Result<()> {
-    const COUNT: &str = "COUNT";
-    let count_width = threads
-        .iter()
-        .map(|thread| thread.count.to_string().len())
-        .max()
-        .unwrap_or(0)
-        .max(COUNT.len());
-    let rows: Vec<_> = threads
-        .iter()
-        .map(|thread| {
-            [
-                thread.latest.unwrap_or("-").to_owned(),
-                thread.seats.join(", "),
-                format!("{:>count_width$}", thread.count),
-                thread.state.to_owned(),
-                thread.first_line.to_owned(),
-            ]
-        })
-        .collect();
-    write_table(out, ["TIME", "SEATS", COUNT, "STATE", "FIRST LINE"], &rows)?;
-    if full {
-        write_bodies(out, threads.iter().flat_map(|thread| thread.messages))?;
+/// The flat log for a person: the kit's table, then each whole body when `full` asks for them.
+fn log_history(messages: &[LogMessage], full: bool, mode: Mode) -> ExitCode {
+    let mut sink = Sink::stdio(terminal::decide(mode));
+    let today = today();
+    let mut written = sink.emit(messages, |messages| log_table(messages, today));
+    if written.is_ok() && full {
+        written = write_bodies(&mut sink, messages.iter());
     }
-    Ok(())
+    terminal::finish(sink, written)
+}
+
+/// One row per envelope. `FIRST LINE` is the one column cut to fit; the receipt leads, because
+/// `mail show` takes it.
+fn log_table(messages: &[LogMessage], today: Date) -> Table {
+    let mut table = Table::new([
+        Column::new("RECEIPT").right(),
+        Column::new("TIME"),
+        Column::new("FROM"),
+        Column::new("TO"),
+        Column::new("STATE"),
+        Column::new("RE").right(),
+        Column::new("FIRST LINE").truncatable(),
+    ]);
+    for message in messages {
+        table.push([
+            Cell::new(message.receipt.to_string()),
+            Cell::from(short_time(message.sent.as_deref(), today)),
+            Cell::new(match &message.watch_name {
+                Some(name) => format!("watch {name}"),
+                None => message.sender.clone(),
+            }),
+            Cell::new(message.recipient.as_str()),
+            Cell::new(message.state.as_str()),
+            Cell::from(
+                message
+                    .reply_to
+                    .map(|receipt| receipt.to_string())
+                    .or_else(|| message.request_id.clone()),
+            ),
+            Cell::new(first_line(message)),
+        ]);
+    }
+    table
+}
+
+/// One row per thread, led by the receipt of its first envelope, which `mail show` takes.
+fn thread_table(threads: &[ThreadView<'_>], today: Date) -> Table {
+    let mut table = Table::new([
+        Column::new("RECEIPT").right(),
+        Column::new("TIME"),
+        Column::new("SEATS"),
+        Column::new("COUNT").right(),
+        Column::new("STATE"),
+        Column::new("FIRST LINE").truncatable(),
+    ]);
+    for thread in threads {
+        table.push([
+            Cell::from(
+                thread
+                    .messages
+                    .first()
+                    .map(|message| message.receipt.to_string()),
+            ),
+            Cell::from(short_time(thread.latest, today)),
+            Cell::new(thread.seats.join(", ")),
+            Cell::new(thread.count.to_string()),
+            Cell::new(thread.state),
+            Cell::new(thread.first_line),
+        ]);
+    }
+    table
 }
 
 fn first_line(message: &LogMessage) -> &str {
     message.body.lines().next().unwrap_or("")
 }
 
+/// Each whole body after the table, under its receipt, wrapped at word boundaries to the
+/// terminal's width and kept whole when no width is known.
 fn write_bodies<'a>(
-    out: &mut impl Write,
+    sink: &mut Sink,
     messages: impl Iterator<Item = &'a LogMessage>,
-) -> io::Result<()> {
+) -> cw_cli::Result<()> {
+    let width = sink.terminal().width();
+    let mut text = String::new();
     for message in messages {
-        writeln!(out, "\nReceipt {}:\n{}", message.receipt, message.body)?;
+        text.push_str(&format!("\nReceipt {}:\n", message.receipt));
+        for line in wrap(&message.body, width) {
+            text.push_str(&line);
+            text.push('\n');
+        }
     }
-    Ok(())
+    if text.is_empty() {
+        return Ok(());
+    }
+    sink.emit_text(&(), |()| text)
 }
 
-/// Write a header and rows with columns padded to their widest cell; the last is left unpadded.
+/// Write `mail who`'s header and rows, each column padded to its widest cell and the last left
+/// unpadded.
 fn write_table<const N: usize>(
     out: &mut impl Write,
     header: [&str; N],

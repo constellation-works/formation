@@ -1329,9 +1329,38 @@ fn mail_log_and_show_output() {
         let output = support::on_terminal(cmd);
         assert!(output.status.success(), "{:?}", output.stderr);
         goldens
-            .check(name, &redact_timestamps(&output.stdout))
+            .check(
+                name,
+                &redact_short_times(&redact_timestamps(&output.stdout)),
+            )
             .unwrap();
     }
+    // A thread row leads with its first envelope's receipt, which `mail show` takes.
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.current_dir(&cwd).args([
+        "mail",
+        "log",
+        "--as",
+        "admiral",
+        "--room",
+        room,
+        "--threads",
+    ]);
+    let threads = support::on_terminal(cmd).stdout;
+    let receipt = threads
+        .lines()
+        .nth(1)
+        .and_then(|row| row.split_whitespace().next())
+        .unwrap()
+        .to_owned();
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.current_dir(&cwd).args([
+        "mail", "show", &receipt, "--as", "admiral", "--room", room, "--json",
+    ]);
+    let shown = support::on_terminal(cmd);
+    assert!(shown.status.success(), "{}", shown.stderr);
+    let shown: serde_json::Value = serde_json::from_str(&shown.stdout).unwrap();
+    assert_eq!(shown["message"]["receipt"].to_string(), receipt);
     let read = |seat: &str, extra: &[&str]| {
         let mut args = vec!["mail", "log", "--as", seat, "--room", room, "--json"];
         args.extend_from_slice(extra);
@@ -1431,6 +1460,128 @@ fn mail_log_and_show_output() {
     cmd.current_dir(&cwd)
         .args(["mail", "log", "--room", room, "--full", "--limit", "100"]);
     assert!(support::on_terminal(cmd).stdout.contains("probe\nfull"));
+    // A watch's mail names the watch as its sender.
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.current_dir(&cwd).args([
+        "mail", "log", "--room", room, "--seat", "gamma", "--limit", "100",
+    ]);
+    let text = support::on_terminal(cmd).stdout;
+    let row = text.lines().find(|row| row.ends_with("probe")).unwrap();
+    assert!(row.contains("  watch probe-watch  "), "{row:?}");
+}
+
+/// Each `HH:MM` in `text` replaced with `00:00`, which keeps a short time's width.
+fn redact_short_times(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let is_time = |at: usize| {
+        bytes.get(at..at + 5).is_some_and(|window| {
+            window[..2].iter().all(u8::is_ascii_digit)
+                && window[2] == b':'
+                && window[3..].iter().all(u8::is_ascii_digit)
+        })
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(character) = text[at..].chars().next() {
+        if is_time(at) {
+            out.push_str("00:00");
+            at += 5;
+        } else {
+            out.push(character);
+            at += character.len_utf8();
+        }
+    }
+    out
+}
+
+#[cfg(unix)]
+#[test]
+fn mail_log_rows_fit_the_width() {
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.path().to_str().unwrap();
+    let cwd = std::fs::canonicalize(root.home()).unwrap();
+    for seat in ["chief", "worker"] {
+        in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
+    }
+    let long =
+        "Each envelope stays on one line, and its first line is cut at the width. ".repeat(4);
+    let long = long.trim_end();
+    for (sender, recipient, id, body, reply) in [
+        ("chief", "worker", "long", long, &[][..]),
+        (
+            "worker",
+            "chief",
+            "answer",
+            "short answer",
+            &["--re", "1"][..],
+        ),
+    ] {
+        let mut args = vec![
+            "mail", "send", recipient, "--as", sender, "--room", room, "--id", id, "--body", body,
+        ];
+        args.extend_from_slice(reply);
+        in_room(&root, &cwd, &args);
+    }
+    // Chief sent one envelope and received the other, and reads both through a pipe too.
+    let log = ["mail", "log", "--as", "chief", "--room", room];
+    let on_terminal = |columns: u16, extra: &[&str]| {
+        let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+        cmd.current_dir(&cwd).args(log).args(extra);
+        let output = support::on_terminal_sized(cmd, columns);
+        assert!(output.status.success(), "{}", output.stderr);
+        output.stdout
+    };
+    for columns in [120, 200] {
+        for (extra, records) in [(&[][..], 2), (&["--threads"][..], 1)] {
+            let text = on_terminal(columns, extra);
+            let lines: Vec<_> = text.lines().collect();
+            assert_eq!(lines.len(), records + 1, "{extra:?} at {columns}: {text}");
+            for line in &lines {
+                let width = UnicodeWidthStr::width(*line);
+                assert!(width <= usize::from(columns), "{line:?} is {width} columns");
+            }
+            let cut = lines
+                .iter()
+                .find(|row| row.contains("Each envelope"))
+                .unwrap();
+            assert!(
+                cut.ends_with('…') && cut.matches('…').count() == 1,
+                "{cut:?} is not cut by one marker"
+            );
+        }
+        // `--full` keeps the table and wraps each body after it to the width.
+        let full = on_terminal(columns, &["--full"]);
+        assert!(
+            full.lines()
+                .all(|line| UnicodeWidthStr::width(line) <= usize::from(columns))
+        );
+        assert!(!full.contains(long), "{full}");
+        assert!(full.contains("\nReceipt 1:\nEach envelope"), "{full}");
+    }
+    goldens
+        .check(
+            "output/mail-log-width-terminal.txt",
+            &redact_short_times(&on_terminal(120, &[])),
+        )
+        .unwrap();
+    // With no width the human form cuts nothing, and the piped defaults are as before.
+    for extra in [&[][..], &["--threads"][..], &["--full"][..]] {
+        let mut args = log.to_vec();
+        args.extend_from_slice(extra);
+        let human = in_room_env(&root, &cwd, &HUMAN, &args);
+        let human = String::from_utf8(human.stdout).unwrap();
+        assert!(human.contains(long) && !human.contains('…'), "{human}");
+    }
+    let piped: serde_json::Value = serde_json::from_str(&in_room(&root, &cwd, &log)).unwrap();
+    assert_eq!(piped["messages"][1]["body"], long);
+    let mut args = log.to_vec();
+    args.push("--threads");
+    let threads = in_room(&root, &cwd, &args);
+    assert!(
+        threads.starts_with("RECEIPT") && threads.contains(long),
+        "{threads}"
+    );
 }
 
 #[test]
@@ -1562,7 +1713,9 @@ fn status_recent_rows_fit_the_width() {
         }
         text
     };
-    assert_rows_fit(&piped, 120);
+    // Through a pipe no width is known, so the long row keeps its whole body.
+    let long = recent_rows(&piped)[0];
+    assert!(long.ends_with(&format!("{LONG_BODY}  #2")), "{long:?}");
     goldens
         .check("output/status-width-pipe.txt", &normalize_width(&piped))
         .unwrap();

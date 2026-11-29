@@ -79,12 +79,42 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
+name = "cw-app"
+version = "0.1.0"
+source = "git+https://github.com/constellation-works/satellites?rev=493a18f618e6bb11e2b01e430a648c246245562a#493a18f618e6bb11e2b01e430a648c246245562a"
+dependencies = [
+ "cw-base",
+ "cw-fs",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "time",
+]
+
+[[package]]
 name = "cw-base"
 version = "0.1.0"
 source = "git+https://github.com/constellation-works/satellites?rev=493a18f618e6bb11e2b01e430a648c246245562a#493a18f618e6bb11e2b01e430a648c246245562a"
 dependencies = [
  "thiserror",
  "time",
+]
+
+[[package]]
+name = "cw-cli"
+version = "0.1.0"
+source = "git+https://github.com/constellation-works/satellites?rev=493a18f618e6bb11e2b01e430a648c246245562a#493a18f618e6bb11e2b01e430a648c246245562a"
+dependencies = [
+ "clap",
+ "cw-app",
+ "cw-base",
+ "rustix",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-width",
 ]
 
 [[package]]
@@ -174,6 +204,8 @@ name = "formation"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "cw-app",
+ "cw-cli",
  "cw-testkit",
  "formation-core",
  "formation-store",
@@ -183,7 +215,6 @@ dependencies = [
  "serde_json",
  "syn 2.0.119",
  "tempfile",
- "terminal_size",
  "time",
  "tracing-subscriber",
  "unicode-width",
@@ -501,16 +532,6 @@ dependencies = [
  "fastrand",
  "getrandom",
  "once_cell",
- "rustix",
- "windows-sys",
-]
-
-[[package]]
-name = "terminal_size"
-version = "0.4.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
-dependencies = [
  "rustix",
  "windows-sys",
 ]

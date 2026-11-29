@@ -2,5 +2,5 @@ room width-room, active
 seats     2 joined: chief, worker
 inbox     2 waiting on worker
 watches   reader not live, 0 on
-recent    00:00  chief  → worker  Long bodies keep their opening words 界 then a marker, and the receipt stays at t…  #2
+recent    00:00  chief  → worker  Long bodies keep their opening words 界 then a marker, and the receipt stays at the end of the row.  #2
           00:00  chief  → worker  hello  #1

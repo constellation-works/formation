@@ -1,3 +1,3 @@
-TIME                  FROM   TO     STATE   RECEIPT  RE  ID   FIRST LINE
-<timestamp>  beta   gamma  stored  2        1   two  other
-<timestamp>  alpha  beta   stored  1        -   one  first
+RECEIPT  TIME   FROM   TO     STATE   RE  FIRST LINE
+      2  00:00  beta   gamma  stored   1  other
+      1  00:00  alpha  beta   stored   -  first

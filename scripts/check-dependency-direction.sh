@@ -61,7 +61,9 @@ policy() {
       # The binary names only the core; the core re-exports the record shapes
       # it renders and the one error type (cw-base's, as formation_core::Error).
       ALLOWED="formation-core"
-      KIT=""
+      # Tables and the terminal decision (cw-cli), and the environment
+      # snapshot that decision reads (cw-app).
+      KIT="cw-app cw-cli"
       # Test isolation: the temp root, the isolated child and goldens.
       KIT_DEV="cw-testkit"
       # SQLite belongs to the store alone.
