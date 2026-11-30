@@ -994,3 +994,73 @@ fn open_refuses_an_unknown_workspace_and_changes_nothing() {
     assert_eq!(room.json(None, &["list"]), json!([]));
     assert_eq!(room.inbox(CHIEF).len(), before);
 }
+
+#[test]
+fn parentless_pass_is_refused_and_retries_once_a_parent_is_set() {
+    let room = Room::new(&[CHIEF, CAPTAIN, WORKER]);
+    room.apply(&roster(&[
+        seat(CHIEF, "chief", None),
+        seat(CAPTAIN, "captain", None),
+        seat(WORKER, "worker", Some(CAPTAIN)),
+    ]));
+    let opened = room.json(Some(WORKER), OPEN);
+    let id = opened["id"].as_str().unwrap().to_owned();
+    assert_eq!(opened["holder"], CAPTAIN);
+    let before = room.json(None, &["show", &id]);
+    assert_eq!(before["advice"], json!([]));
+    let mail_before = (room.inbox(CAPTAIN).len(), room.inbox(CHIEF).len());
+    assert_eq!(admiral_mail(&room, "trial", &id).len(), 0);
+
+    let error = room.refuse(Some(CAPTAIN), &["pass", &id], "request_parent_required");
+    assert!(
+        error["error"].as_str().unwrap().contains("reports_to"),
+        "{error}"
+    );
+    room.refuse(
+        Some(CAPTAIN),
+        &["pass", &id, "--recommend", "b", "--note", "context"],
+        "request_parent_required",
+    );
+    assert_eq!(room.json(None, &["show", &id]), before);
+    assert_eq!(room.json(None, &["list"]), json!([before]));
+    assert_eq!(
+        (room.inbox(CAPTAIN).len(), room.inbox(CHIEF).len()),
+        mail_before
+    );
+    assert_eq!(admiral_mail(&room, "trial", &id).len(), 0);
+
+    room.apply(&roster(&[
+        seat(CHIEF, "chief", None),
+        seat(CAPTAIN, "captain", Some(CHIEF)),
+        seat(WORKER, "worker", Some(CAPTAIN)),
+    ]));
+    let passed = room.json(Some(CAPTAIN), &["pass", &id]);
+    assert_eq!(passed["holder"], CHIEF);
+    room.assert_mail(CHIEF, CAPTAIN, &id);
+
+    let escalated = room.json(Some(CHIEF), &["pass", &id]);
+    assert_eq!(escalated["holder"], "admiral");
+    assert_eq!(admiral_mail(&room, "trial", &id).len(), 1);
+    let waiting = room.json(None, &["list", "--waiting", "admiral"]);
+    assert_eq!(waiting.as_array().unwrap().len(), 1);
+    assert_eq!(waiting[0]["id"], id);
+
+    room.store("trial")
+        .write(|tx| {
+            let mut request = tx.requests().get(&id)?.unwrap();
+            request.state = formation_store::contract::RequestState::Open { holder: None };
+            tx.requests().update(&request)?;
+            Ok(())
+        })
+        .unwrap();
+    let legacy = room.json(None, &["show", &id]);
+    assert_eq!(legacy["holder"], "admiral");
+    let waiting = room.json(None, &["list", "--waiting", "admiral"]);
+    assert!(
+        waiting
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|record| record["id"] == id)
+    );
+}

@@ -182,15 +182,22 @@ impl Mutation<'_> {
             .into());
         }
 
+        let next_holder = match (self.actor.reports_to.clone(), self.actor.role.as_str()) {
+            (None, "chief") => Some(ADMIRAL.to_owned()),
+            (None, _) => {
+                return Err(Failure::ParentRequired(
+                    self.actor.name.clone(),
+                    self.actor.role.clone(),
+                )
+                .into());
+            }
+            (Some(parent), _) => Some(parent),
+        };
         if let Some(option) = option {
             self.advise(request, option, note)?;
         } else if note.is_some() {
             return Err(Failure::NoteRequiresRecommendation.into());
         }
-        let next_holder = match (self.actor.reports_to.clone(), self.actor.role.as_str()) {
-            (None, "chief") => Some(ADMIRAL.to_owned()),
-            (holder, _) => holder,
-        };
         request.state = RequestState::Open {
             holder: next_holder.clone(),
         };
