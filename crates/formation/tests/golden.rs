@@ -2187,6 +2187,119 @@ fn mail_log_leaves_out_empty_and_optional_columns() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn mail_log_threads_keep_links_through_filtered_envelopes() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.path().to_str().unwrap();
+    let cwd = std::fs::canonicalize(root.home()).unwrap();
+    for seat in ["alpha", "beta", "gamma"] {
+        in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
+    }
+    // Receipt 2 involves neither alpha nor the `--seat alpha` view, but it links 1 to 3.
+    for (sender, recipient, id, body, reply) in [
+        ("alpha", "beta", "one", "first\nsecond", None),
+        ("beta", "gamma", "two", "middle", Some("1")),
+        ("gamma", "alpha", "three", "last", Some("2")),
+    ] {
+        let mut args = vec![
+            "mail", "send", recipient, "--as", sender, "--room", room, "--id", id, "--body", body,
+        ];
+        if let Some(reply) = reply {
+            args.extend(["--re", reply]);
+        }
+        in_room(&root, &cwd, &args);
+    }
+    let threads = |seat: &str, extra: &[&str]| {
+        let mut args = vec![
+            "mail",
+            "log",
+            "--as",
+            seat,
+            "--room",
+            room,
+            "--threads",
+            "--json",
+        ];
+        args.extend_from_slice(extra);
+        // The admiral is the caller only on a terminal, so every view runs on one.
+        let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+        cmd.current_dir(&cwd).args(&args);
+        let result = support::on_terminal(cmd);
+        assert!(result.status.success(), "{:?}", result.stderr);
+        serde_json::from_str::<serde_json::Value>(&result.stdout).unwrap()
+    };
+    let receipts = |thread: &serde_json::Value| -> Vec<i64> {
+        thread["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|message| message["receipt"].as_i64().unwrap())
+            .collect()
+    };
+
+    // Filtering by seat keeps receipts 1 and 3 in one thread: the omitted link still joins them.
+    for shown in [
+        threads("admiral", &["--seat", "alpha"]),
+        // The caller's visibility omits receipt 2 the same way.
+        threads("alpha", &[]),
+    ] {
+        assert_eq!(shown["total"], 1, "{shown}");
+        assert_eq!(shown["truncated"], false, "{shown}");
+        let thread = &shown["threads"][0];
+        assert_eq!(receipts(thread), [1, 3], "{shown}");
+        // The summary describes the two selected envelopes, not the three linked ones.
+        assert_eq!(thread["count"], 2, "{shown}");
+        assert_eq!(
+            thread["seats"],
+            serde_json::json!(["alpha", "beta", "gamma"])
+        );
+        assert_eq!(thread["first_line"], "first", "{shown}");
+        assert_eq!(thread["latest"], thread["messages"][1]["sent"], "{shown}");
+        assert_eq!(thread["state"], thread["messages"][1]["state"], "{shown}");
+    }
+
+    // The thread table agrees: one row for the thread, counting its two selected envelopes.
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.current_dir(&cwd)
+        .args([
+            "mail",
+            "log",
+            "--room",
+            room,
+            "--threads",
+            "--seat",
+            "alpha",
+        ])
+        .envs(HUMAN);
+    let table = support::on_terminal(cmd).stdout;
+    assert_eq!(table.lines().count(), 2, "{table}");
+    assert!(
+        table.lines().nth(1).unwrap().contains("alpha, beta, gamma"),
+        "{table}"
+    );
+
+    // `mail show` for a selected envelope agrees with the thread view: receipt 2 stays out.
+    let shown = in_room(
+        &root,
+        &cwd,
+        &[
+            "mail", "show", "1", "--as", "alpha", "--room", room, "--json",
+        ],
+    );
+    let shown: serde_json::Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(
+        shown["thread"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|message| message["receipt"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        [1, 3],
+        "{shown}"
+    );
+}
+
 /// Each `HH:MM` in `text` replaced with `00:00`, which keeps a short time's width.
 fn redact_short_times(text: &str) -> String {
     let bytes = text.as_bytes();
