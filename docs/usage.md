@@ -204,8 +204,11 @@ is honored when it names a chief seat; with none, the sole chief in the applied 
 holds it. `open` is refused, leaving the request and mail unchanged, with `chief_required`
 when the roster has no chief, `chief_ambiguous` when it has several and the asker names
 none, and `request_parent_not_chief` when the asker's parent is not a chief seat. Other
-seats (a sergeant, a lieutenant, a worker) keep their `reports_to` as holder, and a chief's
-request with no parent waits on the admiral. `--settle` needs no holder and is not routed.
+seats (a sergeant, a lieutenant, a worker) keep their `reports_to` as holder; one with no
+`reports_to` is refused with `request_parent_required`, leaving the request and mail
+unchanged, and can retry once the roster gives it a parent. A chief's request with no parent
+waits on the admiral. `--settle` needs no holder and is not routed. Requests opened before
+this check with no holder stay readable.
 
 `advise` adds a recommendation and explanation without changing the state or holder.
 `settle` requires a covering entry for the calling seat, class and request workspace.

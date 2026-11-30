@@ -1156,30 +1156,76 @@ fn request_and_grant_terminal_commands_use_the_only_active_room() {
 }
 
 #[test]
-fn a_non_chief_request_without_a_parent_does_not_mail_the_admiral() {
+fn a_non_chief_request_without_a_parent_is_refused_and_retries_once_a_parent_is_set() {
     let home = Home::new();
     let worker = home.piped(
         Some("worker-session"),
         &["join", "worker", "--room", "trial"],
     );
     assert!(worker.status.success(), "{worker:?}");
-    home.apply_roster_value(
-        "trial",
-        &json!({
+    let roster = |worker: Value| {
+        json!({
             "version": 2,
             "seats": [
                 {"name": "chief", "role": "chief", "host": "claude-desktop"},
-                {"name": "worker", "role": "worker", "host": "headless"}
+                {"name": "captain", "role": "captain", "host": "claude-desktop",
+                 "workspace": "app", "reports_to": "chief"},
+                worker
             ],
             "routes": []
-        }),
+        })
+    };
+    home.apply_roster_value(
+        "trial",
+        &roster(json!({"name": "worker", "role": "worker", "host": "headless"})),
     );
 
+    let out = home
+        .command(Some("worker-session"))
+        .args(["request", "--room", "trial", "--json"])
+        .args(OPEN_REQUEST)
+        .output()
+        .unwrap();
+    refused(&out, "request_parent_required");
+    let message = String::from_utf8_lossy(&out.stderr);
+    assert!(message.contains("reports_to"), "{message}");
+    assert_eq!(home.request_ok(CHIEF, &["list"]), json!([]));
+    assert_eq!(
+        json_of(&home.terminal(None, &["inbox"]))["messages"],
+        json!([])
+    );
+    assert_eq!(home.ok(CAPTAIN, &["inbox"])["messages"], json!([]));
+
+    // A parentless worker with its own authority can still open and settle in one step.
+    // `--settle` is not routed, so it is not refused for want of a parent.
+    let settled = home
+        .command(Some("worker-session"))
+        .args(["request", "--room", "trial", "--json"])
+        .args(OPEN_REQUEST)
+        .args(["--settle", "a"])
+        .output()
+        .unwrap();
+    assert_ne!(
+        code(&settled.stderr),
+        "request_parent_required",
+        "{settled:?}"
+    );
+
+    home.apply_roster_value(
+        "trial",
+        &roster(json!({
+            "name": "worker", "role": "worker", "host": "headless", "reports_to": "captain"
+        })),
+    );
     let opened = home.request_ok("worker-session", OPEN_REQUEST);
     assert_eq!(opened["state"], "open");
-
-    let inbox = json_of(&home.terminal(None, &["inbox"]));
-    assert_eq!(inbox["messages"], json!([]));
+    assert_eq!(opened["holder"], "captain");
+    let inbox = home.ok(CAPTAIN, &["inbox"]);
+    assert_eq!(inbox["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        json_of(&home.terminal(None, &["inbox"]))["messages"],
+        json!([])
+    );
 }
 
 #[test]
