@@ -131,7 +131,7 @@ formation watch check -- plugin/skills/formation/scripts/ci-read.sh owner/repo a
 
 ### Blocking wait
 
-`watch wait` runs caller-supplied probes from your current directory and returns new items or failures as JSON. It uses the calling seat's handover state, returns at most 20 items per call and reports any remainder. It polls every 120 seconds by default. After `--timeout` seconds (default 300) with nothing to report, it returns empty lists with `"expired":true`. Use `--timeout 0` for a single pass.
+`watch wait` runs caller-supplied probes from your current directory and returns new items or failures as JSON. It uses the calling seat's handover state, returns at most 20 items per call and reports any remainder. It polls every 120 seconds by default. After `--timeout` seconds (default 300) with nothing to report, it returns empty lists with `"expired":true`. A probe that finished before the deadline still reports its new items when another probe is cancelled at the deadline. Use `--timeout 0` for a single pass.
 
 ```sh
 formation watch wait \
