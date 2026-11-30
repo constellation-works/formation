@@ -2266,13 +2266,66 @@ fn mail_log_rows_fit_the_width() {
     }
     let piped: serde_json::Value = serde_json::from_str(&in_room(&root, &cwd, &log)).unwrap();
     assert_eq!(piped["messages"][1]["body"], long);
+    // Through a pipe the threaded view is the document `--json` gives, as the flat view is.
     let mut args = log.to_vec();
     args.push("--threads");
     let threads = in_room(&root, &cwd, &args);
-    assert!(
-        threads.starts_with("RECEIPT") && threads.contains(long),
-        "{threads}"
-    );
+    args.push("--json");
+    assert_eq!(threads, in_room(&root, &cwd, &args));
+    assert!(threads.contains(long), "{threads}");
+}
+
+/// Automatic output through a pipe is the document `--json` gives for `mail log --threads`,
+/// `total` and `truncated` included. Only a person, with `FORMATION_FORMAT=human` or a terminal,
+/// gets the thread table.
+#[cfg(unix)]
+#[test]
+fn mail_log_threads_piped_output_is_json() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.path().to_str().unwrap();
+    let cwd = std::fs::canonicalize(root.home()).unwrap();
+    for seat in ["chief", "captain"] {
+        in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
+    }
+    // Two unrelated envelopes make two threads, so `--limit 1` truncates the view.
+    for id in ["first", "second"] {
+        in_room(
+            &root,
+            &cwd,
+            &[
+                "mail", "send", "captain", "--id", id, "--body", id, "--room", room, "--as",
+                "chief",
+            ],
+        );
+    }
+    for (limit, threads, truncated) in [(&[][..], 2, false), (&["--limit", "1"][..], 1, true)] {
+        let mut args = vec!["mail", "log", "--as", "chief", "--room", room, "--threads"];
+        args.extend_from_slice(limit);
+        let piped = in_room(&root, &cwd, &args);
+        let mut explicit = args.clone();
+        explicit.push("--json");
+        assert_eq!(piped, in_room(&root, &cwd, &explicit), "{limit:?}");
+        let document: serde_json::Value = serde_json::from_str(&piped).unwrap();
+        assert_eq!(document["threads"].as_array().unwrap().len(), threads);
+        assert_eq!(document["total"], 2);
+        assert_eq!(document["truncated"], truncated);
+
+        let human = in_room_env(&root, &cwd, &HUMAN, &args);
+        assert!(human.status.success(), "{:?}", human.stderr);
+        let human = String::from_utf8(human.stdout).unwrap();
+        assert!(human.starts_with("RECEIPT"), "{human}");
+        let terminal = on_columns(&root, &cwd, 120, &args);
+        assert!(
+            terminal
+                .stdout
+                .lines()
+                .next()
+                .unwrap()
+                .starts_with("RECEIPT"),
+            "{}",
+            terminal.stdout
+        );
+    }
 }
 
 #[test]

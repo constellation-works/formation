@@ -159,7 +159,8 @@ fn thread_history(threads: &[Thread], total: usize, full: bool, mode: Mode) -> E
         );
     }
     let truncated = views.len() < total;
-    if mode == Mode::Json {
+    // Only a person gets the table. The piped form is the JSON document, as for the flat log.
+    if mode != Mode::Human {
         return super::common::json::write_json(&json!({
             "threads": views, "total": total, "truncated": truncated,
         }));
