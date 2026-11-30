@@ -1331,6 +1331,20 @@ fn terminal_reopen_overturns_a_seats_settlement_and_mails_both_seats() {
     let home = Home::new();
     home.apply_roster("trial");
 
+    // The reopen mail's next receipt would be 4, so this prior admiral delivery
+    // forces the collision-safe allocator to choose a later ID.
+    json_of(&home.terminal(
+        None,
+        &[
+            "send",
+            "captain",
+            "--id",
+            "request-4",
+            "--body",
+            "Existing request ID.",
+        ],
+    ));
+
     // Grant design to chief from the terminal, then let chief settle captain's request.
     json_of(&home.terminal_cmd(
         None,
@@ -1385,6 +1399,7 @@ fn terminal_reopen_overturns_a_seats_settlement_and_mails_both_seats() {
     assert_eq!(request_mail.len(), 1, "{inbox}");
     assert_eq!(request_mail[0]["sender"], "admiral");
     assert_eq!(request_mail[0]["terminal"], true);
+    assert_ne!(request_mail[0]["id"], "request-4");
 
     for seat_session in [CAPTAIN, CHIEF] {
         let inbox = home.ok(seat_session, &["inbox"]);
