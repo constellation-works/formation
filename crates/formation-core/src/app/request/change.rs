@@ -202,17 +202,7 @@ impl Mutation<'_> {
         let Some(to) = to else {
             return Ok(());
         };
-        let messages = self.tx.messages();
-        let mut sequence = messages.next_receipt()?;
-        let id = loop {
-            let id = format!("request-{sequence}");
-            if messages.prior_delivery(&self.actor.name, &id)?.is_none() {
-                break id;
-            }
-            sequence = sequence
-                .checked_add(1)
-                .ok_or(Failure::MailIdentifierExhausted)?;
-        };
+        let id = next_request_message_id(self.tx, &self.actor.name)?;
         let body = format!(
             "Request {} {action}. Run `formation request show {}` for details.",
             request.id, request.id,
@@ -229,7 +219,7 @@ impl Mutation<'_> {
             },
         )?;
         if let MailOutcome::Sent { receipt, .. } = outcome {
-            messages.mark_request(receipt, &request.id)?;
+            mark_request_message(self.tx, receipt, &request.id, false)?;
         }
         Ok(())
     }
@@ -322,6 +312,52 @@ fn checked_note(note: Option<String>) -> Result<Option<String>, Error> {
         .transpose()
 }
 
+fn next_request_message_id(tx: &Tx<'_>, sender: &str) -> Result<String, Error> {
+    let messages = tx.messages();
+    let mut sequence = messages.next_receipt()?;
+    loop {
+        let id = format!("request-{sequence}");
+        if messages.prior_delivery(sender, &id)?.is_none() {
+            return Ok(id);
+        }
+        sequence = sequence
+            .checked_add(1)
+            .ok_or(Failure::MailIdentifierExhausted)?;
+    }
+}
+
+fn mark_request_message(
+    tx: &Tx<'_>,
+    receipt: i64,
+    request_id: &str,
+    terminal: bool,
+) -> Result<(), Error> {
+    let messages = tx.messages();
+    messages.mark_request(receipt, request_id)?;
+    if terminal {
+        messages.mark_terminal(receipt)?;
+    }
+    Ok(())
+}
+
+fn mail_admiral_request(
+    tx: &Tx<'_>,
+    request: &Request,
+    recipient: &str,
+    action: &str,
+    now: OffsetDateTime,
+    terminal: bool,
+) -> Result<(), Error> {
+    let id = next_request_message_id(tx, ADMIRAL)?;
+    let body = format!(
+        "Request {} {action}. Run `formation request show {}` for details.",
+        request.id, request.id
+    );
+    let messages = tx.messages();
+    let receipt = messages.insert(ADMIRAL, recipient, &id, &body, now.unix_timestamp())?;
+    mark_request_message(tx, receipt, &request.id, terminal)
+}
+
 fn admiral_change(
     ctx: &Ctx<'_>,
     change: Change,
@@ -395,48 +431,10 @@ fn admiral_change(
         request.updated_at = now;
         tx.requests().update(&request)?;
         for recipient in &recipients {
-            let messages = tx.messages();
-            let mut sequence = messages.next_receipt()?;
-            let id = loop {
-                let id = format!("request-{sequence}");
-                if messages.prior_delivery(ADMIRAL, &id)?.is_none() {
-                    break id;
-                }
-                sequence = sequence
-                    .checked_add(1)
-                    .ok_or(Failure::MailIdentifierExhausted)?;
-            };
-            let body = format!(
-                "Request {} {verb}. Run `formation request show {}` for details.",
-                request.id, request.id
-            );
-            let receipt = messages.insert(ADMIRAL, recipient, &id, &body, now.unix_timestamp())?;
-            messages.mark_request(receipt, &request.id)?;
-            if terminal {
-                messages.mark_terminal(receipt)?;
-            }
+            mail_admiral_request(tx, &request, recipient, verb, now, terminal)?;
         }
         if verb == "reopened" {
-            let messages = tx.messages();
-            let mut sequence = messages.next_receipt()?;
-            let id = loop {
-                let id = format!("request-{sequence}");
-                if messages.prior_delivery(ADMIRAL, &id)?.is_none() {
-                    break id;
-                }
-                sequence = sequence
-                    .checked_add(1)
-                    .ok_or(Failure::MailIdentifierExhausted)?;
-            };
-            let body = format!(
-                "Request {} reopened. Run `formation request show {}` for details.",
-                request.id, request.id
-            );
-            let receipt = messages.insert(ADMIRAL, ADMIRAL, &id, &body, now.unix_timestamp())?;
-            messages.mark_request(receipt, &request.id)?;
-            if terminal {
-                messages.mark_terminal(receipt)?;
-            }
+            mail_admiral_request(tx, &request, ADMIRAL, verb, now, terminal)?;
         }
         Ok((request, recipients))
     })?;
