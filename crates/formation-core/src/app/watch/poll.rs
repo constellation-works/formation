@@ -80,6 +80,9 @@ pub(super) fn run(
                 .then(|| timeout.saturating_sub(start.elapsed())),
         };
         let verdicts = run_probes(&probes, cmd.runner, ctx.cwd, limits);
+        if cmd.runner.stopped() {
+            return Ok(empty_report(false));
+        }
         if verdicts.is_empty() {
             return Ok(empty_report(
                 !cmd.runner.stopped() && start.elapsed() >= timeout,
