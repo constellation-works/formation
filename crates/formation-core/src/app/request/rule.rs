@@ -57,6 +57,11 @@ pub(super) enum Failure {
     AmbiguousChief(String, String),
     #[error("`{0}` reports to `{1}`, which is not a chief seat; a request must go to the chief")]
     ParentNotChief(String, String),
+    #[error(
+        "`{0}` is a {1} with no `reports_to`, so its request has no holder; \
+         set `reports_to` for `{0}` in the roster and retry"
+    )]
+    ParentRequired(String, String),
     #[error("could not reserve an envelope identifier for the request")]
     MailIdentifierExhausted,
 }
@@ -70,6 +75,7 @@ impl From<Failure> for Error {
             Failure::NoChief => "chief_required",
             Failure::AmbiguousChief(..) => "chief_ambiguous",
             Failure::ParentNotChief(..) => "request_parent_not_chief",
+            Failure::ParentRequired(..) => "request_parent_required",
             Failure::SeatRequired => "seat_required",
             Failure::UnjoinedSeat(_) => "unknown_seat",
             Failure::UnknownRequest(_) => "unknown_request",
@@ -161,10 +167,17 @@ impl ListFilter {
 /// Pick who holds a request the asker opens.
 ///
 /// A captain, advisor or aide goes to the chief: its explicit parent when that seat is a
-/// chief, otherwise the sole chief in the roster. Other seats keep their parent.
+/// chief, otherwise the sole chief in the roster. A chief with no parent leaves no holder,
+/// which the caller gives to the admiral. Any other seat keeps its parent, and one with no
+/// parent is refused: the request would otherwise wait on the admiral without mailing it.
 pub(super) fn holder(asker: &RosterSeat, roster: &[RosterSeat]) -> Result<Option<String>, Error> {
     if !CHIEF_ROUTED.contains(&asker.role.as_str()) {
-        return Ok(asker.reports_to.clone());
+        return match (&asker.reports_to, asker.role.as_str()) {
+            (None, role) if role != "chief" => {
+                Err(Failure::ParentRequired(asker.name.clone(), asker.role.clone()).into())
+            }
+            (parent, _) => Ok(parent.clone()),
+        };
     }
     let is_chief = |name: &str| {
         roster
