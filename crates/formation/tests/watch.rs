@@ -157,6 +157,51 @@ fn item_is_returned_once_and_second_run_expires() {
 
 #[cfg(unix)]
 #[test]
+fn wait_hands_over_a_finished_probe_when_another_is_cancelled_at_the_deadline() {
+    let room = Room::new();
+    room.join("sentry");
+    let fast = "fast=printf 'ready\\tcompleted result\\n'; printf complete > completed.flag";
+    let slow = "lag=exec sleep 12";
+    let args = ["wait", "--probe", fast, "--probe", slow, "--timeout", "2"];
+
+    let start = Instant::now();
+    let first = room.watch_ok("sentry", &args);
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "wait outlived its deadline: {:?}",
+        start.elapsed()
+    );
+    assert_eq!(first["expired"], false);
+    assert_eq!(first["remaining"], 0);
+    assert_eq!(first["failed"], serde_json::json!([]));
+    assert_eq!(
+        first["items"],
+        serde_json::json!([{
+            "probe": "fast",
+            "fingerprint": "ready",
+            "text": "completed result",
+        }])
+    );
+    assert_eq!(
+        std::fs::read_to_string(room.path().join("completed.flag")).unwrap(),
+        "complete"
+    );
+
+    let start = Instant::now();
+    let second = room.watch_ok("sentry", &args);
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "wait outlived its deadline: {:?}",
+        start.elapsed()
+    );
+    assert_eq!(second["expired"], true);
+    assert_eq!(second["remaining"], 0);
+    assert_eq!(second["items"], serde_json::json!([]));
+    assert_eq!(second["failed"], serde_json::json!([]));
+}
+
+#[cfg(unix)]
+#[test]
 fn failed_probe_reported_once_until_successful_read() {
     let room = Room::new();
     room.join("sentry");

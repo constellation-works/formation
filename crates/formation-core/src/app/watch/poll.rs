@@ -79,11 +79,12 @@ pub(super) fn run(
             command_remaining: (!timeout.is_zero())
                 .then(|| timeout.saturating_sub(start.elapsed())),
         };
-        let Some(verdicts) = run_probes(&probes, cmd.runner, ctx.cwd, limits) else {
+        let verdicts = run_probes(&probes, cmd.runner, ctx.cwd, limits);
+        if verdicts.is_empty() {
             return Ok(empty_report(
                 !cmd.runner.stopped() && start.elapsed() >= timeout,
             ));
-        };
+        }
 
         let now = (ctx.clock)().unix_timestamp();
         let (items, failed, remaining) = commit_report(store, &seat, &verdicts, now)?;
@@ -129,12 +130,14 @@ fn sleep_interruptible(duration: Duration, runner: &dyn ProbeRunner) {
     }
 }
 
+/// Runs every probe and returns the verdicts of those that finished. A probe cancelled at the
+/// command deadline has no verdict, so it never discards what the others completed.
 fn run_probes<'a>(
     probes: &'a [rule::ProbeSpec],
     runner: &(dyn ProbeRunner + Sync),
     cwd: Option<&Path>,
     limits: ProbeLimits,
-) -> Option<Vec<(&'a str, ProbeVerdict)>> {
+) -> Vec<(&'a str, ProbeVerdict)> {
     let outputs: Vec<ProbeOutput> = if probes.len() == 1 {
         vec![runner.run(&probes[0].command, cwd, limits, &|| false)]
     } else {
@@ -155,13 +158,13 @@ fn run_probes<'a>(
         })
     };
 
-    let mut verdicts = Vec::with_capacity(probes.len());
-    for (probe, output) in probes.iter().zip(outputs) {
-        let verdict = ProbeVerdict::from_output(output)?;
-        verdicts.push((probe.name.as_str(), verdict));
-    }
-
-    Some(verdicts)
+    probes
+        .iter()
+        .zip(outputs)
+        .filter_map(|(probe, output)| {
+            ProbeVerdict::from_output(output).map(|verdict| (probe.name.as_str(), verdict))
+        })
+        .collect()
 }
 
 fn commit_report(
