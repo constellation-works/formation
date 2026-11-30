@@ -551,6 +551,77 @@ fn reloading_a_house_class_replaces_its_definition_and_omitting_it_withdraws_it(
 }
 
 #[test]
+fn an_explicit_removal_naming_a_house_class_is_refused_and_changes_nothing() {
+    let (root, room) = setup_room();
+    let check = |seat: &str| {
+        run(
+            &root,
+            &[
+                "grant", "check", "--room", &room, "--seat", seat, "--class", "wording",
+            ],
+            None,
+        )
+    };
+    let seat_list = |seat: &str| {
+        ok_json(
+            &root,
+            &["grant", "list", "--room", &room, "--seat", seat, "--json"],
+        )
+    };
+    load_ok(
+        &root,
+        &room,
+        &json!({
+            "version": 1,
+            "classes": [{
+                "name": "wording",
+                "covers": "A wording fix to documents several repositories share",
+                "holder": "chief"
+            }],
+            "grants": [{
+                "effect": "grant",
+                "to": "captain",
+                "class": "wording",
+                "workspace": "orbit",
+                "source": "chat 2026-11-27"
+            }]
+        }),
+    );
+    ok_json(
+        &root,
+        &[
+            "grant",
+            "add",
+            "--room",
+            &room,
+            "--as",
+            "0-chief",
+            "--to",
+            "site-capt",
+            "--class",
+            "wording",
+            "--workspace",
+            "site",
+            "--source",
+            "chat 3",
+        ],
+    );
+    let grants_before = grants(&root, &room);
+    let chief_before = seat_list("0-chief");
+    let captain_before = seat_list("site-capt");
+
+    // A nonempty `remove_classes` list is refused whole, even when it names a house class the
+    // room already holds. The class, its holder and the day grant all stay as they were.
+    let removal = json!({"version": 1, "remove_classes": ["wording"]});
+    assert_eq!(load_code(&root, &room, &removal), "class_not_removable");
+    assert_eq!(grants(&root, &room), grants_before);
+    assert_eq!(seat_list("0-chief"), chief_before);
+    assert_eq!(seat_list("site-capt"), captain_before);
+    assert!(check("0-chief").status.success());
+    assert!(check("site-capt").status.success());
+}
+
+#[test]
 fn load_refuses_a_room_with_no_roster_and_a_caller_with_no_seat() {
     let root = TempRoot::new("FORMATION").unwrap();
     let room = root.path().join("room").to_str().unwrap().to_owned();
