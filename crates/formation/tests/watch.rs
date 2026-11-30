@@ -13,6 +13,8 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use support::SpawnedChild;
@@ -198,6 +200,72 @@ fn wait_hands_over_a_finished_probe_when_another_is_cancelled_at_the_deadline() 
     assert_eq!(second["remaining"], 0);
     assert_eq!(second["items"], serde_json::json!([]));
     assert_eq!(second["failed"], serde_json::json!([]));
+}
+
+#[cfg(unix)]
+#[test]
+fn interrupted_wait_does_not_handover_a_completed_probe() {
+    use formation_core::app::watch::{self, ProbeLimits, ProbeOutput, ProbeRunner};
+
+    struct Interrupted(AtomicBool);
+
+    impl ProbeRunner for Interrupted {
+        fn run(
+            &self,
+            command: &str,
+            _: Option<&Path>,
+            _: ProbeLimits,
+            _: &dyn Fn() -> bool,
+        ) -> ProbeOutput {
+            if command == "fast" {
+                ProbeOutput::Success {
+                    stdout: b"ready\tcompleted result\n".to_vec(),
+                }
+            } else {
+                self.0.store(true, Ordering::SeqCst);
+                ProbeOutput::Cancelled
+            }
+        }
+
+        fn stopped(&self) -> bool {
+            self.0.load(Ordering::SeqCst)
+        }
+    }
+
+    let room = Room::new();
+    room.join("sentry");
+    let env = formation_core::Env::default().with_mail_options(
+        Some(room.path().to_string_lossy().into_owned()),
+        Some("sentry".to_owned()),
+    );
+    let runner = Interrupted(AtomicBool::new(false));
+    let interrupted = watch::exec(
+        &env,
+        watch::Command {
+            probes: vec!["fast=fast".into(), "lag=slow".into()],
+            every: Duration::from_secs(10),
+            timeout: Some(Duration::from_secs(30)),
+            runner: &runner,
+        },
+        |result| result.unwrap(),
+    );
+    assert!(!interrupted.expired);
+    assert!(interrupted.items.is_empty());
+    assert!(interrupted.failed.is_empty());
+    assert_eq!(interrupted.remaining, 0);
+
+    let next = room.watch_ok(
+        "sentry",
+        &[
+            "wait",
+            "--probe",
+            "fast=printf 'ready\\tcompleted result\\n'",
+            "--timeout",
+            "0",
+        ],
+    );
+    assert_eq!(next["expired"], false);
+    assert_eq!(next["items"][0]["fingerprint"], "ready");
 }
 
 #[cfg(unix)]
