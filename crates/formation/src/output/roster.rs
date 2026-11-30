@@ -3,6 +3,7 @@
 use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::Summary;
 use formation_core::app::roster::{Close, Listing, Outcome, Room, Status, View, ViewSeat};
+use std::fmt::Display;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -16,8 +17,20 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
         Ok(Outcome::View(view)) => view_output(&view, mode),
         Ok(Outcome::Listed(list)) => list_output(&list, mode),
         Ok(Outcome::Closed(close)) => close_output(&close, mode),
+        Err(error) if mode == Mode::Human => super::common::error::plain_error(&error),
         Err(error) => super::common::error::error(&error),
     }
+}
+
+/// Render a roster input failure in the resolved output mode.
+pub(crate) fn input_failure(error: &dyn Display, mode: Mode) -> ExitCode {
+    if mode == Mode::Human {
+        return super::common::error::plain_error(error);
+    }
+    super::common::error::write_json_error(&serde_json::json!({
+        "code": "roster_input",
+        "error": error.to_string(),
+    }))
 }
 
 fn summary_output(summary: &Summary, mode: Mode) -> ExitCode {

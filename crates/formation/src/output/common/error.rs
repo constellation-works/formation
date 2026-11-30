@@ -30,7 +30,7 @@ fn error_payload(error: &formation_core::Error) -> Value {
 }
 
 /// Print `error: <message>` for a person reading the terminal.
-pub(crate) fn plain_error(error: &formation_core::Error) -> ExitCode {
+pub(crate) fn plain_error(error: &dyn Display) -> ExitCode {
     let _ = writeln!(io::stderr().lock(), "error: {error}");
     ExitCode::FAILURE
 }
