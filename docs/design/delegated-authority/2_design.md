@@ -160,13 +160,14 @@ formation request show <request>
 | Admiral | Answers in any chat. The seat he tells records the answer on the request |
 
 The admiral may still decide anything in any chat, at any time. Requests from
-captains, advisors and aides wait with a chief; other ranks' requests use their
-explicit `reports_to` parent. A chief's own request uses that parent when set,
-or waits on the admiral when the chief has no parent. A non-chief rank without
-a parent is refused. When passing a request it holds, a chief sends it to its
-parent when set, or to the admiral when parentless. An authorized
-`request open --settle <option>` settles the asker's own question under its
-effective authority and bypasses routing.
+captains, advisors and aides route to their explicit `reports_to` chief or, when
+unset, the sole chief in the roster. Other non-chief ranks need an explicit
+`reports_to` parent for a routed open. A chief's own request uses that parent
+when set, or waits on the admiral when the chief has no parent. When passing a
+request it holds, a chief sends it to its parent when set, or to the admiral
+when parentless. An authorized `request open --settle <option>` settles the
+asker's own question under its effective authority, bypasses routing and needs
+no parent.
 
 ### What the admiral reads
 
