@@ -25,7 +25,7 @@ A grants file that the house file names adds standing entries and classes of the
 
 - Load it at start with `formation grant load`. Its entries list with `origin: house_file` and `for: standing`.
 - A house class is granted, checked and listed like a catalog class. Its covers and default holder come from the file.
-- A file cannot remove or change a catalog class, grant `grant` or `credentials`, or name an unknown version; the load is refused whole.
+- A file cannot remove or change a catalog class, grant `grant` or `credentials`, or name an unknown version; the load is refused whole. A nonempty `remove_classes` list is refused the same way, even one naming a house class: omit the class from the file to withdraw it. Omission does not end a day grant that names the class; the day grant still covers it.
 - `formation grant add` makes day grants only, and `grant revoke` refuses a house entry: change the file and load it again.
 
 The chief's catalog default is `staffing`. It settles that class and anything else its current seat list covers. The advisor, aide, lieutenant, sergeant, sentry and specialist likewise settle only decisions covered by their current lists. A captain checks its list instead of relying on a fixed rank row; defaults are included there.

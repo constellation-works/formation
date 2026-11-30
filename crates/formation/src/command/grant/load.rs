@@ -16,9 +16,11 @@ const MAX_BYTES: u64 = 256 * 1024;
 Reads a version 1 JSON grants file from standard input: standing grants and withholds in the
 grant's own fields, and the classes a house adds to the catalog. Loading replaces the room's
 earlier house entries and house classes and leaves its day grants as they were; loading the
-same file again changes nothing. A file cannot grant `grant` or `credentials`, change a built-in
-catalog class, or list one in `remove_classes`. House classes are not fixed: a class the file
-omits is withdrawn, and one it lists again takes its new definition.
+same file again changes nothing. A file cannot grant `grant` or `credentials`, or change a
+built-in catalog class. A nonempty `remove_classes` list is refused whole, even one that names
+a house class. House classes are not fixed: a class the file omits leaves the catalog, and one
+it lists again takes its new definition. Omission does not end a day grant: a day grant that
+names the class still covers it, and `grant check` still passes for that seat.
 
 Every joined seat whose effective authority changes receives one mail envelope.
 
