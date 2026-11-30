@@ -416,6 +416,28 @@ fn admiral_change(
                 messages.mark_terminal(receipt)?;
             }
         }
+        if verb == "reopened" {
+            let messages = tx.messages();
+            let mut sequence = messages.next_receipt()?;
+            let id = loop {
+                let id = format!("request-{sequence}");
+                if messages.prior_delivery(ADMIRAL, &id)?.is_none() {
+                    break id;
+                }
+                sequence = sequence
+                    .checked_add(1)
+                    .ok_or(Failure::MailIdentifierExhausted)?;
+            };
+            let body = format!(
+                "Request {} reopened. Run `formation request show {}` for details.",
+                request.id, request.id
+            );
+            let receipt = messages.insert(ADMIRAL, ADMIRAL, &id, &body, now.unix_timestamp())?;
+            messages.mark_request(receipt, &request.id)?;
+            if terminal {
+                messages.mark_terminal(receipt)?;
+            }
+        }
         Ok((request, recipients))
     })?;
     for recipient in recipients {

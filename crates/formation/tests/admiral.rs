@@ -1360,6 +1360,32 @@ fn terminal_reopen_overturns_a_seats_settlement_and_mails_both_seats() {
     assert_eq!(reopened["overturned"][0]["seat"], "chief");
     assert_eq!(reopened["overturned"][0]["option"], "a");
 
+    let waiting = json_of(&home.terminal_cmd(
+        None,
+        &[
+            "request",
+            "--room",
+            "trial",
+            "--json",
+            "list",
+            "--waiting",
+            "admiral",
+        ],
+    ));
+    assert_eq!(waiting.as_array().unwrap().len(), 1, "{waiting}");
+    assert_eq!(waiting[0]["id"], id);
+
+    let inbox = json_of(&home.terminal(None, &["inbox"]));
+    let request_mail: Vec<_> = inbox["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["request_id"] == id)
+        .collect();
+    assert_eq!(request_mail.len(), 1, "{inbox}");
+    assert_eq!(request_mail[0]["sender"], "admiral");
+    assert_eq!(request_mail[0]["terminal"], true);
+
     for seat_session in [CAPTAIN, CHIEF] {
         let inbox = home.ok(seat_session, &["inbox"]);
         let reopened_mail: Vec<_> = inbox["messages"]
@@ -1376,6 +1402,31 @@ fn terminal_reopen_overturns_a_seats_settlement_and_mails_both_seats() {
         assert_eq!(reopened_mail[0]["terminal"], true);
     }
 
+    let settled_again = json_of(&home.terminal_cmd(
+        None,
+        &[
+            "request", "--room", "trial", "--json", "settle", id, "--option", "b",
+        ],
+    ));
+    assert_eq!(settled_again["state"], "settled");
+    assert_eq!(
+        json_of(&home.terminal(None, &["inbox"]))["messages"],
+        json!([])
+    );
+    let waiting_after = json_of(&home.terminal_cmd(
+        None,
+        &[
+            "request",
+            "--room",
+            "trial",
+            "--json",
+            "list",
+            "--waiting",
+            "admiral",
+        ],
+    ));
+    assert_eq!(waiting_after, json!([]));
+
     let reopen_event = home
         .audit()
         .into_iter()
@@ -1385,6 +1436,80 @@ fn terminal_reopen_overturns_a_seats_settlement_and_mails_both_seats() {
     assert_eq!(reopen_event["caller"], "admiral");
     assert_eq!(reopen_event["terminal"], true);
     assert_eq!(reopen_event["target"], id);
+}
+
+#[test]
+fn joined_seat_reopen_returns_the_request_to_the_admiral_inbox() {
+    let home = Home::new();
+    home.apply_roster("trial");
+
+    let opened = home.request_ok(CAPTAIN, OPEN_REQUEST);
+    let id = opened["id"].as_str().unwrap();
+    let settled = home.request_ok(
+        CHIEF,
+        &[
+            "settle",
+            id,
+            "--option",
+            "a",
+            "--admiral",
+            "--source",
+            "chief chat",
+        ],
+    );
+    assert_eq!(settled["settlement"]["source"], "chief chat");
+
+    let reopened = home.request_ok(CHIEF, &["reopen", id, "--admiral"]);
+    assert_eq!(reopened["state"], "open");
+    assert_eq!(reopened["holder"], "admiral");
+    assert_eq!(reopened["overturned"].as_array().unwrap().len(), 1);
+    assert_eq!(reopened["overturned"][0]["source"], "chief chat");
+    assert_eq!(reopened["overturned"][0]["entered_by"], "chief");
+
+    let inbox = json_of(&home.terminal(None, &["inbox"]));
+    let request_mail: Vec<_> = inbox["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["request_id"] == id)
+        .collect();
+    assert_eq!(request_mail.len(), 1, "{inbox}");
+    assert_eq!(request_mail[0]["sender"], "admiral");
+    assert!(request_mail[0].get("terminal").is_none());
+
+    let waiting = home.request_ok(CHIEF, &["list", "--waiting", "admiral"]);
+    assert_eq!(waiting.as_array().unwrap().len(), 1, "{waiting}");
+    assert_eq!(waiting[0]["id"], id);
+
+    let asker_inbox = home.ok(CAPTAIN, &["inbox"]);
+    let reopened_mail: Vec<_> = asker_inbox["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| {
+            message["sender"] == "admiral"
+                && message["body"].as_str().unwrap().contains("reopened")
+                && message["body"].as_str().unwrap().contains(id)
+        })
+        .collect();
+    assert_eq!(reopened_mail.len(), 1, "{asker_inbox}");
+    assert!(reopened_mail[0].get("terminal").is_none());
+
+    let settled_again = json_of(&home.terminal_cmd(
+        None,
+        &[
+            "request", "--room", "trial", "--json", "settle", id, "--option", "b",
+        ],
+    ));
+    assert_eq!(settled_again["state"], "settled");
+    assert_eq!(
+        json_of(&home.terminal(None, &["inbox"]))["messages"],
+        json!([])
+    );
+    assert_eq!(
+        home.request_ok(CHIEF, &["list", "--waiting", "admiral"]),
+        json!([])
+    );
 }
 
 #[test]
