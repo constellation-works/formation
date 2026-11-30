@@ -33,6 +33,7 @@ pub(crate) use hook::{
 };
 pub(crate) use mail::{failure as mail_failure, result as mail_result};
 pub(crate) use request::write as request;
+pub(crate) use roster::input_failure as roster_input_failure;
 pub(crate) use roster::result as roster_result;
 pub(crate) use status::write as status;
 pub(crate) use watch::{

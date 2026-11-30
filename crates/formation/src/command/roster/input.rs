@@ -19,7 +19,7 @@ pub(super) fn run(
         Ok(bytes) => roster::exec(env, command(bytes), |result| {
             output::roster_result(result, mode)
         }),
-        Err(error) => output::failure(&error),
+        Err(error) => output::roster_input_failure(&error, mode),
     }
 }
 

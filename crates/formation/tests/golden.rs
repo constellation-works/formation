@@ -48,6 +48,21 @@ fn run(args: &[&str], input: &[u8]) -> Output {
     child.wait_with_output().unwrap()
 }
 
+fn run_with_format(args: &[&str], input: &[u8], format: &str) -> Output {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let mut child = root
+        .command(env!("CARGO_BIN_EXE_formation"))
+        .args(args)
+        .env("FORMATION_FORMAT", format)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap()
+}
+
 #[test]
 fn help_and_roster_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
@@ -581,6 +596,39 @@ fn roster_versions_and_parent_errors() {
     roster["seats"][0]["reports_to"] = roster["seats"][1]["name"].clone();
     let result = run(&["roster", "check"], &encode(&roster));
     assert!(String::from_utf8_lossy(&result.stderr).contains("roster_cycle"));
+}
+
+#[test]
+fn roster_refusals_follow_output_mode() {
+    let invalid = b"not a roster";
+    let human = run_with_format(&["roster", "check"], invalid, "human");
+    assert_eq!(human.status.code(), Some(1));
+    assert!(human.stdout.is_empty());
+    let human_stderr = String::from_utf8(human.stderr).unwrap();
+    assert!(
+        human_stderr.starts_with("error: invalid roster JSON:"),
+        "{human_stderr}"
+    );
+
+    let machine = run(&["roster", "check", "--json"], invalid);
+    assert_eq!(machine.status.code(), Some(1));
+    assert!(machine.stdout.is_empty());
+    let machine_error: serde_json::Value = serde_json::from_slice(&machine.stderr).unwrap();
+    assert_eq!(machine_error["code"], "invalid_roster");
+    assert!(
+        machine_error["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("invalid roster JSON:")
+    );
+
+    let oversized = vec![b' '; 256 * 1024 + 1];
+    let machine = run(&["roster", "check", "--json"], &oversized);
+    assert_eq!(machine.status.code(), Some(1));
+    assert!(machine.stdout.is_empty());
+    let machine_error: serde_json::Value = serde_json::from_slice(&machine.stderr).unwrap();
+    assert_eq!(machine_error["code"], "roster_input");
+    assert_eq!(machine_error["error"], "roster exceeds 256 KiB");
 }
 
 #[test]
