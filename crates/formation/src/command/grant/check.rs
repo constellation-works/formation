@@ -33,8 +33,9 @@ pub(super) fn run(env: &Env, args: Check) -> ExitCode {
         class: args.class,
         workspace: args.workspace,
     };
+    let mode = output::resolve_mode(false);
     grant::exec(env, cmd, |result| match result {
         Ok(out) => output::grant_write(&out),
-        Err(error) => output::error(&error),
+        Err(error) => output::grant_refusal(&error, mode),
     })
 }

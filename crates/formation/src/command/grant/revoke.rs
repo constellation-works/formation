@@ -25,8 +25,9 @@ pub(super) fn run(env: &Env, args: Revoke, queue: &dyn Fn(&str) -> bool) -> Exit
         id: args.grant,
         queue,
     };
+    let mode = output::resolve_mode(false);
     grant::exec(env, cmd, |result| match result {
         Ok(out) => output::grant_write(&out),
-        Err(error) => output::error(&error),
+        Err(error) => output::grant_refusal(&error, mode),
     })
 }

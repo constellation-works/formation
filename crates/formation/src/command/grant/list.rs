@@ -26,6 +26,7 @@ pub(super) struct List {
 }
 
 pub(super) fn run(env: &Env, args: List) -> ExitCode {
+    let mode = output::resolve_mode(args.json);
     grant::exec(
         env,
         grant::Command::List { seat: args.seat },
@@ -35,7 +36,7 @@ pub(super) fn run(env: &Env, args: List) -> ExitCode {
                 output::grant_seat_list(&effective, args.json)
             }
             Ok(out) => output::grant_write(&out),
-            Err(error) => output::error(&error),
+            Err(error) => output::grant_refusal(&error, mode),
         },
     )
 }

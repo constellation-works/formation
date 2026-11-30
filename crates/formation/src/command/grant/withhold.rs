@@ -47,8 +47,9 @@ pub(super) fn run(env: &Env, args: Withhold, queue: &dyn Fn(&str) -> bool) -> Ex
         source: args.source,
         queue,
     };
+    let mode = output::resolve_mode(false);
     grant::exec(env, cmd, |result| match result {
         Ok(out) => output::grant_write(&out),
-        Err(error) => output::error(&error),
+        Err(error) => output::grant_refusal(&error, mode),
     })
 }

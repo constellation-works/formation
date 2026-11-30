@@ -5,11 +5,13 @@
 )]
 #![expect(
     clippy::disallowed_methods,
-    reason = "a test runs the built binary; production code may not"
+    clippy::disallowed_types,
+    reason = "a test runs the built binary and opens a directory as stdin; production code may not"
 )]
 
 use cw_testkit::TempRoot;
 use serde_json::{Value, json};
+use std::fs::File;
 use std::io::Write;
 use std::process::{Output, Stdio};
 
@@ -533,4 +535,58 @@ fn load_mails_each_joined_seat_whose_reach_changed_once() {
     let again = load_ok(&root, &room, &file());
     assert_eq!(again["notified"], json!([]));
     assert_eq!(inbox_count("0-chief"), 1);
+}
+
+#[test]
+fn grants_file_read_refusals_follow_output_mode() {
+    let (root, room) = setup_room();
+    let args = load_args(&room);
+    let oversized = vec![b' '; 256 * 1024 + 1];
+
+    // Piped stdout is the machine form: one JSON object with a stable code.
+    let machine = run(&root, &args, Some(&oversized));
+    assert_eq!(machine.status.code(), Some(1));
+    assert!(machine.stdout.is_empty());
+    let doc: Value = serde_json::from_slice(&machine.stderr).unwrap();
+    assert_eq!(doc["code"], "grant_input");
+    assert_eq!(doc["error"], "grants file exceeds 256 KiB");
+
+    // FORMATION_FORMAT=human gives the readable first line.
+    let human = run_with_format(&root, &args, &oversized, "human");
+    assert_eq!(human.status.code(), Some(1));
+    assert!(human.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(human.stderr).unwrap(),
+        "error: grants file exceeds 256 KiB\n"
+    );
+
+    // Unreadable stdin, here a directory, is coded in machine mode too.
+    let directory = File::open(root.path()).unwrap();
+    let unreadable = root
+        .command(env!("CARGO_BIN_EXE_formation"))
+        .args(&args)
+        .stdin(Stdio::from(directory))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(unreadable.status.code(), Some(1));
+    assert!(unreadable.stdout.is_empty());
+    let doc: Value = serde_json::from_slice(&unreadable.stderr).unwrap();
+    assert_eq!(doc["code"], "grant_input");
+    assert!(!doc["error"].as_str().unwrap().is_empty());
+}
+
+fn run_with_format(root: &TempRoot, args: &[&str], stdin: &[u8], format: &str) -> Output {
+    let mut child = root
+        .command(env!("CARGO_BIN_EXE_formation"))
+        .args(args)
+        .env("FORMATION_FORMAT", format)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    child.wait_with_output().unwrap()
 }
