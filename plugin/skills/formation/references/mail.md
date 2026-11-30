@@ -17,7 +17,7 @@ A seat with a cross-provider edge runs `formation mail join` once, beside its `s
 | Read one envelope and the rest of its thread; a seat is refused another seat's receipt (reads only) | `formation mail show "$receipt"` |
 | Acknowledge handled mail (writes the receipt state) | `formation mail ack "$receipt"` |
 
-- Mail commands print readable text on a terminal. A command run through a tool or script is piped: in automatic mode, `join`, `who`, `send`, `inbox`, `ack`, `log` and `show` print JSON there, and `sent` prints tab-separated rows.
+- Mail commands print readable text on a terminal. A command run through a tool or script is piped: in automatic mode, `join`, `who`, `send`, `inbox`, `ack`, `log` and `show` print JSON there, and `sent` prints tab-separated rows. For `mail log --threads`, an empty automatic piped result leaves stdout empty and writes the notice to stderr; see below.
 - Add `--json` (or set `FORMATION_FORMAT=json`) to a call whose output you parse, such as the `receipt` from a send, the `held` and counts from `who`, or the `seat_dir` from `join`. `sent --json` returns its `messages`, `total` and `truncated` envelope. A refusal is one JSON line on stderr with `code` and `error` in that form, and `error: <message>` otherwise.
 - For a send, use the admiral’s request or standing permission covering this recipient and content. If either is unclear, ask before sending.
 - Choose a fresh ID for a new message. On a retry, reuse the same ID, recipient, body and reply receipt. For example, `formation mail send --json` returns `{"id":"ci-1","receipt":7,"held":false}`, which confirms storage. If the CLI refuses an `unknown_recipient`, report the refusal and the joined seats it lists. If it reports an ID conflict, reconcile the earlier send before sending again.
@@ -64,7 +64,11 @@ To answer an envelope you sent or received, send with `--re <receipt>`: `formati
 
 Use `formation mail log` to read recent room mail. Its `RE` column names the answered receipt or the request that produced the envelope. `--threads` gives one row per thread, newest activity first, on a terminal or with `FORMATION_FORMAT=human`. `formation mail show <receipt>` prints the complete visible thread in receipt order. The admiral sees the whole room. A seat sees only the envelopes it sent or received, and `mail show` refuses any other receipt.
 
-A tool call is piped, so `mail log --threads` there prints one JSON document instead, with `threads`, `total` and `truncated`; each thread carries its `messages` in receipt order. Add `FORMATION_FORMAT=human` only to read the uncut table.
+A tool call is piped, so a nonempty automatic `mail log --threads` result prints one JSON document, with `threads`, `total` and `truncated`; each thread carries its `messages` in receipt order.
+
+An empty result writes `No matching mail threads in this room.` to stderr, exits 0 and leaves stdout empty in automatic piped or human mode. Explicit JSON (`--json` or `FORMATION_FORMAT=json`) still prints the empty document `{"threads":[],"total":0,"truncated":false}`.
+
+Add `FORMATION_FORMAT=human` only to read the uncut table.
 
 Log defaults to the newest 50 envelopes or threads. Use `--seat`, `--with`, `--since` (RFC 3339), `--limit`, `--no-watch` and `--full` to control the view. Both read commands support `--json` and leave delivery and presence unchanged.
 
