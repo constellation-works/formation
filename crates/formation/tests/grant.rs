@@ -1002,3 +1002,67 @@ fn every_grant_command_refuses_room_without_applied_roster() {
         assert_eq!(err_code(&root, &args, &[]), "no_roster", "{args:?}");
     }
 }
+
+#[test]
+fn grant_refusals_follow_output_mode() {
+    let (root, room) = setup_room();
+
+    // Readable on a terminal or with FORMATION_FORMAT=human: the first stderr line.
+    let human = run_bin(
+        &root,
+        &["grant", "list", "--room", &room, "--seat", "nobody"],
+        &[("FORMATION_FORMAT", "human")],
+    );
+    assert_eq!(human.status.code(), Some(1));
+    assert!(human.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(human.stderr).unwrap(),
+        "error: seat `nobody` is not in the applied roster\n"
+    );
+
+    // One JSON object with a stable code under `--json`, and when stdout is piped.
+    for args in [
+        vec![
+            "grant", "list", "--room", &room, "--seat", "nobody", "--json",
+        ],
+        vec!["grant", "list", "--room", &room, "--seat", "nobody"],
+    ] {
+        let machine = run_bin(&root, &args, &[]);
+        assert_eq!(machine.status.code(), Some(1), "{args:?}");
+        assert!(machine.stdout.is_empty(), "{args:?}");
+        let doc: Value = serde_json::from_slice(&machine.stderr).unwrap();
+        assert_eq!(doc["code"], "unknown_seat", "{args:?}");
+        assert_eq!(
+            doc["error"], "seat `nobody` is not in the applied roster",
+            "{args:?}"
+        );
+    }
+
+    // A mutating verb has no `--json` flag and follows the same mode.
+    let add = [
+        "grant",
+        "add",
+        "--room",
+        &room,
+        "--as",
+        "0-chief",
+        "--to",
+        "chief",
+        "--class",
+        "credentials",
+        "--source",
+        "chat",
+    ];
+    let add_human = run_bin(&root, &add, &[("FORMATION_FORMAT", "human")]);
+    assert_eq!(add_human.status.code(), Some(1));
+    assert!(add_human.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(add_human.stderr).unwrap(),
+        "error: class `credentials` stays with the admiral and can never be granted\n"
+    );
+    let add_piped = run_bin(&root, &add, &[]);
+    assert_eq!(add_piped.status.code(), Some(1));
+    assert!(add_piped.stdout.is_empty());
+    let doc: Value = serde_json::from_slice(&add_piped.stderr).unwrap();
+    assert_eq!(doc["code"], "class_not_grantable");
+}

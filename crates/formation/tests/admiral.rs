@@ -274,6 +274,13 @@ fn terminal_refused(out: &support::OnTerminal, expected: &str) {
     assert_eq!(code(out.stderr.as_bytes()), expected, "{}", out.stderr);
 }
 
+/// A refusal on a terminal in the readable form: `error: <message>` alone on stderr.
+fn terminal_readable_refused(out: &support::OnTerminal, message: &str) {
+    assert_eq!(out.status.code(), Some(1), "{}", out.stderr);
+    assert!(out.stdout.is_empty(), "{}", out.stdout);
+    assert_eq!(out.stderr, format!("error: {message}\n"));
+}
+
 /// The admiral's `mail who` row with no mail: counts and no presence.
 fn empty_admiral() -> Value {
     json!({
@@ -1456,38 +1463,47 @@ fn grants_from_the_terminal_use_admiral_without_self_entered_and_sessions_cannot
     }
 
     // Sessions cannot impersonate admiral, and unjoined sessions stay refused on a terminal.
-    terminal_refused(
-        &home.terminal_cmd(
-            Some(CHIEF),
-            &[
-                "grant",
-                "add",
-                "--room",
-                "trial",
-                "--as",
-                "admiral",
-                "--to",
-                "chief",
-                "--class",
-                "direction",
-            ],
-        ),
+    // A grant refusal on a terminal is the readable line; its code is in the piped JSON form.
+    let as_admiral = [
+        "grant",
+        "add",
+        "--room",
+        "trial",
+        "--as",
+        "admiral",
+        "--to",
+        "chief",
+        "--class",
+        "direction",
+    ];
+    terminal_readable_refused(
+        &home.terminal_cmd(Some(CHIEF), &as_admiral),
+        "`admiral` is the operator's reserved seat; pass this session's own seat",
+    );
+    refused(
+        &home.command(Some(CHIEF)).args(as_admiral).output().unwrap(),
         "reserved_seat",
     );
-    terminal_refused(
-        &home.terminal_cmd(
-            Some("stranger"),
-            &[
-                "grant",
-                "add",
-                "--room",
-                "trial",
-                "--to",
-                "chief",
-                "--class",
-                "direction",
-            ],
-        ),
+    let unjoined = [
+        "grant",
+        "add",
+        "--room",
+        "trial",
+        "--to",
+        "chief",
+        "--class",
+        "direction",
+    ];
+    terminal_readable_refused(
+        &home.terminal_cmd(Some("stranger"), &unjoined),
+        "pass --as <seat> or join this room from your session before changing a grant",
+    );
+    refused(
+        &home
+            .command(Some("stranger"))
+            .args(unjoined)
+            .output()
+            .unwrap(),
         "seat_required",
     );
     terminal_refused(

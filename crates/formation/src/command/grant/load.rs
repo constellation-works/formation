@@ -26,15 +26,16 @@ Example:
 pub(super) struct Load;
 
 pub(super) fn run(env: &Env, queue: &dyn Fn(&str) -> bool) -> ExitCode {
+    let mode = output::resolve_mode(false);
     match stdin::read_bounded(MAX_BYTES, "grants file") {
         Ok(bytes) => grant::exec(
             env,
             grant::Command::Load { bytes, queue },
             |result| match result {
                 Ok(out) => output::grant_write(&out),
-                Err(error) => output::error(&error),
+                Err(error) => output::grant_refusal(&error, mode),
             },
         ),
-        Err(error) => output::failure(&error),
+        Err(error) => output::grant_input_failure(&error, mode),
     }
 }
