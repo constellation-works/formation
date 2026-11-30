@@ -61,6 +61,16 @@ Where `override` appears on a seat's current list, scope it to one refused track
 
 The admiral starts or restarts drains unless a current `operator` grant covers that action. A captain reports the needed command once and may deploy within its current `ship` authority. Report refusals once. When the same account owns several sessions, their forge approvals cannot serve as independent reviews.
 
-Routine updates go on the assignment. A captain tells the chief when blocked, when a decision is needed or when ordered work finishes. The chief holds every request a seat opens. It checks the current list and settles covered requests with their grants. It passes uncovered requests to the admiral with options and one recommendation, and returns his quoted decision to the owner.
+- Put routine updates on the assignment. A captain tells the chief when
+  blocked, when a decision is needed or when ordered work finishes.
+- Route a captain's, advisor's or aide's request that they cannot settle to the
+  chief. Route another non-chief rank's request to its explicit `reports_to`
+  parent; without one, refuse the open with `request_parent_required`. Route a
+  chief's own request without a parent to the admiral.
+- Use `request open --settle <option>` only when the asker can settle the
+  decision under its effective authority; this request bypasses routing.
+- As chief, check the current list and settle covered requests with their
+  grants. Pass uncovered requests to the admiral with options and one
+  recommendation, and return his quoted decision to the owner.
 
 When the admiral is in a captain's chat, answer there. Write anything binding another unit on its record. A cross-workspace request is a task in the receiving workspace plus one routed message.
