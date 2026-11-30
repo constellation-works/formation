@@ -632,6 +632,53 @@ fn roster_refusals_follow_output_mode() {
 }
 
 #[test]
+fn roster_show_missing_room_with_newline_stays_on_one_line() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let parent = root.path().join("parent");
+    std::fs::create_dir(&parent).unwrap();
+    let room = parent.join("before\nafter");
+    let room_arg = room.to_str().unwrap().to_owned();
+
+    let human = in_room_env(&root, root.path(), &HUMAN, &["roster", "show", &room_arg]);
+    assert_eq!(human.status.code(), Some(1));
+    assert!(human.stdout.is_empty());
+    let stderr = String::from_utf8(human.stderr).unwrap();
+    let lines: Vec<&str> = stderr.lines().collect();
+    assert_eq!(lines.len(), 1, "expected one stderr line, got: {stderr:?}");
+    assert!(lines[0].starts_with("error:"), "{stderr:?}");
+    assert!(stderr.contains("room not found"), "{stderr:?}");
+    assert!(
+        stderr.contains("before") && stderr.contains("after"),
+        "{stderr:?}"
+    );
+    assert!(stderr.contains("mail join"), "{stderr:?}");
+
+    for env in [&[][..], &HUMAN[..]] {
+        let machine = in_room_env(
+            &root,
+            root.path(),
+            env,
+            &["roster", "show", &room_arg, "--json"],
+        );
+        assert_eq!(machine.status.code(), Some(1));
+        assert!(machine.stdout.is_empty());
+        let stderr = String::from_utf8(machine.stderr).unwrap();
+        assert_eq!(
+            stderr.lines().count(),
+            1,
+            "expected one stderr line, got: {stderr:?}"
+        );
+        let body: serde_json::Value = serde_json::from_str(stderr.trim()).unwrap();
+        assert_eq!(body["code"], "room_not_found");
+        assert!(
+            body["error"].as_str().unwrap().contains(&room_arg),
+            "expected decoded path in: {}",
+            body["error"]
+        );
+    }
+}
+
+#[test]
 fn roster_apply_replaces_without_changing_joined_seats() {
     let root = TempRoot::new("FORMATION").unwrap();
     let room = root.path().join("room");
