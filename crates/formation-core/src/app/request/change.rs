@@ -358,6 +358,24 @@ fn mail_admiral_request(
     mark_request_message(tx, receipt, &request.id, terminal)
 }
 
+/// Give a carried request the admiral holds the inbox envelope the room already stores for it.
+fn mail_carried_to_admiral(
+    tx: &Tx<'_>,
+    request: &Request,
+    sender: &str,
+    now: OffsetDateTime,
+) -> Result<(), Error> {
+    let id = next_request_message_id(tx, sender)?;
+    let body = format!(
+        "Request {} carried. Run `formation request show {}` for details.",
+        request.id, request.id
+    );
+    let receipt = tx
+        .messages()
+        .insert(sender, ADMIRAL, &id, &body, now.unix_timestamp())?;
+    mark_request_message(tx, receipt, &request.id, false)
+}
+
 fn admiral_change(
     ctx: &Ctx<'_>,
     change: Change,
@@ -459,6 +477,7 @@ pub(super) fn carry(ctx: &Ctx<'_>, from: &str) -> Result<Vec<Request>, Error> {
         .collect();
     drop(snapshot);
     let room = ctx.mail()?;
+    let now = (ctx.clock)();
     room.store.write(|tx| {
         let roster = grant::require_roster_tx(tx)?;
         let chief = roster
@@ -479,6 +498,13 @@ pub(super) fn carry(ctx: &Ctx<'_>, from: &str) -> Result<Vec<Request>, Error> {
                 *holder = chief.name.clone();
             }
             tx.requests().insert(&request)?;
+            let held_by_admiral = matches!(
+                &request.state,
+                RequestState::Open { holder: Some(holder) } if holder == ADMIRAL
+            );
+            if held_by_admiral {
+                mail_carried_to_admiral(tx, &request, &chief.name, now)?;
+            }
             carried.push(request);
         }
         Ok(carried)

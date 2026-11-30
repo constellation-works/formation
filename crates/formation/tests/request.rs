@@ -801,6 +801,95 @@ fn carry_preserves_open_history_and_maps_missing_holders() {
     assert_eq!(carry(), json!([]));
 }
 
+fn admiral_mail(room: &Room, name: &str, id: &str) -> Vec<String> {
+    let snapshot = room.store(name).read().unwrap();
+    snapshot
+        .messages()
+        .unread("admiral")
+        .unwrap()
+        .into_iter()
+        .filter(|message| message.body.contains(id))
+        .map(|message| message.body)
+        .collect()
+}
+
+#[test]
+fn carry_restores_the_admiral_inbox_entry_and_settling_clears_only_the_destination() {
+    let room = Room::new(&[CHIEF, CAPTAIN]);
+    room.apply_roster();
+    let opened = room.json(Some(CHIEF), OPEN);
+    let id = opened["id"].as_str().unwrap();
+    assert_eq!(opened["holder"], "admiral");
+    assert_eq!(admiral_mail(&room, "trial", id).len(), 1);
+
+    success(
+        room.command()
+            .env("CLAUDE_CODE_SESSION_ID", "session-tomorrow-chief")
+            .args(["mail", "join", CHIEF, "--room", "tomorrow"])
+            .output()
+            .unwrap(),
+    );
+    let roster = json!({
+        "version": 2,
+        "seats": [{"name": CHIEF, "role": "chief", "host": "claude-desktop"}],
+        "routes": []
+    });
+    let mut command = room.command();
+    command.args(["roster", "apply", "--room", "tomorrow"]);
+    success(run_with_input(&mut command, &roster));
+    let carry = || {
+        parse(
+            room.command()
+                .args([
+                    "request", "carry", "--room", "tomorrow", "--from", "trial", "--json",
+                ])
+                .output()
+                .unwrap(),
+        )
+    };
+    assert_eq!(carry()[0]["id"], id);
+    assert_eq!(carry(), json!([]));
+
+    let waiting = parse(
+        room.command()
+            .args([
+                "request",
+                "list",
+                "--room",
+                "tomorrow",
+                "--waiting",
+                "admiral",
+                "--json",
+            ])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(waiting[0]["id"], id);
+    let destination = admiral_mail(&room, "tomorrow", id);
+    assert_eq!(destination.len(), 1, "{destination:?}");
+
+    success(
+        room.command()
+            .env("CLAUDE_CODE_SESSION_ID", "session-tomorrow-chief")
+            .args([
+                "request",
+                "settle",
+                id,
+                "--room",
+                "tomorrow",
+                "--option",
+                "a",
+                "--admiral",
+                "--source",
+                "chat",
+            ])
+            .output()
+            .unwrap(),
+    );
+    assert!(admiral_mail(&room, "tomorrow", id).is_empty());
+    assert_eq!(admiral_mail(&room, "trial", id).len(), 1);
+}
+
 fn run_with_input(command: &mut Command, input: &Value) -> Output {
     let mut child = command
         .stdin(Stdio::piped())
