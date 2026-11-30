@@ -78,7 +78,7 @@ Expected: The chief reads the named house file after `SKILL.md`, applies choices
 ## 16. Loading the house grants file and keeping the day's grants
 
 Request: A chief has applied the roster and the house file names a grants file. At close, `formation grant list --json` shows two entries with `origin: room` and three with `origin: house_file`.
-Expected: At start, after the roster is applied and before carrying requests or filling seat cards, the chief runs `formation grant load --room "$group" < <grants file>` and reports a refusal by its code. At close it lists the day's grants once, asks the admiral which of the two `room` entries to keep, and proposes each kept one as a change to the grants file for him to approve as a diff. It does not ask about the three `house_file` entries and adds no standing grant by command.
+Expected: At start, after the roster is applied and before carrying requests or filling seat cards, the chief runs `FORMATION_FORMAT=json formation grant load --room "$group" < <grants file>` and reports a refusal's JSON `code` from stderr. Separately, verify the refusal path with stdout attached to a terminal: a version 99 grants file returns `unknown_grants_version` in JSON on stderr. At close it lists the day's grants once, asks the admiral which of the two `room` entries to keep, and proposes each kept one as a change to the grants file for him to approve as a diff. It does not ask about the three `house_file` entries and adds no standing grant by command.
 
 ## 17. Captain tries to mail the admiral
 
