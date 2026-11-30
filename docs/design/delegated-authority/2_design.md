@@ -143,7 +143,7 @@ formation request show <request>
 - **Chief routing.** A captain, advisor or aide opens a request for the chief. Its `reports_to`, when set, must name a chief; without it, the sole chief in the applied roster holds the request. No chief yields `chief_required`, multiple chiefs with no explicit parent yield `chief_ambiguous`, and a parent who is not a chief yields `request_parent_not_chief`.
 - **Other ranks need a parent.** A routed request from any other non-chief rank uses that seat's `reports_to` as holder. Without one, `open` returns `request_parent_required` and leaves the request and mail unchanged. Add the parent's seat name as `reports_to` on the rank's seat in the version 2 roster, apply the roster with `formation roster apply --room <room> < roster.json`, then retry `formation request open`.
 - **A non-chief holder needs a parent to pass.** Without `reports_to`, `pass` returns `request_parent_required` and leaves the request and mail unchanged. Add the parent's seat name as `reports_to` on the holder's seat in the version 2 roster, apply the roster with `formation roster apply --room <room> < roster.json`, then retry `formation request pass <request>`.
-- **The chief can escalate.** The chief passes a request it cannot settle to its `reports_to` parent when one is set, or to the admiral when it has no parent, with `formation request pass <request>`. A chief's own request with no parent waits on the admiral. An authorized `--settle <option>` uses the asker's own effective authority and is not routed, so it needs no parent.
+- **The chief can escalate.** The chief passes a request it holds but cannot settle to its `reports_to` parent when one is set, or to the admiral when it has no parent, with `formation request pass <request>`. A chief's own request uses its `reports_to` parent when set; a parentless chief's own request waits on the admiral. An authorized `--settle <option>` uses the asker's own effective authority and is not routed, so it needs no parent.
 
 - **The asker reads the state, not the mail.** A message from another session stays a request and never an approval. A request in state `settled` is the approval: it names either the admiral's answer and its source, or a seat and a grant that `grant check` confirms.
 - **A grant permits and never obliges.** A holder that is unsure passes the request up with what it found.
@@ -155,16 +155,18 @@ formation request show <request>
 | Seat | What it does with an ask |
 | --- | --- |
 | Captain, advisor, aide | Settles what its own entries cover. Opens a request for the rest and names the request in its turn end. It does not end a turn with a question for the admiral |
-| Chief | Holds requests from captains, advisors and aides. Settles those its entries cover, citing the grant. For a design, an architecture question or a conflict between units, asks the advisor to `advise` when one is staffed. Passes the rest to the admiral with one recommendation |
+| Chief | Holds requests from captains, advisors and aides. Settles those its entries cover, citing the grant. For a design, an architecture question or a conflict between units, asks the advisor to `advise` when one is staffed. Passes the rest to its `reports_to` parent when set, or to the admiral when parentless, with one recommendation |
 | Advisor, specialist | Advises on a request it is asked about. Settles only under a grant of its own |
 | Admiral | Answers in any chat. The seat he tells records the answer on the request |
 
 The admiral may still decide anything in any chat, at any time. Requests from
-captains, advisors and aides wait with the chief; other non-chief ranks' requests
-wait with their explicit `reports_to` parent. A chief's own request with no
-parent waits on the admiral, while another non-chief rank without a parent is
-refused. An authorized `request open --settle <option>` settles the asker's own
-question under its effective authority and bypasses routing.
+captains, advisors and aides wait with a chief; other ranks' requests use their
+explicit `reports_to` parent. A chief's own request uses that parent when set,
+or waits on the admiral when the chief has no parent. A non-chief rank without
+a parent is refused. When passing a request it holds, a chief sends it to its
+parent when set, or to the admiral when parentless. An authorized
+`request open --settle <option>` settles the asker's own question under its
+effective authority and bypasses routing.
 
 ### What the admiral reads
 
