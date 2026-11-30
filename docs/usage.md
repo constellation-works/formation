@@ -230,7 +230,7 @@ with no seat or an unjoined session is refused with `seat_required`, leaving the
 its mail unchanged. `reopen` changes the record only and does not undo external actions.
 Overturned settlements remain visible in `show` and `list --settled-by`.
 
-`carry --from <room>` copies open requests into the current room with their IDs and history. It skips existing IDs and settled requests. Holders missing from the new roster map to its chief, while requests held by `admiral` stay with the admiral.
+`carry --from <room>` copies open requests into the current room with their IDs and history. It skips existing IDs and settled requests. Holders missing from the new roster map to its chief, while requests held by `admiral` stay with the admiral and get one envelope in the new room's admiral mailbox, so they appear in both admiral views. Source-room mail is untouched.
 
 `pass` requires the current holder and sends the request to that seat's parent. A pass by the
 chief (no parent) sets the admiral's seat as holder and stores one envelope in the admiral's
