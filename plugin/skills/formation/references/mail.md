@@ -49,7 +49,9 @@ Every room already has the reserved `admiral` seat; no session joins it. It has 
 
 To answer an envelope you sent or received, send with `--re <receipt>`: `formation mail send <seat> --id <id> --body <body> --re <receipt>`. The receiving hook names the link, so the body does not restate the receipt. Lead the body with the outcome, because `mail log` shows each envelope's first line. The admiral can reply to any receipt in the room; a seat can reply only to receipts it sent or received.
 
-Use `formation mail log` to read recent room mail. Its `RE` column names the answered receipt or the request that produced the envelope. `--threads` gives one row per thread, newest activity first, and `formation mail show <receipt>` prints the complete visible thread in receipt order. The admiral sees the whole room. A seat sees only the envelopes it sent or received, and `mail show` refuses any other receipt.
+Use `formation mail log` to read recent room mail. Its `RE` column names the answered receipt or the request that produced the envelope. `--threads` gives one row per thread, newest activity first, on a terminal or with `FORMATION_FORMAT=human`. `formation mail show <receipt>` prints the complete visible thread in receipt order. The admiral sees the whole room. A seat sees only the envelopes it sent or received, and `mail show` refuses any other receipt.
+
+A tool call is piped, so `mail log --threads` there prints one JSON document instead, with `threads`, `total` and `truncated`; each thread carries its `messages` in receipt order. Add `FORMATION_FORMAT=human` only to read the uncut table.
 
 Log defaults to the newest 50 envelopes or threads. Use `--seat`, `--with`, `--since` (RFC 3339), `--limit`, `--no-watch` and `--full` to control the view. Both read commands support `--json` and leave delivery and presence unchanged.
 
