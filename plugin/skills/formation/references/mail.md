@@ -30,12 +30,19 @@ A seat with a cross-provider edge runs `formation mail join` once, beside its `s
 ## The admiral's seat
 
 A mail call from a terminal with no agent session and no `--as` is the operator, the admiral.
-If neither `--room` nor `FORMATION_ROOM` is set, Formation uses the one active room in the home.
-A closed room is ignored. With no active room, or more than one, the command refuses with
-`room_required`; the refusal names the active rooms.
 
-`--room` and `FORMATION_ROOM` take precedence over this default. A session keeps the room from its
-join, and `--as <seat>` still requires a room.
+If neither `--room` nor `FORMATION_ROOM` is set, a terminal call discovers the active rooms in
+the home. Closed rooms are ignored. Automatic selection requires exactly one active, readable
+room and no unreadable candidates.
+
+An unreadable candidate prevents selection even when one active room is known, because Formation
+cannot confirm that it is the only active room. The refusal uses code `room_required`; for
+example: `room required: cannot confirm there is exactly one active room; active room: main;
+unreadable rooms: broken`.
+
+`--room` and `FORMATION_ROOM` select a room explicitly and bypass discovery, so an unreadable
+unrelated candidate does not prevent using the selected room. They take precedence over automatic
+selection. A session keeps the room from its join, and `--as <seat>` still requires a room.
 The active-room scan reads rooms without creating files.
 
 Every room already has the reserved `admiral` seat; no session joins it. It has no presence, so `mail who` lists it with its counts and `held` null.
