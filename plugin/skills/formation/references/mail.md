@@ -45,6 +45,19 @@ Every room already has the reserved `admiral` seat; no session joins it. It has 
 - Mail with sender `admiral` and `"terminal": true`, which the hook labels as sent from a terminal, carries the operator's word with the same standing as their words in a chat. If one seems doubtful, ask the chief.
 - The terminal is a signal, not proof of the person: a seat that relays an admiral answer still names its source.
 
+## Open a request for the chief
+
+When a non-chief seat cannot settle an ask, open a request instead of sending mail to the admiral:
+
+```sh
+formation request open --class <class> --record <task-or-pull-request> \
+  --ask "<one sentence>" --option "a: …" --option "b: …" --recommend a [--blocking]
+```
+
+- Captain, advisor and aide requests route to the chief. An explicit `reports_to` must name a chief; without one, the sole chief in the applied roster is used. No chief yields `chief_required`, multiple chiefs with no explicit parent yield `chief_ambiguous`, and a non-chief parent yields `request_parent_not_chief`.
+- For a routed request, other non-chief ranks, such as sergeant, lieutenant, sentry, specialist or worker, require an explicit parent. Without `reports_to`, `request open` returns `request_parent_required` and stores neither the request nor mail. Set the seat's `"reports_to": "<parent-seat>"` in the version 2 roster, apply it with `formation roster apply --room <room> < roster.json`, then retry `request open`.
+- The chief handles requests first and passes anything it cannot settle to the admiral with `formation request pass <request>`. A chief's own request with no parent waits on the admiral. An authorized `--settle <option>` uses the asker's own effective authority, is not routed, and needs no parent.
+
 ## Answer and read the room
 
 To answer an envelope you sent or received, send with `--re <receipt>`: `formation mail send <seat> --id <id> --body <body> --re <receipt>`. The receiving hook names the link, so the body does not restate the receipt. Lead the body with the outcome, because `mail log` shows each envelope's first line. The admiral can reply to any receipt in the room; a seat can reply only to receipts it sent or received.
