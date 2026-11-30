@@ -157,9 +157,12 @@ fn thread_history(threads: &[Thread], total: usize, full: bool, mode: Mode) -> E
             io::stderr().lock(),
             "No matching mail threads in this room."
         );
+        if mode == Mode::Piped {
+            return ExitCode::SUCCESS;
+        }
     }
     let truncated = views.len() < total;
-    // Only a person gets the table. The piped form is the JSON document, as for the flat log.
+    // Only a person gets the table. Nonempty piped output is the JSON document.
     if mode != Mode::Human {
         return super::common::json::write_json(&json!({
             "threads": views, "total": total, "truncated": truncated,

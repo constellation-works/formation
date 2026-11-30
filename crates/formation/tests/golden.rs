@@ -2322,9 +2322,8 @@ fn mail_log_rows_fit_the_width() {
     assert!(threads.contains(long), "{threads}");
 }
 
-/// Automatic output through a pipe is the document `--json` gives for `mail log --threads`,
-/// `total` and `truncated` included. Only a person, with `FORMATION_FORMAT=human` or a terminal,
-/// gets the thread table.
+/// Nonempty automatic output through a pipe is the document `--json` gives for
+/// `mail log --threads`. Only a person gets the thread table.
 #[cfg(unix)]
 #[test]
 fn mail_log_threads_piped_output_is_json() {
@@ -2333,6 +2332,24 @@ fn mail_log_threads_piped_output_is_json() {
     let cwd = std::fs::canonicalize(root.home()).unwrap();
     for seat in ["chief", "captain"] {
         in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
+    }
+    let args = ["mail", "log", "--as", "chief", "--room", room, "--threads"];
+    let notice = b"No matching mail threads in this room.\n";
+    for (env, extra, expected) in [
+        (&[][..], &[][..], &b""[..]),
+        (&HUMAN[..], &[][..], &b""[..]),
+        (
+            &[][..],
+            &["--json"][..],
+            &b"{\"threads\":[],\"total\":0,\"truncated\":false}\n"[..],
+        ),
+    ] {
+        let mut command = args.to_vec();
+        command.extend_from_slice(extra);
+        let output = in_room_env(&root, &cwd, env, &command);
+        assert!(output.status.success(), "{command:?}: {:?}", output.stderr);
+        assert_eq!(output.stdout, expected, "{command:?}");
+        assert_eq!(output.stderr, notice, "{command:?}");
     }
     // Two unrelated envelopes make two threads, so `--limit 1` truncates the view.
     for id in ["first", "second"] {
