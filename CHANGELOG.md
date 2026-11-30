@@ -10,17 +10,20 @@ changes listed first.
 
 ### Compatibility changes
 
-- Refusals follow the output mode. When stdout is not a terminal, `roster` and `grant`
-  refusals, including grants-file refusals during `start`, are written as the JSON error
-  document, as other commands already were. On a terminal a refusal stays on one stderr line,
-  even when a room path carries line separators.
-- A piped `mail log --threads` writes the JSON document, not the table. When no thread
-  matches, it prints the stderr notice, writes nothing to stdout and exits successfully.
-  Explicit `--json` still writes the empty envelope.
-- A seat with no `reports_to` is refused with `request_parent_required` by `request open`,
-  unless it is a chief, captain, advisor or aide (those still go to the chief), and by
-  `request pass`, unless it is a chief. Before, such a request waited on the admiral without
-  mailing it. Set `reports_to` in the version 2 roster and retry.
+- Output mode resolves `--json`, then `FORMATION_FORMAT`, then stdout's terminal state. In
+  auto mode, `roster` and `grant` refusals, including grants-file refusals during `start`, are
+  written as the JSON error document when stdout is piped. On a terminal, a refusal stays on
+  one stderr line, even when a room path carries line separators.
+- In auto mode, a piped `mail log --threads` writes the JSON document, not the table. When no
+  thread matches, it prints the stderr notice, writes nothing to stdout and exits successfully.
+  JSON mode, selected by `--json` or `FORMATION_FORMAT=json`, still writes the empty envelope.
+- A parentless non-chief seat is refused with `request_parent_required` by `request open`.
+  Parentless captain, advisor and aide requests still go to the chief, while a chief's
+  parentless request goes to the admiral. Before, a chief's request waited on the admiral
+  without mailing it. `request pass` also refuses a parentless non-chief seat, while a
+  parentless chief passes to the admiral. `request open --settle` bypasses holder routing and
+  settles immediately when the caller has authority for the request. Set `reports_to` in the
+  version 2 roster for other parentless seats and retry.
 - Carried request mail to the admiral is sent as `admiral`, as every other generated request
   notice is.
 
