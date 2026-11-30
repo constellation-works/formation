@@ -505,6 +505,52 @@ fn a_class_the_file_adds_is_granted_checked_listed_and_settled_like_a_catalog_cl
 }
 
 #[test]
+fn reloading_a_house_class_replaces_its_definition_and_omitting_it_withdraws_it() {
+    let (root, room) = setup_room();
+    let check = |seat: &str| {
+        run(
+            &root,
+            &[
+                "grant", "check", "--room", &room, "--seat", seat, "--class", "wording",
+            ],
+            None,
+        )
+    };
+    let with_holder = |holder: &str| {
+        json!({
+            "version": 1,
+            "classes": [{
+                "name": "wording",
+                "covers": "A wording fix to documents several repositories share",
+                "holder": holder
+            }]
+        })
+    };
+
+    load_ok(&root, &room, &with_holder("chief"));
+    assert!(check("0-chief").status.success());
+
+    // Listing the class again replaces its definition: nobody holds it now.
+    let redefined = load_ok(&root, &room, &with_holder("nobody"));
+    assert_eq!(redefined["classes"], 1);
+    assert_eq!(redefined["unchanged"], false);
+    assert_eq!(check("0-chief").status.code(), Some(1));
+
+    // Omitting the class withdraws it, so it is unknown again.
+    load_ok(&root, &room, &json!({"version": 1}));
+    assert_eq!(
+        err_code(
+            &root,
+            &[
+                "grant", "add", "--room", &room, "--as", "0-chief", "--to", "chief", "--class",
+                "wording", "--source", "chat"
+            ]
+        ),
+        "unknown_class"
+    );
+}
+
+#[test]
 fn load_refuses_a_room_with_no_roster_and_a_caller_with_no_seat() {
     let root = TempRoot::new("FORMATION").unwrap();
     let room = root.path().join("room").to_str().unwrap().to_owned();
