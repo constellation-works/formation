@@ -26,6 +26,8 @@ const WORKER: &str = "app-worker";
 
 const WEB_CAPTAIN: &str = "web-captain";
 
+const UPPER_CHIEF: &str = "upper-chief";
+
 const OPEN: &[&str] = &[
     "open",
     "--class",
@@ -1028,6 +1030,28 @@ fn open_refuses_an_unknown_workspace_and_changes_nothing() {
     );
     assert_eq!(room.json(None, &["list"]), json!([]));
     assert_eq!(room.inbox(CHIEF).len(), before);
+}
+
+#[test]
+fn chief_passes_to_its_reports_to_parent_when_set() {
+    let room = Room::new(&[CHIEF, CAPTAIN, UPPER_CHIEF]);
+    room.apply(&roster(&[
+        seat(CHIEF, "chief", Some(UPPER_CHIEF)),
+        seat(CAPTAIN, "captain", Some(CHIEF)),
+        seat(UPPER_CHIEF, "chief", None),
+    ]));
+
+    let opened = room.json(Some(CAPTAIN), OPEN);
+    let id = opened["id"].as_str().unwrap();
+    assert_eq!(opened["holder"], CHIEF);
+
+    let passed = room.json(Some(CHIEF), &["pass", id]);
+    assert_eq!(passed["holder"], UPPER_CHIEF);
+    room.assert_mail(UPPER_CHIEF, CHIEF, id);
+    assert_eq!(
+        room.json(None, &["list", "--waiting", "admiral"]),
+        json!([])
+    );
 }
 
 #[test]
