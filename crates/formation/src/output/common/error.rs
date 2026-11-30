@@ -40,5 +40,10 @@ pub(crate) fn plain_error(error: &dyn Display) -> ExitCode {
 
 /// Collapse line separators to spaces so a human diagnostic stays on one stderr line.
 fn single_line(message: &str) -> String {
-    message.replace(['\n', '\r', '\u{0085}', '\u{2028}', '\u{2029}'], " ")
+    message.replace(
+        [
+            '\n', '\r', '\u{000B}', '\u{000C}', '\u{0085}', '\u{2028}', '\u{2029}',
+        ],
+        " ",
+    )
 }
