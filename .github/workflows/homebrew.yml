@@ -1,0 +1,90 @@
+name: Homebrew formula
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/homebrew.yml'
+      - 'scripts/render-homebrew-formula.sh'
+      - 'scripts/test-homebrew-formula.sh'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published stable release tag (vMAJOR.MINOR.PATCH)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  fixtures:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/test-homebrew-formula.sh
+
+  smoke:
+    if: github.event_name == 'workflow_dispatch'
+    needs: fixtures
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Render and test in a temporary tap
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tap="$(brew --repository)/Library/Taps/formation-ci/homebrew-check"
+          mkdir -p "$tap/Formula"
+          git -C "$tap" init -q
+          scripts/render-homebrew-formula.sh "$RELEASE_TAG" > "$tap/Formula/formation.rb"
+          brew trust formation-ci/check
+          brew install formation-ci/check/formation
+          brew test formation-ci/check/formation
+          test "$(formation --version)" = "formation ${RELEASE_TAG#v}"
+          cp "$tap/Formula/formation.rb" "$RUNNER_TEMP/formation.rb"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: homebrew-smoke-${{ matrix.runner }}
+          path: ${{ runner.temp }}/formation.rb
+          if-no-files-found: error
+
+  stage:
+    if: github.event_name == 'workflow_dispatch'
+    needs: smoke
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: constellation-works/homebrew-tap
+          path: tap
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: homebrew-smoke-*
+          path: smoke
+      - name: Stage a reviewable formula and diff
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p tap/Formula staged/Formula
+          scripts/render-homebrew-formula.sh "$RELEASE_TAG" > staged/Formula/formation.rb
+          cmp staged/Formula/formation.rb smoke/homebrew-smoke-macos-15/formation.rb
+          cmp staged/Formula/formation.rb smoke/homebrew-smoke-macos-15-intel/formation.rb
+          cp staged/Formula/formation.rb tap/Formula/formation.rb
+          git -C tap add -N Formula/formation.rb
+          git -C tap diff -- Formula/formation.rb > staged/formation.patch
+          if [ ! -s staged/formation.patch ]; then echo 'Formula already up to date.'; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: homebrew-formula
+          path: staged/
+          if-no-files-found: error

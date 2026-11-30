@@ -39,7 +39,38 @@ git tag -a v0.1.0 -m 'Formation v0.1.0'
 git push origin v0.1.0
 ```
 
-The tag push runs the [release workflow](.github/workflows/release.yml). Wait for all four native builds and installer smoke tests: `aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, and `x86_64-unknown-linux-gnu`. The workflow creates a GitHub draft with `install.sh`, one `formation-<target>` binary and one matching `.sha256` per target. Confirm the tag resolves to the approved SHA, check all eight binary and checksum assets and verify each SHA-256 against its downloaded binary. Review the draft and replace its generated notes with the version's section of [CHANGELOG.md](CHANGELOG.md). Publish the draft after review, then smoke-test `install.sh` from the published release using a disposable `FORMATION_INSTALL_DIR` and confirm the binary version. Do not move an existing tag; resolve a collision with Daniel. Homebrew distribution is deferred. npm follows the published release; see [Publish to npm](#publish-to-npm).
+The tag push runs the [release workflow](.github/workflows/release.yml). Wait for all four native builds and installer smoke tests: `aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, and `x86_64-unknown-linux-gnu`. The workflow creates a GitHub draft with `install.sh`, one `formation-<target>` binary and one matching `.sha256` per target. Confirm the tag resolves to the approved SHA, check all eight binary and checksum assets and verify each SHA-256 against its downloaded binary. Review the draft and replace its generated notes with the version's section of [CHANGELOG.md](CHANGELOG.md). Publish the draft after review, then smoke-test `install.sh` from the published release using a disposable `FORMATION_INSTALL_DIR` and confirm the binary version. Do not move an existing tag; resolve a collision with Daniel. Homebrew and npm follow the published release; see [Publish to Homebrew](#publish-to-homebrew). For npm, see [Publish to npm](#publish-to-npm).
+
+## Publish to Homebrew
+
+A tap update is an operator action, after the matching stable GitHub Release is
+public. The workflow uses read-only access and stages a formula and patch; it
+never pushes to the tap. To publish, the operator needs write access to
+`constellation-works/homebrew-tap` (or a fork and permission to open a PR).
+If automation is later given access, use an operator-owned, repository-scoped
+credential with contents write and pull requests write; do not put it in the
+repository or grant it to this read-only workflow.
+
+1. Run Actions → **Homebrew formula** → **Run workflow** on the reviewed
+   Formation commit with the exact published stable tag, including `v`. Both
+   native macOS smoke jobs must pass before the artifact is staged. The
+   generator checks the public release and both binary SHA-256 sidecars.
+2. Download the `homebrew-formula` artifact and review `formation.patch` and
+   `Formula/formation.rb` against the release assets. In a temporary checkout
+   of `constellation-works/homebrew-tap`, copy the formula to
+   `Formula/formation.rb`. If unchanged, no update is needed. Otherwise commit
+   on a branch and open a tap PR; have it reviewed and merged using the tap's
+   normal policy. Do not publish an update for a draft or prerelease.
+3. For the first live update, after the tap PR merges, on both Apple Silicon
+   and Intel Macs run `brew update`, `brew tap constellation-works/tap`,
+   `brew install constellation-works/tap/formation`, and
+   `brew test constellation-works/tap/formation`. Confirm `formation --version`
+   equals the release version and record the results with the tap PR. The
+   release's `install.sh` remains the Linux route.
+
+For a local dry run, use `scripts/test-homebrew-formula.sh` for fixtures, then
+`mkdir -p Formula && scripts/render-homebrew-formula.sh vX.Y.Z > Formula/formation.rb`
+from the Formation checkout; copy the result to a throwaway tap for review. The renderer writes nothing until all inputs pass.
 
 ## Publish to npm
 

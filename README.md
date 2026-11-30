@@ -30,7 +30,14 @@ make update-plugins
 <details>
 <summary>Install just the CLI</summary>
 
-For macOS or Linux on arm64 or x86_64, choose a tag from the [GitHub releases](https://github.com/constellation-works/formation/releases) and download its `install.sh` asset.
+On macOS, once the tap update for the release has been published:
+
+```sh
+brew tap constellation-works/tap
+brew install formation
+```
+
+On Linux, or as an alternative on macOS, choose a tag from the [GitHub releases](https://github.com/constellation-works/formation/releases) and download its `install.sh` asset.
 
 ```sh
 sh install.sh vX.Y.Z  # Replace vX.Y.Z with the release tag you chose.
