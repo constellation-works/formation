@@ -47,7 +47,7 @@ A thread is a set of envelopes that are linked. Nothing is guessed from ids or f
 | A request | Every envelope the request commands send carries its request ([delegated authority](../delegated-authority/2_design.md#requests)) |
 
 - **`--re` is optional** and takes a receipt the caller sent or received. An unknown receipt, or one the caller is no party to, is refused. The admiral may reply to any.
-- **`mail log --threads` prints one line per thread:** the latest activity, the seats in it, the count, the first message's first line, and how far the last envelope got. An envelope with no link is a thread of one.
+- **`mail log --threads` prints one line per thread on a terminal or with `FORMATION_FORMAT=human`:** the latest activity, the seats in it, the count, the first message's first line, and how far the last envelope got. A pipe or `--json` gets the threads document instead: `threads`, `total` and `truncated`, with each thread's `messages` in receipt order. `FORMATION_FORMAT=human` through a pipe gets the table, uncut. An envelope with no link is a thread of one.
 - **`mail show <receipt>` prints the envelope and the rest of its thread** in order.
 - **The hook names the link.** Delivered mail that answers an earlier envelope says which, so the receiving seat need not find it in prose.
 
