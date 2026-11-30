@@ -63,9 +63,9 @@ formation request open --class <class> --record <task-or-pull-request> \
 
 - Captain, advisor and aide requests route to the chief. An explicit `reports_to` must name a chief; without one, the sole chief in the applied roster is used. No chief yields `chief_required`, multiple chiefs with no explicit parent yield `chief_ambiguous`, and a non-chief parent yields `request_parent_not_chief`.
 - For a routed request, other non-chief ranks, such as sergeant, lieutenant, sentry, specialist or worker, require an explicit parent. Without `reports_to`, `request open` returns `request_parent_required` and stores neither the request nor mail. Set the seat's `"reports_to": "<parent-seat>"` in the version 2 roster, apply it with `formation roster apply --room <room> < roster.json`, then retry `request open`.
-- A non-chief seat that currently holds a request also needs `reports_to` to pass it. Without one, `request pass` returns `request_parent_required` and leaves the request and mail unchanged. Add the parent's seat name as `reports_to` in the holder's version 2 roster entry, apply the roster with `formation roster apply --room <room> < roster.json>`, then retry `request pass <request>`.
+- A non-chief seat that currently holds a request also needs `reports_to` to pass it. Without one, `request pass` returns `request_parent_required` and leaves the request and mail unchanged. Add the parent's seat name as `reports_to` in the holder's version 2 roster entry, apply the roster with `formation roster apply --room <room> < roster.json`, then retry `request pass <request>`.
 - A chief's own request uses its `reports_to` parent when set; a parentless chief's own request waits on the admiral, while a parentless non-chief rank is refused.
-- A chief passes a request it holds but cannot settle to its `reports_to` parent when set, or to the admiral when it has no parent, with `formation request pass <request>`. An authorized `--settle <option>` uses the asker's own effective authority, is not routed, and needs no parent.
+- A chief handles requests first and passes a request it holds but cannot settle to its `reports_to` parent when set, or to the admiral when it has no parent, with `formation request pass <request>`. An authorized `--settle <option>` uses the asker's own effective authority, is not routed, and needs no parent.
 
 ## Answer and read the room
 

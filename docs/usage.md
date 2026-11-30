@@ -235,7 +235,7 @@ Overturned settlements remain visible in `show` and `list --settled-by`.
 `pass` requires the current holder and sends the request to that seat's parent. A non-chief
 holder with no `reports_to` is refused with `request_parent_required`, leaving the request and
 mail unchanged. Add the parent seat name as `reports_to` on that holder in the version 2 roster,
-apply the roster with `formation roster apply --room <room> < roster.json>`, then retry
+apply the roster with `formation roster apply --room <room> < roster.json`, then retry
 `formation request pass <request>`. A pass by the chief (no parent) sets the admiral's seat as
 holder and stores one envelope in the admiral's mailbox naming the request. Use
 `--recommend <label>` to add advice while passing. `--note` is optional with a recommendation.
