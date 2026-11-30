@@ -154,11 +154,16 @@ formation request show <request>
 | Seat | What it does with an ask |
 | --- | --- |
 | Captain, advisor, aide | Settles what its own entries cover. Opens a request for the rest and names the request in its turn end. It does not end a turn with a question for the admiral |
-| Chief | Holds every request first. Settles what its entries cover, citing the grant. For a design, an architecture question or a conflict between units, asks the advisor to `advise` when one is staffed. Passes the rest to the admiral with one recommendation |
+| Chief | Holds requests from captains, advisors and aides. Settles those its entries cover, citing the grant. For a design, an architecture question or a conflict between units, asks the advisor to `advise` when one is staffed. Passes the rest to the admiral with one recommendation |
 | Advisor, specialist | Advises on a request it is asked about. Settles only under a grant of its own |
 | Admiral | Answers in any chat. The seat he tells records the answer on the request |
 
-The admiral may still decide anything in any chat, at any time. What changes is that no seat waits on him in its own chat: the wait is on the request, and the request is with the chief.
+The admiral may still decide anything in any chat, at any time. Requests from
+captains, advisors and aides wait with the chief; other non-chief ranks' requests
+wait with their explicit `reports_to` parent. A chief's own request with no
+parent waits on the admiral, while another non-chief rank without a parent is
+refused. An authorized `request open --settle <option>` settles the asker's own
+question under its effective authority and bypasses routing.
 
 ### What the admiral reads
 
