@@ -2426,6 +2426,10 @@ fn mail_log_rows_fit_the_width() {
     }
     let piped: serde_json::Value = serde_json::from_str(&in_room(&root, &cwd, &log)).unwrap();
     assert_eq!(piped["messages"][1]["body"], long);
+    // Flat `--full` through a pipe is the same document as the flat log without it.
+    let mut args = log.to_vec();
+    args.push("--full");
+    assert_eq!(in_room(&root, &cwd, &args), in_room(&root, &cwd, &log));
     // Through a pipe the threaded view is the document `--json` gives, as the flat view is.
     let mut args = log.to_vec();
     args.push("--threads");
