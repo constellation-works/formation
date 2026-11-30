@@ -1,4 +1,5 @@
 //! Request behavior through the shipped CLI, joined sessions and ordinary mail.
+#![cfg(unix)]
 #![expect(
     clippy::unwrap_used,
     reason = "unrecoverable integration fixture errors"
@@ -7,6 +8,9 @@
     clippy::disallowed_methods,
     reason = "a test runs the built binary; production code may not"
 )]
+
+#[allow(dead_code, reason = "this crate needs only the terminal helper")]
+mod support;
 
 use cw_testkit::TempRoot;
 use serde_json::{Value, json};
@@ -867,6 +871,7 @@ fn carry_restores_the_admiral_inbox_entry_and_settling_clears_only_the_destinati
     assert_eq!(waiting[0]["id"], id);
     let destination = admiral_mail(&room, "tomorrow", id);
     assert_eq!(destination.len(), 1, "{destination:?}");
+    assert_carried_sender(&room, id);
 
     success(
         room.command()
@@ -888,6 +893,36 @@ fn carry_restores_the_admiral_inbox_entry_and_settling_clears_only_the_destinati
     );
     assert!(admiral_mail(&room, "tomorrow", id).is_empty());
     assert_eq!(admiral_mail(&room, "trial", id).len(), 1);
+}
+
+/// The carried envelope names the operator's seat, never the roster's chief who took no part.
+fn assert_carried_sender(room: &Room, id: &str) {
+    let mail = |args: &[&str]| {
+        let mut command = room.command();
+        command.args(["mail", "--room", "tomorrow"]).args(args);
+        support::on_terminal(command)
+    };
+    let senders = |args: &[&str]| {
+        let out = mail(args);
+        assert!(out.status.success(), "{}", out.stderr);
+        let doc: Value = serde_json::from_str(&out.stdout).unwrap();
+        doc["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|message| message["body"].as_str().unwrap().contains(id))
+            .map(|message| message["sender"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(senders(&["log", "--json"]), ["admiral"]);
+    assert_eq!(senders(&["inbox", "--json"]), ["admiral"]);
+    let text = mail(&["inbox"]);
+    assert!(text.status.success(), "{}", text.stderr);
+    assert!(
+        text.stdout.contains(id) && !text.stdout.contains(CHIEF),
+        "{}",
+        text.stdout
+    );
 }
 
 fn run_with_input(command: &mut Command, input: &Value) -> Output {

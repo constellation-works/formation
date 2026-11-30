@@ -365,24 +365,6 @@ fn mail_admiral_request(
     mark_request_message(tx, receipt, &request.id, terminal)
 }
 
-/// Give a carried request the admiral holds the inbox envelope the room already stores for it.
-fn mail_carried_to_admiral(
-    tx: &Tx<'_>,
-    request: &Request,
-    sender: &str,
-    now: OffsetDateTime,
-) -> Result<(), Error> {
-    let id = next_request_message_id(tx, sender)?;
-    let body = format!(
-        "Request {} carried. Run `formation request show {}` for details.",
-        request.id, request.id
-    );
-    let receipt = tx
-        .messages()
-        .insert(sender, ADMIRAL, &id, &body, now.unix_timestamp())?;
-    mark_request_message(tx, receipt, &request.id, false)
-}
-
 fn admiral_change(
     ctx: &Ctx<'_>,
     change: Change,
@@ -510,7 +492,7 @@ pub(super) fn carry(ctx: &Ctx<'_>, from: &str) -> Result<Vec<Request>, Error> {
                 RequestState::Open { holder: Some(holder) } if holder == ADMIRAL
             );
             if held_by_admiral {
-                mail_carried_to_admiral(tx, &request, &chief.name, now)?;
+                mail_admiral_request(tx, &request, ADMIRAL, "carried", now, false)?;
             }
             carried.push(request);
         }
