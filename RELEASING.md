@@ -8,7 +8,7 @@ updated_date: 2026-11-29
 # Releasing Formation
 
 Publication is an operator action. Preparation does not create a tag or a
-GitHub release. The first candidate is `v0.1.0`; confirm the final reviewed
+GitHub release. The current candidate is `v0.2.0`; confirm the final reviewed
 commit on `agent-main` and its CI before tagging. Use the exact commit
 identified in the release handoff.
 
@@ -35,8 +35,8 @@ identified in the release handoff.
 From that same clean checkout, with the approved version and SHA:
 
 ```sh
-git tag -a v0.1.0 -m 'Formation v0.1.0'
-git push origin v0.1.0
+git tag -a v0.2.0 -m 'Formation v0.2.0'
+git push origin v0.2.0
 ```
 
 The tag push runs the [release workflow](.github/workflows/release.yml). Wait for all four native builds and installer smoke tests: `aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, and `x86_64-unknown-linux-gnu`. The workflow creates a GitHub draft with `install.sh`, one `formation-<target>` binary and one matching `.sha256` per target. Confirm the tag resolves to the approved SHA, check all eight binary and checksum assets and verify each SHA-256 against its downloaded binary. Review the draft and replace its generated notes with the version's section of [CHANGELOG.md](CHANGELOG.md). Publish the draft after review, then smoke-test `install.sh` from the published release using a disposable `FORMATION_INSTALL_DIR` and confirm the binary version. Do not move an existing tag; resolve a collision with Daniel. Homebrew distribution is deferred. npm follows the published release; see [Publish to npm](#publish-to-npm).
@@ -80,5 +80,5 @@ Clone the repository and check out the release tag. With Rust 1.89 or newer,
 Git, Make, jq, Codex and Claude Code available, run `make update-plugins`.
 It builds the locked release CLI, installs the Claude and Codex plugins, and
 installs Antigravity when `agy` is available. Keep the checkout in place and
-open new client chats to load hooks. For CLI-only use, download `install.sh` from the release and run `sh install.sh v0.1.0`; it downloads the version-pinned platform binary and verifies its SHA-256. Set `FORMATION_INSTALL_DIR` to select the destination. Alternatively run `make install` from the tagged checkout.
+open new client chats to load hooks. For CLI-only use, download `install.sh` from the release and run `sh install.sh v0.2.0`; it downloads the version-pinned platform binary and verifies its SHA-256. Set `FORMATION_INSTALL_DIR` to select the destination. Alternatively run `make install` from the tagged checkout.
 See [usage](docs/usage.md#plugin-package) for provider requirements and limits.
