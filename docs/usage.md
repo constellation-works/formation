@@ -232,10 +232,17 @@ Overturned settlements remain visible in `show` and `list --settled-by`.
 
 `carry --from <room>` copies open requests into the current room with their IDs and history. It skips existing IDs and settled requests. Holders missing from the new roster map to its chief, while requests held by `admiral` stay with the admiral and get one envelope in the new room's admiral mailbox, so they appear in both admiral views. Source-room mail is untouched.
 
-`pass` requires the current holder and sends the request to that seat's parent. A pass by the
-chief (no parent) sets the admiral's seat as holder and stores one envelope in the admiral's
-mailbox naming the request. Use `--recommend <label>` to add advice
-while passing. `--note` is optional with a recommendation. Seat-entered request notifications use normal room mail. If a recipient seat has yet to join, the change is refused and can be retried after it joins. Admiral notifications are stored for the named seats, including seats that have not joined. Requests waiting on the admiral appear in both `request list --waiting admiral` and the admiral's `mail inbox`, and settling clears both.
+`pass` requires the current holder and sends the request to that seat's parent. A non-chief
+holder with no `reports_to` is refused with `request_parent_required`, leaving the request and
+mail unchanged. Add the parent seat name as `reports_to` on that holder in the version 2 roster,
+apply the roster with `formation roster apply --room <room> < roster.json>`, then retry
+`formation request pass <request>`. A pass by the chief (no parent) sets the admiral's seat as
+holder and stores one envelope in the admiral's mailbox naming the request. Use
+`--recommend <label>` to add advice while passing. `--note` is optional with a recommendation.
+Seat-entered request notifications use normal room mail. If a recipient seat has yet to join,
+the change is refused and can be retried after it joins. Admiral notifications are stored for
+the named seats, including seats that have not joined. Requests waiting on the admiral appear in
+both `request list --waiting admiral` and the admiral's `mail inbox`, and settling clears both.
 
 `list` shows all requests newest first by default. Use `--waiting <seat>` for that seat's
 open requests or `--waiting admiral` for the admiral's queue. Use `--settled-by <seat>`

@@ -65,8 +65,12 @@ The admiral starts or restarts drains unless a current `operator` grant covers t
   blocked, when a decision is needed or when ordered work finishes.
 - Route a captain's, advisor's or aide's request that they cannot settle to the
   chief. Route another non-chief rank's request to its explicit `reports_to`
-  parent; without one, refuse the open with `request_parent_required`. Route a
-  chief's own request without a parent to the admiral.
+  parent; without one, refuse `request open` with `request_parent_required`.
+  Route a chief's own request without a parent to the admiral.
+- For `request pass`, a non-chief holder without `reports_to` is refused with
+  `request_parent_required`; the request and mail remain unchanged. Add a
+  parent to the holder's version 2 roster entry, apply the roster, then retry
+  `request pass`.
 - Use `request open --settle <option>` only when the asker can settle the
   decision under its effective authority; this request bypasses routing.
 - As chief, check the current list and settle covered requests with their
