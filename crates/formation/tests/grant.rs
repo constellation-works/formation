@@ -15,6 +15,7 @@ use formation_store::contract::{
 };
 use serde_json::{Value, json};
 use std::io::Write;
+use std::path::Path;
 use std::process::{Output, Stdio};
 
 fn run_bin(root: &TempRoot, args: &[&str], env: &[(&str, &str)]) -> Output {
@@ -121,6 +122,26 @@ fn setup_room() -> (TempRoot, String) {
     }
     apply_roster(&root, &room, &standard_roster());
     (root, room)
+}
+
+/// Make the room's next receipt `i64::MAX` by writing the row just below it, as the room's SQL
+/// fixtures do in the other CLI tests.
+fn seed_last_receipt(root: &TempRoot, room: &str) {
+    let out = root
+        .command("python3")
+        .args([
+            "-c",
+            "import sqlite3 as s,sys; s.connect(sys.argv[1]).executescript(sys.argv[2])",
+        ])
+        .arg(Path::new(room).join("inbox.sqlite3"))
+        .arg(format!(
+            "INSERT INTO messages (receipt, sender, recipient, id, body, ack, sent) \
+             VALUES ({}, 'seed', 'seed', 'seed', 'seed', 1, 0);",
+            i64::MAX - 1
+        ))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
 }
 
 #[test]
@@ -940,6 +961,91 @@ fn mails_one_envelope_only_to_joined_seats_whose_effective_list_changed() {
     assert_eq!(inbox_count("0-chief"), 2);
     assert_eq!(inbox_count("orbit-capt"), 0);
     assert_eq!(inbox_count("site-capt"), 1);
+}
+
+#[test]
+fn a_sole_notice_takes_the_last_free_envelope_identifier() {
+    let (root, room) = setup_room();
+    seed_last_receipt(&root, &room);
+
+    let added = ok_json(
+        &root,
+        &[
+            "grant",
+            "add",
+            "--as",
+            "0-chief",
+            "--room",
+            &room,
+            "--to",
+            "chief",
+            "--class",
+            "direction",
+            "--workspace",
+            "all",
+            "--for",
+            "day",
+            "--source",
+            "chat 1",
+        ],
+        &[],
+    );
+    assert_eq!(added["notified"], json!(["0-chief"]));
+    let inbox = ok_json(
+        &root,
+        &["mail", "inbox", "--room", &room, "--as", "0-chief"],
+        &[],
+    );
+    let messages = inbox["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(
+        messages[0]["id"],
+        format!("grant-{}-added-{}", added["id"].as_i64().unwrap(), i64::MAX)
+    );
+}
+
+#[test]
+fn a_notice_past_the_last_envelope_identifier_refuses_and_changes_nothing() {
+    let (root, room) = setup_room();
+    seed_last_receipt(&root, &room);
+
+    // Withholding `land` from captains changes both joined captains. The second envelope has
+    // no identifier left after `i64::MAX`, so the whole grant write is refused.
+    assert_eq!(
+        err_code(
+            &root,
+            &[
+                "grant",
+                "withhold",
+                "--as",
+                "0-chief",
+                "--room",
+                &room,
+                "--to",
+                "captain",
+                "--class",
+                "land",
+                "--workspace",
+                "all",
+                "--for",
+                "day",
+                "--source",
+                "chat 1",
+            ],
+            &[],
+        ),
+        "mail_identifier_exhausted"
+    );
+    let listed = ok_json(&root, &["grant", "list", "--room", &room, "--json"], &[]);
+    assert_eq!(listed["grants"], json!([]));
+    for seat in ["orbit-capt", "site-capt"] {
+        let inbox = ok_json(
+            &root,
+            &["mail", "inbox", "--room", &room, "--as", seat],
+            &[],
+        );
+        assert_eq!(inbox["messages"], json!([]));
+    }
 }
 
 #[test]

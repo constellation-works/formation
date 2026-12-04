@@ -709,7 +709,6 @@ fn notify_changed(
             ),
         };
         let message_id = runtime::reserve_envelope_id(tx, sender, &mut next_seq, &label)?;
-        runtime::advance_sequence(&mut next_seq)?;
 
         let receipt = tx
             .messages()

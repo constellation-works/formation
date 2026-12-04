@@ -6,6 +6,12 @@ mod tests;
 use cw_base::{Error, Kind};
 use formation_store::Tx;
 
+/// Reserve the first unoccupied `{prefix}-{n}` id for `sender`, starting at `sequence`.
+///
+/// The returned id keeps `sequence` where it is. A caller inserts the envelope before it
+/// reserves again, so the next call finds that id occupied and steps past it. The sequence
+/// therefore moves only when another id is needed; reserving the last free `i64::MAX` id is
+/// not an error by itself.
 pub(crate) fn reserve_envelope_id(
     tx: &Tx<'_>,
     sender: &str,
@@ -21,7 +27,7 @@ pub(crate) fn reserve_envelope_id(
     }
 }
 
-pub(crate) fn advance_sequence(sequence: &mut i64) -> Result<(), Error> {
+fn advance_sequence(sequence: &mut i64) -> Result<(), Error> {
     *sequence = sequence.checked_add(1).ok_or_else(|| {
         Error::new(
             Kind::Internal,

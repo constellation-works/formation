@@ -32,3 +32,27 @@ fn reserves_after_collision_and_reports_exhaustion() -> Result<(), Box<dyn std::
     })?;
     Ok(())
 }
+
+#[test]
+fn reserves_unoccupied_maximum_then_exhausts_the_next() -> Result<(), Box<dyn std::error::Error>> {
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let store = Store::create(root.path())?;
+    store.write(|tx| {
+        let maximum = format!("x-{}", i64::MAX);
+        let mut sequence = i64::MAX;
+        assert_eq!(
+            reserve_envelope_id(tx, "sender", &mut sequence, "x")?,
+            maximum
+        );
+        assert_eq!(sequence, i64::MAX);
+        tx.messages()
+            .insert("sender", "recipient", &maximum, "body", 0)?;
+        let Err(error) = reserve_envelope_id(tx, "sender", &mut sequence, "x") else {
+            panic!("a reservation after the inserted maximum should be exhausted");
+        };
+        assert_eq!(error.kind(), Kind::Internal);
+        assert_eq!(error.code(), "mail_identifier_exhausted");
+        Ok(())
+    })?;
+    Ok(())
+}
