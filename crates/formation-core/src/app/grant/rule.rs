@@ -2,7 +2,8 @@
 
 use cw_base::{Error, Kind};
 use formation_store::contract::{
-    ADMIRAL, GrantEffect, GrantLifetime, GrantOrigin, GrantRecord, GrantTargetKind, identifier,
+    ADMIRAL, GrantEffect, GrantLifetime, GrantOrigin, GrantRecord, GrantTargetKind,
+    bounded_identifier,
 };
 use formation_store::{Role, RosterSeat};
 use std::collections::BTreeSet;
@@ -11,8 +12,6 @@ use super::catalog::{ClassSpec, DefaultHolder, names_list};
 
 /// Wildcard workspace matching every workspace in the room.
 pub const ALL_WORKSPACES: &str = "all";
-
-const MAX_IDENTIFIER_LEN: usize = 96;
 
 const MAX_TEXT_LEN: usize = 4096;
 
@@ -123,9 +122,7 @@ pub(super) fn validate_class_for_check<'a>(
 }
 
 pub(super) fn validate_workspace(workspace: &str) -> Result<&str, Error> {
-    if workspace == ALL_WORKSPACES
-        || (workspace.len() <= MAX_IDENTIFIER_LEN && identifier(workspace))
-    {
+    if workspace == ALL_WORKSPACES || bounded_identifier(workspace) {
         Ok(workspace)
     } else {
         Err(refused(
@@ -198,7 +195,7 @@ pub(super) fn resolve_holder(
     to: &str,
     roster: &[RosterSeat],
 ) -> Result<(GrantTargetKind, String), Error> {
-    if to.len() > MAX_IDENTIFIER_LEN || !identifier(to) {
+    if !bounded_identifier(to) {
         return Err(refused(
             "unknown_holder",
             format!("invalid holder `{to}`; name a rank or a seat in the applied roster"),

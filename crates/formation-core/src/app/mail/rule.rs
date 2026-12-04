@@ -3,7 +3,7 @@
 use super::{ADMIRAL, Error, refused};
 
 pub(super) fn name(name: &str) -> Result<(), Error> {
-    if name.len() <= 96 && formation_store::contract::identifier(name) {
+    if formation_store::contract::bounded_identifier(name) {
         Ok(())
     } else {
         Err(refused(
