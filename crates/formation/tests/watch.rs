@@ -114,6 +114,27 @@ impl Room {
         listing["watches"].as_array().unwrap().clone()
     }
 
+    /// Make the room's next receipt `i64::MAX` by writing the row just below it, as the room's SQL
+    /// fixtures do in the other CLI tests.
+    fn seed_last_receipt(&self) {
+        let out = self
+            .0
+            .command("python3")
+            .args([
+                "-c",
+                "import sqlite3 as s,sys; s.connect(sys.argv[1]).executescript(sys.argv[2])",
+            ])
+            .arg(self.path().join("inbox.sqlite3"))
+            .arg(format!(
+                "INSERT INTO messages (receipt, sender, recipient, id, body, ack, sent) \
+                 VALUES ({}, 'seed', 'seed', 'seed', 'seed', 1, 0);",
+                i64::MAX - 1
+            ))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+
     fn script(&self, name: &str, body: &str) -> PathBuf {
         let path = self.0.path().join(name);
         std::fs::write(&path, body).unwrap();
@@ -333,6 +354,37 @@ fn line_without_tab_is_reported_as_failed_read_with_line_number() {
         message.contains("line 2"),
         "expected line number in error, got: {message}"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_reader_mail_takes_the_last_free_envelope_identifier() {
+    let room = Room::new();
+    room.join("sentry");
+    room.join("captain");
+    room.seed_last_receipt();
+    let script = room.script(
+        "probe.sh",
+        "#!/bin/sh\nprintf 'fp-1\\tbuild red on main\\n'\n",
+    );
+    let command = script.to_str().unwrap();
+    room.set_ok("captain", &["add", "ci", "--every", "10", "--", command]);
+
+    let mut reader = room.start_reader("sentry");
+    let inbox = reader.until(Duration::from_secs(10), || {
+        let inbox = room.inbox("captain");
+        (inbox["messages"].as_array().unwrap().len() == 1).then_some(inbox)
+    });
+    assert_eq!(inbox["messages"][0]["body"], "ci | build red on main");
+    assert!(
+        inbox["messages"][0]["id"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("-{}", i64::MAX))
+    );
+
+    room.set_ok("captain", &["stop"]);
+    assert!(reader.wait_within(Duration::from_secs(5)).status.success());
 }
 
 #[cfg(unix)]

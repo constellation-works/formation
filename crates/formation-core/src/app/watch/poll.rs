@@ -230,7 +230,6 @@ pub(super) fn send_changes(
             &mut next_seq,
             &format!("watch-{now}"),
         )?;
-        crate::runtime::advance_sequence(&mut next_seq)?;
 
         let receipt = tx
             .messages()
