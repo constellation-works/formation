@@ -183,20 +183,6 @@ impl Watch<'_> {
         Ok(exists.then_some(false))
     }
 
-    /// Whether `fingerprint` has already been handed over for `seat` and `probe`.
-    pub fn is_handed(&self, seat: &str, probe: &str, fingerprint: &str) -> Result<bool, Error> {
-        self.conn
-            .query_row(
-                "SELECT 1 FROM watch_handover
-                  WHERE seat = ?1 AND probe = ?2 AND fingerprint = ?3",
-                params![seat, probe, fingerprint],
-                |_| Ok(()),
-            )
-            .optional()
-            .map(|row| row.is_some())
-            .map_err(error::sql)
-    }
-
     /// Record `fingerprint` as handed over for `seat` and `probe`.
     ///
     /// Returns `true` when this call inserted the row and `false` when it was already present.

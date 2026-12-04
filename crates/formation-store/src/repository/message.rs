@@ -305,13 +305,6 @@ impl MessagesMut<'_> {
             .map_err(error::sql)
     }
 
-    /// Previous receipt, destination and body for a sender's request.
-    pub fn previous(&self, sender: &str, id: &str) -> Result<Option<(i64, String, String)>, Error> {
-        Ok(self
-            .prior_delivery(sender, id)?
-            .map(|prior| (prior.receipt, prior.recipient, prior.body)))
-    }
-
     /// Look up the original send inside the current write transaction.
     pub fn prior_delivery(&self, sender: &str, id: &str) -> Result<Option<PriorDelivery>, Error> {
         self.conn

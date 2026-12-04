@@ -6,9 +6,7 @@ mod error;
 mod repository;
 mod store;
 
-/// Compatibility path for existing callers.
-pub use contract as contracts;
-pub use contract::roster::{DecodeError, Host, Role, Roster, Route, Seat, decode};
+pub use contract::roster::{DecodeError, Role, Roster, decode};
 pub use contract::{InvalidSessionId, SessionId};
 pub use repository::{
     GrantMut, GrantRead, HookWaiter, HookWaiterRead, LogQuery, PriorDelivery, RequestMut,
