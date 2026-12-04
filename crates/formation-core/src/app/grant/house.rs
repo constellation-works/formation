@@ -6,7 +6,7 @@
 
 use cw_base::{Error, Kind};
 use formation_store::RosterSeat;
-use formation_store::contract::{GrantEffect, GrantTargetKind, HouseClass, identifier};
+use formation_store::contract::{GrantEffect, GrantTargetKind, HouseClass, bounded_identifier};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -19,8 +19,6 @@ pub const VERSION: u32 = 1;
 const MAX_CLASSES: usize = 64;
 
 const MAX_ENTRIES: usize = 256;
-
-const MAX_NAME_LEN: usize = 96;
 
 const MAX_TEXT_LEN: usize = 4096;
 
@@ -135,7 +133,7 @@ fn classes(wire: Vec<WireClass>) -> Result<Vec<HouseClass>, Error> {
     let mut seen = BTreeSet::new();
     let mut classes = Vec::new();
     for class in wire {
-        if class.name.len() > MAX_NAME_LEN || !identifier(&class.name) {
+        if !bounded_identifier(&class.name) {
             return Err(rule::refused(
                 "invalid_class",
                 "invalid class name (use 1-96 ASCII letters, digits, hyphens or underscores)",

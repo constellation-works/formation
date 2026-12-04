@@ -23,6 +23,9 @@ pub use watch::{
 /// The reserved seat of the operator, present in every room and joined by no session.
 pub const ADMIRAL: &str = "admiral";
 
+/// Longest identifier, in bytes, that [`bounded_identifier`] accepts.
+pub const MAX_IDENTIFIER_LEN: usize = 96;
+
 /// Provider observed in a host hook for a session binding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -79,6 +82,11 @@ pub fn identifier(name: &str) -> bool {
         && name
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+}
+
+/// Whether a name is an [`identifier`] of at most [`MAX_IDENTIFIER_LEN`] bytes.
+pub fn bounded_identifier(name: &str) -> bool {
+    name.len() <= MAX_IDENTIFIER_LEN && identifier(name)
 }
 
 /// Whether a value is 1 to 128 ASCII letters, digits or hyphens.

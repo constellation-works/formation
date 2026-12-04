@@ -33,8 +33,6 @@ const ENV_ANTIGRAVITY_SESSION: &str = "ANTIGRAVITY_CONVERSATION_ID";
 /// User home directory used for `~/.formation` and `~` room paths.
 const ENV_HOME: &str = "HOME";
 
-const MAX_IDENTIFIER_LEN: usize = 96;
-
 /// Host inputs for one invocation.
 #[derive(Clone, Default)]
 pub struct Env {
@@ -507,7 +505,7 @@ fn user_home(env: &Env) -> Result<PathBuf, Error> {
 }
 
 fn validate_identifier(value: &str, error: ComposeError) -> Result<(), Error> {
-    if value.len() <= MAX_IDENTIFIER_LEN && formation_store::contract::identifier(value) {
+    if formation_store::contract::bounded_identifier(value) {
         Ok(())
     } else {
         Err(error.into())

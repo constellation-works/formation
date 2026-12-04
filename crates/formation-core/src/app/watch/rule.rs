@@ -27,8 +27,6 @@ const MAX_PROBE_NAME_LEN: usize = 32;
 
 const MAX_COMMAND_BYTES: usize = 8192;
 
-const MAX_SEAT_NAME_LEN: usize = 96;
-
 const MAX_FINGERPRINT_CHARS: usize = 200;
 
 const MAX_TEXT_CHARS: usize = 400;
@@ -188,7 +186,7 @@ pub(super) fn watch_cwd(cwd: Option<&std::path::Path>) -> Result<&str, Error> {
 }
 
 pub(super) fn seat_name(name: &str) -> Result<(), Error> {
-    if name.len() <= MAX_SEAT_NAME_LEN && formation_store::contract::identifier(name) {
+    if formation_store::contract::bounded_identifier(name) {
         Ok(())
     } else {
         Err(refused(
