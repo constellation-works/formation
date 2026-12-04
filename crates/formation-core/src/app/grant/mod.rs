@@ -30,25 +30,10 @@ pub use rule::{ALL_WORKSPACES, EffectiveEntry, EffectiveSeat};
 
 /// A grant operation.
 pub enum Command<'a> {
-    /// Add a day grant to a rank or seat.
-    Add {
-        /// Rank or seat name.
-        to: String,
-        /// Authority class name.
-        class: String,
-        /// Workspace name or `all`.
-        workspace: String,
-        /// Optional condition in words.
-        limit: Option<String>,
-        /// Lifetime (`day`).
-        lifetime: String,
-        /// Where the admiral gave this direction; optional from a terminal.
-        source: Option<String>,
-        /// Queue a fixed wake for an idle Codex session.
-        queue: &'a dyn Fn(&str) -> bool,
-    },
-    /// Withhold an authority class from a rank or seat.
-    Withhold {
+    /// Add a day grant to, or withhold a class from, a rank or seat.
+    Set {
+        /// Whether the record widens (`Grant`) or narrows (`Withhold`) authority.
+        effect: GrantEffect,
         /// Rank or seat name.
         to: String,
         /// Authority class name.
@@ -210,11 +195,15 @@ impl<'a> App for GrantApp<'a> {
 
     fn audit(cmd: &Command<'a>) -> Option<AuditAction> {
         match cmd {
-            Command::Add { limit, source, .. } | Command::Withhold { limit, source, .. } => {
-                let name = if matches!(cmd, Command::Add { .. }) {
-                    "grant add"
-                } else {
-                    "grant withhold"
+            Command::Set {
+                effect,
+                limit,
+                source,
+                ..
+            } => {
+                let name = match effect {
+                    GrantEffect::Grant => "grant add",
+                    GrantEffect::Withhold => "grant withhold",
                 };
                 Some(AuditAction::new(
                     name,
@@ -248,7 +237,8 @@ impl<'a> App for GrantApp<'a> {
         let now_ns = i64::from(now.nanosecond());
 
         match cmd {
-            Command::Add {
+            Command::Set {
+                effect,
                 to,
                 class,
                 workspace,
@@ -263,34 +253,7 @@ impl<'a> App for GrantApp<'a> {
                     now_sec,
                     now_ns,
                     &MutationInput {
-                        effect: GrantEffect::Grant,
-                        to: &to,
-                        class: &class,
-                        workspace: &workspace,
-                        limit: limit.as_deref(),
-                        lifetime: &lifetime,
-                        source: source.as_deref(),
-                    },
-                )?;
-                wake_notified(ctx, &notified, queue);
-                Ok(outcome)
-            }
-            Command::Withhold {
-                to,
-                class,
-                workspace,
-                limit,
-                lifetime,
-                source,
-                queue,
-            } => {
-                let (outcome, notified) = record_grant(
-                    store,
-                    &mail.caller,
-                    now_sec,
-                    now_ns,
-                    &MutationInput {
-                        effect: GrantEffect::Withhold,
+                        effect,
                         to: &to,
                         class: &class,
                         workspace: &workspace,
