@@ -1122,3 +1122,85 @@ Path("{calls}").write_text("called\n")
         "orbit was called for a selector with no owner"
     );
 }
+
+#[test]
+fn ci_read_passes_caller_values_as_data_and_validates_grace() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let calls = dir.path().join("calls.jsonl");
+    let filters = dir.path().join("filters.jsonl");
+    let gh = bin.join("gh");
+    fs::write(
+        &gh,
+        r##"#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ['CALLS'], 'a') as f:
+    f.write(json.dumps(sys.argv[1:]) + '\n')
+assert '--jq' not in sys.argv
+if sys.argv[1] == 'run':
+    print(json.dumps([{'databaseId': 7, 'workflowName': 'CI', 'status': 'completed',
+                       'conclusion': 'failure', 'headSha': 'abcdef123456'}]))
+else:
+    print(json.dumps([{'number': 3, 'headRefOid': 'fedcba987654', 'baseRefName': 'main',
+                       'mergeable': 'CONFLICTING', 'statusCheckRollup': [
+                           {'name': 'test', 'conclusion': 'FAILURE',
+                            'completedAt': '2000-01-01T00:00:00Z'}]}]))
+"##,
+    )
+    .unwrap();
+    fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+    let jq = bin.join("jq");
+    fs::write(
+        &jq,
+        r##"#!/usr/bin/env python3
+import json, os, shutil, sys
+with open(os.environ['FILTERS'], 'a') as f:
+    f.write(json.dumps(sys.argv[1:]) + '\n')
+os.execv(shutil.which('jq', path=os.environ['ORIGINAL_PATH']), ['jq'] + sys.argv[1:])
+"##,
+    )
+    .unwrap();
+    fs::set_permissions(&jq, fs::Permissions::from_mode(0o755)).unwrap();
+    let script = repo_root().join("plugin/skills/formation/scripts/ci-read.sh");
+    let run = |repo: &str, branch: &str, grace: &str| {
+        Command::new(&script)
+            .args([repo, branch, grace])
+            .env("PATH", prepend_path(&bin))
+            .env("ORIGINAL_PATH", std::env::var_os("PATH").unwrap())
+            .env("CALLS", &calls)
+            .env("FILTERS", &filters)
+            .output()
+            .unwrap()
+    };
+    let out = run("org/repo", "release/it's-fine", "00015");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        concat!(
+            "ci:CI:abcdef123\tci_red | high | run 7 | CI failure on release/it's-fine at abcdef123 | gh run view 7 -R org/repo --log-failed\n",
+            "pr:3:fedcba987\tci_red | medium | PR #3 | test failed at fedcba987 | gh pr checks 3 -R org/repo\n",
+            "conflict:3:fedcba987\tpr_conflict | medium | PR #3 | conflicts with main at fedcba987 | gh pr view 3 -R org/repo --json mergeable,headRefName,baseRefName\n",
+        )
+    );
+    assert!(run("other/repo", "main", "0").status.success());
+    let filters = read_queries(&filters);
+    assert_eq!(filters.len(), 4);
+    assert_eq!(filters[0][7], filters[2][7]);
+    assert_eq!(filters[1][7], filters[3][7]);
+    assert_eq!(filters[0][3], "release/it's-fine");
+    assert_eq!(filters[0][6], "org/repo");
+    assert_eq!(filters[1][6], "900");
+    let before = fs::read(&calls).unwrap();
+    for invalid in ["", "-1", "1+1", "10081", "999999999999999999999", " 1"] {
+        let out = run("org/repo", "main", invalid);
+        assert_eq!(out.status.code(), Some(2), "{invalid:?}");
+        assert!(out.stdout.is_empty());
+    }
+    assert_eq!(fs::read(&calls).unwrap(), before);
+    assert!(run("org/repo", "main", "10080").status.success());
+}

@@ -25,17 +25,24 @@ if [ "${1:-}" = "--base-only" ]; then
 fi
 repo="${1:?$usage}"
 base="${2:?$usage}"
-grace_seconds=$(( ${3:-15} * 60 ))
+grace=${3-15}
+# Bound the input before arithmetic, including its length, to avoid overflow and
+# arithmetic expression evaluation. One week is the maximum supported delay.
+if [[ ! "$grace" =~ ^[0-9]{1,5}$ ]] || (( 10#$grace > 10080 )); then
+  echo "error: grace must be a decimal minute count from 0 to 10080" >&2
+  exit 2
+fi
+grace_seconds=$(( 10#$grace * 60 ))
 
 # Base branch: the newest finished run of each workflow. A cancelled or skipped run is
 # superseded, not red.
 gh run list -R "$repo" --branch "$base" --limit 40 \
-  --json databaseId,workflowName,status,conclusion,headSha \
-  --jq '
+  --json databaseId,workflowName,status,conclusion,headSha |
+  jq -r --arg base "$base" --arg repo "$repo" '
     [.[] | select(.status == "completed" and .conclusion != "cancelled" and .conclusion != "skipped")]
     | group_by(.workflowName) | map(max_by(.databaseId)) | .[]
     | select(.conclusion != "success" and .conclusion != "neutral")
-    | "ci:\(.workflowName):\(.headSha[0:9])\tci_red | high | run \(.databaseId) | \(.workflowName) \(.conclusion) on '"$base"' at \(.headSha[0:9]) | gh run view \(.databaseId) -R '"$repo"' --log-failed"'
+    | "ci:\(.workflowName):\(.headSha[0:9])\tci_red | high | run \(.databaseId) | \(.workflowName) \(.conclusion) on \($base) at \(.headSha[0:9]) | gh run view \(.databaseId) -R \($repo) --log-failed"'
 
 [ "$base_only" -eq 1 ] && exit 0
 
@@ -45,17 +52,17 @@ gh run list -R "$repo" --branch "$base" --limit 40 \
 # A conflict with the base is listed at once: nothing clears it by waiting. `mergeable`
 # is UNKNOWN while the forge is still computing it, and that is not a conflict.
 gh pr list -R "$repo" --state open --limit 100 \
-  --json number,headRefOid,baseRefName,mergeable,statusCheckRollup \
-  --jq '
+  --json number,headRefOid,baseRefName,mergeable,statusCheckRollup |
+  jq -r --arg repo "$repo" --argjson grace_seconds "$grace_seconds" '
     .[]
     | { n: .number, h: .headRefOid[0:9], b: .baseRefName, m: .mergeable,
         f: [ .statusCheckRollup[]?
              | select((.conclusion // .state) as $c
                       | ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"] | index($c))
              | select(((.completedAt // "") | if . == "" then 0 else fromdateiso8601 end)
-                      < (now - '"$grace_seconds"'))
+                      < (now - $grace_seconds))
              | (.name // .context) ] }
     | ( select(.f | length > 0)
-        | "pr:\(.n):\(.h)\tci_red | medium | PR #\(.n) | \(.f | unique | join(", ") | .[0:100]) failed at \(.h) | gh pr checks \(.n) -R '"$repo"'" ),
+        | "pr:\(.n):\(.h)\tci_red | medium | PR #\(.n) | \(.f | unique | join(", ") | .[0:100]) failed at \(.h) | gh pr checks \(.n) -R \($repo)" ),
       ( select(.m == "CONFLICTING")
-        | "conflict:\(.n):\(.h)\tpr_conflict | medium | PR #\(.n) | conflicts with \(.b) at \(.h) | gh pr view \(.n) -R '"$repo"' --json mergeable,headRefName,baseRefName" )'
+        | "conflict:\(.n):\(.h)\tpr_conflict | medium | PR #\(.n) | conflicts with \(.b) at \(.h) | gh pr view \(.n) -R \($repo) --json mergeable,headRefName,baseRefName" )'
