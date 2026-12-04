@@ -31,10 +31,11 @@ fn error_payload(error: &formation_core::Error) -> Value {
 
 /// Print `error: <message>` for a person reading the terminal on one line (STD-08 §R10).
 /// A room path can carry line separators; the human form collapses them to spaces
-/// so the diagnostic never spans lines. The JSON form keeps the complete message.
+/// so the diagnostic never spans lines. Other controls are visibly escaped. The JSON form keeps
+/// the complete message.
 pub(crate) fn plain_error(error: &dyn Display) -> ExitCode {
     let single = single_line(&error.to_string());
-    let _ = writeln!(io::stderr().lock(), "error: {single}");
+    let _ = writeln!(io::stderr().lock(), "error: {}", cw_cli::escape(&single));
     ExitCode::FAILURE
 }
 
