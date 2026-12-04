@@ -146,11 +146,6 @@ pub struct ClassSpec<'a> {
     pub note: Option<&'a str>,
 }
 
-/// Look up a built-in class by name.
-pub fn find(name: &str) -> Option<&'static ClassSpec<'static>> {
-    CATALOG.iter().find(|spec| spec.name == name)
-}
-
 /// The catalog followed by the classes a house file added, all grantable.
 pub fn with_house(house: &[HouseClass]) -> Vec<ClassSpec<'_>> {
     let mut classes = CATALOG.to_vec();
