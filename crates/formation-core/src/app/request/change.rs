@@ -209,7 +209,13 @@ impl Mutation<'_> {
         let Some(to) = to else {
             return Ok(());
         };
-        let id = next_request_message_id(self.tx, &self.actor.name)?;
+        let mut sequence = self.tx.messages().next_receipt()?;
+        let id = crate::runtime::reserve_envelope_id(
+            self.tx,
+            &self.actor.name,
+            &mut sequence,
+            "request",
+        )?;
         let body = format!(
             "Request {} {action}. Run `formation request show {}` for details.",
             request.id, request.id,
@@ -319,20 +325,6 @@ fn checked_note(note: Option<String>) -> Result<Option<String>, Error> {
         .transpose()
 }
 
-fn next_request_message_id(tx: &Tx<'_>, sender: &str) -> Result<String, Error> {
-    let messages = tx.messages();
-    let mut sequence = messages.next_receipt()?;
-    loop {
-        let id = format!("request-{sequence}");
-        if messages.prior_delivery(sender, &id)?.is_none() {
-            return Ok(id);
-        }
-        sequence = sequence
-            .checked_add(1)
-            .ok_or(Failure::MailIdentifierExhausted)?;
-    }
-}
-
 fn mark_request_message(
     tx: &Tx<'_>,
     receipt: i64,
@@ -355,7 +347,8 @@ fn mail_admiral_request(
     now: OffsetDateTime,
     terminal: bool,
 ) -> Result<(), Error> {
-    let id = next_request_message_id(tx, ADMIRAL)?;
+    let mut sequence = tx.messages().next_receipt()?;
+    let id = crate::runtime::reserve_envelope_id(tx, ADMIRAL, &mut sequence, "request")?;
     let body = format!(
         "Request {} {action}. Run `formation request show {}` for details.",
         request.id, request.id

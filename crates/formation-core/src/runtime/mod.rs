@@ -1,12 +1,14 @@
 //! Shared execution context for offline and room commands.
 
 mod audit;
+mod envelope;
 mod exec;
 mod presence;
 
 use crate::composition::MailContext;
 
 pub(crate) use audit::{AuditAction, record_delivery};
+pub(crate) use envelope::{advance_sequence, reserve_envelope_id};
 pub(crate) use exec::{App, RoomAccess, exec};
 pub(crate) use presence::held;
 

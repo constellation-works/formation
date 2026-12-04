@@ -62,8 +62,6 @@ pub(super) enum Failure {
          set `reports_to` for `{0}` in the roster and retry"
     )]
     ParentRequired(String, String),
-    #[error("could not reserve an envelope identifier for the request")]
-    MailIdentifierExhausted,
 }
 
 impl From<Failure> for Error {
@@ -87,9 +85,6 @@ impl From<Failure> for Error {
             Failure::UnknownWorkspace(..) => "unknown_workspace",
             Failure::NoteRequiresRecommendation => "note_requires_recommendation",
             Failure::InvalidSince(_) => "invalid_since",
-            Failure::MailIdentifierExhausted => {
-                return Self::new(Kind::Internal, "mail_identifier_exhausted", failure);
-            }
         };
         Self::new(Kind::Refused, code, failure)
     }

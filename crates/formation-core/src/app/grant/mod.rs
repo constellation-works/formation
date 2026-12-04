@@ -745,12 +745,8 @@ fn notify_changed(
                 "grants-load".to_owned(),
             ),
         };
-        let mut message_id = format!("{label}-{next_seq}");
-        while tx.messages().prior_delivery(sender, &message_id)?.is_some() {
-            next_seq += 1;
-            message_id = format!("{label}-{next_seq}");
-        }
-        next_seq += 1;
+        let message_id = runtime::reserve_envelope_id(tx, sender, &mut next_seq, &label)?;
+        runtime::advance_sequence(&mut next_seq)?;
 
         let receipt = tx
             .messages()
