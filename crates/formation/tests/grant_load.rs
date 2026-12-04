@@ -655,6 +655,37 @@ fn load_mails_each_joined_seat_whose_reach_changed_once() {
 }
 
 #[test]
+fn invalid_holder_controls_are_safe_in_human_and_preserved_in_json() {
+    let (root, room) = setup_room();
+    let args = load_args(&room);
+    let holder = "bad\u{7}\t\u{1b}\u{7f}\u{85}\u{2028}name";
+    let bytes = serde_json::to_vec(&json!({
+        "version": 1,
+        "classes": [{"name": "wording", "covers": "words", "holder": holder}]
+    }))
+    .unwrap();
+
+    let human = run_with_format(&root, &args, &bytes, "human");
+    assert_eq!(human.status.code(), Some(1));
+    assert!(human.stdout.is_empty());
+    assert_eq!(
+        human.stderr,
+        concat!(
+            "error: class `wording` names holder `bad\\u{7}\\t\\u{1b}\\u{7f}  name`; ",
+            "use `admiral`, `nobody` or a rank\n"
+        )
+        .as_bytes()
+    );
+
+    let machine = run_with_format(&root, &args, &bytes, "json");
+    assert_eq!(machine.status.code(), Some(1));
+    assert!(machine.stdout.is_empty());
+    let doc: Value = serde_json::from_slice(&machine.stderr).unwrap();
+    assert_eq!(doc["code"], "invalid_class");
+    assert!(doc["error"].as_str().unwrap().contains(holder));
+}
+
+#[test]
 fn grants_file_read_refusals_follow_output_mode() {
     let (root, room) = setup_room();
     let args = load_args(&room);
