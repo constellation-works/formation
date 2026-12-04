@@ -224,16 +224,13 @@ pub(super) fn send_changes(
             .collect::<Vec<_>>()
             .join("\n");
 
-        let mut message_id = format!("watch-{now}-{next_seq}");
-        while tx
-            .messages()
-            .prior_delivery(caller_seat, &message_id)?
-            .is_some()
-        {
-            next_seq += 1;
-            message_id = format!("watch-{now}-{next_seq}");
-        }
-        next_seq += 1;
+        let message_id = crate::runtime::reserve_envelope_id(
+            tx,
+            caller_seat,
+            &mut next_seq,
+            &format!("watch-{now}"),
+        )?;
+        crate::runtime::advance_sequence(&mut next_seq)?;
 
         let receipt = tx
             .messages()
