@@ -1,5 +1,5 @@
 # Ranks fix a session's model and effort, not its duty. A unit is one workspace's line-up.
-# Claude-specific defaults are labeled. Codex uses the admiral’s assigned models and actual host capacity.
+# Claude-specific defaults are labeled. Codex rank defaults and admiral overrides: references/provider-codex.md.
 talks_to_admiral: [chief, aide, captain]
 
 once:                        # staffed once, whatever the units

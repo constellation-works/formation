@@ -2,9 +2,16 @@
 
 Keep the chief, aide and captains in the existing user-owned desktop chats the admiral assigned. A headless captain or aide is possible when the admiral requests one. A collaboration subagent is a child of its spawning session. Record which type each seat actually is. Creating a new sidebar chat requires the admiral’s explicit request for a new chat. A missing desktop seat stays unstaffed until bound or explicitly created.
 
-For authorized headless work use the collaboration tools exposed by the host. The captain recruits its workers, or follows the admiral’s explicit chain. For example, an assigned Sol captain can start a Terra sergeant who starts a Luna sentry if nesting and capacity allow. Respect available agent slots, depth, model choices and effort. Use the precise supported model ID and permitted fork mode when a model was specified.
+Use these Codex defaults when staffing a seat or calling in reinforcement. An explicit assignment from the admiral takes precedence.
 
-Otherwise inherit the configured model and effort. Report unavailable seats or models. Claude’s model ladder and detach flags do not apply.
+| Rank | Model | Reasoning effort |
+|---|---|---|
+| Chief | Sol or Astra | As configured in the chief’s chat |
+| Captain | Sol | High |
+| Lieutenant | Sol | Medium |
+| Sergeant | Terra | Medium for routine work, high for a difficult repair |
+
+For authorized headless work, resolve the rank to an available model ID and pass the model and effort explicitly to `spawn_agent`. Use `fork_turns="none"` when the host requires a fresh fork for overrides. This applies when the chief spawns a reinforcement on a captain’s behalf as well. If the requested model or effort is unavailable, report the gap before staffing the seat. Ranks without a listed default inherit the configured model and effort unless the admiral assigns them.
 
 - Start with `spawn_agent`, giving each child a task name, the filled seat card, authority, provider constraints, record and reader. A fresh fork needs the full seat card. Save the returned collaboration path. A subordinate reports with `send_message`; a parent can use `wait_agent` while its turn is active. Use `followup_task` to give an idle child another order. Confirm actual staffing from tool results.
 - Resolve desktop addresses from assigned chat IDs. Use an authorized same-host chat messaging tool if exposed, collaboration tools (`spawn_agent`, `send_message`, `wait_agent`, `followup_task`) inside a Codex tree, and Formation mail for cross-provider seats in the same local room.
