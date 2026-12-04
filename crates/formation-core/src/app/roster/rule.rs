@@ -37,15 +37,6 @@ pub enum Error {
     Invalid(&'static str),
 }
 
-/// Validate version, seat identity, workspace ownership and route references.
-///
-/// # Errors
-/// Returns a diagnostic when the draft is malformed or inconsistent.
-pub fn check(bytes: &[u8]) -> Result<Summary, Error> {
-    let roster = formation_store::decode(bytes)?;
-    validate(&roster)
-}
-
 pub(super) fn validate(roster: &formation_store::Roster) -> Result<Summary, Error> {
     if !matches!(roster.version, 1 | 2) {
         return Err(Error::Invalid("expected roster version 1 or 2"));
