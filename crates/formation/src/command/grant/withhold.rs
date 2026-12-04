@@ -38,7 +38,8 @@ pub(super) struct Withhold {
 }
 
 pub(super) fn run(env: &Env, args: Withhold, queue: &dyn Fn(&str) -> bool) -> ExitCode {
-    let cmd = grant::Command::Withhold {
+    let cmd = grant::Command::Set {
+        effect: grant::GrantEffect::Withhold,
         to: args.to,
         class: args.class,
         workspace: args.workspace,

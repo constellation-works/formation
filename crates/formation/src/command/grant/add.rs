@@ -40,7 +40,8 @@ pub(super) struct Add {
 }
 
 pub(super) fn run(env: &Env, args: Add, queue: &dyn Fn(&str) -> bool) -> ExitCode {
-    let cmd = grant::Command::Add {
+    let cmd = grant::Command::Set {
+        effect: grant::GrantEffect::Grant,
         to: args.to,
         class: args.class,
         workspace: args.workspace,

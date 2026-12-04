@@ -383,7 +383,8 @@ fn audit_metadata_redacts_grant_inputs_and_keeps_the_target_identifier() {
     use crate::runtime::{App, AuditAction};
 
     let queue = |_: &str| false;
-    let add_cmd = Command::Add {
+    let add_cmd = Command::Set {
+        effect: GrantEffect::Grant,
         to: "chief".to_owned(),
         class: "direction".to_owned(),
         workspace: "all".to_owned(),
@@ -403,6 +404,31 @@ fn audit_metadata_redacts_grant_inputs_and_keeps_the_target_identifier() {
                 ("limit", AuditInput::Redacted),
                 ("lifetime", AuditInput::Redacted),
                 ("source", AuditInput::Redacted),
+            ],
+        ))
+    );
+
+    let withhold_cmd = Command::Set {
+        effect: GrantEffect::Withhold,
+        to: "captain".to_owned(),
+        class: "land".to_owned(),
+        workspace: "site".to_owned(),
+        limit: None,
+        lifetime: "day".to_owned(),
+        source: None,
+        queue: &queue,
+    };
+    assert_eq!(
+        GrantApp::audit(&withhold_cmd),
+        Some(AuditAction::new(
+            "grant withhold",
+            [
+                ("to", AuditInput::Redacted),
+                ("class", AuditInput::Redacted),
+                ("workspace", AuditInput::Redacted),
+                ("limit", AuditInput::Absent),
+                ("lifetime", AuditInput::Redacted),
+                ("source", AuditInput::Absent),
             ],
         ))
     );
