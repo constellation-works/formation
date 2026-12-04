@@ -97,8 +97,10 @@ fn replacing_keeps_fingerprints_and_removal_forgets_them() -> Result<(), Box<dyn
     store.write(|tx| {
         assert_eq!(tx.watch().remove("alpha", "ci")?, Some(2));
         assert_eq!(tx.watch().remove("alpha", "ci")?, None);
-        assert!(!tx.watch().is_handed("alpha", "ci", "fp-1")?);
-        assert!(tx.watch().is_handed("beta", "ci", "fp-1")?);
+        assert!(tx.watch().remembered("alpha", "ci")?.is_empty());
+        let beta = tx.watch().remembered("beta", "ci")?;
+        assert_eq!(beta.len(), 1);
+        assert_eq!(beta[0].fingerprint, "fp-1");
         assert!(tx.watch().record_failure("alpha", "ci", "again", 300)?);
         Ok(())
     })?;
