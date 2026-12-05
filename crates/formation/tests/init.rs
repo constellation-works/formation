@@ -64,14 +64,17 @@ fn init_scaffolds_each_provider_and_preserves_edits() {
     let root = TempRoot::new("FORMATION").unwrap();
     let home = root.home();
     for dir in [".claude", ".codex", ".gemini"] {
-        std::fs::create_dir_all(home.join(dir)).unwrap();
+        make_dir(&home.join(dir), 0o755);
     }
     std::fs::write(
         home.join(".claude/settings.json"),
         r#"{"model":"opus","hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}]}]}}"#,
     )
     .unwrap();
-    std::fs::create_dir_all(home.join(".formation/rooms/g-1")).unwrap();
+    set_mode(&home.join(".claude/settings.json"), 0o644);
+    make_dir(&home.join(".formation"), 0o700);
+    make_dir(&home.join(".formation/rooms"), 0o700);
+    make_dir(&home.join(".formation/rooms/g-1"), 0o700);
     std::fs::write(home.join(".formation/rooms/g-1/keep"), "room").unwrap();
 
     let first = init(&root, &[]);
@@ -144,14 +147,86 @@ fn init_scaffolds_each_provider_and_preserves_edits() {
 fn init_skips_a_provider_with_the_plugin_installed() {
     let root = TempRoot::new("FORMATION").unwrap();
     let home = root.home();
+    make_dir(&home.join(".claude"), 0o755);
     std::fs::create_dir_all(home.join(".claude/plugins")).unwrap();
     std::fs::write(
         home.join(".claude/plugins/installed_plugins.json"),
         r#"{"version":2,"plugins":{"formation@formation-local":[]}}"#,
     )
     .unwrap();
+    set_mode(&home.join(".claude/plugins/installed_plugins.json"), 0o644);
     let report = init(&root, &[]);
     assert_eq!(report["providers"][0]["status"], "skipped");
     assert!(!home.join(".claude/settings.json").exists());
     assert!(!home.join(".claude/skills").exists());
+}
+
+/// Create the directory `path` with exactly `mode`, so a fixture does not depend on the umask.
+fn make_dir(path: &Path, mode: u32) {
+    std::fs::create_dir_all(path).unwrap();
+    set_mode(path, mode);
+}
+
+fn set_mode(path: &Path, mode: u32) {
+    let permissions = std::os::unix::fs::PermissionsExt::from_mode(mode);
+    std::fs::set_permissions(path, permissions).unwrap();
+}
+
+/// The report entry for `name`: `claude`, `codex` or `antigravity`.
+fn provider<'a>(report: &'a Value, name: &str) -> &'a Value {
+    report["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|provider| provider["provider"] == name)
+        .unwrap()
+}
+
+/// A provider directory writable by group or other users is refused, never read as absent: the
+/// auto path reports it as skipped with the refusal and still installs the provider beside it.
+#[test]
+fn init_reports_a_refused_provider_directory_beside_an_installed_one() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    make_dir(&home.join(".claude"), 0o775);
+    make_dir(&home.join(".codex"), 0o755);
+
+    let report = init(&root, &[]);
+    let claude = provider(&report, "claude");
+    assert_eq!(claude["status"], "skipped", "{report}");
+    assert_eq!(
+        claude["reason"],
+        "refusing <home>/.claude: it is writable by group or other users"
+    );
+    assert_eq!(provider(&report, "codex")["status"], "installed");
+    assert!(!home.join(".claude/skills").exists());
+    assert!(!home.join(".claude/settings.json").exists());
+    assert!(home.join(".codex/hooks.json").exists());
+}
+
+/// When every provider directory found is refused, the auto path fails with each refusal named
+/// and creates nothing, rather than reporting that no provider was found.
+#[test]
+fn init_fails_with_each_refusal_when_no_provider_can_install() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    make_dir(&home.join(".claude"), 0o775);
+    make_dir(&home.join(".codex"), 0o775);
+
+    let output: Output = root
+        .command(env!("CARGO_BIN_EXE_formation"))
+        .args(["init", "--json"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = std::str::from_utf8(&output.stderr).unwrap();
+    let error: Value =
+        serde_json::from_str(&stderr.trim_end().replace(home.to_str().unwrap(), "<home>")).unwrap();
+    assert_eq!(error["code"], "init_conflict");
+    assert_eq!(
+        error["error"],
+        "refusing <home>/.claude: it is writable by group or other users; \
+         refusing <home>/.codex: it is writable by group or other users"
+    );
+    assert!(!home.join(".formation").exists());
 }

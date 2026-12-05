@@ -25,7 +25,7 @@ The CLI handler embeds `plugin/skills/formation/**`, `plugin/hooks/claude.json`,
 
 ## 2. Providers and targets
 
-Without `--provider`, `init` installs for each provider whose directory exists (`~/.claude`, `~/.codex`, `~/.gemini`); with none found it refuses with `no_provider`. Targets are user scope, matching the plugins:
+Without `--provider`, `init` installs for each provider whose directory exists (`~/.claude`, `~/.codex`, `~/.gemini`). Only a missing directory is absent. A directory that exists but is refused (writable by group or other users, see [4_decisions.md](4_decisions.md)) is held back: it is reported as `skipped` with the refusal beside the providers that install, and when none can install the command fails with the refusal (`init_conflict`). With no directory found it refuses with `no_provider`. Targets are user scope, matching the plugins:
 
 | Provider | Skill | Hooks |
 | --- | --- | --- |
