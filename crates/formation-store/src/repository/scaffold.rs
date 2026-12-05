@@ -15,6 +15,8 @@
 )]
 
 use cw_base::Error;
+use std::ffi::OsString;
+use std::fs::{File, Metadata};
 use std::io::{self, Read};
 use std::path::Path;
 use std::time::Duration;
@@ -24,7 +26,7 @@ use crate::error::Failure;
 /// Largest provider file `formation init` reads or merges.
 const READ_CAP: u64 = 4 * 1024 * 1024;
 
-/// How long `formation init` waits for another run's lock.
+/// How long init and update wait for another run's lock.
 const LOCK_WAIT: Duration = Duration::from_secs(10);
 
 /// What a scaffold path holds now.
@@ -50,6 +52,14 @@ pub enum Entry {
 /// An exclusive hold on `formation init` for one Formation home.
 pub struct ScaffoldLock {
     _lock: cw_fs::Lock,
+}
+
+/// The destination and file version observed while reading the executable.
+pub struct ReplacementTarget<'a> {
+    path: &'a Path,
+    metadata: Metadata,
+    // Keep the inode alive through commit even if the path stops naming it.
+    _file: File,
 }
 
 /// Inspect `path` without following a link. A regular file is read, up to 4 MiB.
@@ -93,12 +103,57 @@ pub fn inspect(path: &Path) -> Result<Entry, Error> {
 /// # Errors
 /// Refused for a link, a non-file or a file over `cap`; I/O when it cannot be read.
 pub fn read(path: &Path, cap: u64) -> Result<Vec<u8>, Error> {
-    let meta =
+    let (file, _) = open_regular(path)?;
+    read_capped(path, &file, cap)
+}
+
+/// Read the executable and retain the file version that supplied the bytes.
+///
+/// # Errors
+/// Refused if the destination changes during the read or file identity is unavailable on the
+/// platform. Also returns the errors from [`read`].
+pub fn read_for_replace(path: &Path, cap: u64) -> Result<(Vec<u8>, ReplacementTarget<'_>), Error> {
+    if !cfg!(unix) {
+        return Err(refused(
+            path,
+            "cannot be verified for replacement on this platform",
+        ));
+    }
+    let (file, metadata) = open_regular(path)?;
+    let opened = file
+        .metadata()
+        .map_err(|source| io_error("inspect", path, source))?;
+    if !same_file_version(&metadata, &opened) {
+        return Err(refused(path, "changed while opening it"));
+    }
+    let bytes = read_capped(path, &file, cap)?;
+    let after = file
+        .metadata()
+        .map_err(|source| io_error("inspect", path, source))?;
+    if !same_file_version(&metadata, &after) {
+        return Err(refused(path, "changed while reading it"));
+    }
+    Ok((
+        bytes,
+        ReplacementTarget {
+            path,
+            metadata,
+            _file: file,
+        },
+    ))
+}
+
+fn open_regular(path: &Path) -> Result<(File, Metadata), Error> {
+    let metadata =
         std::fs::symlink_metadata(path).map_err(|source| io_error("inspect", path, source))?;
-    if !meta.file_type().is_file() {
+    if !metadata.is_file() {
         return Err(refused(path, "is not a regular file"));
     }
-    let file = std::fs::File::open(path).map_err(|source| io_error("read", path, source))?;
+    let file = File::open(path).map_err(|source| io_error("read", path, source))?;
+    Ok((file, metadata))
+}
+
+fn read_capped(path: &Path, file: &File, cap: u64) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::new();
     file.take(cap.saturating_add(1))
         .read_to_end(&mut bytes)
@@ -183,12 +238,50 @@ pub fn chmod(path: &Path, mode: u32) -> Result<(), Error> {
     set_mode(path, mode)
 }
 
-/// Rename `from` over `to` in one step; both must be on the same filesystem.
+/// Rename `from` over the observed target, on the same filesystem. Lock just the compare and
+/// rename, so two updates based on the same file cannot both commit. Returns `false` when the
+/// destination is gone or has changed. The lock file stays beside the destination.
 ///
 /// # Errors
-/// I/O when the rename fails.
-pub fn rename(from: &Path, to: &Path) -> Result<(), Error> {
-    std::fs::rename(from, to).map_err(|source| io_error("replace", to, source))
+/// Busy when another update holds the lock past the deadline. I/O or refusal when the lock,
+/// inspection or rename fails.
+pub fn rename(from: &Path, target: &ReplacementTarget<'_>) -> Result<bool, Error> {
+    let to = target.path;
+    let name = to
+        .file_name()
+        .ok_or_else(|| refused(to, "has no file name"))?;
+    let mut lock_name = OsString::from(".");
+    lock_name.push(name);
+    lock_name.push(".update.lock");
+    let _lock = cw_fs::Lock::acquire(&to.with_file_name(lock_name), "formation update", LOCK_WAIT)
+        .map_err(|source| Error::new(source.kind(), "update_lock", source))?;
+    let current = match std::fs::symlink_metadata(to) {
+        Ok(metadata) => metadata,
+        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => return Err(io_error("inspect", to, source)),
+    };
+    if !current.is_file() || !same_file_version(&target.metadata, &current) {
+        return Ok(false);
+    }
+    std::fs::rename(from, to).map_err(|source| io_error("replace", to, source))?;
+    Ok(true)
+}
+
+#[cfg(unix)]
+fn same_file_version(left: &Metadata, right: &Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    left.dev() == right.dev()
+        && left.ino() == right.ino()
+        && left.len() == right.len()
+        && left.mtime() == right.mtime()
+        && left.mtime_nsec() == right.mtime_nsec()
+        && left.ctime() == right.ctime()
+        && left.ctime_nsec() == right.ctime_nsec()
+}
+
+#[cfg(not(unix))]
+fn same_file_version(_: &Metadata, _: &Metadata) -> bool {
+    false
 }
 
 /// The absolute path of `path` with every link resolved.

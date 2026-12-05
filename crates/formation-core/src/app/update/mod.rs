@@ -370,7 +370,9 @@ fn replace(
     // Ownership needs this version's published digest; a fetch failure is an error, never a
     // verdict. Nothing is written before `--check` returns.
     let installed = expected_digest(cmd.host, curl, current, asset)?;
-    let running = digest(&scaffold::read(binary, BINARY_CAP)?);
+    let (bytes, destination) = scaffold::read_for_replace(binary, BINARY_CAP)?;
+    let running = digest(&bytes);
+    drop(bytes);
     if installed.as_deref() != Some(running.as_str()) {
         let why = if installed.is_some() {
             format!(
@@ -411,7 +413,15 @@ fn replace(
             ));
         }
         scaffold::chmod(&staging.0, 0o755)?;
-        scaffold::rename(&staging.0, binary)?;
+        if !scaffold::rename(&staging.0, &destination)? {
+            return Err(refused(
+                "update_conflict",
+                format!(
+                    "{} changed during update and was left as found. Rerun `formation update`.",
+                    binary.display()
+                ),
+            ));
+        }
         report.action = Action::Replaced;
         Ok(())
     })();

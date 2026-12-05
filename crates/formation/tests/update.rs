@@ -10,7 +10,7 @@
 use cw_testkit::{Goldens, TempRoot};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 const ASSET: &str = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
@@ -26,6 +26,7 @@ const ASSET: &str = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
 /// Serves `<url after /download/>` from `$HOME/releases/`. With `--output` it fails like
 /// `curl --fail` on a missing file; otherwise it prints the body and the `--write-out` status.
 /// `$HOME/offline` makes every request fail like a dropped connection.
+/// An asset's optional `.before-download` script runs before the copy, with the install directory.
 const FAKE_CURL: &str = r#"#!/bin/sh
 [ -e "$HOME/offline" ] && { echo "Could not resolve host: github.com" >&2; exit 6; }
 out=
@@ -36,6 +37,9 @@ done
 file="$HOME/releases/${1#*/download/}"
 if [ -n "$out" ]; then
     [ -f "$file" ] || { echo "The requested URL returned error: 404" >&2; exit 22; }
+    if [ -x "$file.before-download" ]; then
+        "$file.before-download" "${out%/*}" || exit 1
+    fi
     cp "$file" "$out"
 elif [ -f "$file" ]; then
     cat "$file"; printf '\n200'
@@ -65,6 +69,15 @@ fn release(home: &Path, version: &str, asset: &[u8], digest: &str) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(ASSET), asset).unwrap();
     std::fs::write(dir.join(format!("{ASSET}.sha256")), format!("{digest}\n")).unwrap();
+}
+
+fn before_download(root: &TempRoot, version: &str, script: &str) {
+    let path = root
+        .home()
+        .join("releases")
+        .join(format!("v{version}"))
+        .join(format!("{ASSET}.before-download"));
+    executable(&path, script.as_bytes());
 }
 
 /// A temp root with the fake curl on `PATH` and a copy of the built binary published as the
@@ -116,7 +129,9 @@ fn update_check_reports_without_changing_anything() {
 #[test]
 fn update_replaces_a_release_binary_and_converges_init() {
     let (root, binary) = installed();
-    std::fs::create_dir_all(root.home().join(".claude")).unwrap();
+    let claude = root.home().join(".claude");
+    std::fs::create_dir(&claude).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let init = root
         .command(&binary)
         .args(["init", "--json"])
@@ -136,6 +151,82 @@ fn update_replaces_a_release_binary_and_converges_init() {
     assert_eq!(report["owner"], "release");
     assert_eq!(report["init"]["changed"], false);
     assert_eq!(std::fs::read(&binary).unwrap(), NEW_RELEASE.as_bytes());
+}
+
+/// Even a different file with identical bytes is a change of destination.
+#[test]
+fn update_preserves_a_replaced_destination() {
+    let (root, binary) = installed();
+    let built = std::fs::read(&binary).unwrap();
+    let replacement = binary.with_file_name("replacement");
+    executable(&replacement, &built);
+    let inode = std::fs::metadata(&replacement).unwrap().ino();
+    release(
+        &root.home(),
+        "9.9.9",
+        NEW_RELEASE.as_bytes(),
+        &sha256(NEW_RELEASE.as_bytes()),
+    );
+    before_download(
+        &root,
+        "9.9.9",
+        "#!/bin/sh\nmv -f \"$1/replacement\" \"$1/formation\"\n",
+    );
+
+    let output = update(&root, &binary, &["--version", "9.9.9", "--json"]);
+    assert!(!output.status.success(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "update_conflict", "{error}");
+    assert_eq!(std::fs::metadata(&binary).unwrap().ino(), inode);
+    assert_eq!(std::fs::read(&binary).unwrap(), built);
+    let mut leftovers: Vec<_> = std::fs::read_dir(binary.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    leftovers.sort();
+    assert_eq!(leftovers, [".formation.update.lock", "formation"]);
+}
+
+/// Complete a newer update from the older update's download, before the older commit.
+fn overlapping_updates(root: &TempRoot, binary: &Path, other_name: &str) -> std::process::Output {
+    let older = b"#!/bin/sh\n# Older fixture release\n";
+    release(&root.home(), "9.9.8", older, &sha256(older));
+    release(
+        &root.home(),
+        "9.9.9",
+        NEW_RELEASE.as_bytes(),
+        &sha256(NEW_RELEASE.as_bytes()),
+    );
+    before_download(
+        root,
+        "9.9.8",
+        &format!("#!/bin/sh\nexec \"$1/{other_name}\" update --version 9.9.9 --json >/dev/null\n"),
+    );
+    update(root, binary, &["--version", "9.9.8", "--json"])
+}
+
+#[test]
+fn update_conflicts_with_an_overlapping_update_to_the_same_install() {
+    let (root, binary) = installed();
+    let output = overlapping_updates(&root, &binary, "formation");
+    assert!(!output.status.success(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "update_conflict", "{error}");
+    assert_eq!(std::fs::read(&binary).unwrap(), NEW_RELEASE.as_bytes());
+}
+
+#[test]
+fn update_allows_an_overlapping_update_to_another_install() {
+    let (root, binary) = installed();
+    let other = binary.with_file_name("other-formation");
+    std::fs::copy(&binary, &other).unwrap();
+    let output = overlapping_updates(&root, &binary, "other-formation");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        std::fs::read(&binary).unwrap(),
+        b"#!/bin/sh\n# Older fixture release\n"
+    );
+    assert_eq!(std::fs::read(&other).unwrap(), NEW_RELEASE.as_bytes());
 }
 
 /// A download that does not match its published SHA-256 replaces nothing.
