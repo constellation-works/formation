@@ -566,16 +566,17 @@ fn update_reports_pending_when_npm_binary_cannot_be_materialized() {
     );
     executable(&root.bin().join("npm"), npm.as_bytes());
     let output = update(&root, &binary, &["--version", "9.9.9", "--json"]);
-    assert!(output.status.success(), "{output:?}");
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["action"], "report");
-    assert_eq!(report["changed"], true);
-    assert!(
-        report["next"]
-            .to_string()
-            .contains("binary and hooks are pending")
-    );
-    assert!(report.get("init").is_none());
+    assert!(!output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty());
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "update_npm_verify");
+    let message = error["error"].as_str().unwrap();
+    assert!(message.contains("npm installed package @orbit-tools/formation@9.9.9"));
+    assert!(message.contains("binary verification failed"));
+    assert!(message.contains("skill and hook convergence is pending"));
+    assert!(message.contains("npm install -g @orbit-tools/formation@9.9.9"));
+    assert!(message.contains("formation --version"));
+    assert!(message.contains("formation update"));
     assert!(!binary.exists());
 }
 
