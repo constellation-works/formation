@@ -288,10 +288,6 @@ fn npm(
     let spec = format!("{NPM_PACKAGE}@{target}");
     let command = format!("npm install -g {spec}");
     report.command = Some(command.clone());
-    if cmd.check {
-        report.action = Action::WouldNpmInstall;
-        return Ok(());
-    }
     let Some(npm) = composition::find_program(env, "npm") else {
         report.action = Action::Report;
         report.next.push(format!(
@@ -316,6 +312,10 @@ fn npm(
             "npm package binary is not at the supported path; nothing was installed. Run `{command}` with the npm that owns {}.",
             binary.display()
         ));
+        return Ok(());
+    }
+    if cmd.check {
+        report.action = Action::WouldNpmInstall;
         return Ok(());
     }
     cmd.host
