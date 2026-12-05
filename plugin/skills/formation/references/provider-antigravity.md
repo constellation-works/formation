@@ -9,6 +9,19 @@ Antigravity is a supported roster host with the wire value `antigravity`. Includ
 - An unnamed `formation mail join` looks up open Scribe groups for the conversation. That lookup is not verified for Antigravity, because its test uses a Claude session id. If Scribe is unavailable or the seat is ambiguous, use the explicit form.
 - Joining a seat that another session holds takes it over and reports `rebound: true`.
 
+## Session title
+
+- On its first turn, an Antigravity seat retitles its own conversation to the `title` on its seat card (`<seat>: <short role or scope>`) through `ConversationService/UpdateConversation` (Antigravity's `conversations` skill):
+  ```sh
+  curl -sS -X POST \
+    "http://$ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/UpdateConversation" \
+    -H "Content-Type: application/json" \
+    -H "Connect-Protocol-Version: 1" \
+    -H "x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN" \
+    -d '{"conversationId": "'"$ANTIGRAVITY_CONVERSATION_ID"'", "annotations": {"title": "<seat>: <short role or scope>"}}'
+  ```
+- If the sandbox blocks localhost HTTP, rerun only that command outside the sandbox; if `ANTIGRAVITY_LS_ADDRESS` or `ANTIGRAVITY_CONVERSATION_ID` is unset, skip retitling and note it once to your parent or the admiral.
+
 ## Hook delivery
 
 `plugin/hooks.json` names one hook, `formation`, with two synchronous handlers. Each runs one `formation hook` command.
@@ -46,4 +59,5 @@ These capabilities are unavailable or unqualified for Antigravity. Do not claim 
 | Subagent hook identity | Not known | None |
 | `invoke_subagent` and `send_message` with seat mail | Not exercised | None |
 | Roster host `antigravity` | Supported | `Host::Antigravity` in `crates/formation-store/src/contract/roster.rs` |
+| Self-retitling via `ConversationService/UpdateConversation` | Verified in a live conversation | Returned updated `annotations.title` for `ANTIGRAVITY_CONVERSATION_ID` |
 | Idle wake and blocking-request desktop notification | Not available | See Not available |
