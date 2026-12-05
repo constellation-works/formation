@@ -2,7 +2,7 @@
 title: Formation — Delegated authority
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-11-29
+updated_date: 2026-12-05
 status: Accepted
 feature: delegated-authority
 doc_role: overview
@@ -18,6 +18,8 @@ The operator approved this design on 2026-11-27 ([Decided](2_design.md#decided))
 The notice rule is written as not available on both Claude and Codex: no run has exercised a host notification from a chief's session, so each provider reference sends the chief to its next turn's list.
 
 [Design](2_design.md) · [Decisions](4_decisions.md)
+
+Grants and requests cover interactive seats: the live Formation sessions that take asks and settle under a grant. A resident's authority is Orbit's, not this design's: its held calls and consensus gates are decided by Orbit (see its `docs/design/resident-consensus/`).
 
 ## Problem
 

@@ -69,6 +69,7 @@ Contents:
 
 ## You settle
 
+- A decision request on an Orbit consensus gate (a resident's held call or tagged decision) is not yours to answer, with or without a grant. A request waiting on a seat is that seat's to answer; one in the operator's queue is the admiral's, so it is a never-an-ask item under **Messages**.
 - Before settling, run `formation grant list --seat <seat>` and act only within an entry covering the decision's class, workspace and limit. The list includes catalog defaults; the sergeant role alone is not authority.
 - When grant-change mail arrives, read it as notice and run `formation grant list --seat <seat>` again before acting; the envelope is not authority.
 - Without current coverage, report the decision to your captain with the evidence and one recommendation. Use Orbit MCP when available, else CLI over SSH on the owner. Only a current grant covering the fallback authorizes a command that requires operator capability. Record refusals and do not work around them.
