@@ -135,6 +135,85 @@ fn update_check_reports_without_changing_anything() {
     );
 }
 
+/// A malformed `--version` is a usage error: exit 2 in both modes, without
+/// consulting the release host or changing any state.
+#[test]
+fn update_rejects_malformed_version_as_usage() {
+    for raw in ["bogus", "1.2", "1.2.3.4", "1.02.3", "1.2.3-pre", "v", ""] {
+        // JSON mode, offline so any host consult would fail differently.
+        let (root, binary) = installed();
+        let built = std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap();
+        std::fs::write(root.home().join("offline"), b"").unwrap();
+        let output = update(&root, &binary, &["--version", raw, "--json"]);
+        assert_eq!(output.status.code(), Some(2), "{raw:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{raw:?}: {output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "update_version", "{raw:?}: {error}");
+        let message = error["error"].as_str().unwrap();
+        assert!(message.contains("invalid version"), "{raw:?}: {message:?}");
+        assert!(message.contains("pass X.Y.Z"), "{raw:?}: {message:?}");
+        if !raw.is_empty() {
+            assert!(message.contains(raw), "{raw:?}: {message:?}");
+        }
+        // Nothing was read from the release host and nothing changed.
+        let entries: Vec<_> = std::fs::read_dir(binary.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, ["formation"], "{raw:?}");
+        assert!(!root.home().join(".formation").exists(), "{raw:?}");
+        assert_eq!(std::fs::read(&binary).unwrap(), built, "{raw:?}");
+
+        // Human mode reports the same usage diagnostic on one stderr line.
+        let (root, binary) = installed();
+        let built = std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap();
+        std::fs::write(root.home().join("offline"), b"").unwrap();
+        let output = root
+            .command(&binary)
+            .env("FORMATION_FORMAT", "human")
+            .arg("update")
+            .arg("--version")
+            .arg(raw)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{raw:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{raw:?}: {output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(stderr.starts_with("error: "), "{raw:?}: {stderr:?}");
+        assert!(stderr.contains("invalid version"), "{raw:?}: {stderr:?}");
+        assert!(stderr.contains("pass X.Y.Z"), "{raw:?}: {stderr:?}");
+        assert_eq!(stderr.lines().count(), 1, "{raw:?}: {stderr:?}");
+        let entries: Vec<_> = std::fs::read_dir(binary.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, ["formation"], "{raw:?}");
+        assert!(!root.home().join(".formation").exists(), "{raw:?}");
+        assert_eq!(std::fs::read(&binary).unwrap(), built, "{raw:?}");
+    }
+}
+
+/// `vX.Y.Z` stays accepted alongside `X.Y.Z`; genuine failures keep exit 1.
+#[test]
+fn update_accepts_v_prefixed_version_and_keeps_failure_exit_1() {
+    let (root, binary) = installed();
+    let output = update(
+        &root,
+        &binary,
+        &["--check", "--version", "v0.0.1", "--json"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["target"], "0.0.1", "{report}");
+
+    let (root, binary) = installed();
+    std::fs::write(root.home().join("offline"), b"").unwrap();
+    let output = update(&root, &binary, &["--version", "9.9.9", "--json"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "update_download", "{error}");
+}
+
 /// The human report does not promise to replace an unverified target.
 #[test]
 fn update_check_marks_missing_target_unverified_for_humans() {
