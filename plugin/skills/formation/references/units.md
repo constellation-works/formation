@@ -10,7 +10,7 @@
 
 `formation` alone staffs chief and aide. `formation squad orbit, solo scribe` requests two units. `formation add duo site` adds a workspace. `formation trio scribe` resizes the existing unit. `formation add specialist standards` requests a standing adviser. `formation-complete` applies to the chief’s shift or, in a captain’s chat, that unit.
 
-Names are lowercase letters, digits and hyphens, at most 24 characters. Use `0-chief`, `0-advisor`, `0-aide`, `<ws>-0-capt`, `<ws>-1-lt`, `<ws>-1-sgt`, `<ws>-1-sentry` and `1-spec-<subject>`. A second lieutenant is `<ws>-1-lt2`. The Constellation aliases for constellation, orbit-decision-mail and constellation-site are const, odm and site. Record any other alias with its full workspace. Title a visible chat with the seat name followed by a short duty.
+Names are lowercase letters, digits and hyphens, at most 24 characters. Use `0-chief`, `0-advisor`, `0-aide`, `<ws>-0-capt`, `<ws>-1-lt`, `<ws>-1-sgt`, `<ws>-1-sentry` and `1-spec-<subject>`. A second lieutenant is `<ws>-1-lt2`. A house file records the coordination workspace and the aliases a long workspace name needs, each with its full workspace. Title a visible chat with the seat name followed by a short duty.
 
 The admiral ranks above the chief. The admiral is a person, never a session: the one who gives the formation order and holds classes with no other current entry, including the two classes that can never be granted.
 

@@ -29,6 +29,7 @@ Contents:
 - When the same failure shows up a second time, file a friction with both task ids.
 - When your captain rules that something is not to be raised again, or you settle an item that will keep reappearing, send your sentry `mute <kind> | <id or host> | <until>` so the next read drops it.
 - **Watch control:** when you learn work is starting (a drain, an order or a PR the captain wants watched), send your sentry `watch` (or run `formation watch resume <name> --to <seat>` directly with no sentry). When your captain says no work is expected, send `rest` (or run `formation watch pause <name> --to <seat>`). Use `formation watch check`, `add`, `list` and `remove` for ad hoc watches.
+- **Shared reader:** `formation watch run` serves every unit in the room. Pause only this unit's own watches (`formation watch pause <name> --to <seat>`) when its work stops; never stop the shared room reader for one unit, since `formation watch stop` is for a full shift close.
 - **With no sentry:** watch mail reaches you directly; keep your mute list in `<seat_dir>/mute` (for items returning under a new fingerprint). While repair mode is off, `ci` reads only the base branch, so a PR the drain left red reaches you via attention or your captain.
   - Keep your provider's periodic wake (for Claude, background `sleep 3000` so the Stop hold renews); on each wake check `formation watch list`, read the digest kinds (`friction_untriaged`, `notice_open`, `review_waiting`) and send held asks. A stopped drain, a run holding a claim or a red PR left by the drain is a **now** ask.
 
