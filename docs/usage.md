@@ -2,7 +2,7 @@
 type: guide
 summary: Command-by-command use of roster checks, the plugin install, the mailbox, hooks, watches and delegated authority.
 created_date: 2026-11-24
-updated_date: 2026-12-04
+updated_date: 2026-12-05
 ---
 
 # Checking a shift roster
@@ -70,7 +70,7 @@ The host pipes its event JSON to the command on stdin (up to 1 MiB). Use the pai
 
 | Host | Prompt command | Stop command |
 | --- | --- | --- |
-| Claude Code | `formation hook --provider claude --event user-prompt` | `formation hook --provider claude --event stop --hold 30` |
+| Claude Code | `formation hook --provider claude --event user-prompt` | `formation hook --provider claude --event stop --hold 3300` |
 | Codex | `formation hook --provider codex --event user-prompt` | `formation hook --provider codex --event stop` |
 | Antigravity | `formation hook --provider antigravity --event user-prompt` | `formation hook --provider antigravity --event stop` |
 
