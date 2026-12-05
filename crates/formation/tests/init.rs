@@ -204,6 +204,54 @@ fn init_reports_a_refused_provider_directory_beside_an_installed_one() {
     assert!(home.join(".codex/hooks.json").exists());
 }
 
+/// A plugin-managed provider cannot mask a refusal or cause home creation.
+#[test]
+fn init_refuses_when_other_providers_are_plugin_managed() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    make_dir(&home.join(".claude"), 0o775);
+    make_dir(&home.join(".codex"), 0o755);
+    let config = home.join(".codex/config.toml");
+    let contents = "[plugins.\"formation@local\"]\nenabled = true\n";
+    std::fs::write(&config, contents).unwrap();
+    set_mode(&config, 0o644);
+    make_dir(&home.join(".gemini"), 0o755);
+    make_dir(&home.join(".gemini/config/plugins/formation"), 0o755);
+
+    let output = root
+        .command(env!("CARGO_BIN_EXE_formation"))
+        .args(["init", "--json"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "init_conflict");
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("writable by group or other users")
+    );
+    assert!(!home.join(".formation").exists());
+    assert_eq!(std::fs::read_to_string(config).unwrap(), contents);
+    assert!(!home.join(".codex/hooks.json").exists());
+    assert!(!home.join(".claude/skills").exists());
+}
+
+/// An Antigravity plugin previously installed by init remains eligible beside a refusal.
+#[test]
+fn init_reconciles_owned_antigravity_beside_a_refusal() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    make_dir(&home.join(".gemini"), 0o755);
+    init(&root, &[]);
+    make_dir(&home.join(".claude"), 0o775);
+
+    let report = init(&root, &[]);
+    assert_eq!(provider(&report, "claude")["status"], "skipped");
+    assert_eq!(provider(&report, "antigravity")["status"], "installed");
+}
+
 /// When every provider directory found is refused, the auto path fails with each refusal named
 /// and creates nothing, rather than reporting that no provider was found.
 #[test]

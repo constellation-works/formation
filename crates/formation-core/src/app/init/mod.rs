@@ -262,6 +262,36 @@ fn select(roots: &InitRoots, named: &[HookProvider]) -> Result<Vec<Choice>, Erro
     }
     if choices
         .iter()
+        .any(|choice| matches!(choice, Choice::Held(..)))
+    {
+        let antigravity_owned = if choices
+            .iter()
+            .any(|choice| matches!(choice, Choice::Install(HookProvider::Antigravity)))
+            && matches!(scaffold::inspect(&roots.formation)?, scaffold::Entry::Dir)
+        {
+            Receipt::load(&roots.formation.join("init.json"))?
+                .0
+                .providers
+                .contains_key(provider::name(HookProvider::Antigravity))
+        } else {
+            false
+        };
+        let mut can_install = false;
+        for choice in &choices {
+            if let Choice::Install(provider) = choice {
+                let owned = *provider == HookProvider::Antigravity && antigravity_owned;
+                if provider::plugin_installed(roots, *provider, owned)?.is_none() {
+                    can_install = true;
+                    break;
+                }
+            }
+        }
+        if !can_install {
+            return Err(unselected(choices));
+        }
+    }
+    if choices
+        .iter()
         .any(|choice| matches!(choice, Choice::Install(_)))
     {
         return Ok(choices);
