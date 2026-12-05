@@ -166,12 +166,12 @@ def resolve_span(span, crate_dir, crate_src):
                 continue
             if rel == norm or rel == norm_noslash or rel.endswith("/" + norm) or rel.endswith("/" + norm_noslash):
                 return True
-            # Also match repo-relative suffix: crates/<crate>/src/<span>.
+            # Also match repo-relative suffix on a path-segment boundary: crates/<crate>/src/<span>.
             try:
                 repo_rel = p.relative_to(ROOT).as_posix()
             except ValueError:
                 continue
-            if repo_rel.endswith(norm) or repo_rel.endswith(norm_noslash):
+            if repo_rel == norm or repo_rel.endswith("/" + norm):
                 return True
     except OSError:
         pass
@@ -284,12 +284,10 @@ for crate in sorted(crates):
         if name in ("tests", "bin"):
             continue
         if entry.is_file() and entry.suffix == ".rs":
-            if f"{name}" in roots or name in ("lib.rs", "main.rs", "mod.rs"):
-                # lib.rs/main.rs are roots; mod.rs at src level is not a unit.
-                if name in ("lib.rs", "main.rs"):
-                    continue
-                if name == "mod.rs":
-                    continue
+            # Every lib/bin target root (default or custom) and src-level mod.rs is not a unit.
+            # The roots' first-line `//!` check runs over the targets below.
+            if name in roots or name == "mod.rs":
+                continue
             stem = entry.stem
             if stem in ("lib", "main", "mod", "tests", "bin"):
                 continue
