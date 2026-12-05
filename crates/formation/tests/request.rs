@@ -12,7 +12,7 @@
 #[allow(dead_code, reason = "this crate needs only the terminal helper")]
 mod support;
 
-use cw_testkit::TempRoot;
+use cw_testkit::{Goldens, TempRoot};
 use serde_json::{Value, json};
 use std::process::{Command, Output, Stdio};
 
@@ -1122,4 +1122,94 @@ fn parentless_pass_is_refused_and_retries_once_a_parent_is_set() {
             .iter()
             .any(|record| record["id"] == id)
     );
+}
+
+/// The holder a request command reports, or the code that refused it.
+fn holder_or_refusal(room: &Room, asker: &str, args: &[&str]) -> Result<String, String> {
+    let mut args = args.to_vec();
+    args.push("--json");
+    let out = room.request(Some(asker), &args);
+    if out.status.success() {
+        let opened: Value = serde_json::from_slice(&out.stdout).unwrap();
+        return Ok(opened["holder"].as_str().unwrap().to_owned());
+    }
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+    Err(error["code"].as_str().unwrap().to_owned())
+}
+
+/// One routing row: open as the seat, then pass a request the seat holds.
+///
+/// A subordinate that reports to the seat opens the request the seat then
+/// holds, so each row shows both the open and the pass for that seat alone.
+fn routing_row(role: &str, parent: Option<&str>) -> String {
+    const CHIEF_SEAT: &str = "chief";
+    const UPPER_SEAT: &str = "upper-chief";
+    const SUBJECT: &str = "subject";
+    const SEEDER: &str = "seeder";
+    let mut seats = vec![];
+    let (subject, seeder) = if role == "chief" {
+        seats.push(seat(SUBJECT, "chief", parent));
+        if parent.is_some() {
+            seats.push(seat(UPPER_SEAT, "chief", None));
+        }
+        (SUBJECT, seat(SEEDER, "captain", Some(SUBJECT)))
+    } else {
+        seats.push(seat(CHIEF_SEAT, "chief", None));
+        seats.push(seat(SUBJECT, role, parent));
+        (SUBJECT, seat(SEEDER, "worker", Some(SUBJECT)))
+    };
+    seats.push(seeder);
+    let names: Vec<&str> = seats
+        .iter()
+        .map(|seat| seat["name"].as_str().unwrap())
+        .collect();
+    let room = Room::new(&names);
+    room.apply(&roster(&seats));
+    let opened = holder_or_refusal(&room, subject, OPEN);
+    let seeded = room.json(Some(SEEDER), OPEN);
+    assert_eq!(seeded["holder"], subject, "{role} parent={parent:?}");
+    let id = seeded["id"].as_str().unwrap();
+    let passed = holder_or_refusal(&room, subject, &["pass", id]);
+    let parent = parent.map_or_else(|| "none".to_owned(), |name| format!("`{name}`"));
+    let label = |outcome: Result<String, String>| match outcome {
+        Ok(holder) => format!("`{holder}`"),
+        Err(code) => format!("refused `{code}`"),
+    };
+    format!(
+        "| {role} | {parent} | {} | {} |\n",
+        label(opened),
+        label(passed)
+    )
+}
+
+/// The per-role routing table the delegated-authority design embeds.
+///
+/// `scripts/check-request-routing-docs.py` compares the design's table with
+/// this golden; refresh both with `make goldens UPDATE=1` and `--write`.
+#[test]
+fn request_routing_golden() {
+    let mut table = String::from(
+        "| Seat | `reports_to` | `request open` holder | `request pass` holder |\n\
+         | --- | --- | --- | --- |\n",
+    );
+    for (role, parent) in [
+        ("chief", None),
+        ("chief", Some("upper-chief")),
+        ("captain", None),
+        ("captain", Some("chief")),
+        ("advisor", None),
+        ("advisor", Some("chief")),
+        ("aide", None),
+        ("aide", Some("chief")),
+        ("lieutenant", None),
+        ("lieutenant", Some("chief")),
+        ("worker", None),
+        ("worker", Some("chief")),
+    ] {
+        table.push_str(&routing_row(role, parent));
+    }
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+        .check("output/request-routing.txt", &table)
+        .unwrap();
 }

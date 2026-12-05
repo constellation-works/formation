@@ -115,10 +115,11 @@ test:
 # Goldens of the shipped surface (STD-01 R24): captured from the built binary.
 goldens:
 	@if $(CARGO) nextest --version >/dev/null 2>&1; then \
-		UPDATE_GOLDENS=$(if $(UPDATE),1,0) $(CARGO) nextest run -p $(BINARY) --test goldens $(LOCKED) --no-tests=fail; \
+		UPDATE_GOLDENS=$(if $(UPDATE),1,0) $(CARGO) nextest run -p $(BINARY) --test goldens --test request -E 'binary(goldens) | test(request_routing_golden)' $(LOCKED) --no-tests=fail; \
 	else \
 		$(call missing_tool,cargo-nextest,the zero-test check); \
 		UPDATE_GOLDENS=$(if $(UPDATE),1,0) $(CARGO) test -p $(BINARY) --test goldens $(LOCKED); \
+		UPDATE_GOLDENS=$(if $(UPDATE),1,0) $(CARGO) test -p $(BINARY) --test request $(LOCKED) request_routing_golden; \
 	fi
 
 # The constellation standards this repo adopted are vendored under
@@ -143,6 +144,7 @@ standards-check:
 docs-check:
 	python3 scripts/check-readme.py
 	python3 scripts/check-skill.py
+	python3 scripts/check-request-routing-docs.py
 	python3 scripts/generate-feature-board.py --check
 	python3 scripts/generate-docs-index.py --check
 

@@ -63,18 +63,14 @@ The admiral starts or restarts drains unless a current `operator` grant covers t
 
 - Put routine updates on the assignment. A captain tells the chief when
   blocked, when a decision is needed or when ordered work finishes.
-- Route a captain's, advisor's or aide's request that they cannot settle to the
-  chief. Route another non-chief rank's request to its explicit `reports_to`
-  parent; without one, refuse `request open` with `request_parent_required`.
-  Route a chief's own request without a parent to the admiral.
-- For `request pass`, a non-chief holder without `reports_to` is refused with
-  `request_parent_required`; the request and mail remain unchanged. Add a
-  parent to the holder's version 2 roster entry, apply the roster, then retry
-  `request pass`.
+- Open a request with `request open` and pass one you hold with `request pass`.
+  Who holds it, and what a pass does, is in the [request routing table](https://github.com/constellation-works/formation/blob/agent-main/docs/design/delegated-authority/2_design.md#request-routing-table);
+  do not infer it from a rank. A refused open or pass leaves the request and
+  mail unchanged; the [mail reference](mail.md#open-a-request-for-the-chief) gives the recovery.
 - Use `request open --settle <option>` only when the asker can settle the
   decision under its effective authority; this request bypasses routing.
 - As chief, check the current list and settle covered requests with their
-  grants. Pass uncovered requests to the admiral with options and one
-  recommendation, and return his quoted decision to the owner.
+  grants. Pass uncovered requests up with options and one recommendation,
+  and return the admiral's quoted decision to the owner.
 
 When the admiral is in a captain's chat, answer there. Write anything binding another unit on its record. A cross-workspace request is a task in the receiving workspace plus one routed message.
