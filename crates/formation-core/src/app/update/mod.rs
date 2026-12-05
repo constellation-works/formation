@@ -67,6 +67,12 @@ pub trait Host {
     /// Why npm failed.
     fn npm_install(&self, npm: &Path, spec: &str) -> Result<(), String>;
 
+    /// Run the package wrapper to materialize the binary and return its version output.
+    ///
+    /// # Errors
+    /// Why the wrapper failed.
+    fn npm_version(&self, wrapper: &Path) -> Result<String, String>;
+
     /// Run `<exe> init --provider … --json`, returning its JSON report.
     ///
     /// # Errors
@@ -262,7 +268,7 @@ fn update(env: &Env, formation_home: &Path, cmd: &Command<'_>) -> Result<Report,
             replace(cmd, curl.as_deref(), &binary, current, target, &mut report)?;
         }
     }
-    report.changed = matches!(report.action, Action::Replaced | Action::NpmInstalled);
+    report.changed |= matches!(report.action, Action::Replaced | Action::NpmInstalled);
     if cmd.check || report.action == Action::Report {
         return Ok(report);
     }
@@ -302,11 +308,44 @@ fn npm(
             return Ok(());
         }
     };
+    if binary != package.join("binaries/formation") {
+        report.action = Action::Report;
+        report.next.push(format!(
+            "npm package binary is not at the supported path; nothing was installed. Run `{command}` with the npm that owns {}.",
+            binary.display()
+        ));
+        return Ok(());
+    }
     cmd.host
         .npm_install(&npm, &spec)
         .map_err(|why| failed("update_npm", format!("`{command}` failed: {why}")))?;
     match npm_installed(&package_path, &package) {
-        Ok(found) if found == target.to_string() => report.action = Action::NpmInstalled,
+        Ok(found) if found == target.to_string() => {
+            report.changed = true;
+            let wrapper = package.join("bin/formation.js");
+            let verified = cmd.host.npm_version(&wrapper).and_then(|output| {
+                let version = output
+                    .trim()
+                    .strip_prefix("formation ")
+                    .unwrap_or(output.trim());
+                if version == target.to_string() {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "binary reports version {version}, expected {target}"
+                    ))
+                }
+            });
+            match verified {
+                Ok(()) => report.action = Action::NpmInstalled,
+                Err(why) => {
+                    report.action = Action::Report;
+                    report.next.push(format!(
+                        "npm installed the package, but its target binary and hooks are pending ({why}); run `formation update` after resolving the package installation."
+                    ));
+                }
+            }
+        }
         Ok(found) => {
             report.action = Action::Report;
             report.next.push(format!(

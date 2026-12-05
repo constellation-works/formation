@@ -191,6 +191,13 @@ impl Host for Children<'_> {
         Ok(PathBuf::from(root))
     }
 
+    fn npm_version(&self, wrapper: &Path) -> Result<String, String> {
+        let mut process = self.process(wrapper);
+        process.arg("--version");
+        let out = child(process, NPM_TIMEOUT)?;
+        String::from_utf8(out).map_err(|error| format!("unreadable version output: {error}"))
+    }
+
     fn init(&self, exe: &Path, providers: &[HookProvider]) -> Result<serde_json::Value, String> {
         // A test harness never re-executes itself as the product (STD-03 R19): only an
         // executable named `formation`, as a release or npm installs it, is run.
