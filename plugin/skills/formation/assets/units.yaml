@@ -115,7 +115,7 @@ seat:                        # a standing resident seat: a workspace's place for
   units: [solo, none]        # while the seat owns attention
   never: [attention-owning lineup, attention watch]  # while the seat owns attention, including a sergeant who would receive the watch
   start:                     # read the seat and its live shift, not only a mandate somebody filed
-    - orbit.resident.list for the seat and its state (live, between shifts, paused, stopped); orbit.resident.show for a live shift's checkpoint and deadline, and, for its open warn notices (which resident.show does not return), orbit.notice.list with workspace set to the owner-scoped selector and kind warn. With no live shift there is none to read: invent no shift ID, deadline or checkpoint; still read the notice list for open warns.
+    - "orbit.resident.list for the seat and its state (live, between shifts, paused, stopped); orbit.resident.show for a live shift's checkpoint and deadline, and, for its open warn notices (which resident.show does not return), orbit.notice.list with workspace set to the owner-scoped selector and kind warn. With no live shift there is none to read: invent no shift ID, deadline or checkpoint; still read the notice list for open warns."
     - While the seat owns attention, write "standing seat <workspace>, shift <mandate id>" on the captain's card attention line; with no live shift, write "standing seat <workspace>, <seat state>, no shift".
   attention_owning_lineup_asked:  # duo, trio, squad, or a sergeant who would receive the watch and no sentry
     - Staff none of it while the seat owns attention. Offer the admiral solo coverage now, or that the admiral pauses the seat.
@@ -126,7 +126,7 @@ seat:                        # a standing resident seat: a workspace's place for
     - If the seat unexpectedly resumes or a shift opens early, immediately stand down the unit and pause or remove its attention watch; verify both, record the possible overlap and inform the admiral. Ignore queued or in-flight attention mail.
   close_out:                 # no overnight resident for a workspace with a seat
     - File no mandate, ask for no crew, request no grant.
-    - Succession is conditional: a keeper opens the next shift only when Orbit's keeper is enabled and the seat is neither paused nor stopped. Otherwise the seat stays empty until the admiral resumes it.
+    - "Succession is conditional: a keeper opens the next shift only when Orbit's keeper is enabled and the seat is neither paused nor stopped. Otherwise the seat stays empty until the admiral resumes it."
     - Record the seat state (live, between shifts, paused, stopped) on the assignments. For a live shift, also record its mandate, deadline, latest checkpoint and handoff destination. With no live shift, write "no shift" and invent none of those.
 
 resident:                    # close-out step 4, for a workspace without a seat: one per workspace that still has pending tasks
@@ -161,5 +161,5 @@ aliases:                     # for workspace names that push a session name past
 notes:
   - Start order under a captain is sergeant, then sentry, so the sentry's first report has a reader.
   - A cross-workspace ask is an Orbit task in the workspace that must act, plus a message pointing at it.
-  - A lineup that would register an attention watch replaces a resident in that workspace; never run both. A solo may sit beside one without registering an attention watch. While a standing seat owns attention it is not replaced: solo or no unit. After the admiral pauses it and no live shift can act, the authorized lineup is the temporary owner.
+  - "A lineup that would register an attention watch replaces a resident in that workspace; never run both. A solo may sit beside one without registering an attention watch. While a standing seat owns attention it is not replaced: solo or no unit. After the admiral pauses it and no live shift can act, the authorized lineup is the temporary owner."
   - Attention-owning captains register attention and ci watches and start `formation watch run` in the shared room; close-out issues `formation watch stop`.

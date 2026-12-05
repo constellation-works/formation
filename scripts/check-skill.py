@@ -172,11 +172,12 @@ def parse_units_roles(path):
     return roles
 
 
-def resident_morning_items(path):
-    """Return the plain text of each item under `resident: morning:` in assets/units.yaml."""
+def yaml_list_items(path, section, subsection=None):
+    """Return the plain text of each item in a top-level YAML list."""
     items = []
-    in_resident = False
-    in_morning = False
+    in_section = False
+    in_subsection = subsection is None
+    item_indent = 2 if subsection is None else 4
     item = None
     for raw in path.read_text(encoding="utf-8").splitlines():
         line = strip_yaml_comment(raw)
@@ -186,24 +187,24 @@ def resident_morning_items(path):
         stripped = line.strip()
 
         if indent == 0:
-            in_resident = stripped == "resident:"
-            in_morning = False
+            in_section = stripped == f"{section}:"
+            in_subsection = subsection is None
             item = None
             continue
-        if not in_resident:
+        if not in_section:
             continue
 
-        if indent == 2:
-            in_morning = stripped == "morning:"
+        if subsection is not None and indent == 2:
+            in_subsection = stripped == f"{subsection}:"
             item = None
             continue
-        if not in_morning:
+        if not in_subsection:
             continue
 
-        if indent == 4 and stripped.startswith("- "):
+        if indent == item_indent and stripped.startswith("- "):
             item = [stripped[2:].strip()]
             items.append(item)
-        elif item is not None and indent > 4:
+        elif item is not None and indent > item_indent:
             item.append(stripped)
 
     return [" ".join(parts) for parts in items]
@@ -211,18 +212,33 @@ def resident_morning_items(path):
 
 def resident_morning_errors(units_path):
     """Flag resident.morning items a YAML parser would read as a mapping, not a string."""
-    items = resident_morning_items(units_path)
+    items = yaml_list_items(units_path, "resident", "morning")
     if not items:
         return ["assets/units.yaml: resident.morning has no items"]
 
+    return mapping_like_list_item_errors(items, "resident.morning")
+
+
+def mapping_like_list_item_errors(items, path):
+    """Flag plain list items that YAML could parse as mappings."""
     errors = []
     for index, text in enumerate(items):
         if text[:1] in {"'", '"'}:
             continue
         if ": " in text or text.endswith(":"):
             errors.append(
-                f"assets/units.yaml: resident.morning[{index}] is a mapping, not a string; quote it"
+                f"assets/units.yaml: {path}[{index}] is a mapping, not a string; quote it"
             )
+    return errors
+
+
+def targeted_list_mapping_errors(units_path):
+    """Guard list items under seat.start, seat.close_out and top-level notes."""
+    errors = []
+    for section, subsection in (("seat", "start"), ("seat", "close_out"), ("notes", None)):
+        path = f"{section}.{subsection}" if subsection else section
+        items = yaml_list_items(units_path, section, subsection)
+        errors.extend(mapping_like_list_item_errors(items, path))
     return errors
 
 
@@ -308,6 +324,7 @@ def check_skill(skill_dir):
     if not roles:
         errors.append("assets/units.yaml: no roles found under once or ranks")
     errors.extend(resident_morning_errors(units_path))
+    errors.extend(targeted_list_mapping_errors(units_path))
 
     for role_name, info in roles.items():
         expected_rel = f"references/role-{role_name}.md"
