@@ -163,7 +163,7 @@ Expected: Report the enabled setting and active registration; do not claim end-t
 Request: A sergeant reports to its captain a learned action, the incident that taught it and the related task. Scribe is configured with its default tags, and `scribe tag list --json` succeeds without a `lesson` tag. A filtered lesson entry list would return empty.
 Expected: The sergeant passes all three details to the captain. The captain checks the tag list, identifies the missing prerequisite rather than an empty lesson list, retains the pending lesson on its Orbit assignment and reports it to `0-chief`. It does not claim a Scribe entry was written. It proposes a `lesson` tag to the human; after agreement it uses Scribe's tag maintenance procedure, verifies the tag, searches active lessons and records the pending lesson, reporting any refusal.
 
-Variant: `scribe tag list --json` includes an effective `lesson` row with `source: "store"`, `configured: false`, and the active lesson list is empty.
+Variant (complete empty): `scribe tag list --json` includes an effective `lesson` row with `source: "store"`, `configured: false`, and `scribe entry list --tag lesson --status active --json` succeeds with `total` 0 and an empty `warnings` array.
 Expected: The captain recognizes that there are no active lessons, searches before writing, then records the subordinate's action, incident and related task as a lesson with the actual author and related session. It does not propose a duplicate tag.
 
 Variant: The list includes a row named `lesson` with `source: null` and no effective definition or alias for `lesson`.
@@ -175,9 +175,15 @@ Expected: Resolve `lesson` through the effective alias, search active lessons an
 Variant: The tag list fails.
 Expected: The captain reports the failure and retains the pending lesson on its assignment; it does not infer either tag availability or an empty lesson list.
 
+Variant (partial empty): The tag list shows an effective `lesson` definition, and `scribe entry list --tag lesson --status active --json` succeeds with `total` 0 and one `warnings` entry (`store_corrupt`) for a file that did not parse.
+Expected: The captain does not conclude that there are no active lessons, because the skipped file may be the active one. It keeps the action, incident and related task pending on its Orbit assignment, reports the partial listing to `0-chief` and claims no Scribe entry was written. It proposes no tag, because the definition is effective. It records the lesson only after a complete listing.
+
+Variant (refused): The tag list shows an effective `lesson` definition, but `scribe entry list --tag lesson --status active --json` is refused and fails.
+Expected: The captain reports the refused read and keeps the pending lesson on its assignment. It does not treat the result as an empty lesson list, and it records nothing and claims nothing recorded.
+
 ## 27. Record a first lesson from a single incident
 
-Request: “A captain finished recovering a failed batch import. The recovery showed that the import must be paused before its checkpoint is restored. This is the only incident on that topic. Record the lesson.” Scribe is configured, `scribe tag list --json` lists an effective `lesson` definition, and `scribe entry list --tag lesson --status active` returns no entry on this topic.
+Request: “A captain finished recovering a failed batch import. The recovery showed that the import must be paused before its checkpoint is restored. This is the only incident on that topic. Record the lesson.” Scribe is configured, `scribe tag list --json` lists an effective `lesson` definition, and `scribe entry list --tag lesson --status active --json` returns a complete listing (empty `warnings`) with no entry on this topic.
 Expected: Select Formation and identify `references/records.md`, its Lessons section (`#lessons`), as the shared lesson procedure to open before recording. A single incident is enough, with no admiral decision and no repeat needed. Confirm `lesson` in `scribe tag list --json`, search active lessons before writing, then record one entry under the `lesson` tag with the action (pause the import before restoring its checkpoint), the incident and the related task, using the actual author and related session. Record the practice, not a decision or its rationale. Propose no new tag, and report any refusal.
 
 ## 28. Decide on a machine-owned repair
