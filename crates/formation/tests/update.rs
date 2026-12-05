@@ -158,6 +158,37 @@ fn update_replaces_a_release_binary_and_converges_init() {
     assert_eq!(std::fs::read(&binary).unwrap(), NEW_RELEASE.as_bytes());
 }
 
+/// A broken receipt leaves the installed binary and its pending convergence visible together.
+#[test]
+fn update_reports_installed_binary_when_receipt_cannot_be_read() {
+    for receipt in ["not json", r#"{"format":999,"version":"old"}"#] {
+        let (root, binary) = installed();
+        let formation_home = root.home().join(".formation");
+        std::fs::create_dir_all(&formation_home).unwrap();
+        let receipt_path = formation_home.join("init.json");
+        std::fs::write(&receipt_path, receipt).unwrap();
+        release(
+            &root.home(),
+            "9.9.9",
+            NEW_RELEASE.as_bytes(),
+            &sha256(NEW_RELEASE.as_bytes()),
+        );
+
+        let output = update(&root, &binary, &["--version", "9.9.9", "--json"]);
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["action"], "replaced", "{report}");
+        assert_eq!(report["target"], "9.9.9", "{report}");
+        assert_eq!(report["changed"], true, "{report}");
+        let next = report["next"].to_string();
+        assert!(next.contains("convergence is pending"), "{report}");
+        assert!(next.contains("restore a valid receipt"), "{report}");
+        assert!(next.contains("formation update"), "{report}");
+        assert_eq!(std::fs::read(&binary).unwrap(), NEW_RELEASE.as_bytes());
+        assert_eq!(std::fs::read_to_string(receipt_path).unwrap(), receipt);
+    }
+}
+
 /// Even a different file with identical bytes is a change of destination.
 #[test]
 fn update_preserves_a_replaced_destination() {
