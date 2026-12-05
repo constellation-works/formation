@@ -76,7 +76,7 @@ import subprocess
 import sys
 
 WIDTH = 100
-ALLOWED_SINGULARS = {"status"}
+ALLOWED_SINGULARS = {"pass", "status"}
 GENERATED = "@generated"
 
 URL = re.compile(r"^(//[/!]?|/\*[*!]?|\*)?\s*<?[A-Za-z][A-Za-z0-9+.-]*://\S+?>?[.,;:)]*(\s*\*/)?$")

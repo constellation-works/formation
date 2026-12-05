@@ -175,7 +175,7 @@ fn plural(name: &str) -> bool {
     name.ends_with('s')
         && !matches!(
             name,
-            "tests" | "benches" | "examples" | "status" | "address"
+            "tests" | "benches" | "examples" | "status" | "address" | "pass"
         )
 }
 
