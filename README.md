@@ -37,7 +37,7 @@ For macOS or Linux on arm64 or x86_64, choose a tag from the [GitHub releases](h
 sh install.sh vX.Y.Z  # Replace vX.Y.Z with the release tag you chose.
 ```
 
-The [installer](install.sh) uses `curl` and verifies the binary's SHA-256 before installing it to `~/.local/bin`. Set `FORMATION_INSTALL_DIR` to choose a different directory. Add that directory to `PATH` if needed, then run `formation --version`. To build the CLI from a checkout, run `make install`. Roster checks work offline without a provider account, Orbit or a broker.
+The [installer](install.sh) uses `curl` and verifies the binary's SHA-256 before installing it to `~/.local/bin`. Set `FORMATION_INSTALL_DIR` to choose a different directory. Add that directory to `PATH` if needed, then run `formation --version`. Run `formation init` to install the skill and hooks the binary carries for Claude Code, Codex and Antigravity ([plugin package](docs/usage.md#plugin-package)). To build the CLI from a checkout, run `make install`. Roster checks work offline without a provider account, Orbit or a broker.
 
 To install through npm instead, use the [npm package](npm/README.md) once the operator has published the version matching a release:
 

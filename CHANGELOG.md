@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- `formation init` installs the Formation skill and provider hooks embedded in the binary for
+  Claude Code, Codex and Antigravity, and creates the Formation home. Reruns update only what
+  it wrote and preserve edits; it never trusts hooks and skips a provider whose Formation
+  plugin is installed. `make update-plugins` is unchanged.
+
 ## 0.2.0
 
 Fixes from the first full QA sweep, an npm package, and output-mode changes that scripts may

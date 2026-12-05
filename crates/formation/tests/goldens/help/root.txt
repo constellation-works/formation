@@ -3,6 +3,7 @@ Coordinate local agent inboxes and check proposed shift rosters
 Usage: formation <COMMAND>
 
 Commands:
+  init     Install the Formation skill and provider hooks from this binary
   status   Show a read-only overview of the room
   roster   Inspect a shift roster
   mail     Exchange messages in a private local room

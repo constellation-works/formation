@@ -22,6 +22,15 @@ composition and opens a strict snapshot of each, without creating or updating
 SQLite sidecars. Close and apply check the same room marker inside their
 write transactions. Mail and roster use the same presence rule.
 
+The [init app](crates/formation-core/src/app/init/mod.rs) needs no room. The
+[CLI handler](crates/formation/src/command/init.rs) embeds the plugin payload
+with `include_bytes!` and passes it in; composition resolves the Formation
+home and each provider's directory. Provider directories are shared user
+configuration that `cw_fs` refuses as not private, so the store's
+[scaffold repository](crates/formation-store/src/repository/scaffold.rs) is the
+one module exempt from the file entries in `clippy.toml`: it never follows a
+link and refuses anything writable by group or other users.
+
 ## Unit map (STD-02 R43)
 
 Each crate and each top-level module below owns one sentence stating what it owns and the units it may import. The unit's first-line `//!` doc comment states the same sentence. Every unit may import `std`. Each sentence names every other allowed crate or sibling unit, and [the architecture-map gate](scripts/check-architecture-map.sh) fails when a unit's production code imports a crate its sentence does not name or its first-line `//!` comment differs from the sentence. New code goes in the lowest unit whose sentence covers it and that needs no new upward import to hold it.

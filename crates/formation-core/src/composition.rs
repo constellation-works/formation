@@ -34,6 +34,12 @@ const ENV_ANTIGRAVITY_SESSION: &str = "ANTIGRAVITY_CONVERSATION_ID";
 /// User home directory used for `~/.formation` and `~` room paths.
 const ENV_HOME: &str = "HOME";
 
+/// Claude Code's configuration directory (default: `~/.claude`), used by `formation init`.
+const ENV_CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
+
+/// Codex's home directory (default: `~/.codex`), used by `formation init`.
+const ENV_CODEX_HOME: &str = "CODEX_HOME";
+
 /// Host inputs for one invocation.
 #[derive(Clone, Default)]
 pub struct Env {
@@ -44,6 +50,8 @@ pub struct Env {
     claude_session: Option<OsString>,
     codex_session: Option<OsString>,
     antigravity_session: Option<OsString>,
+    claude_config_dir: Option<PathBuf>,
+    codex_home: Option<PathBuf>,
     terminal: bool,
     pub(crate) actor: Option<String>,
     pub(crate) cwd: Option<PathBuf>,
@@ -60,6 +68,12 @@ impl Env {
             claude_session: std::env::var_os(ENV_CLAUDE_SESSION),
             codex_session: std::env::var_os(ENV_CODEX_SESSION),
             antigravity_session: std::env::var_os(ENV_ANTIGRAVITY_SESSION),
+            claude_config_dir: std::env::var_os(ENV_CLAUDE_CONFIG_DIR)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
+            codex_home: std::env::var_os(ENV_CODEX_HOME)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
             terminal: false,
             actor: std::env::var("USER")
                 .or_else(|_| std::env::var("USERNAME"))
@@ -131,6 +145,20 @@ struct ResolvedRoom {
     record: String,
 }
 
+/// The directories `formation init` writes under.
+pub(crate) struct InitRoots {
+    /// The Formation home (`$FORMATION_HOME` or `~/.formation`).
+    pub(crate) formation: PathBuf,
+    /// Claude Code's configuration directory (`$CLAUDE_CONFIG_DIR` or `~/.claude`).
+    pub(crate) claude: PathBuf,
+    /// Codex's home (`$CODEX_HOME` or `~/.codex`).
+    pub(crate) codex: PathBuf,
+    /// The shared agent skills directory Codex reads (`~/.agents/skills`).
+    pub(crate) agents_skills: PathBuf,
+    /// Antigravity's configuration directory (`~/.gemini`).
+    pub(crate) gemini: PathBuf,
+}
+
 pub(crate) struct DiscoveredRoom {
     pub(crate) name: String,
     pub(crate) store: Result<Store, Error>,
@@ -192,6 +220,24 @@ impl From<ComposeError> for Error {
         };
         Self::new(kind, code, error)
     }
+}
+
+/// Resolve the directories `formation init` writes under.
+pub(crate) fn init_roots(env: &Env) -> Result<InitRoots, Error> {
+    let home = user_home(env)?;
+    Ok(InitRoots {
+        formation: formation_home(env)?,
+        claude: env
+            .claude_config_dir
+            .clone()
+            .unwrap_or_else(|| home.join(".claude")),
+        codex: env
+            .codex_home
+            .clone()
+            .unwrap_or_else(|| home.join(".codex")),
+        agents_skills: home.join(".agents").join("skills"),
+        gemini: home.join(".gemini"),
+    })
 }
 
 pub(crate) fn compose_join(env: &Env, seat: &str) -> Result<MailContext, Error> {

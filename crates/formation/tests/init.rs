@@ -1,0 +1,157 @@
+//! `formation init` scaffolding exercised through the built CLI.
+#![expect(clippy::unwrap_used, reason = "fixture failures should panic")]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test sets up fixture files and runs the built binary; production code may not"
+)]
+
+use cw_testkit::{Goldens, TempRoot};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+const PLUGIN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugin");
+
+fn init(root: &TempRoot, args: &[&str]) -> Value {
+    let output: Output = root
+        .command(env!("CARGO_BIN_EXE_formation"))
+        .arg("init")
+        .args(args)
+        .arg("--json")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = std::str::from_utf8(&output.stdout).unwrap();
+    let home = root.home();
+    serde_json::from_str(&text.replace(home.to_str().unwrap(), "<home>")).unwrap()
+}
+
+/// Every file under `dir`, relative to it.
+fn files(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in std::fs::read_dir(next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                found.push(path.strip_prefix(dir).unwrap().to_path_buf());
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+fn statuses(report: &Value) -> Vec<String> {
+    let mut all = Vec::new();
+    for item in report["home"].as_array().unwrap() {
+        all.push(item["status"].as_str().unwrap().to_owned());
+    }
+    for provider in report["providers"].as_array().unwrap() {
+        for item in provider["items"].as_array().unwrap() {
+            all.push(item["status"].as_str().unwrap().to_owned());
+        }
+    }
+    all
+}
+
+/// The binary alone installs the plugin's skill and hooks for every provider found, a rerun
+/// changes nothing, and edits and unrelated settings survive a rerun.
+#[test]
+fn init_scaffolds_each_provider_and_preserves_edits() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    for dir in [".claude", ".codex", ".gemini"] {
+        std::fs::create_dir_all(home.join(dir)).unwrap();
+    }
+    std::fs::write(
+        home.join(".claude/settings.json"),
+        r#"{"model":"opus","hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}]}]}}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(home.join(".formation/rooms/g-1")).unwrap();
+    std::fs::write(home.join(".formation/rooms/g-1/keep"), "room").unwrap();
+
+    let first = init(&root, &[]);
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+        .check(
+            "output/init.json",
+            &format!("{}\n", serde_json::to_string_pretty(&first).unwrap()),
+        )
+        .unwrap();
+
+    let skill = Path::new(PLUGIN).join("skills/formation");
+    for installed in [
+        home.join(".claude/skills/formation"),
+        home.join(".agents/skills/formation"),
+        home.join(".gemini/config/plugins/formation/skills/formation"),
+    ] {
+        assert_eq!(files(&installed), files(&skill));
+        for file in files(&skill) {
+            assert_eq!(
+                std::fs::read(installed.join(&file)).unwrap(),
+                std::fs::read(skill.join(&file)).unwrap()
+            );
+        }
+    }
+    let settings: Value =
+        serde_json::from_slice(&std::fs::read(home.join(".claude/settings.json")).unwrap())
+            .unwrap();
+    let plugin_hooks: Value = serde_json::from_slice(
+        &std::fs::read(Path::new(PLUGIN).join("hooks/claude.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(settings["model"], "opus");
+    let stop = settings["hooks"]["Stop"].as_array().unwrap();
+    assert_eq!(stop[0]["hooks"][0]["command"], "mine");
+    assert_eq!(stop[1], plugin_hooks["hooks"]["Stop"][0]);
+    assert_eq!(
+        std::fs::read_to_string(home.join(".formation/rooms/g-1/keep")).unwrap(),
+        "room"
+    );
+
+    let second = init(&root, &[]);
+    assert_eq!(second["changed"], json!(false));
+    assert!(statuses(&second).iter().all(|status| status == "unchanged"));
+
+    let edited = home.join(".claude/skills/formation/references/run.md");
+    std::fs::write(&edited, "my notes\n").unwrap();
+    let mut codex: Value =
+        serde_json::from_slice(&std::fs::read(home.join(".codex/hooks.json")).unwrap()).unwrap();
+    codex["hooks"]["Stop"] = json!([]);
+    std::fs::write(home.join(".codex/hooks.json"), codex.to_string()).unwrap();
+    let third = init(&root, &["--provider", "claude", "--provider", "codex"]);
+    assert_eq!(std::fs::read_to_string(&edited).unwrap(), "my notes\n");
+    let preserved: Vec<&Value> = third["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|provider| provider["items"].as_array().unwrap())
+        .filter(|item| item["status"] == "preserved")
+        .collect();
+    assert_eq!(preserved.len(), 2, "{third}");
+    assert_eq!(
+        preserved[0]["path"],
+        "<home>/.claude/skills/formation/references/run.md"
+    );
+    assert_eq!(preserved[1]["path"], "<home>/.codex/hooks.json");
+}
+
+/// A provider whose Formation plugin is installed is left to the plugin.
+#[test]
+fn init_skips_a_provider_with_the_plugin_installed() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    std::fs::create_dir_all(home.join(".claude/plugins")).unwrap();
+    std::fs::write(
+        home.join(".claude/plugins/installed_plugins.json"),
+        r#"{"version":2,"plugins":{"formation@formation-local":[]}}"#,
+    )
+    .unwrap();
+    let report = init(&root, &[]);
+    assert_eq!(report["providers"][0]["status"], "skipped");
+    assert!(!home.join(".claude/settings.json").exists());
+    assert!(!home.join(".claude/skills").exists());
+}

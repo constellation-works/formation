@@ -12,6 +12,7 @@
 mod common;
 mod grant;
 mod hook;
+mod init;
 mod mail;
 mod request;
 mod roster;
@@ -33,6 +34,7 @@ pub(crate) use hook::{
     empty_object as hook_empty, hook_error, hook_json, hook_rewake, hook_usage,
     prompt as hook_prompt, stop as hook_stop,
 };
+pub(crate) use init::write as init;
 pub(crate) use mail::{failure as mail_failure, result as mail_result};
 pub(crate) use request::write as request;
 pub(crate) use roster::input_failure as roster_input_failure;

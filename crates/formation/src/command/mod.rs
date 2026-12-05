@@ -4,6 +4,7 @@
 pub(crate) mod common;
 pub(crate) mod grant;
 pub(crate) mod hook;
+pub(crate) mod init;
 pub(crate) mod mail;
 pub(crate) mod request;
 pub(crate) mod roster;
@@ -14,6 +15,8 @@ use clap::Subcommand;
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Install the Formation skill and provider hooks from this binary.
+    Init(init::Init),
     /// Show a read-only overview of the room.
     Status(status::Status),
     /// Inspect a shift roster.
