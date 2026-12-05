@@ -42,11 +42,24 @@ pub trait Host {
     /// Why the request failed.
     fn latest_url(&self, curl: &Path) -> Result<String, String>;
 
-    /// Download `url` to `dest` with `curl`.
+    /// Fetch the small file at `url` with `curl` into memory; `None` when it is not published
+    /// (HTTP 404).
+    ///
+    /// # Errors
+    /// Why the request failed, any other HTTP status included.
+    fn fetch(&self, curl: &Path, url: &str) -> Result<Option<Vec<u8>>, String>;
+
+    /// Download `url` with `curl` into `dest`, an empty file this run created.
     ///
     /// # Errors
     /// Why the download failed.
     fn download(&self, curl: &Path, url: &str, dest: &Path) -> Result<(), String>;
+
+    /// Run `npm root -g` and return the global package directory it prints.
+    ///
+    /// # Errors
+    /// Why npm failed.
+    fn npm_root(&self, npm: &Path) -> Result<PathBuf, String>;
 
     /// Run `npm install -g <spec>`.
     ///
@@ -134,25 +147,27 @@ pub struct Report {
     pub next: Vec<String>,
 }
 
-/// Temporary files this run creates beside the executable, so the final rename stays on one
-/// filesystem; only these are ever removed.
-struct Staging {
-    binary: PathBuf,
-    sidecar: PathBuf,
-}
+/// The download target this run creates beside the executable, so the final rename stays on
+/// one filesystem. It is created exclusively under an unpredictable name, so `curl` never
+/// writes through a planted link.
+struct Staging(PathBuf);
 
 impl Staging {
-    fn new(dir: &Path) -> Self {
-        let id = std::process::id();
-        Self {
-            binary: dir.join(format!(".formation.update.{id}")),
-            sidecar: dir.join(format!(".formation.update.{id}.sha256")),
+    fn create(dir: &Path) -> Result<Self, Error> {
+        let pid = std::process::id();
+        for attempt in 0..16_u32 {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.subsec_nanos());
+            let path = dir.join(format!(".formation.update.{pid}.{nanos:08x}{attempt}"));
+            if scaffold::create_new(&path)? {
+                return Ok(Self(path));
+            }
         }
-    }
-
-    fn clean(&self) {
-        let _ = scaffold::remove(&self.sidecar);
-        let _ = scaffold::remove(&self.binary);
+        Err(failed(
+            "update_binary",
+            format!("could not create a staging file in {}", dir.display()),
+        ))
     }
 }
 
@@ -242,7 +257,7 @@ fn update(env: &Env, formation_home: &Path, cmd: &Command<'_>) -> Result<Report,
     };
     if target != current {
         if npm_owned {
-            npm(env, cmd, target, &mut report)?;
+            npm(env, cmd, &binary, target, &mut report)?;
         } else {
             replace(cmd, curl.as_deref(), &binary, current, target, &mut report)?;
         }
@@ -255,7 +270,13 @@ fn update(env: &Env, formation_home: &Path, cmd: &Command<'_>) -> Result<Report,
     Ok(report)
 }
 
-fn npm(env: &Env, cmd: &Command<'_>, target: Version, report: &mut Report) -> Result<(), Error> {
+fn npm(
+    env: &Env,
+    cmd: &Command<'_>,
+    binary: &Path,
+    target: Version,
+    report: &mut Report,
+) -> Result<(), Error> {
     let spec = format!("{NPM_PACKAGE}@{target}");
     let command = format!("npm install -g {spec}");
     report.command = Some(command.clone());
@@ -273,8 +294,46 @@ fn npm(env: &Env, cmd: &Command<'_>, target: Version, report: &mut Report) -> Re
     cmd.host
         .npm_install(&npm, &spec)
         .map_err(|why| failed("update_npm", format!("`{command}` failed: {why}")))?;
-    report.action = Action::NpmInstalled;
+    match npm_installed(cmd, &npm, binary) {
+        Ok(found) if found == target.to_string() => report.action = Action::NpmInstalled,
+        Ok(found) => {
+            report.action = Action::Report;
+            report.next.push(format!(
+                "npm finished, but the package this binary runs from is still at {found}: npm installed into another global prefix (nvm, pnpm or a changed prefix). Run `{command}` with the npm that owns {}.",
+                binary.display()
+            ));
+        }
+        Err(why) => {
+            report.action = Action::Report;
+            report.next.push(format!(
+                "npm finished, but the upgrade could not be confirmed ({why}). Run `{command}` with the npm that owns {}.",
+                binary.display()
+            ));
+        }
+    }
     Ok(())
+}
+
+/// The version of the npm package `binary` runs from, provided it lies under `npm root -g`.
+fn npm_installed(cmd: &Command<'_>, npm: &Path, binary: &Path) -> Result<String, String> {
+    let root = cmd.host.npm_root(npm)?;
+    let package = scaffold::canonical(&root.join(NPM_PACKAGE))
+        .map_err(|_| format!("{NPM_PACKAGE} is not under {}", root.display()))?;
+    if !binary.starts_with(&package) {
+        return Err(format!(
+            "this binary is not under `npm root -g` ({})",
+            root.display()
+        ));
+    }
+    let manifest = scaffold::read(&package.join("package.json"), 1 << 20)
+        .map_err(|error| error.to_string())?;
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&manifest).map_err(|error| error.to_string())?;
+    manifest
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| String::from("its package.json has no version"))
 }
 
 /// Replace a release binary with the target release, both verified against their published
@@ -308,49 +367,57 @@ fn replace(
         ));
         return Ok(());
     };
-    let staging = Staging::new(dir);
+    // Ownership needs this version's published digest; a fetch failure is an error, never a
+    // verdict. Nothing is written before `--check` returns.
+    let installed = expected_digest(cmd.host, curl, current, asset)?;
+    let running = digest(&scaffold::read(binary, BINARY_CAP)?);
+    if installed.as_deref() != Some(running.as_str()) {
+        let why = if installed.is_some() {
+            format!(
+                "it is not the published v{current} release (a local build, or changed since it was installed)"
+            )
+        } else {
+            format!("v{current} is not a published release")
+        };
+        report.owner = Owner::Unrecognized;
+        report.action = Action::Report;
+        report.command = Some(installer.clone());
+        report.next.push(format!(
+            "This binary is not replaced: {why}. Install v{target} with `{installer}`, or rebuild from a checkout with `make install`."
+        ));
+        return Ok(());
+    }
+    report.owner = Owner::Release;
+    if cmd.check {
+        report.action = Action::WouldReplace;
+        return Ok(());
+    }
+    let expected = expected_digest(cmd.host, curl, target, asset)?.ok_or_else(|| {
+        failed(
+            "update_resolve",
+            format!("v{target} has no published {asset}"),
+        )
+    })?;
+    let staging = Staging::create(dir)?;
     let result = (|| {
-        let installed = expected_digest(cmd.host, curl, &staging.sidecar, current, asset);
-        let running = digest(&scaffold::read(binary, BINARY_CAP)?);
-        if installed.as_deref().ok() != Some(running.as_str()) {
-            let why = match &installed {
-                Ok(_) => format!(
-                    "it is not the published v{current} release (a local build, or changed since it was installed)"
-                ),
-                Err(error) => {
-                    format!("its published v{current} SHA-256 could not be read ({error})")
-                }
-            };
-            report.owner = Owner::Unrecognized;
-            report.action = Action::Report;
-            report.command = Some(installer.clone());
-            report.next.push(format!(
-                "This binary is not replaced: {why}. Install v{target} with `{installer}`, or rebuild from a checkout with `make install`."
-            ));
-            return Ok(());
-        }
-        report.owner = Owner::Release;
-        if cmd.check {
-            report.action = Action::WouldReplace;
-            return Ok(());
-        }
-        let expected = expected_digest(cmd.host, curl, &staging.sidecar, target, asset)?;
         let url = format!("{RELEASES}/download/v{target}/{asset}");
         cmd.host
-            .download(curl, &url, &staging.binary)
+            .download(curl, &url, &staging.0)
             .map_err(|why| failed("update_download", why))?;
-        if digest(&scaffold::read(&staging.binary, BINARY_CAP)?) != expected {
+        if digest(&scaffold::read(&staging.0, BINARY_CAP)?) != expected {
             return Err(failed(
                 "update_checksum",
                 format!("SHA-256 mismatch for {asset} v{target}; nothing was replaced"),
             ));
         }
-        scaffold::chmod(&staging.binary, 0o755)?;
-        scaffold::rename(&staging.binary, binary)?;
+        scaffold::chmod(&staging.0, 0o755)?;
+        scaffold::rename(&staging.0, binary)?;
         report.action = Action::Replaced;
         Ok(())
     })();
-    staging.clean();
+    if result.is_err() {
+        let _ = scaffold::remove(&staging.0);
+    }
     result
 }
 
@@ -393,18 +460,21 @@ fn converge(
     Ok(())
 }
 
-/// The published SHA-256 of `asset` at `version`, fetched to `sidecar`.
+/// The published SHA-256 of `asset` at `version`, fetched into memory; `None` when that
+/// release does not publish it.
 fn expected_digest(
     host: &dyn Host,
     curl: &Path,
-    sidecar: &Path,
     version: Version,
     asset: &str,
-) -> Result<String, Error> {
+) -> Result<Option<String>, Error> {
     let url = format!("{RELEASES}/download/v{version}/{asset}.sha256");
-    host.download(curl, &url, sidecar)
-        .map_err(|why| failed("update_download", why))?;
-    let bytes = scaffold::read(sidecar, 4096)?;
+    let Some(bytes) = host
+        .fetch(curl, &url)
+        .map_err(|why| failed("update_download", why))?
+    else {
+        return Ok(None);
+    };
     let text = String::from_utf8_lossy(&bytes);
     let value = text
         .split_whitespace()
@@ -417,7 +487,7 @@ fn expected_digest(
             format!("invalid SHA-256 for {asset} v{version}"),
         ));
     }
-    Ok(value)
+    Ok(Some(value))
 }
 
 /// Lowercase hex SHA-256.

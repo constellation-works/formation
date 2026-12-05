@@ -82,7 +82,7 @@ pub(crate) struct Update {
     /// Install this exact release (for example 0.3.0) instead of the newest.
     #[arg(long, value_name = "X.Y.Z")]
     version: Option<String>,
-    /// Report what would change without downloading or replacing anything.
+    /// Report what would change; reads release checksums, writes and replaces nothing.
     #[arg(long)]
     check: bool,
     /// Print the result as JSON.
@@ -105,11 +105,14 @@ impl Children<'_> {
         process
     }
 
-    fn curl(&self, curl: &Path) -> Process {
+    /// `curl` with the shared limits; `--fail` unless the caller reads the HTTP status itself.
+    fn curl(&self, curl: &Path, fail: bool) -> Process {
         let mut process = self.process(curl);
+        process.arg("--disable");
+        if fail {
+            process.arg("--fail");
+        }
         process.args([
-            "--disable",
-            "--fail",
             "--silent",
             "--show-error",
             "--location",
@@ -126,6 +129,9 @@ impl Children<'_> {
             "1024",
             "--speed-time",
             "60",
+            // No release asset exceeds the core's 256 MiB read cap.
+            "--max-filesize",
+            "268435456",
         ]);
         process
     }
@@ -133,15 +139,35 @@ impl Children<'_> {
 
 impl Host for Children<'_> {
     fn latest_url(&self, curl: &Path) -> Result<String, String> {
-        let mut process = self.curl(curl);
+        let mut process = self.curl(curl, true);
         process.args(["--output", "/dev/null", "--write-out", "%{url_effective}"]);
         process.arg(format!("{RELEASES}/latest"));
         let url = child(process, FETCH_TIMEOUT)?;
         Ok(String::from_utf8_lossy(&url).into_owned())
     }
 
+    fn fetch(&self, curl: &Path, url: &str) -> Result<Option<Vec<u8>>, String> {
+        let mut process = self.curl(curl, false);
+        process.args(["--write-out", "\n%{http_code}"]).arg(url);
+        let out =
+            child(process, FETCH_TIMEOUT).map_err(|why| format!("could not fetch {url}: {why}"))?;
+        let split = out
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .ok_or_else(|| format!("could not fetch {url}: no HTTP status"))?;
+        let (body, status) = (&out[..split], &out[split + 1..]);
+        match status {
+            b"200" => Ok(Some(body.to_vec())),
+            b"404" => Ok(None),
+            other => Err(format!(
+                "could not fetch {url}: HTTP {}",
+                String::from_utf8_lossy(other)
+            )),
+        }
+    }
+
     fn download(&self, curl: &Path, url: &str, dest: &Path) -> Result<(), String> {
-        let mut process = self.curl(curl);
+        let mut process = self.curl(curl, true);
         process.arg("--output").arg(dest).arg(url);
         child(process, FETCH_TIMEOUT)
             .map(drop)
@@ -152,6 +178,17 @@ impl Host for Children<'_> {
         let mut process = self.process(npm);
         process.args(["install", "-g", spec]);
         child(process, NPM_TIMEOUT).map(drop)
+    }
+
+    fn npm_root(&self, npm: &Path) -> Result<PathBuf, String> {
+        let mut process = self.process(npm);
+        process.args(["root", "-g"]);
+        let out = child(process, NPM_TIMEOUT)?;
+        let root = String::from_utf8_lossy(&out).trim().to_owned();
+        if root.is_empty() {
+            return Err(String::from("`npm root -g` printed nothing"));
+        }
+        Ok(PathBuf::from(root))
     }
 
     fn init(&self, exe: &Path, providers: &[HookProvider]) -> Result<serde_json::Value, String> {

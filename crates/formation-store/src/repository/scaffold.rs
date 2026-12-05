@@ -109,6 +109,23 @@ pub fn read(path: &Path, cap: u64) -> Result<Vec<u8>, Error> {
     Ok(bytes)
 }
 
+/// Create an empty file at `path` (`0600`) that did not exist before, never following a link.
+/// Returns `false`, creating nothing, when anything is already there.
+///
+/// # Errors
+/// I/O when it cannot be created for another reason.
+pub fn create_new(path: &Path) -> Result<bool, Error> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    match options.open(path) {
+        Ok(_) => Ok(true),
+        Err(source) if source.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(source) => Err(io_error("create", path, source)),
+    }
+}
+
 /// Whether `path` is a regular file with an execute bit, following links.
 #[must_use]
 pub fn is_executable(path: &Path) -> bool {

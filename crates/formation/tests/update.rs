@@ -23,16 +23,25 @@ const ASSET: &str = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
     "formation-x86_64-unknown-linux-gnu"
 };
 
-/// Serves `<url after /download/>` from `$HOME/releases/`; fails like `curl --fail` otherwise.
+/// Serves `<url after /download/>` from `$HOME/releases/`. With `--output` it fails like
+/// `curl --fail` on a missing file; otherwise it prints the body and the `--write-out` status.
+/// `$HOME/offline` makes every request fail like a dropped connection.
 const FAKE_CURL: &str = r#"#!/bin/sh
+[ -e "$HOME/offline" ] && { echo "Could not resolve host: github.com" >&2; exit 6; }
 out=
 while [ "$#" -gt 1 ]; do
     [ "$1" = "--output" ] && out=$2
     shift
 done
 file="$HOME/releases/${1#*/download/}"
-[ -f "$file" ] || { echo "The requested URL returned error: 404" >&2; exit 22; }
-cp "$file" "$out"
+if [ -n "$out" ]; then
+    [ -f "$file" ] || { echo "The requested URL returned error: 404" >&2; exit 22; }
+    cp "$file" "$out"
+elif [ -f "$file" ]; then
+    cat "$file"; printf '\n200'
+else
+    printf 'Not Found\n404'
+fi
 "#;
 
 /// The new release: a stand-in that answers the converging `init` without being Formation.
@@ -171,4 +180,73 @@ fn update_reports_a_local_build_instead_of_replacing_it() {
     assert_eq!(report["action"], "report");
     assert_eq!(report["owner"], "unrecognized");
     assert_eq!(std::fs::read(&binary).unwrap(), built);
+}
+
+/// A download that cannot reach the release is an error, not an ownership verdict.
+#[test]
+fn update_fails_when_the_release_cannot_be_reached() {
+    let (root, binary) = installed();
+    std::fs::write(root.home().join("offline"), b"").unwrap();
+    let output = update(&root, &binary, &["--version", "9.9.9", "--json"]);
+    assert!(!output.status.success(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "update_download");
+}
+
+/// `--check` writes nothing into the install directory, so a read-only one is fine.
+#[test]
+fn update_check_writes_nothing_beside_the_binary() {
+    let (root, binary) = installed();
+    release(
+        &root.home(),
+        "9.9.9",
+        NEW_RELEASE.as_bytes(),
+        &sha256(NEW_RELEASE.as_bytes()),
+    );
+    let dir = binary.parent().unwrap().to_path_buf();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let output = update(&root, &binary, &["--check", "--version", "9.9.9", "--json"]);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["action"], "would_replace");
+    let entries: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(entries, ["formation"]);
+}
+
+/// An npm install into another prefix is reported as not upgraded, and init is not rerun.
+#[test]
+fn update_reports_an_npm_install_that_missed_this_binary() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let package = root
+        .path()
+        .join("global/lib/node_modules/@orbit-tools/formation");
+    let binary = package.join("binaries/formation");
+    executable(
+        &binary,
+        &std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap(),
+    );
+    std::fs::write(
+        package.join("package.json"),
+        format!("{{\"version\":\"{}\"}}", env!("CARGO_PKG_VERSION")),
+    )
+    .unwrap();
+    let npm = format!(
+        "#!/bin/sh\n[ \"$1\" = root ] && echo '{}'\nexit 0\n",
+        root.path().join("global/lib/node_modules").display()
+    );
+    executable(&root.bin().join("npm"), npm.as_bytes());
+    let output = update(&root, &binary, &["--version", "9.9.9", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["owner"], "npm");
+    assert_eq!(report["action"], "report");
+    assert_eq!(report["changed"], false);
+    assert_eq!(
+        report["command"],
+        "npm install -g @orbit-tools/formation@9.9.9"
+    );
 }
