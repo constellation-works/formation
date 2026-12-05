@@ -8,6 +8,7 @@ mod message;
 mod request;
 mod room;
 mod roster;
+pub mod scaffold;
 mod seat;
 pub(crate) mod seat_dir;
 pub(crate) mod session;

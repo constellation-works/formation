@@ -1,0 +1,278 @@
+//! The `init` app: `formation init`, which scaffolds the binary's embedded Formation skill and
+//! provider hooks into each selected provider's user configuration and creates the Formation
+//! home.
+//!
+//! It is idempotent and preserves what it does not own. A receipt in the Formation home
+//! (`init.json`) records a digest of every file it wrote and every hook group it added, so a
+//! rerun updates only what still matches what it wrote, removes files a newer payload no
+//! longer ships, and leaves every user edit, link and unrelated setting in place. It writes no
+//! trust record: each provider reviews new hooks itself. A provider whose Formation plugin is
+//! installed (`make update-plugins` or `agy plugin install`) is skipped, so the plugin and
+//! `init` never install the same hooks twice.
+
+mod file;
+mod hook;
+mod provider;
+mod receipt;
+
+use cw_base::{Error, Kind};
+use formation_store::scaffold;
+use std::path::{Path, PathBuf};
+
+use crate::Env;
+use crate::composition::{self, InitRoots};
+use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
+use receipt::Receipt;
+
+pub use formation_store::contract::HookProvider;
+
+/// The plugin payload embedded in the executable.
+pub struct Payload<'a> {
+    /// The Formation skill: each file's path relative to the skill directory and its bytes.
+    pub skill: &'a [(&'a str, &'a [u8])],
+    /// The Claude Code hooks document (`plugin/hooks/claude.json`).
+    pub claude_hooks: &'a str,
+    /// The Codex hooks document (`plugin/hooks/codex.json`).
+    pub codex_hooks: &'a str,
+    /// The Antigravity plugin's hooks file (`plugin/hooks.json`).
+    pub antigravity_hooks: &'a [u8],
+    /// The Antigravity plugin manifest (`plugin/plugin.json`).
+    pub antigravity_manifest: &'a [u8],
+}
+
+/// An `init` command.
+pub struct Command<'a> {
+    /// The providers to install for; empty selects every provider whose directory exists.
+    pub providers: Vec<HookProvider>,
+    /// The embedded payload.
+    pub payload: Payload<'a>,
+    /// The version of the running executable, recorded in the receipt.
+    pub version: &'a str,
+}
+
+/// What happened to one path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    /// Written where nothing was.
+    Created,
+    /// Rewritten from an earlier `formation init`.
+    Updated,
+    /// Already as the payload has it.
+    Unchanged,
+    /// Removed: an earlier `formation init` wrote it and this payload no longer ships it.
+    Removed,
+    /// Left as it is: edited, unowned, a link or not a regular file.
+    Preserved,
+}
+
+/// One path `formation init` handled.
+#[derive(Debug, serde::Serialize)]
+pub struct Item {
+    /// The absolute path.
+    pub path: PathBuf,
+    /// What happened to it.
+    pub status: Status,
+    /// Why it was preserved, or which hook events were.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// Whether a provider was installed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderStatus {
+    /// Its skill and hooks were reconciled.
+    Installed,
+    /// Left alone; `reason` says why.
+    Skipped,
+}
+
+/// One provider's result.
+#[derive(Debug, serde::Serialize)]
+pub struct ProviderReport {
+    /// The provider.
+    pub provider: HookProvider,
+    /// Whether it was installed.
+    pub status: ProviderStatus,
+    /// Why it was skipped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The skill directory it was installed to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skill: Option<PathBuf>,
+    /// The paths handled, in write order.
+    pub items: Vec<Item>,
+}
+
+/// What `formation init` did.
+#[derive(Debug, serde::Serialize)]
+pub struct Report {
+    /// The Formation home and its layout.
+    pub home: Vec<Item>,
+    /// Each provider considered.
+    pub providers: Vec<ProviderReport>,
+    /// Whether any file or directory changed.
+    pub changed: bool,
+    /// Steps left to the operator.
+    pub next: Vec<String>,
+}
+
+struct Init<'a>(std::marker::PhantomData<&'a ()>);
+
+impl<'a> App for Init<'a> {
+    type Command = Command<'a>;
+
+    type Outcome = Report;
+
+    fn room_access<'c>(_: &'c Command<'a>) -> RoomAccess<'c> {
+        RoomAccess::None
+    }
+
+    fn audit(_: &Command<'a>) -> Option<AuditAction> {
+        None
+    }
+
+    fn run(ctx: &Ctx<'_>, cmd: Command<'a>) -> Result<Report, Error> {
+        let roots = composition::init_roots(ctx.env)?;
+        install(&roots, &cmd)
+    }
+}
+
+/// Scaffold the embedded skill and hooks for the selected providers.
+pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Report, Error>) -> R) -> R {
+    runtime::exec::<Init<'_>, R>(env, cmd, finish)
+}
+
+fn install(roots: &InitRoots, cmd: &Command<'_>) -> Result<Report, Error> {
+    let providers = select(roots, &cmd.providers)?;
+    let mut home = Vec::new();
+    home.push(directory(&roots.formation, &roots.formation)?);
+    for name in ["rooms", "sessions"] {
+        home.push(directory(&roots.formation, &roots.formation.join(name))?);
+    }
+    let _lock = scaffold::lock(&roots.formation.join("init.lock"))?;
+    let receipt_path = roots.formation.join("init.json");
+    let (mut receipt, receipt_before) = Receipt::load(&receipt_path)?;
+    let mut reports = Vec::new();
+    for provider in providers {
+        reports.push(provider::install(
+            roots,
+            provider,
+            &cmd.payload,
+            &mut receipt,
+        )?);
+    }
+    receipt.version = cmd.version.to_owned();
+    let receipt_bytes = receipt.encode()?;
+    let receipt_status = if receipt_before.as_deref() == Some(receipt_bytes.as_slice()) {
+        Status::Unchanged
+    } else {
+        scaffold::write(&receipt_path, &receipt_bytes, 0o600)?;
+        if receipt_before.is_some() {
+            Status::Updated
+        } else {
+            Status::Created
+        }
+    };
+    let changed = home
+        .iter()
+        .chain(reports.iter().flat_map(|report| report.items.iter()))
+        .any(|item| {
+            matches!(
+                item.status,
+                Status::Created | Status::Updated | Status::Removed
+            )
+        });
+    home.push(Item {
+        path: receipt_path,
+        status: receipt_status,
+        detail: None,
+    });
+    let next = next_steps(&reports);
+    Ok(Report {
+        home,
+        providers: reports,
+        changed,
+        next,
+    })
+}
+
+/// The providers to install: those named, or every provider whose directory exists.
+fn select(roots: &InitRoots, named: &[HookProvider]) -> Result<Vec<HookProvider>, Error> {
+    let all = [
+        HookProvider::Claude,
+        HookProvider::Codex,
+        HookProvider::Antigravity,
+    ];
+    if !named.is_empty() {
+        return Ok(all
+            .into_iter()
+            .filter(|provider| named.contains(provider))
+            .collect());
+    }
+    let mut found = Vec::new();
+    for provider in all {
+        let root = match provider {
+            HookProvider::Claude => &roots.claude,
+            HookProvider::Codex => &roots.codex,
+            HookProvider::Antigravity => &roots.gemini,
+        };
+        if scaffold::inspect(root).is_ok_and(|entry| entry != scaffold::Entry::Missing) {
+            found.push(provider);
+        }
+    }
+    if found.is_empty() {
+        return Err(Error::new(
+            Kind::Refused,
+            "no_provider",
+            std::io::Error::other(
+                "no Claude Code, Codex or Antigravity configuration found; pass --provider",
+            ),
+        ));
+    }
+    Ok(found)
+}
+
+fn directory(root: &Path, path: &Path) -> Result<Item, Error> {
+    let created = scaffold::ensure_dir(root, path)?;
+    Ok(Item {
+        path: path.to_path_buf(),
+        status: if created {
+            Status::Created
+        } else {
+            Status::Unchanged
+        },
+        detail: None,
+    })
+}
+
+fn next_steps(reports: &[ProviderReport]) -> Vec<String> {
+    let mut next = Vec::new();
+    let installed = |provider| {
+        reports
+            .iter()
+            .any(|report| report.provider == provider && report.status == ProviderStatus::Installed)
+    };
+    if installed(HookProvider::Claude) {
+        next.push(String::from(
+            "Claude Code: open a new chat so it loads the Formation hooks; review them with /hooks.",
+        ));
+    }
+    if installed(HookProvider::Codex) {
+        next.push(String::from(
+            "Codex: open a new chat, then review and trust the Formation hooks in /hooks (CLI) or Settings > Hooks; Codex runs no new hook until you trust it.",
+        ));
+    }
+    if installed(HookProvider::Antigravity) {
+        next.push(String::from(
+            "Antigravity: open a new conversation so it loads the Formation plugin.",
+        ));
+    }
+    if !next.is_empty() {
+        next.push(String::from(
+            "Keep `formation` on PATH: the hooks call it by name and do nothing when it is missing.",
+        ));
+    }
+    next
+}

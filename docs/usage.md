@@ -17,11 +17,23 @@ Each route has a `from` and a `to` seat. Add the reverse pair explicitly when re
 
 ## Plugin package
 
-Run `make update-plugins` from the checkout with Cargo, Codex and Claude Code on PATH. It installs the Formation CLI into `~/.cargo/bin` and installs the [Formation skill](../plugin/skills/formation/SKILL.md) and provider hooks ([Claude hooks](../plugin/hooks/claude.json), [Codex hooks](../plugin/hooks/codex.json)) in those clients. When `agy` is on PATH, the target also installs the [Antigravity plugin](../plugin/plugin.json) and its [hooks](../plugin/hooks.json) from this checkout.
+There are two ways to install the Formation skill and provider hooks. Pick one per provider: the [`formation init` design](design/setup/2_design.md) explains how they coexist.
+
+**From the binary.** `formation init` writes the skill and hooks embedded in the binary, so an npm or release install needs no checkout. Without `--provider claude|codex|antigravity` (repeatable) it installs for every provider whose configuration directory exists:
+
+| Provider | Skill | Hooks |
+| --- | --- | --- |
+| Claude Code | `~/.claude/skills/formation/` | merged into `~/.claude/settings.json` |
+| Codex | `~/.agents/skills/formation/` | merged into `~/.codex/hooks.json` |
+| Antigravity | `~/.gemini/config/plugins/formation/skills/formation/` | the plugin's `hooks.json` and `plugin.json` beside it |
+
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME` move the Claude and Codex directories. It also creates the Formation home (`~/.formation`, or `FORMATION_HOME`) with its `rooms/` and `sessions/` folders, leaving existing rooms alone, and records what it wrote in `init.json` there. A rerun updates only files and hook groups that still match what it wrote, removes files a newer binary no longer ships, and reports everything else as `preserved`: your edits, links, other hooks and unrelated settings. It writes no trust record, so Codex asks you to review and trust the hooks. A provider whose Formation plugin is installed is skipped. The human report lists what was created, updated, removed or preserved; `--json` lists every path with its status and the remaining steps.
+
+**From a checkout.** Run `make update-plugins` from the checkout with Cargo, Codex and Claude Code on PATH. It installs the Formation CLI into `~/.cargo/bin` and installs the [Formation skill](../plugin/skills/formation/SKILL.md) and provider hooks ([Claude hooks](../plugin/hooks/claude.json), [Codex hooks](../plugin/hooks/codex.json)) in those clients. When `agy` is on PATH, the target also installs the [Antigravity plugin](../plugin/plugin.json) and its [hooks](../plugin/hooks.json) from this checkout.
 
 The skill handles shift staffing, role references, seat cards, escalation and close-out. It selects the receiving provider’s session tools for each seat. Keep the checkout in place and the binary directory on PATH. Codex asks for one review and trust approval whenever a hook file changes. Rerun `make update-plugins` after pulling changes, then open a new chat in each client. An existing chat keeps the hooks it loaded at startup.
 
-For CLI-only use, run `make install`. Checking a roster works offline without a provider account, Orbit or a broker. To try the plugin in a disposable Claude Code session, launch `claude --plugin-dir ./plugin` from the checkout.
+For CLI-only use, run `make install`; add `formation init` for the skill and hooks. Checking a roster works offline without a provider account, Orbit or a broker. To try the plugin in a disposable Claude Code session, launch `claude --plugin-dir ./plugin` from the checkout.
 
 ## Local inbox
 

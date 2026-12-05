@@ -1,0 +1,402 @@
+{
+  "changed": true,
+  "home": [
+    {
+      "path": "<home>/.formation",
+      "status": "unchanged"
+    },
+    {
+      "path": "<home>/.formation/rooms",
+      "status": "unchanged"
+    },
+    {
+      "path": "<home>/.formation/sessions",
+      "status": "created"
+    },
+    {
+      "path": "<home>/.formation/init.json",
+      "status": "created"
+    }
+  ],
+  "next": [
+    "Claude Code: open a new chat so it loads the Formation hooks; review them with /hooks.",
+    "Codex: open a new chat, then review and trust the Formation hooks in /hooks (CLI) or Settings > Hooks; Codex runs no new hook until you trust it.",
+    "Antigravity: open a new conversation so it loads the Formation plugin.",
+    "Keep `formation` on PATH: the hooks call it by name and do nothing when it is missing."
+  ],
+  "providers": [
+    {
+      "items": [
+        {
+          "path": "<home>/.claude/skills/formation/assets/orbit-mcp.json",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/assets/seat-card.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/assets/units.yaml",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/evals/cases.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/authority.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/close-out.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/continuity.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/mail.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/provider-antigravity.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/provider-claude.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/provider-codex.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/records.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/role-advisor.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/role-aide.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/role-captain.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/role-chief.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/role-lieutenant.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/role-sentry.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/role-sergeant.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/role-specialist.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/roster.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/run.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/start.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/units.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/scripts/attention-read.sh",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/scripts/ci-read.sh",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/scripts/record-check.sh",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/SKILL.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/settings.json",
+          "status": "updated"
+        }
+      ],
+      "provider": "claude",
+      "skill": "<home>/.claude/skills/formation",
+      "status": "installed"
+    },
+    {
+      "items": [
+        {
+          "path": "<home>/.agents/skills/formation/assets/orbit-mcp.json",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/assets/seat-card.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/assets/units.yaml",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/evals/cases.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/authority.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/close-out.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/continuity.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/mail.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/provider-antigravity.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/provider-claude.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/provider-codex.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/records.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/role-advisor.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/role-aide.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/role-captain.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/role-chief.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/role-lieutenant.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/role-sentry.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/role-sergeant.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/role-specialist.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/roster.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/run.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/start.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/units.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/scripts/attention-read.sh",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/scripts/ci-read.sh",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/scripts/record-check.sh",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/SKILL.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.codex/hooks.json",
+          "status": "created"
+        }
+      ],
+      "provider": "codex",
+      "skill": "<home>/.agents/skills/formation",
+      "status": "installed"
+    },
+    {
+      "items": [
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/assets/orbit-mcp.json",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/assets/seat-card.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/assets/units.yaml",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/evals/cases.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/authority.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/close-out.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/continuity.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/mail.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/provider-antigravity.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/provider-claude.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/provider-codex.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/records.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/role-advisor.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/role-aide.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/role-captain.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/role-chief.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/role-lieutenant.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/role-sentry.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/role-sergeant.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/role-specialist.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/roster.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/run.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/start.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/units.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/scripts/attention-read.sh",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/scripts/ci-read.sh",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/scripts/record-check.sh",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/SKILL.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/plugin.json",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/hooks.json",
+          "status": "created"
+        }
+      ],
+      "provider": "antigravity",
+      "skill": "<home>/.gemini/config/plugins/formation/skills/formation",
+      "status": "installed"
+    }
+  ]
+}

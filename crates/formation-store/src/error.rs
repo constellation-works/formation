@@ -32,6 +32,10 @@ pub(crate) enum Failure {
     Encode(#[from] serde_json::Error),
     #[error("cannot encode request: {0}")]
     RequestEncode(#[source] serde_json::Error),
+    #[error(transparent)]
+    Scaffold(cw_fs::Error),
+    #[error("refusing {}: it {}", .0.display(), .1)]
+    ScaffoldRefused(PathBuf, &'static str),
     #[error("request timestamp is outside the supported storage range")]
     RequestTimestamp(#[source] std::num::TryFromIntError),
 }
@@ -50,6 +54,8 @@ impl From<Failure> for Error {
             Failure::Encode(_) => (Kind::Internal, "audit_encode"),
             Failure::RequestEncode(_) => (Kind::Internal, "request_encode"),
             Failure::RequestTimestamp(_) => (Kind::Internal, "request_timestamp"),
+            Failure::Scaffold(source) => (source.kind(), "init_file"),
+            Failure::ScaffoldRefused(..) => (Kind::Refused, "init_conflict"),
         };
         Self::new(kind, code, error)
     }

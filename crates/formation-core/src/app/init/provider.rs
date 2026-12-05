@@ -1,0 +1,299 @@
+//! Where each provider takes the Formation skill and hooks, and whether its plugin already
+//! supplies them.
+
+use cw_base::Error;
+use formation_store::contract::HookProvider;
+use formation_store::scaffold::{self, Entry};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+use super::file::{self, FILE_MODE, SCRIPT_MODE};
+use super::hook::{self, Groups};
+use super::receipt::{Owned, Receipt};
+use super::{Item, Payload, ProviderReport, ProviderStatus, Status};
+use crate::composition::InitRoots;
+
+/// Mode for a hook configuration file `init` creates.
+const CONFIG_MODE: u32 = 0o600;
+
+/// Plugin identifiers start with this name and an `@marketplace`.
+const PLUGIN_PREFIX: &str = "formation@";
+
+/// One provider's targets.
+struct Layout<'r> {
+    /// The provider directory under which missing directories may be created.
+    root: &'r Path,
+    /// The skill directory.
+    skill: PathBuf,
+    /// Files written whole besides the skill: path and bytes.
+    extra: Vec<(PathBuf, &'r [u8])>,
+    /// The provider directory holding the hook document, the document merged with Formation's
+    /// groups, and those groups.
+    hooks: Option<(&'r Path, PathBuf, Groups)>,
+}
+
+/// Reconcile one provider's skill and hooks, updating its receipt entry.
+pub(super) fn install(
+    roots: &InitRoots,
+    provider: HookProvider,
+    payload: &Payload<'_>,
+    receipt: &mut Receipt,
+) -> Result<ProviderReport, Error> {
+    let name = provider_name(provider);
+    let previous = receipt.providers.get(name).cloned();
+    if let Some(reason) = plugin_installed(roots, provider, previous.is_some())? {
+        return Ok(ProviderReport {
+            provider,
+            status: ProviderStatus::Skipped,
+            reason: Some(reason),
+            skill: None,
+            items: Vec::new(),
+        });
+    }
+    let previous = previous.unwrap_or_default();
+    let layout = layout(roots, provider, payload)?;
+    let mut after = Owned::default();
+    let mut items = Vec::new();
+    let mut shipped = Vec::new();
+    for (relative, bytes) in payload.skill {
+        let path = layout.skill.join(relative);
+        let mode = if relative.starts_with("scripts/") {
+            SCRIPT_MODE
+        } else {
+            FILE_MODE
+        };
+        let key = file::key(&path);
+        items.push(file::place(
+            layout.root,
+            &path,
+            bytes,
+            mode,
+            previous.files.get(&key),
+            &mut after.files,
+        )?);
+        shipped.push(key);
+    }
+    for (path, bytes) in &layout.extra {
+        let key = file::key(path);
+        items.push(file::place(
+            layout.root,
+            path,
+            bytes,
+            FILE_MODE,
+            previous.files.get(&key),
+            &mut after.files,
+        )?);
+        shipped.push(key);
+    }
+    for (key, owned) in &previous.files {
+        if !shipped.contains(key)
+            && let Some(item) = file::retire(Path::new(key), owned)?
+        {
+            items.push(item);
+        }
+    }
+    if let Some((root, path, wanted)) = &layout.hooks {
+        let key = file::key(path);
+        let before = previous.hooks.get(&key).cloned().unwrap_or_default();
+        let (item, owned) = merge_hooks(root, path, wanted, &before)?;
+        if !owned.is_empty() {
+            after.hooks.insert(key, owned);
+        }
+        items.push(item);
+    }
+    receipt.providers.insert(name.to_owned(), after);
+    Ok(ProviderReport {
+        provider,
+        status: ProviderStatus::Installed,
+        reason: None,
+        skill: Some(layout.skill.clone()),
+        items,
+    })
+}
+
+fn layout<'r>(
+    roots: &'r InitRoots,
+    provider: HookProvider,
+    payload: &Payload<'r>,
+) -> Result<Layout<'r>, Error> {
+    Ok(match provider {
+        HookProvider::Claude => Layout {
+            root: &roots.claude,
+            skill: roots.claude.join("skills").join("formation"),
+            extra: Vec::new(),
+            hooks: Some((
+                &roots.claude,
+                roots.claude.join("settings.json"),
+                embedded(payload.claude_hooks)?,
+            )),
+        },
+        HookProvider::Codex => Layout {
+            root: &roots.agents_skills,
+            skill: roots.agents_skills.join("formation"),
+            extra: Vec::new(),
+            hooks: Some((
+                &roots.codex,
+                roots.codex.join("hooks.json"),
+                embedded(payload.codex_hooks)?,
+            )),
+        },
+        HookProvider::Antigravity => {
+            let plugin = antigravity_plugin(roots);
+            Layout {
+                root: &roots.gemini,
+                skill: plugin.join("skills").join("formation"),
+                extra: vec![
+                    (plugin.join("plugin.json"), payload.antigravity_manifest),
+                    (plugin.join("hooks.json"), payload.antigravity_hooks),
+                ],
+                hooks: None,
+            }
+        }
+    })
+}
+
+/// Merge Formation's groups into the hook document at `path`.
+fn merge_hooks(
+    root: &Path,
+    path: &Path,
+    wanted: &Groups,
+    before: &Groups,
+) -> Result<(Item, Groups), Error> {
+    let preserved = |detail: &str| Item {
+        path: path.to_path_buf(),
+        status: Status::Preserved,
+        detail: Some(detail.to_owned()),
+    };
+    let (current, mode) = match scaffold::inspect(path)? {
+        Entry::Missing => (None, CONFIG_MODE),
+        Entry::File { bytes, mode } => (Some(bytes), mode),
+        Entry::Link => return Ok((preserved("a symbolic link"), before.clone())),
+        Entry::Dir | Entry::Other => return Ok((preserved("not a regular file"), before.clone())),
+    };
+    let document = match &current {
+        None => Value::Object(serde_json::Map::new()),
+        Some(bytes) => match serde_json::from_slice(bytes) {
+            Ok(value) => value,
+            Err(_) => return Ok((preserved("not valid JSON"), before.clone())),
+        },
+    };
+    let original = document.clone();
+    let merged = match hook::merge(document, wanted, before) {
+        Ok(merged) => merged,
+        Err(why) => return Ok((preserved(why), before.clone())),
+    };
+    let detail = (!merged.preserved.is_empty()).then(|| {
+        format!(
+            "kept your changes to the {} hooks",
+            merged.preserved.join(", ")
+        )
+    });
+    let status = if current.is_some() && merged.document == original {
+        if merged.preserved.is_empty() {
+            Status::Unchanged
+        } else {
+            Status::Preserved
+        }
+    } else {
+        let mut bytes = serde_json::to_vec_pretty(&merged.document)
+            .map_err(|source| Error::new(cw_base::Kind::Internal, "init_hooks", source))?;
+        bytes.push(b'\n');
+        if let Some(parent) = path.parent() {
+            scaffold::ensure_dir(root, parent)?;
+        }
+        scaffold::write(path, &bytes, mode)?;
+        if current.is_some() {
+            Status::Updated
+        } else {
+            Status::Created
+        }
+    };
+    Ok((
+        Item {
+            path: path.to_path_buf(),
+            status,
+            detail,
+        },
+        merged.owned,
+    ))
+}
+
+/// Why a provider's Formation plugin makes `init` skip it, if it does.
+fn plugin_installed(
+    roots: &InitRoots,
+    provider: HookProvider,
+    owned: bool,
+) -> Result<Option<String>, Error> {
+    match provider {
+        HookProvider::Claude => {
+            let path = roots.claude.join("plugins").join("installed_plugins.json");
+            let Entry::File { bytes, .. } = scaffold::inspect(&path)? else {
+                return Ok(None);
+            };
+            let id = serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .get("plugins")?
+                        .as_object()?
+                        .keys()
+                        .find(|key| key.starts_with(PLUGIN_PREFIX))
+                        .cloned()
+                });
+            Ok(id.map(|id| plugin_reason(&id, "claude plugin uninstall")))
+        }
+        HookProvider::Codex => {
+            let path = roots.codex.join("config.toml");
+            let Entry::File { bytes, .. } = scaffold::inspect(&path)? else {
+                return Ok(None);
+            };
+            let text = String::from_utf8_lossy(&bytes);
+            let id = text.lines().find_map(|line| {
+                let rest = line.trim().strip_prefix("[plugins.\"")?;
+                let id = rest.split('"').next()?;
+                id.starts_with(PLUGIN_PREFIX).then(|| id.to_owned())
+            });
+            Ok(id.map(|id| plugin_reason(&id, "codex plugin remove")))
+        }
+        HookProvider::Antigravity => {
+            if owned || scaffold::inspect(&antigravity_plugin(roots))? == Entry::Missing {
+                return Ok(None);
+            }
+            Ok(Some(String::from(
+                "the formation plugin installed by `agy plugin install` supplies the skill and hooks; remove it with `agy plugin uninstall formation` to let formation init manage Antigravity",
+            )))
+        }
+    }
+}
+
+fn plugin_reason(id: &str, remove: &str) -> String {
+    format!(
+        "the {id} plugin supplies the skill and hooks; uninstall it (`{remove} {id}`) to let formation init manage them"
+    )
+}
+
+fn antigravity_plugin(roots: &InitRoots) -> PathBuf {
+    roots
+        .gemini
+        .join("config")
+        .join("plugins")
+        .join("formation")
+}
+
+fn embedded(text: &str) -> Result<Groups, Error> {
+    hook::embedded(text).ok_or_else(|| {
+        Error::new(
+            cw_base::Kind::Internal,
+            "init_payload",
+            std::io::Error::other("the embedded hook file is not a hooks document"),
+        )
+    })
+}
+
+fn provider_name(provider: HookProvider) -> &'static str {
+    match provider {
+        HookProvider::Claude => "claude",
+        HookProvider::Codex => "codex",
+        HookProvider::Antigravity => "antigravity",
+    }
+}

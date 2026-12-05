@@ -68,6 +68,7 @@ fn help_and_roster_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     for (name, args) in [
         ("help/root.txt", vec!["--help"]),
+        ("help/init.txt", vec!["init", "--help"]),
         ("help/status.txt", vec!["status", "--help"]),
         ("help/mail.txt", vec!["mail", "--help"]),
         ("help/mail-join.txt", vec!["mail", "join", "--help"]),

@@ -22,8 +22,10 @@ check-inconsistent-struct-field-initializers = true
 # module that owns the boundary, so the source scripts keep only the rules a
 # path cannot state.
 #
-# Files belong to the kit's cw_fs, reached through formation-store, so no
-# shipped module is exempt from the file entries. The remaining entries name
+# Files belong to the kit's cw_fs, reached through formation-store. The one
+# shipped exemption from the file entries is formation-store's
+# repository/scaffold.rs, which `formation init` uses for provider
+# configuration directories that cw_fs refuses as not private. The remaining entries name
 # the one module that owns each boundary, and that module carries a
 # module-level `#![expect(clippy::disallowed_methods, reason = "...")]`: the
 # CLI's `output/` layer for the standard streams, terminal queries and the

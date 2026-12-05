@@ -1,0 +1,206 @@
+//! Files `formation init` writes into provider configuration directories.
+//!
+//! The kit's `cw_fs` serves Formation's private data directory: it refuses any file or
+//! directory open to group or other permission bits. Provider directories such as
+//! `~/.claude`, `~/.codex` and `~/.agents/skills` are the user's shared configuration and
+//! commonly `0755`/`0644`, so this module reads, writes, re-modes and removes there under
+//! its own rules instead: a symbolic link is reported and never followed, and an entry
+//! writable by group or other is refused. Durable replacement still goes through
+//! `cw_fs::write_atomic`; new directories through `cw_fs::create_private_dir`.
+#![expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "the scaffold adapter owns provider configuration directories, which cw_fs refuses"
+)]
+
+use cw_base::Error;
+use std::io::{self, Read};
+use std::path::Path;
+use std::time::Duration;
+
+use crate::error::Failure;
+
+/// Largest provider file `formation init` reads or merges.
+const READ_CAP: u64 = 4 * 1024 * 1024;
+
+/// How long `formation init` waits for another run's lock.
+const LOCK_WAIT: Duration = Duration::from_secs(10);
+
+/// What a scaffold path holds now.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Entry {
+    /// Nothing exists at the path.
+    Missing,
+    /// A regular file, its bytes and permission bits.
+    File {
+        /// The file's contents.
+        bytes: Vec<u8>,
+        /// The permission bits (`0o777` mask); `0o600` on hosts without them.
+        mode: u32,
+    },
+    /// A directory.
+    Dir,
+    /// A symbolic link, never followed.
+    Link,
+    /// A FIFO, socket or device.
+    Other,
+}
+
+/// An exclusive hold on `formation init` for one Formation home.
+pub struct ScaffoldLock {
+    _lock: cw_fs::Lock,
+}
+
+/// Inspect `path` without following a link. A regular file is read, up to 4 MiB.
+///
+/// # Errors
+/// Refused when the file or directory is writable by group or other users, or larger than the
+/// cap; I/O when it cannot be inspected or read.
+pub fn inspect(path: &Path) -> Result<Entry, Error> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(Entry::Missing),
+        Err(source) => return Err(io_error("inspect", path, source)),
+    };
+    let kind = meta.file_type();
+    if kind.is_symlink() {
+        return Ok(Entry::Link);
+    }
+    if !kind.is_file() && !kind.is_dir() {
+        return Ok(Entry::Other);
+    }
+    let mode = mode_of(&meta);
+    if mode & 0o022 != 0 {
+        return Err(refused(path, "is writable by group or other users"));
+    }
+    if kind.is_dir() {
+        return Ok(Entry::Dir);
+    }
+    let file = std::fs::File::open(path).map_err(|source| io_error("read", path, source))?;
+    let mut bytes = Vec::new();
+    file.take(READ_CAP + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|source| io_error("read", path, source))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > READ_CAP {
+        return Err(refused(path, "is larger than 4 MiB"));
+    }
+    Ok(Entry::File { bytes, mode })
+}
+
+/// Create `path` and its missing parents below `root` (`0700` each), refusing a link or a
+/// non-directory on the way. `root` itself may be a link. Returns whether anything was
+/// created.
+///
+/// # Errors
+/// Refused when a component below `root` is a link, not a directory, or writable by others;
+/// I/O when one cannot be created.
+pub fn ensure_dir(root: &Path, path: &Path) -> Result<bool, Error> {
+    let relative = path
+        .strip_prefix(root)
+        .map_err(|_| refused(path, "is outside its provider directory"))?;
+    let mut current = root.to_path_buf();
+    let mut created = false;
+    if inspect(root)? == Entry::Missing {
+        cw_fs::create_private_dir(root).map_err(fs_error)?;
+        created = true;
+    }
+    for part in relative.components() {
+        current.push(part);
+        match inspect(&current)? {
+            Entry::Dir => {}
+            Entry::Missing => {
+                cw_fs::create_private_dir(&current).map_err(fs_error)?;
+                created = true;
+            }
+            Entry::Link => return Err(refused(&current, "is a symbolic link")),
+            Entry::File { .. } | Entry::Other => {
+                return Err(refused(&current, "is not a directory"));
+            }
+        }
+    }
+    Ok(created)
+}
+
+/// Replace `path` with `bytes` atomically, then set its permission bits to `mode`.
+///
+/// # Errors
+/// I/O when the write or the mode change fails.
+pub fn write(path: &Path, bytes: &[u8], mode: u32) -> Result<(), Error> {
+    cw_fs::write_atomic(path, bytes).map_err(fs_error)?;
+    set_mode(path, mode)
+}
+
+/// Remove the regular file at `path`; a missing file satisfies the call.
+///
+/// # Errors
+/// I/O when it cannot be removed.
+pub fn remove(path: &Path) -> Result<(), Error> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(io_error("remove", path, source)),
+    }
+}
+
+/// Remove the directory at `path` when it is empty; otherwise leave it.
+///
+/// # Errors
+/// I/O when an empty directory cannot be removed.
+pub fn remove_empty_dir(path: &Path) -> Result<(), Error> {
+    let empty = match std::fs::read_dir(path) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => return Err(io_error("list", path, source)),
+    };
+    if !empty {
+        return Ok(());
+    }
+    std::fs::remove_dir(path).map_err(|source| io_error("remove directory", path, source))
+}
+
+/// Take the `formation init` lock at `path`, a file in the private Formation home.
+///
+/// # Errors
+/// Busy when another run holds it past ten seconds; the `cw_fs` lock errors otherwise.
+pub fn lock(path: &Path) -> Result<ScaffoldLock, Error> {
+    cw_fs::Lock::acquire(path, "formation init", LOCK_WAIT)
+        .map(|lock| ScaffoldLock { _lock: lock })
+        .map_err(fs_error)
+}
+
+#[cfg(unix)]
+fn mode_of(meta: &std::fs::Metadata) -> u32 {
+    std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o777
+}
+
+#[cfg(not(unix))]
+fn mode_of(_: &std::fs::Metadata) -> u32 {
+    0o600
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) -> Result<(), Error> {
+    let permissions = std::os::unix::fs::PermissionsExt::from_mode(mode & 0o755);
+    std::fs::set_permissions(path, permissions).map_err(|source| io_error("set mode", path, source))
+}
+
+#[cfg(not(unix))]
+fn set_mode(_: &Path, _: u32) -> Result<(), Error> {
+    Ok(())
+}
+
+fn fs_error(source: cw_fs::Error) -> Error {
+    Failure::Scaffold(source).into()
+}
+
+fn io_error(action: &'static str, path: &Path, source: io::Error) -> Error {
+    fs_error(cw_fs::Error::Io {
+        action,
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+fn refused(path: &Path, why: &'static str) -> Error {
+    Failure::ScaffoldRefused(path.to_path_buf(), why).into()
+}
