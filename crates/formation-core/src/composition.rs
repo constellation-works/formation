@@ -1,5 +1,5 @@
 //! Owns the process environment captured once and composed per invocation and may import
-//! formation-store and cw-base.
+//! formation-store, cw-base, thiserror, serde and serde_json.
 //!
 //! This is the one core module that reads the process environment (STD-02 R3);
 //! `clippy.toml` refuses every other read.

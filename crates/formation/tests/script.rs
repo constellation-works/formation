@@ -19,6 +19,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Crates that the `demo` architecture-map fixture depends on.
+const IMPORT_DEPS: [&str; 5] = ["serde", "serde_json", "thiserror", "time", "tracing"];
+
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -205,24 +208,58 @@ fn architecture_map_over(
     files: &[(&str, &str)],
     architecture: &str,
 ) -> std::process::Output {
+    architecture_map_importing(&[], targets, files, architecture)
+}
+
+/// Like [`architecture_map_over`], and `demo` also depends on one empty local crate per name in
+/// `deps`. The stubs sit beside the workspace so that they are not workspace members.
+fn architecture_map_importing(
+    deps: &[&str],
+    targets: &str,
+    files: &[(&str, &str)],
+    architecture: &str,
+) -> std::process::Output {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let script = copy_script("check-architecture-map.sh", root);
+    let root = dir.path().join("workspace");
+    let script = copy_script("check-architecture-map.sh", &root);
     fs::write(
         root.join("Cargo.toml"),
         "[workspace]\nmembers = [\"crates/demo\"]\nresolver = \"2\"\n",
     )
     .unwrap();
     // The script runs `cargo metadata --locked`, which needs a lockfile that matches the manifests.
-    fs::write(
-        root.join("Cargo.lock"),
-        "version = 4\n\n[[package]]\nname = \"demo\"\nversion = \"0.1.0\"\n",
-    )
-    .unwrap();
+    let mut lock =
+        String::from("version = 4\n\n[[package]]\nname = \"demo\"\nversion = \"0.1.0\"\n");
+    let mut dependencies = String::new();
+    if !deps.is_empty() {
+        lock.push_str("dependencies = [\n");
+        dependencies.push_str("\n[dependencies]\n");
+        for dep in deps {
+            lock.push_str(&format!(" \"{dep}\",\n"));
+            dependencies.push_str(&format!("{dep} = {{ path = \"../../../deps/{dep}\" }}\n"));
+        }
+        lock.push_str("]\n");
+    }
+    for dep in deps {
+        lock.push_str(&format!(
+            "\n[[package]]\nname = \"{dep}\"\nversion = \"0.1.0\"\n"
+        ));
+        let stub = dir.path().join("deps").join(dep);
+        fs::create_dir_all(stub.join("src")).unwrap();
+        fs::write(
+            stub.join("Cargo.toml"),
+            format!("[package]\nname = \"{dep}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+        )
+        .unwrap();
+        fs::write(stub.join("src/lib.rs"), "").unwrap();
+    }
+    fs::write(root.join("Cargo.lock"), lock).unwrap();
     fs::create_dir_all(root.join("crates/demo")).unwrap();
     fs::write(
         root.join("crates/demo/Cargo.toml"),
-        format!("[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n{targets}"),
+        format!(
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n{targets}\n{dependencies}"
+        ),
     )
     .unwrap();
     for (name, text) in files {
@@ -338,6 +375,135 @@ fn check_architecture_map_keeps_a_src_module_named_like_a_bin_target_outside_src
         &files,
         "## `demo` - demo crate\n\nThe library worker lives in `worker.rs`.\n",
     );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A `demo` crate whose units import crates in production code. Each unit's comment repeats its
+/// sentence from [`import_map`] and the crate root names every crate.
+fn import_files() -> Vec<(&'static str, &'static str)> {
+    vec![
+        (
+            "crates/demo/src/lib.rs",
+            "//! demo owns the demo and may import serde, serde_json, thiserror, time and \
+             tracing.\nmod app;\nmod composition;\nmod error;\nmod repository;\n",
+        ),
+        (
+            "crates/demo/src/app/mod.rs",
+            "//! Owns the app and may import composition, time and tracing.\n\
+             use time::Duration;\nfn run(_: Duration) { tracing::info!(\"run\"); }\n",
+        ),
+        (
+            "crates/demo/src/composition.rs",
+            "//! Owns composition and may import serde_json.\n\
+             fn load() { let _ = serde_json::Value::Null; }\n",
+        ),
+        (
+            "crates/demo/src/error.rs",
+            "//! Owns errors and may import thiserror and serde_json.\n\
+             #[derive(Debug, thiserror::Error)]\nenum Failure {\n    #[error(\"encode\")]\n    \
+             Encode(#[from] serde_json::Error),\n}\n",
+        ),
+        (
+            "crates/demo/src/repository/mod.rs",
+            "//! Owns repositories and may import serde and time.\n\
+             use serde::Serialize;\nfn at(_: time::Duration) {}\n",
+        ),
+    ]
+}
+
+/// The architecture map of [`import_files`] with the given sentence tails for `app/` and the
+/// other units, each written after the unit's `may import`.
+fn import_map(app: &str, composition: &str, error: &str, repository: &str) -> String {
+    format!(
+        "## `demo` - demo crate\n\n\
+         `demo` owns the demo and may import `serde`, `serde_json`, `thiserror`, `time` and \
+         `tracing`.\n\n\
+         | Unit | Ownership and allowed imports |\n| --- | --- |\n\
+         | `app/` | Owns the app and may import {app}. |\n\
+         | `composition.rs` | Owns composition and may import {composition}. |\n\
+         | `error.rs` | Owns errors and may import {error}. |\n\
+         | `repository/` | Owns repositories and may import {repository}. |\n"
+    )
+}
+
+#[test]
+fn check_architecture_map_rejects_a_unit_that_imports_a_crate_its_sentence_omits() {
+    let map = import_map("`composition`", "`thiserror`", "`thiserror`", "`serde`");
+    let out = architecture_map_importing(&IMPORT_DEPS, "", &import_files(), &map);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for expected in [
+        "unit 'app' imports `time` in",
+        "unit 'app' imports `tracing` in",
+        "unit 'composition' imports `serde_json` in",
+        "unit 'error' imports `serde_json` in",
+        "unit 'repository' imports `time` in",
+    ] {
+        assert!(stderr.contains(expected), "{expected}: {stderr}");
+    }
+}
+
+#[test]
+fn check_architecture_map_accepts_units_whose_sentences_name_every_import() {
+    let map = import_map(
+        "`composition`, `time` and `tracing`",
+        "`serde_json`",
+        "`thiserror` and `serde_json`",
+        "`serde` and `time`",
+    );
+    let out = architecture_map_importing(&IMPORT_DEPS, "", &import_files(), &map);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn check_architecture_map_rejects_a_comment_that_differs_from_its_sentence() {
+    let map = import_map(
+        "`composition`, `tracing` and `time`",
+        "`serde_json`",
+        "`thiserror` and `serde_json`",
+        "`serde` and `time`",
+    );
+    let out = architecture_map_importing(&IMPORT_DEPS, "", &import_files(), &map);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(
+            "crates/demo/src/app/mod.rs first-line `//!` comment differs from the \
+             ARCHITECTURE.md sentence of crate 'demo' unit 'app'"
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn check_architecture_map_ignores_std_time_comments_and_test_only_imports() {
+    let files = [
+        (
+            "crates/demo/src/lib.rs",
+            "//! demo owns the demo and may import nothing.\nmod app;\n",
+        ),
+        (
+            "crates/demo/src/app/mod.rs",
+            "//! Owns the app and may import nothing.\n\
+             // time::Duration is only mentioned here.\n\
+             use std::{io, time::Duration};\n\
+             fn run(_: Duration) { let _ = std::time::Instant::now(); }\n\
+             #[cfg(test)]\nmod tests {\n    use serde_json::Value;\n    fn v(_: Value) {}\n}\n",
+        ),
+    ];
+    let map = "## `demo` - demo crate\n\n\
+               `demo` owns the demo and may import nothing.\n\n\
+               | Unit | Ownership and allowed imports |\n| --- | --- |\n\
+               | `app/` | Owns the app and may import nothing. |\n";
+    let out = architecture_map_importing(&["serde_json", "time"], "", &files, map);
     assert!(
         out.status.success(),
         "{}",

@@ -1,5 +1,5 @@
 //! Owns record repositories over read and write transactions and may import contract,
-//! driver, error, cw-base, cw-fs and cw-sqlite.
+//! driver, error, cw-base, cw-fs, cw-sqlite, serde, serde_json and time.
 
 mod audit;
 mod grant;
