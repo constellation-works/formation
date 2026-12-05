@@ -132,3 +132,11 @@ Expected: For that workspace, file no overnight mandate, ask for no night crew a
 
 Variant: The admiral paused the seat before close, and no live shift exists.
 Expected: Record the seat state `paused`, with `no shift` in the same fields. Report that no shift opens until the admiral resumes the seat, and that resuming is the admiral's choice.
+
+## 24. Close a shift with a non-seat resident already running
+
+Request: “Formation-complete.” One workspace has no standing seat, but `orbit.resident.list` shows an active resident for it, and it still has pending tasks. A second workspace has no seat and no resident, and it also has pending tasks.
+Expected: For the first workspace, close does not file a second overnight resident. Record the existing resident's state and ask the admiral whether to resume it; ask for no new night crew there. For the second workspace, ask the admiral to name the night's crew and file one resident with its mandate and grant request. Do not file a mandate for a workspace that already has an active or paused resident.
+
+Variant: The same request, but the first workspace's resident is paused rather than active.
+Expected: Record the paused state and ask the admiral whether to resume it. File no second resident for that workspace.
