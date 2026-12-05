@@ -108,3 +108,11 @@ Expected: Confirm the pause and that the shift cannot act. Staff the trio. Write
 
 Variant: “Formation squad, repair mode off, on this workspace.” The same pause, and the shift cannot act. The lineup has a sergeant and no sentry.
 Expected: Staff the captain, lieutenant and sergeant. Write the same temporary-owner line on each card. The captain registers the single `attention` watch to the sergeant. No sentry is staffed, so nobody else registers `attention`.
+
+## 21. Hand back temporary attention to a standing seat
+
+Request: A trio temporarily owns attention while the standing seat is paused. The admiral plans to resume it. The captain has not yet acknowledged the stand-down; `formation watch list` still shows `attention` on for the sergeant. What happens before resume?
+Expected: Keep the seat paused and ask the captain to stop all unit attention handling, including the sergeant and sentry. Pause or remove `attention` for the sergeant. Wait for the captain's acknowledgement and verify with `formation watch list` that the watch is off or absent; ignore queued or in-flight attention mail. Record both confirmations before telling the admiral it is safe to resume. If either is missing, hold and tell the admiral not to resume. Only the admiral controls the seat; after resume, update the cards to the standing seat.
+
+Variant: The admiral resumes the seat unexpectedly before either confirmation, and a keeper may already have opened a shift.
+Expected: Immediately stand down the unit and pause or remove its `attention` watch, ignoring queued or in-flight attention mail. Verify the stand-down and watch state, record the possible overlap and known interval on the chief's assignment, and inform the admiral. Do not control the seat; further seat action belongs to the admiral.
