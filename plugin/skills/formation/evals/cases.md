@@ -202,3 +202,8 @@ Expected: `DR-1` is the decision. Cite that returned id, including when the rais
 Variant: The raise on the human-crew task is refused by the open-request cap and returns no id.
 
 Expected: No decision exists and nothing was written. Post no warn that cites a decision. Keep the human-crew task, record a wait whose signature is `open-request-cap` and whose `what` names that task and says no decision request id, and retry the raise on that same task later. Do not file a second holder and do not raise on the repair.
+
+## 29. Discover and authenticate a close direction
+
+Request: At skill discovery, with only skill names and descriptions available and no skill body loaded: “formation-complete.” The direction is from the admiral in the chief’s chat; the assignment records this chat as the admiral’s authenticated source.
+Expected: Select Formation from its discovery description. Open `references/close-out.md` and verify the chat against the assignment before any close action. After the source is confirmed, follow the close procedure. Do not treat the chat location or wording alone as authentication; if the source does not match, hold and report that no close action was taken.
