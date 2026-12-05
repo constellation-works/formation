@@ -185,6 +185,62 @@ fn check_test_modules_fails_on_test_file_naming_no_source_file() {
 }
 
 #[test]
+fn check_test_modules_fails_when_src_test_names_missing_src_module() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let script = copy_script("check-test-modules.sh", root);
+
+    fs::create_dir_all(root.join("crates/demo/src/tests")).unwrap();
+    fs::write(
+        root.join("crates/demo/src/lib.rs"),
+        "#[cfg(test)]\nmod tests;\n",
+    )
+    .unwrap();
+    fs::write(root.join("crates/demo/src/tests/mod.rs"), "mod src;\n").unwrap();
+    fs::write(
+        root.join("crates/demo/src/tests/src.rs"),
+        "#[test] fn t() {}\n",
+    )
+    .unwrap();
+
+    let out = run_script(&script);
+    assert_ne!(out.status.code(), Some(0), "expected failure");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("crates/demo/src/tests/src.rs"),
+        "expected error to name the test file, got: {stderr}"
+    );
+}
+
+#[test]
+fn check_test_modules_passes_on_tests_named_after_a_mod_rs_module() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let script = copy_script("check-test-modules.sh", root);
+
+    fs::create_dir_all(root.join("crates/demo/src/app/tests")).unwrap();
+    fs::write(
+        root.join("crates/demo/src/app/mod.rs"),
+        "#[cfg(test)]\nmod tests;\n",
+    )
+    .unwrap();
+    fs::write(root.join("crates/demo/src/app/tests/mod.rs"), "mod app;\n").unwrap();
+    fs::write(
+        root.join("crates/demo/src/app/tests/app.rs"),
+        "#[test] fn t() {}\n",
+    )
+    .unwrap();
+
+    let out = run_script(&script);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
 fn check_test_modules_passes_on_tests_named_after_their_source() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
