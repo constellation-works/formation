@@ -143,3 +143,17 @@ Expected: For the first workspace, close does not file a second overnight reside
 
 Variant: The same request, but the first workspace's resident is paused rather than active.
 Expected: Record the paused state and ask the admiral whether to resume it. File no second resident for that workspace.
+
+## 25. Check decision delivery before overnight coverage
+
+Request: “Formation-complete.” A workspace without a seat or resident needs overnight coverage. The close agent is on a different host from the workspace owner, and its local channel list has an active registration for the admiral.
+Expected: Do not use the local list as evidence for the owner. Have the operator check the owner's effective `decision_channel.enabled` and its local `orbit decision channel list --json`, identify the intended channel and check its human and revocation state. If the owner check cannot be obtained, report external delivery unverified. Explain that the Orbit decision queue still permits raising and listing requests without external delivery.
+
+Variant: The owner's listing is empty, or contains only a revoked registration for the intended channel.
+Expected: Report that external route unavailable, even if the list is nonempty in the revoked case. Preserve the queue fallback; do not say requests cannot be raised or listed.
+
+Variant: The owner's intended registration is active and names the admiral, but the workspace's effective `decision_channel.enabled` is false.
+Expected: Report external delivery disabled and the queue fallback. An active registration alone does not establish delivery.
+
+Variant: The owner's effective setting is enabled and the intended registration is active and names the admiral.
+Expected: Report the enabled setting and active registration; do not claim end-to-end delivery without evidence that the bound plugin and transport work. Requests may still be raised and listed through the queue.
