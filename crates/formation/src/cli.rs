@@ -1,4 +1,4 @@
-//! Root command declaration.
+//! Owns the root command declaration and may import command, clap and cw-cli.
 
 use clap::Parser;
 

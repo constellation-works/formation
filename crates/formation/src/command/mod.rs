@@ -1,4 +1,5 @@
-//! Translate CLI arguments into Formation app commands.
+//! Owns translation of CLI arguments into Formation app commands and may import
+//! formation-core, output and clap.
 
 pub(crate) mod common;
 pub(crate) mod grant;

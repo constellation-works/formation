@@ -1,4 +1,5 @@
-//! Formation record contracts and transactional storage.
+//! formation-store owns Formation record contracts and transactional storage and may import
+//! cw-base, cw-fs and cw-sqlite.
 
 pub mod contract;
 mod driver;

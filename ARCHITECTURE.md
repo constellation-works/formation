@@ -32,11 +32,11 @@ Each crate and each top-level module below owns one sentence stating what it own
 
 | Unit | Ownership and allowed imports |
 | --- | --- |
-| `contract/` | Owns Formation record shapes and may import only std, serde and time. |
+| `contract/` | Owns Formation record shapes and may import only std, serde, serde_json and time. |
 | `driver/` | Owns persistence mechanism setup and may import `contract`, `error`, `cw-base`, `cw-fs` and `cw-sqlite`. |
 | `error.rs` | Owns typed storage failures translated at the store boundary and may import `cw-base`, `cw-fs` and `cw-sqlite`. |
 | `repository/` | Owns record repositories over read and write transactions and may import `contract`, `driver`, `error`, `cw-base`, `cw-fs` and `cw-sqlite`. |
-| `store.rs` | Owns the room facade over snapshots, transactions and session pointers and may import `contract`, `driver`, `error`, `repository`, `cw-base` and `cw-fs`. |
+| `store.rs` | Owns the room facade over snapshots, transactions and session pointers and may import `contract`, `driver`, `error`, `repository`, `cw-base`, `cw-fs` and `cw-sqlite`. |
 
 ```
 contract/
@@ -70,7 +70,7 @@ runtime/
 | Unit | Ownership and allowed imports |
 | --- | --- |
 | `cli.rs` | Owns the root command declaration and may import `command`, `clap` and `cw-cli`. |
-| `command/` | Owns translation of CLI arguments into Formation app commands and may import `cli`, `formation-core` and `cw-cli`. |
+| `command/` | Owns translation of CLI arguments into Formation app commands and may import `formation-core`, `output` and `clap`. |
 | `output/` | Owns Formation stdout, stderr and diagnostic rendering and may import `formation-core`, `cw-app` and `cw-cli`. |
 
 ```

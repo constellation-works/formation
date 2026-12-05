@@ -1,4 +1,5 @@
-//! Formation apps and their shared runtime.
+//! formation-core owns Formation apps and their shared runtime and may import
+//! formation-store and cw-base.
 
 pub mod app;
 mod composition;

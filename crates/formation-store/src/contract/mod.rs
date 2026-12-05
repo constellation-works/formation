@@ -1,4 +1,4 @@
-//! Formation record shapes.
+//! Owns Formation record shapes and may import only std, serde, serde_json and time.
 
 mod audit;
 mod grant;

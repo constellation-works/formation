@@ -1,4 +1,5 @@
-//! Single owner of Formation's stdout, stderr, and diagnostic rendering.
+//! Owns Formation stdout, stderr and diagnostic rendering and may import formation-core,
+//! cw-app and cw-cli.
 //!
 //! This layer alone writes the standard streams, asks whether one is a terminal
 //! and reads the output-format variable (STD-02 R15); `clippy.toml` refuses
