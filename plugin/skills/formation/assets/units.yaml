@@ -150,7 +150,7 @@ resident:                    # close-out step 4, for a workspace without a seat:
     - Confirm the first cycle wrote a checkpoint before reporting the resident as running.
   morning:
     - Read each resident's handoff checkpoint and open warn notices before staffing the day.
-    - Without a seat, a lineup that would register an attention watch waits until the workspace's resident is paused or past its deadline. While a seat owns attention there is nothing to wait for: see `seat`.
+    - "Without a seat, a lineup that would register an attention watch waits until the workspace's resident is paused or past its deadline. While a seat owns attention there is nothing to wait for: see `seat`."
   notes:
     - A cloud session is not a substitute; it cannot report back.
 aliases:                     # for workspace names that push a session name past 24 characters

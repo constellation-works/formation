@@ -172,6 +172,60 @@ def parse_units_roles(path):
     return roles
 
 
+def resident_morning_items(path):
+    """Return the plain text of each item under `resident: morning:` in assets/units.yaml."""
+    items = []
+    in_resident = False
+    in_morning = False
+    item = None
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = strip_yaml_comment(raw)
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        stripped = line.strip()
+
+        if indent == 0:
+            in_resident = stripped == "resident:"
+            in_morning = False
+            item = None
+            continue
+        if not in_resident:
+            continue
+
+        if indent == 2:
+            in_morning = stripped == "morning:"
+            item = None
+            continue
+        if not in_morning:
+            continue
+
+        if indent == 4 and stripped.startswith("- "):
+            item = [stripped[2:].strip()]
+            items.append(item)
+        elif item is not None and indent > 4:
+            item.append(stripped)
+
+    return [" ".join(parts) for parts in items]
+
+
+def resident_morning_errors(units_path):
+    """Flag resident.morning items a YAML parser would read as a mapping, not a string."""
+    items = resident_morning_items(units_path)
+    if not items:
+        return ["assets/units.yaml: resident.morning has no items"]
+
+    errors = []
+    for index, text in enumerate(items):
+        if text[:1] in {"'", '"'}:
+            continue
+        if ": " in text or text.endswith(":"):
+            errors.append(
+                f"assets/units.yaml: resident.morning[{index}] is a mapping, not a string; quote it"
+            )
+    return errors
+
+
 def check_skill(skill_dir):
     errors = []
     skill_dir = skill_dir.resolve()
@@ -253,6 +307,7 @@ def check_skill(skill_dir):
     roles = parse_units_roles(units_path)
     if not roles:
         errors.append("assets/units.yaml: no roles found under once or ranks")
+    errors.extend(resident_morning_errors(units_path))
 
     for role_name, info in roles.items():
         expected_rel = f"references/role-{role_name}.md"
