@@ -272,7 +272,7 @@ fn update(env: &Env, formation_home: &Path, cmd: &Command<'_>) -> Result<Report,
     if cmd.check || report.action == Action::Report {
         return Ok(report);
     }
-    converge(formation_home, cmd, &binary, &mut report)?;
+    converge(formation_home, cmd, &binary, &mut report);
     Ok(report)
 }
 
@@ -494,18 +494,23 @@ fn replace(
 }
 
 /// Run the new binary's `init` for the providers an earlier `init` installed.
-fn converge(
-    formation_home: &Path,
-    cmd: &Command<'_>,
-    binary: &Path,
-    report: &mut Report,
-) -> Result<(), Error> {
-    let providers = super::init::installed_providers(&formation_home.join("init.json"))?;
+fn converge(formation_home: &Path, cmd: &Command<'_>, binary: &Path, report: &mut Report) {
+    let receipt = formation_home.join("init.json");
+    let providers = match super::init::installed_providers(&receipt) {
+        Ok(providers) => providers,
+        Err(error) => {
+            report.next.push(format!(
+                "Skill and hook convergence is pending: cannot read the init receipt {} ({error}). Repair access or restore a valid receipt, then rerun `formation update`.",
+                receipt.display()
+            ));
+            return;
+        }
+    };
     if providers.is_empty() {
         report.next.push(String::from(
             "No `formation init` install is recorded; run `formation init` to install the skill and hooks.",
         ));
-        return Ok(());
+        return;
     }
     // The executable is already installed: a converge failure is reported, not fatal.
     let init = match cmd.host.init(binary, &providers) {
@@ -514,7 +519,7 @@ fn converge(
             report.next.push(format!(
                 "formation init did not run with the new binary ({why}); run `formation init`."
             ));
-            return Ok(());
+            return;
         }
     };
     if init.get("changed").and_then(serde_json::Value::as_bool) == Some(true) {
@@ -529,7 +534,6 @@ fn converge(
         }
     }
     report.init = Some(init);
-    Ok(())
 }
 
 /// The published SHA-256 of `asset` at `version`, fetched into memory; `None` when that
