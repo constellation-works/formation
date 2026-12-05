@@ -69,12 +69,53 @@ fn human(report: &Report) -> ExitCode {
         writeln!(out, "binary: {binary} ({owner})")?;
         if let Some(init) = &report.init {
             let changed = init.get("changed").and_then(serde_json::Value::as_bool);
-            let state = if changed == Some(true) {
+            let providers = init.get("providers").and_then(serde_json::Value::as_array);
+            let skipped = providers.is_some_and(|providers| {
+                providers
+                    .iter()
+                    .any(|provider| provider["status"] == "skipped")
+            });
+            let state = if skipped {
+                "convergence results"
+            } else if changed == Some(true) {
                 "skill and hooks refreshed"
             } else {
                 "skill and hooks already current"
             };
             writeln!(out, "init: {state}")?;
+            if skipped && let Some(providers) = providers {
+                for provider in providers {
+                    let name = provider["provider"].as_str().unwrap_or("unknown");
+                    match provider["status"].as_str() {
+                        Some("skipped") => {
+                            let reason = provider["reason"].as_str().unwrap_or("not selected");
+                            writeln!(
+                                out,
+                                "  {}: skipped, {}",
+                                cw_cli::escape(name),
+                                cw_cli::escape(reason)
+                            )?;
+                        }
+                        Some("installed") => {
+                            let changed = provider["items"].as_array().is_some_and(|items| {
+                                items.iter().any(|item| {
+                                    matches!(
+                                        item["status"].as_str(),
+                                        Some("created" | "updated" | "removed")
+                                    )
+                                })
+                            });
+                            let state = if changed {
+                                "refreshed"
+                            } else {
+                                "already current"
+                            };
+                            writeln!(out, "  {}: {state}", cw_cli::escape(name))?;
+                        }
+                        _ => {}
+                    }
+                }
+            }
         }
         if !report.next.is_empty() {
             writeln!(out, "next:")?;

@@ -260,6 +260,82 @@ fn update_replaces_a_release_binary_and_converges_init() {
     assert_eq!(std::fs::read(&binary).unwrap(), NEW_RELEASE.as_bytes());
 }
 
+/// A plugin installed after init is reported separately from other provider changes.
+#[test]
+fn update_reports_skipped_and_refreshed_providers() {
+    for mixed in [false, true] {
+        for json in [false, true] {
+            let (root, binary) = installed();
+            let init = root
+                .command(&binary)
+                .args([
+                    "init",
+                    "--provider",
+                    "claude",
+                    "--provider",
+                    "codex",
+                    "--json",
+                ])
+                .output()
+                .unwrap();
+            assert!(init.status.success(), "{init:?}");
+            let plugins = root.home().join(".claude/plugins/installed_plugins.json");
+            std::fs::create_dir_all(plugins.parent().unwrap()).unwrap();
+            std::fs::write(
+                &plugins,
+                r#"{"version":2,"plugins":{"formation@local":[]}}"#,
+            )
+            .unwrap();
+            std::fs::set_permissions(&plugins, std::fs::Permissions::from_mode(0o644)).unwrap();
+            if mixed {
+                std::fs::remove_file(root.home().join(".agents/skills/formation/SKILL.md"))
+                    .unwrap();
+            }
+            let args = if json {
+                vec!["--version", env!("CARGO_PKG_VERSION"), "--json"]
+            } else {
+                vec!["--version", env!("CARGO_PKG_VERSION")]
+            };
+            let output = update(&root, &binary, &args);
+            assert!(output.status.success(), "{output:?}");
+            if json {
+                let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+                assert_eq!(report["init"]["changed"], mixed, "{report}");
+                let providers = report["init"]["providers"].as_array().unwrap();
+                let claude = providers
+                    .iter()
+                    .find(|provider| provider["provider"] == "claude")
+                    .unwrap();
+                assert_eq!(claude["status"], "skipped");
+                assert!(
+                    claude["reason"]
+                        .as_str()
+                        .unwrap()
+                        .contains("formation@local")
+                );
+            } else {
+                let text = String::from_utf8(output.stdout).unwrap();
+                assert!(
+                    text.contains("claude: skipped, the formation@local plugin supplies"),
+                    "{text}"
+                );
+                assert!(
+                    text.contains(if mixed {
+                        "codex: refreshed"
+                    } else {
+                        "codex: already current"
+                    }),
+                    "{text}"
+                );
+                assert!(
+                    !text.contains("init: skill and hooks already current"),
+                    "{text}"
+                );
+            }
+        }
+    }
+}
+
 /// A broken receipt leaves the installed binary and its pending convergence visible together.
 #[test]
 fn update_reports_installed_binary_when_receipt_cannot_be_read() {
