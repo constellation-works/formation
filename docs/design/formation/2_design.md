@@ -2,7 +2,7 @@
 title: "Design: formations composed from units"
 owner: claude
 created_date: 2026-11-16
-updated_date: 2026-11-26
+updated_date: 2026-12-05
 status: Draft
 feature: formation
 doc_role: design
@@ -98,7 +98,7 @@ unit names and moves each former timed reader into a watch process.
 
 | Unit | Line-up | Fits | Attention owner |
 |---|---|---|---|
-| solo | captain, with a watch as needed | A quiet workspace, or one with a resident | The resident if active, else the captain |
+| solo | captain, with a watch as needed | A quiet workspace, or one with a resident or a standing seat | The seat or the resident if active, else the captain |
 | duo | captain and watch process | A workspace that needs watching and little clearing | The watch reads; the captain acts |
 | trio | captain, sergeant and watch process | Steady traffic | The watch reads; the sergeant clears; the captain decides |
 | squad | captain, lieutenant, sergeant and watch process | The most demanding work | As trio, with a lieutenant for heavy work |
@@ -106,6 +106,7 @@ unit names and moves each former timed reader into a watch process.
 - Daniel on residents: "if a resident is enabled, I won't be using \"duo\", I will be using
   \"solo\"." A unit starts its attention watch once it owns that workspace's attention.
   An active resident keeps ownership ([overview](1_overview.md), rule 6).
+- A workspace with a standing seat (Orbit's [standing residents](https://github.com/constellation-works/orbit/blob/agent-main/docs/design/standing-residents/1_overview.md)) always has a resident: the seat's 24-hour shifts are opened by a keeper and the seat does not expire. It takes a solo captain or no unit, starts no sentry and registers no `attention` watch. When a unit with a sentry is asked for there, the chief offers solo coverage, or the admiral pauses the seat and the chief then staffs the unit. Close-out files no overnight resident for such a workspace and records the seat and its shift's state instead. The procedures read the seat with `orbit.resident.list` and `orbit.resident.show`; they cannot be checked against a real seat until Orbit ships seats.
 - The captain staffs a sentry on request and after approval from the chief or Daniel.
   A squad can also have multiple sergeants or lieutenants. A lieutenant is started when
   the first heavy piece is ordered, then kept.

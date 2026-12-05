@@ -100,7 +100,7 @@ ranks:
     record: none
 
 units:                       # each has exactly one captain
-  solo: [captain]                               # a quiet workspace, or one with a resident (no attention watch if resident-owned)
+  solo: [captain]                               # a quiet workspace, or one with a resident or a standing seat (no attention watch if either owns attention)
   duo: [captain, sentry]                        # needs watching, little clearing
   trio: [captain, sergeant, sentry]             # steady traffic
   squad: [captain, lieutenant, sergeant, sentry]   # the most demanding work
@@ -110,7 +110,21 @@ reinforcements:              # a captain asks the chief for a rank, never for a 
   chief_approves: the squad line-up plus one more lieutenant, per workspace
   beyond_that: admiral
 
-resident:                    # close-out step 4: one per workspace that still has pending tasks
+seat:                        # a standing resident seat: a workspace's place for a resident, filled by 24-hour shifts a keeper opens
+  owns_attention: always     # its live shift, and the seat between shifts; it does not expire
+  units: [solo, none]        # a workspace with a seat takes a solo captain or no unit
+  never: [sentry, sergeant that holds the watches, attention watch]
+  start:                     # read the seat and its live shift, not only a mandate somebody filed
+    - orbit.resident.list for the seat and its state (live, between shifts, paused, stopped), orbit.resident.show for the live shift's checkpoint, deadline and warn notices.
+    - Write "standing seat <workspace>, shift <mandate id>" on the captain's card attention line.
+  unit_with_sentry_asked:    # the chief's answer for a duo, trio or squad on a seat workspace
+    - Staff none of it. Offer the admiral solo coverage now, or that the admiral pauses the seat.
+    - Staff the unit only once the seat is paused and its live shift is paused, stopped or ended; stand the sentry down if the seat resumes.
+  close_out:                 # no overnight resident for a workspace with a seat
+    - File no mandate, ask for no crew, request no grant.
+    - Record the seat and its shift's state (seat state, shift mandate, deadline, latest checkpoint, handoff destination) on the assignments.
+
+resident:                    # close-out step 4, for a workspace without a seat: one per workspace that still has pending tasks
   defaults:                  # resident duration 16 hours, 1 hour wake, same
     deadline_hours: 16       #   instructions and goals as always; the admiral decides the crew each night.
     cadence: {heartbeat_minutes: 60, floor_minutes: 60}   # one cycle an hour, no more and no less
@@ -131,7 +145,7 @@ resident:                    # close-out step 4: one per workspace that still ha
     - Confirm the first cycle wrote a checkpoint before reporting the resident as running.
   morning:
     - Read each resident's handoff checkpoint and open warn notices before staffing the day.
-    - A unit with a sentry waits until the workspace's resident is paused or past its deadline.
+    - Without a seat, a unit with a sentry waits until the workspace's resident is paused or past its deadline. With a seat there is nothing to wait for: see `seat`.
   notes:
     - A cloud session is not a substitute; it cannot report back.
 aliases:                     # for workspace names that push a session name past 24 characters
@@ -142,5 +156,5 @@ aliases:                     # for workspace names that push a session name past
 notes:
   - Start order under a captain is sergeant, then sentry, so the sentry's first report has a reader.
   - A cross-workspace ask is an Orbit task in the workspace that must act, plus a message pointing at it.
-  - A unit with a sentry replaces a resident in that workspace; never run both. A solo may sit beside one without registering an attention watch.
+  - A unit with a sentry replaces a resident in that workspace; never run both. A solo may sit beside one without registering an attention watch. A seat is never replaced by a unit with a sentry: solo or no unit, unless the admiral pauses the seat.
   - Attention-owning captains register attention and ci watches and start `formation watch run` in the shared room; close-out issues `formation watch stop`.

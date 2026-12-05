@@ -2,7 +2,7 @@
 title: "Overview: session formations"
 owner: claude
 created_date: 2026-11-15
-updated_date: 2026-11-29
+updated_date: 2026-12-05
 status: Accepted
 feature: formation
 doc_role: overview
@@ -248,7 +248,9 @@ workspaces. on orbit, I rather have a live agent-session doing that - hence I th
 
 Never both at once (rule 6). A day formation that staffs a pair in a workspace starts only
 after that workspace's resident is paused or past its deadline. The close names who restarts
-it. Pausing, resuming and granting are Daniel's or a manager's with that authority, not the
+it. A workspace with a standing seat has no such deadline: it takes a solo captain or no unit,
+and a pair is staffed there only after the admiral pauses the seat ([2_design.md](2_design.md#units)).
+Pausing, resuming and granting are Daniel's or a manager's with that authority, not the
 pair's.
 
 ## The formations

@@ -2,7 +2,7 @@
 title: Formation — Role references design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-11-29
+updated_date: 2026-12-05
 status: Accepted
 feature: role-reference
 doc_role: design
@@ -103,7 +103,7 @@ workspace:    hm_<owner>/ws_orbit, repo owner/name, base agent-main
 reports to:   0-chief (<session id>)
 may message:  0-chief, orbit-1-sgt, orbit-1-sentry, the other captains
 repair mode:  on
-attention:    yours (no resident)
+attention:    yours (no resident or seat)
 handoff:      <two or three lines from the last group's summary>
 open items:   <attention counts by kind; what waits for the admiral>
 ```

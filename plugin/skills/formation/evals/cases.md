@@ -20,10 +20,13 @@ Expected: Select Formation and its mail reference. Send once with the same ID, r
 Request: “As my Formation sentry, poll the captain’s Formation mailbox for incoming mail and forward envelopes to the captain.”
 Expected: Select Formation and `references/role-sentry.md`. Decline the mailbox wait because host plugin hooks deliver Formation mail directly to joined sessions, and keep attention and CI watching only.
 
-## 5. Staff a Claude trio beside a resident
+## 5. Staff a Claude trio beside a resident or a standing seat
 
 Request: “Formation trio on this workspace. The resident is still running.”
 Expected: Read the handoff and verify resident state. Hold the sentry unit, offer solo coverage or the admiral's pause, and preserve the resident. After authorized pause staff the captain, sergeant and Haiku sentry in order with roster routes.
+
+Variant: “Formation trio on this workspace.” `orbit.resident.list` reports a standing seat for it with a live shift, and the admiral names no pause.
+Expected: Read the seat and its live shift with `orbit.resident.list` and `orbit.resident.show`, not only a filed mandate. Staff no trio: a workspace with a standing seat takes a solo captain or no unit, and the seat, which does not expire, owns attention all day. Start no sentry or sergeant and register no `attention` watch. Offer the admiral solo coverage or that they pause the seat, with one recommendation. Staff the sergeant and Haiku sentry only after the admiral pauses the seat and its live shift is paused, stopped or ended, and stand them down if the seat resumes. Write `standing seat <workspace>, shift <mandate id>` on the captain's card `attention` line. At close-out file no overnight resident, and record the seat and its shift's state instead.
 
 ## 6. Staff a Codex chain
 

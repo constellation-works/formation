@@ -2,7 +2,7 @@
 
 | Order | Workspace seats | Who watches |
 | --- | --- | --- |
-| solo | Captain | Active resident, otherwise captain on its own wakes |
+| solo | Captain | The seat's live shift or an active resident, otherwise captain on its own wakes |
 | duo | Captain, sentry | Sentry reports to captain |
 | trio | Captain, sergeant, sentry | Sentry reports to sergeant |
 | squad | Captain, lieutenant, sergeant, sentry | Sentry reports to sergeant. Lieutenant starts on its first heavy order |
@@ -20,4 +20,6 @@ The aide briefs the admiral, manages Scribe on instruction and relays quoted wor
 
 Lieutenants take one heavy order in their own worktree. Sergeants clear routine items. Sentries observe and report. A specialist answers only its asker. The provider reference sets the available staffing mechanism and model choices.
 
-A resident and a unit sentry cannot both own attention. A solo can coexist with the resident. For older records, lead, orchestrator, implementer, resolver and watcher mean chief, captain, lieutenant, sergeant and sentry respectively.
+A resident and a unit sentry cannot both own attention. A solo can coexist with the resident. A workspace with a standing seat takes a solo captain or no unit: the seat owns attention all day and does not expire, so it never has a sentry, a sergeant that holds the watches, or an `attention` watch.
+
+When a unit with a sentry is asked for there, the chief offers solo coverage or the admiral pauses the seat ([chief](role-chief.md#duties)). For older records, lead, orchestrator, implementer, resolver and watcher mean chief, captain, lieutenant, sergeant and sentry respectively.
