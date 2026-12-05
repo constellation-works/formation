@@ -5,6 +5,10 @@
 # An undeclared module or file compiles to nothing, so its tests silently never run.
 # A `tests/mod.rs` only wires modules: tests of a module's own file live in
 # `tests/<source_file>.rs`, so `mod.rs` holds nothing but `mod` declarations.
+# A `tests/` directory sits beside the source it tests: its parent is `src/`, holds a
+# `mod.rs` or holds a source file of its own, and each `tests/<name>.rs` names a source file
+# beside it (`<dir>/<name>.rs`) or the module itself, when `<name>` is the directory's name.
+# A directory made only to hold tests is refused: put them in `<parent>/tests/<file>.rs`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -56,6 +60,30 @@ while IFS= read -r file; do
     fail=1
   fi
 done < <(find crates -path '*/src/*' -path '*/tests/mod.rs' | sort)
+
+# 4. A `tests/` directory's parent is `src/`, holds a `mod.rs` or holds a source file of its own.
+while IFS= read -r test_dir; do
+  parent_dir=$(dirname "$test_dir")
+  [[ "$(basename "$parent_dir")" == "src" ]] && continue
+  [[ -f "$parent_dir/mod.rs" ]] && continue
+  if [[ -z "$(find "$parent_dir" -maxdepth 1 -type f -name '*.rs' -print -quit)" ]]; then
+    echo "test-modules: $test_dir sits in $parent_dir, which holds no source file of its own; move the tests to the parent module's tests/<source_file>.rs" >&2
+    fail=1
+  fi
+done < <(find crates -path '*/src/*' -type d -name tests | sort)
+
+# 5. Every `tests/<name>.rs` names a source file beside the `tests/` directory, or the module itself.
+while IFS= read -r file; do
+  [[ "$(basename "$(dirname "$file")")" == "tests" ]] || continue
+  dir=$(dirname "$(dirname "$file")")
+  name=$(basename "$file" .rs)
+  [[ "$name" == "mod" ]] && continue
+  [[ "$name" == "$(basename "$dir")" ]] && continue
+  if [[ ! -f "$dir/$name.rs" ]]; then
+    echo "test-modules: $file names no source file ($dir/$name.rs); name it after the file it tests" >&2
+    fail=1
+  fi
+done < <(find crates -path '*/src/*' -path '*/tests/*' -name '*.rs' | sort)
 
 if [[ "$fail" -eq 0 ]]; then
   echo "test-modules: ok"

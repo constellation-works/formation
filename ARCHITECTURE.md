@@ -69,13 +69,12 @@ store.rs
 | Unit | Ownership and allowed imports |
 | --- | --- |
 | `app/` | Owns Formation application entry points and may import `composition`, `runtime`, `formation-store`, `cw-base`, `time`, `tracing`, `serde`, `serde_json`, `sha2` and `thiserror`. |
-| `composition.rs` (`composition/`) | Owns the process environment captured once and composed per invocation and may import `formation-store`, `cw-base`, `thiserror`, `serde` and `serde_json`. |
+| `composition.rs` | Owns the process environment captured once and composed per invocation and may import `formation-store`, `cw-base`, `thiserror`, `serde` and `serde_json`. |
 | `runtime/` | Owns the shared execution context for offline and room commands and may import `composition`, `formation-store`, `cw-base`, `time` and `tracing`. |
 
 ```
 app/
 composition.rs
-composition/
 runtime/
 ```
 

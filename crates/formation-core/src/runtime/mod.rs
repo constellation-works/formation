@@ -5,6 +5,8 @@ mod audit;
 mod envelope;
 mod exec;
 mod presence;
+#[cfg(test)]
+mod tests;
 
 use crate::composition::MailContext;
 

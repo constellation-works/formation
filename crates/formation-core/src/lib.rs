@@ -4,6 +4,8 @@
 pub mod app;
 mod composition;
 mod runtime;
+#[cfg(test)]
+mod tests;
 
 pub use app::roster::Summary;
 pub use composition::Env;

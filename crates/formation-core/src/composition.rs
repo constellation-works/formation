@@ -627,5 +627,15 @@ fn lookup_scribe_seat(
     }
 }
 
+/// Test seam: resolve the admiral room against an explicit Formation home.
+///
+/// Builds an [`Env`] with `home` and no other input, so a test needs no process-environment
+/// mutation, and returns the resolved room's record name.
 #[cfg(test)]
-mod tests;
+pub(crate) fn resolve_admiral_room_in(home: &Path) -> Result<String, Error> {
+    let env = Env {
+        home: Some(home.as_os_str().to_owned()),
+        ..Env::default()
+    };
+    resolve_admiral_room(&env).map(|room| room.record)
+}
