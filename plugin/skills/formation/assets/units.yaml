@@ -111,15 +111,18 @@ reinforcements:              # a captain asks the chief for a rank, never for a 
   beyond_that: admiral
 
 seat:                        # a standing resident seat: a workspace's place for a resident, filled by 24-hour shifts a keeper opens
-  owns_attention: always     # its live shift, and the seat between shifts; it does not expire
-  units: [solo, none]        # a workspace with a seat takes a solo captain or no unit
-  never: [sentry, sergeant that holds the watches, attention watch]
+  owns_attention: until the admiral pauses it and the live shift is paused, stopped or ended
+  units: [solo, none]        # while the seat owns attention
+  never: [attention-owning lineup, attention watch]  # while the seat owns attention, including a sergeant who would receive the watch
   start:                     # read the seat and its live shift, not only a mandate somebody filed
     - orbit.resident.list for the seat and its state (live, between shifts, paused, stopped), orbit.resident.show for the live shift's checkpoint, deadline and warn notices.
-    - Write "standing seat <workspace>, shift <mandate id>" on the captain's card attention line.
-  unit_with_sentry_asked:    # the chief's answer for a duo, trio or squad on a seat workspace
-    - Staff none of it. Offer the admiral solo coverage now, or that the admiral pauses the seat.
-    - Staff the unit only once the seat is paused and its live shift is paused, stopped or ended; stand the sentry down if the seat resumes.
+    - While the seat owns attention, write "standing seat <workspace>, shift <mandate id>" on the captain's card attention line.
+  attention_owning_lineup_asked:  # duo, trio, squad, or a sergeant who would receive the watch and no sentry
+    - Staff none of it while the seat owns attention. Offer the admiral solo coverage now, or that the admiral pauses the seat.
+    - Staff the lineup only once the admiral has paused the seat and the live shift is paused, stopped or ended.
+    - Write "unit temporary owner (seat <workspace> paused, shift <mandate id> cannot act)" on every card in the lineup.
+    - The captain registers the single attention watch (self in a captain-and-sentry duo, otherwise the sergeant). The sentry registers that same watch only when the captain has not, and never adds a second one.
+    - If the seat resumes or a shift opens, remove that watch and stand down whoever receives it before the seat takes attention back.
   close_out:                 # no overnight resident for a workspace with a seat
     - File no mandate, ask for no crew, request no grant.
     - Record the seat and its shift's state (seat state, shift mandate, deadline, latest checkpoint, handoff destination) on the assignments.
@@ -145,7 +148,7 @@ resident:                    # close-out step 4, for a workspace without a seat:
     - Confirm the first cycle wrote a checkpoint before reporting the resident as running.
   morning:
     - Read each resident's handoff checkpoint and open warn notices before staffing the day.
-    - Without a seat, a unit with a sentry waits until the workspace's resident is paused or past its deadline. With a seat there is nothing to wait for: see `seat`.
+    - Without a seat, a lineup that would register an attention watch waits until the workspace's resident is paused or past its deadline. While a seat owns attention there is nothing to wait for: see `seat`.
   notes:
     - A cloud session is not a substitute; it cannot report back.
 aliases:                     # for workspace names that push a session name past 24 characters
@@ -156,5 +159,5 @@ aliases:                     # for workspace names that push a session name past
 notes:
   - Start order under a captain is sergeant, then sentry, so the sentry's first report has a reader.
   - A cross-workspace ask is an Orbit task in the workspace that must act, plus a message pointing at it.
-  - A unit with a sentry replaces a resident in that workspace; never run both. A solo may sit beside one without registering an attention watch. A seat is never replaced by a unit with a sentry: solo or no unit, unless the admiral pauses the seat.
+  - A lineup that would register an attention watch replaces a resident in that workspace; never run both. A solo may sit beside one without registering an attention watch. While a standing seat owns attention it is not replaced: solo or no unit. After the admiral pauses it and no live shift can act, the authorized lineup is the temporary owner.
   - Attention-owning captains register attention and ci watches and start `formation watch run` in the shared room; close-out issues `formation watch stop`.

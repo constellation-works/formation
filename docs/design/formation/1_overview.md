@@ -248,8 +248,10 @@ workspaces. on orbit, I rather have a live agent-session doing that - hence I th
 
 Never both at once (rule 6). A day formation that staffs a pair in a workspace starts only
 after that workspace's resident is paused or past its deadline. The close names who restarts
-it. A workspace with a standing seat has no such deadline: it takes a solo captain or no unit,
-and a pair is staffed there only after the admiral pauses the seat ([2_design.md](2_design.md#units)).
+it. A workspace with a standing seat has no such deadline: while the seat owns attention it
+takes a solo captain or no unit. An attention-owning lineup, including one whose sergeant
+receives the watch, is staffed there only after the admiral pauses the seat and no live
+shift can act ([2_design.md](2_design.md#units)).
 Pausing, resuming and granting are Daniel's or a manager's with that authority, not the
 pair's.
 
