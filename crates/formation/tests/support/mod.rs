@@ -9,10 +9,10 @@
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
-pub struct SpawnedChild(Option<Child>);
+pub(crate) struct SpawnedChild(Option<Child>);
 
 impl SpawnedChild {
-    pub fn spawn(cmd: &mut Command) -> Self {
+    pub(crate) fn spawn(cmd: &mut Command) -> Self {
         let child = cmd
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -22,12 +22,12 @@ impl SpawnedChild {
         Self(Some(child))
     }
 
-    pub fn pid(&self) -> u32 {
+    pub(crate) fn pid(&self) -> u32 {
         self.0.as_ref().unwrap().id()
     }
 
     #[cfg(unix)]
-    pub fn terminate(&self) -> std::io::Result<()> {
+    pub(crate) fn terminate(&self) -> std::io::Result<()> {
         let pid = libc::pid_t::try_from(self.pid())
             .ok()
             .filter(|pid| *pid > 0)
@@ -40,7 +40,11 @@ impl SpawnedChild {
         }
     }
 
-    pub fn until<T>(&mut self, timeout: Duration, mut condition: impl FnMut() -> Option<T>) -> T {
+    pub(crate) fn until<T>(
+        &mut self,
+        timeout: Duration,
+        mut condition: impl FnMut() -> Option<T>,
+    ) -> T {
         let deadline = Instant::now() + timeout;
         loop {
             let status = self.0.as_mut().unwrap().try_wait().unwrap();
@@ -56,11 +60,11 @@ impl SpawnedChild {
         }
     }
 
-    pub fn kill(&mut self) -> std::io::Result<()> {
+    pub(crate) fn kill(&mut self) -> std::io::Result<()> {
         self.0.as_mut().unwrap().kill()
     }
 
-    pub fn wait_within(mut self, timeout: Duration) -> Output {
+    pub(crate) fn wait_within(mut self, timeout: Duration) -> Output {
         let start = Instant::now();
         loop {
             if self.0.as_mut().unwrap().try_wait().unwrap().is_some() {
@@ -104,18 +108,18 @@ impl Drop for SpawnedChild {
 /// A command's result when its stdout was a real terminal.
 #[cfg(unix)]
 #[allow(dead_code, reason = "test crates that never use a terminal skip this")]
-pub struct OnTerminal {
-    pub status: ExitStatus,
+pub(crate) struct OnTerminal {
+    pub(crate) status: ExitStatus,
     /// What the command wrote to the terminal, with line endings as `\n`.
-    pub stdout: String,
-    pub stderr: String,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
 }
 
 /// Run `cmd` with stdout on a 120-column pseudo-terminal, so `is_terminal` is true, and stderr
 /// piped.
 #[cfg(unix)]
 #[allow(dead_code, reason = "test crates that never use a terminal skip this")]
-pub fn on_terminal(cmd: Command) -> OnTerminal {
+pub(crate) fn on_terminal(cmd: Command) -> OnTerminal {
     on_terminal_sized(cmd, 120)
 }
 
@@ -123,7 +127,7 @@ pub fn on_terminal(cmd: Command) -> OnTerminal {
 /// and the command reads that width, and stderr piped.
 #[cfg(unix)]
 #[allow(dead_code, reason = "test crates that never use a terminal skip this")]
-pub fn on_terminal_sized(mut cmd: Command, columns: u16) -> OnTerminal {
+pub(crate) fn on_terminal_sized(mut cmd: Command, columns: u16) -> OnTerminal {
     use std::io::Read;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     let (mut master, mut slave) = (-1, -1);

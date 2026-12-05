@@ -13,6 +13,19 @@ use crate::app::grant::catalog::{self, CATALOG, DefaultHolder};
 use crate::app::grant::house;
 use crate::app::grant::rule::{effective_for_seat, evaluate_one, is_self_entered};
 
+struct GrantSpec<'a> {
+    id: i64,
+    effect: GrantEffect,
+    target_kind: GrantTargetKind,
+    target: &'a str,
+    class: &'a str,
+    workspace: &'a str,
+    origin: GrantOrigin,
+    entered_by: Option<&'a str>,
+    entered_at: i64,
+    entered_at_ns: i64,
+}
+
 fn seat(name: &str, role: &str, workspace: Option<&str>, reports_to: Option<&str>) -> RosterSeat {
     RosterSeat {
         name: name.to_owned(),
@@ -25,36 +38,21 @@ fn seat(name: &str, role: &str, workspace: Option<&str>, reports_to: Option<&str
     }
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "test fixture constructs full grant record with explicit fields"
-)]
-fn make_grant(
-    id: i64,
-    effect: GrantEffect,
-    target_kind: GrantTargetKind,
-    target: &str,
-    class: &str,
-    workspace: &str,
-    origin: GrantOrigin,
-    entered_by: Option<&str>,
-    entered_at: i64,
-    entered_at_ns: i64,
-) -> GrantRecord {
+fn make_grant(spec: GrantSpec<'_>) -> GrantRecord {
     GrantRecord {
-        id,
-        effect,
-        target_kind,
-        target: target.to_owned(),
-        class: class.to_owned(),
-        workspace: workspace.to_owned(),
+        id: spec.id,
+        effect: spec.effect,
+        target_kind: spec.target_kind,
+        target: spec.target.to_owned(),
+        class: spec.class.to_owned(),
+        workspace: spec.workspace.to_owned(),
         limit: None,
         lifetime: GrantLifetime::Day,
-        origin,
+        origin: spec.origin,
         source: "test source".to_owned(),
-        entered_by: entered_by.map(str::to_owned),
-        entered_at,
-        entered_at_ns,
+        entered_by: spec.entered_by.map(str::to_owned),
+        entered_at: spec.entered_at,
+        entered_at_ns: spec.entered_at_ns,
         revoked_at: None,
         revoked_by: None,
     }
@@ -119,30 +117,30 @@ fn precedence_follows_seat_workspace_layer_time_and_withhold_tie() {
     let site_capt = &roster[1];
 
     // 1. Room over house file over catalog.
-    let house_withhold = make_grant(
-        1,
-        GrantEffect::Withhold,
-        GrantTargetKind::Rank,
-        "captain",
-        "land",
-        "all",
-        GrantOrigin::HouseFile,
-        None,
-        50,
-        0,
-    );
-    let room_grant = make_grant(
-        2,
-        GrantEffect::Grant,
-        GrantTargetKind::Rank,
-        "captain",
-        "land",
-        "all",
-        GrantOrigin::Room,
-        None,
-        40,
-        0,
-    );
+    let house_withhold = make_grant(GrantSpec {
+        id: 1,
+        effect: GrantEffect::Withhold,
+        target_kind: GrantTargetKind::Rank,
+        target: "captain",
+        class: "land",
+        workspace: "all",
+        origin: GrantOrigin::HouseFile,
+        entered_by: None,
+        entered_at: 50,
+        entered_at_ns: 0,
+    });
+    let room_grant = make_grant(GrantSpec {
+        id: 2,
+        effect: GrantEffect::Grant,
+        target_kind: GrantTargetKind::Rank,
+        target: "captain",
+        class: "land",
+        workspace: "all",
+        origin: GrantOrigin::Room,
+        entered_by: None,
+        entered_at: 40,
+        entered_at_ns: 0,
+    });
     let winner = evaluate_one(
         site_capt,
         "land",
@@ -165,30 +163,30 @@ fn precedence_follows_seat_workspace_layer_time_and_withhold_tie() {
     assert_eq!(winner.effect, GrantEffect::Grant);
 
     // 2. Specific workspace over `all`.
-    let rank_all_grant = make_grant(
-        1,
-        GrantEffect::Grant,
-        GrantTargetKind::Rank,
-        "captain",
-        "direction",
-        "all",
-        GrantOrigin::Room,
-        None,
-        200,
-        0,
-    );
-    let rank_site_withhold = make_grant(
-        2,
-        GrantEffect::Withhold,
-        GrantTargetKind::Rank,
-        "captain",
-        "direction",
-        "site",
-        GrantOrigin::Room,
-        None,
-        100,
-        0,
-    );
+    let rank_all_grant = make_grant(GrantSpec {
+        id: 1,
+        effect: GrantEffect::Grant,
+        target_kind: GrantTargetKind::Rank,
+        target: "captain",
+        class: "direction",
+        workspace: "all",
+        origin: GrantOrigin::Room,
+        entered_by: None,
+        entered_at: 200,
+        entered_at_ns: 0,
+    });
+    let rank_site_withhold = make_grant(GrantSpec {
+        id: 2,
+        effect: GrantEffect::Withhold,
+        target_kind: GrantTargetKind::Rank,
+        target: "captain",
+        class: "direction",
+        workspace: "site",
+        origin: GrantOrigin::Room,
+        entered_by: None,
+        entered_at: 100,
+        entered_at_ns: 0,
+    });
     let winner = evaluate_one(
         site_capt,
         "direction",
@@ -201,18 +199,18 @@ fn precedence_follows_seat_workspace_layer_time_and_withhold_tie() {
     assert_eq!(winner.effect, GrantEffect::Withhold);
 
     // 3. Seat over rank (even when rank is workspace-specific and seat is `all`).
-    let seat_all_grant = make_grant(
-        3,
-        GrantEffect::Grant,
-        GrantTargetKind::Seat,
-        "site-capt",
-        "direction",
-        "all",
-        GrantOrigin::Room,
-        None,
-        50,
-        0,
-    );
+    let seat_all_grant = make_grant(GrantSpec {
+        id: 3,
+        effect: GrantEffect::Grant,
+        target_kind: GrantTargetKind::Seat,
+        target: "site-capt",
+        class: "direction",
+        workspace: "all",
+        origin: GrantOrigin::Room,
+        entered_by: None,
+        entered_at: 50,
+        entered_at_ns: 0,
+    });
     let winner = evaluate_one(
         site_capt,
         "direction",
@@ -226,30 +224,30 @@ fn precedence_follows_seat_workspace_layer_time_and_withhold_tie() {
     assert_eq!(winner.grant_id, Some(3));
 
     // 4. Later over earlier when equal on seat/workspace/layer.
-    let earlier_withhold = make_grant(
-        1,
-        GrantEffect::Withhold,
-        GrantTargetKind::Rank,
-        "chief",
-        "direction",
-        "all",
-        GrantOrigin::Room,
-        None,
-        100,
-        10,
-    );
-    let later_grant = make_grant(
-        2,
-        GrantEffect::Grant,
-        GrantTargetKind::Rank,
-        "chief",
-        "direction",
-        "all",
-        GrantOrigin::Room,
-        None,
-        100,
-        20,
-    );
+    let earlier_withhold = make_grant(GrantSpec {
+        id: 1,
+        effect: GrantEffect::Withhold,
+        target_kind: GrantTargetKind::Rank,
+        target: "chief",
+        class: "direction",
+        workspace: "all",
+        origin: GrantOrigin::Room,
+        entered_by: None,
+        entered_at: 100,
+        entered_at_ns: 10,
+    });
+    let later_grant = make_grant(GrantSpec {
+        id: 2,
+        effect: GrantEffect::Grant,
+        target_kind: GrantTargetKind::Rank,
+        target: "chief",
+        class: "direction",
+        workspace: "all",
+        origin: GrantOrigin::Room,
+        entered_by: None,
+        entered_at: 100,
+        entered_at_ns: 20,
+    });
     let winner = evaluate_one(
         &roster[0],
         "direction",
@@ -262,30 +260,30 @@ fn precedence_follows_seat_workspace_layer_time_and_withhold_tie() {
     assert_eq!(winner.effect, GrantEffect::Grant);
 
     // 5. Withhold over grant entered at the exact same time, regardless of id order.
-    let same_time_withhold = make_grant(
-        1,
-        GrantEffect::Withhold,
-        GrantTargetKind::Rank,
-        "chief",
-        "direction",
-        "all",
-        GrantOrigin::Room,
-        None,
-        100,
-        500,
-    );
-    let same_time_grant = make_grant(
-        2,
-        GrantEffect::Grant,
-        GrantTargetKind::Rank,
-        "chief",
-        "direction",
-        "all",
-        GrantOrigin::Room,
-        None,
-        100,
-        500,
-    );
+    let same_time_withhold = make_grant(GrantSpec {
+        id: 1,
+        effect: GrantEffect::Withhold,
+        target_kind: GrantTargetKind::Rank,
+        target: "chief",
+        class: "direction",
+        workspace: "all",
+        origin: GrantOrigin::Room,
+        entered_by: None,
+        entered_at: 100,
+        entered_at_ns: 500,
+    });
+    let same_time_grant = make_grant(GrantSpec {
+        id: 2,
+        effect: GrantEffect::Grant,
+        target_kind: GrantTargetKind::Rank,
+        target: "chief",
+        class: "direction",
+        workspace: "all",
+        origin: GrantOrigin::Room,
+        entered_by: None,
+        entered_at: 100,
+        entered_at_ns: 500,
+    });
     let winner = evaluate_one(
         &roster[0],
         "direction",
@@ -306,74 +304,74 @@ fn self_entered_matches_caller_seat_or_rank() {
         seat("site-capt", "captain", Some("site"), Some("0-chief")),
     ];
 
-    let rank_self = make_grant(
-        1,
-        GrantEffect::Grant,
-        GrantTargetKind::Rank,
-        "chief",
-        "direction",
-        "all",
-        GrantOrigin::Room,
-        Some("0-chief"),
-        100,
-        0,
-    );
+    let rank_self = make_grant(GrantSpec {
+        id: 1,
+        effect: GrantEffect::Grant,
+        target_kind: GrantTargetKind::Rank,
+        target: "chief",
+        class: "direction",
+        workspace: "all",
+        origin: GrantOrigin::Room,
+        entered_by: Some("0-chief"),
+        entered_at: 100,
+        entered_at_ns: 0,
+    });
     assert!(is_self_entered(&rank_self, &roster));
 
-    let seat_self = make_grant(
-        2,
-        GrantEffect::Grant,
-        GrantTargetKind::Seat,
-        "site-capt",
-        "direction",
-        "site",
-        GrantOrigin::Room,
-        Some("site-capt"),
-        100,
-        0,
-    );
+    let seat_self = make_grant(GrantSpec {
+        id: 2,
+        effect: GrantEffect::Grant,
+        target_kind: GrantTargetKind::Seat,
+        target: "site-capt",
+        class: "direction",
+        workspace: "site",
+        origin: GrantOrigin::Room,
+        entered_by: Some("site-capt"),
+        entered_at: 100,
+        entered_at_ns: 0,
+    });
     assert!(is_self_entered(&seat_self, &roster));
 
-    let entered_for_other = make_grant(
-        3,
-        GrantEffect::Grant,
-        GrantTargetKind::Rank,
-        "captain",
-        "direction",
-        "site",
-        GrantOrigin::Room,
-        Some("0-chief"),
-        100,
-        0,
-    );
+    let entered_for_other = make_grant(GrantSpec {
+        id: 3,
+        effect: GrantEffect::Grant,
+        target_kind: GrantTargetKind::Rank,
+        target: "captain",
+        class: "direction",
+        workspace: "site",
+        origin: GrantOrigin::Room,
+        entered_by: Some("0-chief"),
+        entered_at: 100,
+        entered_at_ns: 0,
+    });
     assert!(!is_self_entered(&entered_for_other, &roster));
 
-    let outside_session = make_grant(
-        4,
-        GrantEffect::Grant,
-        GrantTargetKind::Rank,
-        "chief",
-        "direction",
-        "all",
-        GrantOrigin::Room,
-        None,
-        100,
-        0,
-    );
+    let outside_session = make_grant(GrantSpec {
+        id: 4,
+        effect: GrantEffect::Grant,
+        target_kind: GrantTargetKind::Rank,
+        target: "chief",
+        class: "direction",
+        workspace: "all",
+        origin: GrantOrigin::Room,
+        entered_by: None,
+        entered_at: 100,
+        entered_at_ns: 0,
+    });
     assert!(!is_self_entered(&outside_session, &roster));
 
-    let admiral_entered = make_grant(
-        5,
-        GrantEffect::Grant,
-        GrantTargetKind::Rank,
-        "chief",
-        "direction",
-        "all",
-        GrantOrigin::Room,
-        Some("admiral"),
-        100,
-        0,
-    );
+    let admiral_entered = make_grant(GrantSpec {
+        id: 5,
+        effect: GrantEffect::Grant,
+        target_kind: GrantTargetKind::Rank,
+        target: "chief",
+        class: "direction",
+        workspace: "all",
+        origin: GrantOrigin::Room,
+        entered_by: Some("admiral"),
+        entered_at: 100,
+        entered_at_ns: 0,
+    });
     assert!(!is_self_entered(&admiral_entered, &roster));
 }
 
@@ -573,17 +571,17 @@ fn house_classes_join_the_catalog_as_grantable_classes_with_their_own_holder() {
 #[test]
 fn a_house_entry_is_never_self_entered() {
     let roster = roster();
-    let entry = make_grant(
-        1,
-        GrantEffect::Grant,
-        GrantTargetKind::Rank,
-        "chief",
-        "direction",
-        "all",
-        GrantOrigin::HouseFile,
-        Some("0-chief"),
-        10,
-        0,
-    );
+    let entry = make_grant(GrantSpec {
+        id: 1,
+        effect: GrantEffect::Grant,
+        target_kind: GrantTargetKind::Rank,
+        target: "chief",
+        class: "direction",
+        workspace: "all",
+        origin: GrantOrigin::HouseFile,
+        entered_by: Some("0-chief"),
+        entered_at: 10,
+        entered_at_ns: 0,
+    });
     assert!(!is_self_entered(&entry, &roster));
 }

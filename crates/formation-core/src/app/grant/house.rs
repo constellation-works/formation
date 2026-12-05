@@ -14,7 +14,7 @@ use super::catalog::{self, CATALOG, ClassSpec, DefaultHolder};
 use super::rule;
 
 /// The only file version this build reads.
-pub const VERSION: u32 = 1;
+pub(super) const VERSION: u32 = 1;
 
 const MAX_CLASSES: usize = 64;
 

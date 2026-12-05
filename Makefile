@@ -60,6 +60,7 @@ structure:
 	./scripts/check-terminal-guard.sh
 	python3 -I scripts/test-check-source-style.py
 	./scripts/check-source-style.sh
+	python3 -I scripts/check-source-style.py names
 	sh scripts/check-private-task-ids.sh
 
 clippy:
