@@ -8,7 +8,7 @@ Options:
       --json             Print the result as JSON
   -h, --help             Print help
 
-Without --version it installs the newest published release; it never moves a newer build back. The download is checked against the release's SHA-256 file before the executable is replaced. An executable from the @orbit-tools/formation npm package is upgraded with `npm install -g` instead, or the command is printed when npm is not on PATH. Afterwards it runs `formation init` with the new binary for the providers an earlier init installed. Rerunning finishes a partial run.
+Without --version it installs the newest published release; it never moves a newer build back. An executable from the @orbit-tools/formation npm package is upgraded with `npm install -g`, or the command is printed when npm is not on PATH. Any other executable is replaced only when it matches its version's published SHA-256, and only with a download that matches the target's; a local build is reported, not replaced. Afterwards it runs `formation init` with the new binary for the providers an earlier init installed. Rerunning finishes a partial run.
 
 Examples:
   formation update --check

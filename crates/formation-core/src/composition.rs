@@ -40,6 +40,9 @@ const ENV_CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 /// Codex's home directory (default: `~/.codex`), used by `formation init`.
 const ENV_CODEX_HOME: &str = "CODEX_HOME";
 
+/// The search path `formation update` resolves `curl` and `npm` on.
+const ENV_PATH: &str = "PATH";
+
 /// Host inputs for one invocation.
 #[derive(Clone, Default)]
 pub struct Env {
@@ -52,6 +55,7 @@ pub struct Env {
     antigravity_session: Option<OsString>,
     claude_config_dir: Option<PathBuf>,
     codex_home: Option<PathBuf>,
+    search_path: Option<OsString>,
     terminal: bool,
     pub(crate) actor: Option<String>,
     pub(crate) cwd: Option<PathBuf>,
@@ -74,6 +78,7 @@ impl Env {
             codex_home: std::env::var_os(ENV_CODEX_HOME)
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),
+            search_path: std::env::var_os(ENV_PATH),
             terminal: false,
             actor: std::env::var("USER")
                 .or_else(|_| std::env::var("USERNAME"))
@@ -220,6 +225,14 @@ impl From<ComposeError> for Error {
         };
         Self::new(kind, code, error)
     }
+}
+
+/// Resolve `program` to the first executable file of that name on `PATH`.
+pub(crate) fn find_program(env: &Env, program: &str) -> Option<PathBuf> {
+    std::env::split_paths(env.search_path.as_ref()?)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(program))
+        .find(|path| formation_store::scaffold::is_executable(path))
 }
 
 /// Resolve the directories `formation init` writes under.

@@ -23,7 +23,9 @@ fn human(report: &Report) -> ExitCode {
     let binary = cw_cli::escape(&raw);
     let owner = match report.owner {
         Owner::Npm => "npm package",
-        Owner::Standalone => "standalone",
+        Owner::Release => "release binary",
+        Owner::Unrecognized => "not a published release",
+        Owner::Unchecked => "not checked",
     };
     let action = match report.action {
         Action::Current => format!("already at {}", report.current),
@@ -45,9 +47,11 @@ fn human(report: &Report) -> ExitCode {
             "{} -> {}: installed through npm",
             report.current, report.target
         ),
-        Action::NpmCommand => format!(
-            "{} -> {}: npm is not on PATH",
-            report.current, report.target
+        Action::Report => format!(
+            "{} -> {}: left to you: `{}`",
+            report.current,
+            report.target,
+            report.command.as_deref().unwrap_or_default()
         ),
     };
     let result = (|| -> io::Result<()> {

@@ -1,11 +1,11 @@
 //! Supervised child-process execution and termination-signal handling.
 //!
-//! Every watch probe and wake child starts here; `clippy.toml` refuses a child
-//! started anywhere else.
+//! Every watch probe, wake child and `formation update` child starts here;
+//! `clippy.toml` refuses a child started anywhere else.
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_types,
-    reason = "the supervised-process adapter: the one place probe and wake children are started"
+    reason = "the supervised-process adapter: the one place every child is started"
 )]
 
 use formation_core::app::watch::{ProbeLimits, ProbeOutput};

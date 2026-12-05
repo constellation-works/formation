@@ -1,1 +1,1 @@
-{"action":"would_replace","binary":"<binary>","changed":false,"current":"<version>","next":[],"owner":"standalone","target":"0.0.1"}
+{"action":"would_replace","binary":"<binary>","changed":false,"current":"<version>","next":[],"owner":"release","target":"0.0.1"}

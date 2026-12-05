@@ -62,14 +62,14 @@ The skip names the uninstall command that hands the provider to `init`.
 
 ## 5. Update
 
-`formation update` is a core app ([app/update](../../../crates/formation-core/src/app/update/mod.rs)) that decides, and a CLI host port ([command/update.rs](../../../crates/formation/src/command/update.rs)) that runs each step as a supervised child: `curl` for the release redirect and downloads, `sha256sum` or `shasum` for the digest, `npm`, and the new binary's `init`.
+`formation update` is a core app ([app/update](../../../crates/formation-core/src/app/update/mod.rs)) that decides, and a CLI host port ([command/update.rs](../../../crates/formation/src/command/update.rs)) that runs each step as a supervised child through `command/common/probe.rs` (its own process group, a deadline, TERM then KILL, bounded output) with a cleared environment and an allowlist: `curl` for the release redirect and downloads, `npm`, and the new binary's `init`. Every child has a fixed argument vector; no shell runs. The core computes SHA-256 in process with `sha2`.
 
-1. **Target.** `--version` names it; otherwise `releases/latest` resolves the newest tag, and a running build newer than it stays (`latest.max(current)`).
-2. **Owner.** An executable whose canonical path runs through `node_modules/@orbit-tools/formation` belongs to npm: `npm install -g @orbit-tools/formation@<target>`, or the command is reported when npm is not on `PATH`. Anything else is replaced in place.
+1. **Target.** `--version` names it; otherwise `releases/latest` resolves once to an exact tag, and every later step uses that tag. A running build newer than it stays (`latest.max(current)`). `curl` runs with `--proto =https`, a connect timeout and a minimum transfer speed, so a stalled transfer ends.
+2. **Owner.** An executable whose canonical path runs through `node_modules/@orbit-tools/formation` belongs to npm: `npm install -g @orbit-tools/formation@<target>`, or the command is reported when npm is not on `PATH`. Anything else is a release install only if its SHA-256 matches its own version's published `.sha256` file; otherwise it is `unrecognized` and reported with the `install.sh` command, never replaced.
 3. **Replace.** The `.sha256` file and the `formation-<target>` asset download into the executable's own directory, so the final rename stays on one filesystem. The digest must be 64 hex digits and match before the staged file is made `0755` and renamed over the executable; both temporary files are removed on any failure, and nothing is replaced.
-4. **Converge.** The new binary runs `init --provider …` for the providers in the receipt. No receipt means no converge, and a step to run `formation init`. A failure here (an older release without `init`) is reported in `next`; the binary stays installed.
+4. **Converge.** The new binary runs `init --provider …`. It runs only an executable named `formation`, so a test harness binary is refused; tests publish a stand-in script as the fixture release for the providers in the receipt. No receipt means no converge, and a step to run `formation init`. A failure here (an older release without `init`) is reported in `next`; the binary stays installed.
 
-`--check` stops after step 2. A rerun at the target version skips the binary and runs the converge again, so it finishes a partial run.
+`--check` stops after step 2; it still reads the release files to establish the owner. A rerun at the target version skips the binary and runs the converge again, so it finishes a partial run.
 
 ## 6. Concerns & Honest Limitations
 
@@ -77,6 +77,6 @@ The skip names the uninstall command that hands the provider to `init`.
 - **Plugin installed after `init`.** Installing the plugin after `init` leaves both copies of the hooks; `init` skips the provider from then on but does not remove its earlier groups.
 - **Codex skill path.** `~/.agents/skills` is where Orbit links skills for Codex discovery; Codex reads it on this host. Other Codex builds were not checked.
 - **Antigravity loading.** That Antigravity loads a plugin directory written without `agy plugin install` is unverified; live hook firing there is unverified in any case ([Antigravity guide](../../../plugin/skills/formation/references/provider-antigravity.md)).
-- **Checkout builds.** A binary from `make install` is not distinguished from a release install, so `formation update` replaces it with the release when the release is newer.
+- **Checkout builds.** A binary from `make install` does not match any published digest, so `formation update` reports it and leaves it in place; `make install` or the reported `install.sh` command changes it.
 - **Checksum source.** The `.sha256` file comes from the same release as the asset: it catches a corrupt or truncated download, not a compromised release.
 - **Path keys.** Receipt keys are absolute paths, so moving `HOME` or `CODEX_HOME` orphans the old entries; they are kept, not cleaned.

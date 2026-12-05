@@ -1,5 +1,6 @@
 //! Owns Formation application entry points and may import composition, runtime,
-//! formation-store, cw-base, time, tracing, serde, serde_json and thiserror.
+//! formation-store, cw-base, time, tracing, serde, serde_json, sha2 and
+//! thiserror.
 
 pub mod grant;
 pub mod hook;

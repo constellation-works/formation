@@ -88,6 +88,33 @@ pub fn inspect(path: &Path) -> Result<Entry, Error> {
     Ok(Entry::File { bytes, mode })
 }
 
+/// Read the regular file at `path` without following a link, up to `cap` bytes.
+///
+/// # Errors
+/// Refused for a link, a non-file or a file over `cap`; I/O when it cannot be read.
+pub fn read(path: &Path, cap: u64) -> Result<Vec<u8>, Error> {
+    let meta =
+        std::fs::symlink_metadata(path).map_err(|source| io_error("inspect", path, source))?;
+    if !meta.file_type().is_file() {
+        return Err(refused(path, "is not a regular file"));
+    }
+    let file = std::fs::File::open(path).map_err(|source| io_error("read", path, source))?;
+    let mut bytes = Vec::new();
+    file.take(cap.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|source| io_error("read", path, source))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > cap {
+        return Err(refused(path, "is larger than expected"));
+    }
+    Ok(bytes)
+}
+
+/// Whether `path` is a regular file with an execute bit, following links.
+#[must_use]
+pub fn is_executable(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && mode_of(&meta) & 0o111 != 0)
+}
+
 /// Create `path` and its missing parents below `root` (`0700` each), refusing a link or a
 /// non-directory on the way. `root` itself may be a link. Returns whether anything was
 /// created.

@@ -1,5 +1,5 @@
 //! formation-core owns Formation apps and their shared runtime and may import
-//! formation-store, cw-base, time, tracing, serde, serde_json and thiserror.
+//! formation-store, cw-base, time, tracing, serde, serde_json, sha2 and thiserror.
 
 pub mod app;
 mod composition;

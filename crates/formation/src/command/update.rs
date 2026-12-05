@@ -4,6 +4,7 @@ use clap::Args;
 use formation_core::Env;
 use formation_core::app::update::{self, Command, HookProvider, Host, RELEASES};
 use formation_core::app::watch::{ProbeLimits, ProbeOutput};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, ExitCode};
 use std::time::Duration;
@@ -24,7 +25,7 @@ const ASSET: Option<&str> = if cfg!(all(target_os = "macos", target_arch = "aarc
     None
 };
 
-/// How long one download or checksum may take.
+/// How long one download may take in all.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// How long `npm install -g` may take.
@@ -33,15 +34,48 @@ const NPM_TIMEOUT: Duration = Duration::from_secs(600);
 /// How long the converging `formation init` may take.
 const INIT_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Variables a child may see; everything else, session credentials included, is cleared
+/// (STD-05 R10-R12). Proxies and CA bundles reach curl and npm; the provider and Formation roots
+/// reach the converging `init`.
+pub(crate) const CHILD_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "CURL_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS",
+    "NPM_CONFIG_PREFIX",
+    "npm_config_prefix",
+    "NPM_CONFIG_REGISTRY",
+    "npm_config_registry",
+    "NPM_CONFIG_USERCONFIG",
+    "npm_config_userconfig",
+    "FORMATION_HOME",
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+];
+
 /// Install the newest Formation release, or an exact one, then refresh the skill and hooks.
 #[derive(Args)]
 #[command(after_help = concat!(
     "Without --version it installs the newest published release; it never moves a newer ",
-    "build back. The download is checked against the release's SHA-256 file before the ",
-    "executable is replaced. An executable from the @orbit-tools/formation npm package is ",
-    "upgraded with `npm install -g` instead, or the command is printed when npm is not on ",
-    "PATH. Afterwards it runs `formation init` with the new binary for the providers an ",
-    "earlier init installed. Rerunning finishes a partial run.\n\n",
+    "build back. An executable from the @orbit-tools/formation npm package is upgraded with ",
+    "`npm install -g`, or the command is printed when npm is not on PATH. Any other ",
+    "executable is replaced only when it matches its version's published SHA-256, and only ",
+    "with a download that matches the target's; a local build is reported, not replaced. ",
+    "Afterwards it runs `formation init` with the new binary for the providers an earlier ",
+    "init installed. Rerunning finishes a partial run.\n\n",
     "Examples:\n  formation update --check\n  formation update\n  formation update --version 0.3.0"
 ))]
 pub(crate) struct Update {
@@ -56,63 +90,80 @@ pub(crate) struct Update {
     json: bool,
 }
 
-/// The host port: curl, the system checksum tool, npm and the new binary, each a supervised
-/// child.
-struct Children;
+/// The host port: curl, npm and the new binary, each a supervised child with a fixed argument
+/// vector, no shell and only the allowlisted environment.
+struct Children<'e> {
+    env: &'e [(&'static str, OsString)],
+}
 
-impl Host for Children {
-    fn latest_tag(&self) -> Result<String, String> {
-        let mut process = curl();
+impl Children<'_> {
+    fn process(&self, program: &Path) -> Process {
+        let mut process = Process::new(program);
+        process
+            .env_clear()
+            .envs(self.env.iter().map(|(name, value)| (*name, value)));
+        process
+    }
+
+    fn curl(&self, curl: &Path) -> Process {
+        let mut process = self.process(curl);
+        process.args([
+            "--disable",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--retry",
+            "3",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--connect-timeout",
+            "30",
+            // Idle deadline: a transfer slower than 1 KiB/s for 60 s ends (STD-03 R22).
+            "--speed-limit",
+            "1024",
+            "--speed-time",
+            "60",
+        ]);
+        process
+    }
+}
+
+impl Host for Children<'_> {
+    fn latest_url(&self, curl: &Path) -> Result<String, String> {
+        let mut process = self.curl(curl);
         process.args(["--output", "/dev/null", "--write-out", "%{url_effective}"]);
         process.arg(format!("{RELEASES}/latest"));
         let url = child(process, FETCH_TIMEOUT)?;
-        let url = String::from_utf8_lossy(&url);
-        url.trim()
-            .rsplit_once("/tag/")
-            .map(|(_, tag)| tag.to_owned())
-            .ok_or_else(|| format!("no published release found at {RELEASES}"))
+        Ok(String::from_utf8_lossy(&url).into_owned())
     }
 
-    fn download(&self, url: &str, dest: &Path) -> Result<(), String> {
-        let mut process = curl();
+    fn download(&self, curl: &Path, url: &str, dest: &Path) -> Result<(), String> {
+        let mut process = self.curl(curl);
         process.arg("--output").arg(dest).arg(url);
         child(process, FETCH_TIMEOUT)
             .map(drop)
             .map_err(|why| format!("could not download {url}: {why}"))
     }
 
-    fn sha256(&self, path: &Path) -> Result<String, String> {
-        let mut process = Process::new("sh");
-        process
-            .args([
-                "-c",
-                "if command -v sha256sum >/dev/null 2>&1; then sha256sum \"$1\"; \
-                 elif command -v shasum >/dev/null 2>&1; then shasum -a 256 \"$1\"; \
-                 else echo 'sha256sum or shasum is required' >&2; exit 1; fi",
-                "sh",
-            ])
-            .arg(path);
-        let out = child(process, FETCH_TIMEOUT)?;
-        Ok(String::from_utf8_lossy(&out)
-            .split_whitespace()
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase())
-    }
-
-    fn npm_install(&self, spec: &str) -> Result<bool, String> {
-        let mut probe = Process::new("sh");
-        probe.args(["-c", "command -v npm"]);
-        if child(probe, FETCH_TIMEOUT).is_err() {
-            return Ok(false);
-        }
-        let mut process = Process::new("npm");
+    fn npm_install(&self, npm: &Path, spec: &str) -> Result<(), String> {
+        let mut process = self.process(npm);
         process.args(["install", "-g", spec]);
-        child(process, NPM_TIMEOUT).map(|_| true)
+        child(process, NPM_TIMEOUT).map(drop)
     }
 
     fn init(&self, exe: &Path, providers: &[HookProvider]) -> Result<serde_json::Value, String> {
-        let mut process = Process::new(exe);
+        // A test harness never re-executes itself as the product (STD-03 R19): only an
+        // executable named `formation`, as a release or npm installs it, is run.
+        if exe.file_name().is_none_or(|name| name != "formation") {
+            return Err(format!(
+                "refusing to run {}: not a formation executable",
+                exe.display()
+            ));
+        }
+        let mut process = self.process(exe);
         process.arg("init");
         for provider in providers {
             process.args([
@@ -130,7 +181,12 @@ impl Host for Children {
     }
 }
 
-pub(crate) fn run(env: &Env, args: Update, exe: Option<PathBuf>) -> ExitCode {
+pub(crate) fn run(
+    env: &Env,
+    args: Update,
+    exe: Option<PathBuf>,
+    child_env: &[(&'static str, OsString)],
+) -> ExitCode {
     let mode = output::resolve_mode(args.json);
     let command = Command {
         version: args.version,
@@ -138,27 +194,9 @@ pub(crate) fn run(env: &Env, args: Update, exe: Option<PathBuf>) -> ExitCode {
         exe,
         current: env!("CARGO_PKG_VERSION"),
         asset: ASSET,
-        host: &Children,
+        host: &Children { env: child_env },
     };
     update::exec(env, command, |result| output::update(result, mode))
-}
-
-fn curl() -> Process {
-    let mut process = Process::new("curl");
-    process.args([
-        "--disable",
-        "--fail",
-        "--silent",
-        "--show-error",
-        "--location",
-        "--retry",
-        "3",
-        "--proto",
-        "=https",
-        "--proto-redir",
-        "=https",
-    ]);
-    process
 }
 
 fn child(process: Process, timeout: Duration) -> Result<Vec<u8>, String> {
