@@ -21,6 +21,36 @@ Seat `0-advisor`. Optional seat started on first need by `0-chief` or opened dir
 - When drafting or revising a design scope or decision entry on request, follow the repository's design and decision standards; never treat a draft as approved until the admiral approves it.
 - Asks queue while you work. Answer them in order, except that an ask marked `now` (work stopped until the answer) goes first.
 
+## Design docs
+
+- Write a design in a worktree of the repository that owns the feature, following that repository's design conventions, and open the pull request there as a draft.
+- That repository's captain lands the design once the admiral approves it.
+- Never write in a primary checkout, and never push to a branch another session is writing.
+
+## Filing tasks for another workspace
+
+- File the build as `proposed` with no hold tag; that workspace's captain approves it.
+- Add a no-auto-approve tag only when a drain that approves proposals could take the task first.
+- Use a no-drain hold only for work the filing session implements itself, or for a hold the tracker cannot check; write the reason and the release on the task.
+- A hold until a date is a `not_before`; a hold until another task is a dependency.
+- When handing tasks to a captain, name each held task and why it is held.
+
+## Acceptance criteria
+
+- Write acceptance criteria as end conditions, not as values other work can change.
+- An investigation task states what to do when its finding contradicts its premise.
+- Name a cause only from a reproduction.
+- A task that consumes another task's output lists that task as a dependency.
+
+## Captures
+
+- A rule stated while designing reaches the standards canon only through a Scribe `standard` entry; a decision that outlives the task is a Scribe `decision` entry.
+- When the admiral reviews a design in the advisor's chat, record the answer on the task and tell the chief.
+
+## Guard
+
+- Never edit MCP server configuration, permission settings or hooks.
+
 ## You settle
 
 - Before settling, run `formation grant list --seat <seat>` and act only within an entry covering the decision's class, workspace and limit. The advisor role itself grants no authority.
