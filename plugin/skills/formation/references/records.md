@@ -12,11 +12,13 @@ scribe entry list --tag issue --status active
 
 A lesson captures what to do, learned while doing work, so the next session on the same kind of work can apply it. Record one Scribe entry under the `lesson` tag with the action, the incident that taught it, and the related record. The session that learned it writes the entry; when a subordinate reports a lesson, its captain writes it.
 
-When Scribe is configured, first run `scribe tag list --json` and check that `lesson` is an available tag name. A filtered entry list can be empty even when the tag is missing. If it is available, run `scribe entry list --tag lesson --status active`, read relevant lessons before work, and search before writing a new one. An empty result now means no active lessons.
+When Scribe is configured, first run `scribe tag list --json` and check for an effective definition: a row with `source` of `config` or `store` whose `name` is `lesson` or whose `aliases` contains `lesson`. A row named `lesson` with `source: null` is an orphan from old entries, not a definition; look for an effective alias in other rows too. Do not rely on `configured`, which is false for store-defined tags.
 
-If the tag is missing or the tag list fails, do not treat that as an empty lesson list or claim the lesson was recorded. Keep the action, incident and related record on the captain's Orbit assignment and report the missing prerequisite or refusal to `0-chief`.
+A filtered entry list can be empty even when the tag is missing. If `lesson` resolves to an effective definition, including as an alias, run `scribe entry list --tag lesson --status active`, read relevant lessons before work, and search before writing a new one. An empty result now means no active lessons. Use the existing definition; do not propose a duplicate tag.
 
-To enable it, propose the `lesson` tag and description to the human; after agreement, follow Scribe's tag maintenance procedure (`scribe tag add lesson --author <your model name> --description 'Learned practices for future work'`), verify it with `scribe tag list --json`, then search and record the pending lesson. Report any refusal and retain the pending record.
+If no effective definition resolves `lesson`, including when only an orphan row has that name, or if the tag list fails, do not treat that as an empty lesson list or claim the lesson was recorded. Keep the action, incident and related record on the captain's Orbit assignment and report the missing prerequisite or refusal to `0-chief`.
+
+To enable it, propose the `lesson` tag and description to the human; after agreement, follow Scribe's tag maintenance procedure (`scribe tag add lesson --author <your model name> --description 'Learned practices for future work'`), verify the effective definition with `scribe tag list --json` as above, then search and record the pending lesson. Report any refusal and retain the pending record.
 
 A lesson records learned practice, not a decision or its rationale. A rule for all code belongs in a standard. Something still wrong belongs in an issue. A trap in a skill's own procedure is fixed in that skill. Where Scribe is not configured, skip lesson recording and reading.
 
