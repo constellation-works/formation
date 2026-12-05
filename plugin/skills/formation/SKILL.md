@@ -1,6 +1,6 @@
 ---
 name: formation
-description: Coordinates Claude, Codex or Antigravity sessions in a Formation shift and exchanges local seat mail. It handles solo, duo, trio or squad staffing, specialists and reinforcements, unit changes, close-out, roster checks, online seats, seat mail, and requests to record or apply lessons learned within a shift, including a first lesson from one incident. Requests solely to record or look up group history belong to the Scribe skill. Orbit owns task execution and resident mandates.
+description: Coordinates Claude, Codex or Antigravity sessions in a Formation shift and exchanges local seat mail. It handles solo, duo, trio or squad staffing, specialists and reinforcements, unit changes, close-out from the `formation-complete` command, roster checks, online seats, seat mail, and requests to record or apply lessons learned within a shift, including a first lesson from one incident. Requests solely to record or look up group history belong to the Scribe skill. Orbit owns task execution and resident mandates.
 ---
 
 # Formation
