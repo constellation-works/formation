@@ -28,6 +28,7 @@ Contents:
 | Unit on card | Staffing and watch setup |
 | --- | --- |
 | `solo` (no active resident) | Staff no sessions. You own attention: register `attention` (when your card has a workspace selector) and `ci` to self, start `formation watch run` in the background, and clear what arrives (also read `orbit.attention` on wake if a reader gap appears). Ask `0-chief` for a sergeant or sentry when items sit unread. |
+| `solo` (seat workspace) | Staff no sessions. A standing seat owns attention all day and never expires. Read its live shift's checkpoint and notices (`orbit.resident.show`), work none of its items, start no sentry or sergeant, and register no `attention` watch (join `formation watch run` as standby only if sharing room reader coverage). A seat between shifts, paused or stopped still owns the workspace: report an empty seat to `0-chief` and take no attention watch. A duo, trio or squad is not available here: when more cover is wanted, ask `0-chief`, who offers the admiral solo coverage or a seat pause. |
 | `solo` (beside active resident) | Staff no sessions. The resident owns attention: read its checkpoint and notices, work none of its items, start no sentry, and register no `attention` watch (join `formation watch run` as standby only if sharing room reader coverage). |
 | `duo` (captain + sentry) | Start `<ws>-1-sentry` with a filled **seat card** naming `references/role-sentry.md`, reader = you, send it your id, then apply the provider's reporting mode. Register `attention` and `ci` to self and start `formation watch run` in the background. Clear what arrives. Send `rest` to pause watches when no work is expected (no drain running, no order out, no run's PR waiting on checks), and `watch` to resume. No other sessions. |
 | `duo` (sergeant instead of sentry) | Staff `<ws>-1-sgt` alone with a filled **seat card**. Register `attention` and `ci` to `<ws>-1-sgt` and start `formation watch run`. Pause or resume those watches directly when work pauses or resumes. |
@@ -39,13 +40,13 @@ Contents:
 
 ### Shared-room watches
 
-- When you own attention (no active resident), register `attention` (when a workspace selector is set) and `ci`, then start a background reader (`formation watch run`; standbys join through the shared room). When a resident owns attention, register no `attention` watch:
+- When you own attention (no active resident), register `attention` (when a workspace selector is set) and `ci`, then start a background reader (`formation watch run`; standbys join through the shared room). When a resident or a standing seat owns attention, register no `attention` watch:
   ```sh
   formation watch add attention --to <watch_recipient> -- "$formation_skill/scripts/attention-read.sh" <ws_selector>
   formation watch add ci --every 300 --to <watch_recipient> -- "$formation_skill/scripts/ci-read.sh" <repo> <base_branch>
   formation watch run
   ```
-- `<watch_recipient>` is `<ws>-1-sgt` in a trio or squad, and self in a solo or duo.
+- `<watch_recipient>` is `<ws>-1-sgt` in a trio or squad, and self in a solo or duo. A workspace with a standing seat has only a solo captain and no `attention` watch to address.
 - While repair mode is off, register `ci` with `--base-only` before `<repo>`: the drain repairs pull requests, so only the base branch is read. Register `ci` again without `--base-only` when repair mode turns on.
 - The attention probe covers every kind except `run_failed`, `run_stuck`, `claim_stale`, `host_unhealthy` and `delivery_stale_base`, which need Operator capability. Read those five yourself through your Orbit tools pinned to the owner host in your workspace selector. A `capability` degradation means your path lacks that capability: report it to `0-chief` for the admiral (see **Role: sentry** Coverage).
 - Ad hoc watches: dry-run (`formation watch check -- <command>`), add or replace (`formation watch add <name> [--to <seat>] [--every <seconds>] -- <command>`), inspect (`formation watch list [--json]`), pause/resume (`formation watch pause|resume <name> [--to <seat>]`), and remove when done (`formation watch remove <name> [--to <seat>]`).
