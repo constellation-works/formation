@@ -16,7 +16,12 @@ When Scribe is configured, first run `scribe tag list --json` and check for an e
 
 A filtered entry list can be empty even when the tag is missing. If `lesson` resolves to an effective definition, including as an alias, run `scribe entry list --tag lesson --status active --json`, read relevant lessons before work, and search before writing a new one. Use the existing definition; do not propose a duplicate tag.
 
-When the definition is an alias, the `--tag lesson` filter resolves to the canonical tag and matches stored tags exactly, so it omits active legacy entries still stored under the literal `lesson` tag, which the orphan `lesson` row in the tag list accounts for. Also run `scribe entry list --status active --json` with no tag filter and take the entries whose stored tag is `lesson`. Read both sets, the canonical and the legacy, and search them together before writing; a legacy entry that covers the action is the existing lesson, so do not write a duplicate. The unfiltered listing has the same `warnings` rules below, and without an orphan row the legacy search is unnecessary. Search only; do not retag or rewrite the legacy entries.
+When the definition is an alias, also search legacy entries:
+
+- The `--tag lesson` filter resolves to the canonical tag and matches stored tags exactly, so it omits active legacy entries still stored under the literal `lesson` tag; the orphan `lesson` row in the tag list accounts for them.
+- Also run `scribe entry list --status active --json` with no tag filter and take the entries whose stored tag is `lesson`. Without an orphan row this search is unnecessary.
+- Read both sets, the canonical and the legacy, and search them together before writing. A legacy entry that covers the action is the existing lesson; do not write a duplicate.
+- The unfiltered listing has the same `warnings` rules below. Search only; do not retag or rewrite the legacy entries.
 
 Judge the listing by its `warnings` array, not by whether `entries` is empty: each warning is an omitted record, an entry Scribe could not parse, so it is absent from `entries`. Scribe collects these before it applies the tag and status filters, so a warning can concern a record outside the lesson search. Three outcomes follow:
 
