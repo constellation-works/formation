@@ -2,12 +2,12 @@
 type: architecture
 summary: Crate layering, the dependency gate and how a message flows through Formation.
 created_date: 2026-11-24
-updated_date: 2026-12-03
+updated_date: 2026-12-05
 ---
 
 # Formation architecture
 
-Formation follows the app layout in the [Constellation Rust CLI template](https://github.com/constellation-works/rust-cli-template/tree/e67dfde). The workspace pins the shared kit crates to one satellites revision. [The dependency gate](scripts/check-dependency-direction.sh) checks crate edges, module boundaries, schema ownership and the presence of the scaffold.
+Formation follows the app layout in the [Constellation Rust CLI template](https://github.com/constellation-works/rust-cli-template/tree/e67dfde). The workspace pins the shared kit crates to one satellites revision. [The dependency gate](scripts/check-dependency-direction.sh) checks crate edges, module boundaries, schema ownership and the presence of the scaffold. [The architecture-map gate](scripts/check-architecture-map.sh) checks the unit map below (STD-02 R43).
 
 ## Follow a message
 
@@ -21,6 +21,63 @@ dispatch boundary. Validation runs offline. List discovers rooms through
 composition and opens a strict snapshot of each, without creating or updating
 SQLite sidecars. Close and apply check the same room marker inside their
 write transactions. Mail and roster use the same presence rule.
+
+## Unit map (STD-02 R43)
+
+Each crate and each top-level module below owns one sentence stating what it owns and the units it may import. The unit's first-line `//!` doc comment states the same sentence. New code goes in the lowest unit whose sentence covers it and that needs no new upward import to hold it.
+
+## `formation-store` — persistence
+
+`formation-store` owns Formation record contracts and transactional storage and may import `cw-base`, `cw-fs` and `cw-sqlite`.
+
+| Unit | Ownership and allowed imports |
+| --- | --- |
+| `contract/` | Owns Formation record shapes and may import only std, serde and time. |
+| `driver/` | Owns persistence mechanism setup and may import `contract`, `error`, `cw-base`, `cw-fs` and `cw-sqlite`. |
+| `error.rs` | Owns typed storage failures translated at the store boundary and may import `cw-base`, `cw-fs` and `cw-sqlite`. |
+| `repository/` | Owns record repositories over read and write transactions and may import `contract`, `driver`, `error`, `cw-base`, `cw-fs` and `cw-sqlite`. |
+| `store.rs` | Owns the room facade over snapshots, transactions and session pointers and may import `contract`, `driver`, `error`, `repository`, `cw-base` and `cw-fs`. |
+
+```
+contract/
+driver/
+error.rs
+repository/
+store.rs
+```
+
+## `formation-core` — application
+
+`formation-core` owns Formation apps and their shared runtime and may import `formation-store` and `cw-base`.
+
+| Unit | Ownership and allowed imports |
+| --- | --- |
+| `app/` | Owns Formation application entry points and may import `composition`, `runtime`, `formation-store` and `cw-base`. |
+| `composition.rs` (`composition/`) | Owns the process environment captured once and composed per invocation and may import `formation-store` and `cw-base`. |
+| `runtime/` | Owns the shared execution context for offline and room commands and may import `composition`, `formation-store` and `cw-base`. |
+
+```
+app/
+composition.rs
+composition/
+runtime/
+```
+
+## `formation` — surface
+
+`formation` owns CLI composition, dispatch and output and may import `formation-core`, `cw-app` and `cw-cli`.
+
+| Unit | Ownership and allowed imports |
+| --- | --- |
+| `cli.rs` | Owns the root command declaration and may import `command`, `clap` and `cw-cli`. |
+| `command/` | Owns translation of CLI arguments into Formation app commands and may import `cli`, `formation-core` and `cw-cli`. |
+| `output/` | Owns Formation stdout, stderr and diagnostic rendering and may import `formation-core`, `cw-app` and `cw-cli`. |
+
+```
+cli.rs
+command/
+output/
+```
 
 ## Adding a command
 

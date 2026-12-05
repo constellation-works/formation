@@ -1,0 +1,433 @@
+#!/usr/bin/env bash
+# scripts/check-architecture-map.sh — STD-02 R43: the architecture doc maps every unit.
+#
+# Fails when a workspace crate has no `##` section in ARCHITECTURE.md whose
+# first code span is the crate name, when a top-level module
+# (`src/<name>.rs` or `src/<name>/`, `tests` and `bin` excluded, the crate
+# roots excluded) is neither a top-level entry of its section's fenced file
+# tree nor a code span `<name>.rs` / `<name>/`, when a documented path does
+# not exist, or when a crate root or top-level module lacks a first-line `//!`
+# doc comment. The crate list comes from `cargo metadata`, so a new crate or
+# module fails until the doc names it. Needs cargo and python3.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if ! command -v cargo >/dev/null 2>&1; then
+  echo "architecture-map: cannot run: cargo is not installed" >&2
+  exit 2
+fi
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "architecture-map: cannot run: python3 is not installed" >&2
+  exit 2
+fi
+
+if ! compgen -G "crates/*/Cargo.toml" >/dev/null; then
+  echo "architecture-map: ok (no workspace crates)"
+  exit 0
+fi
+
+python3 - "$@" <<'PY'
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path.cwd()
+DOC = ROOT / "ARCHITECTURE.md"
+
+fail = 0
+
+def err(msg):
+    global fail
+    print(f"architecture-map: {msg}", file=sys.stderr)
+    fail = 1
+
+try:
+    text = DOC.read_text(encoding="utf-8")
+except FileNotFoundError:
+    print("architecture-map: ARCHITECTURE.md is missing", file=sys.stderr)
+    sys.exit(1)
+
+try:
+    proc = subprocess.run(
+        ["cargo", "metadata", "--format-version", "1", "--no-deps", "--locked"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+except FileNotFoundError:
+    print("architecture-map: cannot run: cargo metadata failed", file=sys.stderr)
+    sys.exit(2)
+if proc.returncode != 0:
+    print("architecture-map: cannot run: cargo metadata failed", file=sys.stderr)
+    sys.exit(2)
+try:
+    meta = json.loads(proc.stdout)
+    packages = meta["packages"]
+    if not packages:
+        raise ValueError("no packages")
+except Exception:
+    print("architecture-map: cannot run: cargo metadata gave no package list", file=sys.stderr)
+    sys.exit(2)
+
+# crate name -> crate dir (parent of manifest)
+crates = {}
+for pkg in packages:
+    name = pkg.get("name", "")
+    manifest = pkg.get("manifest_path", "")
+    if not name or not manifest:
+        continue
+    crate_dir = Path(manifest).parent
+    try:
+        crate_dir = crate_dir.relative_to(ROOT)
+    except ValueError:
+        crate_dir = Path(manifest).parent
+    crates[name] = (ROOT / crate_dir, pkg)
+
+CODE_SPAN_RE = re.compile(r"`([^`]+)`")
+HEADING_RE = re.compile(r"^##\s+(.*)$")
+FENCE_RE = re.compile(r"^```.*$")
+
+lines = text.splitlines()
+
+# Split into ## sections: heading line -> body lines until next ## line.
+sections = []  # (heading_text, body_lines, heading_lineno)
+current_heading = None
+current_body = []
+current_lineno = 0
+for idx, line in enumerate(lines, start=1):
+    m = HEADING_RE.match(line)
+    if m:
+        if current_heading is not None:
+            sections.append((current_heading, current_body, current_lineno))
+        current_heading = m.group(1)
+        current_body = []
+        current_lineno = idx
+    else:
+        if current_heading is not None:
+            current_body.append((idx, line))
+if current_heading is not None:
+    sections.append((current_heading, current_body, current_lineno))
+
+# Map crate -> (heading, body)
+crate_sections = {}
+for heading, body, lineno in sections:
+    spans = CODE_SPAN_RE.findall(heading)
+    if not spans:
+        continue
+    first = spans[0].strip()
+    if first in crates and first not in crate_sections:
+        crate_sections[first] = (heading, body, lineno)
+
+for crate in sorted(crates):
+    if crate not in crate_sections:
+        err(f"crate '{crate}' has no `##` section in ARCHITECTURE.md (first code span must be `{crate}`)")
+
+PLACEHOLDER_CHARS = ("<", "$", "*", "…")
+
+def looks_like_path(span):
+    s = span.strip()
+    if not s:
+        return False
+    if any(c in s for c in PLACEHOLDER_CHARS):
+        return False
+    # A path has a slash (with an alphanumeric, so `//!` is prose, not a path)
+    # or a file extension.
+    if "/" in s:
+        return bool(re.search(r"[A-Za-z0-9]", s))
+    if re.search(r"\.[A-Za-z0-9]{1,5}$", s):
+        return True
+    return False
+
+def resolve_span(span, crate_dir, crate_src):
+    """Try repo root, crate dir, crate src, and suffix inside crate src."""
+    s = span.strip()
+    # Strip trailing slash for existence checks but keep original for candidates.
+    candidates = [
+        ROOT / s,
+        crate_dir / s,
+        crate_src / s,
+    ]
+    for cand in candidates:
+        try:
+            if cand.exists():
+                return True
+        except OSError:
+            continue
+    # Suffix match inside the crate src: any path ending with the span.
+    norm = s.strip("./")
+    norm_noslash = norm.rstrip("/")
+    try:
+        for p in crate_src.rglob("*"):
+            try:
+                rel = p.relative_to(crate_src).as_posix()
+            except ValueError:
+                continue
+            if rel == norm or rel == norm_noslash or rel.endswith("/" + norm) or rel.endswith("/" + norm_noslash):
+                return True
+            # Also match repo-relative suffix: crates/<crate>/src/<span>.
+            try:
+                repo_rel = p.relative_to(ROOT).as_posix()
+            except ValueError:
+                continue
+            if repo_rel.endswith(norm) or repo_rel.endswith(norm_noslash):
+                return True
+    except OSError:
+        pass
+    # Also try repo-wide suffix for full repo-relative spans.
+    if "/" in norm:
+        cand = ROOT / norm
+        try:
+            if cand.exists():
+                return True
+        except OSError:
+            pass
+    return False
+
+# Fenced blocks are file trees, not code spans: strip them before span checks
+# so the fence delimiters do not join the tree into one pseudo-span.
+def prose_text(body):
+    out = []
+    in_fence = False
+    for _lineno, line in body:
+        if FENCE_RE.match(line.strip()):
+            in_fence = not in_fence
+            continue
+        if not in_fence:
+            out.append(line)
+    return "\n".join(out)
+
+# Collect all code spans in the whole doc that look like paths and validate
+# them against the crate that documents them (per-section), plus spans
+# outside any crate section against the repo root.
+for crate in sorted(crates):
+    if crate not in crate_sections:
+        continue
+    crate_dir, _pkg = crates[crate]
+    crate_src = crate_dir / "src"
+    _heading, body, _lineno = crate_sections[crate]
+    body_text = prose_text(body)
+    for span in CODE_SPAN_RE.findall(body_text):
+        if not looks_like_path(span):
+            continue
+        if not resolve_span(span, crate_dir, crate_src):
+            err(f"crate '{crate}' documents path `{span}` which does not exist")
+
+# Spans outside crate sections must resolve from the repo root (or be skipped).
+crate_line_ranges = set()
+for crate in crate_sections:
+    _h, body, _ln = crate_sections[crate]
+    for lineno, _line in body:
+        crate_line_ranges.add(lineno)
+for idx, line in enumerate(lines, start=1):
+    if idx in crate_line_ranges:
+        continue
+    for span in CODE_SPAN_RE.findall(line):
+        if not looks_like_path(span):
+            continue
+        cand = ROOT / span.strip()
+        try:
+            exists = cand.exists()
+        except OSError:
+            exists = False
+        if not exists:
+            # Allow suffix match inside any crate src for short spans used outside sections.
+            found = False
+            for cdir, (_cd, _p) in [(c, crates[c]) for c in crates]:
+                src = _cd / "src"
+                if resolve_span(span, _cd, src):
+                    found = True
+                    break
+            if not found:
+                err(f"ARCHITECTURE.md documents path `{span}` which does not exist (line {idx})")
+
+# Per-crate module checks.
+for crate in sorted(crates):
+    if crate not in crate_sections:
+        continue
+    crate_dir, pkg = crates[crate]
+    crate_src = crate_dir / "src"
+    heading, body, _lineno = crate_sections[crate]
+    if not crate_src.is_dir():
+        continue
+
+    # Discover top-level modules: src/<name>.rs or src/<name>/, excluding
+    # tests, bin and the crate roots (lib.rs, main.rs, bin/*.rs).
+    roots = set()
+    for target in pkg.get("targets", []):
+        kind = target.get("kind", [])
+        src_path = target.get("src_path", "")
+        if any(k in ("lib", "bin") for k in kind):
+            try:
+                rel = Path(src_path).relative_to(crate_src)
+                roots.add(rel.as_posix())
+            except ValueError:
+                # Absolute path outside src (should not happen); use basename.
+                roots.add(Path(src_path).name)
+    # Default roots when metadata lacks them.
+    roots.update({"lib.rs", "main.rs"})
+    # bin directory files are also roots.
+    bindir = crate_src / "bin"
+    if bindir.is_dir():
+        for p in bindir.iterdir():
+            if p.suffix == ".rs":
+                roots.add(f"bin/{p.name}")
+
+    units = {}  # name -> {"file": bool, "dir": bool}
+    try:
+        entries = sorted(crate_src.iterdir(), key=lambda p: p.name)
+    except OSError:
+        entries = []
+    for entry in entries:
+        name = entry.name
+        if name in ("tests", "bin"):
+            continue
+        if entry.is_file() and entry.suffix == ".rs":
+            if f"{name}" in roots or name in ("lib.rs", "main.rs", "mod.rs"):
+                # lib.rs/main.rs are roots; mod.rs at src level is not a unit.
+                if name in ("lib.rs", "main.rs"):
+                    continue
+                if name == "mod.rs":
+                    continue
+            stem = entry.stem
+            if stem in ("lib", "main", "mod", "tests", "bin"):
+                continue
+            units.setdefault(stem, {"file": False, "dir": False})["file"] = True
+        elif entry.is_dir():
+            if name in ("tests", "bin"):
+                continue
+            units.setdefault(name, {"file": False, "dir": False})["dir"] = True
+
+    # Fenced file trees in this section.
+    fence_blocks = []  # list of list of (indent, entry, lineno)
+    in_fence = False
+    current_block = []
+    for lineno, line in body:
+        if FENCE_RE.match(line.strip()):
+            if not in_fence:
+                in_fence = True
+                current_block = []
+            else:
+                in_fence = False
+                fence_blocks.append(current_block)
+                current_block = []
+            continue
+        if in_fence:
+            if line.strip() == "":
+                continue
+            stripped = line.lstrip()
+            # Skip fence info lines? Already handled. Keep every entry.
+            indent = len(line) - len(stripped)
+            current_block.append((indent, stripped.strip(), lineno))
+    # Validate every fence entry exists (hierarchy by indentation).
+    for block in fence_blocks:
+        stack = []  # (indent, name)
+        for indent, entry, lineno in block:
+            # Skip comments inside fences.
+            if entry.startswith("#"):
+                continue
+            while stack and stack[-1][0] >= indent:
+                stack.pop()
+            # Full path under src: join stack names + entry.
+            parts = [name for _, name in stack] + [entry]
+            full = "/".join(parts)
+            cand = crate_src / full
+            try:
+                exists = cand.exists()
+            except OSError:
+                exists = False
+            if not exists:
+                rel = crate_dir / "src" / full
+                err(f"crate '{crate}' lists `{full}` in its file tree which does not exist ({rel})")
+            # Push directories (entries ending with / or without extension) for nesting.
+            name = entry.rstrip("/")
+            # Only push if the path is a directory.
+            try:
+                if (crate_src / full.rstrip("/")).is_dir() or entry.endswith("/"):
+                    stack.append((indent, name))
+            except OSError:
+                pass
+
+    # Top-level entries: indent == min indent in block (usually 0).
+    top_entries = set()
+    for block in fence_blocks:
+        if not block:
+            continue
+        min_indent = min(indent for indent, _, _ in block)
+        for indent, entry, _ in block:
+            if indent != min_indent:
+                continue
+            norm = entry.rstrip("/").strip()
+            # Entry may be "cli.rs" or "command/" or "command".
+            if norm.endswith(".rs"):
+                norm = norm[:-3]
+            # Nested paths like "command/mail" only count their first segment at top level,
+            # but our flat trees never produce those.
+            norm = norm.split("/")[0]
+            if norm:
+                top_entries.add(norm)
+
+    body_text = prose_text(body)
+    spans_in_section = set(s.strip() for s in CODE_SPAN_RE.findall(body_text))
+
+    for unit in sorted(units):
+        in_tree = unit in top_entries
+        in_spans = f"{unit}.rs" in spans_in_section or f"{unit}/" in spans_in_section
+        if not (in_tree or in_spans):
+            err(f"crate '{crate}' top-level module '{unit}' is missing from ARCHITECTURE.md (add `{unit}.rs` or `{unit}/` to its file tree or text)")
+
+    # Doc comments: crate roots plus each top-level module file.
+    def first_line_is_doc(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                first = f.readline()
+        except OSError:
+            return False
+        return first.lstrip().startswith("//!")
+
+    for target in pkg.get("targets", []):
+        kind = target.get("kind", [])
+        if not any(k in ("lib", "bin") for k in kind):
+            continue
+        src_path = target.get("src_path", "")
+        p = Path(src_path)
+        if not p.is_absolute():
+            p = ROOT / p
+        # Only check targets inside this crate.
+        try:
+            p.relative_to(crate_dir)
+        except ValueError:
+            continue
+        if not p.is_file():
+            continue
+        if not first_line_is_doc(p):
+            try:
+                rel = p.relative_to(ROOT)
+            except ValueError:
+                rel = p
+            err(f"{rel} lacks a first-line `//!` doc comment")
+
+    for unit, kinds in sorted(units.items()):
+        if kinds["file"]:
+            mod_file = crate_src / f"{unit}.rs"
+        else:
+            mod_file = crate_src / unit / "mod.rs"
+        if not mod_file.is_file():
+            try:
+                rel = (crate_src / unit).relative_to(ROOT)
+            except ValueError:
+                rel = crate_src / unit
+            err(f"crate '{crate}' module '{unit}' has no file {rel}.rs or {rel}/mod.rs")
+            continue
+        if not first_line_is_doc(mod_file):
+            try:
+                rel = mod_file.relative_to(ROOT)
+            except ValueError:
+                rel = mod_file
+            err(f"{rel} lacks a first-line `//!` doc comment")
+
+if fail == 0:
+    print("architecture-map: ok")
+sys.exit(fail)
+PY
