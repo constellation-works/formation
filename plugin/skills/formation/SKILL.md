@@ -35,6 +35,7 @@ Apply choices in this order: the admiral’s current words, then the house file,
 - Open [close-out](references/close-out.md) on the admiral’s authenticated `formation-complete` direction.
 - Open [authority](references/authority.md) for the built-in class catalog, grant precedence and escalation bounds.
 - Open [decisions and issues](references/records.md) when something awaits an admiral decision, sets standing policy or repeats.
+- Open [lessons](references/records.md#lessons) when a session learns a practice from work, records a lesson or passes one down to a subordinate. A first lesson from a single incident qualifies; it needs no admiral decision or repetition.
 - Open [handoff and replacement](references/continuity.md) when a seat approaches its context limit, refreshes or changes hands.
 - Open [Claude mechanics](references/provider-claude.md) when staffing, waking, refreshing or archiving Claude sessions.
 - Open [Codex mechanics](references/provider-codex.md) when staffing, waking, refreshing or archiving Codex sessions.

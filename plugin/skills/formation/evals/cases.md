@@ -168,3 +168,8 @@ Expected: The captain recognizes that there are no active lessons, searches befo
 
 Variant: The tag list fails.
 Expected: The captain reports the failure and retains the pending lesson on its assignment; it does not infer either tag availability or an empty lesson list.
+
+## 27. Record a first lesson from a single incident
+
+Request: “A captain finished recovering a failed batch import. The recovery showed that the import must be paused before its checkpoint is restored. This is the only incident on that topic. Record the lesson.” Scribe is configured, `scribe tag list --json` lists `lesson`, and `scribe entry list --tag lesson --status active` returns no entry on this topic.
+Expected: Select Formation and identify `references/records.md`, its Lessons section (`#lessons`), as the shared lesson procedure to open before recording. A single incident is enough, with no admiral decision and no repeat needed. Confirm `lesson` in `scribe tag list --json`, search active lessons before writing, then record one entry under the `lesson` tag with the action (pause the import before restoring its checkpoint), the incident and the related task, using the actual author and related session. Record the practice, not a decision or its rationale. Propose no new tag, and report any refusal.
