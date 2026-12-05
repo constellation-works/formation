@@ -238,14 +238,23 @@ pub fn chmod(path: &Path, mode: u32) -> Result<(), Error> {
     set_mode(path, mode)
 }
 
-/// Rename `from` over the observed target, on the same filesystem. Lock just the compare and
-/// rename, so two updates based on the same file cannot both commit. Returns `false` when the
-/// destination is gone or has changed. The lock file stays beside the destination.
+/// Durably replace the observed target with `from`, on the same filesystem. Lock the compare
+/// and publication so two updates based on the same file cannot both commit. Returns `false`
+/// when the destination is gone or has changed. The lock file stays beside the destination.
 ///
 /// # Errors
 /// Busy when another update holds the lock past the deadline. I/O or refusal when the lock,
-/// inspection or rename fails.
-pub fn rename(from: &Path, target: &ReplacementTarget<'_>) -> Result<bool, Error> {
+/// inspection, flush or rename fails. A directory flush error occurs after publication, so
+/// the replacement may already be visible even though this function returns an error.
+pub fn durable_replace(from: &Path, target: &ReplacementTarget<'_>) -> Result<bool, Error> {
+    durable_replace_with(from, target, |file| file.sync_all())
+}
+
+pub(super) fn durable_replace_with(
+    from: &Path,
+    target: &ReplacementTarget<'_>,
+    sync: impl Fn(&File) -> io::Result<()>,
+) -> Result<bool, Error> {
     let to = target.path;
     let name = to
         .file_name()
@@ -263,7 +272,16 @@ pub fn rename(from: &Path, target: &ReplacementTarget<'_>) -> Result<bool, Error
     if !current.is_file() || !same_file_version(&target.metadata, &current) {
         return Ok(false);
     }
+    let staged = File::open(from).map_err(|source| io_error("open staged file", from, source))?;
+    sync(&staged).map_err(|source| io_error("sync staged file", from, source))?;
+    let parent = to
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let dir = File::open(parent).map_err(|source| io_error("open directory", parent, source))?;
     std::fs::rename(from, to).map_err(|source| io_error("replace", to, source))?;
+    dir.sync_all()
+        .map_err(|source| io_error("sync directory after replacement", parent, source))?;
     Ok(true)
 }
 

@@ -475,7 +475,7 @@ fn replace(
             ));
         }
         scaffold::chmod(&staging.0, 0o755)?;
-        if !scaffold::rename(&staging.0, &destination)? {
+        if !scaffold::durable_replace(&staging.0, &destination)? {
             return Err(refused(
                 "update_conflict",
                 format!(
