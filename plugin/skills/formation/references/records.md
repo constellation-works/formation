@@ -1,4 +1,4 @@
-# Decisions, open items and recurring issues
+# Decisions, lessons, open items and recurring issues
 
 Use Scribe when configured. Keep the work and formal decisions in Orbit and point to them from the Scribe entry. Search active entries before raising or filing anything. Record the actual author, related session and task. For example:
 
@@ -6,7 +6,14 @@ Use Scribe when configured. Keep the work and formal decisions in Orbit and poin
 scribe entry list --tag open-item --status active
 scribe entry add --tag open-item --author "$model" --project "$project" --related "session:$transcript" --related "task:$task" "$item"
 scribe entry list --tag issue --status active
+scribe entry list --tag lesson --status active
 ```
+
+## Lessons
+
+A lesson captures what to do, learned while doing work, so the next session on the same kind of work can apply it. Record one Scribe entry under the `lesson` tag with the action, the incident that taught it, and the related record. The session that learned it writes the entry; when a subordinate reports a lesson, its captain writes it.
+
+A lesson records learned practice, not a decision or its rationale. A rule for all code belongs in a standard. Something still wrong belongs in an issue. A trap in a skill's own procedure is fixed in that skill. Where Scribe is not configured, skip lesson recording and reading.
 
 Inside a formation an open item is a request, opened with `formation request open`. It records the asker, the one-line ask, full options, the recommendation with its reason, the record it concerns and its holder. Give the admiral the request id. When he answers in a seat’s chat, that seat records the answer with `formation request settle <request> --option <label> --admiral --source "<chat and time>"` and relays it to the owner. The settled request is the record.
 
