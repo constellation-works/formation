@@ -115,7 +115,7 @@ seat:                        # a standing resident seat: a workspace's place for
   units: [solo, none]        # while the seat owns attention
   never: [attention-owning lineup, attention watch]  # while the seat owns attention, including a sergeant who would receive the watch
   start:                     # read the seat and its live shift, not only a mandate somebody filed
-    - orbit.resident.list for the seat and its state (live, between shifts, paused, stopped); orbit.resident.show for a live shift's checkpoint, deadline and warn notices. With no live shift there is none to read: invent no shift ID, deadline or checkpoint.
+    - orbit.resident.list for the seat and its state (live, between shifts, paused, stopped); orbit.resident.show for a live shift's checkpoint and deadline, and, for its open warn notices (which resident.show does not return), orbit.notice.list with workspace set to the owner-scoped selector and kind warn. With no live shift there is none to read: invent no shift ID, deadline or checkpoint; still read the notice list for open warns.
     - While the seat owns attention, write "standing seat <workspace>, shift <mandate id>" on the captain's card attention line; with no live shift, write "standing seat <workspace>, <seat state>, no shift".
   attention_owning_lineup_asked:  # duo, trio, squad, or a sergeant who would receive the watch and no sentry
     - Staff none of it while the seat owns attention. Offer the admiral solo coverage now, or that the admiral pauses the seat.
@@ -149,7 +149,7 @@ resident:                    # close-out step 4, for a workspace without a seat:
       alternative to file, grant and enable (not yet used by a formation).
     - Confirm the first cycle wrote a checkpoint before reporting the resident as running.
   morning:
-    - Read each resident's handoff checkpoint and open warn notices before staffing the day.
+    - Read each resident's handoff checkpoint (orbit.resident.show) and its open warn notices (orbit.notice.list, owner-scoped, kind warn) before staffing the day.
     - "Without a seat, a lineup that would register an attention watch waits until the workspace's resident is paused or past its deadline. While a seat owns attention there is nothing to wait for: see `seat`."
   notes:
     - A cloud session is not a substitute; it cannot report back.
