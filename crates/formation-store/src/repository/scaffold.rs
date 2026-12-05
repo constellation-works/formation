@@ -1,4 +1,5 @@
-//! Files `formation init` writes into provider configuration directories.
+//! Files `formation init` writes into provider configuration directories, and the executable
+//! `formation update` replaces.
 //!
 //! The kit's `cw_fs` serves Formation's private data directory: it refuses any file or
 //! directory open to group or other permission bits. Provider directories such as
@@ -87,6 +88,50 @@ pub fn inspect(path: &Path) -> Result<Entry, Error> {
     Ok(Entry::File { bytes, mode })
 }
 
+/// Read the regular file at `path` without following a link, up to `cap` bytes.
+///
+/// # Errors
+/// Refused for a link, a non-file or a file over `cap`; I/O when it cannot be read.
+pub fn read(path: &Path, cap: u64) -> Result<Vec<u8>, Error> {
+    let meta =
+        std::fs::symlink_metadata(path).map_err(|source| io_error("inspect", path, source))?;
+    if !meta.file_type().is_file() {
+        return Err(refused(path, "is not a regular file"));
+    }
+    let file = std::fs::File::open(path).map_err(|source| io_error("read", path, source))?;
+    let mut bytes = Vec::new();
+    file.take(cap.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|source| io_error("read", path, source))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > cap {
+        return Err(refused(path, "is larger than expected"));
+    }
+    Ok(bytes)
+}
+
+/// Create an empty file at `path` (`0600`) that did not exist before, never following a link.
+/// Returns `false`, creating nothing, when anything is already there.
+///
+/// # Errors
+/// I/O when it cannot be created for another reason.
+pub fn create_new(path: &Path) -> Result<bool, Error> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    match options.open(path) {
+        Ok(_) => Ok(true),
+        Err(source) if source.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(source) => Err(io_error("create", path, source)),
+    }
+}
+
+/// Whether `path` is a regular file with an execute bit, following links.
+#[must_use]
+pub fn is_executable(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| meta.is_file() && mode_of(&meta) & 0o111 != 0)
+}
+
 /// Create `path` and its missing parents below `root` (`0700` each), refusing a link or a
 /// non-directory on the way. `root` itself may be a link. Returns whether anything was
 /// created.
@@ -128,6 +173,30 @@ pub fn ensure_dir(root: &Path, path: &Path) -> Result<bool, Error> {
 pub fn write(path: &Path, bytes: &[u8], mode: u32) -> Result<(), Error> {
     cw_fs::write_atomic(path, bytes).map_err(fs_error)?;
     set_mode(path, mode)
+}
+
+/// Set the permission bits of `path` to `mode`.
+///
+/// # Errors
+/// I/O when the mode cannot be set.
+pub fn chmod(path: &Path, mode: u32) -> Result<(), Error> {
+    set_mode(path, mode)
+}
+
+/// Rename `from` over `to` in one step; both must be on the same filesystem.
+///
+/// # Errors
+/// I/O when the rename fails.
+pub fn rename(from: &Path, to: &Path) -> Result<(), Error> {
+    std::fs::rename(from, to).map_err(|source| io_error("replace", to, source))
+}
+
+/// The absolute path of `path` with every link resolved.
+///
+/// # Errors
+/// I/O when a component is missing or cannot be read.
+pub fn canonical(path: &Path) -> Result<std::path::PathBuf, Error> {
+    std::fs::canonicalize(path).map_err(|source| io_error("resolve", path, source))
 }
 
 /// Remove the regular file at `path`; a missing file satisfies the call.

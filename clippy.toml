@@ -30,7 +30,9 @@ check-inconsistent-struct-field-initializers = true
 # module-level `#![expect(clippy::disallowed_methods, reason = "...")]`: the
 # CLI's `output/` layer for the standard streams, terminal queries and the
 # output-format variable, `composition.rs` for the core's environment, and the
-# four modules that start a probe or a wake child. A test target that sets up
+# four modules that start a probe or a wake child. `formation update` starts
+# `curl`, `npm` and the new binary's `init` through the same supervised
+# adapter, `command/common/probe.rs`, rather than a fifth exemption. A test target that sets up
 # fixture files or runs the built binary says so in its own `#![expect]`.
 disallowed-types = [
   { path = "std::fs::File", reason = "file access goes through cw_fs in formation-store" },

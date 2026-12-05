@@ -8,9 +8,9 @@ status: Draft
 feature: setup
 doc_role: decisions
 type: design
-summary: Why `formation init` works in user scope, skips plugin-managed providers and has its own file adapter.
+summary: Why `formation init` works in user scope, skips plugin-managed providers and has its own file adapter, and how `formation update` downloads, verifies and decides what it may replace.
 tags: [setup]
-paths: ["crates/formation-core/src/app/init/**", "crates/formation-store/src/repository/scaffold.rs"]
+paths: ["crates/formation-core/src/app/init/**", "crates/formation-core/src/app/update/**", "crates/formation/src/command/update.rs", "crates/formation-store/src/repository/scaffold.rs"]
 related_features: [shift-messaging]
 related_artifacts: []
 ---
@@ -69,3 +69,37 @@ A checkout host keeps working as before. **Cost:** detection reads each client's
 ### Consequences
 
 The private-data rules stay intact for rooms and sessions. **Cost:** a second file path to review; it is confined to one module.
+
+## Update through curl and the existing process adapter
+
+**Recorded:** 2026-12 · `formation update`
+**Code anchors:** `crates/formation/src/command/update.rs`, `crates/formation/src/command/common/probe.rs`, `crates/formation-core/src/app/update/mod.rs`
+
+### Context
+
+`formation update` downloads release files, runs `npm` and starts the new binary. Scribe's settled design for its own update uses `curl` as a child rather than an HTTP client crate, behind a dedicated adapter. Formation already has one supervised-process adapter, `command/common/probe.rs`, which gives each child its own process group, a deadline, TERM then KILL and bounded output (`STD-03@2 §R11`–`§R15`, `§R22`).
+
+### Decision
+
+Every child goes through `probe.rs::run_process`: no fifth `#![expect]` module. Each has a fixed argument vector and no shell. `curl` adds `--proto =https`, a connect timeout and `--speed-limit`/`--speed-time`, so a stalled transfer ends before the deadline. Each child starts from a cleared environment plus one allowlist, `CHILD_ENV` (`STD-05@1 §R10`–`§R12`). `latest` resolves once to an exact tag (`STD-03@2 §R27`). SHA-256 is computed in process with the `sha2` crate rather than by `shasum` or `sha256sum`, which differ by platform. When `curl` or `npm` is missing, the report gives the exact command to run.
+
+### Consequences
+
+One adapter still owns every child Formation starts. **Cost:** `curl` is a host requirement for `update`, and `formation-core` gains `sha2`.
+
+## Replace only a verified release binary
+
+**Recorded:** 2026-12 · `formation update`
+**Code anchors:** `crates/formation-core/src/app/update/mod.rs`
+
+### Context
+
+`STD-03@2 §R29` asks for recorded provenance before overwriting. A location or file name does not show that the running executable is a release install; a checkout build sits in the same `~/.cargo/bin` or `~/.local/bin`.
+
+### Decision
+
+The executable is a release install only when its SHA-256 matches its own version's published `.sha256` file. A path through `node_modules/@orbit-tools/formation` is npm's and goes through `npm install -g`. Anything else is `unrecognized`: reported with the `install.sh` command for the target, never replaced. The converge step starts the new binary only when its file name is `formation`, so a test harness never runs as the product (`STD-03@2 §R19`); tests publish a stand-in script as the fixture release and serve it through a fake `curl`.
+
+### Consequences
+
+A checkout build is never overwritten by surprise. **Cost:** every replace reads two `.sha256` files, and `--check` needs the network to name the owner.

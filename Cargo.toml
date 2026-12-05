@@ -32,6 +32,8 @@ clap = { version = "4", default-features = false, features = ["std", "derive", "
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# `formation update` verifies a downloaded release in process (SHA-256). RustCrypto.
+sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"
 

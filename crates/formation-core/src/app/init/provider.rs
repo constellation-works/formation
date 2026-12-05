@@ -39,7 +39,7 @@ pub(super) fn install(
     payload: &Payload<'_>,
     receipt: &mut Receipt,
 ) -> Result<ProviderReport, Error> {
-    let name = provider_name(provider);
+    let name = name(provider);
     let previous = receipt.providers.get(name).cloned();
     if let Some(reason) = plugin_installed(roots, provider, previous.is_some())? {
         return Ok(ProviderReport {
@@ -290,7 +290,7 @@ fn embedded(text: &str) -> Result<Groups, Error> {
     })
 }
 
-fn provider_name(provider: HookProvider) -> &'static str {
+pub(super) fn name(provider: HookProvider) -> &'static str {
     match provider {
         HookProvider::Claude => "claude",
         HookProvider::Codex => "codex",

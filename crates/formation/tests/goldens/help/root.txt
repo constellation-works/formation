@@ -4,6 +4,7 @@ Usage: formation <COMMAND>
 
 Commands:
   init     Install the Formation skill and provider hooks from this binary
+  update   Install a Formation release, then refresh the skill and hooks
   status   Show a read-only overview of the room
   roster   Inspect a shift roster
   mail     Exchange messages in a private local room

@@ -29,7 +29,14 @@ home and each provider's directory. Provider directories are shared user
 configuration that `cw_fs` refuses as not private, so the store's
 [scaffold repository](crates/formation-store/src/repository/scaffold.rs) is the
 one module exempt from the file entries in `clippy.toml`: it never follows a
-link and refuses anything writable by group or other users.
+link and refuses anything writable by group or other users. The
+[update app](crates/formation-core/src/app/update/mod.rs) decides the release,
+owner and verification; its host port in the
+[CLI handler](crates/formation/src/command/update.rs) runs `curl`,
+`npm` and the new binary's `init` through the supervised-process adapter
+(`command/common/probe.rs`) with a cleared environment; the core computes
+SHA-256 in process with `sha2`, and the same scaffold repository renames the
+verified asset over the executable.
 
 ## Unit map (STD-02 R43)
 
@@ -57,11 +64,11 @@ store.rs
 
 ## `formation-core` — application
 
-`formation-core` owns Formation apps and their shared runtime and may import `formation-store`, `cw-base`, `time`, `tracing`, `serde`, `serde_json` and `thiserror`.
+`formation-core` owns Formation apps and their shared runtime and may import `formation-store`, `cw-base`, `time`, `tracing`, `serde`, `serde_json`, `sha2` and `thiserror`.
 
 | Unit | Ownership and allowed imports |
 | --- | --- |
-| `app/` | Owns Formation application entry points and may import `composition`, `runtime`, `formation-store`, `cw-base`, `time`, `tracing`, `serde`, `serde_json` and `thiserror`. |
+| `app/` | Owns Formation application entry points and may import `composition`, `runtime`, `formation-store`, `cw-base`, `time`, `tracing`, `serde`, `serde_json`, `sha2` and `thiserror`. |
 | `composition.rs` (`composition/`) | Owns the process environment captured once and composed per invocation and may import `formation-store`, `cw-base`, `thiserror`, `serde` and `serde_json`. |
 | `runtime/` | Owns the shared execution context for offline and room commands and may import `composition`, `formation-store`, `cw-base`, `time` and `tracing`. |
 

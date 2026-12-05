@@ -8,6 +8,7 @@ On install, it downloads the `formation-<target>` binary from the GitHub Release
 
 ```sh
 npm install -g @orbit-tools/formation
+formation init      # install the skill and provider hooks
 formation --version
 
 # One-shot, without a global install
@@ -15,6 +16,8 @@ npx -y @orbit-tools/formation roster check --json < roster.json
 ```
 
 All arguments, standard streams, the exit status and a terminating signal pass through to the native binary. The package version always equals the Formation release it installs, so `npm install -g @orbit-tools/formation@0.1.0` installs Formation `v0.1.0`.
+
+`formation update` upgrades an npm install by running `npm install -g @orbit-tools/formation@<version>`, then refreshes the skill and hooks.
 
 npm 12 and later block install scripts unless you approve them. If the postinstall does not run, the first `formation` command downloads and verifies the binary the same way, so the install still works; approve the package's postinstall to move the download to install time.
 

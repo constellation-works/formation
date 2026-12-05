@@ -1,0 +1,515 @@
+//! The `update` app: `formation update`, which installs a published release of the executable
+//! and then converges the installed skill and hooks through `formation init`.
+//!
+//! The app decides; the CLI's host port runs each child (`curl`, `npm`, the new binary) with a
+//! fixed argument vector under the supervised-process adapter. Ownership is established before
+//! anything is overwritten (STD-03 R29): an executable inside the `@orbit-tools/formation` npm
+//! package is upgraded through npm, never overwritten; any other executable is replaced only when
+//! its SHA-256 matches the published release of its own version, which shows it is an unchanged
+//! release binary that can be downloaded again. A local build is reported, never replaced. The
+//! new release must match its own published SHA-256 before it is renamed over the old one.
+//! Rerunning finishes a partial run: the binary step is skipped once the version matches, and
+//! init is idempotent.
+
+mod version;
+
+use cw_base::{Error, Kind};
+use formation_store::scaffold;
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+use crate::Env;
+use crate::composition;
+use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
+use version::Version;
+
+pub use super::init::HookProvider;
+
+/// The repository that publishes Formation releases.
+pub const RELEASES: &str = "https://github.com/constellation-works/formation/releases";
+
+/// The npm package that owns an npm install.
+pub const NPM_PACKAGE: &str = "@orbit-tools/formation";
+
+/// The largest executable `update` reads or accepts.
+const BINARY_CAP: u64 = 256 * 1024 * 1024;
+
+/// Children `update` asks its host to run. Each takes the absolute program it resolved.
+pub trait Host {
+    /// Follow `<RELEASES>/latest` with `curl` and return the final URL.
+    ///
+    /// # Errors
+    /// Why the request failed.
+    fn latest_url(&self, curl: &Path) -> Result<String, String>;
+
+    /// Fetch the small file at `url` with `curl` into memory; `None` when it is not published
+    /// (HTTP 404).
+    ///
+    /// # Errors
+    /// Why the request failed, any other HTTP status included.
+    fn fetch(&self, curl: &Path, url: &str) -> Result<Option<Vec<u8>>, String>;
+
+    /// Download `url` with `curl` into `dest`, an empty file this run created.
+    ///
+    /// # Errors
+    /// Why the download failed.
+    fn download(&self, curl: &Path, url: &str, dest: &Path) -> Result<(), String>;
+
+    /// Run `npm root -g` and return the global package directory it prints.
+    ///
+    /// # Errors
+    /// Why npm failed.
+    fn npm_root(&self, npm: &Path) -> Result<PathBuf, String>;
+
+    /// Run `npm install -g <spec>`.
+    ///
+    /// # Errors
+    /// Why npm failed.
+    fn npm_install(&self, npm: &Path, spec: &str) -> Result<(), String>;
+
+    /// Run `<exe> init --provider … --json`, returning its JSON report.
+    ///
+    /// # Errors
+    /// Why init failed or was refused.
+    fn init(&self, exe: &Path, providers: &[HookProvider]) -> Result<serde_json::Value, String>;
+}
+
+/// An `update` command.
+pub struct Command<'a> {
+    /// The exact release to install, `X.Y.Z` or `vX.Y.Z`; `None` installs the newest.
+    pub version: Option<String>,
+    /// Report without changing anything.
+    pub check: bool,
+    /// The running executable, when the host could locate it.
+    pub exe: Option<PathBuf>,
+    /// The running executable's version.
+    pub current: &'a str,
+    /// The release asset name for this platform, or `None` on an unsupported one.
+    pub asset: Option<&'a str>,
+    /// The host port.
+    pub host: &'a dyn Host,
+}
+
+/// Who owns the executable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Owner {
+    /// The `@orbit-tools/formation` npm package.
+    Npm,
+    /// An unchanged release binary: its SHA-256 matches its version's published one.
+    Release,
+    /// Not a published release: a local build, or a binary changed since it was installed.
+    Unrecognized,
+    /// Not checked, because nothing is to be replaced.
+    Unchecked,
+}
+
+/// What happened to the executable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    /// Already at the target version.
+    Current,
+    /// `--check`: the executable would be replaced.
+    WouldReplace,
+    /// `--check`: npm would install the target.
+    WouldNpmInstall,
+    /// Replaced by the verified release asset.
+    Replaced,
+    /// Upgraded through npm.
+    NpmInstalled,
+    /// Left to the operator: `command` says what to run, `next` why.
+    Report,
+}
+
+/// What `formation update` did.
+#[derive(Debug, serde::Serialize)]
+pub struct Report {
+    /// The running executable.
+    pub binary: PathBuf,
+    /// Who owns it.
+    pub owner: Owner,
+    /// The running version.
+    pub current: String,
+    /// The version installed or checked.
+    pub target: String,
+    /// What happened to the executable.
+    pub action: Action,
+    /// The command that installs the target, when the operator must run it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// The `formation init` report from the converge step, when it ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub init: Option<serde_json::Value>,
+    /// Whether anything changed.
+    pub changed: bool,
+    /// Steps left to the operator.
+    pub next: Vec<String>,
+}
+
+/// The download target this run creates beside the executable, so the final rename stays on
+/// one filesystem. It is created exclusively under an unpredictable name, so `curl` never
+/// writes through a planted link.
+struct Staging(PathBuf);
+
+impl Staging {
+    fn create(dir: &Path) -> Result<Self, Error> {
+        let pid = std::process::id();
+        for attempt in 0..16_u32 {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.subsec_nanos());
+            let path = dir.join(format!(".formation.update.{pid}.{nanos:08x}{attempt}"));
+            if scaffold::create_new(&path)? {
+                return Ok(Self(path));
+            }
+        }
+        Err(failed(
+            "update_binary",
+            format!("could not create a staging file in {}", dir.display()),
+        ))
+    }
+}
+
+struct Update<'a>(std::marker::PhantomData<&'a ()>);
+
+impl<'a> App for Update<'a> {
+    type Command = Command<'a>;
+
+    type Outcome = Report;
+
+    fn room_access<'c>(_: &'c Command<'a>) -> RoomAccess<'c> {
+        RoomAccess::None
+    }
+
+    fn audit(_: &Command<'a>) -> Option<AuditAction> {
+        None
+    }
+
+    fn run(ctx: &Ctx<'_>, cmd: Command<'a>) -> Result<Report, Error> {
+        let roots = composition::init_roots(ctx.env)?;
+        update(ctx.env, &roots.formation, &cmd)
+    }
+}
+
+/// Install a release and converge the skill and hooks.
+pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Report, Error>) -> R) -> R {
+    runtime::exec::<Update<'_>, R>(env, cmd, finish)
+}
+
+fn update(env: &Env, formation_home: &Path, cmd: &Command<'_>) -> Result<Report, Error> {
+    let current = Version::parse(cmd.current).ok_or_else(|| {
+        refused(
+            "update_version",
+            format!("invalid running version {}", cmd.current),
+        )
+    })?;
+    let exe = cmd
+        .exe
+        .as_deref()
+        .ok_or_else(|| refused("update_binary", "cannot locate the running executable"))?;
+    let binary = scaffold::canonical(exe)?;
+    let npm_owned = is_npm(&binary);
+    let curl = composition::find_program(env, "curl");
+    let target = match &cmd.version {
+        Some(raw) => Version::parse(raw).ok_or_else(|| {
+            refused(
+                "update_version",
+                format!("invalid version {raw}; pass X.Y.Z"),
+            )
+        })?,
+        None => {
+            let curl = curl.as_deref().ok_or_else(|| {
+                refused(
+                    "update_curl",
+                    "curl is not on PATH; install curl, or pass --version with an npm install",
+                )
+            })?;
+            let url = cmd
+                .host
+                .latest_url(curl)
+                .map_err(|why| failed("update_resolve", why))?;
+            let tag = url.trim().rsplit_once("/tag/").map(|(_, tag)| tag);
+            let latest = tag.and_then(Version::parse).ok_or_else(|| {
+                failed(
+                    "update_resolve",
+                    format!("no published release found at {RELEASES}"),
+                )
+            })?;
+            // The newest release never moves a newer build back; `--version` may.
+            latest.max(current)
+        }
+    };
+    let mut report = Report {
+        binary: binary.clone(),
+        owner: if npm_owned {
+            Owner::Npm
+        } else {
+            Owner::Unchecked
+        },
+        current: current.to_string(),
+        target: target.to_string(),
+        action: Action::Current,
+        command: None,
+        init: None,
+        changed: false,
+        next: Vec::new(),
+    };
+    if target != current {
+        if npm_owned {
+            npm(env, cmd, &binary, target, &mut report)?;
+        } else {
+            replace(cmd, curl.as_deref(), &binary, current, target, &mut report)?;
+        }
+    }
+    report.changed = matches!(report.action, Action::Replaced | Action::NpmInstalled);
+    if cmd.check || report.action == Action::Report {
+        return Ok(report);
+    }
+    converge(formation_home, cmd, &binary, &mut report)?;
+    Ok(report)
+}
+
+fn npm(
+    env: &Env,
+    cmd: &Command<'_>,
+    binary: &Path,
+    target: Version,
+    report: &mut Report,
+) -> Result<(), Error> {
+    let spec = format!("{NPM_PACKAGE}@{target}");
+    let command = format!("npm install -g {spec}");
+    report.command = Some(command.clone());
+    if cmd.check {
+        report.action = Action::WouldNpmInstall;
+        return Ok(());
+    }
+    let Some(npm) = composition::find_program(env, "npm") else {
+        report.action = Action::Report;
+        report.next.push(format!(
+            "npm is not on PATH: run `{command}`, then `formation update`."
+        ));
+        return Ok(());
+    };
+    cmd.host
+        .npm_install(&npm, &spec)
+        .map_err(|why| failed("update_npm", format!("`{command}` failed: {why}")))?;
+    match npm_installed(cmd, &npm, binary) {
+        Ok(found) if found == target.to_string() => report.action = Action::NpmInstalled,
+        Ok(found) => {
+            report.action = Action::Report;
+            report.next.push(format!(
+                "npm finished, but the package this binary runs from is still at {found}: npm installed into another global prefix (nvm, pnpm or a changed prefix). Run `{command}` with the npm that owns {}.",
+                binary.display()
+            ));
+        }
+        Err(why) => {
+            report.action = Action::Report;
+            report.next.push(format!(
+                "npm finished, but the upgrade could not be confirmed ({why}). Run `{command}` with the npm that owns {}.",
+                binary.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The version of the npm package `binary` runs from, provided it lies under `npm root -g`.
+fn npm_installed(cmd: &Command<'_>, npm: &Path, binary: &Path) -> Result<String, String> {
+    let root = cmd.host.npm_root(npm)?;
+    let package = scaffold::canonical(&root.join(NPM_PACKAGE))
+        .map_err(|_| format!("{NPM_PACKAGE} is not under {}", root.display()))?;
+    if !binary.starts_with(&package) {
+        return Err(format!(
+            "this binary is not under `npm root -g` ({})",
+            root.display()
+        ));
+    }
+    let manifest = scaffold::read(&package.join("package.json"), 1 << 20)
+        .map_err(|error| error.to_string())?;
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&manifest).map_err(|error| error.to_string())?;
+    manifest
+        .get("version")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| String::from("its package.json has no version"))
+}
+
+/// Replace a release binary with the target release, both verified against their published
+/// SHA-256; report anything that is not a release binary.
+fn replace(
+    cmd: &Command<'_>,
+    curl: Option<&Path>,
+    binary: &Path,
+    current: Version,
+    target: Version,
+    report: &mut Report,
+) -> Result<(), Error> {
+    let asset = cmd.asset.ok_or_else(|| {
+        refused(
+            "update_platform",
+            "no Formation release is built for this platform; build it with `make install`",
+        )
+    })?;
+    let dir = binary
+        .parent()
+        .ok_or_else(|| refused("update_binary", "the executable has no directory"))?;
+    let installer = format!(
+        "curl -fsSLO {RELEASES}/download/v{target}/install.sh && FORMATION_INSTALL_DIR='{}' sh install.sh v{target}",
+        dir.to_string_lossy().replace('\'', "'\\''")
+    );
+    let Some(curl) = curl else {
+        report.action = Action::Report;
+        report.command = Some(installer);
+        report.next.push(String::from(
+            "curl is not on PATH: install it and rerun `formation update`.",
+        ));
+        return Ok(());
+    };
+    // Ownership needs this version's published digest; a fetch failure is an error, never a
+    // verdict. Nothing is written before `--check` returns.
+    let installed = expected_digest(cmd.host, curl, current, asset)?;
+    let running = digest(&scaffold::read(binary, BINARY_CAP)?);
+    if installed.as_deref() != Some(running.as_str()) {
+        let why = if installed.is_some() {
+            format!(
+                "it is not the published v{current} release (a local build, or changed since it was installed)"
+            )
+        } else {
+            format!("v{current} is not a published release")
+        };
+        report.owner = Owner::Unrecognized;
+        report.action = Action::Report;
+        report.command = Some(installer.clone());
+        report.next.push(format!(
+            "This binary is not replaced: {why}. Install v{target} with `{installer}`, or rebuild from a checkout with `make install`."
+        ));
+        return Ok(());
+    }
+    report.owner = Owner::Release;
+    if cmd.check {
+        report.action = Action::WouldReplace;
+        return Ok(());
+    }
+    let expected = expected_digest(cmd.host, curl, target, asset)?.ok_or_else(|| {
+        failed(
+            "update_resolve",
+            format!("v{target} has no published {asset}"),
+        )
+    })?;
+    let staging = Staging::create(dir)?;
+    let result = (|| {
+        let url = format!("{RELEASES}/download/v{target}/{asset}");
+        cmd.host
+            .download(curl, &url, &staging.0)
+            .map_err(|why| failed("update_download", why))?;
+        if digest(&scaffold::read(&staging.0, BINARY_CAP)?) != expected {
+            return Err(failed(
+                "update_checksum",
+                format!("SHA-256 mismatch for {asset} v{target}; nothing was replaced"),
+            ));
+        }
+        scaffold::chmod(&staging.0, 0o755)?;
+        scaffold::rename(&staging.0, binary)?;
+        report.action = Action::Replaced;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = scaffold::remove(&staging.0);
+    }
+    result
+}
+
+/// Run the new binary's `init` for the providers an earlier `init` installed.
+fn converge(
+    formation_home: &Path,
+    cmd: &Command<'_>,
+    binary: &Path,
+    report: &mut Report,
+) -> Result<(), Error> {
+    let providers = super::init::installed_providers(&formation_home.join("init.json"))?;
+    if providers.is_empty() {
+        report.next.push(String::from(
+            "No `formation init` install is recorded; run `formation init` to install the skill and hooks.",
+        ));
+        return Ok(());
+    }
+    // The executable is already installed: a converge failure is reported, not fatal.
+    let init = match cmd.host.init(binary, &providers) {
+        Ok(init) => init,
+        Err(why) => {
+            report.next.push(format!(
+                "formation init did not run with the new binary ({why}); run `formation init`."
+            ));
+            return Ok(());
+        }
+    };
+    if init.get("changed").and_then(serde_json::Value::as_bool) == Some(true) {
+        report.changed = true;
+        if let Some(steps) = init.get("next").and_then(serde_json::Value::as_array) {
+            report.next.extend(
+                steps
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_owned),
+            );
+        }
+    }
+    report.init = Some(init);
+    Ok(())
+}
+
+/// The published SHA-256 of `asset` at `version`, fetched into memory; `None` when that
+/// release does not publish it.
+fn expected_digest(
+    host: &dyn Host,
+    curl: &Path,
+    version: Version,
+    asset: &str,
+) -> Result<Option<String>, Error> {
+    let url = format!("{RELEASES}/download/v{version}/{asset}.sha256");
+    let Some(bytes) = host
+        .fetch(curl, &url)
+        .map_err(|why| failed("update_download", why))?
+    else {
+        return Ok(None);
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let value = text
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(failed(
+            "update_checksum",
+            format!("invalid SHA-256 for {asset} v{version}"),
+        ));
+    }
+    Ok(Some(value))
+}
+
+/// Lowercase hex SHA-256.
+fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Whether `binary` sits inside the npm package (`…/node_modules/@orbit-tools/formation/…`).
+fn is_npm(binary: &Path) -> bool {
+    let parts: Vec<_> = binary.components().map(|part| part.as_os_str()).collect();
+    parts
+        .windows(3)
+        .any(|run| run[0] == "node_modules" && run[1] == "@orbit-tools" && run[2] == "formation")
+}
+
+fn refused(code: &'static str, message: impl Into<String>) -> Error {
+    Error::new(Kind::Refused, code, std::io::Error::other(message.into()))
+}
+
+fn failed(code: &'static str, message: impl Into<String>) -> Error {
+    Error::new(Kind::Io, code, std::io::Error::other(message.into()))
+}

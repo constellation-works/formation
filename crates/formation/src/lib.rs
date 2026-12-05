@@ -39,6 +39,13 @@ pub fn run(env: formation_core::Env) -> ExitCode {
     let queue = |session: &str| codex_wake::queue(session, &child_env);
     match args.command {
         Command::Init(args) => command::init::run(&env, args),
+        Command::Update(args) => {
+            let child_env: Vec<_> = command::update::CHILD_ENV
+                .iter()
+                .filter_map(|name| std::env::var_os(name).map(|value| (*name, value)))
+                .collect();
+            command::update::run(&env, args, std::env::current_exe().ok(), &child_env)
+        }
         Command::Status(args) => command::status::run(env, args),
         Command::Roster(args) => command::roster::run(&env, args),
         Command::Mail(args) => command::mail::run(env, args, &queue),
