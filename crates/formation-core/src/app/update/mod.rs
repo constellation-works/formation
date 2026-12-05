@@ -291,15 +291,26 @@ fn npm(
         ));
         return Ok(());
     };
+    let (package_path, package) = match npm_package(cmd, &npm, binary) {
+        Ok(package) => package,
+        Err(why) => {
+            report.action = Action::Report;
+            report.next.push(format!(
+                "npm cannot verify the package this binary runs from ({why}); nothing was installed. Run `{command}` with the npm that owns {}.",
+                binary.display()
+            ));
+            return Ok(());
+        }
+    };
     cmd.host
         .npm_install(&npm, &spec)
         .map_err(|why| failed("update_npm", format!("`{command}` failed: {why}")))?;
-    match npm_installed(cmd, &npm, binary) {
+    match npm_installed(&package_path, &package) {
         Ok(found) if found == target.to_string() => report.action = Action::NpmInstalled,
         Ok(found) => {
             report.action = Action::Report;
             report.next.push(format!(
-                "npm finished, but the package this binary runs from is still at {found}: npm installed into another global prefix (nvm, pnpm or a changed prefix). Run `{command}` with the npm that owns {}.",
+                "npm finished, but the package this binary runs from is still at {found}. Run `{command}` with the npm that owns {}.",
                 binary.display()
             ));
         }
@@ -314,15 +325,27 @@ fn npm(
     Ok(())
 }
 
-/// The version of the npm package `binary` runs from, provided it lies under `npm root -g`.
-fn npm_installed(cmd: &Command<'_>, npm: &Path, binary: &Path) -> Result<String, String> {
+/// Resolve the selected global package and prove it contains the running binary.
+fn npm_package(cmd: &Command<'_>, npm: &Path, binary: &Path) -> Result<(PathBuf, PathBuf), String> {
     let root = cmd.host.npm_root(npm)?;
-    let package = scaffold::canonical(&root.join(NPM_PACKAGE))
+    let package_path = root.join(NPM_PACKAGE);
+    let package = scaffold::canonical(&package_path)
         .map_err(|_| format!("{NPM_PACKAGE} is not under {}", root.display()))?;
     if !binary.starts_with(&package) {
         return Err(format!(
             "this binary is not under `npm root -g` ({})",
             root.display()
+        ));
+    }
+    Ok((package_path, package))
+}
+
+/// Read the version from the same package that was qualified before installation.
+fn npm_installed(package_path: &Path, package: &Path) -> Result<String, String> {
+    let installed = scaffold::canonical(package_path).map_err(|error| error.to_string())?;
+    if installed != package {
+        return Err(String::from(
+            "the global package path changed during installation",
         ));
     }
     let manifest = scaffold::read(&package.join("package.json"), 1 << 20)

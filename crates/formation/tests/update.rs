@@ -313,7 +313,7 @@ fn update_check_writes_nothing_beside_the_binary() {
     assert_eq!(entries, ["formation"]);
 }
 
-/// An npm install into another prefix is reported as not upgraded, and init is not rerun.
+/// A successful npm command that leaves the qualified package unchanged is reported.
 #[test]
 fn update_reports_an_npm_install_that_missed_this_binary() {
     let root = TempRoot::new("FORMATION").unwrap();
@@ -345,6 +345,66 @@ fn update_reports_an_npm_install_that_missed_this_binary() {
         report["command"],
         "npm install -g @orbit-tools/formation@9.9.9"
     );
+}
+
+/// A different global prefix, including an npx cache, must never be modified.
+#[test]
+fn update_refuses_an_npm_prefix_that_does_not_own_the_binary() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let package = root
+        .path()
+        .join("cache/_npx/123/node_modules/@orbit-tools/formation");
+    let binary = package.join("binaries/formation");
+    let built = std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap();
+    executable(&binary, &built);
+    let other = root
+        .path()
+        .join("global/lib/node_modules/@orbit-tools/formation");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("package.json"), b"other prefix").unwrap();
+    let npm = format!(
+        "#!/bin/sh\nif [ \"$1\" = root ]; then echo '{}'; else echo invoked > \"$HOME/install-ran\"; fi\n",
+        root.path().join("global/lib/node_modules").display()
+    );
+    executable(&root.bin().join("npm"), npm.as_bytes());
+    let output = update(&root, &binary, &["--version", "9.9.9", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["action"], "report");
+    assert_eq!(report["changed"], false);
+    assert!(report["next"].to_string().contains("nothing was installed"));
+    assert!(!root.home().join("install-ran").exists());
+    assert_eq!(std::fs::read(&binary).unwrap(), built);
+    assert_eq!(
+        std::fs::read(other.join("package.json")).unwrap(),
+        b"other prefix"
+    );
+}
+
+/// A matching prefix may be installed and its original package is checked afterward.
+#[test]
+fn update_installs_and_verifies_the_qualified_npm_package() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let global = root.path().join("global/lib/node_modules");
+    let package = global.join("@orbit-tools/formation");
+    let binary = package.join("binaries/formation");
+    executable(
+        &binary,
+        &std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap(),
+    );
+    std::fs::write(package.join("package.json"), b"{\"version\":\"1.0.0\"}").unwrap();
+    let npm = format!(
+        "#!/bin/sh\nif [ \"$1\" = root ]; then echo '{}'; else printf '%s' '{{\"version\":\"9.9.9\"}}' > '{}/package.json'; echo invoked > \"$HOME/install-ran\"; fi\n",
+        global.display(),
+        package.display()
+    );
+    executable(&root.bin().join("npm"), npm.as_bytes());
+    let output = update(&root, &binary, &["--version", "9.9.9", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["action"], "npm_installed");
+    assert_eq!(report["changed"], true);
+    assert!(root.home().join("install-ran").exists());
 }
 
 /// Both parent signals cancel an in-flight download and sweep its process group.
