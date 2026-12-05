@@ -1,5 +1,6 @@
 //! formation owns CLI composition, dispatch and output and may import formation-core,
-//! cw-app and cw-cli.
+//! cw-app, cw-cli, clap, serde, serde_json, time, tracing-subscriber, unicode-width and
+//! (on Unix) libc.
 
 mod cli;
 mod command;
