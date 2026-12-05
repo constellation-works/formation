@@ -383,13 +383,17 @@ investigator's chat, and its only job is to attack the verdict. The lead accepts
 
 ```
 Daniel ─ (no chat sessions)
-resident per workspace, on dk-server-2
+resident per workspace without a seat, on dk-server-2
+standing seat per workspace with one (a keeper opens its shifts)
 ```
 
-Daniel's stated use for residents: on-call hours and slow workspaces. The evening close
-files each mandate. Daniel grants its authority and enables the routine, since an agent can
-do neither. The next morning's start reads each resident's handoff checkpoint and its open
-warn notices. A cloud session is not a substitute: it cannot report back.
+Daniel's stated use for residents: on-call hours and slow workspaces. For a workspace
+without a standing seat, the evening close files each mandate. Daniel grants its authority
+and enables the routine, since an agent can do neither. A workspace with a standing seat
+gets no filed mandate, night crew or grant request: the close records the seat and its
+shift's state instead. The next morning's start reads each resident's handoff checkpoint
+(or the seat's latest shift checkpoint) and its open warn notices. A cloud session is not
+a substitute: it cannot report back.
 
 ### firefight
 
@@ -437,9 +441,13 @@ close-out and takes the sessions below it through it:
 1. stop new work, and tell its sub-sessions to wind down;
 2. wind down the drains it launched, without cancelling running work;
 3. collect what its sub-sessions left;
-4. file a resident for each workspace that still has pending tasks. Daniel: "if there are
-   any pending task left in workspaces (orbit is on 24/7), start off resident
-   orchestrator." Its grant is still his to answer;
+4. for each workspace that still has pending tasks, branch on whether it has a standing
+   seat. Without a seat, file a resident; its grant is still Daniel's to answer. With a
+   seat, file no resident, ask for no night crew and request no grant: record the seat and
+   its shift's state instead, since a keeper opens the next shift. The seat exception
+   postdates the quote that set the original rule (2026-11-15, historical context): "if
+   there are any pending task left in workspaces (orbit is on 24/7), start off resident
+   orchestrator.";
 5. write its execution summary, which is the handoff, and move its task to `review`;
 6. remove the worktrees it made that hold no unpushed work;
 7. commit its own changes, pull and push;

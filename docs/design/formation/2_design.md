@@ -234,7 +234,7 @@ cuts it), `security`.
 | strike | One unit per repo; the chief holds the shared contract and the task list |
 | review-board | An order: the captain puts Orbit's review crews on the change, and asks a specialist for one lens |
 | research | An order: a lieutenant follows `research-loop`; a second attacks the verdict |
-| night-watch | Step 4 of the close-out, which already files a resident per workspace with pending tasks |
+| night-watch | Step 4 of the close-out: a resident for each workspace with pending tasks and no standing seat; a workspace with a seat files none and records the seat and shift instead |
 | firefight | An order from the affected workspace's captain: one lieutenant writes, everyone else holds dispatch |
 
 ## Original build
