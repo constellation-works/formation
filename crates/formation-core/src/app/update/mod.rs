@@ -341,9 +341,11 @@ fn npm(
             match verified {
                 Ok(()) => report.action = Action::NpmInstalled,
                 Err(why) => {
-                    report.action = Action::Report;
-                    report.next.push(format!(
-                        "npm installed the package, but its target binary and hooks are pending ({why}); run `formation update` after resolving the package installation."
+                    return Err(failed(
+                        "update_npm_verify",
+                        format!(
+                            "npm installed package {spec}, but binary verification failed ({why}); skill and hook convergence is pending. Repair the package with `{command}`, verify `formation --version`, then rerun `formation update`."
+                        ),
                     ));
                 }
             }
