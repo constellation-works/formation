@@ -9,6 +9,10 @@ pub(crate) fn error(error: &formation_core::Error) -> ExitCode {
     write_json_error(&error_payload(error))
 }
 
+pub(crate) fn usage_error(error: &formation_core::Error) -> ExitCode {
+    write_usage_error(&error_payload(error))
+}
+
 pub(crate) fn failure(error: &dyn Display) -> ExitCode {
     let _ = writeln!(io::stderr().lock(), "formation: {error}");
     ExitCode::FAILURE
@@ -20,6 +24,14 @@ pub(crate) fn write_json_error(value: &Value) -> ExitCode {
         .map_err(io::Error::from)
         .and_then(|()| writeln!(err));
     ExitCode::FAILURE
+}
+
+pub(crate) fn write_usage_error(value: &Value) -> ExitCode {
+    let mut err = io::stderr().lock();
+    let _ = serde_json::to_writer(&mut err, value)
+        .map_err(io::Error::from)
+        .and_then(|()| writeln!(err));
+    ExitCode::from(2)
 }
 
 fn error_payload(error: &formation_core::Error) -> Value {
@@ -37,6 +49,12 @@ pub(crate) fn plain_error(error: &dyn Display) -> ExitCode {
     let single = single_line(&error.to_string());
     let _ = writeln!(io::stderr().lock(), "error: {}", cw_cli::escape(&single));
     ExitCode::FAILURE
+}
+
+pub(crate) fn plain_usage_error(error: &dyn Display) -> ExitCode {
+    let single = single_line(&error.to_string());
+    let _ = writeln!(io::stderr().lock(), "error: {}", cw_cli::escape(&single));
+    ExitCode::from(2)
 }
 
 /// Collapse line separators to spaces so a human diagnostic stays on one stderr line.

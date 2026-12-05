@@ -221,7 +221,7 @@ fn update(env: &Env, formation_home: &Path, cmd: &Command<'_>) -> Result<Report,
     let curl = composition::find_program(env, "curl");
     let target = match &cmd.version {
         Some(raw) => Version::parse(raw).ok_or_else(|| {
-            refused(
+            usage(
                 "update_version",
                 format!("invalid version {raw}; pass X.Y.Z"),
             )
@@ -596,6 +596,10 @@ fn is_npm(binary: &Path) -> bool {
 
 fn refused(code: &'static str, message: impl Into<String>) -> Error {
     Error::new(Kind::Refused, code, std::io::Error::other(message.into()))
+}
+
+fn usage(code: &'static str, message: impl Into<String>) -> Error {
+    Error::new(Kind::Usage, code, std::io::Error::other(message.into()))
 }
 
 fn failed(code: &'static str, message: impl Into<String>) -> Error {

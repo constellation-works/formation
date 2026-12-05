@@ -12,6 +12,12 @@ pub(crate) fn write(result: Result<Report, formation_core::Error>, mode: Mode) -
             super::common::json::write_json(&serde_json::json!(report))
         }
         Ok(report) => human(&report),
+        Err(error) if error.kind() == formation_core::Kind::Usage && mode == Mode::Human => {
+            super::common::error::plain_usage_error(&error)
+        }
+        Err(error) if error.kind() == formation_core::Kind::Usage => {
+            super::common::error::usage_error(&error)
+        }
         Err(error) if mode == Mode::Human => super::common::error::plain_error(&error),
         Err(error) => super::common::error::error(&error),
     }
