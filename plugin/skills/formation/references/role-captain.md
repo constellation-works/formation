@@ -40,7 +40,7 @@ Contents:
 
 ### Shared-room watches
 
-- When the card says `yours (no resident or seat)` or `unit temporary owner (seat <workspace> paused, shift <mandate id> cannot act)`, register `attention` (when a workspace selector is set) and `ci`, then start a background reader (`formation watch run`):
+- When the card says `yours (no resident or seat)` or `unit temporary owner (seat <workspace> paused, shift <mandate id> cannot act)` (or `unit temporary owner (seat <workspace> paused, no shift)` for an empty seat), register `attention` (when a workspace selector is set) and `ci`, then start a background reader (`formation watch run`):
   ```sh
   formation watch add attention --to <watch_recipient> -- "$formation_skill/scripts/attention-read.sh" <ws_selector>
   formation watch add ci --every 300 --to <watch_recipient> -- "$formation_skill/scripts/ci-read.sh" <repo> <base_branch>

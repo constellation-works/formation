@@ -110,23 +110,24 @@ reinforcements:              # a captain asks the chief for a rank, never for a 
   chief_approves: the squad line-up plus one more lieutenant, per workspace
   beyond_that: admiral
 
-seat:                        # a standing resident seat: a workspace's place for a resident, filled by 24-hour shifts a keeper opens
-  owns_attention: until the admiral pauses it and the live shift is paused, stopped or ended
+seat:                        # a standing resident seat: a workspace's place for a resident, filled by 24-hour shifts. It can be empty: no live shift, and possibly no previous one
+  owns_attention: until the admiral pauses it and the live shift is paused, stopped or ended (with no live shift, the admiral's pause alone)
   units: [solo, none]        # while the seat owns attention
   never: [attention-owning lineup, attention watch]  # while the seat owns attention, including a sergeant who would receive the watch
   start:                     # read the seat and its live shift, not only a mandate somebody filed
-    - orbit.resident.list for the seat and its state (live, between shifts, paused, stopped), orbit.resident.show for the live shift's checkpoint, deadline and warn notices.
-    - While the seat owns attention, write "standing seat <workspace>, shift <mandate id>" on the captain's card attention line.
+    - orbit.resident.list for the seat and its state (live, between shifts, paused, stopped); orbit.resident.show for a live shift's checkpoint, deadline and warn notices. With no live shift there is none to read: invent no shift ID, deadline or checkpoint.
+    - While the seat owns attention, write "standing seat <workspace>, shift <mandate id>" on the captain's card attention line; with no live shift, write "standing seat <workspace>, <seat state>, no shift".
   attention_owning_lineup_asked:  # duo, trio, squad, or a sergeant who would receive the watch and no sentry
     - Staff none of it while the seat owns attention. Offer the admiral solo coverage now, or that the admiral pauses the seat.
     - Staff the lineup only once the admiral has paused the seat and the live shift is paused, stopped or ended.
-    - Write "unit temporary owner (seat <workspace> paused, shift <mandate id> cannot act)" on every card in the lineup.
+    - Write "unit temporary owner (seat <workspace> paused, shift <mandate id> cannot act)" on every card in the lineup; for an empty seat, write "unit temporary owner (seat <workspace> paused, no shift)".
     - The captain registers the single attention watch (self in a captain-and-sentry duo, otherwise the sergeant). The sentry registers that same watch only when the captain has not, and never adds a second one.
     - For a planned handback, keep the seat paused until the captain confirms the unit stopped handling attention and watch list confirms that unit's attention watch for its recipient is off or absent. Record both confirmations; tell the admiral it is safe to resume only then. The admiral alone controls the seat.
     - If the seat unexpectedly resumes or a shift opens early, immediately stand down the unit and pause or remove its attention watch; verify both, record the possible overlap and inform the admiral. Ignore queued or in-flight attention mail.
   close_out:                 # no overnight resident for a workspace with a seat
     - File no mandate, ask for no crew, request no grant.
-    - Record the seat and its shift's state (seat state, shift mandate, deadline, latest checkpoint, handoff destination) on the assignments.
+    - Succession is conditional: a keeper opens the next shift only when Orbit's keeper is enabled and the seat is neither paused nor stopped. Otherwise the seat stays empty until the admiral resumes it.
+    - Record the seat state (live, between shifts, paused, stopped) on the assignments. For a live shift, also record its mandate, deadline, latest checkpoint and handoff destination. With no live shift, write "no shift" and invent none of those.
 
 resident:                    # close-out step 4, for a workspace without a seat: one per workspace that still has pending tasks
   defaults:                  # resident duration 16 hours, 1 hour wake, same
