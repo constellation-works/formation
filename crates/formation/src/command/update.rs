@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command as Process, ExitCode};
 use std::time::Duration;
 
-use super::common::probe::{run_process, stop_requested};
+use super::common::probe::{SignalGuard, run_process, stop_requested};
 use crate::output;
 
 /// The release asset for this platform, as the release workflow names it.
@@ -224,6 +224,7 @@ pub(crate) fn run(
     exe: Option<PathBuf>,
     child_env: &[(&'static str, OsString)],
 ) -> ExitCode {
+    let _signals = SignalGuard::install();
     let mode = output::resolve_mode(args.json);
     let command = Command {
         version: args.version,

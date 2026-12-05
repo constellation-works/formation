@@ -7,11 +7,16 @@
     reason = "a test sets up fixture files and runs the built binary; production code may not"
 )]
 
+mod support;
+
 use cw_testkit::{Goldens, TempRoot};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use support::SpawnedChild;
 
 const ASSET: &str = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
     "formation-aarch64-apple-darwin"
@@ -340,4 +345,85 @@ fn update_reports_an_npm_install_that_missed_this_binary() {
         report["command"],
         "npm install -g @orbit-tools/formation@9.9.9"
     );
+}
+
+/// Both parent signals cancel an in-flight download and sweep its process group.
+#[test]
+fn update_signals_cancel_download_and_reap_its_group() {
+    for signal in [libc::SIGINT, libc::SIGTERM] {
+        let (root, binary) = installed();
+        release(
+            &root.home(),
+            "9.9.9",
+            NEW_RELEASE.as_bytes(),
+            &sha256(NEW_RELEASE.as_bytes()),
+        );
+        let curl = FAKE_CURL.replace(
+            "\"$file.before-download\" \"${out%/*}\" || exit 1",
+            "exec \"$file.before-download\" \"${out%/*}\"",
+        );
+        executable(&root.bin().join("curl"), curl.as_bytes());
+        before_download(
+            &root,
+            "9.9.9",
+            "#!/bin/sh\nsleep 60 &\nworker=$!\ntrap 'kill \"$worker\" 2>/dev/null; wait \"$worker\"; exit 0' TERM\nprintf '%s %s\\n' \"$$\" \"$worker\" > \"$HOME/started\"\nwait \"$worker\"\n",
+        );
+        let mut child = SpawnedChild::spawn(root.command(&binary).args([
+            "update",
+            "--version",
+            "9.9.9",
+            "--json",
+        ]));
+        let marker = root.home().join("started");
+        let pids = child.until(Duration::from_secs(10), || {
+            let text = std::fs::read_to_string(&marker).ok()?;
+            let pids: Vec<libc::pid_t> = text
+                .split_whitespace()
+                .map(|pid| pid.parse().unwrap())
+                .collect();
+            (pids.len() == 2).then_some(pids)
+        });
+        let entries: Vec<_> = std::fs::read_dir(binary.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert!(
+            entries
+                .iter()
+                .any(|name| name.to_string_lossy().starts_with(".formation.update."))
+        );
+        // SAFETY: the fixture owns this live Formation process.
+        assert_eq!(
+            unsafe { libc::kill(child.pid().try_into().unwrap(), signal) },
+            0
+        );
+        let output = child.wait_within(Duration::from_secs(5));
+        assert!(!output.status.success(), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "update_download");
+        assert!(error.to_string().contains("cancelled"), "{error}");
+        // SAFETY: the leader PID identifies the fixture's separate process group.
+        assert_eq!(unsafe { libc::kill(-pids[0], 0) }, -1);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ESRCH)
+        );
+        for pid in pids {
+            // SAFETY: signal zero checks existence without delivering a signal.
+            assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "process {pid} survived");
+            assert_eq!(
+                std::io::Error::last_os_error().raw_os_error(),
+                Some(libc::ESRCH)
+            );
+        }
+        assert_eq!(
+            std::fs::read(&binary).unwrap(),
+            std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap()
+        );
+        let entries: Vec<_> = std::fs::read_dir(binary.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, ["formation"]);
+    }
 }
