@@ -2,7 +2,7 @@
 type: guide
 summary: Command-by-command use of roster checks, the plugin install, the mailbox, hooks, watches and delegated authority.
 created_date: 2026-11-24
-updated_date: 2026-11-29
+updated_date: 2026-12-04
 ---
 
 # Checking a shift roster

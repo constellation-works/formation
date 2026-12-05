@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-11-29
+updated_date: 2026-12-04
 status: Accepted
 feature: delegated-authority
 doc_role: design

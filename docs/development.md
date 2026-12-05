@@ -2,7 +2,7 @@
 type: guide
 summary: Toolchain, the make gates to run before handoff, and how to refresh goldens and the feature board.
 created_date: 2026-11-24
-updated_date: 2026-11-28
+updated_date: 2026-12-04
 ---
 
 # Development
