@@ -12,3 +12,9 @@
 | lieutenant | `chief` | `chief` | `chief` |
 | worker | none | refused `request_parent_required` | refused `request_parent_required` |
 | worker | `chief` | `chief` | `chief` |
+| sergeant | none | refused `request_parent_required` | refused `request_parent_required` |
+| sergeant | `chief` | `chief` | `chief` |
+| sentry | none | refused `request_parent_required` | refused `request_parent_required` |
+| sentry | `chief` | `chief` | `chief` |
+| specialist | none | refused `request_parent_required` | refused `request_parent_required` |
+| specialist | `chief` | `chief` | `chief` |

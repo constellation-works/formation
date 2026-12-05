@@ -1206,6 +1206,12 @@ fn request_routing_golden() {
         ("lieutenant", Some("chief")),
         ("worker", None),
         ("worker", Some("chief")),
+        ("sergeant", None),
+        ("sergeant", Some("chief")),
+        ("sentry", None),
+        ("sentry", Some("chief")),
+        ("specialist", None),
+        ("specialist", Some("chief")),
     ] {
         table.push_str(&routing_row(role, parent));
     }

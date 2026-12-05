@@ -161,6 +161,12 @@ Each row is one seat. `reports_to` is that seat's parent in the applied roster: 
 | lieutenant | `chief` | `chief` | `chief` |
 | worker | none | refused `request_parent_required` | refused `request_parent_required` |
 | worker | `chief` | `chief` | `chief` |
+| sergeant | none | refused `request_parent_required` | refused `request_parent_required` |
+| sergeant | `chief` | `chief` | `chief` |
+| sentry | none | refused `request_parent_required` | refused `request_parent_required` |
+| sentry | `chief` | `chief` | `chief` |
+| specialist | none | refused `request_parent_required` | refused `request_parent_required` |
+| specialist | `chief` | `chief` | `chief` |
 <!-- request-routing:end -->
 
 - **Refusal codes.** `request_parent_required`: the seat has no `reports_to`. `chief_required`, `chief_ambiguous` and `request_parent_not_chief`: a request the table sends to the chief finds no chief, several chiefs with no explicit parent, or an explicit parent that is not a chief.
