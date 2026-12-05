@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Formation</title>
+  <rect width="128" height="128" rx="28" fill="#14213d"/>
+  <circle cx="64" cy="34" r="10" fill="#fca311"/>
+  <circle cx="44" cy="56" r="8" fill="#e5e5e5"/>
+  <circle cx="84" cy="56" r="8" fill="#e5e5e5"/>
+  <circle cx="26" cy="78" r="7" fill="#e5e5e5" opacity="0.75"/>
+  <circle cx="102" cy="78" r="7" fill="#e5e5e5" opacity="0.75"/>
+  <path d="M26 98 L64 72 L102 98" fill="none" stroke="#fca311" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
