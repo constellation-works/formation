@@ -122,7 +122,8 @@ seat:                        # a standing resident seat: a workspace's place for
     - Staff the lineup only once the admiral has paused the seat and the live shift is paused, stopped or ended.
     - Write "unit temporary owner (seat <workspace> paused, shift <mandate id> cannot act)" on every card in the lineup.
     - The captain registers the single attention watch (self in a captain-and-sentry duo, otherwise the sergeant). The sentry registers that same watch only when the captain has not, and never adds a second one.
-    - If the seat resumes or a shift opens, remove that watch and stand down whoever receives it before the seat takes attention back.
+    - For a planned handback, keep the seat paused until the captain confirms the unit stopped handling attention and watch list confirms that unit's attention watch for its recipient is off or absent. Record both confirmations; tell the admiral it is safe to resume only then. The admiral alone controls the seat.
+    - If the seat unexpectedly resumes or a shift opens early, immediately stand down the unit and pause or remove its attention watch; verify both, record the possible overlap and inform the admiral. Ignore queued or in-flight attention mail.
   close_out:                 # no overnight resident for a workspace with a seat
     - File no mandate, ask for no crew, request no grant.
     - Record the seat and its shift's state (seat state, shift mandate, deadline, latest checkpoint, handoff destination) on the assignments.
