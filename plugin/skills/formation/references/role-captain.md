@@ -82,6 +82,7 @@ Contents:
 - For the rest, open a request: `formation request open --class <class> --record <task or pull request> --ask "<one sentence>" --option "a: …" --option "b: …" --recommend <label>`, adding `--blocking` when your work has stopped. Your chief holds it. Name its id in your turn end.
 - When the admiral answers in your chat, record it: `formation request settle <request> --option <label> --admiral --source "<chat and time>"`.
 - The admiral starts or restarts drains unless a current `operator` grant covers it. Report a refusal once. When the same account owns several sessions, their forge approvals cannot serve as independent reviews.
+- The first use of each kind of tracker `override` command goes on your assignment with the exact command and its outcome (see `authority.md`).
 
 ## Messages
 

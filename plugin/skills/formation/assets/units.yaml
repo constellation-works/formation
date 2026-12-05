@@ -156,10 +156,7 @@ resident:                    # close-out step 4, for a workspace without a seat:
     - "Without a seat, a lineup that would register an attention watch waits until the workspace's resident is paused or past its deadline. While a seat owns attention there is nothing to wait for: see `seat`."
   notes:
     - A cloud session is not a substitute; it cannot report back.
-aliases:                     # for workspace names that push a session name past 24 characters
-  constellation: const
-  orbit-decision-mail: odm
-  constellation-site: site
+aliases: {}                  # none built in; a house file records the aliases for workspace names that push a session name past 24 characters
 
 notes:
   - Start order under a captain is sergeant, then sentry, so the sentry's first report has a reader.
