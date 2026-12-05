@@ -7,7 +7,7 @@
 # `tests/<source_file>.rs`, so `mod.rs` holds nothing but `mod` declarations.
 # A `tests/` directory sits beside the source it tests: its parent is `src/`, holds a
 # `mod.rs` or holds a source file of its own, and each `tests/<name>.rs` names a source file
-# beside it (`<dir>/<name>.rs`) or the module itself, when `<name>` is the directory's name.
+# beside it (`<dir>/<name>.rs`) or the module itself when its directory has `mod.rs`.
 # A directory made only to hold tests is refused: put them in `<parent>/tests/<file>.rs`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -78,7 +78,7 @@ while IFS= read -r file; do
   dir=$(dirname "$(dirname "$file")")
   name=$(basename "$file" .rs)
   [[ "$name" == "mod" ]] && continue
-  [[ "$name" == "$(basename "$dir")" ]] && continue
+  [[ "$name" == "$(basename "$dir")" && -f "$dir/mod.rs" ]] && continue
   if [[ ! -f "$dir/$name.rs" ]]; then
     echo "test-modules: $file names no source file ($dir/$name.rs); name it after the file it tests" >&2
     fail=1
