@@ -6,12 +6,17 @@ Use Scribe when configured. Keep the work and formal decisions in Orbit and poin
 scribe entry list --tag open-item --status active
 scribe entry add --tag open-item --author "$model" --project "$project" --related "session:$transcript" --related "task:$task" "$item"
 scribe entry list --tag issue --status active
-scribe entry list --tag lesson --status active
 ```
 
 ## Lessons
 
 A lesson captures what to do, learned while doing work, so the next session on the same kind of work can apply it. Record one Scribe entry under the `lesson` tag with the action, the incident that taught it, and the related record. The session that learned it writes the entry; when a subordinate reports a lesson, its captain writes it.
+
+When Scribe is configured, first run `scribe tag list --json` and check that `lesson` is an available tag name. A filtered entry list can be empty even when the tag is missing. If it is available, run `scribe entry list --tag lesson --status active`, read relevant lessons before work, and search before writing a new one. An empty result now means no active lessons.
+
+If the tag is missing or the tag list fails, do not treat that as an empty lesson list or claim the lesson was recorded. Keep the action, incident and related record on the captain's Orbit assignment and report the missing prerequisite or refusal to `0-chief`.
+
+To enable it, propose the `lesson` tag and description to the human; after agreement, follow Scribe's tag maintenance procedure (`scribe tag add lesson --author <your model name> --description 'Learned practices for future work'`), verify it with `scribe tag list --json`, then search and record the pending lesson. Report any refusal and retain the pending record.
 
 A lesson records learned practice, not a decision or its rationale. A rule for all code belongs in a standard. Something still wrong belongs in an issue. A trap in a skill's own procedure is fixed in that skill. Where Scribe is not configured, skip lesson recording and reading.
 
