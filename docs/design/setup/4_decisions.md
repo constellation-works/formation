@@ -103,3 +103,20 @@ The executable is a release install only when its SHA-256 matches its own versio
 ### Consequences
 
 A checkout build is never overwritten by surprise. **Cost:** every replace reads two `.sha256` files, and `--check` needs the network to name the owner.
+
+## Hold back a refused provider directory
+
+**Recorded:** 2026-12 · `formation init`
+**Code anchors:** `crates/formation-core/src/app/init/mod.rs::select`, `crates/formation-core/src/app/init/mod.rs::unselected`
+
+### Context
+
+The store adapter refuses a provider directory writable by group or other users (the adapter decision above). Auto-detection read every inspect failure as a missing directory, so the refusal vanished: a `0775` `~/.claude` was dropped from the report with no reason, or `no_provider` was reported while the directory sat there.
+
+### Decision
+
+Only `Entry::Missing` is absent. In the auto path a refused directory is reported as `skipped` with its refusal, and the providers that can install still do. When none can, the refusals are the error, every refused path named, and nothing is written. The alternative was to fail the whole auto run on any refusal, which blocks a provider that is fine. `--provider` still fails on its own refusal, since the caller named that provider.
+
+### Consequences
+
+A refusal shows on every run, with its path. **Cost:** a run where one provider is refused exits 0, so a script must read the `skipped` entry, not the exit code alone.

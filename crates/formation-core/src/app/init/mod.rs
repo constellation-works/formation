@@ -118,6 +118,14 @@ pub struct Report {
     pub next: Vec<String>,
 }
 
+/// What auto-detection made of one provider.
+enum Choice {
+    /// Named, or its directory exists.
+    Install(HookProvider),
+    /// Its directory exists but is refused; the error names the path and why.
+    Held(HookProvider, Error),
+}
+
 struct Init<'a>(std::marker::PhantomData<&'a ()>);
 
 impl<'a> App for Init<'a> {
@@ -161,7 +169,7 @@ pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Report, E
 }
 
 fn install(roots: &InitRoots, cmd: &Command<'_>) -> Result<Report, Error> {
-    let providers = select(roots, &cmd.providers)?;
+    let choices = select(roots, &cmd.providers)?;
     let mut home = Vec::new();
     home.push(directory(&roots.formation, &roots.formation)?);
     for name in ["rooms", "sessions"] {
@@ -171,13 +179,22 @@ fn install(roots: &InitRoots, cmd: &Command<'_>) -> Result<Report, Error> {
     let receipt_path = roots.formation.join("init.json");
     let (mut receipt, receipt_before) = Receipt::load(&receipt_path)?;
     let mut reports = Vec::new();
-    for provider in providers {
-        reports.push(provider::install(
-            roots,
-            provider,
-            &cmd.payload,
-            &mut receipt,
-        )?);
+    for choice in choices {
+        match choice {
+            Choice::Install(provider) => reports.push(provider::install(
+                roots,
+                provider,
+                &cmd.payload,
+                &mut receipt,
+            )?),
+            Choice::Held(provider, refusal) => reports.push(ProviderReport {
+                provider,
+                status: ProviderStatus::Skipped,
+                reason: Some(refusal.to_string()),
+                skill: None,
+                items: Vec::new(),
+            }),
+        }
     }
     receipt.version = cmd.version.to_owned();
     let receipt_bytes = receipt.encode()?;
@@ -214,8 +231,10 @@ fn install(roots: &InitRoots, cmd: &Command<'_>) -> Result<Report, Error> {
     })
 }
 
-/// The providers to install: those named, or every provider whose directory exists.
-fn select(roots: &InitRoots, named: &[HookProvider]) -> Result<Vec<HookProvider>, Error> {
+/// The providers to install: those named, or every provider whose directory exists. Only a
+/// missing directory is absent; a refused one is held back with its refusal, which is reported
+/// as a skip beside the providers that install. When none can install, the refusal is the error.
+fn select(roots: &InitRoots, named: &[HookProvider]) -> Result<Vec<Choice>, Error> {
     let all = [
         HookProvider::Claude,
         HookProvider::Codex,
@@ -225,29 +244,60 @@ fn select(roots: &InitRoots, named: &[HookProvider]) -> Result<Vec<HookProvider>
         return Ok(all
             .into_iter()
             .filter(|provider| named.contains(provider))
+            .map(Choice::Install)
             .collect());
     }
-    let mut found = Vec::new();
+    let mut choices = Vec::new();
     for provider in all {
         let root = match provider {
             HookProvider::Claude => &roots.claude,
             HookProvider::Codex => &roots.codex,
             HookProvider::Antigravity => &roots.gemini,
         };
-        if scaffold::inspect(root).is_ok_and(|entry| entry != scaffold::Entry::Missing) {
-            found.push(provider);
+        match scaffold::inspect(root) {
+            Ok(scaffold::Entry::Missing) => {}
+            Ok(_) => choices.push(Choice::Install(provider)),
+            Err(refusal) => choices.push(Choice::Held(provider, refusal)),
         }
     }
-    if found.is_empty() {
-        return Err(Error::new(
-            Kind::Refused,
-            "no_provider",
-            std::io::Error::other(
-                "no Claude Code, Codex or Antigravity configuration found; pass --provider",
-            ),
-        ));
+    if choices
+        .iter()
+        .any(|choice| matches!(choice, Choice::Install(_)))
+    {
+        return Ok(choices);
     }
-    Ok(found)
+    Err(unselected(choices))
+}
+
+/// The error when no provider can install: the refusals, each path named, or `no_provider` when
+/// no provider directory exists at all.
+fn unselected(choices: Vec<Choice>) -> Error {
+    let mut refusals: Vec<Error> = choices
+        .into_iter()
+        .filter_map(|choice| match choice {
+            Choice::Held(_, refusal) => Some(refusal),
+            Choice::Install(_) => None,
+        })
+        .collect();
+    if refusals.len() < 2 {
+        return refusals.pop().unwrap_or_else(|| {
+            Error::new(
+                Kind::Refused,
+                "no_provider",
+                std::io::Error::other(
+                    "no Claude Code, Codex or Antigravity configuration found; pass --provider",
+                ),
+            )
+        });
+    }
+    let kind = refusals[0].kind();
+    let code = refusals[0].code();
+    let message = refusals
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("; ");
+    Error::new(kind, code, std::io::Error::other(message))
 }
 
 fn directory(root: &Path, path: &Path) -> Result<Item, Error> {

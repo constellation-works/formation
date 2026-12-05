@@ -52,7 +52,9 @@ const SKILL: &[(&str, &[u8])] = skill_files![
 #[command(after_help = concat!(
     "Writes the skill and hooks embedded in this binary into each provider's user configuration ",
     "and creates the Formation home. Without --provider it installs for every provider whose ",
-    "configuration directory exists. Rerunning updates what formation init wrote and preserves ",
+    "configuration directory exists. A directory writable by group or other users is refused, not ",
+    "treated as absent: it is reported as skipped with the reason, or the command fails with the ",
+    "refusal when no provider can install. Rerunning updates what formation init wrote and preserves ",
     "your edits and unrelated settings. It never marks hooks trusted; a provider whose ",
     "Formation plugin is installed is skipped.\n\n",
     "Examples:\n  formation init\n  formation init --provider codex --json"
