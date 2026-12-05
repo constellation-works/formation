@@ -129,7 +129,7 @@ seat:                        # a standing resident seat: a workspace's place for
     - "Succession is conditional: a keeper opens the next shift only when Orbit's keeper is enabled and the seat is neither paused nor stopped. Otherwise the seat stays empty until the admiral resumes it."
     - Record the seat state (live, between shifts, paused, stopped) on the assignments. For a live shift, also record its mandate, deadline, latest checkpoint and handoff destination. With no live shift, write "no shift" and invent none of those.
 
-resident:                    # close-out step 4, for a workspace without a seat: one per workspace that still has pending tasks
+resident:                    # close-out step 4, for a workspace without a seat: one per workspace that still has pending tasks and no active or paused resident
   defaults:                  # resident duration 16 hours, 1 hour wake, same
     deadline_hours: 16       #   instructions and goals as always; the admiral decides the crew each night.
     cadence: {heartbeat_minutes: 60, floor_minutes: 60}   # one cycle an hour, no more and no less
@@ -137,6 +137,7 @@ resident:                    # close-out step 4, for a workspace without a seat:
     rights: [dispatch, promote, merge, plugin_upgrade]    # requested, never assumed
     crew: ask admiral       # the admiral's choice each night; do not copy the last mandate's crew
   procedure:
+    - "Check `orbit.resident.list` for the workspace first. An active or paused resident takes the existing-resident branch of close-out step 4 instead: record its state and ask the admiral about resuming it. File no mandate, ask for no night crew, run no channel preflight and request no grant for it. The items below apply only when no active or paused resident exists."
     - File the mandate as the orbit skill's Manager reference describes (an [orchestration]
       task tagged resident with resident/mandate.json), with the defaults above unless the admiral
       named something else. Write the artifact from a file under the checkout's `.orbit/tmp/`
