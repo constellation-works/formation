@@ -1,4 +1,5 @@
-//! CLI composition, dispatch and output.
+//! formation owns CLI composition, dispatch and output and may import formation-core,
+//! cw-app and cw-cli.
 
 mod cli;
 mod command;

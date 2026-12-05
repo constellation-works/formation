@@ -1,4 +1,5 @@
-//! Typed storage failures translated at the store boundary.
+//! Owns typed storage failures translated at the store boundary and may import cw-base,
+//! cw-fs and cw-sqlite.
 
 use cw_base::{Error, Kind};
 use std::path::PathBuf;

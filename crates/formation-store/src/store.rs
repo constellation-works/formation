@@ -1,4 +1,5 @@
-//! The room facade. SQLite handles and file mechanics stay within this crate.
+//! Owns the room facade over snapshots, transactions and session pointers and may import
+//! contract, driver, error, repository, cw-base, cw-fs and cw-sqlite.
 
 use cw_base::Error;
 use std::path::{Path, PathBuf};

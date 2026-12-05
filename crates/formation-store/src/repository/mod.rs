@@ -1,4 +1,5 @@
-//! Record repositories over read and write transactions.
+//! Owns record repositories over read and write transactions and may import contract,
+//! driver, error, cw-base, cw-fs and cw-sqlite.
 
 mod audit;
 mod grant;

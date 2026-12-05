@@ -1,4 +1,5 @@
-//! Formation's application entry points.
+//! Owns Formation application entry points and may import composition, runtime,
+//! formation-store and cw-base.
 
 pub mod grant;
 pub mod hook;

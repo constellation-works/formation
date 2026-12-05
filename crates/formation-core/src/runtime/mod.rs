@@ -1,4 +1,5 @@
-//! Shared execution context for offline and room commands.
+//! Owns the shared execution context for offline and room commands and may import
+//! composition, formation-store and cw-base.
 
 mod audit;
 mod envelope;
