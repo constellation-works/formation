@@ -23,6 +23,16 @@ Keep the template architecture as Formation grows. The CLI maps arguments and ou
 
 - Keep the [crate boundaries](ARCHITECTURE.md) intact.
 
+## Contract footprints
+
+- Before implementing a task that changes request-routing or threaded-mail contracts, inspect the corresponding paths below as a review set. Add every file needing edits to the task's `context_files`; explain why any other listed companion is unaffected. Leave unaffected files untouched.
+- Keep existing development gates and review requirements in force.
+
+| Contract | Code | Usage | Design | Shipped skill |
+| --- | --- | --- | --- | --- |
+| Request routing | `crates/formation-core/src/app/request/rule.rs` | `docs/usage.md` | `docs/design/delegated-authority/2_design.md`; `docs/design/admiral-seat/2_design.md` | `plugin/skills/formation/references/mail.md` |
+| Threaded mail | `crates/formation/src/output/mail.rs` | `docs/usage.md` | `docs/design/mail-log/2_design.md` | `plugin/skills/formation/references/mail.md` |
+
 <!-- constellation-standards:begin -->
 <!-- Managed by the constellation's operations/scripts/sync-standards.sh; edits inside this block are overwritten. -->
 ## Constellation standards
