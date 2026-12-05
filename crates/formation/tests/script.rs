@@ -308,6 +308,43 @@ fn check_architecture_map_still_requires_a_doc_comment_on_a_custom_bin_root() {
     );
 }
 
+#[test]
+fn check_architecture_map_keeps_a_src_module_named_like_a_bin_target_outside_src() {
+    let files = [
+        (
+            "crates/demo/src/lib.rs",
+            "//! The demo crate.\nmod worker;\n",
+        ),
+        ("crates/demo/src/worker.rs", "//! The library worker.\n"),
+        (
+            "crates/demo/tools/worker.rs",
+            "//! The worker tool.\nfn main() {}\n",
+        ),
+    ];
+    let targets = "[[bin]]\nname = \"worker-tool\"\npath = \"tools/worker.rs\"\n";
+    let out = architecture_map_over(
+        targets,
+        &files,
+        "## `demo` - demo crate\n\nNo modules yet.\n",
+    );
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("crate 'demo' top-level module 'worker' is missing from ARCHITECTURE.md"),
+        "{stderr}"
+    );
+    let out = architecture_map_over(
+        targets,
+        &files,
+        "## `demo` - demo crate\n\nThe library worker lives in `worker.rs`.\n",
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// Runs `cargo clippy` over a throwaway library whose only configuration is this repository's
 /// `clippy.toml` and the print-macro denials of its workspace lint table.
 fn clippy_over(files: &[(&str, &str)]) -> std::process::Output {

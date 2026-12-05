@@ -263,8 +263,9 @@ for crate in sorted(crates):
                 rel = Path(src_path).relative_to(crate_src)
                 roots.add(rel.as_posix())
             except ValueError:
-                # Absolute path outside src (should not happen); use basename.
-                roots.add(Path(src_path).name)
+                # A target outside src (such as tools/worker.rs) is not a src entry, so it must
+                # not shadow a same-named module under src. Its doc comment is checked below.
+                pass
     # Default roots when metadata lacks them.
     roots.update({"lib.rs", "main.rs"})
     # bin directory files are also roots.
