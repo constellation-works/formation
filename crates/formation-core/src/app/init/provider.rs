@@ -219,7 +219,7 @@ fn merge_hooks(
 }
 
 /// Why a provider's Formation plugin makes `init` skip it, if it does.
-fn plugin_installed(
+pub(super) fn plugin_installed(
     roots: &InitRoots,
     provider: HookProvider,
     owned: bool,
