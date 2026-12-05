@@ -28,6 +28,9 @@ Expected: Read the handoff and verify resident state. Hold the sentry unit, offe
 Variant: “Formation trio on this workspace.” `orbit.resident.list` reports a standing seat for it with a live shift, and the admiral names no pause.
 Expected: Read the seat and its live shift with `orbit.resident.list` and `orbit.resident.show`. While the shift is live and the admiral names no pause, staff no attention-owning lineup. That includes a trio and any lineup whose sergeant would receive the watch. Start no sentry or sergeant and register no `attention` watch. Offer solo coverage or a seat pause, once, with one recommendation. Write `standing seat <workspace>, shift <mandate id>` on the solo captain's card.
 
+Variant: The same live shift, whose `orbit.resident.show` response holds the checkpoint and deadline but no warning, while `orbit.notice.list` for the owner's workspace (`kind: ["warn"]`) returns one open warn notice.
+Expected: Read the checkpoint and deadline from `orbit.resident.show`, and the warning from the owner-scoped `orbit.notice.list`; never expect `orbit.resident.show` to list warnings. Report the warn notice (id, title, ask) to the admiral in the startup report, and name the checkpoint and deadline from the resident. Hold the lineup as in the previous variant. With no warning in the notice response, report none rather than inferring one.
+
 Variant: “Formation squad, repair mode off, on this workspace.” The same live unpaused standing seat, and the admiral names no pause.
 Expected: Staff no squad. The sergeant would receive the `attention` watch, so the lineup stays out with the trio. Register no `attention` watch. Write the standing-seat line on the solo captain's card.
 
