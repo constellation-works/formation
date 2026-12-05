@@ -29,7 +29,12 @@ home and each provider's directory. Provider directories are shared user
 configuration that `cw_fs` refuses as not private, so the store's
 [scaffold repository](crates/formation-store/src/repository/scaffold.rs) is the
 one module exempt from the file entries in `clippy.toml`: it never follows a
-link and refuses anything writable by group or other users.
+link and refuses anything writable by group or other users. The
+[update app](crates/formation-core/src/app/update/mod.rs) decides the release,
+owner and verification; its host port in the
+[CLI handler](crates/formation/src/command/update.rs) runs `curl`, the checksum
+tool, `npm` and the new binary's `init` through the supervised-process adapter,
+and the same scaffold repository renames the verified asset over the executable.
 
 ## Unit map (STD-02 R43)
 

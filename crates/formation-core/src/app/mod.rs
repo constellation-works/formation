@@ -8,5 +8,6 @@ pub mod mail;
 pub mod request;
 pub mod roster;
 pub mod status;
+pub mod update;
 mod wake;
 pub mod watch;

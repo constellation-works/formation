@@ -8,9 +8,9 @@ status: Draft
 feature: setup
 doc_role: overview
 stage: building
-next: Add `formation update` and lead the README with the npm install.
+next: Verify init and update from the npm package once a release carries them.
 type: design
-summary: `formation init` installs the binary's embedded skill and provider hooks, so an npm or release install needs no checkout.
+summary: `formation init` installs the binary's embedded skill and provider hooks, and `formation update` installs a verified release and reruns init.
 tags: [setup]
 paths: ["crates/formation/src/command/init.rs", "crates/formation-core/src/app/init/**", "crates/formation-store/src/repository/scaffold.rs"]
 related_features: [shift-messaging]
@@ -42,8 +42,11 @@ The npm package and the checksum installer ship only the executable. Without the
 | Provider selection, home layout, receipt | [app/init/mod.rs](../../../crates/formation-core/src/app/init/mod.rs) | `formation init` |
 | Provider layouts and plugin detection | [app/init/provider.rs](../../../crates/formation-core/src/app/init/provider.rs) | `formation init` |
 | Hook merge | [app/init/hook.rs](../../../crates/formation-core/src/app/init/hook.rs) | `formation init` |
+| Release resolution, ownership, verification, converge | [app/update/mod.rs](../../../crates/formation-core/src/app/update/mod.rs) | `formation update` |
+| curl, checksum, npm and init children | [command/update.rs](../../../crates/formation/src/command/update.rs) | `formation update` |
 | Provider directory file access | [repository/scaffold.rs](../../../crates/formation-store/src/repository/scaffold.rs) | `formation init` |
 
 ## Task References
 
 - `formation init` change — added the command.
+- `formation update` change — added the command and the npm-first README.

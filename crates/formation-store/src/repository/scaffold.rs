@@ -1,4 +1,5 @@
-//! Files `formation init` writes into provider configuration directories.
+//! Files `formation init` writes into provider configuration directories, and the executable
+//! `formation update` replaces.
 //!
 //! The kit's `cw_fs` serves Formation's private data directory: it refuses any file or
 //! directory open to group or other permission bits. Provider directories such as
@@ -128,6 +129,30 @@ pub fn ensure_dir(root: &Path, path: &Path) -> Result<bool, Error> {
 pub fn write(path: &Path, bytes: &[u8], mode: u32) -> Result<(), Error> {
     cw_fs::write_atomic(path, bytes).map_err(fs_error)?;
     set_mode(path, mode)
+}
+
+/// Set the permission bits of `path` to `mode`.
+///
+/// # Errors
+/// I/O when the mode cannot be set.
+pub fn chmod(path: &Path, mode: u32) -> Result<(), Error> {
+    set_mode(path, mode)
+}
+
+/// Rename `from` over `to` in one step; both must be on the same filesystem.
+///
+/// # Errors
+/// I/O when the rename fails.
+pub fn rename(from: &Path, to: &Path) -> Result<(), Error> {
+    std::fs::rename(from, to).map_err(|source| io_error("replace", to, source))
+}
+
+/// The absolute path of `path` with every link resolved.
+///
+/// # Errors
+/// I/O when a component is missing or cannot be read.
+pub fn canonical(path: &Path) -> Result<std::path::PathBuf, Error> {
+    std::fs::canonicalize(path).map_err(|source| io_error("resolve", path, source))
 }
 
 /// Remove the regular file at `path`; a missing file satisfies the call.

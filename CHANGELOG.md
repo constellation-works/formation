@@ -8,6 +8,11 @@
   Claude Code, Codex and Antigravity, and creates the Formation home. Reruns update only what
   it wrote and preserve edits; it never trusts hooks and skips a provider whose Formation
   plugin is installed. `make update-plugins` is unchanged.
+- `formation update` installs the newest release (`--version` for an exact one, `--check` to
+  report only), verifying the download's SHA-256 before replacing the executable. An npm
+  install is upgraded through `npm install -g`. It then reruns `formation init` with the new
+  binary for the providers it had installed.
+- The README setup leads with `npm install -g @orbit-tools/formation` and `formation init`.
 
 ## 0.2.0
 

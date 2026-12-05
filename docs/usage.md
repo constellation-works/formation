@@ -33,7 +33,11 @@ There are two ways to install the Formation skill and provider hooks. Pick one p
 
 The skill handles shift staffing, role references, seat cards, escalation and close-out. It selects the receiving provider’s session tools for each seat. Keep the checkout in place and the binary directory on PATH. Codex asks for one review and trust approval whenever a hook file changes. Rerun `make update-plugins` after pulling changes, then open a new chat in each client. An existing chat keeps the hooks it loaded at startup.
 
-For CLI-only use, run `make install`; add `formation init` for the skill and hooks. Checking a roster works offline without a provider account, Orbit or a broker. To try the plugin in a disposable Claude Code session, launch `claude --plugin-dir ./plugin` from the checkout.
+For CLI-only use, run `make install`; add `formation init` for the skill and hooks.
+
+### Updating
+
+`formation update` installs the newest published release; `--version X.Y.Z` installs one exact release and `--check` only reports. Without `--version` it never moves a newer build back. Where the executable sits inside the `@orbit-tools/formation` npm package, it runs `npm install -g @orbit-tools/formation@<version>`, or prints that command when npm is not on `PATH`. Any other executable is replaced in place: `curl` downloads the release asset beside it, the asset's SHA-256 must match the release's `.sha256` file, and only then is it renamed over the running binary. A build from a checkout is replaced too; rerun `make install` to return to it. Afterwards the new binary runs `formation init` for the providers recorded in `~/.formation/init.json`; if it cannot (a release older than `init`), the report says so and the binary stays installed. Rerunning finishes a partial run. Checking a roster works offline without a provider account, Orbit or a broker. To try the plugin in a disposable Claude Code session, launch `claude --plugin-dir ./plugin` from the checkout.
 
 ## Local inbox
 

@@ -139,6 +139,22 @@ impl<'a> App for Init<'a> {
     }
 }
 
+/// The providers an earlier `formation init` installed, read from its receipt at `path`.
+///
+/// # Errors
+/// A receipt that cannot be read or parsed.
+pub fn installed_providers(path: &Path) -> Result<Vec<HookProvider>, Error> {
+    let (receipt, _) = Receipt::load(path)?;
+    Ok([
+        HookProvider::Claude,
+        HookProvider::Codex,
+        HookProvider::Antigravity,
+    ]
+    .into_iter()
+    .filter(|provider| receipt.providers.contains_key(provider::name(*provider)))
+    .collect())
+}
+
 /// Scaffold the embedded skill and hooks for the selected providers.
 pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Report, Error>) -> R) -> R {
     runtime::exec::<Init<'_>, R>(env, cmd, finish)

@@ -17,7 +17,36 @@ An operator (the admiral) applies a roster naming a chief and workspace captains
 
 ## Quick start
 
-**Prerequisites:** Rust 1.89 or newer, Git, Make, `jq`, Codex and Claude Code on `PATH`; Antigravity installation is optional with `agy` on `PATH`.
+**Prerequisites:** macOS or Linux on arm64 or x86_64, Node.js 18 or newer, and Claude Code, Codex or Antigravity.
+
+```sh
+npm install -g @orbit-tools/formation
+formation init
+```
+
+1. The [npm package](npm/README.md) downloads the release binary for your platform and verifies its SHA-256. `formation init` installs the skill and hooks the binary carries for every client it finds ([plugin package](docs/usage.md#plugin-package)).
+2. Open a new client chat so its hooks load. Codex asks you to review and trust the new hooks.
+3. Verify a roster offline: `formation roster check --json < examples/roster.json` from a checkout prints `{"version":1,"seats":4,"routes":5}`.
+
+Run `formation update` later to install the newest release and refresh the skill and hooks; `formation update --check` only reports.
+
+<details>
+<summary>Install without npm</summary>
+
+Choose a tag from the [GitHub releases](https://github.com/constellation-works/formation/releases) and download its `install.sh` asset.
+
+```sh
+sh install.sh vX.Y.Z  # Replace vX.Y.Z with the release tag you chose.
+formation init
+```
+
+The [installer](install.sh) uses `curl` and verifies the binary's SHA-256 before installing it to `~/.local/bin`. Set `FORMATION_INSTALL_DIR` to choose a different directory, and add it to `PATH` if needed.
+</details>
+
+<details>
+<summary>Build from a checkout</summary>
+
+With Rust 1.89 or newer, Git, Make and `jq`:
 
 ```sh
 git clone https://github.com/constellation-works/formation.git
@@ -25,27 +54,7 @@ cd formation
 make update-plugins
 ```
 
-1. Keep the checkout in place and open a new client chat so its hooks load. Codex may ask you to review and trust changed hooks.
-2. Verify the example roster offline: `formation roster check --json < examples/roster.json` prints `{"version":1,"seats":4,"routes":5}`.
-
-<details>
-<summary>Install just the CLI</summary>
-
-For macOS or Linux on arm64 or x86_64, choose a tag from the [GitHub releases](https://github.com/constellation-works/formation/releases) and download its `install.sh` asset.
-
-```sh
-sh install.sh vX.Y.Z  # Replace vX.Y.Z with the release tag you chose.
-```
-
-The [installer](install.sh) uses `curl` and verifies the binary's SHA-256 before installing it to `~/.local/bin`. Set `FORMATION_INSTALL_DIR` to choose a different directory. Add that directory to `PATH` if needed, then run `formation --version`. Run `formation init` to install the skill and hooks the binary carries for Claude Code, Codex and Antigravity ([plugin package](docs/usage.md#plugin-package)). To build the CLI from a checkout, run `make install`. Roster checks work offline without a provider account, Orbit or a broker.
-
-To install through npm instead, use the [npm package](npm/README.md) once the operator has published the version matching a release:
-
-```sh
-npm install -g @orbit-tools/formation
-```
-
-The package version equals the release tag without its `v`. It downloads that release's binary for your platform, verifies its SHA-256 and exposes `formation`. See [releasing](RELEASING.md#publish-to-npm).
+`make update-plugins` installs the CLI into `~/.cargo/bin` and the skill and hooks as Claude Code and Codex plugins (and the Antigravity plugin when `agy` is on `PATH`). Keep the checkout in place and rerun it after pulling. `make install` builds only the CLI; follow it with `formation init` for the skill and hooks. Roster checks work offline without a provider account, Orbit or a broker.
 </details>
 
 ## Features

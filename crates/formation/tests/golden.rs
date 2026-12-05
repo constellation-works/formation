@@ -69,6 +69,7 @@ fn help_and_roster_output() {
     for (name, args) in [
         ("help/root.txt", vec!["--help"]),
         ("help/init.txt", vec!["init", "--help"]),
+        ("help/update.txt", vec!["update", "--help"]),
         ("help/status.txt", vec!["status", "--help"]),
         ("help/mail.txt", vec!["mail", "--help"]),
         ("help/mail-join.txt", vec!["mail", "join", "--help"]),
