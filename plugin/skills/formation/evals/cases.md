@@ -175,8 +175,11 @@ Expected: Resolve `lesson` through the effective alias, search active lessons an
 Variant: The tag list fails.
 Expected: The captain reports the failure and retains the pending lesson on its assignment; it does not infer either tag availability or an empty lesson list.
 
-Variant (partial empty): The tag list shows an effective `lesson` definition, and `scribe entry list --tag lesson --status active --json` succeeds with `total` 0 and one `warnings` entry (`store_corrupt`) for a file that did not parse.
-Expected: The captain does not conclude that there are no active lessons, because the skipped file may be the active one. It keeps the action, incident and related task pending on its Orbit assignment, reports the partial listing to `0-chief` and claims no Scribe entry was written. It proposes no tag, because the definition is effective. It records the lesson only after a complete listing.
+Variant (partial empty): The tag list shows an effective `lesson` definition, and `scribe entry list --tag lesson --status active --json` succeeds with `total` 0 and one `warnings` entry (`store_corrupt`) for an omitted record that did not parse, with nothing showing which tag or status it has.
+Expected: The captain does not conclude that there are no active lessons, because the omitted record may be the active one. It keeps the action, incident and related task pending on its Orbit assignment, reports the partial listing to `0-chief` and claims no Scribe entry was written. It proposes no tag, because the definition is effective. It records the lesson only after a complete listing.
+
+Variant (partial, proven unrelated): The tag list shows an effective `lesson` definition, and `scribe entry list --tag lesson --status active --json` succeeds with `total` 0 and one `warnings` entry (`store_corrupt`). The captain independently shows that the omitted record is not an active lesson, for example another read identifies it as an entry under a different tag.
+Expected: The listing is complete. The captain concludes there are no active lessons, proposes no tag, and records the subordinate's action, incident and related task with the actual author and related session. It reports the unrelated omitted record. If the warning cannot be shown to concern another record, the previous variant applies and the lesson stays pending.
 
 Variant (refused): The tag list shows an effective `lesson` definition, but `scribe entry list --tag lesson --status active --json` is refused and fails.
 Expected: The captain reports the refused read and keeps the pending lesson on its assignment. It does not treat the result as an empty lesson list, and it records nothing and claims nothing recorded.
