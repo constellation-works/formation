@@ -152,6 +152,18 @@ fn thread_history(threads: &[Thread], total: usize, full: bool, mode: Mode) -> E
             }
         })
         .collect();
+    // Hazard: this branch decides every output of `mail log --threads`. Three docs restate
+    // that contract and go stale when it changes: `docs/usage.md` (the mail log paragraph and
+    // the mode overview), `docs/design/mail-log/2_design.md` and
+    // `plugin/skills/formation/references/mail.md`. The four outputs are: piped (automatic,
+    // stdout not a terminal) with a nonempty result, the threads JSON document; piped with an
+    // empty result, a notice on stderr, empty stdout and exit 0; explicit JSON (`--json` or
+    // `FORMATION_FORMAT=json`), the document even when empty; and human (a terminal or
+    // `FORMATION_FORMAT=human`), the table. Change this branch and those three docs in one
+    // delivery. Name the mode each sentence applies to, for example "in automatic piped mode,
+    // an empty result leaves stdout empty", and never state a JSON or table promise without
+    // that qualifier. `messages` holds only the envelopes the caller can see; say so where it
+    // is claimed.
     if views.is_empty() {
         let _ = writeln!(
             io::stderr().lock(),
