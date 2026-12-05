@@ -16,10 +16,10 @@ When Scribe is configured, first run `scribe tag list --json` and check for an e
 
 A filtered entry list can be empty even when the tag is missing. If `lesson` resolves to an effective definition, including as an alias, run `scribe entry list --tag lesson --status active --json`, read relevant lessons before work, and search before writing a new one. Use the existing definition; do not propose a duplicate tag.
 
-Judge the listing by its `warnings` array, not by whether `entries` is empty: each warning is a file that did not parse and so was left out of `entries`. Three outcomes follow:
+Judge the listing by its `warnings` array, not by whether `entries` is empty: each warning is an omitted record, an entry Scribe could not parse, so it is absent from `entries`. Scribe collects these before it applies the tag and status filters, so a warning can concern a record outside the lesson search. Three outcomes follow:
 
-- Complete: the command succeeds and `warnings` is empty. A complete empty listing means no active lessons. A complete listing with entries is searched for a lesson that already covers the action; if one does, do not write a duplicate.
-- Partial: the command succeeds but `warnings` is not empty. A skipped file may hold the active lesson, so the listing cannot establish that no duplicate exists, even when `entries` is empty. A warning counts against the listing unless it is shown to concern an entry that is not a lesson.
+- Complete: the command succeeds and either `warnings` is empty or every warning is independently shown to concern a record outside the lesson search, one that is not an active lesson. A warning's own text does not show that; another read of the record or its identifier must. A complete empty listing means no active lessons. A complete listing with entries is searched for a lesson that already covers the action; if one does, do not write a duplicate.
+- Partial: the command succeeds and at least one warning is not shown to concern a record outside the lesson search. An omitted record could be the active lesson, so the listing cannot establish that no duplicate exists, even when `entries` is empty.
 - Refused: the command fails or refuses the read. Nothing is established.
 
 After a partial or refused listing, keep the pending lesson on the captain's Orbit assignment, report the result to `0-chief` and do not claim a Scribe entry was written. Record it once a complete listing establishes that no duplicate exists.
