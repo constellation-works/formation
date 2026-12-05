@@ -8,8 +8,7 @@ use formation_store::Store;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::Env;
-use crate::composition::resolve_admiral_room;
+use crate::composition::resolve_admiral_room_in;
 
 fn snapshot(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     fn visit(root: &Path, directory: &Path, entries: &mut BTreeMap<PathBuf, Option<Vec<u8>>>) {
@@ -40,13 +39,9 @@ fn resolving_one_active_room_reads_without_changing_home_files() {
         .write(|_| Ok(()))
         .unwrap();
 
-    let env = Env {
-        home: Some(home.clone().into_os_string()),
-        ..Env::default()
-    };
     let before = snapshot(&home);
-    let room = resolve_admiral_room(&env).unwrap();
+    let room = resolve_admiral_room_in(&home).unwrap();
 
-    assert_eq!(room.record, "trial");
+    assert_eq!(room, "trial");
     assert_eq!(snapshot(&home), before);
 }

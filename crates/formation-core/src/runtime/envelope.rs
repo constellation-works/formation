@@ -1,8 +1,5 @@
 //! Sender-scoped envelope identifier reservation.
 
-#[cfg(test)]
-mod tests;
-
 use cw_base::{Error, Kind};
 use formation_store::Tx;
 
