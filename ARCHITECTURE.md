@@ -24,7 +24,7 @@ write transactions. Mail and roster use the same presence rule.
 
 ## Unit map (STD-02 R43)
 
-Each crate and each top-level module below owns one sentence stating what it owns and the units it may import. The unit's first-line `//!` doc comment states the same sentence. New code goes in the lowest unit whose sentence covers it and that needs no new upward import to hold it.
+Each crate and each top-level module below owns one sentence stating what it owns and the units it may import. The unit's first-line `//!` doc comment states the same sentence. Every unit may import `std`; each sentence names every other allowed crate or sibling unit. New code goes in the lowest unit whose sentence covers it and that needs no new upward import to hold it.
 
 ## `formation-store` — persistence
 
@@ -54,7 +54,7 @@ store.rs
 | --- | --- |
 | `app/` | Owns Formation application entry points and may import `composition`, `runtime`, `formation-store` and `cw-base`. |
 | `composition.rs` (`composition/`) | Owns the process environment captured once and composed per invocation and may import `formation-store` and `cw-base`. |
-| `runtime/` | Owns the shared execution context for offline and room commands and may import `composition`, `formation-store` and `cw-base`. |
+| `runtime/` | Owns the shared execution context for offline and room commands and may import `composition`, `formation-store`, `cw-base`, `time` and `tracing`. |
 
 ```
 app/
@@ -65,13 +65,13 @@ runtime/
 
 ## `formation` — surface
 
-`formation` owns CLI composition, dispatch and output and may import `formation-core`, `cw-app` and `cw-cli`.
+`formation` owns CLI composition, dispatch and output and may import `formation-core`, `cw-app`, `cw-cli`, `clap`, `serde`, `serde_json`, `time`, `tracing-subscriber`, `unicode-width` and (on Unix) `libc`.
 
 | Unit | Ownership and allowed imports |
 | --- | --- |
 | `cli.rs` | Owns the root command declaration and may import `command`, `clap` and `cw-cli`. |
-| `command/` | Owns translation of CLI arguments into Formation app commands and may import `formation-core`, `output` and `clap`. |
-| `output/` | Owns Formation stdout, stderr and diagnostic rendering and may import `formation-core`, `cw-app` and `cw-cli`. |
+| `command/` | Owns translation of CLI arguments into Formation app commands and may import `formation-core`, `output`, `clap`, `serde_json` and (on Unix) `libc`. |
+| `output/` | Owns Formation stdout, stderr and diagnostic rendering and may import `formation-core`, `cw-app`, `cw-cli`, `clap`, `serde`, `serde_json`, `time`, `tracing-subscriber` and `unicode-width`. |
 
 ```
 cli.rs
