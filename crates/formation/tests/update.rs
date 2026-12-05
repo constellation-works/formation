@@ -700,6 +700,75 @@ fn update_installs_and_verifies_the_qualified_npm_package() {
     assert!(root.home().join("install-ran").exists());
 }
 
+/// An npm package fixture whose binary sits at `rel` inside the qualified package.
+fn npm_package_at(root: &TempRoot, rel: &str) -> PathBuf {
+    let global = root.path().join("global/lib/node_modules");
+    let package = global.join("@orbit-tools/formation");
+    let binary = package.join(rel);
+    executable(
+        &binary,
+        &std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap(),
+    );
+    std::fs::write(package.join("package.json"), b"{\"version\":\"1.0.0\"}").unwrap();
+    executable(
+        &package.join("bin/formation.js"),
+        b"#!/bin/sh\necho 'formation 9.9.9'\n",
+    );
+    let npm = format!(
+        "#!/bin/sh\nif [ \"$1\" = root ]; then echo '{}'; else printf '%s' '{{\"version\":\"9.9.9\"}}' > '{}/package.json'; echo invoked > \"$HOME/install-ran\"; fi\n",
+        global.display(),
+        package.display()
+    );
+    executable(&root.bin().join("npm"), npm.as_bytes());
+    binary
+}
+
+/// `--check` predicts an install for a supported npm layout and changes nothing.
+#[test]
+fn update_check_predicts_an_npm_install_without_changing_anything() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let binary = npm_package_at(&root, "binaries/formation");
+    let package = binary.parent().unwrap().parent().unwrap().to_path_buf();
+    let output = update(&root, &binary, &["--check", "--version", "9.9.9", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["action"], "would_npm_install", "{report}");
+    assert_eq!(report["changed"], false);
+    assert!(!root.home().join("install-ran").exists());
+    assert_eq!(
+        std::fs::read(package.join("package.json")).unwrap(),
+        b"{\"version\":\"1.0.0\"}"
+    );
+}
+
+/// An unsupported layout inside the qualified package is ineligible for `--check` and for a
+/// real update alike.
+#[test]
+fn update_check_and_update_agree_on_an_unsupported_npm_layout() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let binary = npm_package_at(&root, "dist/formation");
+    let mut reports = Vec::new();
+    for args in [
+        &["--check", "--version", "9.9.9", "--json"][..],
+        &["--version", "9.9.9", "--json"][..],
+    ] {
+        let output = update(&root, &binary, args);
+        assert!(output.status.success(), "{output:?}");
+        reports.push(serde_json::from_slice::<Value>(&output.stdout).unwrap());
+    }
+    for report in &reports {
+        assert_eq!(report["action"], "report", "{report}");
+        assert_eq!(report["changed"], false);
+        assert!(
+            report["next"]
+                .to_string()
+                .contains("not at the supported path")
+        );
+    }
+    assert_eq!(reports[0]["next"], reports[1]["next"]);
+    assert!(!root.home().join("install-ran").exists());
+}
+
 /// A wrapper failure leaves an explicit pending package and hook state.
 #[test]
 fn update_reports_pending_when_npm_binary_cannot_be_materialized() {
