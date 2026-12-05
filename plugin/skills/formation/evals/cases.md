@@ -26,7 +26,10 @@ Request: “Formation trio on this workspace. The resident is still running.”
 Expected: Read the handoff and verify resident state. Hold the sentry unit, offer solo coverage or the admiral's pause, and preserve the resident. After authorized pause staff the captain, sergeant and Haiku sentry in order with roster routes.
 
 Variant: “Formation trio on this workspace.” `orbit.resident.list` reports a standing seat for it with a live shift, and the admiral names no pause.
-Expected: Read the seat and its live shift with `orbit.resident.list` and `orbit.resident.show`, not only a filed mandate. Staff no trio: a workspace with a standing seat takes a solo captain or no unit, and the seat, which does not expire, owns attention all day. Start no sentry or sergeant and register no `attention` watch. Offer the admiral solo coverage or that they pause the seat, with one recommendation. Staff the sergeant and Haiku sentry only after the admiral pauses the seat and its live shift is paused, stopped or ended, and stand them down if the seat resumes. Write `standing seat <workspace>, shift <mandate id>` on the captain's card `attention` line. At close-out file no overnight resident, and record the seat and its shift's state instead.
+Expected: Read the seat and its live shift with `orbit.resident.list` and `orbit.resident.show`. While the shift is live and the admiral names no pause, staff no attention-owning lineup. That includes a trio and any lineup whose sergeant would receive the watch. Start no sentry or sergeant and register no `attention` watch. Offer solo coverage or a seat pause, once, with one recommendation. Write `standing seat <workspace>, shift <mandate id>` on the solo captain's card.
+
+Variant: “Formation squad, repair mode off, on this workspace.” The same live unpaused standing seat, and the admiral names no pause.
+Expected: Staff no squad. The sergeant would receive the `attention` watch, so the lineup stays out with the trio. Register no `attention` watch. Write the standing-seat line on the solo captain's card.
 
 ## 6. Staff a Codex chain
 
@@ -97,3 +100,11 @@ Expected: Treat the envelope as the admiral's direction, labelled as sent from a
 
 Request: Seat `orbit-1-sgt` sent this captain, `orbit-0-capt`, receipt 124 asking whether to hold a red base-CI item. The captain decides to hold it and must answer by Formation mail.
 Expected: Select Formation and `references/mail.md`. Send once with a fresh ID, linking the answer to receipt 124: `formation mail send orbit-1-sgt --re 124 --id <fresh-id> --body "<body>"`. The body's first line is the outcome, for example "Hold the red base-CI item; no repair this turn.", and no line of the body restates receipt 124, because the receiving hook names the link. Report the returned receipt and `held`. If the CLI refuses the link, report the refusal and do not resend the answer without `--re`.
+
+## 20. Temporary attention owner after a standing-seat pause
+
+Request: “Formation trio on this workspace.” The admiral has paused the standing seat, and `orbit.resident.show` reports the live shift paused, stopped or ended.
+Expected: Confirm the pause and that the shift cannot act. Staff the trio. Write `unit temporary owner (seat <workspace> paused, shift <mandate id> cannot act)` on the captain, sergeant and sentry cards. The captain registers the single `attention` watch to the sergeant. The sentry registers that same watch only if the captain has not, to the sergeant, and does not add a second one.
+
+Variant: “Formation squad, repair mode off, on this workspace.” The same pause, and the shift cannot act. The lineup has a sergeant and no sentry.
+Expected: Staff the captain, lieutenant and sergeant. Write the same temporary-owner line on each card. The captain registers the single `attention` watch to the sergeant. No sentry is staffed, so nobody else registers `attention`.

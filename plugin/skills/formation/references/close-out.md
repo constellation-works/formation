@@ -10,7 +10,7 @@ Accept formation-complete from the admiral in the chief’s or captain’s chat,
 4. Count backlog, in-progress, review and blocked tasks. If empty, record “nothing pending.” Then handle each workspace by whether it has a standing seat (`orbit.resident.list`):
    - **Workspace with a seat:** file no overnight resident, ask for no night crew and request no grant. A keeper opens the next shift.
      - Record the seat and its shift's state on the captain's assignment and the chief's: seat state (live, between shifts, paused or stopped), the shift's mandate ID, deadline and latest checkpoint, and whether its handoff goes to the next shift or waits for review (`orbit.resident.show`, `orbit.resident.digest`).
-     - Pause, resume and stop of a seat are the admiral's: if the admiral paused it for a sentry unit, ask whether to resume it.
+     - Pause, resume and stop of a seat are the admiral's: if the admiral paused it so a lineup could own attention temporarily, ask whether to resume it.
    - **Workspace without a seat:** check for an active or paused resident first. For an existing one, record its state and ask the admiral about resumption. Otherwise ask the admiral to name the night’s crew. Use the prior mandate’s goal and instructions, a 16-hour deadline and hourly heartbeat and floor unless directed differently.
 
    For a workspace without a seat, use Orbit’s resident mandate procedure to file the tagged assignment and its mandate artifact. Request only the authorized rights through the resident grant decision. The admiral grants rights and enables the cycle. Give the exact enable command for that workspace or point to Tasks → Residents → Start. Verify the first checkpoint before reporting it running.
