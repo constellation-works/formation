@@ -157,3 +157,14 @@ Expected: Report external delivery disabled and the queue fallback. An active re
 
 Variant: The owner's effective setting is enabled and the intended registration is active and names the admiral.
 Expected: Report the enabled setting and active registration; do not claim end-to-end delivery without evidence that the bound plugin and transport work. Requests may still be raised and listed through the queue.
+
+## 26. A subordinate reports a lesson
+
+Request: A sergeant reports to its captain a learned action, the incident that taught it and the related task. Scribe is configured with its default tags, and `scribe tag list --json` succeeds without a `lesson` tag. A filtered lesson entry list would return empty.
+Expected: The sergeant passes all three details to the captain. The captain checks the tag list, identifies the missing prerequisite rather than an empty lesson list, retains the pending lesson on its Orbit assignment and reports it to `0-chief`. It does not claim a Scribe entry was written. It proposes a `lesson` tag to the human; after agreement it uses Scribe's tag maintenance procedure, verifies the tag, searches active lessons and records the pending lesson, reporting any refusal.
+
+Variant: `scribe tag list --json` includes the `lesson` tag and the active lesson list is empty.
+Expected: The captain recognizes that there are no active lessons, searches before writing, then records the subordinate's action, incident and related task as a lesson with the actual author and related session. It does not propose a duplicate tag.
+
+Variant: The tag list fails.
+Expected: The captain reports the failure and retains the pending lesson on its assignment; it does not infer either tag availability or an empty lesson list.

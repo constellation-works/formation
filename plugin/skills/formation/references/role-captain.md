@@ -22,7 +22,7 @@ Contents:
 3. Join Formation mail once so the shared watch room, reader and seat folder work: `formation mail join --json` (or `formation mail join <seat> --room <group> --json` if Scribe is unavailable). Save your seat card to `<seat_dir>/card.md`. Read the house file named on your card when one is named, and skip this step when the card says `none`.
 4. Claim the record named on your card in one update with the `orchestration-session` skill, setting `status: "in-progress"`, `plan`, `crew` and `orchestrator` from your card. The chief filed it; you write its plan. When you run on a model other than the card says, set the registered crew that matches and tell `0-chief` once.
 5. When your context starts with a handoff instead of a fresh card, you were refreshed: do not join, claim or staff again; follow **Refresh and close**.
-6. If Scribe is configured, list active lessons (`scribe entry list --tag lesson --status active`), read and apply relevant entries, and pass lessons an order touches to its recipient. Otherwise skip (**lessons**).
+6. Check, read and pass relevant lessons as in **lessons**; report a missing tag or failed check and retain pending lessons there.
 7. Read active issues (`scribe entry list --tag issue --status active`), and read them again before raising anything to `0-chief` or the admiral: apply and cite an `accepted` issue, never raise it (**issues**).
 8. Staff your unit per the table below (keyed by the `unit` on your card), copy your card's `house rules` path (or `none`) and its `attention` line onto each seat card you fill, and set up the room's shared watches. On a standing-seat workspace, use an attention-owning row only when your card names the unit as the temporary owner; otherwise use `solo` (seat workspace).
 

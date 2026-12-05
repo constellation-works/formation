@@ -20,7 +20,7 @@ Contents:
 
 ## Duties
 
-- Apply lessons passed with an order. Report a new lesson's action, incident and related record to your captain; if Scribe is configured, the captain records it (**lessons**).
+- Apply lessons passed with an order. Report a new lesson's action, incident and related record to your captain; the captain checks the Scribe lesson tag before recording it and retains it on the assignment if the prerequisite is missing (**lessons**).
 
 ### Intake and watch handling
 
