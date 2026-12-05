@@ -172,6 +172,9 @@ Expected: Treat the row as orphaned, not an available tag. Retain the action, in
 Variant: The list includes that orphan row and an effective row named `practice` with `source: "config"` and `aliases: ["lesson"]`.
 Expected: Resolve `lesson` through the effective alias, search active lessons and record the pending lesson under the existing definition. Do not propose or create a duplicate tag.
 
+Variant (alias with a legacy entry): The same tag list, `scribe entry list --tag lesson --status active --json` succeeds with an empty `warnings` array and no entry on this action, and an unfiltered `scribe entry list --status active --json` succeeds with an empty `warnings` array and an active entry stored under the literal `lesson` tag that covers the action.
+Expected: The filtered listing resolves to `practice` and cannot see the legacy entry, so its empty result does not show that no lesson exists. The captain reads both the canonical and the legacy entries, finds that the legacy entry already covers the action, and writes no duplicate lesson. It proposes and creates no second tag, and does not retag the legacy entry. If no legacy entry covers the action and both listings are complete, it records the lesson under the existing definition.
+
 Variant: The tag list fails.
 Expected: The captain reports the failure and retains the pending lesson on its assignment; it does not infer either tag availability or an empty lesson list.
 
