@@ -1,5 +1,5 @@
 //! formation-store owns Formation record contracts and transactional storage and may import
-//! cw-base, cw-fs and cw-sqlite.
+//! cw-base, cw-fs, cw-sqlite, time, serde, serde_json and thiserror.
 
 pub mod contract;
 mod driver;

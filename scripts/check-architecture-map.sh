@@ -242,6 +242,192 @@ for idx, line in enumerate(lines, start=1):
             if not found:
                 err(f"ARCHITECTURE.md documents path `{span}` which does not exist (line {idx})")
 
+# Import sentences. A crate or unit sentence "may import ..." must name every
+# non-std crate its production code imports, and the unit's first-line `//!`
+# comment must state the same sentence. Units without a "may import" sentence
+# are not checked. A local module named like a dependency counts as an import.
+def strip_comments(text):
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"(?m)//.*$", "", text)
+
+def strip_test_items(text):
+    """Drop every `#[cfg(test)]` item: a braced block or a `;`-ended item."""
+    out = []
+    pos = 0
+    for m in re.finditer(r"#\[cfg\(test\)\]", text):
+        if m.start() < pos:
+            continue
+        out.append(text[pos:m.start()])
+        i = m.end()
+        depth = 0
+        while i < len(text):
+            c = text[i]
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth <= 0:
+                    i += 1
+                    break
+            elif c == ";" and depth == 0:
+                i += 1
+                break
+            i += 1
+        pos = i
+    out.append(text[pos:])
+    return "".join(out)
+
+CFG_TEST_MOD_RE = re.compile(
+    r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;"
+)
+USE_RE = re.compile(r"(?m)^[ \t]*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]*);")
+
+def production_files(root, crate_src):
+    """Rust files under `root` that are not test-only modules."""
+    skipped = []
+    files = sorted(root.rglob("*.rs")) if root.is_dir() else [root]
+    for path in files:
+        if path.name in ("mod.rs", "lib.rs", "main.rs"):
+            children = path.parent
+        else:
+            children = path.parent / path.stem
+        try:
+            text = strip_comments(path.read_text(encoding="utf-8"))
+        except OSError:
+            continue
+        for m in CFG_TEST_MOD_RE.finditer(text):
+            skipped.append(children / f"{m.group(1)}.rs")
+            skipped.append(children / m.group(1))
+    result = []
+    for path in files:
+        rel_parts = path.relative_to(crate_src).parts if crate_src in path.parents else ()
+        if "tests" in rel_parts or path.name == "tests.rs":
+            continue
+        if any(path == s or s in path.parents for s in skipped):
+            continue
+        result.append(path)
+    return result
+
+def norm_crate(name):
+    return name.replace("-", "_")
+
+def imported_crates(files, deps):
+    """Map each normal dependency (normalized) to the first file importing it."""
+    used = {}
+    for path in files:
+        try:
+            code = strip_test_items(strip_comments(path.read_text(encoding="utf-8")))
+        except OSError:
+            continue
+        def take_use(m):
+            root = re.match(r"\s*(?:::)?(\w+)", m.group(1))
+            if root and root.group(1) in deps:
+                used.setdefault(root.group(1), path)
+            return ""
+        code = USE_RE.sub(take_use, code)
+        for dep in deps:
+            if dep not in used or used[dep] != path:
+                if re.search(r"(?<![\w:])" + re.escape(dep) + r"::", code):
+                    used.setdefault(dep, path)
+    return used
+
+def plain(sentence):
+    return " ".join(sentence.replace("`", "").split())
+
+def named_in(sentence):
+    after = sentence.split("may import", 1)[1] if "may import" in sentence else ""
+    return {norm_crate(tok) for tok in re.findall(r"[A-Za-z0-9_-]+", after.replace("`", " "))}
+
+def first_doc_paragraph(path):
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    out = []
+    for line in lines:
+        stripped = line.lstrip()
+        if not stripped.startswith("//!"):
+            break
+        text = stripped[3:].strip()
+        if not text:
+            break
+        out.append(text)
+    return " ".join(out)
+
+def check_import_sentence(label, sentence, doc_path, files, deps):
+    """`sentence` is the map's text; `doc_path` holds the `//!` comment that repeats it."""
+    if "may import" not in sentence:
+        return
+    named = named_in(sentence)
+    for dep, path in sorted(imported_crates(files, deps).items()):
+        if dep not in named:
+            try:
+                where = path.relative_to(ROOT)
+            except ValueError:
+                where = path
+            err(f"{label} imports `{deps[dep]}` in {where} but its ARCHITECTURE.md sentence does not name it")
+    if doc_path is not None and doc_path.is_file() and first_doc_paragraph(doc_path) != plain(sentence):
+        try:
+            where = doc_path.relative_to(ROOT)
+        except ValueError:
+            where = doc_path
+        err(f"{where} first-line `//!` comment differs from the ARCHITECTURE.md sentence of {label}")
+
+def check_import_sentences(crate, crate_dir, crate_src, pkg, body, units):
+    deps = {
+        norm_crate(d.get("rename") or d["name"]): d.get("rename") or d["name"]
+        for d in pkg.get("dependencies", [])
+        if d.get("kind") is None
+    }
+    if not deps or not crate_src.is_dir():
+        return
+    prose = prose_text(body)
+    paragraph = []
+    sentence = ""
+    for line in prose.splitlines() + [""]:
+        if line.strip():
+            paragraph.append(line.strip())
+            continue
+        joined = " ".join(paragraph)
+        if joined.startswith(f"`{crate}`") and "may import" in joined:
+            sentence = joined
+            break
+        paragraph = []
+    root_doc = None
+    for target in pkg.get("targets", []):
+        if "lib" in target.get("kind", []):
+            root_doc = Path(target.get("src_path", ""))
+    if root_doc is None:
+        for target in pkg.get("targets", []):
+            if "bin" in target.get("kind", []):
+                root_doc = Path(target.get("src_path", ""))
+                break
+    if sentence:
+        check_import_sentence(f"crate '{crate}'", sentence, root_doc, production_files(crate_src, crate_src), deps)
+    for _lineno, line in body:
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 2:
+            continue
+        spans = CODE_SPAN_RE.findall(cells[0])
+        if not spans:
+            continue
+        unit = spans[0].strip().rstrip("/")
+        if unit.endswith(".rs"):
+            unit = unit[:-3]
+        if unit not in units:
+            continue
+        files = []
+        if units[unit]["file"]:
+            mod_file = crate_src / f"{unit}.rs"
+            files += production_files(mod_file, crate_src)
+        else:
+            mod_file = crate_src / unit / "mod.rs"
+        if (crate_src / unit).is_dir():
+            files += production_files(crate_src / unit, crate_src)
+        check_import_sentence(f"crate '{crate}' unit '{unit}'", cells[1], mod_file, files, deps)
+
 # Per-crate module checks.
 for crate in sorted(crates):
     if crate not in crate_sections:
@@ -425,6 +611,8 @@ for crate in sorted(crates):
             except ValueError:
                 rel = mod_file
             err(f"{rel} lacks a first-line `//!` doc comment")
+
+    check_import_sentences(crate, crate_dir, crate_src, pkg, body, units)
 
 if fail == 0:
     print("architecture-map: ok")

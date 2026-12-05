@@ -24,18 +24,18 @@ write transactions. Mail and roster use the same presence rule.
 
 ## Unit map (STD-02 R43)
 
-Each crate and each top-level module below owns one sentence stating what it owns and the units it may import. The unit's first-line `//!` doc comment states the same sentence. Every unit may import `std`; each sentence names every other allowed crate or sibling unit. New code goes in the lowest unit whose sentence covers it and that needs no new upward import to hold it.
+Each crate and each top-level module below owns one sentence stating what it owns and the units it may import. The unit's first-line `//!` doc comment states the same sentence. Every unit may import `std`. Each sentence names every other allowed crate or sibling unit, and [the architecture-map gate](scripts/check-architecture-map.sh) fails when a unit's production code imports a crate its sentence does not name or its first-line `//!` comment differs from the sentence. New code goes in the lowest unit whose sentence covers it and that needs no new upward import to hold it.
 
 ## `formation-store` — persistence
 
-`formation-store` owns Formation record contracts and transactional storage and may import `cw-base`, `cw-fs` and `cw-sqlite`.
+`formation-store` owns Formation record contracts and transactional storage and may import `cw-base`, `cw-fs`, `cw-sqlite`, `time`, `serde`, `serde_json` and `thiserror`.
 
 | Unit | Ownership and allowed imports |
 | --- | --- |
-| `contract/` | Owns Formation record shapes and may import only std, serde, serde_json and time. |
+| `contract/` | Owns Formation record shapes and may import only `std`, `serde`, `serde_json` and `time`. |
 | `driver/` | Owns persistence mechanism setup and may import `contract`, `error`, `cw-base`, `cw-fs` and `cw-sqlite`. |
-| `error.rs` | Owns typed storage failures translated at the store boundary and may import `cw-base`, `cw-fs` and `cw-sqlite`. |
-| `repository/` | Owns record repositories over read and write transactions and may import `contract`, `driver`, `error`, `cw-base`, `cw-fs` and `cw-sqlite`. |
+| `error.rs` | Owns typed storage failures translated at the store boundary and may import `cw-base`, `cw-fs`, `cw-sqlite`, `thiserror` and `serde_json`. |
+| `repository/` | Owns record repositories over read and write transactions and may import `contract`, `driver`, `error`, `cw-base`, `cw-fs`, `cw-sqlite`, `serde`, `serde_json` and `time`. |
 | `store.rs` | Owns the room facade over snapshots, transactions and session pointers and may import `contract`, `driver`, `error`, `repository`, `cw-base`, `cw-fs` and `cw-sqlite`. |
 
 ```
@@ -48,12 +48,12 @@ store.rs
 
 ## `formation-core` — application
 
-`formation-core` owns Formation apps and their shared runtime and may import `formation-store` and `cw-base`.
+`formation-core` owns Formation apps and their shared runtime and may import `formation-store`, `cw-base`, `time`, `tracing`, `serde`, `serde_json` and `thiserror`.
 
 | Unit | Ownership and allowed imports |
 | --- | --- |
-| `app/` | Owns Formation application entry points and may import `composition`, `runtime`, `formation-store` and `cw-base`. |
-| `composition.rs` (`composition/`) | Owns the process environment captured once and composed per invocation and may import `formation-store` and `cw-base`. |
+| `app/` | Owns Formation application entry points and may import `composition`, `runtime`, `formation-store`, `cw-base`, `time`, `tracing`, `serde`, `serde_json` and `thiserror`. |
+| `composition.rs` (`composition/`) | Owns the process environment captured once and composed per invocation and may import `formation-store`, `cw-base`, `thiserror`, `serde` and `serde_json`. |
 | `runtime/` | Owns the shared execution context for offline and room commands and may import `composition`, `formation-store`, `cw-base`, `time` and `tracing`. |
 
 ```
