@@ -55,6 +55,7 @@ fmt-check:
 # module reachability (STD-02 R19), terminal/stream ownership (STD-01 R17),
 # and the source style rustfmt cannot check (STD-12 R12, R13, R16, R19, R21, R22, R26, R27).
 structure:
+	./scripts/check-architecture-map.sh
 	./scripts/check-dependency-direction.sh
 	./scripts/check-test-modules.sh
 	./scripts/check-terminal-guard.sh

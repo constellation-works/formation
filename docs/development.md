@@ -2,14 +2,14 @@
 type: guide
 summary: Toolchain, the make gates to run before handoff, and how to refresh goldens and the feature board.
 created_date: 2026-11-24
-updated_date: 2026-12-04
+updated_date: 2026-12-05
 ---
 
 # Development
 
 Use a Rust toolchain with Cargo, rustfmt and Clippy. The GitHub Actions workflow pins the CI toolchain and tool versions. The local gates also use jq, Python 3, cargo-nextest and cargo-deny.
 
-Run `make ci` from the repository root. It checks formatting, crate dependencies, tests, stdout ownership, vendored standards, documentation, Clippy, dependency policy, CLI integration tests and output goldens. After an intentional help or output change, run `make goldens UPDATE=1` and review the generated files. Regenerate the design board with `make feature-board` and the documentation index with `make docs-index`; `make docs-check` fails when either is stale. The request-routing table in the delegated-authority design comes from the `request_routing_golden` test: after a routing change run `make goldens UPDATE=1`, then `python3 scripts/check-request-routing-docs.py --write`; `make docs-check` fails when the design table differs from the golden. Cargo commands use the committed lockfile. CI runs on Linux and macOS.
+Run `make ci` from the repository root. It checks formatting, crate dependencies, the architecture unit map, tests, stdout ownership, vendored standards, documentation, Clippy, dependency policy, CLI integration tests and output goldens. The `structure` gate runs the architecture-map check with the dependency direction, test-module and terminal guards. After an intentional help or output change, run `make goldens UPDATE=1` and review the generated files. Regenerate the design board with `make feature-board` and the documentation index with `make docs-index`; `make docs-check` fails when either is stale. The request-routing table in the delegated-authority design comes from the `request_routing_golden` test: after a routing change run `make goldens UPDATE=1`, then `python3 scripts/check-request-routing-docs.py --write`; `make docs-check` fails when the design table differs from the golden. Cargo commands use the committed lockfile. CI runs on Linux and macOS.
 
 The source-style integration test parses Rust files to check spacing, imports, names and line width alongside stable rustfmt and Clippy. Run it alone with `cargo test --locked -p formation --test source_style`. The store integration tests check names against the live SQLite schema.
 
