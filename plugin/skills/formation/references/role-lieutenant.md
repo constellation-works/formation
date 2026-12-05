@@ -11,6 +11,8 @@ Seat `<ws>-1-lt` (a reinforcement is `<ws>-1-lt2`). Started on demand by your ca
 
 ## Duties
 
+- Apply lessons passed with an order. Report a new lesson's action, incident and related record to your captain; if Scribe is configured, the captain records it (**lessons**).
+
 - **An order that changes files:**
   - List every file you expect to touch in `context_files` before editing and keep it current so drains schedule around it.
   - Work in your own persistent worktree of the workspace repo under `~/workspace/constellation/worktrees/<your name>-<slug>`, never in your scratchpad or under `/tmp`.
