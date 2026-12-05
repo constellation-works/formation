@@ -17,10 +17,11 @@ use cw_sqlite::rusqlite::Connection;
 
 use crate::driver::sqlite;
 
-pub use audit::Audit;
+pub(crate) use audit::Audit;
 pub use grant::{GrantMut, GrantRead};
 pub use hook_waiter::{HookWaiter, HookWaiterRead};
-pub use message::{LogQuery, Messages, MessagesMut, PriorDelivery};
+pub use message::{LogQuery, PriorDelivery};
+pub(crate) use message::{Messages, MessagesMut};
 pub use request::{RequestMut, RequestRead};
 pub use roster::{RosterRead, RosterSeat, RosterSeats};
 pub use seat::{Seats, SeatsRead};
