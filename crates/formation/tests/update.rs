@@ -347,6 +347,85 @@ fn update_reports_an_npm_install_that_missed_this_binary() {
     );
 }
 
+/// A scripts-disabled npm replacement is materialized through the package wrapper before init.
+#[test]
+fn update_materializes_deferred_npm_binary_and_converges_providers() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let global = root.path().join("global/lib/node_modules");
+    let package = global.join("@orbit-tools/formation");
+    let binary = package.join("binaries/formation");
+    let built = std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap();
+    executable(&binary, &built);
+    std::fs::write(package.join("package.json"), b"{\"version\":\"1.0.0\"}").unwrap();
+    let init = root
+        .command(&binary)
+        .args([
+            "init",
+            "--provider",
+            "claude",
+            "--provider",
+            "codex",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(init.status.success(), "{init:?}");
+    let target = root.home().join("target-formation");
+    executable(
+        &target,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'formation 9.9.9'; else exec '{}' \"$@\"; fi\n",
+            env!("CARGO_BIN_EXE_formation")
+        )
+        .as_bytes(),
+    );
+    executable(
+        &package.join("bin/formation.js"),
+        include_bytes!("../../../npm/bin/formation.js"),
+    );
+    executable(
+        &package.join("scripts/install-binary.js"),
+        concat!(
+            "const fs = require('node:fs'); const path = require('node:path');\n",
+            "const dest = path.join(__dirname, '../binaries/formation');\n",
+            "fs.copyFileSync(path.join(process.env.HOME, 'target-formation'), dest);\n",
+            "fs.chmodSync(dest, 0o755);\n"
+        )
+        .as_bytes(),
+    );
+    let npm = format!(
+        "#!/bin/sh\nif [ \"$1\" = root ]; then echo '{}'; else printf '%s' '{{\"version\":\"9.9.9\"}}' > '{}/package.json'; /bin/unlink '{}/binaries/formation'; fi\n",
+        global.display(),
+        package.display(),
+        package.display()
+    );
+    executable(&root.bin().join("npm"), npm.as_bytes());
+    let path = format!(
+        "{}:{}",
+        root.bin().display(),
+        std::env::var("PATH").unwrap()
+    );
+    let output = root
+        .command(&binary)
+        .env("PATH", path)
+        .args(["update", "--version", "9.9.9", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["action"], "npm_installed", "{report}");
+    assert!(binary.exists());
+    let providers = report["init"]["providers"].as_array().unwrap();
+    let names: Vec<_> = providers
+        .iter()
+        .filter_map(|provider| provider["provider"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"claude") && names.contains(&"codex"),
+        "{report}"
+    );
+}
+
 /// A different global prefix, including an npx cache, must never be modified.
 #[test]
 fn update_refuses_an_npm_prefix_that_does_not_own_the_binary() {
@@ -393,6 +472,10 @@ fn update_installs_and_verifies_the_qualified_npm_package() {
         &std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap(),
     );
     std::fs::write(package.join("package.json"), b"{\"version\":\"1.0.0\"}").unwrap();
+    executable(
+        &package.join("bin/formation.js"),
+        b"#!/bin/sh\necho 'formation 9.9.9'\n",
+    );
     let npm = format!(
         "#!/bin/sh\nif [ \"$1\" = root ]; then echo '{}'; else printf '%s' '{{\"version\":\"9.9.9\"}}' > '{}/package.json'; echo invoked > \"$HOME/install-ran\"; fi\n",
         global.display(),
@@ -405,6 +488,40 @@ fn update_installs_and_verifies_the_qualified_npm_package() {
     assert_eq!(report["action"], "npm_installed");
     assert_eq!(report["changed"], true);
     assert!(root.home().join("install-ran").exists());
+}
+
+/// A wrapper failure leaves an explicit pending package and hook state.
+#[test]
+fn update_reports_pending_when_npm_binary_cannot_be_materialized() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let global = root.path().join("global/lib/node_modules");
+    let package = global.join("@orbit-tools/formation");
+    let binary = package.join("binaries/formation");
+    executable(
+        &binary,
+        &std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap(),
+    );
+    std::fs::write(package.join("package.json"), b"{\"version\":\"1.0.0\"}").unwrap();
+    executable(&package.join("bin/formation.js"), b"#!/bin/sh\nexit 1\n");
+    let npm = format!(
+        "#!/bin/sh\nif [ \"$1\" = root ]; then echo '{}'; else printf '%s' '{{\"version\":\"9.9.9\"}}' > '{}/package.json'; /bin/unlink '{}/binaries/formation'; fi\n",
+        global.display(),
+        package.display(),
+        package.display()
+    );
+    executable(&root.bin().join("npm"), npm.as_bytes());
+    let output = update(&root, &binary, &["--version", "9.9.9", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["action"], "report");
+    assert_eq!(report["changed"], true);
+    assert!(
+        report["next"]
+            .to_string()
+            .contains("binary and hooks are pending")
+    );
+    assert!(report.get("init").is_none());
+    assert!(!binary.exists());
 }
 
 /// Both parent signals cancel an in-flight download and sweep its process group.
