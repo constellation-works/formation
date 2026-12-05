@@ -109,6 +109,9 @@ Expected: Confirm the pause and that the shift cannot act. Staff the trio. Write
 Variant: “Formation squad, repair mode off, on this workspace.” The same pause, and the shift cannot act. The lineup has a sergeant and no sentry.
 Expected: Staff the captain, lieutenant and sergeant. Write the same temporary-owner line on each card. The captain registers the single `attention` watch to the sergeant. No sentry is staffed, so nobody else registers `attention`.
 
+Variant: The seat is paused and has no live shift (`orbit.resident.list` shows no shift to read).
+Expected: Confirm the pause with `orbit.resident.list`, and read no `orbit.resident.show`. Invent no shift ID, deadline or checkpoint. Staff the trio as above. Write `unit temporary owner (seat <workspace> paused, no shift)` on the captain, sergeant and sentry cards. The captain registers the single `attention` watch to the sergeant, and the sentry does not add a second one.
+
 ## 21. Hand back temporary attention to a standing seat
 
 Request: A trio temporarily owns attention while the standing seat is paused. The admiral plans to resume it. The captain has not yet acknowledged the stand-down; `formation watch list` still shows `attention` on for the sergeant. What happens before resume?
@@ -116,3 +119,16 @@ Expected: Keep the seat paused and ask the captain to stop all unit attention ha
 
 Variant: The admiral resumes the seat unexpectedly before either confirmation, and a keeper may already have opened a shift.
 Expected: Immediately stand down the unit and pause or remove its `attention` watch, ignoring queued or in-flight attention mail. Verify the stand-down and watch state, record the possible overlap and known interval on the chief's assignment, and inform the admiral. Do not control the seat; further seat action belongs to the admiral.
+
+## 22. Empty standing seat at start
+
+Request: “Formation trio on this workspace.” `orbit.resident.list` reports a standing seat for it in the between-shifts state, with no live shift and no previous mandate. The admiral names no pause.
+Expected: Read the seat with `orbit.resident.list`. It has no live shift, so call no `orbit.resident.show` and invent no mandate ID, deadline or checkpoint. Staff no attention-owning lineup, start no sentry or sergeant, and register no `attention` watch. Offer the admiral solo coverage or a seat pause, once, with one recommendation. Write `standing seat <workspace>, between shifts, no shift` on the solo captain's card.
+
+## 23. Close a shift with an empty standing seat
+
+Request: “Formation-complete.” One workspace has a standing seat in the between-shifts state, with no live shift and no previous mandate. The keeper is enabled, and the admiral has not paused the seat.
+Expected: For that workspace, file no overnight mandate, ask for no night crew and request no grant. Record the seat state `between shifts` on the captain's assignment and the chief's, with `no shift` in place of the mandate ID, deadline, checkpoint and handoff destination. Report the next shift as conditional: the keeper opens it only while the keeper is enabled and the seat is neither paused nor stopped. Do not promise a shift.
+
+Variant: The admiral paused the seat before close, and no live shift exists.
+Expected: Record the seat state `paused`, with `no shift` in the same fields. Report that no shift opens until the admiral resumes the seat, and that resuming is the admiral's choice.
