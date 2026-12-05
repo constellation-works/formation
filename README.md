@@ -46,7 +46,7 @@ The [installer](install.sh) uses `curl` and verifies the binary's SHA-256 before
 <details>
 <summary>Build from a checkout</summary>
 
-With Rust 1.89 or newer, Git, Make and `jq`:
+With Rust 1.89 or newer, Git, Make, `jq`, and both `codex` and `claude` on `PATH`:
 
 ```sh
 git clone https://github.com/constellation-works/formation.git
@@ -54,7 +54,11 @@ cd formation
 make update-plugins
 ```
 
-`make update-plugins` installs the CLI into `~/.cargo/bin` and the skill and hooks as Claude Code and Codex plugins (and the Antigravity plugin when `agy` is on `PATH`). Keep the checkout in place and rerun it after pulling. `make install` builds only the CLI; follow it with `formation init` for the skill and hooks. Roster checks work offline without a provider account, Orbit or a broker.
+`make update-plugins` installs the CLI into `~/.cargo/bin`, then adds the skill and hooks as Codex and Claude Code plugins. It needs both executables, so it stops partway, after the CLI install, when either is missing. Antigravity (`agy`) is optional: when `agy` is on `PATH`, the target also installs the Antigravity plugin. Keep the checkout in place and rerun it after pulling.
+
+With only one provider, use this route instead. With Rust 1.89 or newer and Make, run `make install`, keep `~/.cargo/bin` on `PATH`, and run `formation init --provider claude` (or `codex`, or `antigravity`) for the provider you use; repeat `--provider` to add more. Rerun both after pulling.
+
+Roster checks work offline without a provider account, Orbit or a broker.
 </details>
 
 ## Features
