@@ -141,6 +141,9 @@ resident:                    # close-out step 4, for a workspace without a seat:
       task tagged resident with resident/mandate.json), with the defaults above unless the admiral
       named something else. Write the artifact from a file under the checkout's `.orbit/tmp/`
       with `orbit.task.artifact` action `put` and `sourcePath`.
+    - Raise a question for the admiral as an Orbit decision request with `orbit.decision`
+      action `raise`. A warn notice is only for a right the resident lacks; it does not deliver
+      questions to the admiral, so never use one to ask a question.
     - Request the grant with `orbit resident grant`, quoting the admiral's words. It raises a
       decision that only the admiral answers.
     - Give the admiral the one command that enables the cycle routine. An agent session is refused
