@@ -197,6 +197,117 @@ fn check_terminal_guard_keeps_the_color_and_format_variables_in_the_output_layer
     );
 }
 
+/// Runs `scripts/check-architecture-map.sh` over a throwaway workspace whose only crate is `demo`.
+/// `targets` is appended to the crate manifest, `files` are written under the workspace root and
+/// `architecture` becomes its `ARCHITECTURE.md`.
+fn architecture_map_over(
+    targets: &str,
+    files: &[(&str, &str)],
+    architecture: &str,
+) -> std::process::Output {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let script = copy_script("check-architecture-map.sh", root);
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/demo\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    // The script runs `cargo metadata --locked`, which needs a lockfile that matches the manifests.
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("crates/demo")).unwrap();
+    fs::write(
+        root.join("crates/demo/Cargo.toml"),
+        format!("[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n{targets}"),
+    )
+    .unwrap();
+    for (name, text) in files {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    fs::write(root.join("ARCHITECTURE.md"), architecture).unwrap();
+    run_script(&script)
+}
+
+#[test]
+fn check_architecture_map_rejects_a_stale_path_that_only_suffixes_a_real_file() {
+    // `store.rs` is a character suffix of `room_store.rs`, not one of its path segments.
+    let out = architecture_map_over(
+        "",
+        &[
+            ("crates/demo/src/lib.rs", "//! The demo crate.\n"),
+            ("crates/demo/src/room_store.rs", "//! The room store.\n"),
+        ],
+        "## `demo` - demo crate\n\nSee `room_store.rs` and the stale `store.rs`.\n",
+    );
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("crate 'demo' documents path `store.rs` which does not exist"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn check_architecture_map_accepts_documented_paths_on_a_path_segment_boundary() {
+    let out = architecture_map_over(
+        "",
+        &[
+            ("crates/demo/src/lib.rs", "//! The demo crate.\n"),
+            ("crates/demo/src/room_store.rs", "//! The room store.\n"),
+        ],
+        "## `demo` - demo crate\n\nSee `room_store.rs` and `demo/src/room_store.rs`.\n",
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn check_architecture_map_excludes_a_custom_bin_root_from_top_level_modules() {
+    let out = architecture_map_over(
+        "[[bin]]\nname = \"helper\"\npath = \"src/custom_bin.rs\"\n",
+        &[
+            ("crates/demo/src/lib.rs", "//! The demo crate.\n"),
+            (
+                "crates/demo/src/custom_bin.rs",
+                "//! A custom bin root.\nfn main() {}\n",
+            ),
+        ],
+        "## `demo` - demo crate\n\nNo modules yet.\n",
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn check_architecture_map_still_requires_a_doc_comment_on_a_custom_bin_root() {
+    let out = architecture_map_over(
+        "[[bin]]\nname = \"helper\"\npath = \"src/custom_bin.rs\"\n",
+        &[
+            ("crates/demo/src/lib.rs", "//! The demo crate.\n"),
+            ("crates/demo/src/custom_bin.rs", "fn main() {}\n"),
+        ],
+        "## `demo` - demo crate\n\nNo modules yet.\n",
+    );
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("crates/demo/src/custom_bin.rs lacks a first-line `//!` doc comment"),
+        "{stderr}"
+    );
+}
+
 /// Runs `cargo clippy` over a throwaway library whose only configuration is this repository's
 /// `clippy.toml` and the print-macro denials of its workspace lint table.
 fn clippy_over(files: &[(&str, &str)]) -> std::process::Output {
