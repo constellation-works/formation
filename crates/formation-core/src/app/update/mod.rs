@@ -118,6 +118,8 @@ pub enum Action {
     Current,
     /// `--check`: the executable would be replaced.
     WouldReplace,
+    /// `--check`: the target platform checksum is absent, so availability is unverified.
+    TargetUnverified,
     /// `--check`: npm would install the target.
     WouldNpmInstall,
     /// Replaced by the verified release asset.
@@ -452,11 +454,19 @@ fn replace(
         return Ok(());
     }
     report.owner = Owner::Release;
+    let expected = expected_digest(cmd.host, curl, target, asset)?;
     if cmd.check {
-        report.action = Action::WouldReplace;
+        if expected.is_some() {
+            report.action = Action::WouldReplace;
+        } else {
+            report.action = Action::TargetUnverified;
+            report.next.push(format!(
+                "v{target} has no published platform checksum; target availability is unverified and nothing was written."
+            ));
+        }
         return Ok(());
     }
-    let expected = expected_digest(cmd.host, curl, target, asset)?.ok_or_else(|| {
+    let expected = expected.ok_or_else(|| {
         failed(
             "update_resolve",
             format!("v{target} has no published {asset}"),

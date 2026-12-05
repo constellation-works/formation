@@ -33,6 +33,10 @@ fn human(report: &Report) -> ExitCode {
             "{} -> {}: would download, verify and replace",
             report.current, report.target
         ),
+        Action::TargetUnverified => format!(
+            "{} -> {}: target availability unverified",
+            report.current, report.target
+        ),
         Action::WouldNpmInstall => format!(
             "{} -> {}: would run `{}`",
             report.current,
