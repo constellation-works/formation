@@ -589,17 +589,26 @@ fn update_materializes_deferred_npm_binary_and_converges_providers() {
         )
         .as_bytes(),
     );
+    // POSIX-sh stand-ins for the package wrapper and its installer: the real ones need Node.js,
+    // which the general Rust gate does not provision. The real wrapper's lazy install is checked
+    // by `npm test --prefix npm` in the `smoke npm install` workflow.
     executable(
         &package.join("bin/formation.js"),
-        include_bytes!("../../../npm/bin/formation.js"),
+        concat!(
+            "#!/bin/sh\n",
+            "here=${0%/*}\n",
+            "[ -x \"$here/../binaries/formation\" ] || \"$here/../scripts/install-binary.sh\" || exit 1\n",
+            "exec \"$here/../binaries/formation\" \"$@\"\n"
+        )
+        .as_bytes(),
     );
     executable(
-        &package.join("scripts/install-binary.js"),
+        &package.join("scripts/install-binary.sh"),
         concat!(
-            "const fs = require('node:fs'); const path = require('node:path');\n",
-            "const dest = path.join(__dirname, '../binaries/formation');\n",
-            "fs.copyFileSync(path.join(process.env.HOME, 'target-formation'), dest);\n",
-            "fs.chmodSync(dest, 0o755);\n"
+            "#!/bin/sh\n",
+            "here=${0%/*}\n",
+            "cp \"$HOME/target-formation\" \"$here/../binaries/formation\"\n",
+            "chmod 755 \"$here/../binaries/formation\"\n"
         )
         .as_bytes(),
     );
@@ -610,14 +619,8 @@ fn update_materializes_deferred_npm_binary_and_converges_providers() {
         package.display()
     );
     executable(&root.bin().join("npm"), npm.as_bytes());
-    let path = format!(
-        "{}:{}",
-        root.bin().display(),
-        std::env::var("PATH").unwrap()
-    );
     let output = root
         .command(&binary)
-        .env("PATH", path)
         .args(["update", "--version", "9.9.9", "--json"])
         .output()
         .unwrap();
