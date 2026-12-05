@@ -61,11 +61,9 @@ formation request open --class <class> --record <task-or-pull-request> \
   --ask "<one sentence>" --option "a: …" --option "b: …" --recommend a [--blocking]
 ```
 
-- Captain, advisor and aide requests route to the chief. An explicit `reports_to` must name a chief; without one, the sole chief in the applied roster is used. No chief yields `chief_required`, multiple chiefs with no explicit parent yield `chief_ambiguous`, and a non-chief parent yields `request_parent_not_chief`.
-- For a routed request, other non-chief ranks, such as sergeant, lieutenant, sentry, specialist or worker, require an explicit parent. Without `reports_to`, `request open` returns `request_parent_required` and stores neither the request nor mail. Set the seat's `"reports_to": "<parent-seat>"` in the version 2 roster, apply it with `formation roster apply --room <room> < roster.json`, then retry `request open`.
-- A non-chief seat that currently holds a request also needs `reports_to` to pass it. Without one, `request pass` returns `request_parent_required` and leaves the request and mail unchanged. Add the parent's seat name as `reports_to` in the holder's version 2 roster entry, apply the roster with `formation roster apply --room <room> < roster.json`, then retry `request pass <request>`.
-- A chief's own request uses its `reports_to` parent when set; a parentless chief's own request waits on the admiral. Parentless routed opens from other non-chief ranks (such as sergeant, lieutenant, sentry, specialist or worker) are refused; captain, advisor and aide instead use the chief routing above.
-- A chief handles first a request routed to it or already held by it. If it cannot settle a request it holds, it passes it to its `reports_to` parent when set, or to the admiral when it has no parent, with `formation request pass <request>`. An authorized `--settle <option>` uses the asker's own effective authority, is not routed, and needs no parent.
+- Who holds the request, and what `request pass` does for a seat that holds one, is in the [request routing table](https://github.com/constellation-works/formation/blob/agent-main/docs/design/delegated-authority/2_design.md#request-routing-table). It comes from the CLI's behavior; do not infer a holder from a rank.
+- A routing refusal (`chief_required`, `chief_ambiguous`, `request_parent_not_chief` or `request_parent_required`) stores neither the request nor mail, and a refused `request pass` leaves the request and mail unchanged. For `request_parent_required`, set the seat's `"reports_to": "<parent-seat>"` in the version 2 roster, apply it with `formation roster apply --room <room> < roster.json`, then retry the refused command.
+- An authorized `--settle <option>` uses the asker's own effective authority, is not routed, and needs no parent.
 
 ## Answer and read the room
 

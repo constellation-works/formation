@@ -201,16 +201,12 @@ with `unknown_workspace`, leaving the request and mail unchanged. `--settle` and
 unchanged. The holder receives one envelope as ordinary room mail. With `--settle <label>`,
 the asker instead uses their own effective authority to open and settle in one step.
 
-The chief holds every request a captain, advisor or aide opens. An explicit `reports_to`
-is honored when it names a chief seat; with none, the sole chief in the applied roster
-holds it. `open` is refused, leaving the request and mail unchanged, with `chief_required`
-when the roster has no chief, `chief_ambiguous` when it has several and the asker names
-none, and `request_parent_not_chief` when the asker's parent is not a chief seat. Other
-seats (a sergeant, a lieutenant, a worker) keep their `reports_to` as holder; one with no
-`reports_to` is refused with `request_parent_required`, leaving the request and mail
-unchanged, and can retry once the roster gives it a parent. A chief's request with no parent
-waits on the admiral. `--settle` needs no holder and is not routed. Requests opened before
-this check with no holder stay readable.
+Who holds an opened request is in the
+[request routing table](design/delegated-authority/2_design.md#request-routing-table),
+which is checked against the CLI's behavior. A routing refusal (`chief_required`,
+`chief_ambiguous`, `request_parent_not_chief` or `request_parent_required`) leaves the
+request and mail unchanged; fix the roster and retry. `--settle` needs no holder and is not
+routed. Requests opened before this check with no holder stay readable.
 
 `advise` adds a recommendation and explanation without changing the state or holder.
 `settle` requires a covering entry for the calling seat, class and request workspace.
@@ -232,12 +228,10 @@ Overturned settlements remain visible in `show` and `list --settled-by`.
 
 `carry --from <room>` copies open requests into the current room with their IDs and history. It skips existing IDs and settled requests. Holders missing from the new roster map to its chief, while requests held by `admiral` stay with the admiral and get one envelope in the new room's admiral mailbox, so they appear in both admiral views. Source-room mail is untouched.
 
-`pass` requires the current holder and sends the request to that seat's parent. A non-chief
-holder with no `reports_to` is refused with `request_parent_required`, leaving the request and
-mail unchanged. Add the parent seat name as `reports_to` on that holder in the version 2 roster,
-apply the roster with `formation roster apply --room <room> < roster.json`, then retry
-`formation request pass <request>`. A pass by the chief (no parent) sets the admiral's seat as
-holder and stores one envelope in the admiral's mailbox naming the request. Use
+`pass` requires the current holder and moves the request as the
+[routing table](design/delegated-authority/2_design.md#request-routing-table) shows. A refused
+pass leaves the request and mail unchanged. A pass that reaches the admiral stores one envelope in
+the admiral's mailbox naming the request. Use
 `--recommend <label>` to add advice while passing. `--note` is optional with a recommendation.
 Seat-entered request notifications use normal room mail. If a recipient seat has yet to join,
 the change is refused and can be retried after it joins. Admiral notifications are stored for

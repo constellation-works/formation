@@ -1,0 +1,14 @@
+| Seat | `reports_to` | `request open` holder | `request pass` holder |
+| --- | --- | --- | --- |
+| chief | none | `admiral` | `admiral` |
+| chief | `upper-chief` | `upper-chief` | `upper-chief` |
+| captain | none | `chief` | refused `request_parent_required` |
+| captain | `chief` | `chief` | `chief` |
+| advisor | none | `chief` | refused `request_parent_required` |
+| advisor | `chief` | `chief` | `chief` |
+| aide | none | `chief` | refused `request_parent_required` |
+| aide | `chief` | `chief` | `chief` |
+| lieutenant | none | refused `request_parent_required` | refused `request_parent_required` |
+| lieutenant | `chief` | `chief` | `chief` |
+| worker | none | refused `request_parent_required` | refused `request_parent_required` |
+| worker | `chief` | `chief` | `chief` |
