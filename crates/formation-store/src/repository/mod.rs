@@ -183,3 +183,6 @@ impl Tx<'_> {
         Watch { conn: self.conn }
     }
 }
+
+#[cfg(test)]
+mod tests;
