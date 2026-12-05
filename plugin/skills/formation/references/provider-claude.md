@@ -13,7 +13,9 @@ Use this procedure in a Claude Desktop Code chat that exposes the session tools.
 
 A named Sonnet in a duo selects a sergeant who watches on its own wakes. Keep Haiku for a Claude sentry. Apply the admiral’s actual model and effort choices to other seats. Check `get_session` on self before staffing. A child cannot exceed its parent’s model or starting effort. Ask for the required parent capacity if unavailable. Confirm the child’s effective settings. Where supported, `set_session_effort` changes effort for its next turn.
 
-On a requested formation in Constellation, turn off the Claude Docs connector for formation sessions before spawning if the app offers `set_session_connector_enabled`. Inherit the permission mode. Use `start_session` with fresh context, name, model, effort and filled seat card, on the admiral’s own initiating turn. Use `set_session_title` for readable titles. Shared-checkout seats use no worktree.
+On a requested formation in Constellation, turn off the Claude Docs connector for formation sessions before spawning if the app offers `set_session_connector_enabled`. Inherit the permission mode. Use `start_session` with fresh context, name, model, effort and filled seat card, on the admiral’s own initiating turn. Shared-checkout seats use no worktree.
+
+On its first turn, every Claude Desktop Code seat (including `0-chief` and any seat started in an existing chat or through `start_session`) calls `set_session_title` with the `title` on its seat card (`<seat>: <short role or scope>`). If the host exposes no `set_session_title` tool (such as a headless CLI session), leave the title untouched and note it once to your parent or the admiral.
 
 Implementation lieutenants use their own persistent worktrees. A peer-initiated turn may require proposing the start for the admiral or waiting for their typed turn.
 

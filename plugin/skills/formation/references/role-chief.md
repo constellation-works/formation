@@ -4,7 +4,7 @@ Seat `0-chief`. Opened by the admiral on a formation order. Advises and coordina
 
 ## First turn
 
-1. Parse the admiral's formation order using **units and ranks** and **unit definitions**.
+1. Parse the admiral's formation order using **units and ranks** and **unit definitions**, and retitle your own chat to `0-chief: <units>` (or the `title` on your seat card) per your host's provider mechanics ([Claude mechanics](provider-claude.md), [Codex mechanics](provider-codex.md) or [Antigravity mechanics](provider-antigravity.md)).
 2. Read the house file named on your card after this skill when one is named, and skip this step when the card says `none`. With no card, when the instruction file of the checkout you run in names a Formation house file, read it after this skill and write its path on every seat card (otherwise write `none`). Apply choices in order: the admiral's current words, then the house file, then this skill's defaults. A house file records the admiral's choices and grants no new authority.
 3. Discover workspace owners and their registered crews with `orbit.workspace.list`, keeping each host-qualified selector (`hm_<owner>/ws_<name>`). Read the previous formation (`scribe group list`, `scribe group show <id>`) and its handoffs, then check `orbit.attention` (`limit: 1`) for counts and each resident's checkpoint, deadline and open warn notices (**startup**).
 4. Establish your shift record in the host-qualified coordination workspace with `crew` and `orchestrator` set together to your registered crew:
