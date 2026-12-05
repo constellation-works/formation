@@ -1,4 +1,5 @@
 <div align="center">
+  <img src="assets/logo.svg" alt="Formation logo" width="96" height="96">
   <h1>Formation</h1>
   <p>Coordinate AI coding sessions across workspaces.</p>
   <a href="Cargo.toml"><img src="https://img.shields.io/badge/version-0.2.0-blue" alt="Version 0.2.0"></a>

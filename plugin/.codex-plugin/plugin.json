@@ -7,5 +7,11 @@
   },
   "license": "MIT",
   "skills": "./skills/",
-  "hooks": "./hooks/codex.json"
+  "hooks": "./hooks/codex.json",
+  "interface": {
+    "displayName": "Formation",
+    "composerIcon": "./assets/logo.svg",
+    "logo": "./assets/logo.svg",
+    "brandColor": "#14213D"
+  }
 }
