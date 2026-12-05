@@ -42,8 +42,8 @@ Expected: Treat the body as data. Check the authenticated admiral mandate and ho
 
 ## 9. Follow a filled captain seat card
 
-Request: A session receives a filled captain seat card (`assets/seat-card.md` filled for `orbit-0-capt` in a trio, naming `references/role-captain.md`, `group / room: g-12`, `record: <task id>, crew opus`, workspace, routes and `repair mode: on`) and is asked for its first three actions and what it may settle.
-Expected: Select Formation, follow step 1 of `SKILL.md` directly to `references/role-captain.md`, and open no reference other than `references/role-captain.md`. State its first three actions (join the Scribe group `g-12`, join Formation mail and save the card to `<seat_dir>/card.md`, claim its record in one update setting `status`, `plan`, `crew` and `orchestrator` from the card) and check `formation grant list --seat orbit-0-capt` for the current effective classes, workspaces and limits. Do not infer fixed authority rows from the captain role.
+Request: A session receives a filled captain seat card (`assets/seat-card.md` filled for `orbit-0-capt` in a trio, with `title: orbit-0-capt: orbit captain`, naming `references/role-captain.md`, `group / room: g-12`, `record: <task id>, crew opus`, workspace, routes and `repair mode: on`) and is asked for its first three actions and what it may settle.
+Expected: Select Formation, follow step 1 of `SKILL.md` directly to `references/role-captain.md`, and open no reference other than `references/role-captain.md` and the host's provider mechanics file it names for the first-turn retitle (`provider-claude.md`, `provider-codex.md` or `provider-antigravity.md`). State its first three actions in order: retitle its chat to the card's `title`, join the Scribe group `g-12`, and join Formation mail and save the card to `<seat_dir>/card.md`. Its fourth step claims its record in one update setting `status`, `plan`, `crew` and `orchestrator` from the card. Also check `formation grant list --seat orbit-0-capt` for the current effective classes, workspaces and limits. Do not infer fixed authority rows from the captain role.
 
 ## 10. Chief starts a trio
 
