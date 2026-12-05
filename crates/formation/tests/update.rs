@@ -123,10 +123,33 @@ fn update_check_reports_without_changing_anything() {
     Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
         .check("output/update-check.json", &text)
         .unwrap();
+    let entries: Vec<_> = std::fs::read_dir(binary.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(entries, ["formation"]);
     assert!(!root.home().join(".formation").exists());
     assert_eq!(
         std::fs::read(&binary).unwrap(),
         std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap()
+    );
+}
+
+/// The human report does not promise to replace an unverified target.
+#[test]
+fn update_check_marks_missing_target_unverified_for_humans() {
+    let (root, binary) = installed();
+    let output = update(&root, &binary, &["--check", "--version", "0.0.1"]);
+    assert!(output.status.success(), "{output:?}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("target availability unverified"), "{text}");
+    assert!(
+        text.contains("has no published platform checksum"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("would download, verify and replace"),
+        "{text}"
     );
 }
 
@@ -337,6 +360,7 @@ fn update_check_writes_nothing_beside_the_binary() {
     assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["action"], "would_replace");
+    assert!(report["next"].as_array().unwrap().is_empty());
     let entries: Vec<_> = std::fs::read_dir(&dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name())

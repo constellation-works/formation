@@ -1,1 +1,1 @@
-{"action":"would_replace","binary":"<binary>","changed":false,"current":"<version>","next":[],"owner":"release","target":"0.0.1"}
+{"action":"target_unverified","binary":"<binary>","changed":false,"current":"<version>","next":["v0.0.1 has no published platform checksum; target availability is unverified and nothing was written."],"owner":"release","target":"0.0.1"}
