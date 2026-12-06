@@ -18,7 +18,12 @@ pub(super) struct Reopen {
     admiral: bool,
 }
 
-pub(super) fn run(env: &Env, args: Reopen, queue: &dyn Fn(&str) -> bool, json: bool) -> ExitCode {
+pub(super) fn run(
+    env: &Env,
+    args: Reopen,
+    queue: &dyn Fn(&str) -> bool,
+    format: output::RequestFormat,
+) -> ExitCode {
     let cmd = Command::Change {
         change: Change::Existing {
             id: args.id,
@@ -28,5 +33,5 @@ pub(super) fn run(env: &Env, args: Reopen, queue: &dyn Fn(&str) -> bool, json: b
         },
         queue,
     };
-    request::exec(env, cmd, |result| output::request(result, json))
+    request::exec(env, cmd, |result| output::request(result, format))
 }

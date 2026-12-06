@@ -36,7 +36,12 @@ pub(super) struct Open {
     settle: Option<String>,
 }
 
-pub(super) fn run(env: &Env, args: Open, queue: &dyn Fn(&str) -> bool, json: bool) -> ExitCode {
+pub(super) fn run(
+    env: &Env,
+    args: Open,
+    queue: &dyn Fn(&str) -> bool,
+    format: output::RequestFormat,
+) -> ExitCode {
     let cmd = Command::Change {
         change: Change::Open(request::Open {
             class: args.class,
@@ -50,5 +55,5 @@ pub(super) fn run(env: &Env, args: Open, queue: &dyn Fn(&str) -> bool, json: boo
         }),
         queue,
     };
-    request::exec(env, cmd, |result| output::request(result, json))
+    request::exec(env, cmd, |result| output::request(result, format))
 }
