@@ -1111,19 +1111,52 @@ fn process_guard_signals_only_the_process_it_verified() {
     use std::os::unix::process::ExitStatusExt;
     use support::{ProcessGuard, ProcessState};
     let root = TempRoot::new("FORMATION").unwrap();
-    let bystander = sleeper();
+    let live = ProcessGuard::new(root.path().join("live.pid"));
+    let script = format!(
+        "import os, signal\n{}\nrecord_identity(os.environ['PIDFILE'])\nsignal.pause()\n",
+        support::RECORD_IDENTITY_PY
+    );
+    let mut bystander = SpawnedChild::spawn(
+        Command::new(support::python3())
+            .args(["-c", &script])
+            .env("PIDFILE", live.path()),
+    );
+    bystander.until(Duration::from_secs(5), || live.pid());
     let stale = ProcessGuard::new(root.path().join("stale.pid"));
     stale.record_stale(bystander.pid());
     assert_eq!(stale.state(), ProcessState::Exited);
     drop(stale);
-    let live = ProcessGuard::new(root.path().join("live.pid"));
-    live.record(bystander.pid());
     // A stale identity sent nothing, and a live one is not exited.
     assert_eq!(live.state(), ProcessState::Running);
     assert!(!live.exited_within(Duration::from_millis(100)));
     drop(live);
     let output = bystander.wait_within(Duration::from_secs(5));
     assert_eq!(output.status.signal(), Some(libc::SIGKILL));
+}
+
+#[cfg(unix)]
+#[test]
+fn fixture_stop_after_exit_cannot_signal_another_process() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let path = root.path().join("old.pid");
+    let script = format!(
+        "import os, signal\n{}\nrecord_identity(os.environ['PIDFILE'])\nsignal.pause()\n",
+        support::RECORD_IDENTITY_PY
+    );
+    let mut fixture = SpawnedChild::spawn(
+        Command::new(support::python3())
+            .args(["-c", &script])
+            .env("PIDFILE", &path),
+    );
+    fixture.until(Duration::from_secs(5), || path.exists().then_some(()));
+    // The fixture exits and is reaped after validation, before the cleanup request.
+    fixture.kill().unwrap();
+    fixture.wait_within(Duration::from_secs(5));
+    let bystander = sleeper();
+    support::request_stop(&path);
+    let pid = libc::pid_t::try_from(bystander.pid()).unwrap();
+    // SAFETY: signal zero only queries the unreaped child owned by this test.
+    assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
 }
 
 #[cfg(unix)]

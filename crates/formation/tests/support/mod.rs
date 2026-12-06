@@ -42,6 +42,13 @@ def record_identity(path):
     with open(path + '.tmp', 'w') as f:
         f.write(f'{pid} {token}')
     os.replace(path + '.tmp', path)
+    # Only this fixture watches its private stop file; no PID is signalled by the guard.
+    import threading, time, signal
+    def watch_stop():
+        while not os.path.exists(path + '.stop'):
+            time.sleep(0.02)
+        os.kill(os.getpid(), signal.SIGKILL)
+    threading.Thread(target=watch_stop, daemon=True).start()
 "#;
 
 /// What a probe could say about a process identity.
@@ -78,9 +85,10 @@ enum Probe {
 /// A fixture helper can outlive the command that started it, and nothing but the product under
 /// test would otherwise reap it. The fixture writes its PID and start token to `path`, using
 /// [`RECORD_IDENTITY_PY`]. Every decision compares both: a live PID with another start token reads
-/// as exited, and dropping the guard signals only a process whose identity still matches and has
-/// not exited. A helper that is not the test's child has its parent or init reap it, and the
-/// fixtures bound its life with an alarm; the guard signals it and waits until it has exited.
+/// as exited. When the identity appears live, cleanup requests termination through the
+/// fixture's private stop file; the fixture
+/// signals itself. A replacement PID cannot receive that request. The fixtures also bound their
+/// life with an alarm; the guard waits until the recorded process has exited.
 #[cfg(unix)]
 #[allow(dead_code, reason = "only fixtures that fork helpers need this")]
 pub(crate) struct ProcessGuard(PathBuf);
@@ -166,10 +174,8 @@ impl ProcessGuard {
 #[cfg(unix)]
 impl Drop for ProcessGuard {
     fn drop(&mut self) {
-        if self.state() == ProcessState::Running
-            && let Some(identity) = self.identity()
-        {
-            kill_verified(&identity);
+        if self.state() == ProcessState::Running && self.identity().is_some() {
+            request_stop(&self.0);
             self.exited_within(Duration::from_secs(3));
         }
     }
@@ -360,6 +366,15 @@ pub(crate) struct OnTerminal {
     pub(crate) stderr: String,
 }
 
+/// Request that the fixture at this private path terminate itself. No PID is used.
+#[cfg(unix)]
+#[allow(dead_code, reason = "only fixtures that fork helpers need this")]
+pub(crate) fn request_stop(path: &Path) {
+    let mut stop = path.as_os_str().to_owned();
+    stop.push(".stop");
+    let _ = std::fs::write(PathBuf::from(stop), "");
+}
+
 /// Read a PID's start token and whether it has exited, from `/proc`.
 #[cfg(target_os = "linux")]
 fn probe(pid: libc::pid_t) -> Probe {
@@ -400,58 +415,6 @@ fn probe(pid: libc::pid_t) -> Probe {
             zombie: state.starts_with('Z'),
             token: fields.collect::<Vec<_>>().join(" "),
         },
-    }
-}
-
-/// Send SIGKILL to the process `identity` names, after checking that it still is that process.
-///
-/// On Linux a pidfd is opened first and the identity checked afterwards, so a PID reused in
-/// between reads as another process and the signal goes to the pidfd's process only.
-#[cfg(target_os = "linux")]
-fn kill_verified(identity: &Identity) {
-    // SAFETY: `pidfd_open` takes a PID and flags, and returns a descriptor this function owns.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, identity.pid, 0) };
-    let Ok(fd) = libc::c_int::try_from(fd) else {
-        return;
-    };
-    if fd < 0 {
-        return;
-    }
-    if let Probe::Present {
-        token,
-        zombie: false,
-    } = probe(identity.pid)
-        && token == identity.token
-    {
-        // SAFETY: `fd` is an open pidfd, and a null `siginfo` asks for the default.
-        let _ = unsafe {
-            libc::syscall(
-                libc::SYS_pidfd_send_signal,
-                fd,
-                libc::SIGKILL,
-                std::ptr::null::<libc::siginfo_t>(),
-                0,
-            )
-        };
-    }
-    // SAFETY: `fd` came from `pidfd_open` above and is closed once.
-    unsafe { libc::close(fd) };
-}
-
-/// Send SIGKILL to the process `identity` names, after checking that it still is that process.
-///
-/// This host has no pidfd, so a PID reused between the check and the signal is a remaining
-/// window.
-#[cfg(all(unix, not(target_os = "linux")))]
-fn kill_verified(identity: &Identity) {
-    if let Probe::Present {
-        token,
-        zombie: false,
-    } = probe(identity.pid)
-        && token == identity.token
-    {
-        // SAFETY: the identity was verified just now, and the process had not exited.
-        let _ = unsafe { libc::kill(identity.pid, libc::SIGKILL) };
     }
 }
 
