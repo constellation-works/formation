@@ -43,7 +43,7 @@ One room per formation lives at `~/.formation/rooms/<room>/`. `mail join` opens 
 
 ### Address
 
-`mail join` with no name asks scribe which seat the calling session holds in the open group. The group's id becomes the room and the seat's name becomes the address. Formation records the session's id beside the seat, so every later call and every hook finds the seat from the session id alone. Scribe is consulted at the join and nowhere else, and `--room` with `--as` replaces it outside a formation.
+`mail join` with no seat name asks scribe which seat the calling session holds in the open group. The group's id supplies the room, which `--room` can override on an unnamed join. The explicit form, `formation mail join <seat> --room <room>`, supplies both values directly and bypasses Scribe. Formation records the session's id beside the seat, so every later call and every hook finds the seat from the session id alone. Scribe is consulted only for unnamed joins, and only during the join.
 
 - **Checked on 2026-11-25:** in the chief's Claude desktop session, `CLAUDE_CODE_SESSION_ID` held the id that scribe lists for the `0-chief` seat. Hook input carries a `session_id` on both providers; trials 1 and 2 confirm it is the same id.
 - **The name is a label, not proof.** Any process under the account can pass `--as`. A message stays a request and never approval ([session network](../formation/references/network.md#rules), rules 1 and 2).
