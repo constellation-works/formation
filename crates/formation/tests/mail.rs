@@ -767,10 +767,20 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
     fixture("not json");
     expect_refusal(&join().output().unwrap(), "scribe_unavailable", None);
     std::fs::remove_file(&scribe).unwrap();
+    let missing = join().output().unwrap();
     expect_refusal(
-        &join().output().unwrap(),
+        &missing,
         "scribe_unavailable",
         Some("formation mail join <seat> --room <room>"),
+    );
+    let message = refusal_message(&missing, "scribe_unavailable");
+    assert!(
+        message.contains("failed to start scribe lookup"),
+        "{message}"
+    );
+    assert!(
+        message.contains(&std::io::Error::from_raw_os_error(libc::ENOENT).to_string()),
+        "{message}"
     );
     assert_eq!(
         run_ok(

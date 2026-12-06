@@ -233,8 +233,9 @@ impl RunningProcess {
         let mut child = match process.spawn() {
             Ok(child) => child,
             Err(error) => {
+                let name = if scribe { "scribe lookup" } else { "probe" };
                 return Err(ProbeOutput::Failed(format!(
-                    "failed to start probe: {error}"
+                    "failed to start {name}: {error}"
                 )));
             }
         };
@@ -316,8 +317,13 @@ impl RunningProcess {
 
             let now = Instant::now();
             if now >= probe_deadline {
+                let name = if self.scribe {
+                    "scribe lookup"
+                } else {
+                    "probe"
+                };
                 return Err(self.abort(ProbeOutput::Failed(format!(
-                    "probe timed out after {} seconds",
+                    "{name} timed out after {} seconds",
                     limits.probe_timeout.as_secs()
                 ))));
             }
@@ -343,7 +349,7 @@ impl RunningProcess {
 
     /// Turns an exited child's collected output into its outcome.
     fn collect(self, status: ExitStatus) -> ProbeOutput {
-        let streams = match collect_readers(&self.receiver) {
+        let streams = match collect_readers(&self.receiver, self.scribe) {
             Ok(streams) => streams,
             Err(message) => return ProbeOutput::Failed(message),
         };
@@ -422,7 +428,7 @@ pub(crate) fn run_scribe_process(process: ProcessCommand, limits: ProbeLimits) -
     }
 }
 
-fn run_with_policy(
+pub(super) fn run_with_policy(
     process: ProcessCommand,
     limits: ProbeLimits,
     cancelled: &dyn Fn() -> bool,
@@ -494,18 +500,26 @@ fn read_capped(
     }
 }
 
-fn collect_readers(
+pub(super) fn collect_readers(
     receiver: &mpsc::Receiver<(usize, io::Result<Vec<u8>>)>,
+    scribe: bool,
 ) -> Result<[Vec<u8>; 2], String> {
     let deadline = Instant::now() + DRAIN_TIMEOUT;
     let mut streams = [Vec::new(), Vec::new()];
 
     for _ in 0..2 {
         let remaining = deadline.saturating_duration_since(Instant::now());
-        let (index, result) = receiver
-            .recv_timeout(remaining)
-            .map_err(|_| "timed out draining probe output".to_owned())?;
-        streams[index] = result.map_err(|error| error.to_string())?;
+        let (index, result) = receiver.recv_timeout(remaining).map_err(|_| {
+            let name = if scribe { "scribe lookup" } else { "probe" };
+            format!("timed out draining {name} output")
+        })?;
+        streams[index] = result.map_err(|error| {
+            if scribe {
+                format!("failed to read scribe lookup output: {error}")
+            } else {
+                error.to_string()
+            }
+        })?;
     }
 
     Ok(streams)
