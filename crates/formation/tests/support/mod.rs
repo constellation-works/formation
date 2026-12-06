@@ -14,6 +14,10 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 pub(crate) const PYTHON3_ENV: &str = "FORMATION_TEST_PYTHON3";
 
+/// Maximum bytes retained from each pipe by the Unix child wait helper.
+#[cfg(unix)]
+pub(crate) const MAX_CAPTURED_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
+
 /// Python that records the calling process's identity, for a fixture to run as
 /// `record_identity(path)`.
 ///
@@ -266,15 +270,30 @@ impl SpawnedChild {
         let start = Instant::now();
         loop {
             let mut progressed = false;
-            for (pipe, bytes, open) in [
-                (&mut stdout as &mut dyn Read, &mut out, &mut stdout_open),
-                (&mut stderr as &mut dyn Read, &mut err, &mut stderr_open),
+            for (name, pipe, bytes, open) in [
+                (
+                    "stdout",
+                    &mut stdout as &mut dyn Read,
+                    &mut out,
+                    &mut stdout_open,
+                ),
+                (
+                    "stderr",
+                    &mut stderr as &mut dyn Read,
+                    &mut err,
+                    &mut stderr_open,
+                ),
             ] {
                 if *open {
                     let mut buffer = [0; 8192];
                     match pipe.read(&mut buffer) {
                         Ok(0) => *open = false,
                         Ok(count) => {
+                            if count > MAX_CAPTURED_OUTPUT_BYTES - bytes.len() {
+                                panic!(
+                                    "child {name} output exceeded the {MAX_CAPTURED_OUTPUT_BYTES}-byte capture limit"
+                                );
+                            }
                             bytes.extend_from_slice(&buffer[..count]);
                             progressed = true;
                         }
