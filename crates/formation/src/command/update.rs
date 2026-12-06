@@ -7,7 +7,7 @@ use formation_core::app::watch::{ProbeLimits, ProbeOutput};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, ExitCode};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::common::probe::{SignalGuard, run_process, stop_requested};
 use crate::output;
@@ -147,23 +147,54 @@ impl Host for Children<'_> {
     }
 
     fn fetch(&self, curl: &Path, url: &str) -> Result<Option<Vec<u8>>, String> {
-        let mut process = self.curl(curl, false);
-        process.args(["--write-out", "\n%{http_code}"]).arg(url);
-        let out =
-            child(process, FETCH_TIMEOUT).map_err(|why| format!("could not fetch {url}: {why}"))?;
-        let split = out
-            .iter()
-            .rposition(|byte| *byte == b'\n')
-            .ok_or_else(|| format!("could not fetch {url}: no HTTP status"))?;
-        let (body, status) = (&out[..split], &out[split + 1..]);
-        match status {
-            b"200" => Ok(Some(body.to_vec())),
-            b"404" => Ok(None),
-            other => Err(format!(
-                "could not fetch {url}: HTTP {}",
-                String::from_utf8_lossy(other)
-            )),
+        // A pipe cannot be rewound by curl between retries. Run each attempt separately so
+        // a transient error body cannot be mistaken for the final checksum.
+        let deadline = Instant::now() + FETCH_TIMEOUT;
+        for attempt in 0..=3 {
+            let mut process = self.curl(curl, false);
+            process
+                .args(["--retry", "0", "--write-out", "\n%{http_code}"])
+                .arg(url);
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match child(process, remaining) {
+                Ok(out) => {
+                    let split = out
+                        .iter()
+                        .rposition(|byte| *byte == b'\n')
+                        .ok_or_else(|| format!("could not fetch {url}: no HTTP status"))?;
+                    let (body, status) = (&out[..split], &out[split + 1..]);
+                    match status {
+                        b"200" => return Ok(Some(body.to_vec())),
+                        b"404" => return Ok(None),
+                        b"408" | b"429" | b"500" | b"502" | b"503" | b"504" if attempt < 3 => {}
+                        other => {
+                            return Err(format!(
+                                "could not fetch {url}: HTTP {}",
+                                String::from_utf8_lossy(other)
+                            ));
+                        }
+                    }
+                }
+                Err(why) if attempt == 3 || stop_requested() => {
+                    return Err(format!("could not fetch {url}: {why}"));
+                }
+                Err(_) => {}
+            }
+            let delay = Duration::from_secs(1 << attempt);
+            if deadline.saturating_duration_since(Instant::now()) <= delay {
+                return Err(format!("could not fetch {url}: timed out"));
+            }
+            let until = Instant::now() + delay;
+            while Instant::now() < until {
+                if stop_requested() {
+                    return Err(format!("could not fetch {url}: cancelled"));
+                }
+                std::thread::sleep(
+                    Duration::from_millis(50).min(until.saturating_duration_since(Instant::now())),
+                );
+            }
         }
+        unreachable!("the final attempt always returns")
     }
 
     fn download(&self, curl: &Path, url: &str, dest: &Path) -> Result<(), String> {

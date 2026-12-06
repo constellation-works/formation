@@ -135,6 +135,84 @@ fn update_check_reports_without_changing_anything() {
     );
 }
 
+/// A transient response body must not contaminate the recovered target checksum.
+#[test]
+fn update_check_retries_target_checksum_without_reusing_the_error_body() {
+    for valid in [true, false] {
+        let (root, binary) = installed();
+        let built = std::fs::read(&binary).unwrap();
+        let checksum = sha256(NEW_RELEASE.as_bytes());
+        release(
+            &root.home(),
+            "9.9.9",
+            NEW_RELEASE.as_bytes(),
+            if valid { &checksum } else { "invalid" },
+        );
+        let curl = FAKE_CURL.replace(
+            "if [ -n \"$out\" ]; then",
+            concat!(
+                "if [ \"${file#*v9.9.9/}\" != \"$file\" ] && ",
+                "[ -z \"$out\" ] && [ ! -e \"$HOME/retried\" ]; then\n",
+                "    : > \"$HOME/retried\"; printf 'temporary failure\\n503'; exit 0\n",
+                "fi\n",
+                "[ -n \"$out\" ] && : > \"$HOME/downloaded\"\n",
+                "if [ -n \"$out\" ]; then"
+            ),
+        );
+        executable(&root.bin().join("curl"), curl.as_bytes());
+        let output = update(&root, &binary, &["--check", "--version", "9.9.9", "--json"]);
+        assert!(root.home().join("retried").exists());
+        if valid {
+            assert!(output.status.success(), "{output:?}");
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(report["action"], "would_replace");
+            assert_eq!(report["changed"], false);
+        } else {
+            assert!(!output.status.success(), "{output:?}");
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["code"], "update_checksum");
+        }
+        assert!(!root.home().join("downloaded").exists());
+        assert_eq!(std::fs::read(&binary).unwrap(), built);
+    }
+}
+
+/// Missing and unreachable target checksums leave the installed release untouched.
+#[test]
+fn update_check_missing_or_unreachable_target_does_not_download() {
+    for unreachable in [false, true] {
+        let (root, binary) = installed();
+        let built = std::fs::read(&binary).unwrap();
+        let target_failure = if unreachable {
+            "echo 'connection failed' >&2; exit 6"
+        } else {
+            "printf 'Not Found\\n404'; exit 0"
+        };
+        let curl = FAKE_CURL.replace(
+            "if [ -n \"$out\" ]; then",
+            &format!(
+                "[ -n \"$out\" ] && : > \"$HOME/downloaded\"\n\
+                 case \"$file\" in */v9.9.9/*.sha256) {target_failure};; esac\n\
+                 if [ -n \"$out\" ]; then"
+            ),
+        );
+        executable(&root.bin().join("curl"), curl.as_bytes());
+        let output = update(&root, &binary, &["--check", "--version", "9.9.9", "--json"]);
+        if unreachable {
+            assert!(!output.status.success(), "{output:?}");
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["code"], "update_download");
+        } else {
+            assert!(output.status.success(), "{output:?}");
+            let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(report["action"], "target_unverified");
+            assert_eq!(report["changed"], false);
+        }
+        assert!(!root.home().join("downloaded").exists());
+        assert_eq!(std::fs::read(&binary).unwrap(), built);
+    }
+}
+
 /// A malformed `--version` is a usage error: exit 2 in both modes, without
 /// consulting the release host or changing any state.
 #[test]
