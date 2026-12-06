@@ -762,6 +762,10 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
         "scribe_unavailable",
         Some("formation mail join <seat> --room <room>"),
     );
+    let message = refusal_message(&failed, "scribe_unavailable");
+    assert!(message.contains("failed"), "{message}");
+    fixture("not json");
+    expect_refusal(&join().output().unwrap(), "scribe_unavailable", None);
     std::fs::remove_file(&scribe).unwrap();
     expect_refusal(
         &join().output().unwrap(),
@@ -776,6 +780,61 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
         )["seat"],
         "captain"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn scribe_capture_refuses_overflow_and_sweeps_pipe_holders() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.path().join("home");
+    let bin = root.path().join("scribe-bin");
+    std::fs::create_dir(&bin).unwrap();
+    let scribe = bin.join("scribe");
+    let fixture = |body: &str| {
+        std::fs::write(&scribe, format!("#!/usr/bin/python3\n{body}\n")).unwrap();
+        std::fs::set_permissions(&scribe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let join = || {
+        let mut cmd = formation_with_home(&root, &home);
+        cmd.env("PATH", &bin)
+            .env("CLAUDE_CODE_SESSION_ID", "session-one")
+            .args(["mail", "join"]);
+        cmd
+    };
+    for (stream, size) in [("stdout", 4 * 1024 * 1024 + 1), ("stderr", 64 * 1024 + 1)] {
+        fixture(&format!(
+            "import sys\nsys.{stream}.buffer.write(b'x' * {size})"
+        ));
+        expect_refusal(
+            &join().output().unwrap(),
+            "scribe_unavailable",
+            Some("exceeded"),
+        );
+        assert!(!home.join("rooms").exists());
+        assert!(!home.join("sessions").exists());
+    }
+    // The leader waits until its child holds both inherited streams before exiting.
+    // Successful JSON collection requires the supervisor to close those streams first.
+    fixture(
+        r#"import os, sys, time
+r, w = os.pipe()
+if os.fork() == 0:
+    os.close(r)
+    os.write(w, b'x')
+    os.close(w)
+    time.sleep(30)
+    os._exit(0)
+os.close(w)
+os.read(r, 1)
+os.close(r)
+sys.stdout.write('{"items":[{"id":"shift","closed":null,'
+                 '"seats":[{"name":"captain","transcripts":["session-one"]}]}]}')"#,
+    );
+    let start = std::time::Instant::now();
+    assert_eq!(run_ok(&mut join())["seat"], "captain");
+    assert!(start.elapsed() < Duration::from_secs(8));
+    assert!(home.join("rooms/shift/inbox.sqlite3").exists());
 }
 
 #[test]
