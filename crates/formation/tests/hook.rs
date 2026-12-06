@@ -871,16 +871,12 @@ fn hook_accepts_json_at_the_stdin_limit() {
     let room = Room::new();
     let mut bytes = br#"{"session_id":"sender"}"#.to_vec();
     bytes.resize(1024 * 1024, b' ');
-    let mut child = room
-        .command()
-        .args(["hook", "--provider", "claude", "--event", "user-prompt"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(&bytes).unwrap();
-    let out = child.wait_with_output().unwrap();
+    let out = support::output_with_input(
+        room.command()
+            .args(["hook", "--provider", "claude", "--event", "user-prompt"]),
+        room.0.path(),
+        &bytes,
+    );
     assert!(out.status.success(), "{out:?}");
 }
 
