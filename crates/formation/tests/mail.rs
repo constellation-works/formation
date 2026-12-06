@@ -15,7 +15,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 #[cfg(unix)]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(unix)]
 use support::SpawnedChild;
@@ -806,8 +806,10 @@ fn interrupted_scribe_lookup_reaps_the_group_without_joining() {
         let scribe = bin.join("scribe");
         std::fs::write(
             &scribe,
-            r#"#!/usr/bin/python3
-import os, signal
+            format!(
+                "#!{}\n{}",
+                support::python3().display(),
+                r#"import os, signal
 ready, stopped = os.environ['READY'], os.environ['STOPPED']
 r, w = os.pipe()
 child = os.fork()
@@ -832,7 +834,8 @@ with open(ready, 'w') as f:
     f.write(str(os.getpid()))
 while True:
     signal.pause()
-"#,
+"#
+            ),
         )
         .unwrap();
         std::fs::set_permissions(&scribe, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -871,54 +874,76 @@ while True:
 #[test]
 fn scribe_capture_refuses_overflow_and_sweeps_pipe_holders() {
     use std::os::unix::fs::PermissionsExt;
+    use support::ProcessGuard;
+    const DEADLINE: Duration = Duration::from_secs(5);
     let root = TempRoot::new("FORMATION").unwrap();
     let home = root.path().join("home");
     let bin = root.path().join("scribe-bin");
     std::fs::create_dir(&bin).unwrap();
     let scribe = bin.join("scribe");
+    // Every fixture bounds its own life, so a regression cannot leave it running.
     let fixture = |body: &str| {
-        std::fs::write(&scribe, format!("#!/usr/bin/python3\n{body}\n")).unwrap();
+        let script = format!(
+            "#!{}\nimport os, signal\nsignal.alarm(10)\n{body}\n",
+            support::python3().display()
+        );
+        std::fs::write(&scribe, script).unwrap();
         std::fs::set_permissions(&scribe, std::fs::Permissions::from_mode(0o755)).unwrap();
     };
-    let join = || {
+    let join = |pids: &Path| {
         let mut cmd = formation_with_home(&root, &home);
         cmd.env("PATH", &bin)
+            .env("PIDFILE", pids)
             .env("CLAUDE_CODE_SESSION_ID", "session-one")
             .args(["mail", "join"]);
         cmd
     };
     for (stream, size) in [("stdout", 4 * 1024 * 1024 + 1), ("stderr", 64 * 1024 + 1)] {
+        let writer = ProcessGuard::new(root.path().join(format!("{stream}.pid")));
         fixture(&format!(
-            "import sys\nsys.{stream}.buffer.write(b'x' * {size})"
+            "import sys\n\
+             with open(os.environ['PIDFILE'], 'w') as f:\n    f.write(str(os.getpid()))\n\
+             sys.{stream}.buffer.write(b'x' * {size})"
         ));
-        expect_refusal(
-            &join().output().unwrap(),
-            "scribe_unavailable",
-            Some("exceeded"),
-        );
+        let out = SpawnedChild::spawn(&mut join(writer.path())).wait_within(DEADLINE);
+        assert!(writer.pid().is_some(), "the fixture never started");
+        expect_refusal(&out, "scribe_unavailable", Some("exceeded"));
         assert!(!home.join("rooms").exists());
         assert!(!home.join("sessions").exists());
     }
     // The leader waits until its child holds both inherited streams before exiting.
     // Successful JSON collection requires the supervisor to close those streams first.
+    // The holder records its PID and ends on its own alarm. When supervision regresses, the
+    // deadline fails the test and the guard kills the holder.
+    let holder = ProcessGuard::new(root.path().join("holder.pid"));
     fixture(
-        r#"import os, sys, time
+        r#"import select, sys
 r, w = os.pipe()
 if os.fork() == 0:
     os.close(r)
+    with open(os.environ['PIDFILE'], 'w') as f:
+        f.write(str(os.getpid()))
     os.write(w, b'x')
     os.close(w)
-    time.sleep(30)
-    os._exit(0)
+    signal.alarm(8)
+    while True:
+        signal.pause()
 os.close(w)
+if not select.select([r], [], [], 5)[0]:
+    os._exit(1)
 os.read(r, 1)
 os.close(r)
 sys.stdout.write('{"items":[{"id":"shift","closed":null,'
                  '"seats":[{"name":"captain","transcripts":["session-one"]}]}]}')"#,
     );
-    let start = std::time::Instant::now();
-    assert_eq!(run_ok(&mut join())["seat"], "captain");
-    assert!(start.elapsed() < Duration::from_secs(8));
+    let out = SpawnedChild::spawn(&mut join(holder.path())).wait_within(DEADLINE);
+    assert_eq!(ok(&out)["seat"], "captain");
+    assert!(holder.pid().is_some(), "the pipe holder never started");
+    let gone = Instant::now() + Duration::from_secs(2);
+    while holder.alive() && Instant::now() < gone {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!holder.alive(), "the pipe holder outlived the join");
     assert!(home.join("rooms/shift/inbox.sqlite3").exists());
 }
 
