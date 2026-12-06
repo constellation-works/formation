@@ -13,7 +13,7 @@ use clap::{Args, Subcommand};
 use formation_core::Env;
 use std::process::ExitCode;
 
-use crate::output::RequestFormat;
+use crate::output::{self, RequestFormat};
 
 #[derive(Args)]
 pub(crate) struct Request {
@@ -43,10 +43,10 @@ enum Verb {
 }
 
 pub(crate) fn run(env: Env, args: Request, queue: &dyn Fn(&str) -> bool) -> ExitCode {
-    let format = if args.json {
-        RequestFormat::Json
-    } else {
-        RequestFormat::Human
+    let mode = output::resolve_mode(args.json);
+    let format = match mode {
+        output::Mode::Json => RequestFormat::Json,
+        output::Mode::Human | output::Mode::Piped => RequestFormat::Human,
     };
     let env = env.with_mail_options(args.room, args.as_seat);
     match args.verb {
