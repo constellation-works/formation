@@ -2,7 +2,7 @@
 type: guide
 summary: Toolchain, the make gates to run before handoff, and how to refresh goldens and the feature board.
 created_date: 2026-11-24
-updated_date: 2026-12-05
+updated_date: 2026-12-06
 ---
 
 # Development
@@ -13,6 +13,6 @@ Run `make ci` from the repository root. It checks formatting, crate dependencies
 
 The source-style integration test parses Rust files to check spacing, imports, names and line width alongside stable rustfmt and Clippy. Run it alone with `cargo test --locked -p formation --test source_style`. The store integration tests check names against the live SQLite schema.
 
-The npm package under `npm/` needs Node.js, which `make ci` does not provision; its update tests use POSIX-sh stand-ins for the wrapper and installer. The package has its own checks, which `make ci` does not run: `npm test --prefix npm` runs the fixture tests and `scripts/smoke-npm-install.sh --local-package-check` packs and drives the candidate. The `smoke npm install` workflow runs both on pull requests that touch `npm/`.
+The npm package under `npm/` needs Node.js, which `make ci` does not provision; its wrapper tests run a POSIX-sh stand-in for the native binary, and its installer tests replace downloads with a Node transport stand-in. The package has its own checks, which `make ci` does not run: `npm test --prefix npm` runs the fixture tests and `scripts/smoke-npm-install.sh --local-package-check` packs and drives the candidate. The `smoke npm install` workflow runs both on pull requests that touch `npm/`.
 
 Agent integration work targets `agent-main`. Release publication is a separate operator decision.
