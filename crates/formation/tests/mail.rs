@@ -1046,14 +1046,18 @@ fn sleeper() -> SpawnedChild {
 #[cfg(unix)]
 #[test]
 fn spawned_child_captures_large_output_and_exit_status() {
+    let root = TempRoot::new("FORMATION").unwrap();
     let script = "import os, sys\n\
                   if sys.platform == 'linux':\n\
                   \x20   import fcntl\n\
                   \x20   for fd in (1, 2):\n\
                   \x20       assert fcntl.fcntl(fd, fcntl.F_SETPIPE_SZ, 8192) == 8192\n\
                   os.write(1, b'o' * 262144)\nos.write(2, b'e' * 262144)\nraise SystemExit(23)";
-    let output = SpawnedChild::spawn(Command::new(support::python3()).args(["-c", script]))
-        .wait_within(Duration::from_secs(10));
+    let output = SpawnedChild::spawn(
+        root.command(support::python3())
+            .args(["-I", "-S", "-c", script]),
+    )
+    .wait_within(Duration::from_secs(10));
     assert_eq!(output.status.code(), Some(23));
     assert_eq!(output.stdout, vec![b'o'; 262144]);
     assert_eq!(output.stderr, vec![b'e'; 262144]);
@@ -1062,6 +1066,7 @@ fn spawned_child_captures_large_output_and_exit_status() {
 #[cfg(unix)]
 #[test]
 fn spawned_child_rejects_output_over_capture_limit() {
+    let root = TempRoot::new("FORMATION").unwrap();
     for stream in ["stdout", "stderr"] {
         let script = format!(
             "import sys\nsys.{stream}.buffer.write(b'x' * {})",
@@ -1069,8 +1074,11 @@ fn spawned_child_rejects_output_over_capture_limit() {
         );
         let start = std::time::Instant::now();
         let failure = match std::panic::catch_unwind(|| {
-            SpawnedChild::spawn(Command::new(support::python3()).args(["-c", &script]))
-                .wait_within(Duration::from_secs(10))
+            SpawnedChild::spawn(
+                root.command(support::python3())
+                    .args(["-I", "-S", "-c", &script]),
+            )
+            .wait_within(Duration::from_secs(10))
         }) {
             Err(failure) => failure,
             Ok(_) => panic!("output above the capture limit must fail distinctly"),
@@ -1095,16 +1103,19 @@ fn spawned_child_rejects_output_over_capture_limit() {
 #[cfg(unix)]
 #[test]
 fn spawned_child_times_out_when_child_or_inherited_stream_stays_open() {
+    let root = TempRoot::new("FORMATION").unwrap();
     let start = std::time::Instant::now();
-    let timed_out = std::panic::catch_unwind(|| sleeper().wait_within(Duration::from_millis(100)));
+    let timed_out = std::panic::catch_unwind(|| {
+        SpawnedChild::spawn(root.command("sleep").arg("30")).wait_within(Duration::from_millis(100))
+    });
     assert!(timed_out.is_err());
     assert!(start.elapsed() < Duration::from_secs(5));
 
     // The test owns both children directly. The leader has exited, while the other child
     // holds the captured pipe open; no orphan or published PID is needed for cleanup.
-    let mut writer = sleeper();
+    let mut writer = SpawnedChild::spawn(root.command("sleep").arg("30"));
     let writer_pid = writer.pid();
-    let mut leader = SpawnedChild::spawn(Command::new("sh").args(["-c", "exit 0"]));
+    let mut leader = SpawnedChild::spawn(root.command("sh").args(["-c", "exit 0"]));
     leader.capture_stdout_from(&mut writer);
     leader.wait_for_exit(Duration::from_secs(5));
     let start = std::time::Instant::now();
