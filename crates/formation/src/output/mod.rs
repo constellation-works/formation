@@ -43,6 +43,6 @@ pub(crate) use roster::result as roster_result;
 pub(crate) use status::write as status;
 pub(crate) use update::write as update;
 pub(crate) use watch::{
-    checked as watch_checked, exited as watch_exited, payload as watch_payload,
-    set_result as watch_set_result, write as watch_write,
+    SetListFormat as WatchSetListFormat, checked as watch_checked, exited as watch_exited,
+    payload as watch_payload, set_result as watch_set_result, write as watch_write,
 };

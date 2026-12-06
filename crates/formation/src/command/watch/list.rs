@@ -17,6 +17,11 @@ pub(super) struct List {
 
 pub(super) fn run(env: &Env, args: List) -> ExitCode {
     set::exec(env, set::Command::List, |result| {
-        output::watch_set_result(result, args.json)
+        let format = if args.json {
+            output::WatchSetListFormat::Json
+        } else {
+            output::WatchSetListFormat::Human
+        };
+        output::watch_set_result(result, format)
     })
 }

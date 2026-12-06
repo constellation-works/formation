@@ -13,6 +13,6 @@ pub(super) struct Stop;
 
 pub(super) fn run(env: &Env) -> ExitCode {
     set::exec(env, set::Command::Stop, |result| {
-        output::watch_set_result(result, false)
+        output::watch_set_result(result, output::WatchSetListFormat::Human)
     })
 }
