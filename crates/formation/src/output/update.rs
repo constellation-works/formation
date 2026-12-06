@@ -125,9 +125,5 @@ fn human(report: &Report) -> ExitCode {
         }
         Ok(())
     })();
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
-        Err(error) => super::common::failure(&error),
-    }
+    super::common::stdout_result(result)
 }

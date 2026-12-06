@@ -25,17 +25,13 @@ pub(crate) fn write(
     // No width (a pipe) means nothing is cut (STD-01 §R15).
     let terminal = terminal::decide(mode);
     let stdout = io::stdout();
-    match render(
+    super::common::stdout_result(render(
         &mut stdout.lock(),
         &view,
         terminal.width(),
         full,
         terminal.color(),
-    ) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
-        Err(error) => super::failure(&error),
-    }
+    ))
 }
 
 fn render(

@@ -98,15 +98,7 @@ fn payload(out: &Outcome) -> Value {
 
 fn human(out: &Outcome) -> ExitCode {
     let mut stdout = io::stdout().lock();
-    finish(write_human(&mut stdout, out))
-}
-
-fn finish(result: io::Result<()>) -> ExitCode {
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
-        Err(error) => super::common::error::failure(&error),
-    }
+    super::common::stdout_result(write_human(&mut stdout, out))
 }
 
 fn write_human(out: &mut impl Write, outcome: &Outcome) -> io::Result<()> {
@@ -384,7 +376,7 @@ fn sent_history(messages: &[SentMessage], total: i64, mode: Mode) -> ExitCode {
                     messages.len(),
                 );
             }
-            finish(result)
+            super::common::stdout_result(result)
         }
     }
 }
