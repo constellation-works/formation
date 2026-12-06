@@ -1048,15 +1048,16 @@ fn process_guard_reads_an_exited_unreaped_process_as_exited() {
     use support::{ProcessGuard, ProcessState};
     let root = TempRoot::new("FORMATION").unwrap();
     let guard = ProcessGuard::new(root.path().join("exited.pid"));
-    let mut child = Command::new("sh").args(["-c", "exit 0"]).spawn().unwrap();
-    guard.record(child.id());
+    // The owner reaps the child if an assertion unwinds; it stays unreaped until `wait_within`.
+    let child = SpawnedChild::spawn(Command::new("sh").args(["-c", "exit 0"]));
+    guard.record(child.pid());
     // The child stays unreaped, so its PID still answers a signal-zero probe.
     assert!(guard.exited_within(Duration::from_secs(5)));
-    let pid = libc::pid_t::try_from(child.id()).unwrap();
+    let pid = libc::pid_t::try_from(child.pid()).unwrap();
     // SAFETY: signal zero only queries the PID of a child this test has not yet reaped.
     assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
     assert_eq!(guard.state(), ProcessState::Exited);
-    child.wait().unwrap();
+    child.wait_within(Duration::from_secs(5));
     assert_eq!(guard.state(), ProcessState::Exited);
 }
 
