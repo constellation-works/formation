@@ -234,27 +234,6 @@ impl SpawnedChild {
         }
     }
 
-    /// Replace this child's captured stdout with another owned child's pipe.
-    #[cfg(unix)]
-    #[allow(dead_code, reason = "only the mail fixture needs this")]
-    pub(crate) fn capture_stdout_from(&mut self, source: &mut Self) {
-        self.0.as_mut().unwrap().stdout = source.0.as_mut().unwrap().stdout.take();
-    }
-
-    /// Observe the leader's exit before testing an independently held stream.
-    #[cfg(unix)]
-    #[allow(dead_code, reason = "only the mail fixture needs this")]
-    pub(crate) fn wait_for_exit(&mut self, timeout: Duration) {
-        let start = Instant::now();
-        while self.0.as_mut().unwrap().try_wait().unwrap().is_none() {
-            assert!(
-                start.elapsed() < timeout,
-                "child did not exit within {timeout:?}"
-            );
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    }
-
     pub(crate) fn kill(&mut self) -> std::io::Result<()> {
         self.0.as_mut().unwrap().kill()
     }
