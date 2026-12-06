@@ -234,6 +234,25 @@ impl SpawnedChild {
         }
     }
 
+    #[cfg(unix)]
+    #[allow(
+        dead_code,
+        reason = "only tests that distinguish leader exit need this"
+    )]
+    pub(crate) fn wait_for_exit(&mut self, timeout: Duration) -> ExitStatus {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = self.0.as_mut().unwrap().try_wait().unwrap() {
+                return status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "child did not exit within {timeout:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     pub(crate) fn kill(&mut self) -> std::io::Result<()> {
         self.0.as_mut().unwrap().kill()
     }

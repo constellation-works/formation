@@ -1095,28 +1095,61 @@ fn spawned_child_rejects_output_over_capture_limit() {
 #[cfg(unix)]
 #[test]
 fn spawned_child_times_out_when_child_or_inherited_stream_stays_open() {
-    use support::ProcessGuard;
+    use support::{ProcessGuard, ProcessState};
+
+    let assert_timeout = |failure: Box<dyn std::any::Any + Send>, timeout: Duration| {
+        let message = failure
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| failure.downcast_ref::<&str>().copied())
+            .unwrap_or("non-string panic");
+        assert_eq!(
+            message,
+            format!("child or output did not finish within {timeout:?}")
+        );
+    };
+
+    let mut child = sleeper();
+    child.until(Duration::from_secs(5), || Some(()));
+    let timeout = Duration::from_millis(100);
     let start = std::time::Instant::now();
-    let timed_out = std::panic::catch_unwind(|| sleeper().wait_within(Duration::from_millis(100)));
-    assert!(timed_out.is_err());
+    let failure = match std::panic::catch_unwind(|| child.wait_within(timeout)) {
+        Err(failure) => failure,
+        Ok(_) => panic!("live child must time out"),
+    };
+    assert_timeout(failure, timeout);
     assert!(start.elapsed() < Duration::from_secs(5));
 
     let root = TempRoot::new("FORMATION").unwrap();
     let guard = ProcessGuard::new(root.path().join("holder.pid"));
     let script = format!(
-        "import os, signal\n{}\nif os.fork() == 0:\n    signal.alarm(10)\n    record_identity(os.environ['PIDFILE'])\n    signal.pause()\nelse:\n    os._exit(0)\n",
+        "import os, signal\n{}\nr, w = os.pipe()\nif os.fork() == 0:\n    os.close(r)\n    signal.alarm(30)\n    record_identity(os.environ['PIDFILE'])\n    os.write(w, b'x')\n    os.close(w)\n    signal.pause()\nelse:\n    os.close(w)\n    assert os.read(r, 1) == b'x'\n    os.close(r)\n    os._exit(0)\n",
         support::RECORD_IDENTITY_PY
     );
-    let child = SpawnedChild::spawn(
+    let mut child = SpawnedChild::spawn(
         Command::new(support::python3())
             .args(["-c", &script])
             .env("PIDFILE", guard.path()),
     );
+    assert!(child.wait_for_exit(Duration::from_secs(5)).success());
+    assert_eq!(
+        guard.state(),
+        ProcessState::Running,
+        "stream holder is not live"
+    );
+    let timeout = Duration::from_secs(1);
     let start = std::time::Instant::now();
-    let timed_out = std::panic::catch_unwind(|| child.wait_within(Duration::from_secs(1)));
-    assert!(timed_out.is_err());
+    let failure = match std::panic::catch_unwind(|| child.wait_within(timeout)) {
+        Err(failure) => failure,
+        Ok(_) => panic!("open inherited streams must time out"),
+    };
+    assert_timeout(failure, timeout);
     assert!(start.elapsed() < Duration::from_secs(5));
-    assert!(guard.pid().is_some(), "stream holder did not start");
+    assert_eq!(
+        guard.state(),
+        ProcessState::Running,
+        "stream holder exited early"
+    );
 }
 
 #[cfg(unix)]
