@@ -2,7 +2,7 @@
 type: guide
 summary: Command-by-command use of roster checks, the plugin install, the mailbox, hooks, watches and delegated authority.
 created_date: 2026-11-24
-updated_date: 2026-12-05
+updated_date: 2026-12-06
 ---
 
 # Checking a shift roster
@@ -246,8 +246,8 @@ asker receives one terminal-marked envelope, and any pending envelope for the re
 admiral's mailbox is acknowledged. From a joined seat, `--admiral --source <text>` records
 an answer the admiral gave in a chat, naming the entering seat and source, and also
 acknowledges the request's envelope in the admiral's mailbox. `reopen` overturns a settlement,
-returns the request to the admiral's seat, and mails the asker and the settling seat. From a
-terminal it needs no `--admiral`; a joined seat must pass `--admiral`. A non-terminal call
+returns the request to the admiral's seat, and mails the asker and the admiral. It also mails
+the settling seat if it is neither the asker nor the admiral. From a terminal it needs no `--admiral`; a joined seat must pass `--admiral`. A non-terminal call
 with no seat or an unjoined session is refused with `seat_required`, leaving the request and
 its mail unchanged. `reopen` changes the record only and does not undo external actions.
 Overturned settlements remain visible in `show` and `list --settled-by`.
