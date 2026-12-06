@@ -500,7 +500,7 @@ fn read_capped(
     }
 }
 
-fn collect_readers(
+pub(super) fn collect_readers(
     receiver: &mpsc::Receiver<(usize, io::Result<Vec<u8>>)>,
     scribe: bool,
 ) -> Result<[Vec<u8>; 2], String> {
