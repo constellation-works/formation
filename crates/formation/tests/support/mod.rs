@@ -234,6 +234,81 @@ impl SpawnedChild {
         self.0.as_mut().unwrap().kill()
     }
 
+    #[cfg(unix)]
+    pub(crate) fn wait_within(mut self, timeout: Duration) -> Output {
+        use std::io::Read;
+        use std::os::fd::AsRawFd;
+
+        let child = self.0.as_mut().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let mut stderr = child.stderr.take().unwrap();
+        for fd in [stdout.as_raw_fd(), stderr.as_raw_fd()] {
+            // SAFETY: these descriptors belong to the live child pipes.
+            let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+            assert!(
+                flags >= 0,
+                "get pipe flags: {}",
+                std::io::Error::last_os_error()
+            );
+            // SAFETY: setting nonblocking mode does not invalidate the descriptor.
+            let result = unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) };
+            assert!(
+                result >= 0,
+                "set pipe flags: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let mut stdout_open = true;
+        let mut stderr_open = true;
+        let mut status = None;
+        let start = Instant::now();
+        loop {
+            let mut progressed = false;
+            for (pipe, bytes, open) in [
+                (&mut stdout as &mut dyn Read, &mut out, &mut stdout_open),
+                (&mut stderr as &mut dyn Read, &mut err, &mut stderr_open),
+            ] {
+                if *open {
+                    let mut buffer = [0; 8192];
+                    match pipe.read(&mut buffer) {
+                        Ok(0) => *open = false,
+                        Ok(count) => {
+                            bytes.extend_from_slice(&buffer[..count]);
+                            progressed = true;
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                        Err(error) => panic!("read child output: {error}"),
+                    }
+                }
+            }
+            if status.is_none() {
+                status = self.0.as_mut().unwrap().try_wait().unwrap();
+            }
+            if let Some(status) = status
+                && !stdout_open
+                && !stderr_open
+            {
+                self.0.take();
+                return Output {
+                    status,
+                    stdout: out,
+                    stderr: err,
+                };
+            }
+            assert!(
+                start.elapsed() < timeout,
+                "child or output did not finish within {timeout:?}"
+            );
+            if !progressed {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+
+    #[cfg(not(unix))]
     pub(crate) fn wait_within(mut self, timeout: Duration) -> Output {
         let start = Instant::now();
         loop {
