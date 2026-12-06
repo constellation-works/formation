@@ -177,6 +177,88 @@ fn update_check_retries_target_checksum_without_reusing_the_error_body() {
     }
 }
 
+/// Serves one transient response for the target checksum, then the real file.
+fn transient_target_curl(response: &str) -> String {
+    FAKE_CURL.replace(
+        "if [ -n \"$out\" ]; then",
+        &format!(
+            concat!(
+                "if [ \"${{file#*v9.9.9/}}\" != \"$file\" ] && ",
+                "[ -z \"$out\" ] && [ ! -e \"$HOME/retried\" ]; then\n",
+                "    : > \"$HOME/retried\"; printf '{response}'; exit 0\n",
+                "fi\n",
+                "[ -n \"$out\" ] && : > \"$HOME/downloaded\"\n",
+                "if [ -n \"$out\" ]; then"
+            ),
+            response = response
+        ),
+    )
+}
+
+/// curl retries HTTP 522 and 524 like the other transient statuses.
+#[test]
+fn update_check_retries_cloudflare_transient_checksum_statuses() {
+    for status in ["522", "524"] {
+        let (root, binary) = installed();
+        let built = std::fs::read(&binary).unwrap();
+        release(
+            &root.home(),
+            "9.9.9",
+            NEW_RELEASE.as_bytes(),
+            &sha256(NEW_RELEASE.as_bytes()),
+        );
+        let curl = transient_target_curl(&format!("\\n{status} "));
+        executable(&root.bin().join("curl"), curl.as_bytes());
+        let output = update(&root, &binary, &["--check", "--version", "9.9.9", "--json"]);
+        assert!(root.home().join("retried").exists(), "{status}");
+        assert!(output.status.success(), "{status}: {output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["action"], "would_replace", "{status}");
+        assert_eq!(report["changed"], false, "{status}");
+        assert!(!root.home().join("downloaded").exists(), "{status}");
+        assert_eq!(std::fs::read(&binary).unwrap(), built, "{status}");
+    }
+}
+
+/// A `Retry-After` on a transient checksum response replaces the 1 second backoff.
+#[test]
+fn update_check_honors_retry_after_within_the_deadline() {
+    let (root, binary) = installed();
+    release(
+        &root.home(),
+        "9.9.9",
+        NEW_RELEASE.as_bytes(),
+        &sha256(NEW_RELEASE.as_bytes()),
+    );
+    let curl = transient_target_curl("slow down\\n429 2");
+    executable(&root.bin().join("curl"), curl.as_bytes());
+    let start = std::time::Instant::now();
+    let output = update(&root, &binary, &["--check", "--version", "9.9.9", "--json"]);
+    let elapsed = start.elapsed();
+    assert!(output.status.success(), "{output:?}");
+    assert!(elapsed >= Duration::from_secs(2), "{elapsed:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["action"], "would_replace");
+
+    // A delay past the overall deadline fails at once instead of waiting or retrying early.
+    let (root, binary) = installed();
+    release(
+        &root.home(),
+        "9.9.9",
+        NEW_RELEASE.as_bytes(),
+        &sha256(NEW_RELEASE.as_bytes()),
+    );
+    let curl = transient_target_curl("slow down\\n503 86400");
+    executable(&root.bin().join("curl"), curl.as_bytes());
+    let start = std::time::Instant::now();
+    let output = update(&root, &binary, &["--check", "--version", "9.9.9", "--json"]);
+    assert!(start.elapsed() < Duration::from_secs(60));
+    assert!(!output.status.success(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "update_download");
+    assert!(error["error"].as_str().unwrap().contains("timed out"));
+}
+
 /// Missing and unreachable target checksums leave the installed release untouched.
 #[test]
 fn update_check_missing_or_unreachable_target_does_not_download() {
