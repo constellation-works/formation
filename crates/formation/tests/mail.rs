@@ -794,7 +794,7 @@ print(json.dumps({'items': [{'id': 'trial', 'closed': None, 'seats': [
     );
     assert!(!bin.join("python3").exists());
 
-    let joined = run_ok(
+    let child = SpawnedChild::spawn(
         formation_with_home(&root, &home)
             .env("PATH", &bin)
             .env("EXPECTED_PATH", &bin)
@@ -802,7 +802,8 @@ print(json.dumps({'items': [{'id': 'trial', 'closed': None, 'seats': [
             .env("CLAUDE_CODE_SESSION_ID", "session-one")
             .args(["mail", "join"]),
     );
-    assert_eq!(joined["seat"], "captain");
+    let joined = child.wait_within(Duration::from_secs(10));
+    assert_eq!(ok(&joined)["seat"], "captain");
 }
 
 #[cfg(unix)]
