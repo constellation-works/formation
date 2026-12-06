@@ -2558,9 +2558,23 @@ fn status_output_is_read_only() {
             .map(|seat| (seat.seen, seat.undelivered, seat.unacknowledged))
             .collect::<Vec<_>>()
     );
+    // Each view's `recent` line shows its own newest message, so mask the
+    // time printed on that line rather than one message's send time: two
+    // messages sent either side of a minute boundary print different times.
     let normalize_status = |text: &str| {
-        let sent = value["recent"][0]["sent"].as_str().unwrap();
-        text.replace(&sent[11..16], "<time>")
+        text.lines()
+            .map(|line| match line.strip_prefix("recent    ") {
+                Some(rest)
+                    if rest.get(..5).is_some_and(|time| {
+                        time.as_bytes()[2] == b':'
+                            && time.bytes().filter(u8::is_ascii_digit).count() == 4
+                    }) =>
+                {
+                    format!("recent    <time>{}\n", &rest[5..])
+                }
+                _ => format!("{line}\n"),
+            })
+            .collect::<String>()
     };
     let full = in_room(
         &root,
