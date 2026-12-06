@@ -1095,28 +1095,56 @@ fn spawned_child_rejects_output_over_capture_limit() {
 #[cfg(unix)]
 #[test]
 fn spawned_child_times_out_when_child_or_inherited_stream_stays_open() {
-    use support::ProcessGuard;
     let start = std::time::Instant::now();
     let timed_out = std::panic::catch_unwind(|| sleeper().wait_within(Duration::from_millis(100)));
     assert!(timed_out.is_err());
     assert!(start.elapsed() < Duration::from_secs(5));
 
-    let root = TempRoot::new("FORMATION").unwrap();
-    let guard = ProcessGuard::new(root.path().join("holder.pid"));
-    let script = format!(
-        "import os, signal\n{}\nif os.fork() == 0:\n    signal.alarm(10)\n    record_identity(os.environ['PIDFILE'])\n    signal.pause()\nelse:\n    os._exit(0)\n",
-        support::RECORD_IDENTITY_PY
-    );
-    let child = SpawnedChild::spawn(
-        Command::new(support::python3())
-            .args(["-c", &script])
-            .env("PIDFILE", guard.path()),
-    );
+    // The test owns both children directly. The leader has exited, while the other child
+    // holds the captured pipe open; no orphan or published PID is needed for cleanup.
+    let mut writer = sleeper();
+    let writer_pid = writer.pid();
+    let mut leader = SpawnedChild::spawn(Command::new("sh").args(["-c", "exit 0"]));
+    leader.capture_stdout_from(&mut writer);
+    leader.wait_for_exit(Duration::from_secs(5));
     let start = std::time::Instant::now();
-    let timed_out = std::panic::catch_unwind(|| child.wait_within(Duration::from_secs(1)));
+    let timed_out = std::panic::catch_unwind(|| leader.wait_within(Duration::from_secs(1)));
     assert!(timed_out.is_err());
     assert!(start.elapsed() < Duration::from_secs(5));
-    assert!(guard.pid().is_some(), "stream holder did not start");
+    drop(writer);
+    assert_child_reaped(writer_pid);
+}
+
+#[cfg(unix)]
+fn assert_child_reaped(pid: u32) {
+    let mut status = 0;
+    // SAFETY: pid names our former child and status is a valid out pointer.
+    let result = unsafe {
+        libc::waitpid(
+            libc::pid_t::try_from(pid).unwrap(),
+            &mut status,
+            libc::WNOHANG,
+        )
+    };
+    assert_eq!(result, -1, "child was not reaped");
+    assert_eq!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::ECHILD)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn stream_holder_is_reaped_when_setup_unwinds() {
+    let mut pid = None;
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let writer = sleeper();
+        pid = Some(writer.pid());
+        // Simulate a setup assertion before a pipe can be handed to the leader.
+        panic!("fixture setup failed");
+    }));
+    assert!(failure.is_err());
+    assert_child_reaped(pid.unwrap());
 }
 
 #[cfg(unix)]
