@@ -15,7 +15,7 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 #[cfg(unix)]
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[cfg(unix)]
 use support::SpawnedChild;
@@ -897,7 +897,10 @@ fn scribe_capture_refuses_overflow_and_sweeps_pipe_holders() {
     let fixture = |body: &str| {
         support::write_python_fixture(
             &scribe,
-            &format!("import os, signal\nsignal.alarm(10)\n{body}\n"),
+            &format!(
+                "import os, signal\nsignal.alarm(10)\n{}\n{body}\n",
+                support::RECORD_IDENTITY_PY
+            ),
         );
     };
     let join = |pids: &Path| {
@@ -913,7 +916,7 @@ fn scribe_capture_refuses_overflow_and_sweeps_pipe_holders() {
         let writer = ProcessGuard::new(root.path().join(format!("{stream}.pid")));
         fixture(&format!(
             "import sys\n\
-             with open(os.environ['PIDFILE'], 'w') as f:\n    f.write(str(os.getpid()))\n\
+             record_identity(os.environ['PIDFILE'])\n\
              sys.{stream}.buffer.write(b'x' * {size})"
         ));
         let out = SpawnedChild::spawn(&mut join(writer.path())).wait_within(DEADLINE);
@@ -932,8 +935,7 @@ fn scribe_capture_refuses_overflow_and_sweeps_pipe_holders() {
 r, w = os.pipe()
 if os.fork() == 0:
     os.close(r)
-    with open(os.environ['PIDFILE'], 'w') as f:
-        f.write(str(os.getpid()))
+    record_identity(os.environ['PIDFILE'])
     os.write(w, b'x')
     os.close(w)
     signal.alarm(8)
@@ -950,12 +952,95 @@ sys.stdout.write('{"items":[{"id":"shift","closed":null,'
     let out = SpawnedChild::spawn(&mut join(holder.path())).wait_within(DEADLINE);
     assert_eq!(ok(&out)["seat"], "captain");
     assert!(holder.pid().is_some(), "the pipe holder never started");
-    let gone = Instant::now() + Duration::from_secs(2);
-    while holder.alive() && Instant::now() < gone {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert!(!holder.alive(), "the pipe holder outlived the join");
+    // The holder may linger as a zombie until its adoptive parent waits; only a running holder
+    // outlives the join.
+    assert!(
+        holder.exited_within(Duration::from_secs(2)),
+        "the pipe holder outlived the join: {:?}",
+        holder.state()
+    );
     assert!(home.join("rooms/shift/inbox.sqlite3").exists());
+}
+
+/// A fixture process that stays up until the guard or the test stops it.
+#[cfg(unix)]
+fn sleeper() -> SpawnedChild {
+    SpawnedChild::spawn(Command::new("sleep").arg("30"))
+}
+
+#[cfg(unix)]
+#[test]
+fn process_guard_reads_an_exited_unreaped_process_as_exited() {
+    use support::{ProcessGuard, ProcessState};
+    let root = TempRoot::new("FORMATION").unwrap();
+    let guard = ProcessGuard::new(root.path().join("exited.pid"));
+    let mut child = Command::new("sh").args(["-c", "exit 0"]).spawn().unwrap();
+    guard.record(child.id());
+    // The child stays unreaped, so its PID still answers a signal-zero probe.
+    assert!(guard.exited_within(Duration::from_secs(5)));
+    let pid = libc::pid_t::try_from(child.id()).unwrap();
+    // SAFETY: signal zero only queries the PID of a child this test has not yet reaped.
+    assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
+    assert_eq!(guard.state(), ProcessState::Exited);
+    child.wait().unwrap();
+    assert_eq!(guard.state(), ProcessState::Exited);
+}
+
+#[cfg(unix)]
+#[test]
+fn process_guard_signals_only_the_process_it_verified() {
+    use std::os::unix::process::ExitStatusExt;
+    use support::{ProcessGuard, ProcessState};
+    let root = TempRoot::new("FORMATION").unwrap();
+    let bystander = sleeper();
+    let stale = ProcessGuard::new(root.path().join("stale.pid"));
+    stale.record_stale(bystander.pid());
+    assert_eq!(stale.state(), ProcessState::Exited);
+    drop(stale);
+    let live = ProcessGuard::new(root.path().join("live.pid"));
+    live.record(bystander.pid());
+    // A stale identity sent nothing, and a live one is not exited.
+    assert_eq!(live.state(), ProcessState::Running);
+    assert!(!live.exited_within(Duration::from_millis(100)));
+    drop(live);
+    let output = bystander.wait_within(Duration::from_secs(5));
+    assert_eq!(output.status.signal(), Some(libc::SIGKILL));
+}
+
+#[cfg(unix)]
+#[test]
+fn process_guard_matches_the_identity_a_fixture_records() {
+    use support::{ProcessGuard, ProcessState};
+    let root = TempRoot::new("FORMATION").unwrap();
+    let guard = ProcessGuard::new(root.path().join("recorded.pid"));
+    let script = format!(
+        "import os, signal\nsignal.alarm(10)\n{}\nrecord_identity(os.environ['PIDFILE'])\nsignal.pause()\n",
+        support::RECORD_IDENTITY_PY
+    );
+    let mut cmd = Command::new(support::python3());
+    cmd.args(["-c", &script]).env("PIDFILE", guard.path());
+    let mut fixture = SpawnedChild::spawn(&mut cmd);
+    fixture.until(Duration::from_secs(5), || guard.pid());
+    assert_eq!(guard.state(), ProcessState::Running);
+    drop(guard);
+    let output = fixture.wait_within(Duration::from_secs(5));
+    assert!(!output.status.success());
+}
+
+#[cfg(unix)]
+#[test]
+fn process_guard_treats_an_unreadable_identity_as_unknown() {
+    use support::{ProcessGuard, ProcessState};
+    let root = TempRoot::new("FORMATION").unwrap();
+    let child = sleeper();
+    let guard = ProcessGuard::new(root.path().join("bare.pid"));
+    std::fs::write(guard.path(), child.pid().to_string()).unwrap();
+    assert_eq!(guard.state(), ProcessState::Unknown);
+    assert!(!guard.exited_within(Duration::from_millis(100)));
+    drop(guard);
+    // SAFETY: signal zero only queries the PID of a child this test has not yet reaped.
+    let pid = libc::pid_t::try_from(child.pid()).unwrap();
+    assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
 }
 
 #[test]
