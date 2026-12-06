@@ -175,17 +175,41 @@ impl Home {
 
 #[cfg(unix)]
 fn python3_in_space(root: &Path) -> std::path::PathBuf {
+    python3_in_space_from(root, &support::python3())
+}
+
+#[cfg(unix)]
+fn python3_in_space_from(root: &Path, source: &Path) -> std::path::PathBuf {
     use std::os::unix::fs::symlink;
 
     let python_dir = root.join("python bin with space");
     std::fs::create_dir(&python_dir).unwrap();
     let python = python_dir.join("python3");
-    symlink(support::python3(), &python).unwrap();
+    symlink(std::fs::canonicalize(source).unwrap(), &python).unwrap();
     let path = std::env::join_paths([python_dir.as_path()]).unwrap();
     let selected = support::python3_from_path(path.as_os_str());
     assert_eq!(selected, python);
     assert!(selected.to_string_lossy().contains(' '));
     selected
+}
+
+#[cfg(unix)]
+fn relative_path(from: &Path, to: &Path) -> std::path::PathBuf {
+    let from_components: Vec<_> = from.components().collect();
+    let to_components: Vec<_> = to.components().collect();
+    let shared = from_components
+        .iter()
+        .zip(&to_components)
+        .take_while(|(from, to)| from == to)
+        .count();
+    let mut relative = std::path::PathBuf::new();
+    for _ in shared..from_components.len() {
+        relative.push("..");
+    }
+    for component in &to_components[shared..] {
+        relative.push(component.as_os_str());
+    }
+    relative
 }
 
 fn formation_with_home(root: &TempRoot, home: &Path) -> Command {
@@ -729,6 +753,56 @@ fn second_session_rebinds_taken_seat_and_evicts_first() {
             .args(["mail", "inbox"]),
     );
     assert_eq!(active["messages"], serde_json::json!([]));
+}
+
+#[cfg(unix)]
+#[test]
+fn scribe_python_fixture_resolves_a_relative_host_path_entry() {
+    use std::os::unix::fs::symlink;
+
+    let root = TempRoot::new("FORMATION").unwrap();
+    let host_tools = root.path().join("host-tools");
+    std::fs::create_dir(&host_tools).unwrap();
+    let host_python = host_tools.join("python3");
+    symlink(
+        std::fs::canonicalize(support::python3()).unwrap(),
+        &host_python,
+    )
+    .unwrap();
+
+    let cwd = std::env::current_dir().unwrap();
+    let relative_host_tools = relative_path(&cwd, &host_tools);
+    assert!(relative_host_tools.is_relative());
+    let discovered = support::python3_from_path(relative_host_tools.as_os_str());
+    assert_eq!(discovered, relative_host_tools.join("python3"));
+    let python = python3_in_space_from(root.path(), &discovered);
+    assert!(python.is_absolute());
+    assert!(python.to_string_lossy().contains(' '));
+
+    let home = root.path().join("home");
+    let bin = root.path().join("scribe-bin");
+    std::fs::create_dir(&bin).unwrap();
+    let scribe = bin.join("scribe");
+    support::write_python_fixture(
+        &scribe,
+        r#"import json, os
+assert os.environ['PATH'] == os.environ['EXPECTED_PATH']
+print(json.dumps({'items': [{'id': 'trial', 'closed': None, 'seats': [
+    {'name': 'captain', 'transcripts': ['session-one']}
+]}]}))
+"#,
+    );
+    assert!(!bin.join("python3").exists());
+
+    let joined = run_ok(
+        formation_with_home(&root, &home)
+            .env("PATH", &bin)
+            .env("EXPECTED_PATH", &bin)
+            .env(support::PYTHON3_ENV, &python)
+            .env("CLAUDE_CODE_SESSION_ID", "session-one")
+            .args(["mail", "join"]),
+    );
+    assert_eq!(joined["seat"], "captain");
 }
 
 #[cfg(unix)]
