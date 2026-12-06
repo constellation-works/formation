@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+pub(crate) const PYTHON3_ENV: &str = "FORMATION_TEST_PYTHON3";
+
 /// Kills the process whose PID a fixture recorded, when the test ends or panics.
 ///
 /// A fixture helper can outlive the command that started it, and nothing but the product under
@@ -171,21 +174,50 @@ pub(crate) struct OnTerminal {
 
 /// The first executable `python3` on the host's `PATH`.
 ///
-/// A fixture that narrows `PATH` to its own directory cannot use `#!/usr/bin/env python3`, so it
-/// writes this resolved path into its shebang instead. Without one, the bare name makes the
-/// fixture fail to start.
+/// A fixture that narrows `PATH` to its own directory uses a shell launcher and passes this path
+/// through `FORMATION_TEST_PYTHON3`. Without one, the bare name makes the fixture fail to start.
 #[cfg(unix)]
 #[allow(dead_code, reason = "only fixtures that script Python need this")]
 pub(crate) fn python3() -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
+    python3_from_path(&path)
+}
+
+/// The first executable `python3` in the supplied `PATH`.
+#[cfg(unix)]
+#[allow(
+    dead_code,
+    reason = "fixtures that script Python resolve an explicit PATH"
+)]
+pub(crate) fn python3_from_path(path: &std::ffi::OsStr) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    std::env::split_paths(path)
         .map(|dir| dir.join("python3"))
         .find(|candidate| {
             std::fs::metadata(candidate)
                 .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
         })
         .unwrap_or_else(|| PathBuf::from("python3"))
+}
+
+/// Write a Python fixture and an executable shell launcher for it.
+#[cfg(unix)]
+#[allow(
+    dead_code,
+    reason = "only Python-backed process fixtures need this launcher"
+)]
+pub(crate) fn write_python_fixture(launcher: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let script = launcher.with_extension("py");
+    std::fs::write(script, body).unwrap();
+    std::fs::write(
+        launcher,
+        format!("#!/bin/sh\nexec \"${}\" \"$0.py\" \"$@\"\n", PYTHON3_ENV),
+    )
+    .unwrap();
+    std::fs::set_permissions(launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// Feed a prepared file to the child so a stalled reader cannot block input delivery.
