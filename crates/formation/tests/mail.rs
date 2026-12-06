@@ -784,6 +784,81 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
 
 #[cfg(unix)]
 #[test]
+fn interrupted_scribe_lookup_reaps_the_group_without_joining() {
+    use std::os::unix::fs::PermissionsExt;
+    for signal in [libc::SIGINT, libc::SIGTERM] {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let home = root.path().join("home");
+        let bin = root.path().join("scribe-bin");
+        let ready = root.path().join("ready");
+        let stopped = root.path().join("stopped");
+        std::fs::create_dir(&bin).unwrap();
+        let scribe = bin.join("scribe");
+        std::fs::write(
+            &scribe,
+            r#"#!/usr/bin/python3
+import os, signal
+ready, stopped = os.environ['READY'], os.environ['STOPPED']
+r, w = os.pipe()
+child = os.fork()
+if child == 0:
+    os.close(r)
+    def stop_child(signum, frame):
+        open(stopped, 'w').close()
+        os._exit(0)
+    signal.signal(signal.SIGTERM, stop_child)
+    signal.alarm(8)
+    os.write(w, b'x')
+    while True:
+        signal.pause()
+os.close(w)
+os.read(r, 1)
+def stop_leader(signum, frame):
+    os.waitpid(child, 0)
+    os._exit(0)
+signal.signal(signal.SIGTERM, stop_leader)
+signal.alarm(8)
+with open(ready, 'w') as f:
+    f.write(str(os.getpid()))
+while True:
+    signal.pause()
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&scribe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut join = SpawnedChild::spawn(
+            formation_with_home(&root, &home)
+                .env("PATH", &bin)
+                .env("READY", &ready)
+                .env("STOPPED", &stopped)
+                .env("CLAUDE_CODE_SESSION_ID", "session-one")
+                .args(["mail", "join"]),
+        );
+        let pid: libc::pid_t = join.until(Duration::from_secs(5), || {
+            std::fs::read_to_string(&ready).ok()?.parse().ok()
+        });
+        // SAFETY: the test owns this live Formation process and sends a termination signal.
+        let join_pid = libc::pid_t::try_from(join.pid()).unwrap();
+        assert_eq!(unsafe { libc::kill(join_pid, signal) }, 0);
+        let output = join.wait_within(Duration::from_secs(5));
+        assert!(!output.status.success());
+        assert!(
+            stopped.exists(),
+            "Scribe descendant did not receive SIGTERM"
+        );
+        // SAFETY: signal zero only queries whether the former child PID remains.
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ESRCH)
+        );
+        assert!(!home.join("rooms").exists());
+        assert!(!home.join("sessions").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn scribe_capture_refuses_overflow_and_sweeps_pipe_holders() {
     use std::os::unix::fs::PermissionsExt;
     let root = TempRoot::new("FORMATION").unwrap();

@@ -413,7 +413,13 @@ pub(crate) fn run_process(
 }
 
 pub(crate) fn run_scribe_process(process: ProcessCommand, limits: ProbeLimits) -> ProbeOutput {
-    run_with_policy(process, limits, &|| false, true)
+    let _signals = SignalGuard::install();
+    let outcome = run_with_policy(process, limits, &stop_requested, true);
+    if stop_requested() {
+        ProbeOutput::Cancelled
+    } else {
+        outcome
+    }
 }
 
 fn run_with_policy(
