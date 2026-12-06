@@ -1105,36 +1105,44 @@ fn process_guard_matches_the_identity_a_fixture_records() {
 
 #[cfg(unix)]
 #[test]
-fn recorded_identity_needs_neither_proc_nor_the_ambient_path() {
+fn scribe_fixture_records_identity_without_proc_or_the_ambient_path() {
     use support::ProcessGuard;
     let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.path().join("home");
     let bin = root.path().join("scribe-bin");
+    // An absolute interpreter, so a current-directory `python3` still runs under the fixture PATH.
+    let python = python3_in_space(root.path());
     std::fs::create_dir(&bin).unwrap();
+    assert!(!bin.join("python3").exists());
     let guard = ProcessGuard::new(root.path().join("recorded.pid"));
     // Refuse /proc, as a host without it does, so the recorder falls back to `ps`.
-    let script = format!(
-        "import builtins, os\n{}\n\
-         real_open = builtins.open\n\
-         def refuse_proc(path, *args, **kwargs):\n\
-        \x20   if str(path).startswith('/proc/'):\n\
-        \x20       raise FileNotFoundError(path)\n\
-        \x20   return real_open(path, *args, **kwargs)\n\
-         builtins.open = refuse_proc\n\
-         record_identity(os.environ['PIDFILE'])\n",
-        support::RECORD_IDENTITY_PY
+    support::write_python_fixture(
+        &bin.join("scribe"),
+        &format!(
+            "import builtins, os, signal, sys\nsignal.alarm(10)\n{}\n\
+             real_open = builtins.open\n\
+             def refuse_proc(path, *args, **kwargs):\n\
+            \x20   if str(path).startswith('/proc/'):\n\
+            \x20       raise FileNotFoundError(path)\n\
+            \x20   return real_open(path, *args, **kwargs)\n\
+             builtins.open = refuse_proc\n\
+             record_identity(os.environ['PIDFILE'])\n\
+             sys.stdout.write('{{\"items\":[{{\"id\":\"shift\",\"closed\":null,'\n\
+                              '\"seats\":[{{\"name\":\"captain\",'\n\
+                              '\"transcripts\":[\"session-one\"]}}]}}]}}')\n",
+            support::RECORD_IDENTITY_PY
+        ),
     );
     let out = SpawnedChild::spawn(
-        Command::new(support::python3())
-            .args(["-c", &script])
+        formation_with_home(&root, &home)
             .env("PATH", &bin)
-            .env("PIDFILE", guard.path()),
+            .env(support::PYTHON3_ENV, &python)
+            .env("PIDFILE", guard.path())
+            .env("CLAUDE_CODE_SESSION_ID", "session-one")
+            .args(["mail", "join"]),
     )
     .wait_within(Duration::from_secs(5));
-    assert!(
-        out.status.success(),
-        "recorder failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_eq!(ok(&out)["seat"], "captain");
     let text = std::fs::read_to_string(guard.path()).unwrap();
     let Some((pid, token)) = text.split_once(' ') else {
         panic!("not a pid and a token: {text:?}");
