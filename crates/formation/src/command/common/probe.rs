@@ -1,6 +1,6 @@
 //! Supervised child-process execution and termination-signal handling.
 //!
-//! Every watch probe, wake child and `formation update` child starts here;
+//! Every watch probe, wake child, Scribe lookup and `formation update` child starts here;
 //! `clippy.toml` refuses a child started anywhere else.
 #![expect(
     clippy::disallowed_methods,
@@ -213,11 +213,12 @@ struct RunningProcess {
     guard: ChildGuard,
     overflowed: Arc<AtomicBool>,
     receiver: mpsc::Receiver<(usize, io::Result<Vec<u8>>)>,
+    scribe: bool,
 }
 
 impl RunningProcess {
     /// Starts the child in its own process group with both output pipes read.
-    fn spawn(mut process: ProcessCommand) -> Result<Self, ProbeOutput> {
+    fn spawn(mut process: ProcessCommand, scribe: bool) -> Result<Self, ProbeOutput> {
         process
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -262,13 +263,28 @@ impl RunningProcess {
             Some(Arc::clone(&overflowed)),
             sender.clone(),
         );
-        spawn_reader(stderr, 1, MAX_STDERR_BYTES, None, sender);
+        spawn_reader(
+            stderr,
+            1,
+            MAX_STDERR_BYTES,
+            scribe.then(|| Arc::clone(&overflowed)),
+            sender,
+        );
 
         Ok(Self {
             guard,
             overflowed,
             receiver,
+            scribe,
         })
+    }
+
+    fn overflow_message(&self) -> String {
+        if self.scribe {
+            "scribe output exceeded capture limit".to_owned()
+        } else {
+            format!("probe output exceeded {MAX_STDOUT_BYTES} bytes")
+        }
     }
 
     /// Waits for the child to exit. Cancellation, overflow, a wait error or a deadline ends it
@@ -289,9 +305,7 @@ impl RunningProcess {
                 return Err(self.abort(ProbeOutput::Cancelled));
             }
             if self.overflowed.load(Ordering::SeqCst) {
-                return Err(self.abort(ProbeOutput::Failed(format!(
-                    "probe output exceeded {MAX_STDOUT_BYTES} bytes"
-                ))));
+                return Err(self.abort(ProbeOutput::Failed(self.overflow_message())));
             }
 
             match wait_step(&mut self.guard) {
@@ -335,7 +349,7 @@ impl RunningProcess {
         };
 
         if self.overflowed.load(Ordering::SeqCst) {
-            return ProbeOutput::Failed(format!("probe output exceeded {MAX_STDOUT_BYTES} bytes"));
+            return ProbeOutput::Failed(self.overflow_message());
         }
 
         if status.success() {
@@ -344,6 +358,14 @@ impl RunningProcess {
             };
         }
 
+        if self.scribe {
+            let stderr = String::from_utf8_lossy(&streams[1]);
+            return ProbeOutput::Failed(if stderr.trim().is_empty() {
+                format!("scribe exited {status}")
+            } else {
+                stderr.into_owned()
+            });
+        }
         ProbeOutput::Failed(failure_message(&streams[1], &streams[0], status))
     }
 }
@@ -387,10 +409,23 @@ pub(crate) fn run_process(
     limits: ProbeLimits,
     cancelled: &dyn Fn() -> bool,
 ) -> ProbeOutput {
+    run_with_policy(process, limits, cancelled, false)
+}
+
+pub(crate) fn run_scribe_process(process: ProcessCommand, limits: ProbeLimits) -> ProbeOutput {
+    run_with_policy(process, limits, &|| false, true)
+}
+
+fn run_with_policy(
+    process: ProcessCommand,
+    limits: ProbeLimits,
+    cancelled: &dyn Fn() -> bool,
+    scribe: bool,
+) -> ProbeOutput {
     if cancelled() {
         return ProbeOutput::Cancelled;
     }
-    let mut running = match RunningProcess::spawn(process) {
+    let mut running = match RunningProcess::spawn(process, scribe) {
         Ok(running) => running,
         Err(outcome) => return outcome,
     };
