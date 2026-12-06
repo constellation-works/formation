@@ -30,7 +30,7 @@ pub(super) struct Load;
 
 pub(super) fn run(env: &Env, queue: &dyn Fn(&str) -> bool) -> ExitCode {
     let mode = output::resolve_mode(false);
-    match stdin::read_bounded(MAX_BYTES, "grants file") {
+    match stdin::read_bounded(MAX_BYTES) {
         Ok(bytes) => grant::exec(
             env,
             grant::Command::Load { bytes, queue },
@@ -39,6 +39,6 @@ pub(super) fn run(env: &Env, queue: &dyn Fn(&str) -> bool) -> ExitCode {
                 Err(error) => output::grant_refusal(&error, mode),
             },
         ),
-        Err(error) => output::grant_input_failure(&error, mode),
+        Err(error) => output::grant_input_failure(&error.into_io(MAX_BYTES, "grants file"), mode),
     }
 }

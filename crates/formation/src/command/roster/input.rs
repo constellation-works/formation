@@ -24,5 +24,5 @@ pub(super) fn run(
 }
 
 fn read() -> io::Result<Vec<u8>> {
-    stdin::read_bounded(MAX_BYTES, "roster")
+    stdin::read_bounded(MAX_BYTES).map_err(|error| error.into_io(MAX_BYTES, "roster"))
 }

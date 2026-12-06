@@ -4,11 +4,11 @@ use clap::{Args, ValueEnum};
 use formation_core::Env;
 use formation_core::app::hook::{self, Command, Event, Session};
 use serde_json::Value;
-use std::io::{self, Read};
 use std::process::ExitCode;
 use std::time::Duration;
 
 use super::common::probe::{SignalGuard, stop_requested};
+use super::common::stdin::{self, ReadError};
 use crate::output;
 
 const MAX_BYTES: u64 = 1024 * 1024;
@@ -54,17 +54,15 @@ pub(crate) fn run(env: &Env, args: Hook) -> ExitCode {
         HookEvent::UserPrompt => Event::UserPrompt,
         HookEvent::Stop => Event::Stop(Duration::from_secs(args.hold)),
     };
-    let mut bytes = Vec::new();
-    if let Err(error) = io::stdin()
-        .lock()
-        .take(MAX_BYTES + 1)
-        .read_to_end(&mut bytes)
-    {
-        return output::hook_error("hook_stdin", format!("cannot read hook stdin: {error}"));
-    }
-    if bytes.len() as u64 > MAX_BYTES {
-        return output::hook_error("hook_input_too_large", "hook stdin exceeds 1 MiB");
-    }
+    let bytes = match stdin::read_bounded(MAX_BYTES) {
+        Ok(bytes) => bytes,
+        Err(ReadError::Io(error)) => {
+            return output::hook_error("hook_stdin", format!("cannot read hook stdin: {error}"));
+        }
+        Err(ReadError::TooLarge) => {
+            return output::hook_error("hook_input_too_large", "hook stdin exceeds 1 MiB");
+        }
+    };
 
     let input = match serde_json::from_slice::<Value>(&bytes) {
         Ok(Value::Object(input)) => input,
