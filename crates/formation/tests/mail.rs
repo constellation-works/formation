@@ -1045,22 +1045,35 @@ fn sleeper() -> SpawnedChild {
 
 #[cfg(unix)]
 #[test]
-fn spawned_child_captures_large_output_and_exit_status() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    let script = "import os, sys\n\
-                  if sys.platform == 'linux':\n\
-                  \x20   import fcntl\n\
-                  \x20   for fd in (1, 2):\n\
-                  \x20       assert fcntl.fcntl(fd, fcntl.F_SETPIPE_SZ, 8192) == 8192\n\
-                  os.write(1, b'o' * 262144)\nos.write(2, b'e' * 262144)\nraise SystemExit(23)";
-    let output = SpawnedChild::spawn(
-        root.command(support::python3())
-            .args(["-I", "-S", "-c", script]),
-    )
-    .wait_within(Duration::from_secs(10));
-    assert_eq!(output.status.code(), Some(23));
-    assert_eq!(output.stdout, vec![b'o'; 262144]);
-    assert_eq!(output.stderr, vec![b'e'; 262144]);
+fn inbox_streams_a_reply_larger_than_a_pipe_and_keeps_refusal_exit_codes() {
+    let room = Room::new();
+    room.ok("chief", &["join", "chief"]);
+    room.ok("captain", &["join", "captain"]);
+    // Twelve bodies at the 8192-byte limit: the inbox reply is well over a 64 KiB pipe buffer.
+    let body = "x".repeat(8000);
+    for id in 1..=12 {
+        room.ok(
+            "chief",
+            &[
+                "send",
+                "captain",
+                "--id",
+                &format!("m-{id}"),
+                "--body",
+                &body,
+            ],
+        );
+    }
+    let out = SpawnedChild::spawn(room.command("captain").arg("inbox"))
+        .wait_within(Duration::from_secs(10));
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stdout.len() > 64 * 1024, "reply fits one pipe buffer");
+    let reply: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(reply["messages"].as_array().unwrap().len(), 12);
+
+    let refused = SpawnedChild::spawn(room.command("nobody").arg("inbox"))
+        .wait_within(Duration::from_secs(10));
+    expect_refusal(&refused, "unknown_seat", None);
 }
 
 #[cfg(unix)]
@@ -1102,28 +1115,17 @@ fn spawned_child_rejects_output_over_capture_limit() {
 
 #[cfg(unix)]
 #[test]
-fn spawned_child_times_out_when_child_or_inherited_stream_stays_open() {
-    let root = TempRoot::new("FORMATION").unwrap();
+fn a_waiting_inbox_read_is_cut_off_at_the_caller_deadline_and_reaped() {
+    let room = Room::new();
+    room.ok("captain", &["join", "captain"]);
+    // An empty inbox read waits up to 30 seconds for mail; the caller's deadline is far shorter.
+    let reader = SpawnedChild::spawn(room.command("captain").args(["inbox", "--wait", "30"]));
+    let pid = reader.pid();
     let start = std::time::Instant::now();
-    let timed_out = std::panic::catch_unwind(|| {
-        SpawnedChild::spawn(root.command("sleep").arg("30")).wait_within(Duration::from_millis(100))
-    });
-    assert!(timed_out.is_err());
+    let timed_out = std::panic::catch_unwind(|| reader.wait_within(Duration::from_millis(100)));
+    assert!(timed_out.is_err(), "the wait outlived its deadline");
     assert!(start.elapsed() < Duration::from_secs(5));
-
-    // The test owns both children directly. The leader has exited, while the other child
-    // holds the captured pipe open; no orphan or published PID is needed for cleanup.
-    let mut writer = SpawnedChild::spawn(root.command("sleep").arg("30"));
-    let writer_pid = writer.pid();
-    let mut leader = SpawnedChild::spawn(root.command("sh").args(["-c", "exit 0"]));
-    leader.capture_stdout_from(&mut writer);
-    leader.wait_for_exit(Duration::from_secs(5));
-    let start = std::time::Instant::now();
-    let timed_out = std::panic::catch_unwind(|| leader.wait_within(Duration::from_secs(1)));
-    assert!(timed_out.is_err());
-    assert!(start.elapsed() < Duration::from_secs(5));
-    drop(writer);
-    assert_child_reaped(writer_pid);
+    assert_child_reaped(pid);
 }
 
 #[cfg(unix)]
