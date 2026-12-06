@@ -18,12 +18,9 @@ impl ReadError {
 
 /// Read all of standard input, refusing a document larger than `max` bytes.
 pub(crate) fn read_bounded(max: u64) -> Result<Vec<u8>, ReadError> {
-    read_from(io::stdin().lock(), max)
-}
-
-pub(super) fn read_from(reader: impl Read, max: u64) -> Result<Vec<u8>, ReadError> {
     let mut bytes = Vec::new();
-    reader
+    io::stdin()
+        .lock()
         .take(max + 1)
         .read_to_end(&mut bytes)
         .map_err(ReadError::Io)?;
