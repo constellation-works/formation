@@ -16,11 +16,7 @@ pub(super) struct List {
 }
 
 pub(super) fn run(env: &Env, args: List) -> ExitCode {
-    set::exec(env, set::Command::List, |result| match result {
-        Ok(set::Outcome::Listed { reader, watches }) => {
-            output::watch_list(&reader, &watches, args.json)
-        }
-        Ok(out) => output::watch_write(&output::watch_set_payload(&out)),
-        Err(error) => output::error(&error),
+    set::exec(env, set::Command::List, |result| {
+        output::watch_set_result(result, args.json)
     })
 }

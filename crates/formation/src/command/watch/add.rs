@@ -44,8 +44,5 @@ pub(super) fn run(env: &Env, args: Add) -> ExitCode {
         every: Duration::from_secs(args.every),
         command: args.command,
     };
-    set::exec(env, cmd, |result| match result {
-        Ok(out) => output::watch_write(&output::watch_set_payload(&out)),
-        Err(error) => output::error(&error),
-    })
+    set::exec(env, cmd, |result| output::watch_set_result(result, false))
 }
