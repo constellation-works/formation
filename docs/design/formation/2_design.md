@@ -44,49 +44,42 @@ needs to vary (see [Chain of command](#chain-of-command)).
 ## Ranks
 
 A rank fixes a session's model and effort. It does not fix its duty: the captain hands out
-duties as orders. Daniel: "\"implementer\" isn't just constrained to implementing. I think
-we should allow for flexibility, so, for ex, if \"orc\" deems that certain work (triaging,
-fixing red CI, rescuing PR, review PR or code changes, etc) requires bigger model, then orc
-can delegate the work to \"implementer\"."
+duties as orders.
 
 | Rank | Name | Model, effort | Replaces | Work | Record |
 |---|---|---|---|---|---|
 | admiral | None: a person, never a session | None | the person the skill called "the operator" | Gives the formation order and is the only one who settles what the authority table reserves | None |
 | chief | `0-chief` | Fable or Opus, high | lead, manager | Staffs the units, keeps the roster, is the first stop for every captain's questions and blockers, and is Daniel's design partner | Its assignment in `ws_constellation` |
-| aide | `0-aide` | Haiku, high | aide | Briefs Daniel at its start with the previous session's summary and the open claims (scribe's open proposals); manages the scribe store on his instruction through the `scribe` CLI; quick questions; relaying his quoted words. Daniel, 2026-11-21: "I will be interacting with the scribe primarily to manage scribe artifacts, e.g. instruct scribe to approve certain claims, delete certain artifacts, etc. the scribe will be using cli tool to perform these operations." The CLI still refuses an agent settling a session's claim, changing an entry Daniel wrote, and any delete; until scribe changes, the aide hands him the line to type for those | Agent notes under its own name |
+| aide | `0-aide` | Haiku, high | aide | Briefs Daniel with the previous session's summary and open Scribe proposals; performs Scribe upkeep at his instruction; answers quick questions and relays exact words | Agent notes under its own name |
 | captain | `<ws>-0-capt` | Opus, high | orchestrator | Commands one workspace per `orchestration-session`, owns its record, talks to Daniel | Its assignment |
 | lieutenant | `<ws>-1-lt` | Opus, medium | implementer, reviewer | Whatever needs the big model: implementation outside the drains, root-cause analysis, debugging, PR rescue, review | The Orbit task it claims or is ordered onto |
 | sergeant | `<ws>-1-sgt` | Sonnet, medium | resolver | Routine work: triage, re-runs, rebases, pilot warnings and holds, stuck PRs, and in a squad the mechanical red-CI fixes | A comment on each task it touches |
 | sentry, on request | `<ws>-1-sentry` | Haiku, medium | watcher | Dispatches incoming items to the appropriate sergeant or lieutenant in its squad | See the [open dispatcher question](references/network.md#open-questions) |
 | specialist | `1-spec-<subject>` | Sonnet, medium, unless Daniel names another | reviewer, in part | Answers asks on one subject from any captain; never acts ([Specialists](#specialists)) | None: a comment on the task an ask names |
 
+The optional dispatcher in this draft is not the shipped sentry role. Until this draft is
+approved, use the [sentry guide](../../../plugin/skills/formation/references/role-sentry.md),
+which assigns watch monitoring, and the [accepted watch-set design](../watch/2_design.md)
+for the shared reader, per-watch cadence and pause/resume behavior.
+
 - A `formation watch` process does the timed reading. Seats act when Daniel or an incoming
   message wakes them. Quiet workspaces can send findings to their captain, and busy workspaces
   can use a sergeant as the cheaper wake target. An assigned sentry receives the default
   watch output for its squad and dispatches it. See the [seat network](references/network.md#seat-network).
-- Formation sessions use Orbit MCP when available. They select the workspace on its
-  owner using the descriptor from `orbit.workspace.list`. When MCP is unavailable
-  for the operation or owner, they use the Orbit CLI over SSH on that owner
-  (Daniel, 2026-11-24). Both routes follow the rank’s authority. The CLI override
-  applies to an individual authorized command and is recorded in Orbit’s audit trail.
-  On 2026-11-23 the chief could not
-  read attention counts at the start (the grant named captains and sergeants only), and
-  he widened it: "I grant full operator authority and override to all chiefs and captains,
-  unless specified otherwise." The chief and the captains now set the override on any
-  command refused without it; what is Daniel's alone, and the chief's advising role, are
-  read as specified otherwise and stand.
-- The watch runs the attention and forge probes. Orbit's `ci_red` attention kind covers
-  completed runs on the base branch's current head. The forge probe covers open pull
-  requests as well. It reports base-branch red at once and reports a pull request after
-  its check has stayed failed for 15 minutes on the same head, allowing the delivery run
-  time to repair its own candidate.
-- In a squad, red CI on the base branch is fixed by the unit and not left to Orbit's scheduled
-  sweep (Daniel, 2026-11-19: "squad mode == high throughput mode"). The sergeant re-runs a
-  flake and opens the fix when it is mechanical; a failure that needs diagnosis, or whose
-  fix would touch an assertion or a guard, is the lieutenant's next order. The fixer claims
-  the task first, naming the workflow, job, step, error and run, which is what the sweep
-  matches before it files. The reasons are in the
-  [overview](1_overview.md#authority). A red pull request stays with the run that owns it.
+- Route Orbit through MCP first, using the owner-qualified workspace selector. Use the
+  owner's CLI over SSH only when the operation or owner is unavailable through MCP. Both
+  routes follow the same grants and rank authority. Contact the admiral on a capability
+  refusal; do not switch routes to evade it. The shipped [authority guide](../../../plugin/skills/formation/references/authority.md)
+  owns this route and limits any tracker override to an explicit current grant.
+- The shipped CI probe reports base-branch failures when found and reports a pull-request
+  check failure after it has remained failed for 15 minutes on the same head. The grace
+  period is the `ci-read.sh` default; the [sentry guide](../../../plugin/skills/formation/references/role-sentry.md)
+  and [probe](../../../plugin/skills/formation/scripts/ci-read.sh) own the current behavior.
+- In a squad, the sergeant handles mechanical base-branch CI repairs; failures needing
+  diagnosis or a change to an assertion or guard go to the lieutenant. A red pull request
+  stays with its owning delivery run. The [authority table](1_overview.md#authority) and
+  [sergeant guide](../../../plugin/skills/formation/references/role-sergeant.md) own these
+  boundaries.
 - The chief runs at high effort. `start_session` clamps a child's effort to its parent's, so
   a chief at medium starts every captain at medium (observed twice on the second squad day).
 - Daniel talks to tier 0: the chief, the aide and every captain.
