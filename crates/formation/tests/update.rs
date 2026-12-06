@@ -925,6 +925,17 @@ fn tree(dir: &Path) -> Vec<PathBuf> {
 /// cache, update-notifier or Node compile-cache file, and it must install nothing.
 #[test]
 fn update_check_npm_root_query_writes_no_npm_log_or_cache() {
+    assert_npm_root_query_writes_nothing(true);
+}
+
+/// The same query with `TMPDIR` naming a missing directory. The query must not create that
+/// directory.
+#[test]
+fn update_check_npm_root_query_with_missing_tmpdir_writes_nothing() {
+    assert_npm_root_query_writes_nothing(false);
+}
+
+fn assert_npm_root_query_writes_nothing(create_tmp: bool) {
     let root = TempRoot::new("FORMATION").unwrap();
     let global = root.path().join("global/lib/node_modules");
     let package = global.join("@orbit-tools/formation");
@@ -959,10 +970,12 @@ fn update_check_npm_root_query_writes_no_npm_log_or_cache() {
         global.display()
     );
     executable(&root.bin().join("npm"), npm.as_bytes());
-    // npm's default cache sits under HOME. TMPDIR is a directory inside the temp root instead, so
-    // a stray write from a regression stays under the root, where the snapshot below sees it.
+    // npm's default cache sits under HOME. TMPDIR is a path inside the temp root instead, so a
+    // stray write from a regression stays under the root, where the snapshot below sees it.
     let tmp = root.path().join("tmp");
-    std::fs::create_dir_all(&tmp).unwrap();
+    if create_tmp {
+        std::fs::create_dir_all(&tmp).unwrap();
+    }
     let before = tree(root.path());
     let output = root
         .command(&binary)

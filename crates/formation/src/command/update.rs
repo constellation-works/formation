@@ -233,12 +233,13 @@ impl Host for Children<'_> {
         process.args(["root", "-g"]);
         // `npm root -g` only reads, so none of npm's per-run writes are wanted: the debug log, the
         // update-notifier file beside the cache, the cache directory under HOME and Node's compile
-        // cache under TMPDIR. The cache points at the temp directory, which exists, so npm's mkdir
-        // changes nothing. None of these settings changes the prefix npm reports.
+        // cache under TMPDIR. npm creates a missing cache directory before it runs, so the cache
+        // must name one that already exists (`existing_cache`). None of these settings changes the
+        // prefix npm reports.
         process
             .env("npm_config_logs_max", "0")
             .env("npm_config_update_notifier", "false")
-            .env("npm_config_cache", std::env::temp_dir())
+            .env("npm_config_cache", existing_cache())
             .env("NODE_DISABLE_COMPILE_CACHE", "1");
         let out = child(process, NPM_TIMEOUT)?;
         let root = String::from_utf8_lossy(&out).trim().to_owned();
@@ -280,6 +281,16 @@ impl Host for Children<'_> {
         let out = child(process, INIT_TIMEOUT)?;
         serde_json::from_slice(&out).map_err(|error| format!("unreadable init report: {error}"))
     }
+}
+
+/// The npm cache for a read-only query: the temp directory, or its nearest existing ancestor when
+/// `TMPDIR` names a removed directory, so npm's mkdir never creates the temp path. A relative
+/// `TMPDIR` that names nothing falls back to `.`.
+fn existing_cache() -> PathBuf {
+    std::env::temp_dir()
+        .ancestors()
+        .find(|dir| dir.is_dir())
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
 }
 
 pub(crate) fn run(
