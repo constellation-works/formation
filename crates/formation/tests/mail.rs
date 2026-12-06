@@ -1045,6 +1045,49 @@ fn sleeper() -> SpawnedChild {
 
 #[cfg(unix)]
 #[test]
+fn spawned_child_captures_large_output_and_exit_status() {
+    let script = "import os, sys\n\
+                  if sys.platform == 'linux':\n\
+                  \x20   import fcntl\n\
+                  \x20   for fd in (1, 2):\n\
+                  \x20       assert fcntl.fcntl(fd, fcntl.F_SETPIPE_SZ, 8192) == 8192\n\
+                  os.write(1, b'o' * 262144)\nos.write(2, b'e' * 262144)\nraise SystemExit(23)";
+    let output = SpawnedChild::spawn(Command::new(support::python3()).args(["-c", script]))
+        .wait_within(Duration::from_secs(10));
+    assert_eq!(output.status.code(), Some(23));
+    assert_eq!(output.stdout, vec![b'o'; 262144]);
+    assert_eq!(output.stderr, vec![b'e'; 262144]);
+}
+
+#[cfg(unix)]
+#[test]
+fn spawned_child_times_out_when_child_or_inherited_stream_stays_open() {
+    use support::ProcessGuard;
+    let start = std::time::Instant::now();
+    let timed_out = std::panic::catch_unwind(|| sleeper().wait_within(Duration::from_millis(100)));
+    assert!(timed_out.is_err());
+    assert!(start.elapsed() < Duration::from_secs(5));
+
+    let root = TempRoot::new("FORMATION").unwrap();
+    let guard = ProcessGuard::new(root.path().join("holder.pid"));
+    let script = format!(
+        "import os, signal\n{}\nif os.fork() == 0:\n    signal.alarm(10)\n    record_identity(os.environ['PIDFILE'])\n    signal.pause()\nelse:\n    os._exit(0)\n",
+        support::RECORD_IDENTITY_PY
+    );
+    let child = SpawnedChild::spawn(
+        Command::new(support::python3())
+            .args(["-c", &script])
+            .env("PIDFILE", guard.path()),
+    );
+    let start = std::time::Instant::now();
+    let timed_out = std::panic::catch_unwind(|| child.wait_within(Duration::from_secs(1)));
+    assert!(timed_out.is_err());
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(guard.pid().is_some(), "stream holder did not start");
+}
+
+#[cfg(unix)]
+#[test]
 fn process_guard_reads_an_exited_unreaped_process_as_exited() {
     use support::{ProcessGuard, ProcessState};
     let root = TempRoot::new("FORMATION").unwrap();
