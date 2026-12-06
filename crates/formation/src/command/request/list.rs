@@ -5,7 +5,6 @@ use formation_core::Env;
 use formation_core::app::request::{self, Command, Filter};
 use std::process::ExitCode;
 
-use super::format::Format;
 use crate::output;
 
 /// List requests, newest first.
@@ -22,13 +21,11 @@ pub(super) struct List {
     since: Option<String>,
 }
 
-pub(super) fn run(env: &Env, args: List, format: Format) -> ExitCode {
+pub(super) fn run(env: &Env, args: List, json: bool) -> ExitCode {
     let cmd = Command::List(Filter {
         waiting: args.waiting,
         settled_by: args.settled_by,
         since: args.since,
     });
-    request::exec(env, cmd, |result| {
-        output::request(result, matches!(format, Format::Json))
-    })
+    request::exec(env, cmd, |result| output::request(result, json))
 }
