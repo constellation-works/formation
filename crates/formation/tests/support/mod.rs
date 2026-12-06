@@ -6,8 +6,58 @@
     reason = "a test helper runs the built binary and a pty; production code may not"
 )]
 
+#[cfg(unix)]
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
+
+/// Kills the process whose PID a fixture recorded, when the test ends or panics.
+///
+/// A fixture helper can outlive the command that started it, and nothing but the product under
+/// test would otherwise reap it. The fixture writes its PID to `path`; dropping the guard kills
+/// that process if it is still there.
+#[cfg(unix)]
+#[allow(dead_code, reason = "only fixtures that fork helpers need this")]
+pub(crate) struct ProcessGuard(PathBuf);
+
+#[cfg(unix)]
+#[allow(dead_code, reason = "only fixtures that fork helpers need this")]
+impl ProcessGuard {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self(path)
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// The recorded PID, once the fixture has written it.
+    pub(crate) fn pid(&self) -> Option<libc::pid_t> {
+        std::fs::read_to_string(&self.0)
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
+            .filter(|pid| *pid > 1)
+    }
+
+    /// Whether the recorded process still exists.
+    pub(crate) fn alive(&self) -> bool {
+        // SAFETY: signal zero only queries whether the PID exists.
+        self.pid()
+            .is_some_and(|pid| unsafe { libc::kill(pid, 0) } == 0)
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ProcessGuard {
+    fn drop(&mut self) {
+        if let Some(pid) = self.pid() {
+            // SAFETY: the fixture recorded this PID and the guard only kills a process that exists.
+            let _ = unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+    }
+}
 
 pub(crate) struct SpawnedChild(Option<Child>);
 
@@ -117,6 +167,25 @@ pub(crate) struct OnTerminal {
     /// What the command wrote to the terminal, with line endings as `\n`.
     pub(crate) stdout: String,
     pub(crate) stderr: String,
+}
+
+/// The first executable `python3` on the host's `PATH`.
+///
+/// A fixture that narrows `PATH` to its own directory cannot use `#!/usr/bin/env python3`, so it
+/// writes this resolved path into its shebang instead. Without one, the bare name makes the
+/// fixture fail to start.
+#[cfg(unix)]
+#[allow(dead_code, reason = "only fixtures that script Python need this")]
+pub(crate) fn python3() -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .map(|dir| dir.join("python3"))
+        .find(|candidate| {
+            std::fs::metadata(candidate)
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        })
+        .unwrap_or_else(|| PathBuf::from("python3"))
 }
 
 /// Feed a prepared file to the child so a stalled reader cannot block input delivery.
