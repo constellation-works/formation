@@ -246,7 +246,7 @@ never mid-day: running sessions hold briefs that cite them by path.
   take the unit as a parameter, since the sentry's reader differs between duo and trio.
 - `1_overview.md` (first written as `1_scope.md`) keeps Roles and The formations as the
   record of the first design and points here. This doc is the design half.
-- `orchestration-manager` and `docs/domain/orchestration-sessions.md` take the new names.
+- `orchestration-manager` and the former orchestration-sessions content, now in the umbrella domain document "Orbit hosts, tasks and orchestration sessions" listed in the umbrella INDEX.md, take the new names.
 
 ## Decided
 
