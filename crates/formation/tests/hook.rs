@@ -867,6 +867,24 @@ fn bad_hook_input_exits_one_with_one_diagnostic_line() {
 }
 
 #[test]
+fn hook_accepts_json_at_the_stdin_limit() {
+    let room = Room::new();
+    let mut bytes = br#"{"session_id":"sender"}"#.to_vec();
+    bytes.resize(1024 * 1024, b' ');
+    let mut child = room
+        .command()
+        .args(["hook", "--provider", "claude", "--event", "user-prompt"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(&bytes).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[test]
 fn stopped_reader_notices_are_per_seat_and_restart_after_a_new_lease() {
     for provider in PROVIDERS {
         for event in EVENTS {

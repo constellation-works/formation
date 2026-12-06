@@ -725,6 +725,31 @@ fn grants_file_read_refusals_follow_output_mode() {
     assert!(!doc["error"].as_str().unwrap().is_empty());
 }
 
+#[test]
+fn grant_and_roster_accept_documents_at_the_stdin_limit() {
+    let (root, room) = setup_room();
+    let mut roster_bytes = serde_json::to_vec(&roster()).unwrap();
+    roster_bytes.resize(256 * 1024, b' ');
+    for args in [
+        vec!["roster", "check"],
+        vec!["roster", "apply", "--room", &room],
+    ] {
+        let out = run(&root, &args, Some(&roster_bytes));
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let mut oversized = roster_bytes.clone();
+        oversized.push(b' ');
+        let out = run(&root, &args, Some(&oversized));
+        assert_eq!(out.status.code(), Some(1));
+        let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "roster_input");
+        assert_eq!(error["error"], "roster exceeds 256 KiB");
+    }
+    let mut grants = br#"{"version":1,"grants":[],"classes":[]}"#.to_vec();
+    grants.resize(256 * 1024, b' ');
+    let out = run(&root, &load_args(&room), Some(&grants));
+    assert!(out.status.success(), "{out:?}");
+}
+
 fn run_with_format(root: &TempRoot, args: &[&str], stdin: &[u8], format: &str) -> Output {
     let mut child = root
         .command(env!("CARGO_BIN_EXE_formation"))
