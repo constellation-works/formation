@@ -1219,3 +1219,114 @@ fn request_routing_golden() {
         .check("output/request-routing.txt", &table)
         .unwrap();
 }
+
+fn piped_request(room: &Room, seat: Option<&str>, format: Option<&str>, args: &[&str]) -> Output {
+    let mut cmd = room.command();
+    cmd.arg("request");
+    if let Some(seat) = seat {
+        cmd.env("CLAUDE_CODE_SESSION_ID", format!("session-{seat}"));
+    } else {
+        cmd.args(["--room", "trial"]);
+    }
+    cmd.args(args);
+    if let Some(format) = format {
+        cmd.env("FORMATION_FORMAT", format);
+    }
+    cmd.output().unwrap()
+}
+
+fn terminal_request(
+    room: &Room,
+    seat: Option<&str>,
+    format: Option<&str>,
+    args: &[&str],
+) -> support::OnTerminal {
+    let mut cmd = room.command();
+    cmd.arg("request");
+    if let Some(seat) = seat {
+        cmd.env("CLAUDE_CODE_SESSION_ID", format!("session-{seat}"));
+    } else {
+        cmd.args(["--room", "trial"]);
+    }
+    cmd.args(args);
+    if let Some(format) = format {
+        cmd.env("FORMATION_FORMAT", format);
+    }
+    support::on_terminal(cmd)
+}
+
+#[test]
+fn piped_format_json_selects_the_json_document_and_refusal() {
+    let room = Room::new(&[CHIEF, CAPTAIN]);
+    room.apply_roster();
+    let opened = room.json(Some(CAPTAIN), OPEN);
+    let id = opened["id"].as_str().unwrap().to_owned();
+    let expected = room.json(None, &["list"]);
+
+    let out = piped_request(&room, None, Some("json"), &["list"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    let listed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(listed, expected);
+    assert_eq!(listed[0]["id"], id);
+
+    let out = piped_request(
+        &room,
+        Some(CAPTAIN),
+        Some("json"),
+        &["settle", &id, "--option", "a"],
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "not_authorized", "{error}");
+    assert!(error["error"].as_str().is_some(), "{error}");
+}
+
+#[test]
+fn explicit_json_overrides_a_human_preference() {
+    let room = Room::new(&[CHIEF, CAPTAIN]);
+    room.apply_roster();
+    room.json(Some(CAPTAIN), OPEN);
+    let expected = room.json(None, &["list"]);
+
+    let out = piped_request(&room, None, Some("human"), &["list", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    let listed: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(listed, expected);
+
+    let terminal = terminal_request(&room, None, Some("human"), &["list", "--json"]);
+    assert!(terminal.status.success(), "{}", terminal.stderr);
+    let listed: Value = serde_json::from_str(&terminal.stdout).unwrap();
+    assert_eq!(listed, expected);
+
+    let human = piped_request(&room, None, Some("human"), &["list"]);
+    assert!(human.status.success(), "{human:?}");
+    assert!(serde_json::from_slice::<Value>(&human.stdout).is_err());
+    assert!(String::from_utf8(human.stdout).unwrap().contains('\t'));
+}
+
+#[test]
+fn automatic_list_stays_a_table_on_a_terminal_and_rows_in_a_pipe() {
+    let room = Room::new(&[CHIEF, CAPTAIN]);
+    room.apply_roster();
+    let opened = room.json(Some(CAPTAIN), OPEN);
+    let id = opened["id"].as_str().unwrap().to_owned();
+
+    for format in [None, Some("auto"), Some("pretty"), Some("")] {
+        let out = piped_request(&room, None, format, &["list"]);
+        assert!(out.status.success(), "{format:?} {out:?}");
+        assert!(out.stderr.is_empty(), "{format:?} {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(serde_json::from_str::<Value>(&text).is_err());
+        let row = text.lines().next().unwrap();
+        assert_eq!(row.split('\t').count(), 11, "{format:?} {row}");
+        assert!(row.contains(&id), "{format:?} {row}");
+
+        let terminal = terminal_request(&room, None, format, &["list"]);
+        assert!(terminal.status.success(), "{format:?} {}", terminal.stderr);
+        assert!(terminal.stdout.contains("ID"), "{format:?}");
+        assert!(terminal.stdout.contains(&id), "{format:?}");
+        assert!(serde_json::from_str::<Value>(&terminal.stdout).is_err());
+    }
+}
