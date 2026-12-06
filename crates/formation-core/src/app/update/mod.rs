@@ -344,7 +344,7 @@ fn npm(
                     return Err(failed(
                         "update_npm_verify",
                         format!(
-                            "npm installed package {spec}, but binary verification failed ({why}); skill and hook convergence is pending. Repair the package with `{command}`, verify `formation --version`, then rerun `formation update`."
+                            "npm installed package {spec}, but binary verification failed ({why}); skill and hook convergence is pending. Repair the package with `{command}`, verify `formation --version`, then rerun `formation update --version {target}`."
                         ),
                     ));
                 }
