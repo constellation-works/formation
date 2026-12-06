@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-04
+updated_date: 2026-12-06
 status: Accepted
 feature: delegated-authority
 doc_role: design
@@ -138,7 +138,7 @@ formation request show <request>
 | `settle` | Records the choice and the grant that covers it, and mails the asker | No entry covers this seat, class and workspace. The refusal names who holds the class |
 | `pass` | Moves the request to its next holder, as the [routing table](#request-routing-table) shows | The caller does not hold it, or the table shows a refusal (request and mail unchanged) |
 | `settle --admiral` | Records the admiral's answer with where he gave it. Run by him, or by the seat he told | — |
-| `reopen` | Marks a settlement overturned and mails the asker and the seat that settled it | The caller is a seat acting without `--admiral` |
+| `reopen` | Marks a settlement overturned, returns the request to the admiral, and mails the asker and the admiral. It also mails the settling seat when that seat is neither the asker nor the admiral | The caller is a seat acting without `--admiral` |
 
 ### Request routing table
 
@@ -263,7 +263,7 @@ The operator, 2026-11-27, in the advisor's chat, approved the scope as drafted. 
 | An uncovered seat cannot settle | `request settle` by a chief with no covering entry is refused and names the holder; the request's state is unchanged |
 | A captain's ask goes to the chief | `request open` from a captain seat stores the chief as holder and mails it, whatever the class |
 | The admiral reads one list | With three open requests of which the chief can settle two, `request list --waiting admiral` shows one after the chief has acted |
-| Decisions on his behalf are listable | `request list --settled-by <chief seat>` shows each settlement with its grant and limit; `reopen` marks one overturned and mails both seats |
+| Decisions on his behalf are listable | `request list --settled-by <chief seat>` shows each settlement with its grant and limit; `reopen` marks one overturned and mails the asker and the admiral, and the settling seat when it is neither |
 | Seats learn of a change | A joined captain receives one envelope when a grant or a withhold changes its reach |
 | An open request survives the close | After `request carry`, the request has the same id and holder in the new room |
 | Fewer chats wait on the admiral | On the first formation day after phase 0, count the chats in which a seat ended a turn with a question for him. The day this was written the count was three |
