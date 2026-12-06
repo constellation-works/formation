@@ -1061,6 +1061,39 @@ fn spawned_child_captures_large_output_and_exit_status() {
 
 #[cfg(unix)]
 #[test]
+fn spawned_child_rejects_output_over_capture_limit() {
+    for stream in ["stdout", "stderr"] {
+        let script = format!(
+            "import sys\nsys.{stream}.buffer.write(b'x' * {})",
+            support::MAX_CAPTURED_OUTPUT_BYTES + 1
+        );
+        let start = std::time::Instant::now();
+        let failure = match std::panic::catch_unwind(|| {
+            SpawnedChild::spawn(Command::new(support::python3()).args(["-c", &script]))
+                .wait_within(Duration::from_secs(10))
+        }) {
+            Err(failure) => failure,
+            Ok(_) => panic!("output above the capture limit must fail distinctly"),
+        };
+        let message = failure
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| failure.downcast_ref::<&str>().copied())
+            .unwrap_or("non-string panic");
+        assert!(
+            message.contains(&format!("child {stream} output exceeded the")),
+            "unexpected limit failure: {message}"
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "limit failure cleanup was not bounded: {:?}",
+            start.elapsed()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn spawned_child_times_out_when_child_or_inherited_stream_stays_open() {
     use support::ProcessGuard;
     let start = std::time::Instant::now();
