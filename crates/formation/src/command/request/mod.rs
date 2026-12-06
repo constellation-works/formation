@@ -13,6 +13,8 @@ use clap::{Args, Subcommand};
 use formation_core::Env;
 use std::process::ExitCode;
 
+use crate::output::RequestFormat;
+
 #[derive(Args)]
 pub(crate) struct Request {
     /// Room name or directory path (default: $FORMATION_ROOM or session file).
@@ -41,16 +43,20 @@ enum Verb {
 }
 
 pub(crate) fn run(env: Env, args: Request, queue: &dyn Fn(&str) -> bool) -> ExitCode {
-    let json = args.json;
+    let format = if args.json {
+        RequestFormat::Json
+    } else {
+        RequestFormat::Human
+    };
     let env = env.with_mail_options(args.room, args.as_seat);
     match args.verb {
-        Verb::Open(args) => open::run(&env, args, queue, json),
-        Verb::Advise(args) => advise::run(&env, args, queue, json),
-        Verb::Settle(args) => settle::run(&env, args, queue, json),
-        Verb::Reopen(args) => reopen::run(&env, args, queue, json),
-        Verb::Carry(args) => carry::run(&env, args, json),
-        Verb::Pass(args) => pass::run(&env, args, queue, json),
-        Verb::List(args) => list::run(&env, args, json),
-        Verb::Show(args) => show::run(&env, args, json),
+        Verb::Open(args) => open::run(&env, args, queue, format),
+        Verb::Advise(args) => advise::run(&env, args, queue, format),
+        Verb::Settle(args) => settle::run(&env, args, queue, format),
+        Verb::Reopen(args) => reopen::run(&env, args, queue, format),
+        Verb::Carry(args) => carry::run(&env, args, format),
+        Verb::Pass(args) => pass::run(&env, args, queue, format),
+        Verb::List(args) => list::run(&env, args, format),
+        Verb::Show(args) => show::run(&env, args, format),
     }
 }

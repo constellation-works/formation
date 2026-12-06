@@ -15,8 +15,8 @@ pub(super) struct Show {
     id: String,
 }
 
-pub(super) fn run(env: &Env, args: Show, json: bool) -> ExitCode {
+pub(super) fn run(env: &Env, args: Show, format: output::RequestFormat) -> ExitCode {
     request::exec(env, Command::Show(args.id), |result| {
-        output::request(result, json)
+        output::request(result, format)
     })
 }

@@ -21,11 +21,11 @@ pub(super) struct List {
     since: Option<String>,
 }
 
-pub(super) fn run(env: &Env, args: List, json: bool) -> ExitCode {
+pub(super) fn run(env: &Env, args: List, format: output::RequestFormat) -> ExitCode {
     let cmd = Command::List(Filter {
         waiting: args.waiting,
         settled_by: args.settled_by,
         since: args.since,
     });
-    request::exec(env, cmd, |result| output::request(result, json))
+    request::exec(env, cmd, |result| output::request(result, format))
 }
