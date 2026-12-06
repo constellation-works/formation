@@ -5,7 +5,6 @@ use formation_core::Env;
 use formation_core::app::request::{self, Action, Change, Command};
 use std::process::ExitCode;
 
-use super::format::Format;
 use crate::output;
 
 /// Record a decision under your authority, or as the admiral from a terminal, and mail the
@@ -29,12 +28,7 @@ pub(super) struct Settle {
     source: Option<String>,
 }
 
-pub(super) fn run(
-    env: &Env,
-    args: Settle,
-    queue: &dyn Fn(&str) -> bool,
-    format: Format,
-) -> ExitCode {
+pub(super) fn run(env: &Env, args: Settle, queue: &dyn Fn(&str) -> bool, json: bool) -> ExitCode {
     let cmd = Command::Change {
         change: Change::Existing {
             id: args.id,
@@ -46,7 +40,5 @@ pub(super) fn run(
         },
         queue,
     };
-    request::exec(env, cmd, |result| {
-        output::request(result, matches!(format, Format::Json))
-    })
+    request::exec(env, cmd, |result| output::request(result, json))
 }

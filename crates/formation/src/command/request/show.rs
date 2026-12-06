@@ -5,7 +5,6 @@ use formation_core::Env;
 use formation_core::app::request::{self, Command};
 use std::process::ExitCode;
 
-use super::format::Format;
 use crate::output;
 
 /// Show a request, its options, advice and any settlement.
@@ -16,8 +15,8 @@ pub(super) struct Show {
     id: String,
 }
 
-pub(super) fn run(env: &Env, args: Show, format: Format) -> ExitCode {
+pub(super) fn run(env: &Env, args: Show, json: bool) -> ExitCode {
     request::exec(env, Command::Show(args.id), |result| {
-        output::request(result, matches!(format, Format::Json))
+        output::request(result, json)
     })
 }

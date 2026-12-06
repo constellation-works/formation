@@ -5,7 +5,6 @@ use formation_core::Env;
 use formation_core::app::request::{self, Action, Change, Command};
 use std::process::ExitCode;
 
-use super::format::Format;
 use crate::output;
 
 /// Overturn a settlement and return it to the admiral.
@@ -19,12 +18,7 @@ pub(super) struct Reopen {
     admiral: bool,
 }
 
-pub(super) fn run(
-    env: &Env,
-    args: Reopen,
-    queue: &dyn Fn(&str) -> bool,
-    format: Format,
-) -> ExitCode {
+pub(super) fn run(env: &Env, args: Reopen, queue: &dyn Fn(&str) -> bool, json: bool) -> ExitCode {
     let cmd = Command::Change {
         change: Change::Existing {
             id: args.id,
@@ -34,7 +28,5 @@ pub(super) fn run(
         },
         queue,
     };
-    request::exec(env, cmd, |result| {
-        output::request(result, matches!(format, Format::Json))
-    })
+    request::exec(env, cmd, |result| output::request(result, json))
 }
