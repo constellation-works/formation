@@ -822,6 +822,88 @@ fn update_check_predicts_an_npm_install_without_changing_anything() {
     );
 }
 
+/// Every path under `dir`, sorted, so a run can be shown to have changed nothing.
+fn tree(dir: &Path) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in std::fs::read_dir(&next).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path.clone());
+            }
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    paths
+}
+
+/// `--check` qualifies an npm package with `npm root -g`. That query must write no npm debug log,
+/// cache, update-notifier or Node compile-cache file, and it must install nothing.
+#[test]
+fn update_check_npm_root_query_writes_no_npm_log_or_cache() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let global = root.path().join("global/lib/node_modules");
+    let package = global.join("@orbit-tools/formation");
+    let binary = package.join("binaries/formation");
+    executable(
+        &binary,
+        &std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap(),
+    );
+    std::fs::write(package.join("package.json"), b"{\"version\":\"1.0.0\"}").unwrap();
+    // A stand-in for npm 7 or later, which writes on every run. Its `root -g` writes a debug log
+    // under the cache unless `logs-max` is 0, creates the cache directory, leaves an
+    // update-notifier file beside it unless the notifier is disabled, and writes Node's compile
+    // cache under TMPDIR unless NODE_DISABLE_COMPILE_CACHE is set. Any other command is an
+    // install and records that it ran.
+    let npm = format!(
+        concat!(
+            "#!/bin/sh\n",
+            "if [ \"$1\" != root ]; then echo invoked > \"$HOME/install-ran\"; exit 0; fi\n",
+            "cache=${{npm_config_cache:-$HOME/.npm}}\n",
+            "mkdir -p \"$cache\" || exit 1\n",
+            "if [ \"${{npm_config_logs_max:-10}}\" != 0 ]; then\n",
+            "    mkdir -p \"$cache/_logs\" && echo debug > \"$cache/_logs/0-debug-0.log\"\n",
+            "fi\n",
+            "if [ \"${{npm_config_update_notifier:-true}}\" != false ]; then\n",
+            "    echo checked > \"$cache/../_update-notifier-last-checked\"\n",
+            "fi\n",
+            "if [ -z \"${{NODE_DISABLE_COMPILE_CACHE:-}}\" ]; then\n",
+            "    mkdir -p \"$TMPDIR/node-compile-cache\" && echo compiled > \"$TMPDIR/node-compile-cache/entry\"\n",
+            "fi\n",
+            "echo '{}'\n"
+        ),
+        global.display()
+    );
+    executable(&root.bin().join("npm"), npm.as_bytes());
+    // npm's default cache sits under HOME. TMPDIR is a directory inside the temp root instead, so
+    // a stray write from a regression stays under the root, where the snapshot below sees it.
+    let tmp = root.path().join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let before = tree(root.path());
+    let output = root
+        .command(&binary)
+        .env("TMPDIR", &tmp)
+        .args(["update", "--check", "--version", "9.9.9", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["action"], "would_npm_install", "{report}");
+    assert_eq!(report["changed"], false);
+    assert_eq!(
+        tree(root.path()),
+        before,
+        "--check wrote under the temp root"
+    );
+    assert!(!root.home().join("install-ran").exists());
+    assert_eq!(
+        std::fs::read(package.join("package.json")).unwrap(),
+        b"{\"version\":\"1.0.0\"}"
+    );
+}
+
 /// An unsupported layout inside the qualified package is ineligible for `--check` and for a
 /// real update alike.
 #[test]
