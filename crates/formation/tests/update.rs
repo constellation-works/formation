@@ -837,7 +837,8 @@ fn update_refuses_an_npm_prefix_that_does_not_own_the_binary() {
 #[test]
 fn update_installs_and_verifies_the_qualified_npm_package() {
     let root = TempRoot::new("FORMATION").unwrap();
-    let global = root.path().join("global/lib/node_modules");
+    let prefix = root.path().join("global");
+    let global = prefix.join("lib/node_modules");
     let package = global.join("@orbit-tools/formation");
     let binary = package.join("binaries/formation");
     executable(
@@ -849,18 +850,38 @@ fn update_installs_and_verifies_the_qualified_npm_package() {
         &package.join("bin/formation.js"),
         b"#!/bin/sh\necho 'formation 9.9.9'\n",
     );
+    let (user_config, logs_dir) = npm_user_config(&root);
     let npm = format!(
-        "#!/bin/sh\nif [ \"$1\" = root ]; then echo '{}'; else printf '%s' '{{\"version\":\"9.9.9\"}}' > '{}/package.json'; echo invoked > \"$HOME/install-ran\"; fi\n",
-        global.display(),
+        concat!(
+            "#!/bin/sh\n",
+            "if [ \"$1\" = root ]; then echo \"$NPM_CONFIG_PREFIX/lib/node_modules\"; else\n",
+            "    config=${{NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}}\n",
+            "    timing=$(sed -n 's/^timing=//p' \"$config\")\n",
+            "    logs_dir=$(sed -n 's/^logs-dir=//p' \"$config\")\n",
+            "    if [ \"$timing\" = true ]; then echo timing > \"$logs_dir/install.timing.json\"; fi\n",
+            "    printf '%s' '{{\"version\":\"9.9.9\"}}' > '{}/package.json'\n",
+            "    echo invoked > \"$HOME/install-ran\"\n",
+            "fi\n"
+        ),
         package.display()
     );
     executable(&root.bin().join("npm"), npm.as_bytes());
-    let output = update(&root, &binary, &["--version", "9.9.9", "--json"]);
+    let output = root
+        .command(&binary)
+        .env("NPM_CONFIG_PREFIX", &prefix)
+        .env("NPM_CONFIG_USERCONFIG", &user_config)
+        .args(["update", "--version", "9.9.9", "--json"])
+        .output()
+        .unwrap();
     assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["action"], "npm_installed");
     assert_eq!(report["changed"], true);
     assert!(root.home().join("install-ran").exists());
+    assert_eq!(
+        std::fs::read(logs_dir.join("install.timing.json")).unwrap(),
+        b"timing\n"
+    );
 }
 
 /// An npm package fixture whose binary sits at `rel` inside the qualified package.
@@ -904,8 +925,8 @@ fn update_check_predicts_an_npm_install_without_changing_anything() {
     );
 }
 
-/// Every path under `dir`, sorted, so a run can be shown to have changed nothing.
-fn tree(dir: &Path) -> Vec<PathBuf> {
+/// Every path and file digest under `dir`, sorted, so a run can be shown to have changed nothing.
+fn tree(dir: &Path) -> Vec<(PathBuf, Option<String>)> {
     let mut paths = Vec::new();
     let mut pending = vec![dir.to_path_buf()];
     while let Some(next) = pending.pop() {
@@ -919,10 +940,30 @@ fn tree(dir: &Path) -> Vec<PathBuf> {
     }
     paths.sort();
     paths
+        .into_iter()
+        .map(|path| {
+            let digest = path
+                .is_file()
+                .then(|| sha256(&std::fs::read(&path).unwrap()));
+            (path, digest)
+        })
+        .collect()
 }
 
-/// `--check` qualifies an npm package with `npm root -g`. That query must write no npm debug log,
-/// cache, update-notifier or Node compile-cache file, and it must install nothing.
+fn npm_user_config(root: &TempRoot) -> (PathBuf, PathBuf) {
+    let logs_dir = root.path().join("npm-logs");
+    std::fs::create_dir_all(&logs_dir).unwrap();
+    let user_config = root.path().join("npmrc");
+    std::fs::write(
+        &user_config,
+        format!("timing=true\nlogs-dir={}\n", logs_dir.display()),
+    )
+    .unwrap();
+    (user_config, logs_dir)
+}
+
+/// `--check` qualifies an npm package with `npm root -g`. That query must write no npm debug or
+/// timing log, cache, update-notifier or Node compile-cache file, and it must install nothing.
 #[test]
 fn update_check_npm_root_query_writes_no_npm_log_or_cache() {
     assert_npm_root_query_writes_nothing(true);
@@ -937,7 +978,8 @@ fn update_check_npm_root_query_with_missing_tmpdir_writes_nothing() {
 
 fn assert_npm_root_query_writes_nothing(create_tmp: bool) {
     let root = TempRoot::new("FORMATION").unwrap();
-    let global = root.path().join("global/lib/node_modules");
+    let prefix = root.path().join("global");
+    let global = prefix.join("lib/node_modules");
     let package = global.join("@orbit-tools/formation");
     let binary = package.join("binaries/formation");
     executable(
@@ -945,29 +987,30 @@ fn assert_npm_root_query_writes_nothing(create_tmp: bool) {
         &std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap(),
     );
     std::fs::write(package.join("package.json"), b"{\"version\":\"1.0.0\"}").unwrap();
-    // A stand-in for npm 7 or later, which writes on every run. Its `root -g` writes a debug log
-    // under the cache unless `logs-max` is 0, creates the cache directory, leaves an
-    // update-notifier file beside it unless the notifier is disabled, and writes Node's compile
-    // cache under TMPDIR unless NODE_DISABLE_COMPILE_CACHE is set. Any other command is an
-    // install and records that it ran.
-    let npm = format!(
-        concat!(
-            "#!/bin/sh\n",
-            "if [ \"$1\" != root ]; then echo invoked > \"$HOME/install-ran\"; exit 0; fi\n",
-            "cache=${{npm_config_cache:-$HOME/.npm}}\n",
-            "mkdir -p \"$cache\" || exit 1\n",
-            "if [ \"${{npm_config_logs_max:-10}}\" != 0 ]; then\n",
-            "    mkdir -p \"$cache/_logs\" && echo debug > \"$cache/_logs/0-debug-0.log\"\n",
-            "fi\n",
-            "if [ \"${{npm_config_update_notifier:-true}}\" != false ]; then\n",
-            "    echo checked > \"$cache/../_update-notifier-last-checked\"\n",
-            "fi\n",
-            "if [ -z \"${{NODE_DISABLE_COMPILE_CACHE:-}}\" ]; then\n",
-            "    mkdir -p \"$TMPDIR/node-compile-cache\" && echo compiled > \"$TMPDIR/node-compile-cache/entry\"\n",
-            "fi\n",
-            "echo '{}'\n"
-        ),
-        global.display()
+    let (user_config, _logs_dir) = npm_user_config(&root);
+    // A stand-in for npm 7 or later, which writes on every run. It reads timing from the user
+    // config unless the invocation overrides it; the other write switches model npm's log,
+    // cache, notifier and Node compile-cache behavior.
+    let npm = concat!(
+        "#!/bin/sh\n",
+        "if [ \"$1\" != root ]; then echo invoked > \"$HOME/install-ran\"; exit 0; fi\n",
+        "config=${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}\n",
+        "timing=$(sed -n 's/^timing=//p' \"$config\")\n",
+        "logs_dir=$(sed -n 's/^logs-dir=//p' \"$config\")\n",
+        "if [ -n \"${npm_config_timing+x}\" ]; then timing=$npm_config_timing; fi\n",
+        "cache=${npm_config_cache:-$HOME/.npm}\n",
+        "mkdir -p \"$cache\" || exit 1\n",
+        "if [ \"${npm_config_logs_max:-10}\" != 0 ]; then\n",
+        "    mkdir -p \"$cache/_logs\" && echo debug > \"$cache/_logs/0-debug-0.log\"\n",
+        "fi\n",
+        "if [ \"${npm_config_update_notifier:-true}\" != false ]; then\n",
+        "    echo checked > \"$cache/../_update-notifier-last-checked\"\n",
+        "fi\n",
+        "if [ -z \"${NODE_DISABLE_COMPILE_CACHE:-}\" ]; then\n",
+        "    mkdir -p \"$TMPDIR/node-compile-cache\" && echo compiled > \"$TMPDIR/node-compile-cache/entry\"\n",
+        "fi\n",
+        "if [ \"$timing\" = true ]; then mkdir -p \"$logs_dir\" && echo timing > \"$logs_dir/0-timing.json\"; fi\n",
+        "echo \"$NPM_CONFIG_PREFIX/lib/node_modules\"\n"
     );
     executable(&root.bin().join("npm"), npm.as_bytes());
     // npm's default cache sits under HOME. TMPDIR is a path inside the temp root instead, so a
@@ -980,12 +1023,15 @@ fn assert_npm_root_query_writes_nothing(create_tmp: bool) {
     let output = root
         .command(&binary)
         .env("TMPDIR", &tmp)
+        .env("NPM_CONFIG_PREFIX", &prefix)
+        .env("NPM_CONFIG_USERCONFIG", &user_config)
         .args(["update", "--check", "--version", "9.9.9", "--json"])
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["action"], "would_npm_install", "{report}");
+    assert_eq!(report["owner"], "npm", "{report}");
     assert_eq!(report["changed"], false);
     assert_eq!(
         tree(root.path()),

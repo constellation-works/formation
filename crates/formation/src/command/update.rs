@@ -231,13 +231,14 @@ impl Host for Children<'_> {
     fn npm_root(&self, npm: &Path) -> Result<PathBuf, String> {
         let mut process = self.process(npm);
         process.args(["root", "-g"]);
-        // `npm root -g` only reads, so none of npm's per-run writes are wanted: the debug log, the
-        // update-notifier file beside the cache, the cache directory under HOME and Node's compile
-        // cache under TMPDIR. npm creates a missing cache directory before it runs, so the cache
-        // must name one that already exists (`existing_cache`). None of these settings changes the
-        // prefix npm reports.
+        // `npm root -g` only reads, so none of npm's per-run writes are wanted: the debug and
+        // timing logs, update-notifier file beside the cache, cache directory under HOME and Node's
+        // compile cache under TMPDIR. npm creates a missing cache directory before it runs, so the
+        // cache must name one that already exists (`existing_cache`). None of these settings
+        // changes the prefix npm reports.
         process
             .env("npm_config_logs_max", "0")
+            .env("npm_config_timing", "false")
             .env("npm_config_update_notifier", "false")
             .env("npm_config_cache", existing_cache())
             .env("NODE_DISABLE_COMPILE_CACHE", "1");
