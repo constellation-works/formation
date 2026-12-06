@@ -173,6 +173,21 @@ impl Home {
     }
 }
 
+#[cfg(unix)]
+fn python3_in_space(root: &Path) -> std::path::PathBuf {
+    use std::os::unix::fs::symlink;
+
+    let python_dir = root.join("python bin with space");
+    std::fs::create_dir(&python_dir).unwrap();
+    let python = python_dir.join("python3");
+    symlink(support::python3(), &python).unwrap();
+    let path = std::env::join_paths([python_dir.as_path()]).unwrap();
+    let selected = support::python3_from_path(path.as_os_str());
+    assert_eq!(selected, python);
+    assert!(selected.to_string_lossy().contains(' '));
+    selected
+}
+
 fn formation_with_home(root: &TempRoot, home: &Path) -> Command {
     let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
     cmd.env("FORMATION_HOME", home);
@@ -795,21 +810,18 @@ fn join_resolves_scribe_seats_and_refuses_missing_or_ambiguous_results() {
 #[cfg(unix)]
 #[test]
 fn interrupted_scribe_lookup_reaps_the_group_without_joining() {
-    use std::os::unix::fs::PermissionsExt;
     for signal in [libc::SIGINT, libc::SIGTERM] {
         let root = TempRoot::new("FORMATION").unwrap();
         let home = root.path().join("home");
         let bin = root.path().join("scribe-bin");
         let ready = root.path().join("ready");
         let stopped = root.path().join("stopped");
+        let python = python3_in_space(root.path());
         std::fs::create_dir(&bin).unwrap();
         let scribe = bin.join("scribe");
-        std::fs::write(
+        support::write_python_fixture(
             &scribe,
-            format!(
-                "#!{}\n{}",
-                support::python3().display(),
-                r#"import os, signal
+            r#"import os, signal
 ready, stopped = os.environ['READY'], os.environ['STOPPED']
 r, w = os.pipe()
 child = os.fork()
@@ -834,14 +846,13 @@ with open(ready, 'w') as f:
     f.write(str(os.getpid()))
 while True:
     signal.pause()
-"#
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&scribe, std::fs::Permissions::from_mode(0o755)).unwrap();
+"#,
+        );
+        assert!(!bin.join("python3").exists());
         let mut join = SpawnedChild::spawn(
             formation_with_home(&root, &home)
                 .env("PATH", &bin)
+                .env(support::PYTHON3_ENV, &python)
                 .env("READY", &ready)
                 .env("STOPPED", &stopped)
                 .env("CLAUDE_CODE_SESSION_ID", "session-one")
@@ -873,26 +884,26 @@ while True:
 #[cfg(unix)]
 #[test]
 fn scribe_capture_refuses_overflow_and_sweeps_pipe_holders() {
-    use std::os::unix::fs::PermissionsExt;
     use support::ProcessGuard;
     const DEADLINE: Duration = Duration::from_secs(5);
     let root = TempRoot::new("FORMATION").unwrap();
     let home = root.path().join("home");
     let bin = root.path().join("scribe-bin");
+    let python = python3_in_space(root.path());
     std::fs::create_dir(&bin).unwrap();
     let scribe = bin.join("scribe");
+    assert!(!bin.join("python3").exists());
     // Every fixture bounds its own life, so a regression cannot leave it running.
     let fixture = |body: &str| {
-        let script = format!(
-            "#!{}\nimport os, signal\nsignal.alarm(10)\n{body}\n",
-            support::python3().display()
+        support::write_python_fixture(
+            &scribe,
+            &format!("import os, signal\nsignal.alarm(10)\n{body}\n"),
         );
-        std::fs::write(&scribe, script).unwrap();
-        std::fs::set_permissions(&scribe, std::fs::Permissions::from_mode(0o755)).unwrap();
     };
     let join = |pids: &Path| {
         let mut cmd = formation_with_home(&root, &home);
         cmd.env("PATH", &bin)
+            .env(support::PYTHON3_ENV, &python)
             .env("PIDFILE", pids)
             .env("CLAUDE_CODE_SESSION_ID", "session-one")
             .args(["mail", "join"]);
