@@ -22,5 +22,7 @@ pub(super) fn run(env: &Env, args: Remove) -> ExitCode {
         name: args.name,
         to: args.to,
     };
-    set::exec(env, cmd, |result| output::watch_set_result(result, false))
+    set::exec(env, cmd, |result| {
+        output::watch_set_result(result, output::WatchSetListFormat::Human)
+    })
 }

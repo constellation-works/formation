@@ -12,6 +12,12 @@ use std::process::ExitCode;
 use super::common::time::{short_time, today};
 use super::common::{Mode, terminal};
 
+/// Select the rendering of a listed watch set.
+pub(crate) enum SetListFormat {
+    Human,
+    Json,
+}
+
 pub(crate) fn payload(out: WatchOutcome) -> Value {
     json!({
         "items": out.items
@@ -58,14 +64,13 @@ pub(crate) fn write(value: &Value) -> ExitCode {
     super::common::json::write_json(value)
 }
 
-/// Render a watch set result: the outcome's JSON line, the room list (`json` picks `--json`
-/// over the reader summary and table), or the JSON error.
+/// Render a watch set result: a mutation's JSON line, the room list, or the JSON error.
 pub(crate) fn set_result(
     result: Result<SetOutcome, formation_core::Error>,
-    json: bool,
+    format: SetListFormat,
 ) -> ExitCode {
     match result {
-        Ok(SetOutcome::Listed { reader, watches }) => list(&reader, &watches, json),
+        Ok(SetOutcome::Listed { reader, watches }) => list(&reader, &watches, format),
         Ok(out) => write(&set_payload(&out)),
         Err(error) => super::common::error::error(&error),
     }
@@ -141,11 +146,11 @@ fn participant_payload(participant: &Participant) -> Value {
     json!({"seat": participant.seat, "pid": participant.pid, "last_beat": participant.last_beat})
 }
 
-fn list(reader: &Reader, watches: &[Entry], json: bool) -> ExitCode {
+fn list(reader: &Reader, watches: &[Entry], format: SetListFormat) -> ExitCode {
     if watches.is_empty() {
         let _ = writeln!(io::stderr().lock(), "No watches in this room.");
     }
-    if json {
+    if matches!(format, SetListFormat::Json) {
         return super::common::json::write_json(&list_payload(reader, watches));
     }
     let mut sink = Sink::stdio(terminal::decide(Mode::Human));
