@@ -881,7 +881,7 @@ fn update_reports_pending_when_npm_binary_cannot_be_materialized() {
     assert!(message.contains("skill and hook convergence is pending"));
     assert!(message.contains("npm install -g @orbit-tools/formation@9.9.9"));
     assert!(message.contains("formation --version"));
-    assert!(message.contains("formation update"));
+    assert!(message.contains("formation update --version 9.9.9"));
     assert!(!binary.exists());
 }
 
