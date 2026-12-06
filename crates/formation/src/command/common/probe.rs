@@ -470,6 +470,8 @@ fn spawn_reader<R: Read + Send + 'static>(
 ) {
     std::thread::spawn(move || {
         let result = read_capped(&mut pipe, limit, overflow_flag.as_deref());
+        // Receiving completion must imply that the pipe is already closed.
+        drop(pipe);
         let _ = sender.send((index, result));
     });
 }

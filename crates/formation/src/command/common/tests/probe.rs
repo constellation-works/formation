@@ -16,8 +16,8 @@ fn process_deadline_names_the_lookup_without_changing_probe_errors() {
         (true, "scribe lookup timed out after 0 seconds"),
         (false, "probe timed out after 0 seconds"),
     ] {
-        let mut process = ProcessCommand::new("/bin/sh");
-        process.args(["-c", "exec sleep 10"]);
+        let mut process = ProcessCommand::new("/bin/sleep");
+        process.arg("10");
         let limits = ProbeLimits {
             probe_timeout: Duration::ZERO,
             command_remaining: None,
