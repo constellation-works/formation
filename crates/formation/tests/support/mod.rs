@@ -18,6 +18,7 @@ pub(crate) const PYTHON3_ENV: &str = "FORMATION_TEST_PYTHON3";
 /// `record_identity(path)`.
 ///
 /// The file holds `<pid> <start token>` and appears whole, so a reader never sees half a record.
+/// The recorder needs nothing from `PATH`: without `/proc` it runs `ps` by absolute path.
 #[cfg(unix)]
 #[allow(dead_code, reason = "only fixtures that fork helpers need this")]
 pub(crate) const RECORD_IDENTITY_PY: &str = r#"
@@ -28,9 +29,16 @@ def record_identity(path):
             token = f.read().rsplit(')', 1)[1].split()[19]
     except OSError:
         import subprocess
-        shown = subprocess.run(['ps', '-o', 'lstart=', '-p', str(pid)],
-                               capture_output=True, text=True).stdout
+        # A fixture may confine PATH to its own directory, so name `ps` by absolute path.
+        shown = ''
+        for ps in ('/bin/ps', '/usr/bin/ps'):
+            if os.path.exists(ps):
+                shown = subprocess.run([ps, '-o', 'lstart=', '-p', str(pid)],
+                                       capture_output=True, text=True).stdout
+                break
         token = ' '.join(shown.split())
+        if not token:
+            raise RuntimeError('no start token for process ' + str(pid))
     with open(path + '.tmp', 'w') as f:
         f.write(f'{pid} {token}')
     os.replace(path + '.tmp', path)
