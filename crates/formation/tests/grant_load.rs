@@ -9,6 +9,9 @@
     reason = "a test runs the built binary and opens a directory as stdin; production code may not"
 )]
 
+#[allow(dead_code, reason = "this test uses only the bounded input fixture")]
+mod support;
+
 use cw_testkit::TempRoot;
 use serde_json::{Value, json};
 use std::fs::File;
@@ -734,11 +737,19 @@ fn grant_and_roster_accept_documents_at_the_stdin_limit() {
         vec!["roster", "check"],
         vec!["roster", "apply", "--room", &room],
     ] {
-        let out = run(&root, &args, Some(&roster_bytes));
+        let out = support::output_with_input(
+            root.command(env!("CARGO_BIN_EXE_formation")).args(&args),
+            root.path(),
+            &roster_bytes,
+        );
         assert!(out.status.success(), "{args:?}: {out:?}");
         let mut oversized = roster_bytes.clone();
         oversized.push(b' ');
-        let out = run(&root, &args, Some(&oversized));
+        let out = support::output_with_input(
+            root.command(env!("CARGO_BIN_EXE_formation")).args(&args),
+            root.path(),
+            &oversized,
+        );
         assert_eq!(out.status.code(), Some(1));
         let error: Value = serde_json::from_slice(&out.stderr).unwrap();
         assert_eq!(error["code"], "roster_input");
@@ -746,7 +757,12 @@ fn grant_and_roster_accept_documents_at_the_stdin_limit() {
     }
     let mut grants = br#"{"version":1,"grants":[],"classes":[]}"#.to_vec();
     grants.resize(256 * 1024, b' ');
-    let out = run(&root, &load_args(&room), Some(&grants));
+    let out = support::output_with_input(
+        root.command(env!("CARGO_BIN_EXE_formation"))
+            .args(load_args(&room)),
+        root.path(),
+        &grants,
+    );
     assert!(out.status.success(), "{out:?}");
 }
 

@@ -13,8 +13,12 @@ pub(crate) struct SpawnedChild(Option<Child>);
 
 impl SpawnedChild {
     pub(crate) fn spawn(cmd: &mut Command) -> Self {
+        Self::spawn_with_stdin(cmd, Stdio::null())
+    }
+
+    fn spawn_with_stdin(cmd: &mut Command, stdin: Stdio) -> Self {
         let child = cmd
-            .stdin(Stdio::null())
+            .stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -113,6 +117,17 @@ pub(crate) struct OnTerminal {
     /// What the command wrote to the terminal, with line endings as `\n`.
     pub(crate) stdout: String,
     pub(crate) stderr: String,
+}
+
+/// Feed a prepared file to the child so a stalled reader cannot block input delivery.
+#[allow(dead_code, reason = "only stdin boundary tests need this fixture")]
+pub(crate) fn output_with_input(cmd: &mut Command, dir: &std::path::Path, bytes: &[u8]) -> Output {
+    use std::io::{Seek, Write};
+
+    let mut input = tempfile::tempfile_in(dir).unwrap();
+    input.write_all(bytes).unwrap();
+    input.rewind().unwrap();
+    SpawnedChild::spawn_with_stdin(cmd, Stdio::from(input)).wait_within(Duration::from_secs(10))
 }
 
 /// Run `cmd` with stdout on a 120-column pseudo-terminal, so `is_terminal` is true, and stderr
