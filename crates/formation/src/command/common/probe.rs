@@ -428,7 +428,7 @@ pub(crate) fn run_scribe_process(process: ProcessCommand, limits: ProbeLimits) -
     }
 }
 
-pub(super) fn run_with_policy(
+fn run_with_policy(
     process: ProcessCommand,
     limits: ProbeLimits,
     cancelled: &dyn Fn() -> bool,
@@ -500,7 +500,7 @@ fn read_capped(
     }
 }
 
-pub(super) fn collect_readers(
+fn collect_readers(
     receiver: &mpsc::Receiver<(usize, io::Result<Vec<u8>>)>,
     scribe: bool,
 ) -> Result<[Vec<u8>; 2], String> {
