@@ -22,8 +22,5 @@ pub(super) fn run(env: &Env, args: Resume) -> ExitCode {
         name: args.name,
         to: args.to,
     };
-    set::exec(env, cmd, |result| match result {
-        Ok(out) => output::watch_write(&output::watch_set_payload(&out)),
-        Err(error) => output::error(&error),
-    })
+    set::exec(env, cmd, |result| output::watch_set_result(result, false))
 }

@@ -12,8 +12,7 @@ use crate::output;
 pub(super) struct Stop;
 
 pub(super) fn run(env: &Env) -> ExitCode {
-    set::exec(env, set::Command::Stop, |result| match result {
-        Ok(out) => output::watch_write(&output::watch_set_payload(&out)),
-        Err(error) => output::error(&error),
+    set::exec(env, set::Command::Stop, |result| {
+        output::watch_set_result(result, false)
     })
 }

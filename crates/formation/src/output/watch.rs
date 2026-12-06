@@ -58,7 +58,20 @@ pub(crate) fn write(value: &Value) -> ExitCode {
     super::common::json::write_json(value)
 }
 
-pub(crate) fn set_payload(out: &SetOutcome) -> Value {
+/// Render a watch set result: the outcome's JSON line, the room list (`json` picks `--json`
+/// over the reader summary and table), or the JSON error.
+pub(crate) fn set_result(
+    result: Result<SetOutcome, formation_core::Error>,
+    json: bool,
+) -> ExitCode {
+    match result {
+        Ok(SetOutcome::Listed { reader, watches }) => list(&reader, &watches, json),
+        Ok(out) => write(&set_payload(&out)),
+        Err(error) => super::common::error::error(&error),
+    }
+}
+
+fn set_payload(out: &SetOutcome) -> Value {
     match out {
         SetOutcome::Added {
             name,
@@ -128,7 +141,7 @@ fn participant_payload(participant: &Participant) -> Value {
     json!({"seat": participant.seat, "pid": participant.pid, "last_beat": participant.last_beat})
 }
 
-pub(crate) fn list(reader: &Reader, watches: &[Entry], json: bool) -> ExitCode {
+fn list(reader: &Reader, watches: &[Entry], json: bool) -> ExitCode {
     if watches.is_empty() {
         let _ = writeln!(io::stderr().lock(), "No watches in this room.");
     }
