@@ -500,7 +500,7 @@ fn read_capped(
     }
 }
 
-pub(super) fn collect_readers(
+fn collect_readers(
     receiver: &mpsc::Receiver<(usize, io::Result<Vec<u8>>)>,
     scribe: bool,
 ) -> Result<[Vec<u8>; 2], String> {
@@ -523,6 +523,14 @@ pub(super) fn collect_readers(
     }
 
     Ok(streams)
+}
+
+#[cfg(test)]
+pub(super) fn test_collect_readers(
+    receiver: &mpsc::Receiver<(usize, io::Result<Vec<u8>>)>,
+    scribe: bool,
+) -> Result<[Vec<u8>; 2], String> {
+    collect_readers(receiver, scribe)
 }
 
 fn drain_readers(receiver: &mpsc::Receiver<(usize, io::Result<Vec<u8>>)>) {

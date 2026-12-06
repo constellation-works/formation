@@ -5,7 +5,7 @@ use std::process::Command as ProcessCommand;
 #[cfg(unix)]
 use std::time::Duration;
 
-use crate::command::common::probe::collect_readers;
+use crate::command::common::probe::test_collect_readers;
 #[cfg(unix)]
 use crate::command::common::probe::{run_process, run_scribe_process};
 
@@ -81,7 +81,7 @@ fn drain_timeout_names_the_lookup_without_changing_probe_errors() {
         // makes timeout, rather than channel disconnection, the only possible outcome.
         let (sender, receiver) = std::sync::mpsc::sync_channel(2);
         assert!(sender.send((0, Ok(Vec::new()))).is_ok());
-        let outcome = collect_readers(&receiver, scribe);
+        let outcome = test_collect_readers(&receiver, scribe);
         drop(sender);
         assert_eq!(outcome, Err(expected.to_owned()));
     }
