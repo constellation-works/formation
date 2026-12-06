@@ -46,7 +46,7 @@ fn summary_output(summary: &Summary, mode: Mode) -> ExitCode {
             summary.seats, summary.routes
         )
     };
-    finished(result)
+    super::common::stdout_result(result)
 }
 
 /// Render a room roster.
@@ -61,7 +61,7 @@ fn close_output(close: &Close, mode: Mode) -> ExitCode {
     if mode == Mode::Json {
         return super::common::json::write_json(&serde_json::json!(close));
     }
-    finished(writeln!(
+    super::common::stdout_result(writeln!(
         io::stdout().lock(),
         "room {} closed {} by {}",
         close.room,
@@ -96,14 +96,6 @@ fn list_output(list: &Listing, mode: Mode) -> ExitCode {
     let mut sink = Sink::stdio(terminal::decide(mode));
     let written = sink.emit(&(), |_| list_table(&list.rooms));
     terminal::finish(sink, written)
-}
-
-fn finished(result: io::Result<()>) -> ExitCode {
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
-        Err(error) => super::common::error::failure(&error),
-    }
 }
 
 /// One row per room. A narrow terminal loses `CLOSED BY`, then `WORKSPACES`; `--json` carries both.

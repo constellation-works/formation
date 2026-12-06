@@ -4,6 +4,7 @@ pub(crate) mod error;
 pub(crate) mod json;
 pub(crate) mod logging;
 pub(crate) mod mode;
+mod stream;
 pub(in crate::output) mod terminal;
 #[cfg(test)]
 mod tests;
@@ -16,6 +17,7 @@ pub(crate) use error::error;
 pub(crate) use error::failure;
 pub(crate) use logging::init_logging;
 pub(crate) use mode::Mode;
+pub(in crate::output) use stream::stdout_result;
 
 /// Whether the call is attached to a terminal: stdin, stdout or stderr is one.
 ///

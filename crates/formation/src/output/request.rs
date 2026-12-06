@@ -119,7 +119,7 @@ pub(crate) fn write(result: Result<Outcome, Error>, json: bool) -> ExitCode {
             if json {
                 return write_json(&payload);
             }
-            finish_io(write_detail(&mut io::stdout().lock(), &payload))
+            super::common::stdout_result(write_detail(&mut io::stdout().lock(), &payload))
         }
         Ok(Outcome::List(records)) => {
             let payloads: Vec<_> = records.iter().map(Payload::new).collect();
@@ -132,7 +132,7 @@ pub(crate) fn write(result: Result<Outcome, Error>, json: bool) -> ExitCode {
 
             let (stdout, is_terminal) = super::common::stdout();
             if !is_terminal {
-                return finish_io(write_rows(&mut stdout.lock(), &payloads));
+                return super::common::stdout_result(write_rows(&mut stdout.lock(), &payloads));
             }
             if payloads.is_empty() {
                 return ExitCode::SUCCESS;
@@ -286,12 +286,4 @@ fn grant(settlement: &RequestSettlement) -> String {
 
 fn timestamp(value: OffsetDateTime) -> io::Result<String> {
     value.format(&Rfc3339).map_err(io::Error::other)
-}
-
-fn finish_io(result: io::Result<()>) -> ExitCode {
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
-        Err(error) => super::failure(&error),
-    }
 }
