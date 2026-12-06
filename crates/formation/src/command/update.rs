@@ -148,30 +148,48 @@ impl Host for Children<'_> {
 
     fn fetch(&self, curl: &Path, url: &str) -> Result<Option<Vec<u8>>, String> {
         // A pipe cannot be rewound by curl between retries. Run each attempt separately so
-        // a transient error body cannot be mistaken for the final checksum.
+        // a transient error body cannot be mistaken for the final checksum. The retry rules
+        // are curl's own: its transient HTTP statuses, `Retry-After` in seconds when the
+        // server sends one and otherwise a backoff of 1, 2 then 4 seconds.
         let deadline = Instant::now() + FETCH_TIMEOUT;
         for attempt in 0..=3 {
             let mut process = self.curl(curl, false);
             process
-                .args(["--retry", "0", "--write-out", "\n%{http_code}"])
+                .args([
+                    "--retry",
+                    "0",
+                    "--write-out",
+                    "\n%{http_code} %header{retry-after}",
+                ])
                 .arg(url);
             let remaining = deadline.saturating_duration_since(Instant::now());
+            let mut delay = Duration::from_secs(1 << attempt);
             match child(process, remaining) {
                 Ok(out) => {
                     let split = out
                         .iter()
                         .rposition(|byte| *byte == b'\n')
                         .ok_or_else(|| format!("could not fetch {url}: no HTTP status"))?;
-                    let (body, status) = (&out[..split], &out[split + 1..]);
+                    let (body, trailer) = (&out[..split], &out[split + 1..]);
+                    let trailer = String::from_utf8_lossy(trailer);
+                    let mut fields = trailer.split_whitespace();
+                    let status = fields.next().unwrap_or_default();
                     match status {
-                        b"200" => return Ok(Some(body.to_vec())),
-                        b"404" => return Ok(None),
-                        b"408" | b"429" | b"500" | b"502" | b"503" | b"504" if attempt < 3 => {}
+                        "200" => return Ok(Some(body.to_vec())),
+                        "404" => return Ok(None),
+                        "408" | "429" | "500" | "502" | "503" | "504" | "522" | "524"
+                            if attempt < 3 =>
+                        {
+                            // A header curl cannot print, or one that is not a whole number of
+                            // seconds, leaves the backoff in place.
+                            if let Some(seconds) =
+                                fields.next().and_then(|value| value.parse::<u64>().ok())
+                            {
+                                delay = Duration::from_secs(seconds);
+                            }
+                        }
                         other => {
-                            return Err(format!(
-                                "could not fetch {url}: HTTP {}",
-                                String::from_utf8_lossy(other)
-                            ));
+                            return Err(format!("could not fetch {url}: HTTP {other}"));
                         }
                     }
                 }
@@ -180,7 +198,6 @@ impl Host for Children<'_> {
                 }
                 Err(_) => {}
             }
-            let delay = Duration::from_secs(1 << attempt);
             if deadline.saturating_duration_since(Instant::now()) <= delay {
                 return Err(format!("could not fetch {url}: timed out"));
             }
