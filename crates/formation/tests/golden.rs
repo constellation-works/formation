@@ -1625,6 +1625,22 @@ fn roster_close_and_list_preserve_the_first_close_and_mail() {
     assert_eq!(closed["closed_by"], "chief");
 
     let show = in_room(&root, cwd, &["roster", "show", "earlier"]);
+    // The roster was stamped ten minutes ago, so within ten minutes after
+    // midnight it carries yesterday's `MM-DD ` before its time.
+    let show = match show.split_once("roster applied ") {
+        Some((head, tail))
+            if tail.len() > 6
+                && tail.as_bytes()[2] == b'-'
+                && tail.as_bytes()[5] == b' '
+                && tail.as_bytes()[..5]
+                    .iter()
+                    .enumerate()
+                    .all(|(at, byte)| at == 2 || byte.is_ascii_digit()) =>
+        {
+            format!("{head}roster applied {}", &tail[6..])
+        }
+        _ => show,
+    };
     goldens
         .check(
             "output/roster-show-closed.txt",
