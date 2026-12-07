@@ -13,9 +13,9 @@ summary: "Where Formation leads: the channel for directives, requests and inform
 
 Bearing: a direction, not a commitment. The operator set the direction on 2026-12-06,
 and [The outcome](#the-outcome) states that adopted direction in this document's words;
-the operator's own wording is kept in the private record, not here. The rest of that
-section and [the questions after it](#questions-the-direction-leaves-open) are Claude's
-draft, which the operator has not reviewed. Nothing here is approved to build. The
+the operator's own wording is kept in the private record, not here.
+[The questions after it](#questions-the-direction-leaves-open) are Claude's draft, which
+the operator has not reviewed. Nothing here is approved to build. The
 committed design is [2_design.md](2_design.md); the network it runs on is
 [references/network.md](references/network.md).
 
@@ -44,67 +44,6 @@ added or pruned in reaction to events; that is what Orbit and the layers below d
 is added on purpose, for a new tool or a new endeavour, by the operator or the advisors.
 Within that picture Formation is only the channel, and has no part in adding or pruning
 nodes.
-
-### What it is
-
-The channel between the layers. Three things travel on it: directives down, requests up,
-and information in any direction. A node is a point that sends and receives: a seat, and
-at the scale this direction is about, a project. A pathway is a kind of message going
-from one node to another.
-
-Each pathway carries a confidence that use moves. A message that was useful to the node
-that received it raises it. A kind of message that is never useful on a pathway stops
-being sent there.
-
-### Who it is for
-
-- The operator at the top, whose attention is the scarcest thing in the network.
-- Every node below, which pays a turn to read each message it receives.
-- A project that joins later and should not need its routing written by hand.
-
-### What it is not
-
-- A way to add or remove nodes. A node at this level is added on purpose, for a new tool
-  or a new endeavour, by the operator or the advisors. Starting and stopping work in
-  reaction to load belongs to Orbit and the layers below. What Formation strengthens and
-  prunes is flow between the nodes that exist.
-- A broadcast. Sending everything to everyone is the state this direction leaves.
-- A count of traffic. Frequency alone strengthens nothing; a busy pathway that nobody
-  acts on is noise.
-- A change to who may decide. A message is a request and never approval
-  ([rules](references/network.md#rules)), and a confident pathway carries information
-  faster without carrying any authority.
-- The work itself. Orbit runs and records the work; Formation carries what the nodes say
-  to each other about it.
-
-### What done looks like
-
-1. The share of delivered messages that the receiving node acted on, answered or cited
-   rises, and the share read and dropped falls.
-2. The same information does not reach a node twice by two routes.
-3. A kind of message that was never useful to a node stops arriving there, and the record
-   shows when it stopped and on what evidence.
-4. A new project, with no routing written for it, comes to receive what bears on it from
-   the other projects, and does not receive the rest.
-5. Nothing reaches the operator that is not for the operator to decide.
-6. A seat stopping or a pathway going quiet loses no message that needed an answer.
-
-### The smallest version that proves it
-
-No tuning is built. For one shift, each delivered envelope is marked with what became of
-it: acted on, answered, cited, or dropped. The mail log already holds the envelopes
-([mail-log](../mail-log/1_overview.md)). From that record one kind of message on one
-pathway is pruned by hand, and the next shift shows whether anything was missed.
-
-This answers the question everything else rests on: whether "useful" can be told at all,
-cheaply and from the record. If it cannot, no pathway can be given a confidence.
-
-### What would change the direction
-
-- Judging a message's usefulness costs more turns than the waste it removes.
-- The flows pruned for being rare turn out to be the ones an incident needs. Then
-  frequency is the wrong weight, even with usefulness beside it.
-- Pathways never settle because the projects change faster than confidence builds.
 
 ## Questions the direction leaves open
 
