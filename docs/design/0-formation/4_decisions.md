@@ -182,12 +182,11 @@ reaction to load.
 
 ### Decision
 
-Daniel, 2026-12-06, in the advisor's chat: "the immune system analogy is now false. a more
-fitting analogy is brain cells, the cortex of a system. nodes aren't being
-expanded/pruned from reactions - this is what orbit and lower layers do - but expand
-strategically, a new tool or any endeavor, decided by the operator or the advisors. But
-even in this analogy, formation's role is just but the channel, and has nothing to do with
-auto-expansion/pruning of nodes."
+The operator withdrew that vision on 2026-12-06. The immune-system picture no longer
+fits; the fitting one is the cortex of a system. Nodes are not added or pruned in reaction
+to events, which is what Orbit and the layers below do. A node is added on purpose, for a
+new tool or a new endeavour, by the operator or the advisors. The operator's own wording is
+kept in the private record.
 
 Formation carries directives, requests and information between the nodes that exist. It
 does not add, remove, start or stop a node. A proposal that has Formation staff or shed
@@ -197,7 +196,7 @@ seats in reaction to events is outside its design. The earlier vision was delete
 ### Consequences
 
 A feature that tunes what flows between nodes belongs here. A feature that changes how
-many nodes there are belongs to Orbit, or to the operator and his advisors.
+many nodes there are belongs to Orbit, or to the operator and the advisors.
 Cost: the earlier proposal's parts that did not depend on the analogy, an after-action at
 every close and a shelf of playbooks keyed by kind of incident, lose their written home.
 They remain in the history of `3_vision.md` and need a new proposal to return.
