@@ -11,12 +11,14 @@ summary: "Where Formation leads: the channel for directives, requests and inform
 
 # Vision: a channel that settles into its pathways
 
-Bearing: a direction, not a commitment. Daniel set the direction in
-[The outcome](#the-outcome) on 2026-12-06, and his words are quoted there. The rest of
-that section and [the questions after it](#questions-the-direction-leaves-open) are
-Claude's draft, which he has not reviewed. The earlier direction, accepted on 2026-11-16,
-follows from [The earlier direction](#the-earlier-direction-a-self-regulating-formation)
-and is kept as written. Nothing here is approved to build. The committed design is
+Bearing: a direction, not a commitment. The operator set the direction on 2026-12-06,
+and [The outcome](#the-outcome) states that adopted direction in this document's words;
+the operator's own wording is kept in the private record, not here. The rest of that
+section and [the questions after it](#questions-the-direction-leaves-open) are Claude's
+draft, which the operator has not reviewed. The earlier direction, accepted on
+2026-11-16, follows from
+[The earlier direction](#the-earlier-direction-a-self-regulating-formation) and is kept
+as written. Nothing here is approved to build. The committed design is
 [2_design.md](2_design.md); the network it runs on is
 [references/network.md](references/network.md).
 
@@ -24,18 +26,17 @@ and is kept as written. Nothing here is approved to build. The committed design 
 
 Work with agents grows by layers: one person with one session, one with many, then one
 with many orchestrators that each run many. The work is now being shaped into a fourth
-layer, one to many to many to many. Formation is part of that shape. Daniel, 2026-12-06:
-it is "a communication channel (directives, requests, information) between the new layers
-of the network."
+layer, one to many to many to many. Formation is part of that shape. On 2026-12-06 the
+operator described it as the channel for directives, requests and information between
+the new layers of the network.
 
-The direction is a channel that tunes itself. Daniel, the same day: "the main vision is to
-make formation adaptable/tunable in the direction of optimization, e.g. reduce noisy,
-redundant, low-value flow of information and settle into optimal pathways of flow between
-nodes. Once mature, the flow is robust and high signal, with no waste." And on how:
-"sort of like brain cells, frequent interactions make stronger connections; for formation,
-it should be something like "frequent useful" interactions make more confident pathways,
-and prune away types of no usefulness. When a new node joins (i.e. new project), it should
-eventually come to receive information that are relevant from other nodes."
+The direction is a channel that tunes itself. The operator wants it adjustable toward
+optimization: cut noisy, redundant and low-value flow, and let the flow settle into the
+best pathways between nodes, until it is robust and high-signal with no waste. The
+operator compares this to brain cells, where frequent interactions make stronger
+connections. Here, frequent useful interactions should make a pathway more confident, and
+kinds of message with no usefulness should be pruned. When a new node joins, such as a new
+project, it should in time receive the information that bears on it from the other nodes.
 
 ### What it is
 
@@ -74,8 +75,8 @@ being sent there.
    shows when it stopped and on what evidence.
 4. A new project, with no routing written for it, comes to receive what bears on it from
    the other projects, and does not receive the rest.
-5. Nothing reaches Daniel that is not his to decide. This is the fourth measure under
-   [How we know](#how-we-know), carried over.
+5. Nothing reaches the operator that is not for the operator to decide. This is the fourth
+   measure under [How we know](#how-we-know), carried over.
 6. A seat stopping or a pathway going quiet loses no message that needed an answer.
 
 ### The smallest version that proves it
@@ -98,9 +99,9 @@ cheaply and from the record. If it cannot, no pathway can be given a confidence.
 ## Questions the direction leaves open
 
 1. **What counts as useful, and who says so?** The node that received the message, the
-   outcome of the work it touched, or Daniel.
+   outcome of the work it touched, or the operator.
 2. **What is the unit that strengthens?** A pair of nodes, a kind of message, or a kind
-   on a pair. Daniel's words name both: "pathways" and "types".
+   on a pair. The outcome names both pathways and kinds of message.
 3. **How does a rare and vital message survive pruning?** An alarm that fires once a year
    has no frequency to earn confidence with.
 4. **Does pruning reach directives and requests, or only information?** A directive the
@@ -114,11 +115,11 @@ cheaply and from the record. If it cannot, no pathway can be given a confidence.
 
 ## The earlier direction: a self-regulating formation
 
-Daniel accepted this proposal as the direction on 2026-11-16 ("This direction"). It is
-about who answers an event: an incident, a ladder of responders and one regulator. It is
-kept here as written, and each step under [Order to build](#order-to-build) still needs its
-own yes. It is Claude's proposal in answer to Daniel's picture below, and it differs from
-that picture in five places, each marked.
+The operator accepted this proposal as the direction on 2026-11-16. It is about who
+answers an event: an incident, a ladder of responders and one regulator. It is kept here
+as written, and each step under [Order to build](#order-to-build) still needs its own yes.
+It is Claude's proposal in answer to the picture set out below, and it differs from that
+picture in five places, each marked.
 
 The two directions meet in one place. [Learning is demotion](#learning-is-demotion) moves a
 class of incident to a cheaper responder each time it recurs, which is one pathway
