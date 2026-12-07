@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-11-16
 updated_date: 2026-11-29
 status: Draft
-feature: formation
+feature: 0-formation
 doc_role: reference
 summary: "Seat routes, watch delivery, the optional squad dispatcher, and questions for the next Formation build."
 ---
@@ -66,7 +66,7 @@ The chief proposed the following for Daniel to settle.
 
 ## Sources
 
-The [umbrella record](https://github.com/constellation-works/constellation/blob/agent-main/docs/design/formation/references/network.md#task-references) preserves the earlier Claude session-network design.
+The [umbrella record](https://github.com/constellation-works/constellation/blob/agent-main/docs/design/0-formation/references/network.md#task-references) preserves the earlier Claude session-network design.
 
 ## Build
 

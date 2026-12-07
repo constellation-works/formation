@@ -2,9 +2,9 @@
 title: "Vision: a self-regulating formation"
 owner: claude
 created_date: 2026-11-16
-updated_date: 2026-11-28
+updated_date: 2026-12-06
 status: Accepted
-feature: formation
+feature: 0-formation
 doc_role: vision
 summary: "Where formations lead, as a proposal: the incident, not the unit, is what a trigger creates; each incident carries a goal, a budget and a deadline; a response ladder tries the cheapest responder first and a unit is its top rung; one regulator leases capacity against demand; and the system learns by moving each class of incident down the ladder — set against Daniel's immune-system picture, with where the two differ"
 ---
@@ -17,6 +17,30 @@ Bearing: a direction, not a commitment. Daniel accepted it as the direction on 2
 design is [2_design.md](2_design.md); the network it runs on is
 [references/network.md](references/network.md). This doc is Claude's proposal in answer to
 Daniel's picture below, and it differs from that picture in five places, each marked.
+
+## The outcome
+
+Formation staffs a shift when Daniel types a line. The direction is a system that responds
+to events without that line, scales to the load, shrinks when the load goes, and handles
+each kind of trouble more cheaply the second time. The rest of this page is the mechanism
+proposed for it.
+
+- **What it is.** A way to staff and command agent sessions: who is seated, on which
+  model, who reports to whom and who may decide what. It is heading towards the same ranks
+  and rows answering incidents as they open.
+- **Who it is for.** One operator who supervises several workspaces through agent
+  sessions, and the seats, which need to know their authority without asking.
+- **What it is not.** A second system beside Orbit: Orbit runs the work, and the ladder is
+  an incident class in it ([Where it runs](#where-it-runs)). A way to widen authority:
+  automation changes who starts work, never who may approve it
+  ([What keeps it safe](#what-keeps-it-safe)). A description of how each role does its job.
+- **What done looks like.** For each class of incident, the share closed on each rung moves
+  down the ladder, cost and time per incident fall, fewer closed incidents reopen, and
+  nothing reaches Daniel that is not in his rows ([How we know](#how-we-know)).
+- **The smallest version that proves it.** Steps 1 and 2 of
+  [Order to build](#order-to-build): an after-action at every close with the rung recorded
+  by hand, and a playbook shelf keyed by fingerprint class. If the second incident of a
+  class closes on a lower rung than the first, the direction holds.
 
 ## Daniel's picture
 

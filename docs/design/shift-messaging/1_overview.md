@@ -25,7 +25,7 @@ The formation of 2026-11-25 ran one Codex captain among Claude sessions on one M
 
 1. **Chief to Codex captain.** The chief wrote a comment that began `FOR <seat>` on the captain's task record, and the captain found it when it next read the record. Two sessions on one machine talked through a tracker on another, and the record filled with routing notes.
 2. **Codex captain to chief.** Nothing woke the chief. It read the captain's record at a fallback check twice an hour, so an answer could wait 40 minutes.
-3. **The sentry polls in a model.** Each read is a turn even when nothing changed, which is why a pace script rations them ([Formation design](../formation/2_design.md#ranks)).
+3. **The sentry polls in a model.** Each read is a turn even when nothing changed, which is why a pace script rations them ([Formation design](../0-formation/2_design.md#ranks)).
 
 On 2026-11-25 the operator proposed a mailbox for each unit that needs one. A subagent could watch the mailbox alongside CI and pull requests, and the sender could use its unit name from the active Scribe group. The operator suggested using hooks because a Codex child cannot wake its parent.
 

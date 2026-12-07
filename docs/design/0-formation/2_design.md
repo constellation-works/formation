@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-11-16
 updated_date: 2026-12-06
 status: Draft
-feature: formation
+feature: 0-formation
 doc_role: design
 summary: "Workspace units, staffing and authority, with a draft seat network built around watch processes and an optional dispatcher."
 ---
@@ -276,7 +276,7 @@ design and the branch build: "Approve and build".
 
 ## Sources
 
-The [umbrella record](https://github.com/constellation-works/constellation/blob/agent-main/docs/design/formation/2_design.md#task-references) identifies the work behind this design.
+The [umbrella record](https://github.com/constellation-works/constellation/blob/agent-main/docs/design/0-formation/2_design.md#task-references) identifies the work behind this design.
 
 ## Build
 

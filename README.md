@@ -74,7 +74,7 @@ Roster checks work offline without a provider account, Orbit or a broker.
 - [Usage](docs/usage.md): roster, mail, watches, terminal output and command behavior.
 - [Formation skill](plugin/skills/formation/SKILL.md): how the chief staffs and runs a shift.
 - [Terminal output design](docs/design/terminal-output/1_overview.md): shipped terminal behavior and its limits.
-- [Feature board](docs/design/FEATURES.md): shipped and in-progress design areas; start with the [Formation overview](docs/design/formation/1_overview.md) for roles and authority.
+- [Feature board](docs/design/FEATURES.md): shipped and in-progress design areas; start with the [Formation overview](docs/design/0-formation/1_overview.md) for roles and authority.
 - [Documentation index](docs/INDEX.md): the full document list; [architecture](ARCHITECTURE.md) explains crate boundaries.
 - [Changelog](CHANGELOG.md): release history.
 

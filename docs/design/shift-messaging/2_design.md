@@ -46,7 +46,7 @@ One room per formation lives at `~/.formation/rooms/<room>/`. `mail join` opens 
 `mail join` with no seat name asks scribe which seat the calling session holds in the open group. The group's id supplies the room, which `--room` can override on an unnamed join. The explicit form, `formation mail join <seat> --room <room>`, supplies both values directly and bypasses Scribe. When the join runs inside a provider session, Formation records the session's id beside the seat and the room in the session pointer, so later calls in that session without explicit overrides and that session's hooks find the seat from the session id alone. A headless named join with no provider session succeeds without recording such a route; later calls for that seat then need explicit `--room` and `--as` (or `FORMATION_ROOM` for the room), and no hook resolves the seat from a session id. Scribe is consulted only for unnamed joins, and only during the join.
 
 - **Checked on 2026-11-25:** in the chief's Claude desktop session, `CLAUDE_CODE_SESSION_ID` held the id that scribe lists for the `0-chief` seat. Hook input carries a `session_id` on both providers; trials 1 and 2 confirm it is the same id.
-- **The name is a label, not proof.** Any process under the account can pass `--as`. A message stays a request and never approval ([session network](../formation/references/network.md#rules), rules 1 and 2).
+- **The name is a label, not proof.** Any process under the account can pass `--as`. A message stays a request and never approval ([session network](../0-formation/references/network.md#rules), rules 1 and 2).
 
 ### Delivery
 
@@ -72,7 +72,7 @@ The new Codex Stop hook checks for mail and returns without a hold. The prompt h
 
 Ordinary sends and the leased watch reader commit mail before checking for a wake. A sender may claim one wake per idle period on the current Codex binding. Formation calls `codex queue --thread <session id> --message <text>` with a fixed line and a timeout. The receiving prompt hook reads the durable envelope. If a send crosses Stop and the hook delivers first, at most one queue line from that idle interval can arrive with an empty inbox. A failed submission leaves the receipt stored for the next normal hook.
 
-The queued line explicitly attributes itself to Formation and carries no envelope content. Apply the usual approval rules to the line and the hook-delivered envelope. Daniel refreshes and trusts the plugin hooks when adopting the cutover. [Session network](../formation/references/network.md#rules), [Plugin package](../../usage.md#plugin-package)
+The queued line explicitly attributes itself to Formation and carries no envelope content. Apply the usual approval rules to the line and the hook-delivered envelope. Daniel refreshes and trusts the plugin hooks when adopting the cutover. [Session network](../0-formation/references/network.md#rules), [Plugin package](../../usage.md#plugin-package)
 
 ### A Claude seat after its hold
 
