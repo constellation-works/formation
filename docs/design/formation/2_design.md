@@ -2,7 +2,7 @@
 title: "Design: formations composed from units"
 owner: claude
 created_date: 2026-11-16
-updated_date: 2026-12-05
+updated_date: 2026-12-06
 status: Draft
 feature: formation
 doc_role: design
