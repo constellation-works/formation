@@ -2,7 +2,7 @@
 title: Formation — Watch decisions
 owner: claude
 created_date: 2026-11-26
-updated_date: 2026-11-29
+updated_date: 2026-12-06
 status: Draft
 feature: watch
 doc_role: decisions
