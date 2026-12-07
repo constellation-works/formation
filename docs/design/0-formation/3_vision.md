@@ -138,3 +138,13 @@ Operational assumptions carried forward from skill trials that remain unverified
 - **Unverified — self-clear restoration and chief fallback timer across compaction:** Self-clear itself was demonstrated while the first handoff recovery attempt failed; whether self-clear restores the handoff and Scribe seat, and whether the chief's fallback timer survives compaction, is unverified.
 - **Unverified — Scribe group close after opener clear:** Whether Scribe group close works from the original opener after it clears, and how the older model-backed close, shell issues, or substitute approval flow apply to the current Scribe command, is unverified.
 - **Unverified — typed-turn exclusion and group-open related-task syntax:** Whether peer messages and scheduled prompts stay excluded from the operator's typed-turn record, and whether Scribe group-open related-task syntax works on a live store (no verified live use is recorded in this repository), is unverified.
+
+## References
+
+**Project-internal**
+
+- [Formation overview](1_overview.md) — maps the project, its roles and its mechanisms.
+- [Formation design](2_design.md) — records the current formation model and its build boundary.
+- [Session network](references/network.md) — describes message routes, authority rules and open questions.
+- [Mail log](../mail-log/1_overview.md) — describes the durable envelope record used by the smallest proof.
+- [Direction decision](4_decisions.md#formation-is-the-channel-and-adds-or-removes-no-node) — records the retired historical direction and the current channel boundary.
