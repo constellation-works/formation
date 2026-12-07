@@ -3,7 +3,7 @@ title: "Vision: a channel that settles into its pathways"
 owner: claude
 created_date: 2026-11-16
 updated_date: 2026-12-06
-status: Accepted
+status: Draft
 feature: 0-formation
 doc_role: vision
 summary: "Where Formation leads: the channel for directives, requests and information between the layers of a one-to-many-to-many-to-many network, tuned by use so that useful flow settles into confident pathways, useless kinds are pruned and a new project comes to receive what bears on it. Formation is only the channel and adds or removes no node."
