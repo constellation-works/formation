@@ -1,46 +1,128 @@
 ---
-title: "Vision: a self-regulating formation"
+title: "Vision: a channel that settles into its pathways"
 owner: claude
 created_date: 2026-11-16
 updated_date: 2026-12-06
 status: Accepted
 feature: 0-formation
 doc_role: vision
-summary: "Where formations lead, as a proposal: the incident, not the unit, is what a trigger creates; each incident carries a goal, a budget and a deadline; a response ladder tries the cheapest responder first and a unit is its top rung; one regulator leases capacity against demand; and the system learns by moving each class of incident down the ladder — set against Daniel's immune-system picture, with where the two differ"
+summary: "Where Formation leads: the channel for directives, requests and information between the layers of a one-to-many-to-many-to-many network, tuned by use so that useful flow settles into confident pathways, useless kinds are pruned and a new project comes to receive what bears on it; followed by the earlier proposal for a self-regulating formation (incident, response ladder, regulator), kept as written"
 ---
 
-# Vision: a self-regulating formation
+# Vision: a channel that settles into its pathways
 
-Bearing: a direction, not a commitment. Daniel accepted it as the direction on 2026-11-16
-("This direction"). Nothing here is approved to build; each step under
-[Order to build](#order-to-build) needs its own yes. The committed
-design is [2_design.md](2_design.md); the network it runs on is
-[references/network.md](references/network.md). This doc is Claude's proposal in answer to
-Daniel's picture below, and it differs from that picture in five places, each marked.
+Bearing: a direction, not a commitment. Daniel set the direction in
+[The outcome](#the-outcome) on 2026-12-06, and his words are quoted there. The rest of
+that section and [the questions after it](#questions-the-direction-leaves-open) are
+Claude's draft, which he has not reviewed. The earlier direction, accepted on 2026-11-16,
+follows from [The earlier direction](#the-earlier-direction-a-self-regulating-formation)
+and is kept as written. Nothing here is approved to build. The committed design is
+[2_design.md](2_design.md); the network it runs on is
+[references/network.md](references/network.md).
 
 ## The outcome
 
-Formation staffs a shift when Daniel types a line. The direction is a system that responds
-to events without that line, scales to the load, shrinks when the load goes, and handles
-each kind of trouble more cheaply the second time. The rest of this page is the mechanism
-proposed for it.
+Work with agents grows by layers: one person with one session, one with many, then one
+with many orchestrators that each run many. The work is now being shaped into a fourth
+layer, one to many to many to many. Formation is part of that shape. Daniel, 2026-12-06:
+it is "a communication channel (directives, requests, information) between the new layers
+of the network."
 
-- **What it is.** A way to staff and command agent sessions: who is seated, on which
-  model, who reports to whom and who may decide what. It is heading towards the same ranks
-  and rows answering incidents as they open.
-- **Who it is for.** One operator who supervises several workspaces through agent
-  sessions, and the seats, which need to know their authority without asking.
-- **What it is not.** A second system beside Orbit: Orbit runs the work, and the ladder is
-  an incident class in it ([Where it runs](#where-it-runs)). A way to widen authority:
-  automation changes who starts work, never who may approve it
-  ([What keeps it safe](#what-keeps-it-safe)). A description of how each role does its job.
-- **What done looks like.** For each class of incident, the share closed on each rung moves
-  down the ladder, cost and time per incident fall, fewer closed incidents reopen, and
-  nothing reaches Daniel that is not in his rows ([How we know](#how-we-know)).
-- **The smallest version that proves it.** Steps 1 and 2 of
-  [Order to build](#order-to-build): an after-action at every close with the rung recorded
-  by hand, and a playbook shelf keyed by fingerprint class. If the second incident of a
-  class closes on a lower rung than the first, the direction holds.
+The direction is a channel that tunes itself. Daniel, the same day: "the main vision is to
+make formation adaptable/tunable in the direction of optimization, e.g. reduce noisy,
+redundant, low-value flow of information and settle into optimal pathways of flow between
+nodes. Once mature, the flow is robust and high signal, with no waste." And on how:
+"sort of like brain cells, frequent interactions make stronger connections; for formation,
+it should be something like "frequent useful" interactions make more confident pathways,
+and prune away types of no usefulness. When a new node joins (i.e. new project), it should
+eventually come to receive information that are relevant from other nodes."
+
+### What it is
+
+The channel between the layers. Three things travel on it: directives down, requests up,
+and information in any direction. A node is a point that sends and receives: a seat, and
+at the scale this direction is about, a project. A pathway is a kind of message going
+from one node to another.
+
+Each pathway carries a confidence that use moves. A message that was useful to the node
+that received it raises it. A kind of message that is never useful on a pathway stops
+being sent there.
+
+### Who it is for
+
+- The operator at the top, whose attention is the scarcest thing in the network.
+- Every node below, which pays a turn to read each message it receives.
+- A project that joins later and should not need its routing written by hand.
+
+### What it is not
+
+- A broadcast. Sending everything to everyone is the state this direction leaves.
+- A count of traffic. Frequency alone strengthens nothing; a busy pathway that nobody
+  acts on is noise.
+- A change to who may decide. A message is a request and never approval
+  ([rules](references/network.md#rules)), and a confident pathway carries information
+  faster without carrying any authority.
+- The work itself. Orbit runs and records the work; Formation carries what the nodes say
+  to each other about it.
+
+### What done looks like
+
+1. The share of delivered messages that the receiving node acted on, answered or cited
+   rises, and the share read and dropped falls.
+2. The same information does not reach a node twice by two routes.
+3. A kind of message that was never useful to a node stops arriving there, and the record
+   shows when it stopped and on what evidence.
+4. A new project, with no routing written for it, comes to receive what bears on it from
+   the other projects, and does not receive the rest.
+5. Nothing reaches Daniel that is not his to decide. This is the fourth measure under
+   [How we know](#how-we-know), carried over.
+6. A seat stopping or a pathway going quiet loses no message that needed an answer.
+
+### The smallest version that proves it
+
+No tuning is built. For one shift, each delivered envelope is marked with what became of
+it: acted on, answered, cited, or dropped. The mail log already holds the envelopes
+([mail-log](../mail-log/1_overview.md)). From that record one kind of message on one
+pathway is pruned by hand, and the next shift shows whether anything was missed.
+
+This answers the question everything else rests on: whether "useful" can be told at all,
+cheaply and from the record. If it cannot, no pathway can be given a confidence.
+
+### What would change the direction
+
+- Judging a message's usefulness costs more turns than the waste it removes.
+- The flows pruned for being rare turn out to be the ones an incident needs. Then
+  frequency is the wrong weight, even with usefulness beside it.
+- Pathways never settle because the projects change faster than confidence builds.
+
+## Questions the direction leaves open
+
+1. **What counts as useful, and who says so?** The node that received the message, the
+   outcome of the work it touched, or Daniel.
+2. **What is the unit that strengthens?** A pair of nodes, a kind of message, or a kind
+   on a pair. Daniel's words name both: "pathways" and "types".
+3. **How does a rare and vital message survive pruning?** An alarm that fires once a year
+   has no frequency to earn confidence with.
+4. **Does pruning reach directives and requests, or only information?** A directive the
+   chain of command sends, and a request only its recipient can settle, may need a
+   pathway that use cannot close.
+5. **What does a new project receive on its first day?** Everything, nothing, or what a
+   similar project receives.
+6. **Does a pruned kind come back?** And how fast does an unused pathway fade.
+7. **Where does the tuning live?** In Formation's mail, or in Orbit, where the record of
+   what the work became is kept.
+
+## The earlier direction: a self-regulating formation
+
+Daniel accepted this proposal as the direction on 2026-11-16 ("This direction"). It is
+about who answers an event: an incident, a ladder of responders and one regulator. It is
+kept here as written, and each step under [Order to build](#order-to-build) still needs its
+own yes. It is Claude's proposal in answer to Daniel's picture below, and it differs from
+that picture in five places, each marked.
+
+The two directions meet in one place. [Learning is demotion](#learning-is-demotion) moves a
+class of incident to a cheaper responder each time it recurs, which is one pathway
+settling. Where they differ, the outcome above is the later word.
 
 ## Daniel's picture
 

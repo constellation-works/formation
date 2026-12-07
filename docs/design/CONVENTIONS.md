@@ -24,7 +24,7 @@ there are open questions or future directions to record.
 docs/design/<feature>/
 ├── 1_overview.md     what and why
 ├── 2_design.md       how it works today; ends with Concerns & Honest Limitations
-├── 3_vision.md       optional the outcome the work heads toward, then open questions
+├── 3_vision.md       optional: the outcome the work heads toward, then open questions
 ├── 4_decisions.md    titled decisions with Context · Decision · Consequences (Cost:)
 ├── specs/            one prescriptive mechanism contract per file
 └── references/       glossary and other lookup docs
