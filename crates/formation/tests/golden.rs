@@ -1625,10 +1625,14 @@ fn roster_close_and_list_preserve_the_first_close_and_mail() {
     assert_eq!(closed["closed_by"], "chief");
 
     let show = in_room(&root, cwd, &["roster", "show", "earlier"]);
-    let show = roster_show_with_redacted_dates(&show);
-    goldens
-        .check("output/roster-show-closed.txt", &show)
-        .unwrap();
+    assert!(
+        show.starts_with("room earlier, closed ") && show.contains(" by chief, roster applied "),
+        "{show}"
+    );
+    assert!(
+        show.contains("not joined") && show.contains("seen "),
+        "{show}"
+    );
     let show = in_room(&root, cwd, &["roster", "show", "earlier", "--json"]);
     let show: serde_json::Value = serde_json::from_str(&show).unwrap();
     assert_eq!(show["status"], "closed");
@@ -1801,6 +1805,10 @@ fn roster_list_fits_the_terminal_with_historical_dates() {
     let list = in_room(&root, cwd, &["roster", "list"]);
     goldens.check("output/roster-list.txt", &list).unwrap();
     assert_eq!(before, room_files(&cwd.join(".formation")));
+    let show = in_room(&root, cwd, &["roster", "show", "earlier"]);
+    goldens
+        .check("output/roster-show-closed.txt", &show)
+        .unwrap();
 }
 
 #[test]
@@ -2344,22 +2352,6 @@ fn mail_log_threads_keep_links_through_filtered_envelopes() {
         [1, 3],
         "{shown}"
     );
-}
-
-/// Normalize the two UTC timestamps in the live close fixture's title.
-fn roster_show_with_redacted_dates(show: &str) -> String {
-    let mut result = redact_short_times(&redact_timestamps(show));
-    for label in ["closed ", "roster applied "] {
-        let (before, tail) = result.split_once(label).unwrap();
-        let (stamp, after) = tail.split_once(" by ").unwrap();
-        let time = match stamp.as_bytes() {
-            [_, _, b'-', _, _, b' ', ..] => stamp.split_once(' ').unwrap().1,
-            [_, _, _, _, b'-', _, _, b'-', _, _] => "00:00",
-            _ => stamp,
-        };
-        result = format!("{before}{label}{time} by {after}");
-    }
-    result
 }
 
 /// Each `HH:MM` in `text` replaced with `00:00`, which keeps a short time's width.
