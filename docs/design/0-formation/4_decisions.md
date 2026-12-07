@@ -2,7 +2,7 @@
 title: Formation decisions
 owner: codex
 created_date: 2026-11-24
-updated_date: 2026-11-28
+updated_date: 2026-12-06
 status: Draft
 feature: 0-formation
 doc_role: decisions
@@ -168,3 +168,36 @@ STD-09@4 §R15 asks every root Markdown document for `type` and `summary` frontm
 ### Consequences
 
 Cost: the index text for the changelog lives in the generator, not in the file. Revisit when release compilation writes frontmatter.
+
+## Formation is the channel, and adds or removes no node
+
+### Context
+
+The vision accepted on 2026-11-16 modelled Formation on the immune system: a trigger
+opened an incident, a ladder of responders answered it, and one regulator granted and
+withdrew capacity as the load changed. It was a direction, and each step of it needed its
+own approval. The work has since been
+shaped into layers, with Orbit and the layers below it starting and stopping work in
+reaction to load.
+
+### Decision
+
+Daniel, 2026-12-06, in the advisor's chat: "the immune system analogy is now false. a more
+fitting analogy is brain cells, the cortex of a system. nodes aren't being
+expanded/pruned from reactions - this is what orbit and lower layers do - but expand
+strategically, a new tool or any endeavor, decided by the operator or the advisors. But
+even in this analogy, formation's role is just but the channel, and has nothing to do with
+auto-expansion/pruning of nodes."
+
+Formation carries directives, requests and information between the nodes that exist. It
+does not add, remove, start or stop a node. A proposal that has Formation staff or shed
+seats in reaction to events is outside its design. The earlier vision was deleted from
+[3_vision.md](3_vision.md), not kept beside the new one.
+
+### Consequences
+
+A feature that tunes what flows between nodes belongs here. A feature that changes how
+many nodes there are belongs to Orbit, or to the operator and his advisors.
+Cost: the earlier proposal's parts that did not depend on the analogy, an after-action at
+every close and a shelf of playbooks keyed by kind of incident, lose their written home.
+They remain in the history of `3_vision.md` and need a new proposal to return.

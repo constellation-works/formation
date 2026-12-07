@@ -22,8 +22,7 @@ rebuilt the skill from it on a branch. Daniel had it merged the same day, mid-fo
 ("merge to agent-main"), so the two orchestrators then running were sent the renamed
 paths. The rules, the day, the
 messages and the measures in [1_overview.md](1_overview.md) carry over unchanged; this doc
-replaces its Roles, Authority columns and The formations sections. Where it leads, a channel between the layers that settles into its pathways, and before
-that units that a trigger starts and that regulate themselves, is in
+replaces its Roles, Authority columns and The formations sections. Where it leads, a channel between the layers that settles into its pathways, is in
 [3_vision.md](3_vision.md). A
 proposal to run formations outside the Claude desktop app and without Orbit is in
 [references/portable.md](references/portable.md); Daniel parked it on 2026-11-19.
