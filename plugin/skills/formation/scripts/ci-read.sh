@@ -59,7 +59,8 @@ gh pr list -R "$repo" --state open --limit 100 \
         f: [ .statusCheckRollup[]?
              | select((.conclusion // .state) as $c
                       | ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"] | index($c))
-             | select(((.completedAt // "") | if . == "" then 0 else fromdateiso8601 end)
+             | select((((.completedAt // "") | if . == "" then null else . end) // .createdAt // ""
+                       | if . == "" then 0 else fromdateiso8601 end)
                       < (now - $grace_seconds))
              | (.name // .context) ] }
     | ( select(.f | length > 0)
