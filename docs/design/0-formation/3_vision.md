@@ -39,6 +39,10 @@ connections. Here, frequent useful interactions should make a pathway more confi
 kinds of message with no usefulness should be pruned. When a new node joins, such as a new
 project, it should in time receive the information that bears on it from the other nodes.
 
+What Formation carries is the message: a directive, a request or a report from one seat to
+another. The lasting record of what was said and decided is scribe's, and a seat reads it
+there.
+
 The picture is the cortex of a system, and Formation is not the whole of it. Nodes are not
 added or pruned in reaction to events; that is what Orbit and the layers below do. A node
 is added on purpose, for a new tool or a new endeavour, by the operator or the advisors.
