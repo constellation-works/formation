@@ -2,7 +2,7 @@
 title: Design Doc Conventions
 owner: claude
 created_date: 2026-11-24
-updated_date: 2026-11-29
+updated_date: 2026-12-06
 status: Accepted
 type: design
 summary: How feature design docs under docs/design are laid out, named and tracked.
@@ -24,7 +24,7 @@ there are open questions or future directions to record.
 docs/design/<feature>/
 ├── 1_overview.md     what and why
 ├── 2_design.md       how it works today; ends with Concerns & Honest Limitations
-├── 3_vision.md       optional open questions and directions, labelled as speculation
+├── 3_vision.md       optional: the outcome the work heads toward, then open questions
 ├── 4_decisions.md    titled decisions with Context · Decision · Consequences (Cost:)
 ├── specs/            one prescriptive mechanism contract per file
 └── references/       glossary and other lookup docs
@@ -44,6 +44,26 @@ cp docs/design/_templates/1_overview.md \
 Folder names are lowercase, hyphenated and singular. Use only the numbered
 files above at the top level. Add `specs/` for mechanism contracts and
 `references/` for lookup material as needed.
+
+### The project design
+
+[`docs/design/0-formation/`](0-formation/1_overview.md) is the design for Formation as a whole. The `0-`
+prefix sorts it first, and its entry doc carries `id: DS-00`. It follows the scaffold
+above with these differences:
+
+- `3_vision.md` is required. It leads with the outcome Formation is building towards (what
+  it is, who it is for, what it is not, what done looks like, the smallest version that
+  proves it), then open questions and references.
+- Its `1_overview.md` maps every feature folder once. A change that adds, archives or
+  renames a feature folder updates that map in the same pull request.
+- Where a feature design owns a mechanism, the project design links to it and does not
+  restate it.
+
+A feature design adds `3_vision.md` when its shape is not settled, in the same form. No
+vision carries a Prior Work or What May Be Distinctive section.
+
+Feature designs are to carry ids `DS-01` onward in the order they began. Those ids are
+not assigned yet.
 
 ## 2. Frontmatter and sections
 

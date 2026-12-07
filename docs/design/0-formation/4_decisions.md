@@ -4,7 +4,7 @@ owner: codex
 created_date: 2026-11-24
 updated_date: 2026-11-28
 status: Draft
-feature: formation
+feature: 0-formation
 doc_role: decisions
 summary: Standing Formation decisions and the dated directions for the watch-based draft.
 ---

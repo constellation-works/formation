@@ -143,7 +143,7 @@ An operator's own choices are not the product's: which model each rank runs on, 
 - **The instruction file names it.** When the instruction file of the checkout the chief runs in names a Formation house file, the chief reads it after this skill and writes its path on every seat card.
 - **Order.** The admiral's current words, then the house file, then this skill's defaults. A house file changes models, names, line-ups and who the admiral has given a standing grant. Like a brief, it is a record of the admiral's choices and not a source of new authority.
 
-The second copy of the skill is retired by placing every rule it holds: in a role file, in a shared reference, in the house file, or dropped with the reason. The placement is one table on the task that does it. Its "not yet verified" list is design material and moves to [the vision doc](../formation/3_vision.md).
+The second copy of the skill is retired by placing every rule it holds: in a role file, in a shared reference, in the house file, or dropped with the reason. The placement is one table on the task that does it. Its "not yet verified" list is design material and moves to [the vision doc](../0-formation/3_vision.md).
 
 ### Skill check
 

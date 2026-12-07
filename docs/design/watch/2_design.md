@@ -107,7 +107,7 @@ A watch's mail carries text from outside the formation: a check's name, an atten
 
 ### The plugin
 
-- **Start.** A captain that owns its workspace's attention adds the unit's two watches and starts a reader. The chief adds its own probes when the [seat network](../formation/references/network.md#watch-and-dispatch) design settles their recipient.
+- **Start.** A captain that owns its workspace's attention adds the unit's two watches and starts a reader. The chief adds its own probes when the [seat network](../0-formation/references/network.md#watch-and-dispatch) design settles their recipient.
 - **Any seat, any time.** The skill says a seat may add a watch for something it waits on and removes it when it is done.
 - **Orders.** A sentry's `rest` and `watch` orders become `pause` and `resume` on the unit's watches.
 - **Close.** The close-out runs `formation watch stop`.

@@ -1,10 +1,11 @@
 ---
 title: "Overview: session formations"
+id: DS-00
 owner: claude
 created_date: 2026-11-15
-updated_date: 2026-12-05
+updated_date: 2026-12-06
 status: Accepted
-feature: formation
+feature: 0-formation
 doc_role: overview
 stage: building
 next: "Collect the first week of shift measures with the ranks-and-units skill."
@@ -36,6 +37,26 @@ Daniel proposed the idea, two formations and the daily reset on 2026-11-15: "whe
 new session, I can specify "formation X", and you scaffold agents and their roles
 accordingly. Each day, we start fresh and the previous session's details are handed off via
 scribe sessions."
+
+## The feature designs
+
+This folder is the design for Formation as a whole (`DS-00`). Each mechanism has a folder
+of its own, mapped here once. Stage and next step are on the
+[feature board](../FEATURES.md), and where Formation is heading is in
+[3_vision.md](3_vision.md).
+
+| Area | Design | What it settles | Began |
+|---|---|---|---|
+| Who is in a shift | [roster](../roster/1_overview.md) | Listing the formations in the home and one formation's seats beside their live state; a recorded close | 2026-11-27 |
+| | [admiral-seat](../admiral-seat/1_overview.md) | The admiral as a member of every room, with a mailbox | 2026-11-27 |
+| | [role-reference](../role-reference/1_overview.md) | One skill in which each role reads one reference; the seat card | 2026-11-27 |
+| | [seat-folder](../seat-folder/1_overview.md) | A folder in the room for the files a seat keeps between turns | 2026-11-27 |
+| Who may decide | [delegated-authority](../delegated-authority/1_overview.md) | Authority as a record the admiral changes with one command, and the list of what no seat may settle | 2026-11-27 |
+| How seats talk | [shift-messaging](../shift-messaging/1_overview.md) | Durable seat mail between providers, delivered by host hooks | 2026-11-24 |
+| | [watch](../watch/1_overview.md) | The watch set a room keeps, one reader with standbys | 2026-11-26 |
+| | [mail-log](../mail-log/1_overview.md) | Reading every envelope in a room, threads and one status screen | 2026-11-27 |
+| How it is shown and installed | [terminal-output](../terminal-output/1_overview.md) | One table writer for every read command | 2026-11-28 |
+| | [setup](../setup/1_overview.md) | `formation init` and `formation update` | 2026-12-05 |
 
 ## Problem
 
@@ -615,4 +636,4 @@ manager's slow fallback check.
 
 ## Sources
 
-The [umbrella record](https://github.com/constellation-works/constellation/blob/agent-main/docs/design/formation/1_overview.md#task-references) identifies the work behind this design.
+The [umbrella record](https://github.com/constellation-works/constellation/blob/agent-main/docs/design/0-formation/1_overview.md#task-references) identifies the work behind this design.

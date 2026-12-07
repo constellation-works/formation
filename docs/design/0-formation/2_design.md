@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-11-16
 updated_date: 2026-12-06
 status: Draft
-feature: formation
+feature: 0-formation
 doc_role: design
 summary: "Workspace units, staffing and authority, with a draft seat network built around watch processes and an optional dispatcher."
 ---
@@ -22,8 +22,9 @@ rebuilt the skill from it on a branch. Daniel had it merged the same day, mid-fo
 ("merge to agent-main"), so the two orchestrators then running were sent the renamed
 paths. The rules, the day, the
 messages and the measures in [1_overview.md](1_overview.md) carry over unchanged; this doc
-replaces its Roles, Authority columns and The formations sections. Where it leads, units
-that a trigger starts and that regulate themselves, is in [3_vision.md](3_vision.md). A
+replaces its Roles, Authority columns and The formations sections. Where it leads, a channel between the layers that settles into its pathways, and before
+that units that a trigger starts and that regulate themselves, is in
+[3_vision.md](3_vision.md). A
 proposal to run formations outside the Claude desktop app and without Orbit is in
 [references/portable.md](references/portable.md); Daniel parked it on 2026-11-19.
 
@@ -276,7 +277,7 @@ design and the branch build: "Approve and build".
 
 ## Sources
 
-The [umbrella record](https://github.com/constellation-works/constellation/blob/agent-main/docs/design/formation/2_design.md#task-references) identifies the work behind this design.
+The [umbrella record](https://github.com/constellation-works/constellation/blob/agent-main/docs/design/0-formation/2_design.md#task-references) identifies the work behind this design.
 
 ## Build
 

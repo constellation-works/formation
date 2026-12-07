@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-11-19
 updated_date: 2026-11-25
 status: Draft
-feature: formation
+feature: 0-formation
 doc_role: reference
 summary: "A proposal to take formations to any agent app, at work included, starting small: v1 is a sentry, a file mailbox per agent and hooks that hand a main agent its mail; with what each provider's hooks allow, what is not verified, the order to build, alert email triage as the first use, and the full team (ranks and units on the same mailbox) left for later"
 ---
