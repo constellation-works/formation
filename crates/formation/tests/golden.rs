@@ -1625,27 +1625,9 @@ fn roster_close_and_list_preserve_the_first_close_and_mail() {
     assert_eq!(closed["closed_by"], "chief");
 
     let show = in_room(&root, cwd, &["roster", "show", "earlier"]);
-    // The roster was stamped ten minutes ago, so within ten minutes after
-    // midnight it carries yesterday's `MM-DD ` before its time.
-    let show = match show.split_once("roster applied ") {
-        Some((head, tail))
-            if tail.len() > 6
-                && tail.as_bytes()[2] == b'-'
-                && tail.as_bytes()[5] == b' '
-                && tail.as_bytes()[..5]
-                    .iter()
-                    .enumerate()
-                    .all(|(at, byte)| at == 2 || byte.is_ascii_digit()) =>
-        {
-            format!("{head}roster applied {}", &tail[6..])
-        }
-        _ => show,
-    };
+    let show = roster_show_with_redacted_dates(&show);
     goldens
-        .check(
-            "output/roster-show-closed.txt",
-            &redact_short_times(&redact_timestamps(&show)),
-        )
+        .check("output/roster-show-closed.txt", &show)
         .unwrap();
     let show = in_room(&root, cwd, &["roster", "show", "earlier", "--json"]);
     let show: serde_json::Value = serde_json::from_str(&show).unwrap();
@@ -1691,56 +1673,7 @@ fn roster_close_and_list_preserve_the_first_close_and_mail() {
     let latest = now + 60;
     store.write(|tx| tx.seats().touch("late", latest)).unwrap();
 
-    #[cfg(unix)]
-    for columns in [120, 200] {
-        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
-        command
-            .current_dir(cwd)
-            .args(["roster", "list"])
-            .env("NO_COLOR", "1")
-            .env_remove("COLUMNS");
-        let output = support::on_terminal_sized(command, columns);
-        assert!(output.status.success(), "{}", output.stderr);
-        assert_table_width(&output.stdout, columns as usize, 3);
-    }
-    #[cfg(unix)]
-    {
-        let list = ["roster", "list"];
-        for (columns, gone) in [
-            (80, &["CLOSED BY"][..]),
-            (70, &["CLOSED BY", "WORKSPACES"][..]),
-        ] {
-            let output = on_columns(&root, cwd, columns, &list);
-            assert_eq!(left_out(&output.stderr), gone, "at {columns}");
-            assert!(!output.stdout.contains('…'), "{}", output.stdout);
-            for whole in ["earlier", "closed", "1/2 held", "1 joined (no roster)"] {
-                assert!(output.stdout.contains(whole), "{}", output.stdout);
-            }
-        }
-        assert_every_column(
-            &root,
-            cwd,
-            &list,
-            &[
-                "ROOM",
-                "STATUS",
-                "OPENED",
-                "CLOSED",
-                "CLOSED BY",
-                "SEATS",
-                "WORKSPACES",
-                "LAST SEEN",
-            ],
-        );
-    }
     let before = room_files(&cwd.join(".formation"));
-    let list = in_room(&root, cwd, &["roster", "list"]);
-    goldens
-        .check(
-            "output/roster-list.txt",
-            &redact_short_times(&redact_timestamps(&list)),
-        )
-        .unwrap();
     let list = in_room(&root, cwd, &["roster", "list", "--json"]);
     goldens
         .check("output/roster-list.json", &redact_timestamps(&list))
@@ -1772,6 +1705,101 @@ fn roster_close_and_list_preserve_the_first_close_and_mail() {
         let filtered: Vec<serde_json::Value> = serde_json::from_str(&filtered).unwrap();
         assert_eq!(filtered, list[index..=index]);
     }
+    assert_eq!(before, room_files(&cwd.join(".formation")));
+}
+
+#[test]
+fn roster_list_fits_the_terminal_with_historical_dates() {
+    use formation_store::Store;
+    use formation_store::contract::{AuditEvent, AuditStatus};
+
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    let root = TempRoot::new("FORMATION").unwrap();
+    let cwd = &root.home();
+    let rooms = cwd.join(".formation/rooms");
+    // Fixed dates in 2000 keep the table widths stable across midnight UTC.
+    let opened = time::OffsetDateTime::from_unix_timestamp(946_684_800).unwrap();
+    let stamp = opened.unix_timestamp();
+
+    in_room(&root, cwd, &["mail", "join", "chief", "--room", "earlier"]);
+    let applied = apply_roster(&root, "earlier");
+    assert!(applied.status.success(), "{applied:?}");
+    let earlier = Store::open(&rooms.join("earlier")).unwrap();
+    earlier
+        .write(|tx| {
+            tx.roster().stamp(stamp, Some("chief"))?;
+            tx.close_room(stamp + 60, "chief")?;
+            tx.seats().touch("chief", stamp + 120)?;
+            Ok(())
+        })
+        .unwrap();
+    let later = Store::create(&rooms.join("later")).unwrap();
+    later
+        .write(|tx| {
+            tx.seats().bind("solo", None)?;
+            tx.audit().append(&AuditEvent {
+                at: opened + time::Duration::minutes(3),
+                actor: None,
+                caller: None,
+                terminal: false,
+                command: "mail join".into(),
+                inputs: None,
+                status: AuditStatus::Success,
+                target: None,
+                error_code: None,
+                duration_ms: 0,
+            })?;
+            Ok(())
+        })
+        .unwrap();
+
+    let before = room_files(&cwd.join(".formation"));
+    #[cfg(unix)]
+    for columns in [120, 200] {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command
+            .current_dir(cwd)
+            .args(["roster", "list"])
+            .env("NO_COLOR", "1")
+            .env_remove("COLUMNS");
+        let output = support::on_terminal_sized(command, columns);
+        assert!(output.status.success(), "{}", output.stderr);
+        assert_table_width(&output.stdout, columns as usize, 3);
+    }
+    #[cfg(unix)]
+    {
+        let list = ["roster", "list"];
+        for (columns, gone) in [
+            (89, &["CLOSED BY"][..]),
+            (79, &["CLOSED BY", "WORKSPACES"][..]),
+        ] {
+            let output = on_columns(&root, cwd, columns, &list);
+            assert!(output.status.success(), "{}", output.stderr);
+            assert_table_width(&output.stdout, usize::from(columns), 3);
+            assert_eq!(left_out(&output.stderr), gone, "at {columns}");
+            assert!(!output.stdout.contains('…'), "{}", output.stdout);
+            for whole in ["earlier", "closed", "0/2 held", "1 joined (no roster)"] {
+                assert!(output.stdout.contains(whole), "{}", output.stdout);
+            }
+        }
+        assert_every_column(
+            &root,
+            cwd,
+            &list,
+            &[
+                "ROOM",
+                "STATUS",
+                "OPENED",
+                "CLOSED",
+                "CLOSED BY",
+                "SEATS",
+                "WORKSPACES",
+                "LAST SEEN",
+            ],
+        );
+    }
+    let list = in_room(&root, cwd, &["roster", "list"]);
+    goldens.check("output/roster-list.txt", &list).unwrap();
     assert_eq!(before, room_files(&cwd.join(".formation")));
 }
 
@@ -2316,6 +2344,22 @@ fn mail_log_threads_keep_links_through_filtered_envelopes() {
         [1, 3],
         "{shown}"
     );
+}
+
+/// Normalize the two UTC timestamps in the live close fixture's title.
+fn roster_show_with_redacted_dates(show: &str) -> String {
+    let mut result = redact_short_times(&redact_timestamps(show));
+    for label in ["closed ", "roster applied "] {
+        let (before, tail) = result.split_once(label).unwrap();
+        let (stamp, after) = tail.split_once(" by ").unwrap();
+        let time = match stamp.as_bytes() {
+            [_, _, b'-', _, _, b' ', ..] => stamp.split_once(' ').unwrap().1,
+            [_, _, _, _, b'-', _, _, b'-', _, _] => "00:00",
+            _ => stamp,
+        };
+        result = format!("{before}{label}{time} by {after}");
+    }
+    result
 }
 
 /// Each `HH:MM` in `text` replaced with `00:00`, which keeps a short time's width.
