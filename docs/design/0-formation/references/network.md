@@ -2,7 +2,7 @@
 title: "Reference: the session network"
 owner: claude
 created_date: 2026-11-16
-updated_date: 2026-11-29
+updated_date: 2026-12-06
 status: Draft
 feature: 0-formation
 doc_role: reference

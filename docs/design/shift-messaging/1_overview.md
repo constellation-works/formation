@@ -2,7 +2,7 @@
 title: Formation — Shift messaging
 owner: codex
 created_date: 2026-11-24
-updated_date: 2026-11-29
+updated_date: 2026-12-06
 status: Draft
 feature: shift-messaging
 doc_role: overview
