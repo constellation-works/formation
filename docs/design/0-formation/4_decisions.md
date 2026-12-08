@@ -235,8 +235,9 @@ local runtime, listed under `[[adopt.deviation]]` in `canon.toml`, until it
 converges: `runtime::exec` stays the single chokepoint, and convergence means
 moving Formation's apps onto `cw_app::App` and `cw_app::exec`, adding any stage
 the kit lacks (room composition, admiral-aware audit) to the kit rather than
-extending the local trait. The broader format-2 profile and the disposition of
-existing deviations are coordinated through the shared kit adoption record (frozen delivery #342).
+extending the local trait. Frozen delivery [#342](https://github.com/constellation-works/formation/pull/342)
+re-vendored the adopted canon, including STD-02@14, and synchronized the managed
+instruction block.
 
 ### Consequences
 
