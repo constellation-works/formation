@@ -348,7 +348,8 @@ fn check_terminal_guard_keeps_the_color_and_format_variables_in_the_output_layer
 
 /// Runs `scripts/check-architecture-map.sh` over a throwaway workspace whose only crate is `demo`.
 /// `targets` is appended to the crate manifest, `files` are written under the workspace root and
-/// `architecture` becomes its `ARCHITECTURE.md`.
+/// non-empty `architecture` becomes `docs/architecture/demo.md` (with a default `ARCHITECTURE.md`
+/// unless `files` provides one).
 fn architecture_map_over(
     targets: &str,
     files: &[(&str, &str)],
@@ -413,7 +414,18 @@ fn architecture_map_importing(
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    fs::write(root.join("ARCHITECTURE.md"), architecture).unwrap();
+    if !files.iter().any(|(name, _)| *name == "ARCHITECTURE.md") {
+        fs::write(
+            root.join("ARCHITECTURE.md"),
+            "# Architecture\n\n- [demo](docs/architecture/demo.md)\n",
+        )
+        .unwrap();
+    }
+    if !architecture.is_empty() {
+        let page = root.join("docs/architecture/demo.md");
+        fs::create_dir_all(page.parent().unwrap()).unwrap();
+        fs::write(page, architecture).unwrap();
+    }
     run_script(&script)
 }
 
@@ -513,7 +525,10 @@ fn check_architecture_map_keeps_a_src_module_named_like_a_bin_target_outside_src
     assert!(!out.status.success());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("crate 'demo' top-level module 'worker' is missing from ARCHITECTURE.md"),
+        stderr.contains(
+            "crate 'demo' top-level module 'worker' is missing from \
+             docs/architecture/demo.md"
+        ),
         "{stderr}"
     );
     let out = architecture_map_over(
@@ -623,7 +638,7 @@ fn check_architecture_map_rejects_a_comment_that_differs_from_its_sentence() {
     assert!(
         stderr.contains(
             "crates/demo/src/app/mod.rs first-line `//!` comment differs from the \
-             ARCHITECTURE.md sentence of crate 'demo' unit 'app'"
+             docs/architecture/demo.md sentence of crate 'demo' unit 'app'"
         ),
         "{stderr}"
     );
@@ -650,6 +665,130 @@ fn check_architecture_map_ignores_std_time_comments_and_test_only_imports() {
                | Unit | Ownership and allowed imports |\n| --- | --- |\n\
                | `app/` | Owns the app and may import nothing. |\n";
     let out = architecture_map_importing(&["serde_json", "time"], "", &files, map);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn check_architecture_map_rejects_missing_crate_page_and_missing_root_link() {
+    let files = [("crates/demo/src/lib.rs", "//! The demo crate.\n")];
+    let out = architecture_map_over("", &files, "");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("crate 'demo' has no architecture page at docs/architecture/demo.md"),
+        "{stderr}"
+    );
+
+    let files_without_link = [
+        ("crates/demo/src/lib.rs", "//! The demo crate.\n"),
+        ("ARCHITECTURE.md", "# Architecture\n\nNo component links.\n"),
+    ];
+    let out = architecture_map_over("", &files_without_link, "# demo\n\nNo modules.\n");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(
+            "ARCHITECTURE.md does not link `docs/architecture/demo.md` for \
+             crate 'demo'"
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn check_architecture_map_rejects_stale_paths_in_overview_and_readme() {
+    let files = [
+        ("crates/demo/src/lib.rs", "//! The demo crate.\n"),
+        (
+            "ARCHITECTURE.md",
+            "# Architecture\n\n- [demo](docs/architecture/demo.md)\nSee `missing/file.rs`.\n",
+        ),
+        (
+            "docs/architecture/README.md",
+            "# Overview\n\n- [demo](demo.md)\nSee `stale.rs`.\n",
+        ),
+    ];
+    let out = architecture_map_over("", &files, "# demo\n\nNo modules.\n");
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("ARCHITECTURE.md documents path `missing/file.rs` which does not exist"),
+        "{stderr}"
+    );
+    assert!(
+        stderr
+            .contains("docs/architecture/README.md documents path `stale.rs` which does not exist"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn check_architecture_map_requires_readme_linking_every_crate_when_multiple_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("workspace");
+    let script = copy_script("check-architecture-map.sh", &root);
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"crates/alpha\", \"crates/beta\"]\nresolver = \"2\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"alpha\"\nversion = \"0.1.0\"\n\n\
+         [[package]]\nname = \"beta\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    for name in ["alpha", "beta"] {
+        let crate_dir = root.join("crates").join(name);
+        fs::create_dir_all(crate_dir.join("src")).unwrap();
+        fs::write(
+            crate_dir.join("Cargo.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n"),
+        )
+        .unwrap();
+        fs::write(crate_dir.join("src/lib.rs"), format!("//! {name} crate.\n")).unwrap();
+        let page = root.join(format!("docs/architecture/{name}.md"));
+        fs::create_dir_all(page.parent().unwrap()).unwrap();
+        fs::write(page, format!("# {name}\n")).unwrap();
+    }
+    fs::write(
+        root.join("ARCHITECTURE.md"),
+        "# Architecture\n\n- [alpha](docs/architecture/alpha.md)\n\
+         - [beta](docs/architecture/beta.md)\n",
+    )
+    .unwrap();
+
+    let out = run_script(&script);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("docs/architecture/README.md is missing"),
+        "{stderr}"
+    );
+
+    fs::write(
+        root.join("docs/architecture/README.md"),
+        "# Overview\n\n- [alpha](alpha.md)\n",
+    )
+    .unwrap();
+    let out = run_script(&script);
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("docs/architecture/README.md does not link `beta.md` for crate 'beta'"),
+        "{stderr}"
+    );
+
+    fs::write(
+        root.join("docs/architecture/README.md"),
+        "# Overview\n\n- [alpha](alpha.md)\n- [beta](beta.md)\n",
+    )
+    .unwrap();
+    let out = run_script(&script);
     assert!(
         out.status.success(),
         "{}",
