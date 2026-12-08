@@ -17,7 +17,7 @@ Seat `0-chief`. Opened by the admiral on a formation order. Advises and coordina
    - Write one version 2 roster file with each seat's `name`, `role`, `host` (`claude-desktop`,
      `codex-desktop`, `antigravity` or `headless`), `workspace`, `reports_to` parent, `model`, `effort` and
      `record` ID (`null` if it has no record), plus `routes`; then apply it before briefing.
-   - Formation Rule 1 still applies: the roster grants no routes. Antigravity seats follow [Antigravity mechanics](provider-antigravity.md); idle wake and blocking-request desktop notifications remain unavailable until qualified on that host.
+   - Formation Rule 1 still applies: the roster grants no routes. Antigravity seats follow [Antigravity mechanics](provider-antigravity.md), which states their wake and notification limits.
    - Record the room name on your assignment; do not put the roster in a record comment. A later
      seat or unit is an edit to the file followed by another `formation roster apply`.
    - Use `formation roster show` to answer who is staffed and `formation roster list` to see
