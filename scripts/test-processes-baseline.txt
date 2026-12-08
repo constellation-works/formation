@@ -1,0 +1,17 @@
+# Per-file baseline for scripts/check-test-processes.sh: lines matching
+# bare-spawn patterns (`rg -c`) in each top-level `crates/formation/tests/*.rs`.
+# A count above its baseline fails the `structure` gate; a count below it is
+# accepted so the baseline can be ratcheted down. Raising a baseline needs an
+# edit here that records why the new call site is bounded. Files at zero are
+# omitted. `tests/support/mod.rs` is the owner and is not counted.
+admiral.rs 16
+golden.rs 24
+grant.rs 4
+grant_load.rs 5
+hook.rs 32
+init.rs 3
+mail.rs 26
+request.rs 18
+script.rs 15
+update.rs 8
+watch.rs 12

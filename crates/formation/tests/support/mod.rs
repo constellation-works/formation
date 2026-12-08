@@ -214,6 +214,10 @@ impl SpawnedChild {
         }
     }
 
+    #[allow(
+        dead_code,
+        reason = "only watch fixtures wait on a live reader condition"
+    )]
     pub(crate) fn until<T>(
         &mut self,
         timeout: Duration,
