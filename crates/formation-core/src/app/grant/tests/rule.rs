@@ -9,8 +9,8 @@ use formation_store::RosterSeat;
 use formation_store::contract::{RuleLifetime, RuleOrigin, RuleRecord};
 
 use crate::app::grant::binding::{
-    MAX_SEAT_BYTES, MAX_SEAT_RULES, format_seat_list, seat_rules, seat_size_warnings,
-    unstaffed_workspaces,
+    MAX_SEAT_BYTES, MAX_SEAT_RULES, format_rule_line, format_seat_list, seat_rules,
+    seat_size_warnings, unstaffed_workspaces,
 };
 use crate::app::grant::house::{self, MAX_RULE_WORKSPACES};
 
@@ -433,4 +433,67 @@ fn rule_workspace_limit_accepts_max_and_size_warnings_match_group_width() {
     assert_eq!(synthetic_warnings[0].seat, "0-chief");
     assert_eq!(synthetic_warnings[0].rules, 1);
     assert!(synthetic_warnings[0].bytes > MAX_SEAT_BYTES);
+}
+
+#[test]
+fn rule_list_escapes_control_characters_and_sizes_the_rendered_text() {
+    let seats = roster();
+    let stored = "Start\x1bdrains\x07now\x01end\x7fhere\twith-tab.";
+    let rules = vec![rule_record(
+        1,
+        "evil-rule",
+        &["chief"],
+        &["all"],
+        &["drain"],
+        stored,
+        &[],
+    )];
+
+    let chief = seat_rules(&seats[0], &rules, None, None, false);
+    assert_eq!(chief.rules.len(), 1);
+    assert_eq!(chief.rules[0].rule, stored);
+
+    let line = format_rule_line(&chief.rules[0]);
+    assert_eq!(line.lines().count(), 1);
+    assert!(
+        line.bytes().all(|byte| byte >= 0x20 || byte == b'\n'),
+        "raw control in {line:?}"
+    );
+    assert!(line.contains("\\u{1b}"), "{line:?}");
+    assert!(line.contains("\\u{7}"), "{line:?}");
+    assert!(line.contains("\\u{1}"), "{line:?}");
+    assert!(line.contains("\\u{7f}"), "{line:?}");
+    assert!(line.contains("\\t"), "{line:?}");
+    assert!(!line.contains('\x1b'));
+
+    let rendered = format_seat_list(&chief);
+    assert_eq!(rendered.lines().count(), 1);
+    assert!(
+        rendered.bytes().all(|byte| byte >= 0x20 || byte == b'\n'),
+        "raw control in {rendered:?}"
+    );
+    assert!(rendered.contains("\\u{1b}"), "{rendered:?}");
+
+    let warnings = seat_size_warnings(&seats, &rules);
+    assert!(warnings.is_empty() || warnings[0].bytes == rendered.len());
+    if warnings.is_empty() {
+        let heavy: Vec<_> = (1..=MAX_SEAT_RULES)
+            .map(|index| {
+                rule_record(
+                    i64::try_from(index).expect("rule index fits i64"),
+                    &format!("evil-{index:02}"),
+                    &["chief"],
+                    &["all"],
+                    &["drain"],
+                    &"\x1b".repeat(200),
+                    &[],
+                )
+            })
+            .collect();
+        let heavy_chief = seat_rules(&seats[0], &heavy, None, None, false);
+        let heavy_rendered = format_seat_list(&heavy_chief);
+        let heavy_warnings = seat_size_warnings(&seats, &heavy);
+        assert_eq!(heavy_warnings.len(), 1);
+        assert_eq!(heavy_warnings[0].bytes, heavy_rendered.len());
+    }
 }

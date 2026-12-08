@@ -2,7 +2,9 @@
 
 use formation_store::contract::{RuleLifetime, RuleOrigin, RuleRecord, rfc3339};
 use formation_store::{Role, RosterSeat};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fmt::Write as _;
 
 use super::house::RuleEntry;
 use super::rule::ALL_WORKSPACES;
@@ -133,25 +135,49 @@ struct ResolvedSeat<'a> {
 }
 
 /// Format one rule as a single line for `formation rule list`.
+///
+/// The stored sentence may hold terminal control characters (line separators are refused at
+/// load, other controls are not); the human list escapes them so one rule stays one safe line
+/// with no raw control bytes. JSON payloads keep the exact stored sentence.
 pub fn format_rule_line(rule: &RuleView) -> String {
     let about = rule.about.join(", ");
+    let text = escape_control(&rule.rule);
     let is_all = rule.workspaces.len() == 1 && rule.workspaces[0] == ALL_WORKSPACES;
     if is_all {
-        format!(
-            "{}  {}  [{about}]  {}",
-            rule.id,
-            rule.rule,
-            rule.origin.as_str()
-        )
+        format!("{}  {}  [{about}]  {}", rule.id, text, rule.origin.as_str())
     } else {
         let workspaces = rule.workspaces.join(", ");
         format!(
             "{}  {}  [{about}]  ({workspaces})  {}",
             rule.id,
-            rule.rule,
+            text,
             rule.origin.as_str()
         )
     }
+}
+
+/// Render stored text with every control character as a visible escape, matching the surface
+/// display helper: `\n`, `\t`, `\r`, else `\u{hex}`. Borrows when nothing needs escaping.
+fn escape_control(value: &str) -> Cow<'_, str> {
+    if !value.chars().any(|ch| ch.is_control()) {
+        return Cow::Borrowed(value);
+    }
+    let mut out = String::with_capacity(value.len() + 8);
+    for ch in value.chars() {
+        if !ch.is_control() {
+            out.push(ch);
+            continue;
+        }
+        match ch {
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            other => {
+                let _ = write!(out, "\\u{{{:x}}}", u32::from(other));
+            }
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// Format a seat's resolved rule list into the exact text printed by `rule list --seat`.
@@ -497,7 +523,7 @@ fn rule_line_len(rule: &RuleRecord) -> usize {
     };
     rule.id.len()
         + 2
-        + rule.rule.len()
+        + escape_control(&rule.rule).len()
         + 2
         + 1
         + about_len
