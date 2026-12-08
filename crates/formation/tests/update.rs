@@ -76,6 +76,36 @@ fn release(home: &Path, version: &str, asset: &[u8], digest: &str) {
     std::fs::write(dir.join(format!("{ASSET}.sha256")), format!("{digest}\n")).unwrap();
 }
 
+fn recovery_command(root: &TempRoot, binary: &Path, digest: &str) -> String {
+    let installed = std::fs::read(binary).unwrap();
+    release(
+        &root.home(),
+        env!("CARGO_PKG_VERSION"),
+        &installed,
+        &"0".repeat(64),
+    );
+    release(&root.home(), "9.9.9", NEW_RELEASE.as_bytes(), digest);
+    let output = update(root, binary, &["--version", "9.9.9", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["action"], "report");
+    assert_eq!(std::fs::read(binary).unwrap(), installed);
+    report["command"].as_str().unwrap().to_owned()
+}
+
+/// The recovery command needs core utilities but deliberately has no checksum utility on PATH.
+fn recovery_path_without_checksum_tools(root: &TempRoot) -> PathBuf {
+    for name in ["cat", "cp", "install", "mktemp", "mv", "rm"] {
+        let source = ["/usr/bin", "/bin"]
+            .into_iter()
+            .map(|dir| Path::new(dir).join(name))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| panic!("missing test utility {name}"));
+        std::os::unix::fs::symlink(source, root.bin().join(name)).unwrap();
+    }
+    root.bin()
+}
+
 fn before_download(root: &TempRoot, version: &str, script: &str) {
     let path = root
         .home()
@@ -742,6 +772,62 @@ fn update_recovery_command_installs_only_verified_bytes() {
         .map(|entry| entry.unwrap().file_name())
         .collect();
     assert_eq!(leftovers, ["formation"]);
+}
+
+/// Empty or malformed checksums are refused, and a valid checksum is still refused when neither
+/// supported checksum utility is available. These failures happen before creating a staged file.
+#[test]
+fn update_recovery_command_requires_checksum_tool_and_lowercase_digest() {
+    let digests = [
+        String::new(),
+        "0".repeat(63),
+        "A".repeat(64),
+        format!("{}g", "0".repeat(63)),
+        sha256(NEW_RELEASE.as_bytes()),
+    ];
+    for digest in digests {
+        let (root, binary) = installed();
+        let original = std::fs::read(&binary).unwrap();
+        let command = recovery_command(&root, &binary, &digest);
+        let path = recovery_path_without_checksum_tools(&root);
+        let output = root
+            .command("/bin/sh")
+            .env("PATH", path)
+            .args(["-c", &command])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "digest {digest:?}: {output:?}");
+        assert_eq!(std::fs::read(&binary).unwrap(), original);
+        let entries: Vec<_> = std::fs::read_dir(binary.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, ["formation"]);
+    }
+}
+
+/// A failed rename or a signal before it completes removes the staged file and preserves the
+/// destination binary.
+#[test]
+fn update_recovery_command_cleans_staging_when_rename_fails_or_is_interrupted() {
+    for (program, script) in [
+        ("install", "#!/bin/sh\nexit 1\n"),
+        ("mv", "#!/bin/sh\nexit 1\n"),
+        ("mv", "#!/bin/sh\nkill -TERM \"$PPID\"\nexit 0\n"),
+    ] {
+        let (root, binary) = installed();
+        let original = std::fs::read(&binary).unwrap();
+        let command = recovery_command(&root, &binary, &sha256(NEW_RELEASE.as_bytes()));
+        executable(&root.bin().join(program), script.as_bytes());
+        let output = root.command("sh").args(["-c", &command]).output().unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        assert_eq!(std::fs::read(&binary).unwrap(), original);
+        let entries: Vec<_> = std::fs::read_dir(binary.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, ["formation"]);
+    }
 }
 
 /// A download that cannot reach the release is an error, not an ownership verdict.
