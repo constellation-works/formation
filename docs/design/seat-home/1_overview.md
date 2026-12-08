@@ -4,11 +4,11 @@ owner: claude
 created_date: 2026-12-08
 updated_date: 2026-12-08
 last_validated: 2026-12-08
-status: Draft
+status: Accepted
 feature: seat-home
 doc_role: overview
 stage: designing
-next: The operator reviews the design; nothing is built before approval.
+next: Run stage 0, the trial by hand, before anything is built.
 type: design
 summary: Each rank in each workspace gets a standing launch folder whose permission, MCP and instruction files the operator renders from the house catalog; no session writes them.
 tags: [seat-home]
@@ -21,7 +21,7 @@ related_artifacts: []
 
 A **seat home** is the folder a seat's session is launched in: one per rank per workspace, kept from shift to shift. It holds the host's own configuration for that seat: which commands run without a prompt, which MCP servers it has, and its role instructions with the house rules written in. The operator renders every home from the house catalog with one terminal command. No session writes a home.
 
-This is a proposal, written on 2026-12-08 at the operator's request. Nothing here is built, and it waits for the operator's approval.
+The operator asked for this design and approved it on 2026-12-08. Nothing here is built.
 
 [Design](2_design.md) · [Decisions](4_decisions.md)
 

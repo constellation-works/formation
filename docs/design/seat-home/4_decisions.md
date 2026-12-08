@@ -4,11 +4,11 @@ owner: claude
 created_date: 2026-12-08
 updated_date: 2026-12-08
 last_validated: 2026-12-08
-status: Draft
+status: Accepted
 feature: seat-home
 doc_role: decisions
 type: design
-summary: Proposed standing rules for seat homes: no session writes a permission file, a permit follows standing authority and creates none, Formation renders allow lines only, a home is its own folder outside every checkout, and Formation keeps no knowledge in a home.
+summary: Standing rules for seat homes: no session writes a permission file, a permit follows standing authority and creates none, Formation renders allow lines only, a home is its own folder outside every checkout, and Formation keeps no knowledge in a home.
 tags: [seat-home]
 paths: ["crates/formation-core/src/app/grant/**"]
 related_features: [delegated-authority, rule-catalog, seat-folder]
@@ -19,7 +19,7 @@ related_artifacts: []
 
 Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §3](../CONVENTIONS.md#3-what-earns-a-decision-entry) for the admission rule and required `Cost:` line.
 
-The five entries below are proposed with the [design](2_design.md). They bind once the operator approves it. Each is a standing rule: it settles cases the design has not seen.
+The operator approved the five entries below with the [design](2_design.md) on 2026-12-08. Each is a standing rule: it settles cases the design has not seen.
 
 ## No session writes a permission file
 

@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-12-08
 updated_date: 2026-12-08
 last_validated: 2026-12-08
-status: Draft
+status: Accepted
 feature: seat-home
 doc_role: design
 type: design
@@ -19,7 +19,7 @@ related_artifacts: []
 
 [Overview](1_overview.md) · [Decisions](4_decisions.md)
 
-This is a proposal. Nothing in it is built. Each section answers one question, gives one recommendation and says what was passed over. It extends the house catalog of the [rule catalog](../rule-catalog/2_design.md) and the grants of [delegated authority](../delegated-authority/2_design.md).
+The operator approved this design on 2026-12-08. Nothing in it is built. Each section answers one question, gives one recommendation and says what was passed over. It extends the house catalog of the [rule catalog](../rule-catalog/2_design.md) and the grants of [delegated authority](../delegated-authority/2_design.md).
 
 Facts about the two providers are from their public documentation, read on 2026-12-08. None was confirmed by a run. Each one the design depends on is listed in [§11 stage 0](#11-build) as something the trial checks.
 
@@ -51,7 +51,7 @@ Facts about the two providers are from their public documentation, read on 2026-
 | One use of an MCP tool and not its others | A tool is allowed whole |
 | A compound command | Every part must be allowed on its own |
 
-The first two are among the four kinds of refusal observed. Whether the other two were shell commands or tool calls was not read. Stage 0 measures how many of the four a permit removes.
+The first two are among the four kinds of refusal observed. Whether the other two were shell commands or tool calls was not read. Stage 0 measures how many of the four a permit removes. A design for the tracker's side, a way to run a granted operator act without the assignment or the remote shell, is filed with the tracker's own project.
 
 **Passed over.**
 
