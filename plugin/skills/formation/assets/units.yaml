@@ -112,7 +112,7 @@ reinforcements:              # a captain asks the chief for a rank, never for a 
 
 # Seat state/ownership is restated in references/start.md, role-chief.md, role-captain.md,
 # role-sentry.md, run.md, close-out.md, units.md, assets/seat-card.md and the formation design:
-# run `rg -n -i 'seat' plugin/skills/formation docs/design/formation*` before editing this block,
+# run `rg -n -i 'seat' plugin/skills/formation docs/design/0-formation` before editing this block,
 # change every restatement together, and add one eval case starting from each non-live seat state
 # (between shifts, paused, stopped).
 seat:                        # a standing resident seat: a workspace's place for a resident, filled by 24-hour shifts. It can be empty: no live shift, and possibly no previous one
