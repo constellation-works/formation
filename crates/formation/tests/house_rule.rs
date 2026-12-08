@@ -670,6 +670,97 @@ fn rule_list_and_show_bind_filter_and_format_per_design() {
 }
 
 #[test]
+fn cross_room_list_shows_a_scoped_exception_in_human_and_json_modes() {
+    let (root, room) = setup_room();
+    let doc = json!({
+        "version": 2,
+        "subjects": [{"name": "drain", "covers": "Drains"}],
+        "rules": [
+            {
+                "id": "wide-drains",
+                "to": ["chief"],
+                "about": ["drain"],
+                "rule": "Start drains yourself.",
+                "source": "chat 2026-12-07"
+            },
+            {
+                "id": "site-drains",
+                "to": ["chief"],
+                "workspace": ["site"],
+                "about": ["drain"],
+                "rule": "Ask the site captain to start drains.",
+                "source": "chat 2026-12-07",
+                "instead_of": ["wide-drains"]
+            }
+        ]
+    });
+    assert!(house_load(&root, &room, &doc).status.success());
+
+    let text = ok_text(
+        &root,
+        &["rule", "list", "--room", &room, "--seat", "0-chief"],
+    );
+    assert!(text.starts_with("wide-drains  "), "{text}");
+    assert!(
+        text.contains("\nsite:\nsite-drains  Ask the site captain"),
+        "{text}"
+    );
+    assert!(text.contains("\n  not here: wide-drains\n"), "{text}");
+
+    let json_list = ok_json(
+        &root,
+        &[
+            "rule", "list", "--room", &room, "--seat", "0-chief", "--json",
+        ],
+    );
+    let ids: Vec<&str> = json_list["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["wide-drains", "site-drains"]);
+    assert_eq!(json_list["by_workspace"]["site"][0]["id"], "site-drains");
+    assert_eq!(
+        json_list["suppressed_by_workspace"]["site"],
+        json!(["wide-drains"])
+    );
+
+    let site = ok_json(
+        &root,
+        &[
+            "rule",
+            "list",
+            "--room",
+            &room,
+            "--seat",
+            "0-chief",
+            "--workspace",
+            "site",
+            "--json",
+        ],
+    );
+    assert_eq!(site["rules"][0]["id"], "site-drains");
+    assert_eq!(site["rules"].as_array().unwrap().len(), 1);
+    let orbit = ok_json(
+        &root,
+        &[
+            "rule",
+            "list",
+            "--room",
+            &room,
+            "--seat",
+            "0-chief",
+            "--workspace",
+            "orbit",
+            "--json",
+        ],
+    );
+    assert_eq!(orbit["rules"][0]["id"], "wide-drains");
+    assert_eq!(orbit["rules"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn house_load_warns_past_32_rules_or_8_kb_and_permits_no_stage_2_surface() {
     let (root, room) = setup_room();
 

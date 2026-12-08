@@ -55,8 +55,12 @@ pub struct RuleView {
 pub struct SeatRuleGroup {
     /// Workspace identifier.
     pub workspace: String,
-    /// Rules binding the seat in this workspace.
+    /// Rules binding the seat in this workspace that the seat-wide `all` rules do not already
+    /// supply.
     pub rules: Vec<RuleView>,
+    /// Ids of listed `all`-workspace rules that an `instead_of` exception replaces in this
+    /// workspace only.
+    pub suppressed: Vec<String>,
 }
 
 /// Resolved rule list for one seat in the applied roster.
@@ -154,6 +158,11 @@ pub fn format_seat_list(list: &SeatRuleList) -> String {
         out.push_str(":\n");
         for rule in &group.rules {
             out.push_str(&format_rule_line(rule));
+            out.push('\n');
+        }
+        if !group.suppressed.is_empty() {
+            out.push_str("  not here: ");
+            out.push_str(&group.suppressed.join(", "));
             out.push('\n');
         }
     }
@@ -281,7 +290,10 @@ pub(super) fn seat_rules(
                             && record.workspaces.iter().any(|ws| ws == ALL_WORKSPACES)
                     })
                     .collect();
-                list.rules = finalize(global_candidates, about, retired);
+                let global = resolve(global_candidates, retired);
+                list.rules = visible(&global, about);
+                let listed: HashSet<&str> =
+                    list.rules.iter().map(|rule| rule.id.as_str()).collect();
 
                 let mut named_workspaces = BTreeSet::new();
                 for record in records {
@@ -295,18 +307,34 @@ pub(super) fn seat_rules(
                     }
                 }
                 for ws in named_workspaces {
+                    // Resolve the workspace against the wider rules too, so a scoped
+                    // `instead_of` exception replaces what it names in this workspace only.
                     let ws_candidates: Vec<&RuleRecord> = records
                         .iter()
                         .filter(|record| {
                             target_matches(&record.to, seat)
-                                && record.workspaces.iter().any(|item| item == ws)
+                                && workspace_matches(&record.workspaces, ws)
                         })
                         .collect();
-                    let rules = finalize(ws_candidates, about, retired);
-                    if !rules.is_empty() {
+                    let effective = resolve(ws_candidates, retired);
+                    let effective_ids: HashSet<&str> =
+                        effective.iter().map(|record| record.id.as_str()).collect();
+                    let suppressed: Vec<String> = list
+                        .rules
+                        .iter()
+                        .filter(|rule| !effective_ids.contains(rule.id.as_str()))
+                        .map(|rule| rule.id.clone())
+                        .collect();
+                    let own: Vec<&RuleRecord> = effective
+                        .into_iter()
+                        .filter(|record| !listed.contains(record.id.as_str()))
+                        .collect();
+                    let rules = visible(&own, about);
+                    if !rules.is_empty() || !suppressed.is_empty() {
                         list.by_workspace.push(SeatRuleGroup {
                             workspace: ws.to_owned(),
                             rules,
+                            suppressed,
                         });
                     }
                 }
@@ -354,24 +382,31 @@ pub(super) fn seat_size_warnings(
 }
 
 fn finalize(candidates: Vec<&RuleRecord>, about: Option<&str>, retired: bool) -> Vec<RuleView> {
-    let kept = if retired {
-        candidates
-    } else {
-        let suppressed: HashSet<&str> = candidates
-            .iter()
-            .flat_map(|record| record.instead_of.iter().map(String::as_str))
-            .collect();
-        candidates
-            .into_iter()
-            .filter(|record| !suppressed.contains(record.id.as_str()))
-            .collect()
-    };
-    kept.into_iter()
+    visible(&resolve(candidates, retired), about)
+}
+
+/// Drop the candidates an `instead_of` in the same set replaces; retired lists keep them all.
+fn resolve(candidates: Vec<&RuleRecord>, retired: bool) -> Vec<&RuleRecord> {
+    if retired {
+        return candidates;
+    }
+    let suppressed: HashSet<&str> = candidates
+        .iter()
+        .flat_map(|record| record.instead_of.iter().map(String::as_str))
+        .collect();
+    candidates
+        .into_iter()
+        .filter(|record| !suppressed.contains(record.id.as_str()))
+        .collect()
+}
+
+fn visible(records: &[&RuleRecord], about: Option<&str>) -> Vec<RuleView> {
+    records
+        .iter()
         .filter(|record| {
             about.is_none_or(|subject| record.about.iter().any(|item| item == subject))
         })
-        .cloned()
-        .map(rule_view)
+        .map(|record| rule_view((*record).clone()))
         .collect()
 }
 
