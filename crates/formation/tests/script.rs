@@ -14,10 +14,15 @@
     reason = "a test sets up fixture files and runs the built binary; production code may not"
 )]
 
+mod support;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
+
+use support::SpawnedChild;
 
 /// Crates that the `demo` architecture-map fixture depends on.
 const IMPORT_DEPS: [&str; 5] = ["serde", "serde_json", "thiserror", "time", "tracing"];
@@ -1838,12 +1843,11 @@ fn ci_read_validates_repository_segments_before_any_gh_call() {
     let calls = dir.path().join("calls.jsonl");
     let script = repo_root().join("plugin/skills/formation/scripts/ci-read.sh");
     let run = |repo: &str| {
-        Command::new(&script)
-            .args([repo, "main"])
+        let mut cmd = Command::new(&script);
+        cmd.args([repo, "main"])
             .env("PATH", prepend_path(&bin))
-            .env("CALLS", &calls)
-            .output()
-            .unwrap()
+            .env("CALLS", &calls);
+        SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10))
     };
     for repo in [
         "../..", "../orgs", "owner/..", "./repo", "owner/.", "owner", "a/b/c", "owner/",

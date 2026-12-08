@@ -4,32 +4,27 @@
     clippy::unwrap_used,
     reason = "integration tests panic on unexpected setup errors"
 )]
-#![expect(
-    clippy::disallowed_methods,
-    reason = "a test runs the built binary; production code may not"
-)]
+
+mod support;
 
 use cw_testkit::TempRoot;
 use formation_core::app::grant::MAX_RULE_WORKSPACES;
 use serde_json::{Value, json};
-use std::io::Write;
-use std::process::{Output, Stdio};
+use std::process::Output;
+use std::time::Duration;
 
+use support::SpawnedChild;
+
+/// Runs the built binary through the bounded owner, which reaps the child on
+/// unwind and caps the wait and the capture. Input arrives as a file when the
+/// command reads stdin and as no standard input otherwise.
 fn run(root: &TempRoot, args: &[&str], stdin: Option<&[u8]>) -> Output {
-    let mut child = root
-        .command(env!("CARGO_BIN_EXE_formation"))
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut pipe = child.stdin.take().unwrap();
-    if let Some(bytes) = stdin {
-        pipe.write_all(bytes).unwrap();
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.args(args);
+    match stdin {
+        Some(bytes) => support::output_with_input(&mut cmd, root.path(), bytes),
+        None => SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10)),
     }
-    drop(pipe);
-    child.wait_with_output().unwrap()
 }
 
 fn ok_json(root: &TempRoot, args: &[&str]) -> Value {

@@ -59,6 +59,8 @@ structure:
 	./scripts/check-architecture-map.sh
 	./scripts/check-dependency-direction.sh
 	./scripts/check-test-modules.sh
+	./scripts/check-test-processes.sh
+	bash scripts/test-check-test-processes.sh
 	./scripts/check-terminal-guard.sh
 	python3 -I scripts/test-check-source-style.py
 	./scripts/check-source-style.sh

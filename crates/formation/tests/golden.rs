@@ -1133,22 +1133,16 @@ fn house_and_rule_output() {
         ],
         "routes": []
     });
-    let mut apply = root
-        .command(env!("CARGO_BIN_EXE_formation"))
+    let mut apply_cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    apply_cmd
         .args(["roster", "apply", "--room", &room])
-        .current_dir(&cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    apply
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(&serde_json::to_vec(&roster).unwrap())
-        .unwrap();
-    assert!(apply.wait_with_output().unwrap().status.success());
+        .current_dir(&cwd);
+    let applied = support::output_with_input(
+        &mut apply_cmd,
+        root.path(),
+        &serde_json::to_vec(&roster).unwrap(),
+    );
+    assert!(applied.status.success());
 
     let catalog = serde_json::json!({
         "version": 2,
@@ -1209,17 +1203,11 @@ fn house_and_rule_output() {
         )
         .unwrap();
 
-    let mut load = root
-        .command(env!("CARGO_BIN_EXE_formation"))
+    let mut load_cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    load_cmd
         .args(["house", "load", "--room", &room, "--as", "0-chief"])
-        .current_dir(&cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    load.stdin.take().unwrap().write_all(&bytes).unwrap();
-    let loaded = load.wait_with_output().unwrap();
+        .current_dir(&cwd);
+    let loaded = support::output_with_input(&mut load_cmd, root.path(), &bytes);
     assert!(loaded.status.success());
     goldens
         .check(

@@ -712,13 +712,12 @@ fn update_reports_the_verified_recovery_when_curl_is_missing() {
     let binary = root.path().join("install").join("formation");
     executable(&binary, &built);
     let run = |extra: &[&str]| {
-        root.command(&binary)
-            .env("PATH", root.bin())
+        let mut cmd = root.command(&binary);
+        cmd.env("PATH", root.bin())
             .arg("update")
             .args(["--version", "9.9.9"])
-            .args(extra)
-            .output()
-            .unwrap()
+            .args(extra);
+        SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10))
     };
     let output = run(&["--json"]);
     assert!(output.status.success(), "{output:?}");
@@ -754,7 +753,11 @@ fn update_recovery_command_installs_only_verified_bytes() {
     let output = update(&root, &binary, &["--version", "9.9.9", "--json"]);
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     let command = report["command"].as_str().unwrap();
-    let run = || root.command("sh").args(["-c", command]).output().unwrap();
+    let run = || {
+        let mut cmd = root.command("sh");
+        cmd.args(["-c", command]);
+        SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10))
+    };
     let refused = run();
     assert!(!refused.status.success(), "{refused:?}");
     assert_eq!(std::fs::read(&binary).unwrap(), built);
@@ -790,12 +793,9 @@ fn update_recovery_command_requires_checksum_tool_and_lowercase_digest() {
         let original = std::fs::read(&binary).unwrap();
         let command = recovery_command(&root, &binary, &digest);
         let path = recovery_path_without_checksum_tools(&root);
-        let output = root
-            .command("/bin/sh")
-            .env("PATH", path)
-            .args(["-c", &command])
-            .output()
-            .unwrap();
+        let mut cmd = root.command("/bin/sh");
+        cmd.env("PATH", path).args(["-c", &command]);
+        let output = SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10));
         assert!(!output.status.success(), "digest {digest:?}: {output:?}");
         assert_eq!(std::fs::read(&binary).unwrap(), original);
         let entries: Vec<_> = std::fs::read_dir(binary.parent().unwrap())
@@ -819,7 +819,9 @@ fn update_recovery_command_cleans_staging_when_rename_fails_or_is_interrupted() 
         let original = std::fs::read(&binary).unwrap();
         let command = recovery_command(&root, &binary, &sha256(NEW_RELEASE.as_bytes()));
         executable(&root.bin().join(program), script.as_bytes());
-        let output = root.command("sh").args(["-c", &command]).output().unwrap();
+        let mut cmd = root.command("sh");
+        cmd.args(["-c", &command]);
+        let output = SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10));
         assert!(!output.status.success(), "{output:?}");
         assert_eq!(std::fs::read(&binary).unwrap(), original);
         let entries: Vec<_> = std::fs::read_dir(binary.parent().unwrap())
