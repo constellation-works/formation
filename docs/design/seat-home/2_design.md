@@ -111,7 +111,7 @@ A version 2 catalog still loads. `homes`, `permits` and `servers` are new in ver
 - **Why a folder.** A desktop session takes its permission file, its MCP file and its instruction file from the folder it is launched in. A session started by another session is given a folder and, as the host's session tool describes itself, no command-line flags, so the folder is the one place per-seat configuration can live.
 - **Where.** The default root is `<Formation home>/homes`. `home apply --root <path>` chooses another, and the receipt records it. Apply refuses a root inside a repository work tree (`home_root_in_checkout`): one provider keeps its local permission file at the repository root for a session started in a subdirectory, so homes inside a checkout would share that file again.
 - **Reaching the repository.** The home's permission file lists the home's `dirs` as additional directories. A seat reads its checkout there and works in worktrees, as implementers already do.
-- **Starting there.** The chief starts a seat with its home as the session folder. The host may ask the operator to approve a folder the first time, once per home.
+- **Starting there.** A launch of a seat, by the chief or a captain, starts it with its home as the session folder when the home is `current` (§5 At start). The host may ask the operator to approve a folder the first time, once per home.
 
 **What changes for a seat started in a home.** Documented behavior, unless marked:
 
@@ -189,7 +189,7 @@ The states are disjoint, and each home has exactly one. A declared, applied home
 
 It also lists, per home, the entries in the host's local permission file. Those were added on the host outside the catalog. Each is a candidate for a permit or for removal, and the operator decides.
 
-**At start** the chief runs `home check --room` after `house load` and reads each home's state once. Only that start uses a home: a seat whose rank is one of a home's `ranks` and whose workspace is the home's (`all` matches every workspace) is started with the home as its session folder when the home is `current`. Every other launch keeps the folder it has today: a seat whose home is `stale`, `drifted` or `missing`, a seat with no home, and any launch the chief does not make. For a seat whose home is not `current`, the chief reports once, with the apply command. The start report gives the time of the last apply from the receipt. The seat card gains a `home:` line with the path or `none`.
+**At start** the chief runs `home check --room` after `house load` and reads each home's state once, for the start report. Any Formation launch of a seat whose rank is one of a home's `ranks` and whose workspace is the home's (`all` matches every workspace) starts it with the home as its session folder when the home is `current`. That holds whether the chief or a captain launches the seat, as when a captain launches its sergeant. A start-time read can go stale within a shift, so the launching seat runs `home check` for that home just before the launch; `home check` is read-only and any seat may run it. An operator-opened seat, such as `0-chief`, starts in the home its seat card names, by the operator's own choice. Every other launch keeps the folder it has today: a seat whose home is `stale`, `drifted` or `missing`, and a seat with no home. For a seat whose home is not `current`, the chief reports once, with the apply command. The start report gives the time of the last apply from the receipt. The seat card gains a `home:` line with the path or `none`.
 
 **At close** nothing is removed. No file in a home came from the day. The chief lists the local entries `home check` found, with the day's grants and rules.
 
@@ -290,7 +290,7 @@ The house rule that records the earlier direction is replaced by one in these wo
 | --- | --- |
 | Authority reference | A permit is named beside a grant and a rule: it lets a command run and decides nothing. A grant still changes no host permission; a permit is the record that does |
 | Start | After `house load`, the chief runs `home check --room` and starts each seat in a `current` home. It reports any other state once |
-| Provider references | The session folder for a seat is its home, where one is current. Shared-checkout seats without a home start as today |
+| Provider references | The session folder for a seat is its home where one is `current`, whichever seat launches it. Every other launch, and a seat with no home, starts as today |
 | Seat card | A `home:` line. The `rules:` line keeps the list command and count, and from stage 2 also says the standing rules are in the instruction file |
 | Role files | No seat runs `home apply` or edits a file in a home. The first-turn and post-compaction `rule list` step stays until §6's prerequisites are verified |
 | Close-out | The chief lists the local entries `home check` found |
