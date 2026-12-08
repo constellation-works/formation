@@ -19,7 +19,7 @@ related_artifacts: []
 
 # Formation — Rule catalog
 
-A grant records who may decide. A **rule** records how a seat acts: a standing direction of the admiral's, with the seats it binds, the subject it is about, where he gave it and what it replaces. Rules live beside the grants in one house catalog, and a seat lists the rules that bind it with one command.
+A grant records who may decide. A **rule** records how a seat acts: a standing direction of the admiral's, with the seats and workspaces it binds, the subject it is about, where he gave it and what it replaces. Rules live beside the grants in one house catalog, and a seat lists the rules that bind it with one command.
 
 This is a proposal, written on 2026-12-07 at the operator's request. Nothing here is built, and it waits for the operator's approval.
 
@@ -46,6 +46,7 @@ A direction in prose has no id, no scope and no link to what it replaced. Three 
 | House catalog | The operator's file that holds the standing grants, the standing rules and the house's classes and subjects. Today's grants file, one version on |
 | Day rule | A rule entered during a shift. It ends with the room unless the operator keeps it by a change to the house catalog |
 | Supersede | A new rule names the rule it replaces. The old one stops applying, and each seat it bound is told |
+| Instead of | A rule for fewer workspaces or seats names a wider rule it replaces there. The wider rule stays in force everywhere else |
 | Beside | A new rule names a rule on the same subject that stays in force. It records that the two were read together |
 
 ## 3. At a Glance

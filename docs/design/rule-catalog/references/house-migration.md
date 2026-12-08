@@ -19,7 +19,7 @@ related_artifacts: []
 
 [Overview](../1_overview.md) · [Design](../2_design.md)
 
-This table places every direction in the operator's house file as it was read on 2026-12-07 (245 lines, 16,093 bytes). The house file is in the operator's own repository and holds his words; this table describes each direction in neutral terms and quotes none. The ids and subjects are proposals. The operator's migration diff is the record.
+This table places every direction in the operator's house file as it was read on 2026-12-07 (245 lines, 16,093 bytes). The house file is in the operator's own repository and holds his words; this table describes each direction in neutral terms and quotes none. The ids and subjects are proposals. The operator's migration diff is the record. Every rule below is for `all` workspaces: the house file gives no direction for one workspace only.
 
 | Placement | Meaning | Count |
 | --- | --- | --- |

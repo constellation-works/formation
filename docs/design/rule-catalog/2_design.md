@@ -51,10 +51,11 @@ A direction lives in one record. Which one is decided by what the direction bind
 | `id` | A short slug, unique in the catalog: `admiral-starts-drains` | A relay cites the id instead of restating the rule |
 | `rule` | One sentence in the imperative, at most 240 characters, in the catalog's own words | It is what a seat reads. A sentence keeps a seat's list short |
 | `to` | One or more ranks or seats, or `all` | A seat is shown only what binds it |
-| `workspace` | One workspace or `all` (the default) | Some directions hold in one workspace only |
+| `workspace` | One or more workspaces, or `all` (the default) | The operator may want different rules in different workspaces. The names are the roster's, as for a grant |
 | `about` | One to three subjects from the catalog's list | The overlap check compares rules by subject (§6), and a subject can attach its rules to a class (§5) |
 | `source` | Where and when the admiral gave it | The same field a grant has. In the house catalog it may point at a decision entry that holds his words |
 | `supersedes` | Ids of the rules this one replaces | Makes the replacement a recorded fact |
+| `instead_of` | Ids of wider rules this one replaces in its own scope only | A workspace's exception to a wider rule. The wider rule stays in force everywhere else |
 | `beside` | Ids of same-subject rules that stay in force | Records that the overlap was looked at |
 | `enforced_by` | Optional: the gate that already enforces it, in words | Tells a seat that a refusal elsewhere is this rule at work, and marks rules that have become structure |
 | `for` | `day` or `standing`, as for a grant | A direction given mid-shift applies at once; it becomes standing only through the catalog |
@@ -62,7 +63,8 @@ A direction lives in one record. Which one is decided by what the direction bind
 
 **Left out, and why.**
 
-- **A priority or severity.** Every rule binds. When two disagree, the more specific scope applies (§4), as with grants.
+- **A priority or severity.** Every rule binds. A narrower rule replaces a wider one only when it names it in `instead_of` (§6). Nothing is resolved by specificity alone.
+- **`global` as a second word for every workspace.** Grants already say `all`, and so does `to`. One word for one meaning.
 - **A rationale or the admiral's words.** They belong to the decision entry or the house catalog's `source`. The public skill and Formation's output carry neither.
 - **Examples and procedure.** A rule that needs steps points at a role file or a runbook.
 - **An expiry or review date.** The observed failure is a contradiction nobody saw, which supersession covers. No rule has been seen to go stale without a later direction against it.
@@ -89,22 +91,26 @@ The grants file becomes the house catalog at version 2. A version 1 file still l
      "source": "<chat and time the admiral said it>"},
     {"id": "compact-not-clear", "to": ["chief"], "about": ["refresh"],
      "rule": "Compact your session; never clear it.",
-     "source": "<…>", "beside": ["refresh-without-asking"]}
+     "source": "<…>", "beside": ["refresh-without-asking"]},
+    {"id": "captain-starts-drains", "to": ["captain"], "workspace": ["site", "docs"], "about": ["drain"],
+     "rule": "Start and restart your workspace's drain yourself; tell the chief when you do.",
+     "source": "<…>", "instead_of": ["admiral-starts-drains"]}
   ]
 }
 ```
 
+- **A rule's `workspace`** is a list of workspace names, or `all`. Left out, it is `all`. The first two rules above hold in every workspace. The third holds in two, where it replaces the first for captains; the chief and every other captain keep the first.
 - **A subject** has a `name`, `covers` and an optional `class`. Naming a class shows the subject's rules wherever that class is listed for a seat (§5). An unknown subject in a rule is refused, so a misspelling fails instead of hiding a rule from the overlap check.
 - **The skill ships no subjects and no rules.** Both are the house's. A house with no catalog has no rules, and every command reports an empty list.
 - **One load.** `formation house load --room <room>` reads the file from standard input and replaces the room's house grants, classes, subjects and rules together. `formation grant load` stays as the same command under its old name for one minor version and is then removed.
-- **Refused whole, changing nothing:** everything a grants file is refused for today, and for rules: a duplicate id (`rule_exists`), an unknown subject or rank (`unknown_subject`, `unknown_rank`), a `rule` over 240 characters or spanning lines (`rule_too_long`), a `supersedes` or `beside` naming an id the file does not explain (§6), and an unresolved overlap (`rule_overlap_unresolved`).
+- **Refused whole, changing nothing:** everything a grants file is refused for today, and for rules: a duplicate id (`rule_exists`), an unknown subject or rank (`unknown_subject`, `unknown_rank`), a `rule` over 240 characters or spanning lines (`rule_too_long`), a `supersedes`, `instead_of` or `beside` naming an id the file does not explain (§6), a replacement whose scope does not fit its word (`rule_scope_mismatch`, §6), and an unresolved overlap (`rule_overlap_unresolved`).
 
 ```sh
-formation rule add --id <slug> --to <rank|seat|all>… --about <subject>… [--workspace <ws>] \
-    --rule "<one sentence>" --source "<chat and time>" [--supersedes <id>…] [--beside <id>…] \
-    [--enforced-by "<gate>"]
+formation rule add --id <slug> --to <rank|seat|all>… --about <subject>… [--workspace <ws>…] \
+    --rule "<one sentence>" --source "<chat and time>" [--supersedes <id>…] [--instead-of <id>…] \
+    [--beside <id>…] [--enforced-by "<gate>"]
 formation rule retire <id> --source "<chat and time>"
-formation rule list [--seat <seat>] [--about <subject>] [--retired] [--json]
+formation rule list [--seat <seat>] [--workspace <ws>] [--about <subject>] [--retired] [--json]
 formation rule show <id>
 formation house check < catalog.json
 ```
@@ -122,9 +128,15 @@ formation house check < catalog.json
 
 ## 4. Which rules bind a seat
 
-`formation rule list --seat <seat>` prints the rules in force for that seat, one line each: the id, the sentence, the subject, and `day` or `house`.
+`formation rule list --seat <seat>` prints the rules in force for that seat, one line each: the id, the sentence, the subject, the workspaces when they are not `all`, and `day` or `house`.
 
-A rule binds a seat when its `to` names the seat, its rank or `all`, and its `workspace` is the seat's or `all`. Rules do not cancel each other by specificity: a rule for one seat and a rule for its rank both bind, because they may say different things about one subject. A rule stops binding only when it is superseded or retired. A day rule that supersedes a house rule hides the house rule for that room.
+A rule binds a seat in a workspace when its `to` names the seat, its rank or `all`, and its `workspace` holds that workspace or is `all`.
+
+- **A seat in a unit** (a captain and the seats under it) lists the rules for its workspace and the rules for `all`.
+- **A seat that works across the room** is the chief, the advisor and any seat the roster gives no workspace. A rule for its rank that names workspaces binds it when it acts in one of them. Its list shows those rules under each workspace's name, and `--workspace <ws>` narrows the list to one.
+- **Nothing is hidden by specificity.** A rule for one seat and a rule for its rank both bind, and so do a rule for one workspace and a rule for `all`, because they may say different things about one subject. A rule stops binding a seat only when it is superseded or retired, or when a narrower rule names it in `instead_of` for that seat and workspace (§6).
+- **A day rule** that supersedes a house rule hides the house rule for that room.
+- **A workspace nobody is staffed for.** The catalog is standing and a day's roster is not, so a rule may name a workspace with no seat today. The load accepts it and names each such workspace in its result.
 
 **Size (STD-08 §R1).** A seat's list is a bounded read. At the migration's count the chief's list is 27 rules and a captain's is 14, about 5 KB and 3 KB at the length limit, against 16 KB for the house file each seat is pointed at today. `house load` warns when any seat's list passes 32 rules or 8 KB. Both are starting values.
 
@@ -149,11 +161,22 @@ A rule is of use only at the moment it applies. Formation can put a rule in fron
 
 A machine cannot tell that two sentences contradict. It can tell that two rules are about the same subject for an overlapping set of seats, and it can refuse to record the second until someone has said how the two relate.
 
-**Two rules overlap** when they share a subject, some seat is bound by both, and neither names the other in `supersedes` or `beside`.
+**Two rules overlap** when they share a subject, some seat is bound by both in the same workspace, and neither names the other in `supersedes`, `instead_of` or `beside`. A rule for `all` shares a workspace with every rule. Two rules on one subject for different workspaces do not overlap and need no word about each other: that is how workspaces get different rules.
 
-- **At `rule add`.** Formation lists every rule in force that would overlap the new one. The add is refused with `rule_overlap_unresolved` until each listed id appears in `--supersedes` or `--beside`. The refusal prints the overlapping rules in full, so the seat reads them at the moment it records the new direction.
+A new rule disposes of each rule it overlaps in one of three ways.
+
+| Word | What happens to the earlier rule | Scope the new rule must have |
+| --- | --- | --- |
+| `supersedes` | It leaves every list | Every seat and workspace the earlier rule binds. A narrower one is refused and told to use `instead_of` |
+| `instead_of` | It stops binding where the new rule binds, and stays in force elsewhere | Some, not all, of the seats and workspaces the earlier rule binds. One that covers them all is refused and told to use `supersedes` |
+| `beside` | Nothing. Both bind | Any |
+
+Both refusals are `rule_scope_mismatch`. Without the check, a direction recorded for one workspace could retire a rule for all of them, or a replacement meant for everyone could leave the old rule standing in the workspaces it missed.
+
+- **At `rule add`.** Formation lists every rule in force that would overlap the new one. The add is refused with `rule_overlap_unresolved` until each listed id appears in `--supersedes`, `--instead-of` or `--beside`. The refusal prints the overlapping rules in full, so the seat reads them at the moment it records the new direction.
 - **Superseding.** The old rule leaves every list. Each seat it bound receives the envelope of §5. `rule list --retired` and `rule show` keep the lineage for the room.
-- **In the house catalog.** A superseded rule is removed from the file, and the new rule keeps its id in `supersedes`. The old text is in the file's history. The load refuses a `supersedes` id that is still present, and a `beside` id that is absent (`rule_reference_invalid`).
+- **Replacing in part.** The wider rule stays in the catalog and in every list outside the new rule's scope. Each seat that stops being bound by it receives the envelope. `rule show` on either rule names the other.
+- **In the house catalog.** A superseded rule is removed from the file, and the new rule keeps its id in `supersedes`. The old text is in the file's history. The load refuses a `supersedes` id that is still present, and an `instead_of` or `beside` id that is absent (`rule_reference_invalid`).
 - **At `house load` and `house check`.** Every overlapping pair in the file must be explained by one of the two. A catalog with an unexplained pair is refused whole.
 
 The first observed failure would have gone like this: the seat records the new direction with the subject of decision requests, Formation prints the earlier rule on that subject, and the seat must supersede it or state that both stand.
@@ -219,7 +242,10 @@ One stage at a time. Each is usable before the next.
 
 | Result | Check |
 | --- | --- |
-| A seat sees only what binds it | With a rule for captains in one workspace, `rule list --seat` shows it for that workspace's captain and for no other seat |
+| A seat sees only what binds it | With a rule for captains in two workspaces, `rule list --seat` shows it for those two captains and for no other captain |
+| Workspaces can differ | Two rules on one subject for captains, each naming a different workspace, load with no `beside`; each captain lists its own |
+| An exception stays an exception | With a rule for `all` and a rule for one workspace naming it in `instead_of`, that workspace's captain lists the narrower rule and every other captain the wider. The same pair with `supersedes` is refused |
+| A seat that works across the room sees every scope | The chief's list shows a chief rule for one workspace under that workspace's name, and `--workspace` narrows to it |
 | A typo fails | A catalog whose rule names an undeclared subject is refused whole, and the room is unchanged |
 | An overlap cannot be recorded silently | `rule add` on a subject with a rule in force for the same rank is refused and prints that rule; with `--supersedes <id>` it succeeds and the old rule leaves the list |
 | Seats learn of a change | A joined seat bound by the superseded rule receives one envelope naming both ids |
@@ -232,6 +258,8 @@ One stage at a time. Each is usable before the next.
 
 - **A seat can still not look.** The list is shorter and is put in front of the seat at four moments. Nothing makes a seat read it before an act Formation does not see, such as a sentence it writes to the operator.
 - **The overlap check sees subjects, not meaning.** Two contradicting rules filed under different subjects pass. A subject list that is too fine hides conflicts, and one that is too coarse asks for `beside` on every add.
+- **A misspelt workspace hides a rule.** A subject is declared in the catalog, so a typo is refused. A workspace is not, as for a grant: the load can only report the names no seat is staffed for, and someone has to read that line.
+- **A seat that works across the room must know where it is acting.** The chief's list labels a workspace's rules. Formation does not see which workspace an act concerns.
 - **`beside` can be a rubber stamp.** It records that someone was shown the overlap, not that they weighed it.
 - **Formation cannot prove the admiral said it.** Every session runs as the operator. The source, the `entered_by` field and the chief's log are an audit trail, as for grants.
 - **The counts come from one reading of one house file.** Another reader may split or merge a direction differently. The per-seat sizes are computed at the length limit, not from written rules.

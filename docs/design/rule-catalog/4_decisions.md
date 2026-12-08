@@ -63,16 +63,17 @@ Only grants and withholds answer whether a seat may settle something. No command
 
 ### Context
 
-A replaced direction stayed in force in prose because nothing tied the new one to it. A machine cannot judge contradiction. It can find rules on the same subject for overlapping seats. The alternatives were a warning, or a model's comparison of wording at record time.
+A replaced direction stayed in force in prose because nothing tied the new one to it. A machine cannot judge contradiction. It can find rules on the same subject for overlapping seats and workspaces. The alternatives were a warning, a model's comparison of wording at record time, or letting the narrower of two rules win without a word, as grants do.
 
 ### Decision
 
-A rule is recorded or loaded only when every rule in force that shares a subject and a seat with it is named as superseded or as standing beside it. An unexplained overlap is refused, in the command and in the catalog load alike. This applies to every later way a rule can enter.
+A rule is recorded or loaded only when every rule in force that shares a subject, a seat and a workspace with it is named as superseded, as replaced within the new rule's scope, or as standing beside it. An unexplained overlap is refused, in the command and in the catalog load alike, and so is a replacement whose scope does not fit its word. No rule yields to another by specificity alone. This applies to every later way a rule can enter and to every later dimension of scope.
 
 ### Consequences
 
 - Whoever records a direction is shown the earlier ones on its subject at that moment.
-- A catalog cannot be loaded with two unexplained rules on one subject for one seat.
+- A catalog cannot be loaded with two unexplained rules on one subject for one seat in one workspace.
+- Rules on one subject for different workspaces need no word about each other, and a workspace's exception to a wider rule is a recorded fact.
 - Cost: recording a rule on a crowded subject takes one `beside` per neighbour, and a `beside` shows that the overlap was seen, not that it was weighed.
 
 ## Only the admiral's words make a rule
