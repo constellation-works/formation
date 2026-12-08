@@ -49,13 +49,14 @@ A grant and the host permission for the same act were two records, and they drif
 
 ### Decision
 
-A permit that serves a decision names the grant class it serves and is rendered only where a standing entry of the catalog gives the rank that class. A permit never counts as authority: no command reads one to decide who may settle anything. A later record that lets the host do something for a seat is tied to standing authority the same way.
+A permit that serves a decision names the grant class it serves and is rendered only where a standing entry of the catalog gives the rank that class. A built-in default that the resolver decides from the day's roster, such as the captain's `repair` where no sergeant is present, is not a standing entry: a home is rendered from the catalog file alone, so such a default counts only once a house grant names the rank. A permit never counts as authority: no command reads one to decide who may settle anything. A later record that lets the host do something for a seat is tied to standing authority the same way.
 
 ### Consequences
 
 - Withdrawing a standing grant withdraws its generated permissions at the next valid, confirmed apply. If it was the permit's final matching standing grant, the operator removes the permit in the same catalog edit; otherwise validation refuses the catalog and the old file remains on disk until a valid apply.
 - A permission cannot be given to a rank that holds no standing grant for the act, and a day grant brings no permission with it.
-- Cost: an act granted for a day still meets the host's prompt, which is the friction this feature exists to remove, kept for day grants on purpose. A permit with no class is tied to nothing, and only the operator's reading of the diff judges it.
+- A captain's permit for `repair` needs a house grant of `repair` to the captain rank. It renders the same whether or not the day's lineup has a sergeant, and without the grant `house check` refuses it.
+- Cost: an act granted for a day still meets the host's prompt, which is the friction this feature exists to remove, kept for day grants on purpose. On a day with no sergeant the captain holds `repair` by default and still meets the host's prompt unless the house granted it. A permit with no class is tied to nothing, and only the operator's reading of the diff judges it.
 
 ## Formation renders allow lines only
 
