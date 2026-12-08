@@ -255,6 +255,55 @@ fn seat_binding_scopes_by_rank_workspace_and_instead_of() {
 }
 
 #[test]
+fn cross_room_list_resolves_a_scoped_exception_against_the_wider_rule() {
+    let seats = roster();
+    let rules = vec![
+        rule_record(
+            1,
+            "wide-drains",
+            &["chief"],
+            &["all"],
+            &["drain"],
+            "Start drains yourself.",
+            &[],
+        ),
+        rule_record(
+            2,
+            "site-drains",
+            &["chief"],
+            &["site"],
+            &["drain"],
+            "Ask the site captain to start drains.",
+            &["wide-drains"],
+        ),
+    ];
+    let chief = seat_rules(&seats[0], &rules, None, None, false);
+    assert_eq!(chief.rules.len(), 1);
+    assert_eq!(chief.rules[0].id, "wide-drains");
+    assert_eq!(chief.by_workspace.len(), 1);
+    assert_eq!(chief.by_workspace[0].workspace, "site");
+    assert_eq!(chief.by_workspace[0].rules[0].id, "site-drains");
+    assert_eq!(chief.by_workspace[0].suppressed, ["wide-drains"]);
+    assert!(format_seat_list(&chief).contains("site:\nsite-drains"));
+    assert!(format_seat_list(&chief).contains("  not here: wide-drains\n"));
+
+    let ids = |ws: &str| -> Vec<String> {
+        seat_rules(&seats[0], &rules, Some(ws), None, false)
+            .all_rules()
+            .into_iter()
+            .map(|item| item.id.clone())
+            .collect()
+    };
+    assert_eq!(ids("site"), ["site-drains"]);
+    assert_eq!(ids("orbit"), ["wide-drains"]);
+
+    // A subject filter that hides the replacement still reports where the wider rule is replaced.
+    let other = seat_rules(&seats[0], &rules, None, Some("drain"), false);
+    assert_eq!(other.rules[0].id, "wide-drains");
+    assert_eq!(other.by_workspace[0].suppressed, ["wide-drains"]);
+}
+
+#[test]
 fn seat_size_warnings_trigger_past_32_rules_or_8_kb() {
     let seats = roster();
     let mut thirty_three = Vec::new();

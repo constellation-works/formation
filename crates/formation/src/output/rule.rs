@@ -160,6 +160,18 @@ pub(super) fn seat_list_payload(list: &SeatRuleList) -> Value {
             groups.insert(group.workspace.clone(), Value::Array(items));
         }
         map.insert("by_workspace".to_owned(), Value::Object(groups));
+        let suppressed: Map<String, Value> = list
+            .by_workspace
+            .iter()
+            .filter(|group| !group.suppressed.is_empty())
+            .map(|group| (group.workspace.clone(), json!(group.suppressed)))
+            .collect();
+        if !suppressed.is_empty() {
+            map.insert(
+                "suppressed_by_workspace".to_owned(),
+                Value::Object(suppressed),
+            );
+        }
     }
     Value::Object(map)
 }
