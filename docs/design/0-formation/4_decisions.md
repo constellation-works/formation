@@ -205,6 +205,8 @@ They remain in the history of `3_vision.md` and need a new proposal to return.
 
 **Principles:** CP-3 over CP-4: a single verifiable chokepoint now rather than a premature migration onto a kit that lacks Formation's stages.
 
+**Code anchors:** `crates/formation-core/src/runtime/exec.rs::exec`
+
 ### Context
 
 STD-02@14 §R54 requires a project on the shared kit crates to use `cw_app::App`
