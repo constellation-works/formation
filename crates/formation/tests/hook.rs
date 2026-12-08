@@ -1509,13 +1509,18 @@ fn antigravity_rejects_a_missing_or_non_string_conversation_id() {
     check(b"[]");
 
     let held = room
-        .spawn_hook(
+        .command()
+        .args([
+            "hook",
+            "--provider",
             "antigravity",
+            "--event",
             "user-prompt",
-            1,
-            &antigravity_input("receiver"),
-        )
-        .wait_with_output()
+            "--hold",
+            "1",
+        ])
+        .stdin(Stdio::null())
+        .output()
         .unwrap();
     assert_eq!(held.status.code(), Some(1), "{held:?}");
     let error: Value = serde_json::from_slice(&held.stderr).unwrap();
