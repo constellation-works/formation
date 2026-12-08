@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-12-07
 updated_date: 2026-12-07
 last_validated: 2026-12-07
-status: Draft
+status: Accepted
 feature: rule-catalog
 doc_role: reference
 type: design

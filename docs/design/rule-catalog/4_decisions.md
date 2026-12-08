@@ -4,11 +4,11 @@ owner: claude
 created_date: 2026-12-07
 updated_date: 2026-12-07
 last_validated: 2026-12-07
-status: Draft
+status: Accepted
 feature: rule-catalog
 doc_role: decisions
 type: design
-summary: Proposed standing rules for the catalog: a direction lives in the record chosen by what it binds, a rule instructs and never permits, a new rule disposes of every rule it overlaps, and only the admiral's words make a rule.
+summary: Standing rules for the catalog: a direction lives in the record chosen by what it binds, a rule instructs and never permits, a new rule disposes of every rule it overlaps, and only the admiral's words make a rule.
 tags: [rule-catalog]
 paths: ["crates/formation-core/src/app/grant/**"]
 related_features: [delegated-authority, role-reference]
@@ -19,7 +19,7 @@ related_artifacts: []
 
 Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §3](../CONVENTIONS.md#3-what-earns-a-decision-entry) for the admission rule and required `Cost:` line.
 
-The four entries below are proposed with the [design](2_design.md). They bind once the operator approves it. Each is a standing rule: it settles cases the design has not seen.
+The operator approved the four entries below with the [design](2_design.md) on 2026-12-07. Each is a standing rule: it settles cases the design has not seen.
 
 ## A direction lives in the record chosen by what it binds
 

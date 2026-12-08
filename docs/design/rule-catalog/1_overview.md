@@ -4,11 +4,11 @@ owner: claude
 created_date: 2026-12-07
 updated_date: 2026-12-07
 last_validated: 2026-12-07
-status: Draft
+status: Accepted
 feature: rule-catalog
 doc_role: overview
 stage: designing
-next: The operator reviews the design; nothing is built before approval.
+next: Build stage 1, the version 2 catalog with `house load`, `house check` and the rule lists.
 type: design
 summary: The admiral's standing directions on how seats act become typed rules beside the grants, in one house catalog, with a scope, a subject, a source and visible supersession.
 tags: [rule-catalog]
@@ -21,7 +21,7 @@ related_artifacts: []
 
 A grant records who may decide. A **rule** records how a seat acts: a standing direction of the admiral's, with the seats and workspaces it binds, the subject it is about, where he gave it and what it replaces. Rules live beside the grants in one house catalog, and a seat lists the rules that bind it with one command.
 
-This is a proposal, written on 2026-12-07 at the operator's request. Nothing here is built, and it waits for the operator's approval.
+The operator asked for this design and approved it on 2026-12-07. Nothing here is built.
 
 [Design](2_design.md) · [Decisions](4_decisions.md) · [House file migration](references/house-migration.md)
 

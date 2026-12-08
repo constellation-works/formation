@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-12-07
 updated_date: 2026-12-07
 last_validated: 2026-12-07
-status: Draft
+status: Accepted
 feature: rule-catalog
 doc_role: design
 type: design
@@ -19,7 +19,7 @@ related_artifacts: []
 
 [Overview](1_overview.md) · [Decisions](4_decisions.md) · [House file migration](references/house-migration.md)
 
-This is a proposal. Nothing in it is built. Each section answers one question, gives one recommendation and says what was passed over. The commands and file shapes follow [delegated authority](../delegated-authority/2_design.md), which this design extends and does not replace.
+The operator approved this design on 2026-12-07. Nothing in it is built. Each section answers one question, gives one recommendation and says what was passed over. The commands and file shapes follow [delegated authority](../delegated-authority/2_design.md), which this design extends and does not replace.
 
 ## 1. What a rule is
 
