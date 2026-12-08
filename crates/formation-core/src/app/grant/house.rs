@@ -32,6 +32,9 @@ const MAX_RULE_CHARS: usize = 240;
 
 const MAX_RULE_SUBJECTS: usize = 3;
 
+/// Maximum workspaces a single rule may name (use `all` for every workspace).
+pub const MAX_RULE_WORKSPACES: usize = 32;
+
 #[derive(Deserialize)]
 struct Probe {
     version: Option<serde_json::Value>,
@@ -571,6 +574,14 @@ fn validate_rule_workspaces(id: &str, scope: Option<WireScope>) -> Result<Vec<St
     }
     if raw.len() == 1 && raw[0] == ALL_WORKSPACES {
         return Ok(vec![ALL_WORKSPACES.to_owned()]);
+    }
+    if raw.len() > MAX_RULE_WORKSPACES {
+        return Err(rule::refused(
+            "invalid_workspace",
+            format!(
+                "rule `{id}` `workspace` must name 1 to {MAX_RULE_WORKSPACES} workspaces (or `all`)"
+            ),
+        ));
     }
     if raw.iter().any(|item| item == ALL_WORKSPACES) {
         return Err(rule::refused(

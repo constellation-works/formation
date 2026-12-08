@@ -32,7 +32,7 @@ pub use catalog::{CATALOG, ClassSpec, DefaultHolder};
 pub use formation_store::contract::{
     GrantEffect, GrantLifetime, GrantOrigin, GrantTargetKind, RuleLifetime, RuleOrigin,
 };
-pub use house::CheckedHouse;
+pub use house::{CheckedHouse, MAX_RULE_WORKSPACES};
 pub use load::Loaded;
 pub use rule::{ALL_WORKSPACES, EffectiveEntry, EffectiveSeat};
 
