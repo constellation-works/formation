@@ -6,8 +6,8 @@ Options:
       --json  Print the result as JSON
   -h, --help  Print help
 
-Validates a house catalog offline without opening a room or roster, with the same refusals as
-`formation house load`.
+Validates catalog structure offline without opening a room or roster. Loading also checks that
+named seats exist in the applied roster.
 
 Example:
   formation house check < catalog.json

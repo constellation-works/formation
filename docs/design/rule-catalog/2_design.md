@@ -118,7 +118,7 @@ formation rule show <id>
 formation house check < catalog.json
 ```
 
-`rule add` makes day rules only. `rule retire` refuses a house rule (`rule_standing`): change the catalog and load it again. `house check` validates a catalog offline, with the same refusals as the load, so a change can be checked before the operator reads the diff.
+`rule add` makes day rules only. `rule retire` refuses a house rule (`rule_standing`): change the catalog and load it again. `house check` validates catalog structure offline, so a change can be checked before the operator reads the diff. Only loading can verify that named seats exist in the applied roster.
 
 **Passed over.**
 

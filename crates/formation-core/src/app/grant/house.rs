@@ -225,7 +225,7 @@ impl Decoded {
         let classes = classes(wire.classes)?;
         let subjects = subjects(wire.subjects)?;
         let known_classes = catalog::with_house(&classes);
-        let entries = entries(wire.grants, &known_classes, roster.unwrap_or(&[]))?;
+        let entries = entries(wire.grants, &known_classes, roster)?;
         let rules = rules(wire.rules, &subjects, roster)?;
         Ok(HouseFile {
             version: wire.version,
@@ -365,7 +365,7 @@ fn subjects(wire: Vec<WireSubject>) -> Result<Vec<HouseSubject>, Error> {
 fn entries(
     wire: Vec<WireGrant>,
     known: &[ClassSpec<'_>],
-    roster: &[RosterSeat],
+    roster: Option<&[RosterSeat]>,
 ) -> Result<Vec<Entry>, Error> {
     let mut entries: Vec<Entry> = Vec::new();
     for grant in wire {
@@ -374,7 +374,16 @@ fn entries(
             rule::validate_workspace(grant.workspace.as_deref().unwrap_or(ALL_WORKSPACES))?;
         let limit = rule::validate_limit(grant.limit.as_deref())?;
         let source = rule::validate_source(&grant.source)?;
-        let (target_kind, target) = rule::resolve_holder(&grant.to, roster)?;
+        let (target_kind, target) = match roster {
+            Some(seats) => rule::resolve_holder(&grant.to, seats)?,
+            None => match rule::resolve_holder(&grant.to, &[]) {
+                Ok(holder) => holder,
+                Err(_) if bounded_identifier(&grant.to) => {
+                    (GrantTargetKind::Seat, grant.to.clone())
+                }
+                Err(error) => return Err(error),
+            },
+        };
         let entry = Entry {
             effect: match grant.effect {
                 WireEffect::Grant => GrantEffect::Grant,
@@ -523,15 +532,12 @@ fn validate_rule_targets(
         }
         let known_rank = Role::from_wire(&target).is_some();
         let known_seat = roster.is_some_and(|seats| seats.iter().any(|seat| seat.name == target));
-        if !known_rank && !known_seat {
-            let hint = if roster.is_some() {
-                "a known rank or a seat in the applied roster"
-            } else {
-                "a known rank"
-            };
+        if roster.is_some() && !known_rank && !known_seat {
             return Err(rule::refused(
                 "unknown_rank",
-                format!("rule `{id}` names `{target}`, which is not {hint}"),
+                format!(
+                    "rule `{id}` names `{target}`, which is not a known rank or a seat in the applied roster"
+                ),
             ));
         }
         if !targets.contains(&target) {
