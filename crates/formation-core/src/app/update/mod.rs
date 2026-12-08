@@ -414,12 +414,25 @@ fn installer_command(dir: &Path, target: Version, asset: &str) -> String {
         " --proto '=https' --proto-redir '=https'"
     );
     format!(
-        "(d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT \
-&& {fetch} --output \"$d/sha256\" {sum} \
-&& {fetch} --output \"$d/formation\" {bin} \
-&& [ \"$( (sha256sum || shasum -a 256) <\"$d/formation\" 2>/dev/null | cut -d' ' -f1)\" \
-= \"$(cat \"$d/sha256\")\" ] \
-&& s=$(mktemp {stage}) && install -m 0755 \"$d/formation\" \"$s\" && mv -f \"$s\" {dest})",
+        concat!(
+            "(LC_ALL=C; export LC_ALL; d=$(mktemp -d) && s= ",
+            "&& trap 'if [ -n \"$s\" ]; then rm -f \"$s\"; fi; rm -rf \"$d\"' EXIT ",
+            "&& trap 'exit 1' HUP INT TERM ",
+            "&& {fetch} --output \"$d/sha256\" {sum} ",
+            "&& {fetch} --output \"$d/formation\" {bin} ",
+            "&& expected=$(cat \"$d/sha256\") ",
+            "&& {{ [ \"${{#expected}}\" -eq 64 ] || exit 1; ",
+            "case \"$expected\" in *[!0-9a-f]*) exit 1;; esac; }} ",
+            "&& {{ if command -v sha256sum >/dev/null 2>&1 ",
+            "&& actual=$(sha256sum < \"$d/formation\"); then :; ",
+            "elif command -v shasum >/dev/null 2>&1 ",
+            "&& actual=$(shasum -a 256 < \"$d/formation\"); then :; ",
+            "else exit 1; fi; }} ",
+            "&& actual=${{actual%% *}} && [ \"$actual\" = \"$expected\" ] ",
+            "&& s=$(mktemp {stage}) && install -m 0755 \"$d/formation\" \"$s\" ",
+            "&& mv -f \"$s\" {dest} && s=)",
+        ),
+        fetch = fetch,
         sum = quote(&format!("{url}.sha256")),
         bin = quote(&url),
         stage = quote(&format!("{dir}/.formation.XXXXXX")),
