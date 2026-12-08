@@ -1598,9 +1598,15 @@ import json, os, sys
 with open(os.environ['CALLS'], 'a') as f:
     f.write(json.dumps(sys.argv[1:]) + '\n')
 assert '--jq' not in sys.argv
-if sys.argv[1] == 'run':
-    print(json.dumps([{'databaseId': 7, 'workflowName': 'CI', 'status': 'completed',
-                       'conclusion': 'failure', 'headSha': 'abcdef123456'}]))
+if sys.argv[1] == 'api':
+    print(json.dumps({'total_count': 1, 'workflows': [{'id': 70, 'state': 'active'}]}))
+elif sys.argv[1] == 'run':
+    print(json.dumps([{'databaseId': 7, 'workflowDatabaseId': 70, 'workflowName': 'CI',
+                       'status': 'completed', 'conclusion': 'failure',
+                       'headSha': 'abcdef123456'},
+                      {'databaseId': 8, 'workflowDatabaseId': 71, 'workflowName': 'gone',
+                       'status': 'completed', 'conclusion': 'failure',
+                       'headSha': 'abcdef123456'}]))
 else:
     print(json.dumps([{'number': 3, 'headRefOid': 'fedcba987654', 'baseRefName': 'main',
                        'mergeable': 'CONFLICTING', 'statusCheckRollup': [
@@ -1650,7 +1656,7 @@ os.execv(shutil.which('jq', path=os.environ['ORIGINAL_PATH']), ['jq'] + sys.argv
     assert!(run("other/repo", "main", "0").status.success());
     let filters = read_queries(&filters);
     assert_eq!(filters.len(), 4);
-    assert_eq!(filters[0][7], filters[2][7]);
+    assert_eq!(filters[0][9], filters[2][9]);
     assert_eq!(filters[1][7], filters[3][7]);
     assert_eq!(filters[0][3], "release/it's-fine");
     assert_eq!(filters[0][6], "org/repo");
