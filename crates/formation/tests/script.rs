@@ -1801,7 +1801,20 @@ os.execv(shutil.which('jq', path=os.environ['ORIGINAL_PATH']), ['jq'] + sys.argv
     assert!(run("other/repo", "main", "0").status.success());
     let filters = read_queries(&filters);
     assert_eq!(filters.len(), 4);
-    assert_eq!(filters[0][9], filters[2][9]);
+    assert_eq!(filters[0].as_array().unwrap().len(), 11);
+    assert_eq!(filters[2].as_array().unwrap().len(), 11);
+    assert_eq!(filters[0][10], filters[2][10]);
+    let base_filter = filters[0][10].as_str().unwrap();
+    assert!(
+        base_filter.contains("$workflows.total_count"),
+        "compared element is not the base-branch jq filter: {base_filter}"
+    );
+    assert!(
+        !base_filter.contains("org/repo")
+            && !base_filter.contains("release/it's-fine")
+            && !filters[2][10].as_str().unwrap().contains("other/repo"),
+        "caller values interpolated into the base-branch jq filter: {base_filter}"
+    );
     assert_eq!(filters[1][7], filters[3][7]);
     assert_eq!(filters[0][3], "release/it's-fine");
     assert_eq!(filters[0][6], "org/repo");
