@@ -377,11 +377,19 @@ fn entries(
             rule::validate_workspace(grant.workspace.as_deref().unwrap_or(ALL_WORKSPACES))?;
         let limit = rule::validate_limit(grant.limit.as_deref())?;
         let source = rule::validate_source(&grant.source)?;
+        if grant.to == ADMIRAL {
+            return Err(rule::refused(
+                "unknown_holder",
+                format!(
+                    "grant holder `{ADMIRAL}` is reserved and can never be a rank or a seat; name a rank (chief, captain, ...) or a seat name"
+                ),
+            ));
+        }
         let (target_kind, target) = match roster {
             Some(seats) => rule::resolve_holder(&grant.to, seats)?,
             None => match rule::resolve_holder(&grant.to, &[]) {
                 Ok(holder) => holder,
-                Err(_) if grant.to != ADMIRAL && bounded_identifier(&grant.to) => {
+                Err(_) if bounded_identifier(&grant.to) => {
                     (GrantTargetKind::Seat, grant.to.clone())
                 }
                 Err(error) => return Err(error),
@@ -535,7 +543,15 @@ fn validate_rule_targets(
         }
         let known_rank = Role::from_wire(&target).is_some();
         let known_seat = roster.is_some_and(|seats| seats.iter().any(|seat| seat.name == target));
-        if target == ADMIRAL || (roster.is_some() && !known_rank && !known_seat) {
+        if target == ADMIRAL {
+            return Err(rule::refused(
+                "unknown_rank",
+                format!(
+                    "rule `{id}` `to` names `{ADMIRAL}`, which is reserved and can never be a rank or a seat; name a rank (chief, captain, ...) or a seat name"
+                ),
+            ));
+        }
+        if roster.is_some() && !known_rank && !known_seat {
             return Err(rule::refused(
                 "unknown_rank",
                 format!(
