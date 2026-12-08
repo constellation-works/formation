@@ -1,16 +1,15 @@
 //! Unit tests for offline and roster-aware house catalog validation.
 
-#![allow(
-    clippy::expect_used,
-    reason = "unit test fixtures expect JSON serialization to succeed"
-)]
-
 use cw_base::Error;
 use formation_store::RosterSeat;
 use serde_json::{Value, json};
 
 use crate::app::grant::house;
 
+#[allow(
+    clippy::expect_used,
+    reason = "unit test fixtures expect JSON serialization to succeed"
+)]
 fn bytes(document: &Value) -> Vec<u8> {
     serde_json::to_vec(document).expect("fixture serializes")
 }
