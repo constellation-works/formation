@@ -8,16 +8,20 @@ scratch=$(mktemp -d "$root/.orbit/tmp/ci-read-test.XXXXXXXX")
 cat > "$scratch/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
+printf '%s\n' "$*" >> "$CI_READ_CALLS"
 case "$1 $2" in
   'run list') printf '%s\n' "$CI_READ_RUNS" ;;
-  'api repos/example/repo/actions/workflows?per_page=100') printf '%s\n' "$CI_READ_WORKFLOWS" ;;
+  'api repos/example/repo/actions/workflows?per_page=100' | \
+  'api repos/owner/.github/actions/workflows?per_page=100' | \
+  'api repos/owner/foo.bar/actions/workflows?per_page=100') printf '%s\n' "$CI_READ_WORKFLOWS" ;;
   'pr list') printf '%s\n' "$CI_READ_FIXTURE" ;;
   *) echo "unexpected gh invocation: $*" >&2; exit 1 ;;
 esac
 GH
 chmod +x "$scratch/gh"
 export PATH="$scratch:$PATH"
-export CI_READ_FIXTURE CI_READ_RUNS CI_READ_WORKFLOWS
+CI_READ_CALLS="$scratch/gh-calls.log"
+export CI_READ_CALLS CI_READ_FIXTURE CI_READ_RUNS CI_READ_WORKFLOWS
 CI_READ_RUNS='[]'
 CI_READ_WORKFLOWS='{"total_count":0,"workflows":[]}'
 CI_READ_FIXTURE=$(jq -cn '
@@ -63,4 +67,31 @@ if bash "$reader" --base-only example/repo main >/dev/null 2>&1; then
   printf '%s\n' 'a truncated workflow list must fail the read' >&2
   exit 1
 fi
-printf '%s\n' 'ci-read grace and active-workflow regressions passed'
+# A dot segment would climb out of the repos endpoint, and a malformed owner/name is never a
+# repository: both exit 2 before gh runs, so the call log stays empty.
+: > "$CI_READ_CALLS"
+for invalid in '../..' '../orgs' 'owner/..' './repo' 'owner/.' 'owner' 'a/b/c' '/repo' 'owner/'; do
+  status=0
+  output=$(bash "$reader" --base-only "$invalid" main 2>"$scratch/stderr") || status=$?
+  if [[ "$status" -ne 2 || -n "$output" || ! -s "$scratch/stderr" ]]; then
+    printf 'repository %q: expected exit 2 with empty stdout and a stderr line, got status %s, stdout %q\n' \
+      "$invalid" "$status" "$output" >&2
+    exit 1
+  fi
+done
+if [[ -s "$CI_READ_CALLS" ]]; then
+  printf 'an invalid repository reached gh: %s\n' "$(cat "$CI_READ_CALLS")" >&2
+  exit 1
+fi
+# A dot inside a segment is a name, not a dot segment: these still reach gh and read the base.
+CI_READ_WORKFLOWS='{"total_count":1,"workflows":[{"id":1,"name":"ci","state":"active"}]}'
+CI_READ_RUNS='[{"databaseId":20,"workflowDatabaseId":1,"workflowName":"ci","status":"completed","conclusion":"failure","headSha":"0123456789ab"}]'
+for repo in owner/.github owner/foo.bar; do
+  dotted_output=$(bash "$reader" --base-only "$repo" main)
+  expected="ci:ci:012345678"$'\t'"ci_red | high | run 20 | ci failure on main at 012345678 | gh run view 20 -R $repo --log-failed"
+  if [[ "$dotted_output" != "$expected" ]]; then
+    printf 'dotted repository %s: expected %q, got %q\n' "$repo" "$expected" "$dotted_output" >&2
+    exit 1
+  fi
+done
+printf '%s\n' 'ci-read grace, repository and active-workflow regressions passed'

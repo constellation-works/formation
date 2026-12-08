@@ -1722,13 +1722,9 @@ Path("{calls}").write_text("called\n")
     );
 }
 
-#[test]
-fn ci_read_passes_caller_values_as_data_and_validates_grace() {
-    let dir = tempfile::tempdir().unwrap();
-    let bin = dir.path().join("bin");
-    fs::create_dir_all(&bin).unwrap();
-    let calls = dir.path().join("calls.jsonl");
-    let filters = dir.path().join("filters.jsonl");
+/// Writes a `gh` stand-in that appends each call's arguments to `$CALLS` and answers the three
+/// reads `ci-read.sh` makes: workflows, runs and pull requests.
+fn write_ci_read_gh(bin: &Path) {
     let gh = bin.join("gh");
     fs::write(
         &gh,
@@ -1755,6 +1751,16 @@ else:
     )
     .unwrap();
     fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn ci_read_passes_caller_values_as_data_and_validates_grace() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let calls = dir.path().join("calls.jsonl");
+    let filters = dir.path().join("filters.jsonl");
+    write_ci_read_gh(&bin);
     let jq = bin.join("jq");
     fs::write(
         &jq,
@@ -1808,4 +1814,44 @@ os.execv(shutil.which('jq', path=os.environ['ORIGINAL_PATH']), ['jq'] + sys.argv
     }
     assert_eq!(fs::read(&calls).unwrap(), before);
     assert!(run("org/repo", "main", "10080").status.success());
+}
+
+#[test]
+fn ci_read_validates_repository_segments_before_any_gh_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    write_ci_read_gh(&bin);
+    let calls = dir.path().join("calls.jsonl");
+    let script = repo_root().join("plugin/skills/formation/scripts/ci-read.sh");
+    let run = |repo: &str| {
+        Command::new(&script)
+            .args([repo, "main"])
+            .env("PATH", prepend_path(&bin))
+            .env("CALLS", &calls)
+            .output()
+            .unwrap()
+    };
+    for repo in [
+        "../..", "../orgs", "owner/..", "./repo", "owner/.", "owner", "a/b/c", "owner/",
+    ] {
+        let out = run(repo);
+        assert_eq!(out.status.code(), Some(2), "{repo:?}");
+        assert!(out.stdout.is_empty(), "{repo:?}");
+        assert!(!out.stderr.is_empty(), "{repo:?}");
+    }
+    assert!(!calls.exists(), "gh ran for an invalid repository");
+    for repo in ["owner/.github", "owner/foo.bar"] {
+        let out = run(repo);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            stdout.contains(&format!("-R {repo} --log-failed")),
+            "{stdout}"
+        );
+    }
 }

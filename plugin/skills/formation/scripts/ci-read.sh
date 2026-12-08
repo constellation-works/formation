@@ -33,9 +33,13 @@ if [[ ! "$grace" =~ ^[0-9]{1,5}$ ]] || (( 10#$grace > 10080 )); then
   exit 2
 fi
 grace_seconds=$(( 10#$grace * 60 ))
-# The repository goes into an API path, so it must be a plain owner/name.
-if [[ ! "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
-  echo "error: repository must be <owner>/<name>" >&2
+# The repository goes into an API path, so it must be a plain owner/name whose segments are
+# not dot segments: `.` or `..` would climb out of the repos endpoint.
+owner=${repo%%/*}
+name=${repo#*/}
+if [[ ! "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||
+  [[ "$owner" == "." || "$owner" == ".." || "$name" == "." || "$name" == ".." ]]; then
+  echo "error: repository must be <owner>/<name> with no . or .. segment" >&2
   exit 2
 fi
 
