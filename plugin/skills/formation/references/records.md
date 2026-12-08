@@ -10,6 +10,8 @@ scribe entry list --tag issue --status active
 
 ## Lessons
 
+<!-- Hazard: this procedure branches on Scribe tag list --json rows (source, aliases, orphan rows) and entry list --json (entries, warnings). Before editing a branch, read Scribe tag and entry-list code, enumerate every state (defined, alias, orphan, missing; empty, warned, refused), give each one outcome here and one case in evals/cases.md. -->
+
 A lesson captures what to do, learned while doing work, so the next session on the same kind of work can apply it. Record one Scribe entry under the `lesson` tag with the action, the incident that taught it, and the related record. The session that learned it writes the entry; when a subordinate reports a lesson, its captain writes it.
 
 When Scribe is configured, first run `scribe tag list --json` and check for an effective definition: a row with `source` of `config` or `store` whose `name` is `lesson` or whose `aliases` contains `lesson`. A row named `lesson` with `source: null` is an orphan from old entries, not a definition; look for an effective alias in other rows too. Do not rely on `configured`, which is false for store-defined tags.
