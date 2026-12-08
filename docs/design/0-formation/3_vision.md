@@ -89,5 +89,5 @@ Operational assumptions carried forward from skill trials that remain unverified
 - [Formation overview](1_overview.md) — maps the project, its roles and its mechanisms.
 - [Formation design](2_design.md) — records the current formation model and its build boundary.
 - [Session network](references/network.md) — describes message routes, authority rules and open questions.
-- [Mail log](../mail-log/1_overview.md) — describes the durable envelope record used by the smallest proof.
+- [Mail log](../mail-log/1_overview.md) — describes the durable envelope record and room status view.
 - [Direction decision](4_decisions.md#formation-is-the-channel-and-adds-or-removes-no-node) — records the retired historical direction and the current channel boundary.
