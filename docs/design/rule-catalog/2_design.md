@@ -1,0 +1,243 @@
+---
+title: Formation — Rule catalog design
+owner: claude
+created_date: 2026-12-07
+updated_date: 2026-12-07
+last_validated: 2026-12-07
+status: Draft
+feature: rule-catalog
+doc_role: design
+type: design
+summary: The rule record, the house catalog it shares with grants, how a seat lists and meets its rules, the overlap check that makes supersession visible, and who may record a rule.
+tags: [rule-catalog]
+paths: ["crates/formation-core/src/app/grant/**"]
+related_features: [delegated-authority, role-reference]
+related_artifacts: []
+---
+
+# Formation — Rule catalog design
+
+[Overview](1_overview.md) · [Decisions](4_decisions.md) · [House file migration](references/house-migration.md)
+
+This is a proposal. Nothing in it is built. Each section answers one question, gives one recommendation and says what was passed over. The commands and file shapes follow [delegated authority](../delegated-authority/2_design.md), which this design extends and does not replace.
+
+## 1. What a rule is
+
+A rule is a standing direction of the admiral's on **how a seat acts**. It binds named ranks or seats, in named workspaces, until it is superseded or retired.
+
+A direction lives in one record. Which one is decided by what the direction binds:
+
+| The direction | Its record | Why there |
+| --- | --- | --- |
+| Says who may decide a kind of question | A grant or a withhold | `request settle` checks it. A rule never permits anything (§7) |
+| Says how a rank or a seat acts in a shift | **A rule** | It needs a scope in ranks and workspaces, which only Formation's roster knows |
+| Sets a value the skill reads: a model for a rank, an alias, a folder, the coordination workspace | The house file, as prose and tables | A setting has no scope to resolve and nothing to supersede but its own line |
+| Says how code or documents are written | A standard, in the project's own standards | It binds every author, in or out of a shift, and review enforces it |
+| Is the operator's taste in any session, with or without a shift | A preference, in the notes store | It binds no rank, and the notes store already shows it at every session start |
+| Was learned by a seat while working | A lesson, in the notes store | It is an agent's finding, not the admiral's direction. It becomes a rule only when he says so |
+| Binds any session in one repository | That repository's instruction file | It loads with the checkout, shift or not |
+| Records the moment something was decided: options, reasons, his words | A decision entry, in the notes store | A rule's `source` points at it. The rule holds the standing consequence |
+| Is how Formation itself works for every operator | The skill | It is the product, not a house choice |
+
+- **A rule that a machine could enforce** still starts as a rule. When a gate is built for it (a tracker setting, a host permission, a Formation refusal), the rule names the gate in `enforced_by` and stays as the statement of intent.
+- **One operating-rule tag in the notes store goes.** The operator's notes store has an unused tag for agents' operating rules. With this catalog a direction that binds seats is a Formation rule, and that tag would be a second home for it. Retiring the tag is the operator's act in his own store.
+
+**Passed over.** Keeping rules as notes-store entries: the store is optional for Formation, knows no rank or roster, and cannot answer which rules bind a seat. Making every house setting a rule: a model table has nothing to resolve or supersede, and typed settings are a different feature nobody has needed.
+
+## 2. The record
+
+| Field | Meaning | Why it is there |
+| --- | --- | --- |
+| `id` | A short slug, unique in the catalog: `admiral-starts-drains` | A relay cites the id instead of restating the rule |
+| `rule` | One sentence in the imperative, at most 240 characters, in the catalog's own words | It is what a seat reads. A sentence keeps a seat's list short |
+| `to` | One or more ranks or seats, or `all` | A seat is shown only what binds it |
+| `workspace` | One workspace or `all` (the default) | Some directions hold in one workspace only |
+| `about` | One to three subjects from the catalog's list | The overlap check compares rules by subject (§6), and a subject can attach its rules to a class (§5) |
+| `source` | Where and when the admiral gave it | The same field a grant has. In the house catalog it may point at a decision entry that holds his words |
+| `supersedes` | Ids of the rules this one replaces | Makes the replacement a recorded fact |
+| `beside` | Ids of same-subject rules that stay in force | Records that the overlap was looked at |
+| `enforced_by` | Optional: the gate that already enforces it, in words | Tells a seat that a refusal elsewhere is this rule at work, and marks rules that have become structure |
+| `for` | `day` or `standing`, as for a grant | A direction given mid-shift applies at once; it becomes standing only through the catalog |
+| `entered_by`, `entered_at` | The seat or terminal that recorded it, and when | Audit, as for a grant |
+
+**Left out, and why.**
+
+- **A priority or severity.** Every rule binds. When two disagree, the more specific scope applies (§4), as with grants.
+- **A rationale or the admiral's words.** They belong to the decision entry or the house catalog's `source`. The public skill and Formation's output carry neither.
+- **Examples and procedure.** A rule that needs steps points at a role file or a runbook.
+- **An expiry or review date.** The observed failure is a contradiction nobody saw, which supersession covers. No rule has been seen to go stale without a later direction against it.
+- **Enforcement.** Formation records a rule and shows it. It refuses nothing on a rule's account.
+
+## 3. One house catalog
+
+**Recommendation: one file, two kinds of record, one load.** Grants and rules are the same subject, the admiral's standing directions, with the same provenance: a source, a lifetime, a room or house origin, mail when they change. They differ in what reads them. `request settle` reads a grant. A seat reads a rule.
+
+The grants file becomes the house catalog at version 2. A version 1 file still loads.
+
+```json
+{
+  "version": 2,
+  "classes": [],
+  "subjects": [
+    {"name": "drain", "covers": "Starting, restarting and winding down a tracker drain", "class": "operator"},
+    {"name": "refresh", "covers": "Refreshing, compacting and clearing a seat's session"}
+  ],
+  "grants": [],
+  "rules": [
+    {"id": "admiral-starts-drains", "to": ["captain", "chief"], "about": ["drain"],
+     "rule": "The admiral starts and restarts drains; say once that one is needed, with the command.",
+     "source": "<chat and time the admiral said it>"},
+    {"id": "compact-not-clear", "to": ["chief"], "about": ["refresh"],
+     "rule": "Compact your session; never clear it.",
+     "source": "<…>", "beside": ["refresh-without-asking"]}
+  ]
+}
+```
+
+- **A subject** has a `name`, `covers` and an optional `class`. Naming a class shows the subject's rules wherever that class is listed for a seat (§5). An unknown subject in a rule is refused, so a misspelling fails instead of hiding a rule from the overlap check.
+- **The skill ships no subjects and no rules.** Both are the house's. A house with no catalog has no rules, and every command reports an empty list.
+- **One load.** `formation house load --room <room>` reads the file from standard input and replaces the room's house grants, classes, subjects and rules together. `formation grant load` stays as the same command under its old name for one minor version and is then removed.
+- **Refused whole, changing nothing:** everything a grants file is refused for today, and for rules: a duplicate id (`rule_exists`), an unknown subject or rank (`unknown_subject`, `unknown_rank`), a `rule` over 240 characters or spanning lines (`rule_too_long`), a `supersedes` or `beside` naming an id the file does not explain (§6), and an unresolved overlap (`rule_overlap_unresolved`).
+
+```sh
+formation rule add --id <slug> --to <rank|seat|all>… --about <subject>… [--workspace <ws>] \
+    --rule "<one sentence>" --source "<chat and time>" [--supersedes <id>…] [--beside <id>…] \
+    [--enforced-by "<gate>"]
+formation rule retire <id> --source "<chat and time>"
+formation rule list [--seat <seat>] [--about <subject>] [--retired] [--json]
+formation rule show <id>
+formation house check < catalog.json
+```
+
+`rule add` makes day rules only. `rule retire` refuses a house rule (`rule_standing`): change the catalog and load it again. `house check` validates a catalog offline, with the same refusals as the load, so a change can be checked before the operator reads the diff.
+
+**Passed over.**
+
+| Alternative | Why not |
+| --- | --- |
+| Two files, one for grants and one for rules | Two diffs, two loads and two start steps for one subject. A direction that changes a grant and adds a rule would land in two places |
+| A rule as a third grant effect beside `grant` and `withhold` | A grant is resolved to one answer per seat, class and workspace. Rules are a list, with several in force on one subject. One table would carry two meanings |
+| Keep `grant load` and have it load rules too | A command named for grants that changes rules is a surprise at the call site |
+| Rules as paragraphs in the house file with ids added by hand | Still unscoped and unqueryable, and the overlap check has nothing to read |
+
+## 4. Which rules bind a seat
+
+`formation rule list --seat <seat>` prints the rules in force for that seat, one line each: the id, the sentence, the subject, and `day` or `house`.
+
+A rule binds a seat when its `to` names the seat, its rank or `all`, and its `workspace` is the seat's or `all`. Rules do not cancel each other by specificity: a rule for one seat and a rule for its rank both bind, because they may say different things about one subject. A rule stops binding only when it is superseded or retired. A day rule that supersedes a house rule hides the house rule for that room.
+
+**Size (STD-08 §R1).** A seat's list is a bounded read. At the migration's count the chief's list is 27 rules and a captain's is 14, about 5 KB and 3 KB at the length limit, against 16 KB for the house file each seat is pointed at today. `house load` warns when any seat's list passes 32 rules or 8 KB. Both are starting values.
+
+## 5. Where a seat meets its rules
+
+A rule is of use only at the moment it applies. Formation can put a rule in front of a seat at four moments it already controls.
+
+| Moment | What the seat sees |
+| --- | --- |
+| Its first turn, and again after a compaction or a refresh | The role file's first-turn step runs `formation rule list --seat <seat>`. The seat card gains one line, `rules:`, holding that command and the count, not the rules |
+| A rule changes | One envelope to each joined seat whose list changed: the id, the sentence and what it supersedes. The envelope is a notice to list again, as for a grant |
+| It checks whether it may settle something | `formation grant list --seat` and `grant check` print, under each class, the rules whose subject names that class. A seat about to use its `operator` entry reads the drain rule there |
+| It is about to act on a subject | `formation rule list --seat <seat> --about <subject>`, named in the role file beside the procedure the subject concerns |
+
+- **The house file stops carrying directions.** After the migration its "Running the shift" prose is one line naming the catalog. Settings, vocabulary and history stay.
+- **The chief's log gains rules.** The turn that lists settlements under a grant also lists each rule entered or retired since the last one, so the admiral sees every day rule and can retire it.
+- **At close** the chief lists the day's rules with the day's grants and asks once which to keep. Keeping one is a change to the house catalog.
+
+**Passed over.** Printing every rule on the seat card: the card holds the day's values and is pasted once, so it would go stale at the first change. A host hook that matches a command and injects the rule: it needs a pattern per rule and a hook on every tool call. It is the right next step for a rule that keeps being missed, and `enforced_by` is where its result would be recorded. It is not proposed here.
+
+## 6. Supersession and the overlap check
+
+A machine cannot tell that two sentences contradict. It can tell that two rules are about the same subject for an overlapping set of seats, and it can refuse to record the second until someone has said how the two relate.
+
+**Two rules overlap** when they share a subject, some seat is bound by both, and neither names the other in `supersedes` or `beside`.
+
+- **At `rule add`.** Formation lists every rule in force that would overlap the new one. The add is refused with `rule_overlap_unresolved` until each listed id appears in `--supersedes` or `--beside`. The refusal prints the overlapping rules in full, so the seat reads them at the moment it records the new direction.
+- **Superseding.** The old rule leaves every list. Each seat it bound receives the envelope of §5. `rule list --retired` and `rule show` keep the lineage for the room.
+- **In the house catalog.** A superseded rule is removed from the file, and the new rule keeps its id in `supersedes`. The old text is in the file's history. The load refuses a `supersedes` id that is still present, and a `beside` id that is absent (`rule_reference_invalid`).
+- **At `house load` and `house check`.** Every overlapping pair in the file must be explained by one of the two. A catalog with an unexplained pair is refused whole.
+
+The first observed failure would have gone like this: the seat records the new direction with the subject of decision requests, Formation prints the earlier rule on that subject, and the seat must supersede it or state that both stand.
+
+**Cost.** Many rules on one subject need many `beside` entries. That pressure is intended: rules that must be read together are better merged into one.
+
+**Passed over.** Comparing wording by a model at record time: it adds a model call to a record command and a judgment nobody can check. Warning without refusing: the house file's stale sentence shows what a warning nobody reads is worth.
+
+## 7. Who records a rule
+
+A rule records the admiral's words, so recording one is an act on his behalf.
+
+- **Who.** The admiral from a terminal, or the seat in whose chat he said it. This is the grant's rule. A seat that hears of a direction by relay does not record it. The relay cites the id.
+- **From what.** `--source` is required: the chat and the time. Where a notes store is configured, the seat also records the decision entry with his words, and `source` names it. Formation checks neither. It carries the same trust his relayed words carry today.
+- **Only his words.** A seat's own idea of a better practice is a lesson, or a request to him. It becomes a rule when he answers.
+- **A rule never permits.** `request settle` and `grant check` read grants and withholds only. A sentence that says a rank may decide something has no effect as a rule, and the skill says to record it as a grant. A rule may narrow how a granted class is used. It cannot widen a limit.
+- **Standing rules are the admiral's diff.** A day rule applies at once and ends with the room. It becomes standing only by a change to the house catalog, which he approves, as for a grant.
+- **The tracker's records are the tracker's.** A rule about a tracker act, such as who starts a drain, instructs seats. What a session may do in the tracker is the tracker's own authority record and settings, and Formation writes neither.
+
+**Passed over.** Rules the chief makes on its own authority: the chief already directs its units through orders on their records, and a second author would make every rule's standing a question. Marking a rule `self-entered` as grants are: most rules bind the seat that hears them, so the mark would be on nearly every one. The chief's log lists every day rule instead.
+
+## 8. Migration of the operator's house file
+
+[The migration table](references/house-migration.md) places every direction in the house file read on 2026-12-07.
+
+| Placement | Count |
+| --- | --- |
+| Becomes a rule | 29 |
+| Already a grant; the prose goes | 2 |
+| Stays prose: a setting, vocabulary, history or a pointer | 11 |
+| Dropped: the skill already does it | 8 |
+
+The migration is the operator's change in his own repository: the catalog gains `subjects` and `rules`, the house file loses the migrated prose, and he approves both as one diff. One row is a rule in its current form, not the sentence the house file still carries, which he replaced.
+
+## 9. Skill changes
+
+| File | Change |
+| --- | --- |
+| Authority reference | Names rules beside grants: a rule instructs and never permits. `grant list --seat` shows the rules attached to each class |
+| Role files | The first-turn step lists the seat's rules. "Refresh and close" lists them again after a compaction |
+| Seat card | One `rules:` line with the command and the count |
+| Start | Step 6 runs `house load`. The chief records the rule count with the grants |
+| Close-out | The day's rules are listed with the day's grants |
+| Records reference | A direction of the admiral's that binds seats is a rule; the decision entry holds his words |
+| Evaluation cases | A seat recording a direction that overlaps a rule in force; a seat asked to act against a rule on its list |
+
+## 10. Compatibility
+
+- A version 1 grants file loads unchanged through either command name.
+- Rules, subjects and the retired list are new tables added by append-only schema steps. An older room file upgrades in place.
+- A room with no applied roster refuses `rule` commands with `no_roster`, as it refuses `grant`.
+- A day's formation closes with its room, so no running seat holds a card from before the change.
+
+## 11. Build
+
+One stage at a time. Each is usable before the next.
+
+1. **The catalog and the lists.** Version 2 of the file, `house load` and `house check`, `rule list` and `rule show`, the seat card line and the first-turn step. The operator's migration follows this stage.
+2. **Day rules and the overlap check.** `rule add` and `rule retire`, the refusal, mail on a change, the chief's log and the close-out step.
+3. **Rules beside classes.** Subjects that name a class, and their rules in `grant list --seat` and `grant check`.
+
+## 12. Verification
+
+| Result | Check |
+| --- | --- |
+| A seat sees only what binds it | With a rule for captains in one workspace, `rule list --seat` shows it for that workspace's captain and for no other seat |
+| A typo fails | A catalog whose rule names an undeclared subject is refused whole, and the room is unchanged |
+| An overlap cannot be recorded silently | `rule add` on a subject with a rule in force for the same rank is refused and prints that rule; with `--supersedes <id>` it succeeds and the old rule leaves the list |
+| Seats learn of a change | A joined seat bound by the superseded rule receives one envelope naming both ids |
+| A stale pair cannot be loaded | A catalog with two unexplained same-subject rules for one rank is refused by `house check` and by the load |
+| A rule permits nothing | With a rule whose sentence says a sergeant may land, `grant check --seat <sergeant> --class land` is still refused |
+| A day rule ends | After the room closes, a new room that loads the same catalog does not list the day rule |
+| The list is smaller than the prose | After the migration, the bytes of the longest seat list are under half the bytes the house file had |
+
+## 13. Concerns & Honest Limitations
+
+- **A seat can still not look.** The list is shorter and is put in front of the seat at four moments. Nothing makes a seat read it before an act Formation does not see, such as a sentence it writes to the operator.
+- **The overlap check sees subjects, not meaning.** Two contradicting rules filed under different subjects pass. A subject list that is too fine hides conflicts, and one that is too coarse asks for `beside` on every add.
+- **`beside` can be a rubber stamp.** It records that someone was shown the overlap, not that they weighed it.
+- **Formation cannot prove the admiral said it.** Every session runs as the operator. The source, the `entered_by` field and the chief's log are an audit trail, as for grants.
+- **The counts come from one reading of one house file.** Another reader may split or merge a direction differently. The per-seat sizes are computed at the length limit, not from written rules.
+- **Not measured:** how often a seat acts against a direction today. The three observed failures are from one shift.
+- **Not read for this design:** the hook and mail delivery code, and the notes store's own design for its rule and preference tags.
+
+## Task References
+
+No public issue or pull request is cited.
