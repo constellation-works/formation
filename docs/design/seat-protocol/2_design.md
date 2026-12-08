@@ -19,7 +19,7 @@ related_artifacts: []
 
 [Overview](1_overview.md) · [Decisions](4_decisions.md)
 
-This doc proposes the protocol Formation owns, the document a tracker loads, and the order in which Orbit's tables move. It designs no change to how a tracker records a decision, holds a call or checks a caller. Orbit's documents are cited by their path in Orbit's repository. They were read at Orbit's integration branch on 2026-12-08.
+This doc proposes the protocol Formation owns, the document a tracker loads, and the order in which Orbit's tables move. It designs no change to how a tracker records a decision, holds a call or checks a caller. Orbit's documents are cited by their path in Orbit's repository. They were read at Orbit's integration branch on 2026-12-08. Two code lists were read as well: Orbit's `ResidentRight::ALL` and Formation's class `CATALOG` ([§2](#2-one-vocabulary-for-authority)).
 
 **The recommendation in one paragraph.** Authority gets one word, the class, and a tracker's rights become classes. Who answers a decision is decided by two facts about the answer: the class it needs and what it costs to undo. The house catalog gains one record, the **route**, which says what must happen before an answer stands. Formation exports classes, standing holders and routes as one **protocol document**. The operator loads it into the tracker, which from then on reads its own stored copy. No stage that moves a table changes an outcome. Where a session and a resident are treated differently today, each difference is closed by a later stage that the operator approves by itself.
 
@@ -71,13 +71,27 @@ The Orbit column is from its design documents, not from a run.
 | `auto_task` | Add or edit a scheduled task definition | `operator` | Read as the "routine change" the class covers |
 | `plugin_upgrade` | Nothing yet | `operator` | "Plugin installation" |
 | `drain` | Start, stop or resize a drain | `operator` | "Starting a drain" |
-| `jobs` | Run a catalog job; cancel a run | **None** | Proposed: `repair` gains "run a maintenance job, cancel a run" |
-| `answer`, `answer_triage` | Answer a decision request | **None** | Not authority. It is a position, the reader, which the route gives ([§3](#3-which-seat-answers)). What the answer may do is bounded by the class of the option |
-| Granting or widening rights | | `grant` | On the floor in both |
-| Releases, tags, publishing | Not a right; no resident operation performs them | `release` | |
-| Secrets, sign-ins, host changes | Not a right | `credentials` | On the floor |
+| `jobs` | Run a catalog job; cancel a run | `operator` | Reasons below |
+| `answer_triage` | Answer a low-risk triage request with its recommended answer | **None** | Not authority. It is a position, the reader, which the route gives ([§3](#3-which-seat-answers)). What the answer may do is bounded by the class of the option |
 
-Classes with no Orbit right: `staffing`, `design`, `breaking` and `override`. `design` and `breaking` appear in Orbit as task tags that keep a task from a resident. `override` names Orbit's operator override, which a bound seat does not need.
+The eleven rights above are Orbit's `ResidentRight::ALL` (`crates/orbit-types/src/workflow/resident/mandate.rs`), checked name by name. Two more are designed in Orbit and not in that list:
+
+| Designed right | From | Class |
+| --- | --- | --- |
+| `drain`: start, stop or resize a drain | `resident-consensus/2_design.md` §12 | `operator`, which names "starting a drain" |
+| `answer`: answer any request routed to the seat | `decision-routing.md` §3.4 | **None**, as for `answer_triage`, which it widens |
+
+What Orbit keeps from every resident, and the class each would need: granting or widening rights is `grant`; secrets, sign-ins and host changes are `credentials`; releases, tags and publishing are `release`.
+
+The classes are Formation's `CATALOG` (`crates/formation-core/src/app/grant/catalog.rs`), twelve in all, checked name by name: `repair`, `ship`, `land`, `staffing`, `design`, `breaking`, `direction`, `release`, `operator`, `override`, `credentials`, `grant`. The last two are marked not grantable there, which is Formation's half of the floor. Five have no Orbit right: `staffing`, `design`, `breaking`, `release` and `override`. `design` and `breaking` appear in Orbit as task tags that keep a task from a resident. `override` names Orbit's operator override, which a bound seat does not need.
+
+**Why `jobs` is `operator`.** An earlier draft of this design left `jobs` without a class and proposed widening `repair` to take it. `operator` is the better home, for three reasons.
+
+- **A catalog job can be any job.** The right reaches every directly runnable job in the catalogue, not only cleanup. `repair` covers retrying and repairing a delivery, and most jobs are not that.
+- **It fails closed.** Nobody below the admiral holds `operator` by default, so a resident runs jobs only where the operator granted the class, as the right must be granted today. Under `repair` every sergeant, and every captain without one, would hold it by default.
+- **It changes no catalog.** Widening `repair` would change what a built-in class covers in every installation, for one tracker's right.
+
+The cost: `operator` also covers a scheduled-task change, a plugin install and starting a drain, so one grant gives all four. The routes Orbit ships keep a drain start with the admiral and put a scheduled-task change behind a reader, and a route on one operation narrows the rest ([§4](#4-the-route)).
 
 **Orbit's decision kinds split in two.** Orbit labels each answer with a kind. Its approved routing design observes that the label mixed two questions: how hard the answer is to undo, and whose answer it is. The protocol keeps them apart.
 
@@ -85,13 +99,22 @@ Classes with no Orbit right: `staffing`, `design`, `breaking` and `override`. `d
 | --- | --- |
 | `routine`, `reversible`, `irreversible` | The **undo cost**, under the same three words. The tracker reads it from the option's action |
 | `spend` | Class `direction`, which covers material cost |
-| `authority` | Class `grant` or `credentials`; `operator` for an act that needs the operator's identity |
+| `authority` | Class `grant` on the gates Orbit keeps on its floor; `operator` elsewhere |
 | `direction` | Class `design`, `breaking` or `direction` |
 | `exception` | Class `exception`, new: waive an acceptance criterion, or deviate from a standard or a rule the admiral set |
 | `taste` | Class `taste`, new: a preference of look, wording or naming only the admiral can state |
 | `unknown` | No class. It is the admiral's, as is any class nobody else holds |
 
 The task tags Orbit reads map the same way: `design` to `design`, `breaking-change` to `breaking`, `security` to `direction`.
+
+- **Nothing stored changes.** Orbit's field keeps its name and its values. An option still carries one label. The protocol reads three of the values as an undo cost and the rest as the name of a class. An asker labels no more than it does now.
+- **Two classes are added to the catalog:** `exception` and `taste`, held by the admiral by default.
+
+**Why kinds do not stay a second list.** Keeping Orbit's kinds as they are, with their own table of four lists beside the classes, is the smaller change, and a second draft of this design chose it. This design does not, for one reason: **a list that lets a reader settle a kind of decision is authority.** Orbit's configuration can place `breaking` or `spend` on the quorum list, and a panel may then settle such a decision with no grant behind it. Authority would have two homes, the grants and the kind table, and two acts for one intent: moving a kind to a weaker list, or granting a class.
+
+The two also name the same things. Kind `direction` is the classes `design`, `breaking` and `direction`; kind `authority` is `grant` and `credentials`. Where a chief holds `direction` under a limit, the kind table would send a `direction` decision to the admiral and the grant would send it to the chief, and something would have to rank them. With kinds as classes there is nothing to rank: the holder is whoever holds the class, and a route only adds a wait. Letting a panel settle `breaking` then takes a grant and a route, and both are visible.
+
+The cost: this changes a line of Orbit's routing design the operator approved the day before. That design's kinds and readers are not built, so the change is to its text. It is open point 2 in the [overview](1_overview.md#4-open-points-for-the-operator).
 
 **What collapsing costs.** Three rights fall under `ship`. A resident that held `dispatch` without `promote` could run approved work and approve none. Under classes that narrowing is a route on the approving operation, not a missing right. The gain is one list a person can read for every captain. The owner host's default rights were empty when Orbit's routing design was written, so no live record depends on the finer split.
 
@@ -212,6 +235,7 @@ The document is what a tracker loads. It is everything the protocol says that a 
 | Load | The operator's own act, through a command of the tracker's that is on its floor. A seat cannot load a document |
 | Store | The tracker keeps the document and its digest in its own store. Every later check reads that copy |
 | One source | With a document loaded, the tracker refuses its own lists and default rights as a second source |
+| No document | A tracker with none loaded works from its own lists, as it does today. A load that fails changes nothing and is reported; the tracker never falls back to a weaker table |
 | Classify | The tracker's catalogue says which class and undo cost each of its operations has. That is a fact about the tracker and stays there |
 | Report | The tracker prints the loaded digest. Formation's start procedure compares it with the export and reports a difference once. It repairs nothing |
 
@@ -336,7 +360,7 @@ One stage at a time. Each shows something before the next starts.
 | # | Stage | Changes | Shows |
 | --- | --- | --- | --- |
 | 0 | **The vocabulary on paper.** No code | This design, accepted. A page in Orbit's documents listing each governed operation with its class and undo cost, written by reading its catalogue. The 200 decision requests already sampled, and one day of Formation requests, labelled by hand with a class and an undo cost | Whether every operation and every sampled decision has a class. The count with none decides whether §2's list is enough before any format is fixed |
-| 1 | **Classes in the tracker, shown and not enforced** | Orbit: a class and an undo cost on each governed operation; its views print the class beside the right. Formation: `exception` and `taste` in the catalog; `repair` covers a maintenance job | §2's table is held by a test, not by prose. No operation is without a class |
+| 1 | **Classes in the tracker, shown and not enforced** | Orbit: a class and an undo cost on each governed operation; its views print the class beside the right. Formation: `exception` and `taste` in the catalog | §2's table is held by a test, not by prose. No operation is without a class |
 | 2 | **Routes and the document** | Formation: the route record, its checks, `protocol export`, `protocol explain`. No change to a tracker | The operator's present lists and default rights written as one catalog diff. For a week of Orbit's logged classifications, `protocol explain` names the list Orbit logged |
 | 3 | **The tracker loads the document** | Orbit: the load command, the stored copy, the digest; the authority record holds classes; its own lists and default rights are refused while a document is loaded. Formation: the start step that compares digests | A replay of the same week gives the same list for every call. Shadow figures are unchanged |
 
@@ -388,16 +412,18 @@ Not named by the glossary, and left alone here: a resident's `handoff` outcome a
 - **A consult group is one host's seats.** Seats on several hosts checking each other needs a leader and a ballot that no single store holds. That is the network the glossary names and is not designed here.
 - **Who reads the chief's settlements** is open. The chief has no peer at its layer. Today the admiral reads its log.
 - **Labelling rests on the asker** wherever a machine cannot see the class. A reader may raise it. Shadow measures both, as Orbit's routing design already says.
-- **The mapping has three judgement calls:** `config` to `direction`, `auto_task` to `operator`, and `jobs` to a widened `repair`. Stage 0 is where the operator checks them.
+- **The mapping has three judgement calls:** `config` to `direction`, and `auto_task` and `jobs` to `operator`. Stage 0 is where the operator checks them.
+- **One grant of `operator` is wide.** It gives jobs, scheduled-task changes, plugin installs and drain starts together. Routes narrow it; a route is a wait and not a refusal.
 
 **Not checked.**
 
-- No code was read in either repository. Orbit's guard, its operation catalogue and its floor are described from its design documents.
+- Two code lists were read: Orbit's `ResidentRight::ALL` and Formation's class `CATALOG`. No other code was read. Orbit's guard, its operation catalogue and its floor are described from its design documents.
+- Which operations each right reaches is from Orbit's mandate spec, not from its guard.
 - Which list Orbit ships for each operation, and so whether the three shipped routes reproduce all of them. Stage 2's comparison is the check.
 - Orbit's resident-orchestrator design and decisions beyond the mandate spec, its manager-channel spec, its distributed-drain design, and the body of its decision-channel design.
 - The rename sizes are one survey's line counts, not a list of edits.
 - Whether a tracker other than Orbit could load the document. None exists to try.
-- Nothing was run.
+- Only the documentation gates were run (`make ci-fast`). No test and no command of either tool.
 
 ## Task References
 

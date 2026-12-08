@@ -55,6 +55,7 @@ A kind of authority has one name, a Formation class. A tracker declares which cl
 
 - One list answers what any seat may do, in Formation and in the tracker.
 - A new tracker operation needs a class before it can be reached, so a gap in the catalog is found when the operation is added.
+- A list that lets a reader or a panel settle a kind of decision is authority, so it is replaced by a grant of the class and a route. A route by itself never lets a seat settle anything.
 - Cost: classes are coarser than the rights they replace. Three rights fall under `ship`, and a seat can no longer hold one without the others. The finer split is made with a route, which holds a call for the admiral where a missing right refused it outright.
 
 ## Only standing entries reach a tracker

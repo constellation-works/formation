@@ -78,7 +78,7 @@ Each has one recommendation. The design is written as if each recommendation hol
 | # | Point | Options | Recommended |
 | --- | --- | --- | --- |
 | 1 | How a tracker gets the protocol | a. It loads a document the operator applies, and reads its own stored copy afterwards. b. It asks Formation on each call. c. Formation writes the tracker's configuration file | a |
-| 2 | The key of a route | a. Class and undo cost. b. Orbit's kinds, kept as a second vocabulary beside classes. c. Class only | a |
+| 2 | The key of a route | a. Class and undo cost; Orbit's kinds become classes and nothing stored changes. b. Orbit's kinds, kept as their own table of lists beside classes. c. Class only | a |
 | 3 | Rights finer than a class (`dispatch`, `promote` and `promote_held` all fall under `ship`) | a. Collapse them; narrow with a route on the operation. b. Keep rights as named parts of a class. c. Add a class for each right | a |
 | 4 | A day grant, or a grant relayed by a seat | a. It binds Formation's records only and never reaches a tracker. b. It reaches the tracker at once. c. It reaches the tracker after the admiral confirms it there | a |
 | 5 | `handoff` → `submission` in Orbit | a. Prose and the glossary only; identifiers, stored names and commands keep `handoff`. b. Also commands, tools and the dashboard, with aliases. c. Everything | a |
