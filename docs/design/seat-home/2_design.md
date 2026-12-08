@@ -175,18 +175,20 @@ formation home check [--room <room>] [--catalog <path>] [--seat <seat>] [--json]
 - A permit removed from the catalog leaves the file at the next apply. A home removed from `homes` loses its generated files. The folder and everything else in it stay.
 - It refuses to run inside a provider session (`home_apply_in_session`). That is an accident guard, not a boundary ([STD-05](../../standards/STD-05-security-boundaries/STD-05.md) R5): a session that clears its variables passes it.
 
-**`home check` is read-only and any seat may run it.** It renders the catalog (the one loaded in the room, or a file) and compares:
+**`home check` is read-only and any seat may run it.** It renders the catalog (the one loaded in the room, or a file). For each home it compares the rendering with the files on disk and with the digests the receipt holds for the last apply, and gives one state:
 
 | State | Meaning |
 | --- | --- |
-| `current` | Every generated file equals the catalog's rendering |
-| `stale` | The files equal what was last applied, and the catalog has changed since |
-| `drifted` | A generated file equals neither |
-| `missing` | No home is declared for that rank and workspace, or it was never applied |
+| `current` | Every generated file equals the home's rendering. The catalog may have changed since the last apply |
+| `stale` | Every generated file equals what the last apply wrote, and the rendering differs from it |
+| `drifted` | The files do not all equal the rendering, and do not all equal what the last apply wrote. An absent file equals neither |
+| `missing` | The catalog declares no home for that rank and workspace, or the receipt holds none for it |
+
+The states are disjoint, and each home has exactly one. A declared, applied home is `current` if every file equals the rendering, `stale` if every file equals the receipt but the rendering differs, and `drifted` otherwise. So a catalog change that alters no file of this home leaves a `current` home `current`, even when the catalog's digest differs from the receipt's: a permit for another home, or a field no file renders, such as a permit's `source`. The catalog's digest decides no state. `home check` may show whether it changed, as information.
 
 It also lists, per home, the entries in the host's local permission file. Those were added on the host outside the catalog. Each is a candidate for a permit or for removal, and the operator decides.
 
-**At start** the chief runs `home check --room` after `house load`. A seat is started in its home only when the home is `current`. Otherwise it starts as it does today, and the chief reports once, with the apply command. The start report gives the time of the last apply from the receipt. The seat card gains a `home:` line with the path or `none`.
+**At start** the chief runs `home check --room` after `house load` and reads each home's state once. Only that start uses a home: a seat whose rank is one of a home's `ranks` and whose workspace is the home's (`all` matches every workspace) is started with the home as its session folder when the home is `current`. Every other launch keeps the folder it has today: a seat whose home is `stale`, `drifted` or `missing`, a seat with no home, and any launch the chief does not make. For a seat whose home is not `current`, the chief reports once, with the apply command. The start report gives the time of the last apply from the receipt. The seat card gains a `home:` line with the path or `none`.
 
 **At close** nothing is removed. No file in a home came from the day. The chief lists the local entries `home check` found, with the day's grants and rules.
 
@@ -216,7 +218,7 @@ Before working in a checkout, read its own instruction file: `<dir>/AGENTS.md`.
 - **What goes in.** The standing rules that bind the rank in the workspace, as `rule list` resolves them, with each id. For a home under `all`, the rules are grouped by workspace as the list shows them. Nothing else: the role file is the skill's and arrives by the seat card.
 - **What stays out.** Day rules, and rules addressed to one seat by name. Both still reach the seat by `rule list` and by change mail.
 - **Size.** The file is at most 8,000 bytes ([STD-11](../../standards/STD-11-agent-context/STD-11.md) R25). Apply refuses a rendering over the budget and names the rank (`home_instructions_over_budget`). Nothing is cut to fit.
-- **Freshness.** A catalog change makes the home `stale`, and the seat is not started there until the operator applies. Within a shift, a changed rule reaches the seat by mail, as for any rule.
+- **Freshness.** A catalog change that alters a file of this home makes it `stale`, and the seat is not started there until the operator applies. A change that alters only another home, or a field no file renders, leaves a `current` home `current` (§5). Within a shift, a changed rule reaches the seat by mail, as for any rule.
 - **The first-turn step.** A seat in a `current` home has its standing rules at session start and after every compaction. Its card's `rules:` line says so, and it lists only on change mail.
 
 **Passed over.** Writing the rules into each checkout's instruction file: it is tracked, shared by every seat and by sessions outside any shift, and a rule for captains would be read by all. A managed block inside a hand-written file: the file would have two authors, and the check would compare a part.
@@ -250,7 +252,7 @@ Every session on the host runs as the operator, so no file is beyond a session's
 | --- | --- |
 | A seat enters a day grant for itself | Apply reads the catalog file only (§2) |
 | A seat changes the catalog file | No home changes until the operator applies, and apply prints every added line before it writes. The catalog is under version control in his repository |
-| A seat loads a changed catalog into the room | The home becomes `stale`, never wider |
+| A seat loads a changed catalog into the room | Loading writes no file. A home whose rendering changed becomes `stale` and is not used |
 | A seat runs `home apply --confirm` | Refused in a provider session, as an accident guard. The role files forbid it, and the receipt records the time of every apply, which the chief's start report shows |
 | A seat edits the generated permission file in its home or another's | One provider treats its configuration folder as protected: it prompts, or sends the write to its classifier in auto mode, and allows it only in its bypass mode. The other keeps its configuration folder read-only inside a writable root when sandboxed. `home check` reports `drifted`, and the seat is not started there |
 | A seat edits the host's local permission file | The same host protection. `home check` lists every entry there. It cannot tell the operator's click from a seat's edit |
@@ -325,7 +327,9 @@ If stage 0 shows that the permits remove few of the refusals, the next step is o
 | A broad prefix is refused | A catalog with a one-word prefix, or one that begins with a shell, is refused whole by `house check` |
 | Nothing is written without the operator | `home apply` without `--confirm` leaves every file and the receipt unchanged. Run inside a provider session it is refused |
 | An edit is found | After one line is added to a generated permission file, `home check` reports `drifted` for that home and the start procedure does not use it |
-| A stale home is not used | After the catalog in the room gains a permit, `home check --room` reports `stale` until the operator applies |
+| An edit that changes the tested home's files | After the catalog in the room gains a permit for the tested home's rank and workspace, `home check --room` reports that home `stale` until the operator applies, and no seat is started in it. After apply it reports `current` |
+| An edit affecting another home | With the tested home `current`, the catalog in the room gains a permit for another rank or workspace. The tested home's files are unchanged, so `home check --room` still reports it `current`, not `stale`, and a seat is started in it |
+| An unrendered field changes | With the tested home `current`, a permit's `source` changes in the room's catalog. The tested home's files are unchanged, so it still reports `current`, not `stale`, and a seat is started in it |
 | Ranks differ | With a server defined twice under one name for two ranks, each rank's MCP file holds its own definition |
 | The instruction file fits | A catalog whose rules for one rank render over 8,000 bytes is refused by apply, naming the rank |
 | Only allow lines are written | The rendered permission file of every home in the test catalog has the two documented keys and no other |
