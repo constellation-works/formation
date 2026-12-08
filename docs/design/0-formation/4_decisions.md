@@ -200,3 +200,52 @@ many nodes there are belongs to Orbit, or to the operator and the advisors.
 Cost: the earlier proposal's parts that did not depend on the analogy, an after-action at
 every close and a shelf of playbooks keyed by kind of incident, lose their written home.
 They remain in the history of `3_vision.md` and need a new proposal to return.
+
+## The local runtime chokepoint deviates from STD-02@14 §R54 until it converges on the shared kit
+
+### Context
+
+STD-02@14 §R54 requires a project on the shared kit crates to use `cw_app::App`
+and `cw_app::exec` as its runtime unit and to define no chokepoint or app trait
+of its own; a stage the kit lacks is added to the kit. An existing project that
+does not conform records a deviation until it converges.
+
+Formation adopted STD-02@14 with frozen delivery #342, and its runtime predates
+that adoption. Formation already uses the shared kit (the workspace pins
+`cw-app`, `cw-base`, `cw-cli`, `cw-fs` and `cw-sqlite` to one satellites
+revision in `Cargo.toml`, and `ARCHITECTURE.md` records the kit in the layering
+rules), so the kit half of the rule holds. The runtime half does not:
+`crates/formation-core/src/runtime/exec.rs` defines its own `App` trait
+(`preflight`, `room_access`, `audit`/`admiral_audit`, `run`, `target`) and its
+own `exec` chokepoint, which builds each command's `Ctx` by calling composition
+(`compose_join`, `compose_existing`, `compose_optional_seat`,
+`compose_optional_member`, `compose_hook`) instead of running against a
+kit-owned generic state. The kit's chokepoint is generic over the program's
+state, constructs nothing, and audits to `<root>/audit.jsonl`; Formation's
+composes room and mail context and records audit outcomes through `AuditGuard`
+inline. The pinned canon rationale names Formation's exact architecture, so
+this is a known transitional divergence.
+
+### Decision
+
+This records the explicit deviation from `STD-02@14 §R54` for the existing
+local runtime, listed under `[[adopt.deviation]]` in `canon.toml`, until it
+converges: `runtime::exec` stays the single chokepoint, and convergence means
+moving Formation's apps onto `cw_app::App` and `cw_app::exec`, adding any stage
+the kit lacks (room composition, admiral-aware audit) to the kit rather than
+extending the local trait. The broader format-2 profile and the disposition of
+existing deviations are coordinated in ORB-33343.
+
+### Consequences
+
+The effective runtime is unchanged by this record. Every subject app implements
+the local `App` contract once and its public entry point forwards to
+`runtime::exec`; nothing but the chokepoint calls an app's `run`, and audit
+outcomes are recorded through the guard the chokepoint holds. The existing
+dependency and audit guarantees stay machine-checked:
+`scripts/check-dependency-direction.sh` fails when `runtime/` imports an app
+and when an app's entry point does not forward to `runtime::exec`, so the one
+local chokepoint remains verifiable until it moves into the kit.
+Cost: the local trait and chokepoint remain until the kit supports Formation's
+stages; touching this area for unrelated work does not itself trigger the
+migration.
