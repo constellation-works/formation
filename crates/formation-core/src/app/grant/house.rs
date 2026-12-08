@@ -5,7 +5,7 @@
 
 use cw_base::{Error, Kind};
 use formation_store::contract::{
-    GrantEffect, GrantTargetKind, HouseClass, HouseSubject, bounded_identifier,
+    ADMIRAL, GrantEffect, GrantTargetKind, HouseClass, HouseSubject, bounded_identifier,
 };
 use formation_store::{Role, RosterSeat};
 use serde::Deserialize;
@@ -381,7 +381,7 @@ fn entries(
             Some(seats) => rule::resolve_holder(&grant.to, seats)?,
             None => match rule::resolve_holder(&grant.to, &[]) {
                 Ok(holder) => holder,
-                Err(_) if bounded_identifier(&grant.to) => {
+                Err(_) if grant.to != ADMIRAL && bounded_identifier(&grant.to) => {
                     (GrantTargetKind::Seat, grant.to.clone())
                 }
                 Err(error) => return Err(error),
@@ -535,7 +535,7 @@ fn validate_rule_targets(
         }
         let known_rank = Role::from_wire(&target).is_some();
         let known_seat = roster.is_some_and(|seats| seats.iter().any(|seat| seat.name == target));
-        if roster.is_some() && !known_rank && !known_seat {
+        if target == ADMIRAL || (roster.is_some() && !known_rank && !known_seat) {
             return Err(rule::refused(
                 "unknown_rank",
                 format!(

@@ -501,6 +501,18 @@ fn house_check_and_load_share_structural_refusals() {
             "unknown_holder",
         ),
         (
+            json!({"version": 1, "grants": [{
+                "effect": "grant", "to": "admiral", "class": "direction", "source": "s"
+            }]}),
+            "unknown_holder",
+        ),
+        (
+            json!({"version": 2, "grants": [{
+                "effect": "grant", "to": "admiral", "class": "direction", "source": "s"
+            }]}),
+            "unknown_holder",
+        ),
+        (
             json!({
                 "version": 2,
                 "subjects": [{"name": "drain", "covers": "x", "class": "operator"}]
@@ -551,6 +563,20 @@ fn house_check_and_load_share_structural_refusals() {
                 "rules": [{
                     "id": "bad-rank",
                     "to": ["bad seat!"],
+                    "about": ["drain"],
+                    "rule": "One.",
+                    "source": "s"
+                }]
+            }),
+            "unknown_rank",
+        ),
+        (
+            json!({
+                "version": 2,
+                "subjects": [{"name": "drain", "covers": "x"}],
+                "rules": [{
+                    "id": "admiral-rank",
+                    "to": ["admiral"],
                     "about": ["drain"],
                     "rule": "One.",
                     "source": "s"
