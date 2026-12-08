@@ -33,14 +33,26 @@ if [[ ! "$grace" =~ ^[0-9]{1,5}$ ]] || (( 10#$grace > 10080 )); then
   exit 2
 fi
 grace_seconds=$(( 10#$grace * 60 ))
+# The repository goes into an API path, so it must be a plain owner/name.
+if [[ ! "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+  echo "error: repository must be <owner>/<name>" >&2
+  exit 2
+fi
 
-# Base branch: the newest finished run of each workflow. A cancelled or skipped run is
-# superseded, not red.
+# Base branch: the newest finished run of each active workflow. A cancelled or skipped run
+# is superseded, not red. A workflow whose file was deleted or that was disabled keeps its
+# last run in the list; nothing will ever run it again, so its run is not read. A workflow
+# list longer than one page fails the read rather than hiding a workflow's runs.
+workflows=$(gh api "repos/$repo/actions/workflows?per_page=100")
 gh run list -R "$repo" --branch "$base" --limit 40 \
-  --json databaseId,workflowName,status,conclusion,headSha |
-  jq -r --arg base "$base" --arg repo "$repo" '
-    [.[] | select(.status == "completed" and .conclusion != "cancelled" and .conclusion != "skipped")]
-    | group_by(.workflowName) | map(max_by(.databaseId)) | .[]
+  --json databaseId,workflowDatabaseId,workflowName,status,conclusion,headSha |
+  jq -r --arg base "$base" --arg repo "$repo" --argjson workflows "$workflows" '
+    if $workflows.total_count > ($workflows.workflows | length)
+    then error("more workflows than one page: \($workflows.total_count)") else . end
+    | [$workflows.workflows[] | select(.state == "active") | .id] as $active
+    | [.[] | select(.status == "completed" and .conclusion != "cancelled" and .conclusion != "skipped")
+           | select(.workflowDatabaseId as $id | $active | index($id))]
+    | group_by(.workflowDatabaseId) | map(max_by(.databaseId)) | .[]
     | select(.conclusion != "success" and .conclusion != "neutral")
     | "ci:\(.workflowName):\(.headSha[0:9])\tci_red | high | run \(.databaseId) | \(.workflowName) \(.conclusion) on \($base) at \(.headSha[0:9]) | gh run view \(.databaseId) -R \($repo) --log-failed"'
 
