@@ -217,10 +217,10 @@ Before working in a checkout, read its own instruction file: `<dir>/AGENTS.md`.
 ```
 
 - **What goes in.** The standing rules that bind the rank in the workspace, as `rule list` resolves them, with each id. For a home under `all`, the rules are grouped by workspace as the list shows them. Nothing else: the role file is the skill's and arrives by the seat card.
-- **What stays out.** Day rules, and rules addressed to one seat by name. Both still reach the seat by `rule list` and by change mail.
+- **What stays out.** Day rules, and rules addressed to one seat by name. The file does not carry them, so the seat reads them by `rule list`, at its first turn and after each compaction or refresh (the first-turn step below). A rule of either kind recorded before the seat is staffed produces no change mail, so the list is the only way the seat learns it.
 - **Size.** The file is at most 8,000 bytes ([STD-11](../../standards/STD-11-agent-context/STD-11.md) R25). Apply refuses a rendering over the budget and names the rank (`home_instructions_over_budget`). Nothing is cut to fit.
-- **Freshness.** A catalog change that alters a file of this home makes it `stale`, and the seat is not started there until the operator applies. A change that alters only another home, or a field no file renders, leaves a `current` home `current` (§5). Within a shift, a changed rule reaches the seat by mail, as for any rule.
-- **The first-turn step.** A seat in a `current` home has its standing rules at session start and after every compaction. Its card's `rules:` line says so, and it lists only on change mail.
+- **Freshness.** A catalog change that alters a file of this home makes it `stale`, and the seat is not started there until the operator applies. A change that alters only another home, or a field no file renders, leaves a `current` home `current` (§5). Within a shift, a changed rule reaches the seat by mail, as for any rule, once change mail for rules is built (rule-catalog §11, stage 2). Until then it reaches the seat by the next `rule list` the seat runs.
+- **The first-turn step.** A seat in a `current` home keeps the listing its role file gives it. At its first turn and after every compaction or refresh it runs `formation rule list --seat <seat>`, and its card's `rules:` line keeps that command and the count. The instruction file gives the seat its standing rules; it does not replace the list, which also carries the day rules and the rules naming the seat. Dropping the standing rules from the list needs both prerequisites verified: the instruction file carries every standing rule the list shows, and change mail reaches the seat for each rule that changes. Only then may the list narrow, which is stage 2's work and is not designed here. Until both are verified, the list runs in full.
 
 **Passed over.** Writing the rules into each checkout's instruction file: it is tracked, shared by every seat and by sessions outside any shift, and a rule for captains would be read by all. A managed block inside a hand-written file: the file would have two authors, and the check would compare a part.
 
@@ -291,8 +291,8 @@ The house rule that records the earlier direction is replaced by one in these wo
 | Authority reference | A permit is named beside a grant and a rule: it lets a command run and decides nothing. A grant still changes no host permission; a permit is the record that does |
 | Start | After `house load`, the chief runs `home check --room` and starts each seat in a `current` home. It reports any other state once |
 | Provider references | The session folder for a seat is its home, where one is current. Shared-checkout seats without a home start as today |
-| Seat card | A `home:` line. The `rules:` line says when the standing rules are in the instruction file |
-| Role files | No seat runs `home apply` or edits a file in a home |
+| Seat card | A `home:` line. The `rules:` line keeps the list command and count, and from stage 2 also says the standing rules are in the instruction file |
+| Role files | No seat runs `home apply` or edits a file in a home. The first-turn and post-compaction `rule list` step stays until §6's prerequisites are verified |
 | Close-out | The chief lists the local entries `home check` found |
 
 ## 11. Build
@@ -303,7 +303,7 @@ One stage at a time. Each is usable before the next.
 | --- | --- | --- |
 | 0 | **A trial by hand, no code.** The operator makes one home for one captain and writes its permission file himself from the four refused acts | Which of the four a narrow allow removes in auto mode, and what a session started in a home loads (below) |
 | 1 | **Permits and homes for one provider.** Catalog version 3 with `homes` and `permits`, `home apply`, `home check`, the shared permission file, the start step and the card line | Refusals of permitted commands stop reaching the operator |
-| 2 | **Instructions.** The generated `AGENTS.md` and its import file | A seat has its standing rules after a compaction without listing them |
+| 2 | **Instructions.** The generated `AGENTS.md` and its import file | A seat has its standing rules in its instruction file. The list narrows only once the file and change mail for rules are both verified (§6) |
 | 3 | **Servers.** `servers` and the MCP file | What a captain can reach no longer depends on where it was started |
 | 4 | **The second provider.** Its rules file and its servers, after a trial of its own | The same for a seat on that provider |
 
@@ -335,6 +335,8 @@ If stage 0 shows that the permits remove few of the refusals, the next step is o
 | Ranks differ | With a server defined twice under one name for two ranks, each rank's MCP file holds its own definition |
 | The instruction file fits | A catalog whose rules for one rank render over 8,000 bytes is refused by apply, naming the rank |
 | Only allow lines are written | The rendered permission file of every home in the test catalog has the two documented keys and no other |
+| A pre-existing named or day rule reaches a newly staffed seat | With a current home for a captain in a workspace, record before the captain is staffed a rule addressed to that captain by its seat name and a day rule for captains in that workspace, so no change mail is sent. The captain's first-turn `rule list --seat <seat>` shows both, and so does the list after a compaction or refresh. The home's instruction file holds neither. A replacement seat for the same rank and workspace shows the day rule at its first turn |
+| The listing stays until its prerequisites are verified | Before the instruction file and change mail for rules are both verified, every role file's first-turn and post-compaction step still runs `formation rule list --seat <seat>` in full, and the card's `rules:` line keeps that command and the count |
 
 ## 13. Concerns & Honest Limitations
 
@@ -348,6 +350,7 @@ If stage 0 shows that the permits remove few of the refusals, the next step is o
 - **Two seats of one rank share a home,** and so share the provider's session list and memory there.
 - **Absolute paths in the catalog.** `dirs` are host paths. A catalog used on two hosts needs the same layout on both, or a home table per host, which is not designed.
 - **The second provider is least known.** Its seats are chats the operator assigns, its rules feature is marked experimental, and how its sandbox treats an added checkout from a home was not established.
+- **Change mail for rules is not built.** The rule catalog defers it to its stage 2. Until it exists, a rule changed within a shift reaches a seat at its next list, so the first-turn listing stays (§6).
 - **Not read for this design:** the session-start tools of either host app, the hook code, and how the four refused acts were made.
 
 ## Task References
