@@ -81,7 +81,7 @@ The grants file becomes the house catalog at version 2. A version 1 file still l
   "version": 2,
   "classes": [],
   "subjects": [
-    {"name": "drain", "covers": "Starting, restarting and winding down a tracker drain", "class": "operator"},
+    {"name": "drain", "covers": "Starting, restarting and winding down a tracker drain"},
     {"name": "refresh", "covers": "Refreshing, compacting and clearing a seat's session"}
   ],
   "grants": [],
@@ -92,6 +92,9 @@ The grants file becomes the house catalog at version 2. A version 1 file still l
     {"id": "compact-not-clear", "to": ["chief"], "about": ["refresh"],
      "rule": "Compact your session; never clear it.",
      "source": "<…>", "beside": ["refresh-without-asking"]},
+    {"id": "refresh-without-asking", "to": ["chief"], "about": ["refresh"],
+     "rule": "Refresh without asking when the session grows slow.",
+     "source": "<…>"},
     {"id": "captain-starts-drains", "to": ["captain"], "workspace": ["site", "docs"], "about": ["drain"],
      "rule": "Start and restart your workspace's drain yourself; tell the chief when you do.",
      "source": "<…>", "instead_of": ["admiral-starts-drains"]}
@@ -99,8 +102,8 @@ The grants file becomes the house catalog at version 2. A version 1 file still l
 }
 ```
 
-- **A rule's `workspace`** is a list of workspace names, or `all`. Left out, it is `all`. The first two rules above hold in every workspace. The third holds in two, where it replaces the first for captains; the chief and every other captain keep the first.
-- **A subject** has a `name`, `covers` and an optional `class`. Naming a class shows the subject's rules wherever that class is listed for a seat (§5). An unknown subject in a rule is refused, so a misspelling fails instead of hiding a rule from the overlap check.
+- **A rule's `workspace`** is a list of workspace names, or `all`. Left out, it is `all`. The first three rules above hold in every workspace. The fourth holds in two, where it replaces the first for captains; the chief and every other captain keep the first. The stage-1 load stores the `instead_of` and `beside` links above; their reference and overlap checks run from stage 2 (§11).
+- **A subject** has a `name` and `covers`, with an optional `class` from stage 3 (§11). Naming a class shows the subject's rules wherever that class is listed for a seat (§5). An unknown subject in a rule is refused, so a misspelling fails instead of hiding a rule from the overlap check.
 - **The skill ships no subjects and no rules.** Both are the house's. A house with no catalog has no rules, and every command reports an empty list.
 - **One load.** `formation house load --room <room>` reads the file from standard input and replaces the room's house grants, classes, subjects and rules together. `formation grant load` stays as the same command under its old name for one minor version and is then removed.
 - **Refused whole, changing nothing:** everything a grants file is refused for today, and for rules: a duplicate id (`rule_exists`), an unknown subject or rank (`unknown_subject`, `unknown_rank`), a `rule` over 240 characters or spanning lines (`rule_too_long`), a `supersedes`, `instead_of` or `beside` naming an id the file does not explain (§6), a replacement whose scope does not fit its word (`rule_scope_mismatch`, §6), and an unresolved overlap (`rule_overlap_unresolved`).
