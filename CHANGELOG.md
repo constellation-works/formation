@@ -13,6 +13,8 @@
   SHA-256 matches the release's; a local build is reported, not replaced. An npm install is
   upgraded through `npm install -g`. It then reruns `formation init` with the new
   binary for the providers it had installed.
+  When it cannot replace the executable, the report's command checks the downloaded asset's
+  SHA-256 before installing it and never runs a downloaded script.
 - The README setup leads with `npm install -g @orbit-tools/formation` and `formation init`.
 
 ## 0.2.0

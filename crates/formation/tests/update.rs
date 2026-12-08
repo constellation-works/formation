@@ -628,6 +628,26 @@ fn update_refuses_a_download_with_the_wrong_checksum() {
     assert_eq!(leftovers, ["formation"]);
 }
 
+/// The recovery command fetches nothing it executes, and curl runs with the updater's policy.
+fn assert_safe_recovery(command: &str) {
+    for required in [
+        "--disable",
+        "--fail",
+        "--proto '=https'",
+        "--proto-redir '=https'",
+        "--location",
+    ] {
+        assert!(command.contains(required), "{required} missing: {command}");
+    }
+    assert!(!command.contains("install.sh"), "{command}");
+    assert!(!command.contains("| sh "), "{command}");
+    assert!(!command.contains("curl -fsSL"), "{command}");
+    assert!(
+        command.contains(&format!("{ASSET}.sha256")),
+        "no published checksum: {command}"
+    );
+}
+
 /// A binary that is not its version's published release is reported, never replaced.
 #[test]
 fn update_reports_a_local_build_instead_of_replacing_it() {
@@ -644,7 +664,84 @@ fn update_reports_a_local_build_instead_of_replacing_it() {
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["action"], "report");
     assert_eq!(report["owner"], "unrecognized");
+    assert_safe_recovery(report["command"].as_str().unwrap());
     assert_eq!(std::fs::read(&binary).unwrap(), built);
+    let human = update(&root, &binary, &["--version", "9.9.9"]);
+    assert!(human.status.success(), "{human:?}");
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.contains(report["command"].as_str().unwrap()), "{text}");
+    assert!(!text.contains("install.sh"), "{text}");
+    assert_eq!(std::fs::read(&binary).unwrap(), built);
+}
+
+/// Without `curl` the owner is unchecked and the report carries the same safe recovery command.
+#[test]
+fn update_reports_the_verified_recovery_when_curl_is_missing() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let built = std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap();
+    let binary = root.path().join("install").join("formation");
+    executable(&binary, &built);
+    let run = |extra: &[&str]| {
+        root.command(&binary)
+            .env("PATH", root.bin())
+            .arg("update")
+            .args(["--version", "9.9.9"])
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let output = run(&["--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["action"], "report");
+    assert_eq!(report["owner"], "unchecked");
+    let command = report["command"].as_str().unwrap();
+    assert_safe_recovery(command);
+    let human = run(&[]);
+    assert!(human.status.success(), "{human:?}");
+    assert!(String::from_utf8(human.stdout).unwrap().contains(command));
+    assert_eq!(std::fs::read(&binary).unwrap(), built);
+}
+
+/// The reported command installs a release whose bytes match the published SHA-256 and refuses
+/// any other, leaving the destination as it was.
+#[test]
+fn update_recovery_command_installs_only_verified_bytes() {
+    let (root, binary) = installed();
+    let built = std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap();
+    release(
+        &root.home(),
+        env!("CARGO_PKG_VERSION"),
+        &built,
+        &"0".repeat(64),
+    );
+    release(
+        &root.home(),
+        "9.9.9",
+        NEW_RELEASE.as_bytes(),
+        &"0".repeat(64),
+    );
+    let output = update(&root, &binary, &["--version", "9.9.9", "--json"]);
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let command = report["command"].as_str().unwrap();
+    let run = || root.command("sh").args(["-c", command]).output().unwrap();
+    let refused = run();
+    assert!(!refused.status.success(), "{refused:?}");
+    assert_eq!(std::fs::read(&binary).unwrap(), built);
+    release(
+        &root.home(),
+        "9.9.9",
+        NEW_RELEASE.as_bytes(),
+        &sha256(NEW_RELEASE.as_bytes()),
+    );
+    let installed = run();
+    assert!(installed.status.success(), "{installed:?}");
+    assert_eq!(std::fs::read(&binary).unwrap(), NEW_RELEASE.as_bytes());
+    let leftovers: Vec<_> = std::fs::read_dir(binary.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(leftovers, ["formation"]);
 }
 
 /// A download that cannot reach the release is an error, not an ownership verdict.
