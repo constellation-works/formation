@@ -13,7 +13,7 @@ The gate that enforces each rule in the [`rust`](rules.md) subgroup of [STD-02](
 | R7 | Dependency-direction check bans surface crates (`clap`, terminal and log-subscriber crates) in the domain crate; the split decision itself is review-only |
 | R48 | review-only |
 | R49 | review-only |
-| R53 | Structure gate, copyable: `schema/mod.rs` defines no function, struct or enum, e.g. `! rg -n '^\s*(pub(\([a-z:]+\))?\s+)?(const\s+)?(unsafe\s+)?(async\s+)?(fn\|struct\|enum)\s' --glob '**/schema/mod.rs' src crates`; that every other file holds only table statements or step helpers is review-only |
+| R53 | Structure gate, copyable: `schema/mod.rs` defines no function, struct or enum, e.g. `roots=""; for d in src crates; do if [ -e "$d" ]; then roots="$roots $d"; fi; done; if [ -z "$roots" ]; then echo "no src or crates (STD-02 §R53)" >&2; exit 1; fi; if rg -n -e '^\s*(pub(\([a-z:]+\))?\s+)?(const\s+)?(unsafe\s+)?(async\s+)?fn\s' -e '^\s*(pub(\([a-z:]+\))?\s+)?(const\s+)?(unsafe\s+)?(async\s+)?struct\s' -e '^\s*(pub(\([a-z:]+\))?\s+)?(const\s+)?(unsafe\s+)?(async\s+)?enum\s' --glob '**/schema/mod.rs' $roots; then echo "schema/mod.rs defines a function, struct or enum (STD-02 §R53)" >&2; exit 1; else code=$?; if [ "$code" -ne 1 ]; then echo "schema gate scan failed (STD-02 §R53)" >&2; exit 1; fi; fi`; that every other file holds only table statements or step helpers is review-only |
 | R8 | review-only (optionally `unreachable_pub = "warn"`, not in Orbit's baseline) |
 | R9 | review-only (Orbit does not gate it; see *Deviations* in [`STD-02.md`](../STD-02.md#deviations)) |
 | R11 | review-only |
