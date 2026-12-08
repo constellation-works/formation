@@ -2,6 +2,7 @@
 
 Version history of [STD-02](STD-02.md). Adopting repos pin the `version:` in its frontmatter as `STD-02@<version>`; a version changes only when a rule is added, removed or changed in meaning.
 
+- **Editorial (2026-12-08, version unchanged):** R53 gate strips Rust comments and string or char literals before matching fn, struct and enum definitions so qualified visibility and extern ABI declarations are rejected and comment-only mentions pass (ORB-34052).
 - **Editorial (2026-12-08, version unchanged):** R53 gate fails closed on missing scan roots and scan errors, and matches fn, struct and enum without a shell-negated alternation (ORB-34007).
 - **14** (2026-12-08): New rule, a MUST: one command chokepoint, in a runtime unit below composition that is generic over the program's state; each application unit implements the app contract once and its entry point forwards to the chokepoint; a kit project uses `cw_app::App` and `cw_app::exec`; a chokepoint step joins the dependency-direction check (scribe standard-42, ORB-32340)
 - **13** (2026-12-08): New rule, a MUST: a `schema/` module holds only schema; `schema/mod.rs` is the ordered step list and defines no function, struct or enum; opening, ledger, compatibility and feature-ledger code lives in the driver beside it. Gate: a grep on `schema/mod.rs` (scribe standard-43).
