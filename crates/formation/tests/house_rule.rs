@@ -473,6 +473,28 @@ fn house_check_and_load_share_structural_refusals() {
         (json!({"version": 3}), "unknown_grants_version"),
         (json!({"version": 1, "rules": []}), "invalid_grants_file"),
         (
+            json!({"version": 2, "subjects": [{"name": "bad name", "covers": "x"}]}),
+            "invalid_subject",
+        ),
+        (
+            json!({"version": 2, "subjects": [
+                {"name": "drain", "covers": "x"}, {"name": "drain", "covers": "y"}
+            ]}),
+            "subject_exists",
+        ),
+        (
+            json!({"version": 2, "subjects": [{"name": "drain", "covers": "x"}],
+                "rules": [{"id": "self", "to": ["chief"], "about": ["drain"],
+                    "rule": "One.", "source": "s", "instead_of": ["self"]}]}),
+            "invalid_rule",
+        ),
+        (
+            json!({"version": 2, "subjects": [{"name": "drain", "covers": "x"}],
+                "rules": [{"id": "empty", "to": ["chief"], "workspace": [],
+                    "about": ["drain"], "rule": "One.", "source": "s"}]}),
+            "invalid_workspace",
+        ),
+        (
             json!({"version": 1, "grants": [{
                 "effect": "grant", "to": "bad seat!", "class": "direction", "source": "s"
             }]}),
