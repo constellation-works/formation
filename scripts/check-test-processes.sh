@@ -15,7 +15,7 @@ cd "$(dirname "$0")/.."
 test_dir="${CHECK_TEST_PROCESSES_TEST_DIR:-crates/formation/tests}"
 baseline="${CHECK_TEST_PROCESSES_BASELINE:-scripts/test-processes-baseline.txt}"
 # Bracket classes keep one spelling across rg, GNU grep and BSD grep.
-pattern='[.]spawn[(][)]|[.]output[(][)]|wait_with_output'
+pattern='[.]spawn[(][)]|[.]output[(][)]|[.]status[(][)]|wait_with_output'
 
 if [[ ! -f "$baseline" ]]; then
   echo "test-processes: baseline file $baseline is missing" >&2

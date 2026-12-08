@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Negative-case self-test for scripts/check-test-processes.sh: a bare spawn
-# fails the gate and names the file, while the same child started through
+# Negative-case self-test for scripts/check-test-processes.sh: a bare spawn or
+# status fails the gate and names the file, while the same child started through
 # SpawnedChild passes, and a count below baseline is accepted with a note.
 set -euo pipefail
 
@@ -32,6 +32,25 @@ if [[ -n "$output" ]]; then
   exit 1
 fi
 
+# A bare status over a zero baseline fails and names the file and both counts.
+printf '%s\n' 'Command::new("true").status().unwrap();' > "$scratch/tests/admiral.rs"
+status=0
+output=$(bash "$check" 2>"$scratch/reject-status-stderr") || status=$?
+if [[ "$status" -ne 1 ]]; then
+  printf 'reject-status: expected exit 1, got %s\n' "$status" >&2
+  exit 1
+fi
+for want in admiral.rs 1 'baseline 0'; do
+  if ! grep -Fq "$want" "$scratch/reject-status-stderr"; then
+    printf 'reject-status: expected %q in: %s\n' "$want" "$(cat "$scratch/reject-status-stderr")" >&2
+    exit 1
+  fi
+done
+if [[ -n "$output" ]]; then
+  printf 'reject-status: expected empty stdout, got %q\n' "$output" >&2
+  exit 1
+fi
+
 # The same child started through SpawnedChild leaves the count at zero.
 printf '%s\n' 'let child = SpawnedChild::spawn(&mut cmd);' > "$scratch/tests/admiral.rs"
 if ! bash "$check" >"$scratch/accept-stdout" 2>"$scratch/accept-stderr"; then
@@ -53,4 +72,4 @@ if ! printf '%s' "$output" | grep -Fq 'mail.rs has 25 bare-spawn lines (baseline
   exit 1
 fi
 
-printf '%s\n' 'test-processes self-test: bare, owned and ratchet-down cases passed'
+printf '%s\n' 'test-processes self-test: bare/status, owned and ratchet-down cases passed'
