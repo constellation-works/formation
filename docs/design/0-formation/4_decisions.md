@@ -2,7 +2,7 @@
 title: Formation decisions
 owner: codex
 created_date: 2026-11-24
-updated_date: 2026-12-06
+updated_date: 2026-12-08
 status: Draft
 feature: 0-formation
 doc_role: decisions
@@ -203,6 +203,8 @@ They remain in the history of `3_vision.md` and need a new proposal to return.
 
 ## The local runtime chokepoint deviates from STD-02@14 §R54 until it converges on the shared kit
 
+**Principles:** CP-3 over CP-4: a single verifiable chokepoint now rather than a premature migration onto a kit that lacks Formation's stages.
+
 ### Context
 
 STD-02@14 §R54 requires a project on the shared kit crates to use `cw_app::App`
@@ -234,7 +236,7 @@ converges: `runtime::exec` stays the single chokepoint, and convergence means
 moving Formation's apps onto `cw_app::App` and `cw_app::exec`, adding any stage
 the kit lacks (room composition, admiral-aware audit) to the kit rather than
 extending the local trait. The broader format-2 profile and the disposition of
-existing deviations are coordinated in ORB-33343.
+existing deviations are coordinated through the shared kit adoption record (frozen delivery #342).
 
 ### Consequences
 
