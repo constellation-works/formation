@@ -322,6 +322,127 @@ fn house_load_replaces_all_four_and_supports_v1_and_grant_load_alias() {
 }
 
 #[test]
+fn partial_reload_preserves_other_sections_and_notifies_only_for_authority_changes() {
+    let (root, room) = setup_room();
+    let mut catalog = catalog_v2();
+    assert!(house_load(&root, &room, &catalog).status.success());
+    let grants_before = ok_json(&root, &["grant", "list", "--room", &room, "--json"]);
+    let inbox_before = ok_json(
+        &root,
+        &["mail", "inbox", "--room", &room, "--as", "0-chief"],
+    );
+
+    catalog["rules"][0]["rule"] = json!("The admiral alone starts drains.");
+    let out = house_load(&root, &room, &catalog);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["unchanged"], false);
+    assert_eq!(result["replaced"], 0);
+    assert_eq!(result["rules_replaced"], 6);
+    assert_eq!(result["notified"], json!([]));
+    assert_eq!(
+        ok_json(&root, &["grant", "list", "--room", &room, "--json"]),
+        grants_before
+    );
+    assert_eq!(
+        ok_json(
+            &root,
+            &["mail", "inbox", "--room", &room, "--as", "0-chief"]
+        ),
+        inbox_before
+    );
+    let rule_before = ok_json(
+        &root,
+        &[
+            "rule",
+            "show",
+            "admiral-starts-drains",
+            "--room",
+            &room,
+            "--json",
+        ],
+    );
+    assert_eq!(rule_before["rule"], "The admiral alone starts drains.");
+
+    catalog["subjects"][0]["covers"] = json!("Drain operations and lifecycle");
+    let out = house_load(&root, &room, &catalog);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["unchanged"], false);
+    assert_eq!(result["replaced"], 0);
+    assert_eq!(result["rules_replaced"], 0);
+    assert_eq!(result["notified"], json!([]));
+    assert_eq!(
+        ok_json(&root, &["grant", "list", "--room", &room, "--json"]),
+        grants_before
+    );
+    assert_eq!(
+        ok_json(
+            &root,
+            &["mail", "inbox", "--room", &room, "--as", "0-chief"]
+        ),
+        inbox_before
+    );
+    assert_eq!(
+        ok_json(
+            &root,
+            &[
+                "rule",
+                "show",
+                "admiral-starts-drains",
+                "--room",
+                &room,
+                "--json"
+            ]
+        ),
+        rule_before
+    );
+
+    catalog["grants"][0]["class"] = json!("release");
+    let bytes = serde_json::to_vec(&catalog).unwrap();
+    let out = run(
+        &root,
+        &["house", "load", "--room", &room, "--as", "orbit-capt"],
+        Some(&bytes),
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["replaced"], 1);
+    assert_eq!(result["rules_replaced"], 0);
+    assert_eq!(result["notified"], json!(["0-chief"]));
+    assert_ne!(
+        ok_json(&root, &["grant", "list", "--room", &room, "--json"]),
+        grants_before
+    );
+    assert_eq!(
+        ok_json(
+            &root,
+            &[
+                "rule",
+                "show",
+                "admiral-starts-drains",
+                "--room",
+                &room,
+                "--json"
+            ]
+        ),
+        rule_before
+    );
+}
+
+#[test]
 fn house_check_and_load_share_structural_refusals() {
     let (root, room) = setup_room();
     let ok_bytes = serde_json::to_vec(&catalog_v2()).unwrap();

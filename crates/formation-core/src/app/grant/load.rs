@@ -3,13 +3,13 @@
 use cw_base::Error;
 use formation_store::Store;
 use formation_store::contract::{
-    GrantLifetime, GrantOrigin, GrantRecord, HouseClass, HouseSubject, NewGrant, NewRule,
-    RuleLifetime, RuleOrigin, RuleRecord,
+    GrantLifetime, GrantOrigin, GrantRecord, NewGrant, NewRule, RuleLifetime, RuleOrigin,
+    RuleRecord,
 };
 use std::collections::HashSet;
 
 use super::binding::{self, RuleListWarning};
-use super::house::{self, Entry, HouseFile, RuleEntry};
+use super::house::{self, Entry, RuleEntry};
 use super::{
     Audience, Change, Notifier, Outcome, catalog, notify_changed, require_joined_caller_tx,
     require_roster_tx, snapshot_effective,
@@ -105,15 +105,19 @@ pub(super) fn load(
             unstaffed_workspaces: unstaffed,
             warnings: Vec::new(),
         };
-        if unchanged(
-            &file,
-            &before_house,
-            &before_grants,
-            &before_subjects,
-            &before_rules,
-        ) {
+        let grants_unchanged = unchanged_grants(&file.entries, &before_grants);
+        let rules_unchanged = unchanged_rules(&file.rules, &before_rules);
+        if grants_unchanged {
             loaded.replaced = 0;
+        }
+        if rules_unchanged {
             loaded.rules_replaced = 0;
+        }
+        if grants_unchanged
+            && rules_unchanged
+            && file.classes == before_house
+            && file.subjects == before_subjects
+        {
             loaded.unchanged = true;
             loaded.warnings = binding::seat_size_warnings(&roster, &before_rules);
             return Ok((Outcome::Loaded(loaded), Vec::new()));
@@ -123,50 +127,57 @@ pub(super) fn load(
         let before_classes = catalog::with_house(&before_house);
         let before = snapshot_effective(&roster, &joined, &before_grants, &before_classes);
 
-        tx.grants()
-            .revoke_house(Some(loaded_by.as_str()), now_sec)?;
-        tx.grants().replace_house_classes(&file.classes)?;
-        for entry in &file.entries {
-            tx.grants().insert(&NewGrant {
-                effect: entry.effect,
-                target_kind: entry.target_kind,
-                target: &entry.target,
-                class: &entry.class,
-                workspace: &entry.workspace,
-                limit: entry.limit.as_deref(),
-                lifetime: GrantLifetime::Standing,
-                origin: GrantOrigin::HouseFile,
-                source: &entry.source,
-                entered_by: Some(loaded_by.as_str()),
-                entered_at: now_sec,
-                entered_at_ns: now_ns,
-            })?;
+        if !grants_unchanged {
+            tx.grants()
+                .revoke_house(Some(loaded_by.as_str()), now_sec)?;
+            for entry in &file.entries {
+                tx.grants().insert(&NewGrant {
+                    effect: entry.effect,
+                    target_kind: entry.target_kind,
+                    target: &entry.target,
+                    class: &entry.class,
+                    workspace: &entry.workspace,
+                    limit: entry.limit.as_deref(),
+                    lifetime: GrantLifetime::Standing,
+                    origin: GrantOrigin::HouseFile,
+                    source: &entry.source,
+                    entered_by: Some(loaded_by.as_str()),
+                    entered_at: now_sec,
+                    entered_at_ns: now_ns,
+                })?;
+            }
         }
-
-        tx.rules().replace_subjects(&file.subjects)?;
-        let new_rules: Vec<NewRule<'_>> = file
-            .rules
-            .iter()
-            .map(|entry| NewRule {
-                id: &entry.id,
-                rule: &entry.rule,
-                to: &entry.to,
-                workspaces: &entry.workspaces,
-                about: &entry.about,
-                source: &entry.source,
-                supersedes: &entry.supersedes,
-                instead_of: &entry.instead_of,
-                beside: &entry.beside,
-                enforced_by: entry.enforced_by.as_deref(),
-                lifetime: RuleLifetime::Standing,
-                origin: RuleOrigin::House,
-                entered_by: Some(loaded_by.as_str()),
-                entered_at: now_sec,
-                entered_at_ns: now_ns,
-            })
-            .collect();
-        tx.rules()
-            .replace_house_rules(&new_rules, Some(loaded_by.as_str()), now_sec)?;
+        if file.classes != before_house {
+            tx.grants().replace_house_classes(&file.classes)?;
+        }
+        if file.subjects != before_subjects {
+            tx.rules().replace_subjects(&file.subjects)?;
+        }
+        if !rules_unchanged {
+            let new_rules: Vec<NewRule<'_>> = file
+                .rules
+                .iter()
+                .map(|entry| NewRule {
+                    id: &entry.id,
+                    rule: &entry.rule,
+                    to: &entry.to,
+                    workspaces: &entry.workspaces,
+                    about: &entry.about,
+                    source: &entry.source,
+                    supersedes: &entry.supersedes,
+                    instead_of: &entry.instead_of,
+                    beside: &entry.beside,
+                    enforced_by: entry.enforced_by.as_deref(),
+                    lifetime: RuleLifetime::Standing,
+                    origin: RuleOrigin::House,
+                    entered_by: Some(loaded_by.as_str()),
+                    entered_at: now_sec,
+                    entered_at_ns: now_ns,
+                })
+                .collect();
+            tx.rules()
+                .replace_house_rules(&new_rules, Some(loaded_by.as_str()), now_sec)?;
+        }
 
         let after_grants = tx.grants().active()?;
         let after_rules = tx.rules().active()?;
@@ -197,34 +208,27 @@ pub(super) fn load(
     })
 }
 
-/// Whether the room already holds exactly these classes, grants, subjects and rules.
-fn unchanged(
-    file: &HouseFile,
-    classes: &[HouseClass],
-    active_grants: &[GrantRecord],
-    subjects: &[HouseSubject],
-    active_rules: &[RuleRecord],
-) -> bool {
-    if file.classes != classes || file.subjects != subjects {
-        return false;
-    }
+/// Whether the standing house grants match the requested entries.
+fn unchanged_grants(entries: &[Entry], active_grants: &[GrantRecord]) -> bool {
     let mut held_grants: Vec<_> = active_grants
         .iter()
         .filter(|grant| grant.origin == GrantOrigin::HouseFile)
         .map(grant_record_key)
         .collect();
-    let mut wanted_grants: Vec<_> = file.entries.iter().map(grant_entry_key).collect();
+    let mut wanted_grants: Vec<_> = entries.iter().map(grant_entry_key).collect();
     held_grants.sort();
     wanted_grants.sort();
-    if held_grants != wanted_grants {
-        return false;
-    }
+    held_grants == wanted_grants
+}
+
+/// Whether the standing house rules match the requested entries.
+fn unchanged_rules(rules: &[RuleEntry], active_rules: &[RuleRecord]) -> bool {
     let held_rules: Vec<_> = active_rules
         .iter()
         .filter(|rule| rule.origin == RuleOrigin::House)
         .map(rule_record_key)
         .collect();
-    let wanted_rules: Vec<_> = file.rules.iter().map(rule_entry_key).collect();
+    let wanted_rules: Vec<_> = rules.iter().map(rule_entry_key).collect();
     held_rules == wanted_rules
 }
 
