@@ -289,10 +289,10 @@ The house rule that records the earlier direction is replaced by one in these wo
 | File | Change |
 | --- | --- |
 | Authority reference | A permit is named beside a grant and a rule: it lets a command run and decides nothing. A grant still changes no host permission; a permit is the record that does |
-| Start | After `house load`, the chief runs `home check --room` and starts each seat in a `current` home. It reports any other state once |
-| Provider references | The session folder for a seat is its home where one is `current`, whichever seat launches it. Every other launch, and a seat with no home, starts as today |
+| Start | After `house load`, the chief runs `home check --room` for the start report, reporting any non-`current` home once with the apply command. This report is informational, not a launch check. Before each launch, the launching seat checks that home's state again |
+| Provider references | Immediately before launching a seat, whichever seat launches it runs `home check` for that home. Use the home as the session folder only when the fresh result is `current`; for `stale`, `drifted` or `missing`, or no home, use the folder used today |
 | Seat card | A `home:` line. The `rules:` line keeps the list command and count, and from stage 2 also says the standing rules are in the instruction file |
-| Role files | No seat runs `home apply` or edits a file in a home. The first-turn and post-compaction `rule list` step stays until §6's prerequisites are verified |
+| Role files | The captain checks immediately before each unit launch, including sergeant, sentry and later lieutenant staffing, and uses the same current-home or fallback folder rule. No seat runs `home apply` or edits a file in a home. The first-turn and post-compaction `rule list` step stays until §6's prerequisites are verified |
 | Close-out | The chief lists the local entries `home check` found |
 
 ## 11. Build
@@ -330,6 +330,7 @@ If stage 0 shows that the permits remove few of the refusals, the next step is o
 | Nothing is written without the operator | `home apply` without `--confirm` leaves every file and the receipt unchanged. Run inside a provider session it is refused |
 | An edit is found | After one line is added to a generated permission file, `home check` reports `drifted` for that home and the start procedure does not use it |
 | An edit that changes the tested home's files | After the catalog in the room gains a permit for the tested home's rank and workspace, `home check --room` reports that home `stale` until the operator applies, and no seat is started in it. After apply it reports `current` |
+| A home changes after the start report | The chief's start report finds a unit seat's home `current`. Before the captain launches that seat, change the room catalog so its rendering differs from the applied files. The captain's immediate `home check` reports `stale`, and the captain starts the seat in its previous folder, not the stale home. After the operator applies and a fresh check reports `current`, a later launch uses the home |
 | An edit affecting another home | With the tested home `current`, the catalog in the room gains a permit for another rank or workspace. The tested home's files are unchanged, so `home check --room` still reports it `current`, not `stale`, and a seat is started in it |
 | An unrendered field changes | With the tested home `current`, a permit's `source` changes in the room's catalog. The tested home's files are unchanged, so it still reports `current`, not `stale`, and a seat is started in it |
 | Ranks differ | With a server defined twice under one name for two ranks, each rank's MCP file holds its own definition |
