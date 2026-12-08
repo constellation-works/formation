@@ -2,7 +2,7 @@
 title: Formation — Setup decisions
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-05
+updated_date: 2026-12-07
 last_validated: 2026-12-05
 status: Draft
 feature: setup
