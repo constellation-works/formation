@@ -1,5 +1,6 @@
 //! Room-scoped authority grants, withholds, effective lists and checks.
 
+mod binding;
 pub mod catalog;
 mod house;
 mod load;
@@ -23,8 +24,15 @@ use crate::runtime::AuditAction;
 use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
 
+pub use binding::{
+    MAX_SEAT_BYTES, MAX_SEAT_RULES, RuleListWarning, RuleView, SeatRuleGroup, SeatRuleList,
+    format_rule_line, format_seat_list,
+};
 pub use catalog::{CATALOG, ClassSpec, DefaultHolder};
-pub use formation_store::contract::{GrantEffect, GrantLifetime, GrantOrigin, GrantTargetKind};
+pub use formation_store::contract::{
+    GrantEffect, GrantLifetime, GrantOrigin, GrantTargetKind, RuleLifetime, RuleOrigin,
+};
+pub use house::CheckedHouse;
 pub use load::Loaded;
 pub use rule::{ALL_WORKSPACES, EffectiveEntry, EffectiveSeat};
 
@@ -56,12 +64,19 @@ pub enum Command<'a> {
         /// Queue a fixed wake for an idle Codex session.
         queue: &'a dyn Fn(&str) -> bool,
     },
-    /// Load the house grants file from its bytes, replacing the earlier house entries.
+    /// Load the house catalog from its bytes, replacing the earlier house entries together.
     Load {
-        /// The grants file, a JSON document.
+        /// The house catalog (version 1 or 2), a JSON document.
         bytes: Vec<u8>,
+        /// Whether invoked as `house load` (true) or the `grant load` alias (false).
+        house: bool,
         /// Queue a fixed wake for an idle Codex session.
         queue: &'a dyn Fn(&str) -> bool,
+    },
+    /// Validate a house catalog offline without opening a room.
+    CheckHouse {
+        /// The house catalog (version 1 or 2), a JSON document.
+        bytes: Vec<u8>,
     },
     /// List active room grants, or one seat's effective authority.
     List {
@@ -76,6 +91,22 @@ pub enum Command<'a> {
         class: String,
         /// Optional workspace override.
         workspace: Option<String>,
+    },
+    /// List active or retired rules in the room, or those binding one seat.
+    ListRule {
+        /// Optional seat whose binding rules should be listed.
+        seat: Option<String>,
+        /// Optional workspace filter.
+        workspace: Option<String>,
+        /// Optional subject filter.
+        about: Option<String>,
+        /// Whether to list retired rules instead of active rules.
+        retired: bool,
+    },
+    /// Show one rule record by identifier.
+    ShowRule {
+        /// Rule slug identifier.
+        id: String,
     },
 }
 
@@ -130,8 +161,10 @@ pub enum Outcome {
         /// Joined seats mailed because their effective list changed.
         notified: Vec<String>,
     },
-    /// The house grants file was loaded.
+    /// The house catalog was loaded.
     Loaded(Loaded),
+    /// A house catalog passed offline validation.
+    CheckedHouse(CheckedHouse),
     /// Active grants and withholds in the room.
     RoomList(Vec<GrantView>),
     /// Effective authority for one seat.
@@ -145,6 +178,17 @@ pub enum Outcome {
         /// Winning entry covering the class and workspace.
         entry: EffectiveEntry,
     },
+    /// Rules in the room matching a room-wide query.
+    RuleRoomList {
+        /// Matching rules.
+        rules: Vec<RuleView>,
+        /// Whether this list holds retired rules.
+        retired: bool,
+    },
+    /// Rules resolved for one seat in the applied roster.
+    RuleSeatList(SeatRuleList),
+    /// One rule record retrieved by identifier.
+    RuleShown(RuleView),
 }
 
 struct MutationInput<'a> {
@@ -189,8 +233,17 @@ impl<'a> App for GrantApp<'a> {
 
     type Outcome = Outcome;
 
-    fn room_access<'cmd>(_: &'cmd Command<'a>) -> RoomAccess<'cmd> {
-        RoomAccess::OptionalMember
+    fn room_access<'cmd>(cmd: &'cmd Command<'a>) -> RoomAccess<'cmd> {
+        match cmd {
+            Command::CheckHouse { .. } => RoomAccess::None,
+            Command::Set { .. }
+            | Command::Revoke { .. }
+            | Command::Load { .. }
+            | Command::List { .. }
+            | Command::Check { .. }
+            | Command::ListRule { .. }
+            | Command::ShowRule { .. } => RoomAccess::OptionalMember,
+        }
     }
 
     fn audit(cmd: &Command<'a>) -> Option<AuditAction> {
@@ -221,15 +274,23 @@ impl<'a> App for GrantApp<'a> {
                 "grant revoke",
                 [("id", AuditInput::Integer(*id))],
             )),
-            Command::Load { .. } => Some(AuditAction::new(
-                "grant load",
-                [("grants", AuditInput::Redacted)],
-            )),
-            Command::List { .. } | Command::Check { .. } => None,
+            Command::Load { house, .. } => {
+                let name = if *house { "house load" } else { "grant load" };
+                let field = if *house { "catalog" } else { "grants" };
+                Some(AuditAction::new(name, [(field, AuditInput::Redacted)]))
+            }
+            Command::CheckHouse { .. }
+            | Command::List { .. }
+            | Command::Check { .. }
+            | Command::ListRule { .. }
+            | Command::ShowRule { .. } => None,
         }
     }
 
     fn run(ctx: &Ctx<'_>, cmd: Command<'a>) -> Result<Outcome, Error> {
+        if let Command::CheckHouse { bytes } = cmd {
+            return house::check(&bytes).map(Outcome::CheckedHouse);
+        }
         let mail = ctx.mail()?;
         let store = &mail.store;
         let now = (ctx.clock)();
@@ -270,17 +331,32 @@ impl<'a> App for GrantApp<'a> {
                 wake_notified(ctx, &notified, queue);
                 Ok(outcome)
             }
-            Command::Load { bytes, queue } => {
+            Command::Load { bytes, queue, .. } => {
                 let (outcome, notified) = load::load(store, &mail.caller, now_sec, now_ns, &bytes)?;
                 wake_notified(ctx, &notified, queue);
                 Ok(outcome)
             }
+            Command::CheckHouse { .. } => unreachable!(),
             Command::List { seat } => list_grants(store, &mail.caller, seat.as_deref()),
             Command::Check {
                 seat,
                 class,
                 workspace,
             } => check_grant(store, &mail.caller, &seat, &class, workspace.as_deref()),
+            Command::ListRule {
+                seat,
+                workspace,
+                about,
+                retired,
+            } => list_rules(
+                store,
+                &mail.caller,
+                seat.as_deref(),
+                workspace.as_deref(),
+                about.as_deref(),
+                retired,
+            ),
+            Command::ShowRule { id } => show_rule(store, &mail.caller, &id),
         }
     }
 
@@ -289,9 +365,13 @@ impl<'a> App for GrantApp<'a> {
             Outcome::Recorded { grant, .. } => Some(grant.id.to_string()),
             Outcome::Revoked { id, .. } => Some(id.to_string()),
             Outcome::Loaded(_)
+            | Outcome::CheckedHouse(_)
             | Outcome::RoomList(_)
             | Outcome::SeatList(_)
-            | Outcome::Checked { .. } => None,
+            | Outcome::Checked { .. }
+            | Outcome::RuleRoomList { .. }
+            | Outcome::RuleSeatList(_)
+            | Outcome::RuleShown(_) => None,
         }
     }
 }
@@ -505,6 +585,47 @@ fn check_grant(
         role: roster_seat.role.clone(),
         entry,
     })
+}
+
+fn list_rules(
+    store: &Store,
+    caller: &Caller,
+    seat: Option<&str>,
+    workspace: Option<&str>,
+    about: Option<&str>,
+    retired: bool,
+) -> Result<Outcome, Error> {
+    let snapshot = store.read()?;
+    let roster = require_roster_snapshot(&snapshot)?;
+    validate_caller_snapshot(&snapshot, caller, &roster)?;
+    let workspace = workspace.map(rule::validate_workspace).transpose()?;
+    let records = if retired {
+        snapshot.rules().retired()?
+    } else {
+        snapshot.rules().active()?
+    };
+
+    if let Some(seat_name) = seat {
+        let roster_seat = find_roster_seat(&roster, seat_name)?;
+        let list = binding::seat_rules(roster_seat, &records, workspace, about, retired);
+        Ok(Outcome::RuleSeatList(list))
+    } else {
+        let rules = binding::filter_room_rules(records, workspace, about);
+        Ok(Outcome::RuleRoomList { rules, retired })
+    }
+}
+
+fn show_rule(store: &Store, caller: &Caller, id: &str) -> Result<Outcome, Error> {
+    let snapshot = store.read()?;
+    let roster = require_roster_snapshot(&snapshot)?;
+    validate_caller_snapshot(&snapshot, caller, &roster)?;
+    let record = snapshot.rules().get(id)?.ok_or_else(|| {
+        rule::refused(
+            "unknown_rule",
+            format!("no rule `{id}` in this room; run `formation rule list` to see ids"),
+        )
+    })?;
+    Ok(Outcome::RuleShown(binding::rule_view(record)))
 }
 
 pub(super) fn check_authority(

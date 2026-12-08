@@ -330,7 +330,7 @@ fn a_file_the_rules_refuse_changes_nothing() {
             "invalid_class",
         ),
         (
-            json!({"version": 2, "grants": []}),
+            json!({"version": 3, "grants": []}),
             "unknown_grants_version",
         ),
         (json!({"grants": []}), "unknown_grants_version"),

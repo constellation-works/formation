@@ -916,7 +916,12 @@ fn mail_from_the_previous_schema_reads_as_singletons_and_can_receive_a_reply() {
         CHIEF,
         &["send", "captain", "--id", "old-second", "--body", "Two"],
     );
-    home.sql("ALTER TABLE messages DROP COLUMN reply_to; PRAGMA user_version = 23;");
+    home.sql(
+        "DROP TABLE room_rule;
+         DROP TABLE room_house_subject;
+         ALTER TABLE messages DROP COLUMN reply_to;
+         PRAGMA user_version = 23;",
+    );
     // Restore the WAL companions that a Formation writer leaves in place.
     let database = home.database();
     let store = formation_store::Store::open(database.parent().unwrap()).unwrap();
@@ -947,7 +952,9 @@ fn a_room_from_the_current_release_lists_the_admiral_once_opened() {
     let home = Home::new();
     // Undo the admiral steps, so the file is what release 19 wrote.
     home.sql(
-        "ALTER TABLE messages DROP COLUMN reply_to;
+        "DROP TABLE room_rule;
+         DROP TABLE room_house_subject;
+         ALTER TABLE messages DROP COLUMN reply_to;
          ALTER TABLE messages DROP COLUMN request_id;
          DROP TABLE room_house_catalog;
          ALTER TABLE room_grant DROP COLUMN origin;

@@ -5,6 +5,7 @@ mod grant;
 mod message;
 mod request;
 mod room;
+mod rule;
 mod seat;
 mod watch;
 
@@ -40,6 +41,8 @@ pub(crate) const REQUEST_MAIL_SCHEMA_VERSION: u32 = 23;
 
 pub(crate) const REPLY_MAIL_SCHEMA_VERSION: u32 = 24;
 
+pub(crate) const RULE_SCHEMA_VERSION: u32 = 26;
+
 pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[
     seat::CREATE,
     message::CREATE,
@@ -66,4 +69,5 @@ pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[
     message::REQUEST,
     message::REPLY,
     seat::HOOK_PROVIDER,
+    rule::CREATE,
 ];

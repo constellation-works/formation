@@ -1,0 +1,17 @@
+Print one rule's full record by identifier
+
+Usage: formation rule show [OPTIONS] <ID>
+
+Arguments:
+  <ID>  Rule slug identifier
+
+Options:
+      --json              Print a JSON document
+      --room <NAME|PATH>  Room name or directory path (default: $FORMATION_ROOM or session file)
+      --as <SEAT>         Seat name for this command (default: seat recorded for this session, or admiral at a terminal)
+  -h, --help              Print help
+
+Prints the full record for one active or retired rule in the room.
+
+Example:
+  formation rule show admiral-starts-drains

@@ -8,6 +8,7 @@ mod message;
 mod request;
 mod room;
 mod roster;
+mod rule;
 pub mod scaffold;
 mod seat;
 pub(crate) mod seat_dir;
@@ -26,6 +27,7 @@ pub use message::{LogQuery, PriorDelivery};
 pub(crate) use message::{Messages, MessagesMut};
 pub use request::{RequestMut, RequestRead};
 pub use roster::{RosterRead, RosterSeat, RosterSeats};
+pub use rule::{RuleMut, RuleRead};
 pub use seat::{Seats, SeatsRead};
 pub use session::{SessionPointer, SessionRoute};
 pub use watch::{Watch, WatchRead};
@@ -68,6 +70,14 @@ impl Snapshot {
             conn: &self.reader,
             available: sqlite::has_grant(self.reader.version()),
             house: sqlite::has_grant_house(self.reader.version()),
+        }
+    }
+
+    /// House subjects and room rules visible at the snapshot.
+    pub fn rules(&self) -> RuleRead<'_> {
+        RuleRead {
+            conn: &self.reader,
+            available: sqlite::has_rule(self.reader.version()),
         }
     }
 
@@ -146,6 +156,11 @@ impl Tx<'_> {
     /// Room grant records in this transaction.
     pub fn grants(&self) -> GrantMut<'_> {
         GrantMut { conn: self.conn }
+    }
+
+    /// House subject and room rule records in this transaction.
+    pub fn rules(&self) -> RuleMut<'_> {
+        RuleMut { conn: self.conn }
     }
 
     /// Room request records in this transaction.

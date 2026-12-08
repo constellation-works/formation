@@ -191,6 +191,22 @@ Every `grant` refusal follows the output form the call picks: `--json` wins wher
 
 `add`, `withhold`, `revoke` and `load` accept either a joined seat (from the session binding or `--as`) or the admiral from a terminal with no agent session and no `--as`, and record the caller as the entering (or revoking) seat. A grant entered by the admiral from a terminal records `admiral` as its entering seat and default source, is never marked `self-entered`, and marks its notification envelopes `terminal: true`. A non-terminal call with no seat, a session that has not joined, or a seat that has not joined is refused with `seat_required` and changes nothing; a script with no terminal is a missing identity, not an admiral. A grant entered by a joined seat whose holder is the caller's own seat or rank is marked `self-entered` in `grant list`. Every `add`, `withhold` and `revoke` mails one envelope to each joined seat whose effective authority changed and none to seats whose effective authority did not change. Audit events record only stable identifiers (never limit text or source).
 
+## House catalog and standing rules
+
+The house catalog is a version 2 JSON document holding `classes`, `subjects`, `grants` and `rules` (version 1 grants files still load). A rule records how a rank or seat acts and never permits authority: `grant check` and `request settle` read grants and withholds only.
+
+```sh
+formation house check < catalog.json
+formation house load --room trial < catalog.json
+formation rule list --room trial
+formation rule list --seat site-capt --about drain
+formation rule show admiral-starts-drains
+```
+
+`formation house check [--json]` validates a version 1 or 2 catalog offline (up to 256 KiB) with the same refusals as `house load`. `formation house load [--room <room>] [--as <seat>]` replaces the room's house classes, subjects, grants and rules together while leaving day grants alone; `formation grant load` remains an alias. Loading refuses a malformed record whole without changing the room, reports any workspace named by a rule that no seat is staffed for in `unstaffed_workspaces`, and warns (on stderr and in `warnings`) when any seat's rule list exceeds 32 rules or 8 KB.
+
+`formation rule list [--seat <seat>] [--workspace <ws>] [--about <subject>] [--retired] [--json]` lists active rules (or retired rules with `--retired`). With `--seat`, it shows only the rules binding that seat, one line each (id, sentence, subject, workspaces when not `all`, and `house` or `day`), applying `instead_of` exceptions within scope; for a seat without a workspace (such as `0-chief` or `0-advisor`), workspace-specific rules appear under each workspace's name and `--workspace` narrows to one. `formation rule show <id> [--json]` prints one rule's full record. Every `rule` command in a room with no applied roster refuses with `no_roster`.
+
 ## Delegated authority requests
 
 Apply a version 2 roster before using `formation request`. Every request command returns

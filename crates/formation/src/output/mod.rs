@@ -16,6 +16,7 @@ mod init;
 mod mail;
 mod request;
 mod roster;
+mod rule;
 mod status;
 mod update;
 mod watch;
@@ -40,6 +41,10 @@ pub(crate) use mail::{failure as mail_failure, result as mail_result};
 pub(crate) use request::{Format as RequestFormat, write as request};
 pub(crate) use roster::input_failure as roster_input_failure;
 pub(crate) use roster::result as roster_result;
+pub(crate) use rule::{
+    house_check, house_input_failure, room_list as rule_room_list, seat_list as rule_seat_list,
+    show as rule_show,
+};
 pub(crate) use status::write as status;
 pub(crate) use update::write as update;
 pub(crate) use watch::{

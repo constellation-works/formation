@@ -6,7 +6,7 @@ Seat `<ws>-1-lt` (a reinforcement is `<ws>-1-lt2`). Started on demand by your ca
 
 1. When running in a visible chat, retitle it to the `title` on your seat card (or `<seat>: <ws> lieutenant`) per your host's provider mechanics ([Claude mechanics](provider-claude.md), [Codex mechanics](provider-codex.md) or [Antigravity mechanics](provider-antigravity.md)).
 2. Join the day's Scribe group once: `scribe group join <group> --as <seat> --author <your model name> --role lieutenant`. If refused, say so in your next message to your captain and go on. Do not join again after a refresh.
-3. Join Formation mail once (`formation mail join --json`, or `formation mail join <seat> --room <group> --json` if Scribe is unavailable) so you have a seat folder (`seat_dir`). Save your seat card to `<seat_dir>/card.md`. Read the house file named on your card when one is named, and skip this step when the card says `none`.
+3. Join Formation mail once (`formation mail join --json`, or `formation mail join <seat> --room <group> --json` if Scribe is unavailable) so you have a seat folder (`seat_dir`). Save your seat card to `<seat_dir>/card.md`. Read the house file named on your card when one is named (skip when `none`), and run `formation rule list --seat <seat>` to read the standing rules that bind you.
 4. Before starting work on the task named on your card (or any task you own), claim it on the workspace owner in one update: add a comment naming the order, and for a task you own set `status: "in-progress"`, `plan`, `crew` and `orchestrator` from your card. When you run on a model other than the card says, set the registered crew that matches and tell your captain once.
 
 ## Duties
@@ -52,5 +52,5 @@ Seat `<ws>-1-lt` (a reinforcement is `<ws>-1-lt2`). Started on demand by your ca
 
 ## Refresh and close
 
-- After compaction or refresh, re-read `<seat_dir>/card.md` and this role file; do not join Scribe again (**handoff and replacement**).
+- After compaction or refresh, re-read `<seat_dir>/card.md` and this role file, and run `formation rule list --seat <seat>`; do not join Scribe again (**handoff and replacement**).
 - When your captain tells you to wind down, follow your line in step 1 of **close-out** (push your own work and record the next step), write your handoff where step 5 says, end any background timer first so you can be archived, and stop.

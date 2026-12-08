@@ -15,7 +15,7 @@ Contents:
 1. When running in a visible chat, retitle it to the `title` on your seat card (or `<seat>: <ws> sentry`) per your host's provider mechanics ([Claude mechanics](provider-claude.md), [Codex mechanics](provider-codex.md) or [Antigravity mechanics](provider-antigravity.md)).
 2. Join the day's Scribe group once: `scribe group join <group> --as <seat> --author <your model name> --role sentry`. If refused, say so in your next message to your reader and go on. Do not join again after a refresh.
 3. Join Formation mail once so `formation watch` has a room, seat and seat folder: `formation mail join --json` (or `formation mail join <seat> --room <group> --json` when Scribe is unavailable). Pass `--room <group> --as <seat>` on `formation watch` when running outside a bound session.
-4. Save your seat card to `<seat_dir>/card.md` (`seat_dir` in the JSON that `formation mail join --json` prints; a terminal shows a `Seat folder:` line without `--json`). Read the house file named on your card when one is named, and skip this step when the card says `none`. Keep `<seat_dir>/mute` (`<kind> | <id or host> | <until>`, one per line).
+4. Save your seat card to `<seat_dir>/card.md` (`seat_dir` in the JSON that `formation mail join --json` prints; a terminal shows a `Seat folder:` line without `--json`). Read the house file named on your card when one is named (skip when `none`), run `formation rule list --seat <seat>`, and keep `<seat_dir>/mute` (`<kind> | <id or host> | <until>`, one per line).
 5. Check your card's `attention` line first.
    - When it names a standing seat (`standing seat <workspace>, shift <mandate id>` or `standing seat <workspace>, <seat state>, no shift`), the seat owns attention. Register no `attention` watch, add nothing, tell your captain once and wait for its order.
    - When it names the unit as temporary owner (`unit temporary owner (seat <workspace> paused, shift <mandate id> cannot act)`), agree with the captain on one `attention` watch. The captain registers it, to self in a captain-and-sentry duo and to the sergeant when the sergeant receives the watches. You register that same watch only when the captain has not, to that same recipient, and you never add a second one. Start `formation watch run` if `reader` is `none`.
@@ -85,5 +85,5 @@ Your reader or captain may send three control messages. Reply to none of them (e
 
 ## Refresh and close
 
-- Stop any standalone watch before a refresh (**handoff and replacement**). After compaction or refresh, re-read `<seat_dir>/card.md` and this role file, check `formation watch list` and do not join Scribe again.
+- Stop any standalone watch before a refresh (**handoff and replacement**). After compaction or refresh, re-read `<seat_dir>/card.md` and this role file, run `formation rule list --seat <seat>`, check `formation watch list` and do not join Scribe again.
 - When your reader or captain tells you to wind down, pause or remove the unit's watches as ordered (deliberate `formation watch stop` runs at shift close-out) and end any standalone wait or reader you started. Follow step 1 of **close-out**, write your handoff where step 5 says, and stop.

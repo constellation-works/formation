@@ -32,6 +32,8 @@ pub(crate) enum Failure {
     Encode(#[from] serde_json::Error),
     #[error("cannot encode request: {0}")]
     RequestEncode(#[source] serde_json::Error),
+    #[error("cannot encode rule: {0}")]
+    RuleEncode(#[source] serde_json::Error),
     #[error(transparent)]
     Scaffold(cw_fs::Error),
     #[error("refusing {}: it {}", .0.display(), .1)]
@@ -53,6 +55,7 @@ impl From<Failure> for Error {
             Failure::InvalidSessionFile(_) => (Kind::Config, "invalid_session_file"),
             Failure::Encode(_) => (Kind::Internal, "audit_encode"),
             Failure::RequestEncode(_) => (Kind::Internal, "request_encode"),
+            Failure::RuleEncode(_) => (Kind::Internal, "rule_encode"),
             Failure::RequestTimestamp(_) => (Kind::Internal, "request_timestamp"),
             Failure::Scaffold(source) => (source.kind(), "init_file"),
             Failure::ScaffoldRefused(..) => (Kind::Refused, "init_conflict"),
@@ -63,4 +66,8 @@ impl From<Failure> for Error {
 
 pub(crate) fn sql(error: cw_sqlite::rusqlite::Error) -> Error {
     Failure::from(error).into()
+}
+
+pub(crate) fn rule_encode(error: serde_json::Error) -> Error {
+    Failure::RuleEncode(error).into()
 }

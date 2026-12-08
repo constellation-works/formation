@@ -1,26 +1,36 @@
-//! The house grants file: wire format, version check and validation.
+//! The house catalog file: wire format (versions 1 and 2), version check and validation.
 //!
-//! The file holds standing grants and withholds in the grant's own fields, plus the classes a
-//! house adds to the catalog. It adds a class and never removes one, and it cannot make
-//! `grant` or `credentials` grantable.
+//! Version 1 holds standing grants and withholds plus added authority classes. Version 2 extends
+//! the same document into the house catalog by adding declared subjects and standing rules.
 
 use cw_base::{Error, Kind};
-use formation_store::RosterSeat;
-use formation_store::contract::{GrantEffect, GrantTargetKind, HouseClass, bounded_identifier};
+use formation_store::contract::{
+    GrantEffect, GrantTargetKind, HouseClass, HouseSubject, bounded_identifier,
+};
+use formation_store::{Role, RosterSeat};
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use super::catalog::{self, CATALOG, ClassSpec, DefaultHolder};
-use super::rule;
+use super::rule::{self, ALL_WORKSPACES};
 
-/// The only file version this build reads.
-pub(super) const VERSION: u32 = 1;
+const VERSION_ONE: u32 = 1;
+
+const VERSION_TWO: u32 = 2;
 
 const MAX_CLASSES: usize = 64;
 
 const MAX_ENTRIES: usize = 256;
 
+const MAX_SUBJECTS: usize = 64;
+
+const MAX_RULES: usize = 256;
+
 const MAX_TEXT_LEN: usize = 4096;
+
+const MAX_RULE_CHARS: usize = 240;
+
+const MAX_RULE_SUBJECTS: usize = 3;
 
 #[derive(Deserialize)]
 struct Probe {
@@ -29,7 +39,7 @@ struct Probe {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Wire {
+struct WireV1 {
     #[serde(default)]
     classes: Vec<WireClass>,
     #[serde(default)]
@@ -42,11 +52,35 @@ struct Wire {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct WireV2 {
+    #[serde(default)]
+    classes: Vec<WireClass>,
+    #[serde(default)]
+    remove_classes: Vec<String>,
+    #[serde(default)]
+    subjects: Vec<WireSubject>,
+    #[serde(default)]
+    grants: Vec<WireGrant>,
+    #[serde(default)]
+    rules: Vec<WireRule>,
+    #[serde(rename = "version")]
+    _version: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WireClass {
     name: String,
     covers: String,
     holder: Option<String>,
     note: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireSubject {
+    name: String,
+    covers: String,
 }
 
 #[derive(Deserialize)]
@@ -67,6 +101,55 @@ enum WireEffect {
     Withhold,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WireScope {
+    One(String),
+    Many(Vec<String>),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireRule {
+    id: String,
+    rule: String,
+    to: WireScope,
+    workspace: Option<WireScope>,
+    about: Vec<String>,
+    source: String,
+    #[serde(default)]
+    supersedes: Vec<String>,
+    #[serde(default)]
+    instead_of: Vec<String>,
+    #[serde(default)]
+    beside: Vec<String>,
+    enforced_by: Option<String>,
+}
+
+struct WireDoc {
+    version: u32,
+    classes: Vec<WireClass>,
+    remove_classes: Vec<String>,
+    subjects: Vec<WireSubject>,
+    grants: Vec<WireGrant>,
+    rules: Vec<WireRule>,
+}
+
+/// Summary of an offline `house check` pass.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckedHouse {
+    /// The file version that was read.
+    pub version: u32,
+    /// Classes the catalog adds.
+    pub classes: usize,
+    /// Subjects the catalog declares.
+    pub subjects: usize,
+    /// Standing grants and withholds the catalog holds.
+    pub grants: usize,
+    /// Standing rules the catalog holds.
+    pub rules: usize,
+}
+
 /// One validated standing grant or withhold, ready to store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Entry {
@@ -79,54 +162,132 @@ pub(super) struct Entry {
     pub(super) source: String,
 }
 
-/// A validated house file.
-#[derive(Debug)]
-pub(super) struct HouseFile {
-    pub(super) classes: Vec<HouseClass>,
-    pub(super) entries: Vec<Entry>,
+/// One validated standing rule, ready to store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RuleEntry {
+    pub(super) id: String,
+    pub(super) rule: String,
+    pub(super) to: Vec<String>,
+    pub(super) workspaces: Vec<String>,
+    pub(super) about: Vec<String>,
+    pub(super) source: String,
+    pub(super) supersedes: Vec<String>,
+    pub(super) instead_of: Vec<String>,
+    pub(super) beside: Vec<String>,
+    pub(super) enforced_by: Option<String>,
 }
 
-/// A decoded but not yet validated house file.
-pub(super) struct Decoded(Wire);
+/// A validated house catalog.
+#[derive(Debug)]
+pub(super) struct HouseFile {
+    pub(super) version: u32,
+    pub(super) classes: Vec<HouseClass>,
+    pub(super) subjects: Vec<HouseSubject>,
+    pub(super) entries: Vec<Entry>,
+    pub(super) rules: Vec<RuleEntry>,
+}
+
+/// A decoded but not yet validated house catalog.
+pub(super) struct Decoded(WireDoc);
 
 impl Decoded {
-    /// Check every rule against the catalog and the applied roster.
+    /// Validate every entry against the catalog and the applied roster.
     pub(super) fn validate(self, roster: &[RosterSeat]) -> Result<HouseFile, Error> {
+        self.validate_with(Some(roster))
+    }
+
+    /// Validate every entry offline without a room or roster.
+    pub(super) fn validate_offline(self) -> Result<HouseFile, Error> {
+        self.validate_with(None)
+    }
+
+    fn validate_with(self, roster: Option<&[RosterSeat]>) -> Result<HouseFile, Error> {
         let wire = self.0;
         if !wire.remove_classes.is_empty() {
             return Err(rule::refused(
                 "class_not_removable",
-                "a house file may add a class and may not remove one",
+                "a house catalog may add a class and may not remove one",
             ));
         }
-        if wire.classes.len() > MAX_CLASSES || wire.grants.len() > MAX_ENTRIES {
+        if wire.classes.len() > MAX_CLASSES
+            || wire.grants.len() > MAX_ENTRIES
+            || wire.subjects.len() > MAX_SUBJECTS
+            || wire.rules.len() > MAX_RULES
+        {
             return Err(rule::refused(
                 "grants_file_too_large",
                 format!(
-                    "a grants file holds at most {MAX_CLASSES} classes and {MAX_ENTRIES} grants"
+                    "a house catalog holds at most {MAX_CLASSES} classes, \
+                     {MAX_SUBJECTS} subjects, {MAX_ENTRIES} grants and {MAX_RULES} rules"
                 ),
             ));
         }
         let classes = classes(wire.classes)?;
-        let known = catalog::with_house(&classes);
-        let entries = entries(wire.grants, &known, roster)?;
-        Ok(HouseFile { classes, entries })
+        let subjects = subjects(wire.subjects)?;
+        let known_classes = catalog::with_house(&classes);
+        let entries = entries(wire.grants, &known_classes, roster.unwrap_or(&[]))?;
+        let rules = rules(wire.rules, &subjects, roster)?;
+        Ok(HouseFile {
+            version: wire.version,
+            classes,
+            subjects,
+            entries,
+            rules,
+        })
     }
+}
+
+/// Decode and validate a house catalog offline.
+pub(super) fn check(bytes: &[u8]) -> Result<CheckedHouse, Error> {
+    let file = decode(bytes)?.validate_offline()?;
+    Ok(CheckedHouse {
+        version: file.version,
+        classes: file.classes.len(),
+        subjects: file.subjects.len(),
+        grants: file.entries.len(),
+        rules: file.rules.len(),
+    })
 }
 
 /// Decode the bytes and refuse an unknown version or a malformed document.
 pub(super) fn decode(bytes: &[u8]) -> Result<Decoded, Error> {
     let probe: Probe = serde_json::from_slice(bytes).map_err(invalid)?;
-    match probe.version.as_ref().and_then(serde_json::Value::as_u64) {
-        Some(version) if version == u64::from(VERSION) => {}
+    let version = match probe.version.as_ref().and_then(serde_json::Value::as_u64) {
+        Some(1) => VERSION_ONE,
+        Some(2) => VERSION_TWO,
         _ => {
             let seen = probe
                 .version
                 .map_or_else(|| "missing".to_owned(), |value| value.to_string());
             return Err(unknown_version(&seen));
         }
-    }
-    serde_json::from_slice(bytes).map(Decoded).map_err(invalid)
+    };
+    let doc = match version {
+        VERSION_ONE => {
+            let wire: WireV1 = serde_json::from_slice(bytes).map_err(invalid)?;
+            WireDoc {
+                version,
+                classes: wire.classes,
+                remove_classes: wire.remove_classes,
+                subjects: Vec::new(),
+                grants: wire.grants,
+                rules: Vec::new(),
+            }
+        }
+        VERSION_TWO => {
+            let wire: WireV2 = serde_json::from_slice(bytes).map_err(invalid)?;
+            WireDoc {
+                version,
+                classes: wire.classes,
+                remove_classes: wire.remove_classes,
+                subjects: wire.subjects,
+                grants: wire.grants,
+                rules: wire.rules,
+            }
+        }
+        _ => unreachable!(),
+    };
+    Ok(Decoded(doc))
 }
 
 fn classes(wire: Vec<WireClass>) -> Result<Vec<HouseClass>, Error> {
@@ -158,11 +319,11 @@ fn classes(wire: Vec<WireClass>) -> Result<Vec<HouseClass>, Error> {
                 ),
             ));
         }
-        let covers = text(&class.covers, "`covers`")?;
+        let covers = text(&class.covers, "`covers`", "invalid_class")?;
         let note = class
             .note
             .as_deref()
-            .map(|note| text(note, "`note`"))
+            .map(|note| text(note, "`note`", "invalid_class"))
             .transpose()?;
         classes.push(HouseClass {
             name: class.name,
@@ -175,6 +336,32 @@ fn classes(wire: Vec<WireClass>) -> Result<Vec<HouseClass>, Error> {
     Ok(classes)
 }
 
+fn subjects(wire: Vec<WireSubject>) -> Result<Vec<HouseSubject>, Error> {
+    let mut seen = BTreeSet::new();
+    let mut list = Vec::new();
+    for subject in wire {
+        if !bounded_identifier(&subject.name) {
+            return Err(rule::refused(
+                "invalid_subject",
+                "invalid subject name (use 1-96 ASCII letters, digits, hyphens or underscores)",
+            ));
+        }
+        if !seen.insert(subject.name.clone()) {
+            return Err(rule::refused(
+                "subject_exists",
+                format!("subject `{}` is declared more than once", subject.name),
+            ));
+        }
+        let covers = text(&subject.covers, "`covers`", "invalid_subject")?;
+        list.push(HouseSubject {
+            name: subject.name,
+            covers,
+        });
+    }
+    list.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok(list)
+}
+
 fn entries(
     wire: Vec<WireGrant>,
     known: &[ClassSpec<'_>],
@@ -183,7 +370,8 @@ fn entries(
     let mut entries: Vec<Entry> = Vec::new();
     for grant in wire {
         rule::validate_class_for_mutation(&grant.class, known)?;
-        let workspace = rule::validate_workspace(grant.workspace.as_deref().unwrap_or("all"))?;
+        let workspace =
+            rule::validate_workspace(grant.workspace.as_deref().unwrap_or(ALL_WORKSPACES))?;
         let limit = rule::validate_limit(grant.limit.as_deref())?;
         let source = rule::validate_source(&grant.source)?;
         let (target_kind, target) = rule::resolve_holder(&grant.to, roster)?;
@@ -206,11 +394,268 @@ fn entries(
     Ok(entries)
 }
 
-fn text(value: &str, field: &str) -> Result<String, Error> {
+fn rules(
+    wire: Vec<WireRule>,
+    declared_subjects: &[HouseSubject],
+    roster: Option<&[RosterSeat]>,
+) -> Result<Vec<RuleEntry>, Error> {
+    let subject_set: HashSet<&str> = declared_subjects
+        .iter()
+        .map(|subject| subject.name.as_str())
+        .collect();
+    let mut seen_ids = HashSet::new();
+    let mut entries = Vec::with_capacity(wire.len());
+
+    for item in wire {
+        if !bounded_identifier(&item.id) {
+            return Err(rule::refused(
+                "invalid_rule",
+                "invalid rule id (use 1-96 ASCII letters, digits, hyphens or underscores)",
+            ));
+        }
+        if !seen_ids.insert(item.id.clone()) {
+            return Err(rule::refused(
+                "rule_exists",
+                format!("rule `{}` is declared more than once", item.id),
+            ));
+        }
+        let rule_text = validate_rule_text(&item.id, &item.rule)?;
+        let to = validate_rule_targets(&item.id, item.to, roster)?;
+        let workspaces = validate_rule_workspaces(&item.id, item.workspace)?;
+        let about = validate_rule_about(&item.id, item.about, &subject_set, declared_subjects)?;
+        let source = rule::validate_source(&item.source)?.to_owned();
+        let supersedes = validate_rule_refs(&item.id, "supersedes", item.supersedes)?;
+        let instead_of = validate_rule_refs(&item.id, "instead_of", item.instead_of)?;
+        let beside = validate_rule_refs(&item.id, "beside", item.beside)?;
+        let enforced_by = item
+            .enforced_by
+            .as_deref()
+            .map(|value| text(value, "`enforced_by`", "invalid_rule"))
+            .transpose()?;
+
+        entries.push(RuleEntry {
+            id: item.id,
+            rule: rule_text,
+            to,
+            workspaces,
+            about,
+            source,
+            supersedes,
+            instead_of,
+            beside,
+            enforced_by,
+        });
+    }
+    Ok(entries)
+}
+
+fn validate_rule_text(id: &str, raw: &str) -> Result<String, Error> {
+    if contains_line_break(raw) {
+        return Err(rule::refused(
+            "rule_too_long",
+            format!("rule `{id}` must be one line of at most {MAX_RULE_CHARS} characters"),
+        ));
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(rule::refused(
+            "invalid_rule",
+            format!("rule `{id}` text cannot be empty"),
+        ));
+    }
+    if trimmed.chars().count() > MAX_RULE_CHARS {
+        return Err(rule::refused(
+            "rule_too_long",
+            format!("rule `{id}` exceeds {MAX_RULE_CHARS} characters"),
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn contains_line_break(text: &str) -> bool {
+    text.chars().any(|ch| {
+        matches!(
+            ch,
+            '\n' | '\r' | '\u{000B}' | '\u{000C}' | '\u{0085}' | '\u{2028}' | '\u{2029}'
+        )
+    })
+}
+
+fn validate_rule_targets(
+    id: &str,
+    scope: WireScope,
+    roster: Option<&[RosterSeat]>,
+) -> Result<Vec<String>, Error> {
+    let raw = match scope {
+        WireScope::One(value) if value == ALL_WORKSPACES => {
+            return Ok(vec![ALL_WORKSPACES.to_owned()]);
+        }
+        WireScope::One(_) => {
+            return Err(rule::refused(
+                "invalid_rule",
+                format!("rule `{id}` `to` must be `all` or a non-empty list of ranks or seats"),
+            ));
+        }
+        WireScope::Many(values) => values,
+    };
+    if raw.is_empty() {
+        return Err(rule::refused(
+            "invalid_rule",
+            format!("rule `{id}` `to` cannot be empty"),
+        ));
+    }
+    if raw.len() == 1 && raw[0] == ALL_WORKSPACES {
+        return Ok(vec![ALL_WORKSPACES.to_owned()]);
+    }
+    if raw.iter().any(|item| item == ALL_WORKSPACES) {
+        return Err(rule::refused(
+            "invalid_rule",
+            format!("rule `{id}` `to` cannot combine `all` with named ranks or seats"),
+        ));
+    }
+    let mut targets = Vec::with_capacity(raw.len());
+    for target in raw {
+        if !bounded_identifier(&target) {
+            return Err(rule::refused(
+                "unknown_rank",
+                format!("rule `{id}` names unknown rank or seat `{target}`"),
+            ));
+        }
+        let known_rank = Role::from_wire(&target).is_some();
+        let known_seat = roster.is_some_and(|seats| seats.iter().any(|seat| seat.name == target));
+        if !known_rank && !known_seat {
+            let hint = if roster.is_some() {
+                "a known rank or a seat in the applied roster"
+            } else {
+                "a known rank"
+            };
+            return Err(rule::refused(
+                "unknown_rank",
+                format!("rule `{id}` names `{target}`, which is not {hint}"),
+            ));
+        }
+        if !targets.contains(&target) {
+            targets.push(target);
+        }
+    }
+    Ok(targets)
+}
+
+fn validate_rule_workspaces(id: &str, scope: Option<WireScope>) -> Result<Vec<String>, Error> {
+    let Some(scope) = scope else {
+        return Ok(vec![ALL_WORKSPACES.to_owned()]);
+    };
+    let raw = match scope {
+        WireScope::One(value) if value == ALL_WORKSPACES => {
+            return Ok(vec![ALL_WORKSPACES.to_owned()]);
+        }
+        WireScope::One(_) => {
+            return Err(rule::refused(
+                "invalid_workspace",
+                format!("rule `{id}` `workspace` must be `all` or a non-empty list of workspaces"),
+            ));
+        }
+        WireScope::Many(values) => values,
+    };
+    if raw.is_empty() {
+        return Err(rule::refused(
+            "invalid_workspace",
+            format!("rule `{id}` `workspace` cannot be empty"),
+        ));
+    }
+    if raw.len() == 1 && raw[0] == ALL_WORKSPACES {
+        return Ok(vec![ALL_WORKSPACES.to_owned()]);
+    }
+    if raw.iter().any(|item| item == ALL_WORKSPACES) {
+        return Err(rule::refused(
+            "invalid_workspace",
+            format!("rule `{id}` `workspace` cannot combine `all` with named workspaces"),
+        ));
+    }
+    let mut workspaces = Vec::with_capacity(raw.len());
+    for ws in raw {
+        if !bounded_identifier(&ws) {
+            return Err(rule::refused(
+                "invalid_workspace",
+                format!(
+                    "rule `{id}` names invalid workspace `{ws}` \
+                     (use `all` or 1-96 ASCII letters, digits, hyphens or underscores)"
+                ),
+            ));
+        }
+        if !workspaces.contains(&ws) {
+            workspaces.push(ws);
+        }
+    }
+    Ok(workspaces)
+}
+
+fn validate_rule_about(
+    id: &str,
+    raw: Vec<String>,
+    known: &HashSet<&str>,
+    declared: &[HouseSubject],
+) -> Result<Vec<String>, Error> {
+    if raw.is_empty() || raw.len() > MAX_RULE_SUBJECTS {
+        return Err(rule::refused(
+            "invalid_rule",
+            format!("rule `{id}` `about` must name 1 to {MAX_RULE_SUBJECTS} subjects"),
+        ));
+    }
+    let mut about = Vec::with_capacity(raw.len());
+    for subject in raw {
+        if !known.contains(subject.as_str()) {
+            let message = if declared.is_empty() {
+                format!(
+                    "rule `{id}` names undeclared subject `{subject}`; \
+                     declare subjects in the catalog's `subjects` list"
+                )
+            } else {
+                let names = declared
+                    .iter()
+                    .map(|item| item.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(
+                    "rule `{id}` names undeclared subject `{subject}`; declared subjects: {names}"
+                )
+            };
+            return Err(rule::refused("unknown_subject", message));
+        }
+        if !about.contains(&subject) {
+            about.push(subject);
+        }
+    }
+    Ok(about)
+}
+
+fn validate_rule_refs(id: &str, field: &str, raw: Vec<String>) -> Result<Vec<String>, Error> {
+    let mut refs = Vec::with_capacity(raw.len());
+    for target in raw {
+        if !bounded_identifier(&target) {
+            return Err(rule::refused(
+                "invalid_rule",
+                format!("rule `{id}` `{field}` names invalid rule id `{target}`"),
+            ));
+        }
+        if target == id {
+            return Err(rule::refused(
+                "invalid_rule",
+                format!("rule `{id}` `{field}` cannot name itself"),
+            ));
+        }
+        if !refs.contains(&target) {
+            refs.push(target);
+        }
+    }
+    Ok(refs)
+}
+
+fn text(value: &str, field: &str, code: &'static str) -> Result<String, Error> {
     let trimmed = value.trim();
     if trimmed.is_empty() || trimmed.len() > MAX_TEXT_LEN {
         return Err(rule::refused(
-            "invalid_class",
+            code,
             format!("{field} must hold 1-{MAX_TEXT_LEN} bytes"),
         ));
     }
@@ -224,6 +669,9 @@ fn invalid(error: serde_json::Error) -> Error {
 fn unknown_version(seen: &str) -> Error {
     rule::refused(
         "unknown_grants_version",
-        format!("grants file version {seen} is not supported; this build reads version {VERSION}"),
+        format!(
+            "house catalog version {seen} is not supported; \
+             this build reads version {VERSION_ONE} or {VERSION_TWO}"
+        ),
     )
 }
