@@ -53,7 +53,7 @@ A permit that serves a decision names the grant class it serves and is rendered 
 
 ### Consequences
 
-- Withdrawing a standing grant withdraws its permissions at the next apply.
+- Withdrawing a standing grant withdraws its generated permissions at the next valid, confirmed apply. If it was the permit's final matching standing grant, the operator removes the permit in the same catalog edit; otherwise validation refuses the catalog and the old file remains on disk until a valid apply.
 - A permission cannot be given to a rank that holds no standing grant for the act, and a day grant brings no permission with it.
 - Cost: an act granted for a day still meets the host's prompt, which is the friction this feature exists to remove, kept for day grants on purpose. A permit with no class is tied to nothing, and only the operator's reading of the diff judges it.
 

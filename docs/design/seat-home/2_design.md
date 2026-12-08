@@ -37,7 +37,7 @@ Facts about the two providers are from their public documentation, read on 2026-
 | `tools` | MCP tools, each a server name and a tool name | Some granted acts are tool calls, not shell commands |
 | `source` | Where and when the operator gave it | The same field a grant and a rule have |
 
-- **A permit follows standing authority.** A permit that names a `class` is rendered for a rank only where the catalog's standing entries give that rank the class in that workspace: the built-in defaults, the house grants and the house withholds in the same file. Withdrawing the grant withdraws the permission at the next apply. `house check` refuses a permit whose class none of its ranks holds anywhere it names (`permit_without_grant`).
+- **A permit follows standing authority.** A permit that names a `class` is rendered for a rank only where the catalog's standing entries give that rank the class in that workspace: the built-in defaults, the house grants and the house withholds in the same file. `house check` refuses a permit whose class none of its ranks holds anywhere it names (`permit_without_grant`). When withdrawing the final matching standing grant, the operator must remove that permit in the same catalog edit; otherwise check and apply refuse the catalog. If another target still holds the class, the permit may remain and is no longer rendered for the withdrawn target. The operator then previews and confirms apply to remove the obsolete generated permission. Until a valid apply, the old file remains on disk.
 - **A permit grants nothing.** A command that runs without a prompt is not a decision the seat may make. `request settle` and `grant check` read grants and withholds only, as today.
 - **A prefix is narrow.** `house check` refuses a prefix of one word, a prefix whose first word is a shell, an interpreter or a remote runner, a word that is an environment assignment, and any wildcard (`permit_too_broad`). The set of refused first words is a starting list in the code, not a house setting.
 - **No class is needed for a seat's own tools.** Reading mail and listing rules serve no decision. Such a permit leaves `class` out and is rendered for every rank it names.
@@ -273,7 +273,7 @@ On 2026-11-23 the operator chose, for a command the host's auto mode refuses, to
 | --- | --- |
 | A prose rule for the auto-mode classifier | Literal command prefixes and tool names. Formation writes no auto-mode key. The provider reads classifier configuration only from user-level, managed and command-line settings, and Formation writes none of those |
 | One rule for every session on the host | A list per rank and workspace, in that rank's home |
-| A permission with no tie to authority | A permit that names a class exists only while a standing grant gives the rank that class |
+| A permission with no tie to authority | A permit that names a class is rendered only where standing authority gives the rank that class |
 
 **What stays in force.**
 
@@ -322,7 +322,7 @@ If stage 0 shows that the permits remove few of the refusals, the next step is o
 
 | Result | Check |
 | --- | --- |
-| A permission follows its grant | With a permit naming a class and the standing grant removed from the catalog, apply's output removes the permit's lines from that rank's home |
+| A permission follows its grant | Start with an applied permit scoped to one class, rank and workspace, with one matching standing grant and a unique generated allow. Remove the grant alone: `house check` and apply refuse `permit_without_grant`, leaving the old file unchanged. Remove the permit in the same catalog edit as the grant: check succeeds, an unconfirmed apply shows the old allow as a removal and writes nothing, and a confirmed apply removes it from the generated file. Also verify that a permit with another matching target may remain while apply removes its allow from the withdrawn target's home |
 | A day grant changes no file | After a seat enters a day grant for a class a permit names, `home apply` on the unchanged catalog reports nothing to change |
 | A broad prefix is refused | A catalog with a one-word prefix, or one that begins with a shell, is refused whole by `house check` |
 | Nothing is written without the operator | `home apply` without `--confirm` leaves every file and the receipt unchanged. Run inside a provider session it is refused |
