@@ -125,20 +125,20 @@ goldens:
 		UPDATE_GOLDENS=$(if $(UPDATE),1,0) $(CARGO) test -p $(BINARY) --test request $(LOCKED) request_routing_golden; \
 	fi
 
-# The constellation standards this repo adopted are vendored under
-# docs/standards/ by operations/scripts/sync-standards.sh, which also writes
-# check.sh. Until then this warns and passes, so a fresh copy of the template
-# builds; with STANDARDS_STRICT=1 (set in CI) a missing vendor fails.
+# The standards this repo adopted are vendored under docs/standards/ by
+# `canon sync`, from the set declared in canon.toml. Until then this warns and
+# passes, so a fresh copy of the template builds; with STANDARDS_STRICT=1 (set
+# in CI) a missing vendor fails.
 standards-check:
 	@if [ -f docs/standards/check.sh ]; then \
 		sh docs/standards/check.sh; \
 	elif [ "$(STANDARDS_STRICT)" = "1" ]; then \
 		echo "error: standards not vendored yet (no docs/standards/check.sh)." >&2; \
-		echo "       from the constellation root: operations/scripts/sync-standards.sh --adopt STD-01,STD-02,STD-03,STD-04,STD-05,STD-06,STD-08,STD-09 <this repo>" >&2; \
+		echo "       from the repository root: canon fetch && canon sync" >&2; \
 		exit 1; \
 	else \
 		echo "warning: standards not vendored yet (no docs/standards/check.sh); skipping." >&2; \
-		echo "         from the constellation root: operations/scripts/sync-standards.sh --adopt STD-01,STD-02,STD-03,STD-04,STD-05,STD-06,STD-08,STD-09 <this repo>" >&2; \
+		echo "         from the repository root: canon fetch && canon sync" >&2; \
 	fi
 
 # Pre-handoff gate for agents: no compile, and every parity check CI runs
@@ -158,6 +158,7 @@ feature-board:
 	python3 scripts/generate-feature-board.py
 
 ci-fast: fmt-check structure standards-check docs-check
+	sh scripts/test-standards-recovery.sh
 
 ci-lint: clippy deny
 
