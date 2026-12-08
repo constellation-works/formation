@@ -13,8 +13,8 @@ const MAX_BYTES: u64 = 256 * 1024;
 /// Validate a version 1 or 2 house catalog on stdin offline (maximum 256 KiB).
 #[derive(Args)]
 #[command(after_help = "\
-Validates a house catalog offline without opening a room or roster, with the same refusals as
-`formation house load`.
+Validates catalog structure offline without opening a room or roster. Loading also checks that
+named seats exist in the applied roster.
 
 Example:
   formation house check < catalog.json")]

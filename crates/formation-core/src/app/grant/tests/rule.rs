@@ -147,7 +147,7 @@ fn malformed_v2_rules_and_subjects_refuse_with_expected_codes() {
         ),
         (
             r#"{"version":2,"subjects":[{"name":"drain","covers":"x"}],"rules":[
-                {"id":"r1","to":["boss"],"about":["drain"],"rule":"One.","source":"s"}
+                {"id":"r1","to":["bad seat!"],"about":["drain"],"rule":"One.","source":"s"}
             ]}"#,
             "unknown_rank",
         ),

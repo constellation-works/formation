@@ -322,7 +322,7 @@ fn house_load_replaces_all_four_and_supports_v1_and_grant_load_alias() {
 }
 
 #[test]
-fn house_check_validates_offline_with_the_same_refusals_as_load() {
+fn house_check_and_load_share_structural_refusals() {
     let (root, room) = setup_room();
     let ok_bytes = serde_json::to_vec(&catalog_v2()).unwrap();
     let check_human = run(&root, &["house", "check"], Some(&ok_bytes));
@@ -347,6 +347,12 @@ fn house_check_validates_offline_with_the_same_refusals_as_load() {
     let refused = [
         (json!({"version": 3}), "unknown_grants_version"),
         (json!({"version": 1, "rules": []}), "invalid_grants_file"),
+        (
+            json!({"version": 1, "grants": [{
+                "effect": "grant", "to": "bad seat!", "class": "direction", "source": "s"
+            }]}),
+            "unknown_holder",
+        ),
         (
             json!({
                 "version": 2,
@@ -397,7 +403,7 @@ fn house_check_validates_offline_with_the_same_refusals_as_load() {
                 "subjects": [{"name": "drain", "covers": "x"}],
                 "rules": [{
                     "id": "bad-rank",
-                    "to": ["admiral"],
+                    "to": ["bad seat!"],
                     "about": ["drain"],
                     "rule": "One.",
                     "source": "s"
@@ -463,6 +469,87 @@ fn house_check_validates_offline_with_the_same_refusals_as_load() {
         err_code(&root, &["house", "check"], Some(&oversized)),
         "house_input"
     );
+}
+
+#[test]
+fn named_seats_are_checked_against_the_roster_only_on_load() {
+    let (root, room) = setup_room();
+    let mut catalog = catalog_v2();
+    catalog["grants"][0]["to"] = json!("site-capt");
+    catalog["rules"][0]["to"] = json!(["site-capt"]);
+    let bytes = serde_json::to_vec(&catalog).unwrap();
+    assert!(
+        run(&root, &["house", "check"], Some(&bytes))
+            .status
+            .success()
+    );
+    assert!(house_load(&root, &room, &catalog).status.success());
+
+    let v1 = json!({"version": 1, "grants": catalog["grants"]});
+    let v1_bytes = serde_json::to_vec(&v1).unwrap();
+    assert!(
+        run(&root, &["house", "check"], Some(&v1_bytes))
+            .status
+            .success()
+    );
+    assert!(house_load(&root, &room, &v1).status.success());
+
+    let (other, other_room) = setup_room();
+    assert!(
+        house_load(&other, &other_room, &catalog_v2())
+            .status
+            .success()
+    );
+    let mut without_seat = roster();
+    without_seat["seats"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|seat| seat["name"] != "site-capt");
+    let roster_bytes = serde_json::to_vec(&without_seat).unwrap();
+    assert!(
+        run(
+            &other,
+            &["roster", "apply", "--room", &other_room],
+            Some(&roster_bytes)
+        )
+        .status
+        .success()
+    );
+    let rules_before = ok_json(&other, &["rule", "list", "--room", &other_room, "--json"]);
+    let grants_before = ok_json(&other, &["grant", "list", "--room", &other_room, "--json"]);
+    for document in [&catalog, &v1] {
+        let input = serde_json::to_vec(document).unwrap();
+        assert_eq!(
+            err_code(
+                &other,
+                &["house", "load", "--room", &other_room, "--as", "0-chief"],
+                Some(&input)
+            ),
+            "unknown_holder"
+        );
+    }
+    catalog["grants"][0]["to"] = json!("chief");
+    let rule_only = serde_json::to_vec(&catalog).unwrap();
+    assert_eq!(
+        err_code(
+            &other,
+            &["house", "load", "--room", &other_room, "--as", "0-chief"],
+            Some(&rule_only)
+        ),
+        "unknown_rank"
+    );
+    assert_eq!(
+        ok_json(&other, &["rule", "list", "--room", &other_room, "--json"]),
+        rules_before
+    );
+    assert_eq!(
+        ok_json(&other, &["grant", "list", "--room", &other_room, "--json"]),
+        grants_before
+    );
+    let reloaded = house_load(&other, &other_room, &catalog_v2());
+    assert!(reloaded.status.success());
+    let result: Value = serde_json::from_slice(&reloaded.stdout).unwrap();
+    assert_eq!(result["unchanged"], true);
 }
 
 #[test]
