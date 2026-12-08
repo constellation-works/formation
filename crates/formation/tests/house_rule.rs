@@ -655,6 +655,36 @@ fn house_check_and_load_share_structural_refusals() {
 }
 
 #[test]
+fn admiral_targets_are_refused_as_reserved_not_as_a_roster_gap() {
+    let (root, room) = setup_room();
+    let grant = json!({"version": 2, "grants": [{
+        "effect": "grant", "to": "admiral", "class": "direction", "source": "s"
+    }]});
+    let rule = json!({
+        "version": 2,
+        "subjects": [{"name": "drain", "covers": "x"}],
+        "rules": [{
+            "id": "admiral-rank", "to": ["admiral"], "about": ["drain"],
+            "rule": "One.", "source": "s"
+        }]
+    });
+    for (document, code) in [(grant, "unknown_holder"), (rule, "unknown_rank")] {
+        let bytes = serde_json::to_vec(&document).unwrap();
+        let load = ["house", "load", "--room", &room, "--as", "0-chief"];
+        for args in [&["house", "check"][..], &load[..]] {
+            let out = run(&root, args, Some(&bytes));
+            assert_eq!(out.status.code(), Some(1), "{args:?}");
+            let doc: Value = serde_json::from_slice(&out.stderr).unwrap();
+            assert_eq!(doc["code"], code, "{args:?}");
+            let message = doc["error"].as_str().unwrap();
+            assert!(message.contains("reserved"), "{args:?}: {message}");
+            assert!(message.contains("name a rank"), "{args:?}: {message}");
+            assert!(!message.contains("applied roster"), "{args:?}: {message}");
+        }
+    }
+}
+
+#[test]
 fn named_seats_are_checked_against_the_roster_only_on_load() {
     let (root, room) = setup_room();
     let mut catalog = catalog_v2();
