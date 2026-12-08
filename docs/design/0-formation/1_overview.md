@@ -3,7 +3,7 @@ title: "Overview: session formations"
 id: DS-00
 owner: claude
 created_date: 2026-11-15
-updated_date: 2026-12-06
+updated_date: 2026-12-08
 status: Accepted
 feature: 0-formation
 doc_role: overview
@@ -53,6 +53,7 @@ of its own, mapped here once. Stage and next step are on the
 | | [seat-folder](../seat-folder/1_overview.md) | A folder in the room for the files a seat keeps between turns | 2026-11-27 |
 | Who may decide | [delegated-authority](../delegated-authority/1_overview.md) | Authority as a record the admiral changes with one command, and the list of what no seat may settle | 2026-11-27 |
 | | [rule-catalog](../rule-catalog/1_overview.md) | The admiral's standing directions on how seats act, as typed rules beside the grants (proposal) | 2026-12-07 |
+| | [seat-home](../seat-home/1_overview.md) | A standing launch folder per rank and workspace, with permission, MCP and instruction files rendered from the house catalog (proposal) | 2026-12-08 |
 | How seats talk | [shift-messaging](../shift-messaging/1_overview.md) | Durable seat mail between providers, delivered by host hooks | 2026-11-24 |
 | | [watch](../watch/1_overview.md) | The watch set a room keeps, one reader with standbys | 2026-11-26 |
 | | [mail-log](../mail-log/1_overview.md) | Reading every envelope in a room, threads and one status screen | 2026-11-27 |
