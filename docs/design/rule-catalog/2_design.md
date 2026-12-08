@@ -19,7 +19,7 @@ related_artifacts: []
 
 [Overview](1_overview.md) · [Decisions](4_decisions.md) · [House file migration](references/house-migration.md)
 
-The operator approved this design on 2026-12-07. Stage 1 is built and stages 2 and 3 are not ([§11](#11-build)). Each section answers one question, gives one recommendation and says what was passed over. The commands and file shapes follow [delegated authority](../delegated-authority/2_design.md), which this design extends and does not replace.
+The operator approved this design on 2026-12-07. Stage 1 has shipped; stages 2 and 3 are future work ([§11](#11-build)). Each section answers one question, gives one recommendation and says what was passed over. The commands and file shapes follow [delegated authority](../delegated-authority/2_design.md), which this design extends and does not replace.
 
 ## 1. What a rule is
 
@@ -105,7 +105,7 @@ The grants file becomes the house catalog at version 2. A version 1 file still l
 - **A rule's `workspace`** is a list of workspace names, or `all`. Left out, it is `all`. The first three rules above hold in every workspace. The fourth holds in two, where it replaces the first for captains; the chief and every other captain keep the first. The stage-1 load stores the `instead_of` and `beside` links above; their reference and overlap checks run from stage 2 (§11).
 - **A subject** has a `name` and `covers`, with an optional `class` from stage 3 (§11). Naming a class shows the subject's rules wherever that class is listed for a seat (§5). An unknown subject in a rule is refused, so a misspelling fails instead of hiding a rule from the overlap check.
 - **The skill ships no subjects and no rules.** Both are the house's. A house with no catalog has no rules, and every command reports an empty list.
-- **One load.** `formation house load --room <room>` reads the file from standard input and replaces the room's house grants, classes, subjects and rules together. `formation grant load` stays as the same command under its old name for one minor version and is then removed.
+- **One load.** `formation house load --room <room>` reads the file from standard input and replaces the room's house grants, classes, subjects and rules together. `formation grant load` remains as a compatibility alias for the same command.
 - **Refused whole, changing nothing:** everything a grants file is refused for today, and for rules: a duplicate id (`rule_exists`), an unknown subject or rank (`unknown_subject`, `unknown_rank`), a `rule` over 240 characters or spanning lines (`rule_too_long`), a `supersedes`, `instead_of` or `beside` naming an id the file does not explain (§6), a replacement whose scope does not fit its word (`rule_scope_mismatch`, §6), and an unresolved overlap (`rule_overlap_unresolved`).
 
 ```sh
@@ -228,18 +228,18 @@ The migration is the operator's change in his own repository: the catalog gains 
 
 ## 10. Compatibility
 
-- A version 1 grants file loads unchanged through either command name.
+- Version 1 grants files remain accepted unchanged through `formation house load` and its `formation grant load` compatibility alias.
 - Rules, subjects and the retired list are new tables added by append-only schema steps. An older room file upgrades in place.
 - A room with no applied roster refuses `rule` commands with `no_roster`, as it refuses `grant`.
 - A day's formation closes with its room, so no running seat holds a card from before the change.
 
 ## 11. Build
 
-One stage at a time. Each is usable before the next.
+Stage 1 has shipped. Stages 2 and 3 are future work; each stage is usable before the next.
 
-1. **The catalog and the lists.** Version 2 of the file, `house load` and `house check`, `rule list` and `rule show`, the seat card line and the first-turn step. The operator's migration follows this stage.
-2. **Day rules and the overlap check.** `rule add` and `rule retire`, the refusal, mail on a change, the chief's log and the close-out step.
-3. **Rules beside classes.** Subjects that name a class, and their rules in `grant list --seat` and `grant check`.
+1. **Shipped — the catalog and the lists.** Version 2 of the file, `house load` and `house check`, `rule list` and `rule show`, the seat card line and the first-turn step. The operator's house-file migration is an operational follow-up to this stage.
+2. **Future — day rules and the overlap check.** `rule add` and `rule retire`, the refusal, mail on a change, the chief's log and the close-out step.
+3. **Future — rules beside classes.** Subjects that name a class, and their rules in `grant list --seat` and `grant check`.
 
 ## 12. Verification
 
