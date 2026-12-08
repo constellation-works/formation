@@ -49,7 +49,7 @@ env -u FORMATION_ROOM formation mail who
      `record` ID (`null` if it has no record), plus `routes` as `from`/`to` seat pairs (`[]` if none).
    - Apply it with `formation roster apply --room "$group" --json < roster.json`. This stores
      the roster in the room; a check alone does not apply it or grant authority.
-   - Formation Rule 1 still applies: the roster grants no routes. Antigravity idle wake and blocking-request desktop notifications are unavailable until qualified on that host.
+   - Formation Rule 1 still applies: the roster grants no routes. Antigravity wake and notification limits are in [Antigravity mechanics](provider-antigravity.md).
    - If a seat or unit is added later, edit this file and apply the full roster again.
 6. When the house file names a grants file, load it now that the roster is applied: `FORMATION_FORMAT=json formation grant load --room "$group" < <grants file>`.
    - The load stores the file's standing grants and withholds as house entries and adds the file's classes. It replaces the house entries and house classes an earlier load stored, leaves the room's day grants alone, and changes nothing when the file is already loaded.
