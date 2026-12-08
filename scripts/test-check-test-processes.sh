@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Negative-case self-test for scripts/check-test-processes.sh: a bare spawn or
 # status fails the gate and names the file, while the same child started through
-# SpawnedChild passes, and a count below baseline is accepted with a note.
+# SpawnedChild passes, and a count below baseline is accepted with a note. A
+# scanner error, a missing scanner and an invalid baseline fail the gate, and a
+# valid zero-match result passes through the grep fallback too.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -72,4 +74,120 @@ if ! printf '%s' "$output" | grep -Fq 'mail.rs has 25 bare-spawn lines (baseline
   exit 1
 fi
 
-printf '%s\n' 'test-processes self-test: bare/status, owned and ratchet-down cases passed'
+# The cases below each use their own fixtures, so no file from above leaks in.
+# They run the guard with a cleared environment and only the PATH they set, so
+# a shell function named rg or grep cannot stand in for a missing scanner.
+bash_bin=$(type -P bash)
+guard_status=0
+
+# link_tools <dir> <tool>...: a directory holding only the named real tools, so
+# a case decides which scanners the guard can find.
+link_tools() {
+  local dir="$1" tool real
+  shift
+  mkdir "$dir"
+  for tool in "$@"; do
+    real=$(type -P "$tool") || { printf 'self-test: cannot find %s\n' "$tool" >&2; exit 1; }
+    ln -s "$real" "$dir/$tool"
+  done
+}
+
+# run_guard <label> <PATH> <test dir> <baseline>: records the guard's exit
+# status, stdout and stderr under $scratch/<label>.
+run_guard() {
+  local label="$1" path="$2" dir="$3" base="$4"
+  guard_status=0
+  env -i PATH="$path" CHECK_TEST_PROCESSES_TEST_DIR="$dir" CHECK_TEST_PROCESSES_BASELINE="$base" \
+    "$bash_bin" "$check" >"$scratch/$label.out" 2>"$scratch/$label.err" || guard_status=$?
+}
+
+# expect_reject <label> <status> <word>...: the guard exited <status>, wrote
+# nothing to stdout, and named each word on stderr.
+expect_reject() {
+  local label="$1" want="$2" word
+  shift 2
+  if [[ "$guard_status" -ne "$want" ]]; then
+    printf '%s: expected exit %s, got %s: %s\n' "$label" "$want" "$guard_status" "$(cat "$scratch/$label.err")" >&2
+    exit 1
+  fi
+  if [[ -s "$scratch/$label.out" ]]; then
+    printf '%s: expected empty stdout, got %q\n' "$label" "$(cat "$scratch/$label.out")" >&2
+    exit 1
+  fi
+  for word in "$@"; do
+    if ! grep -Fq "$word" "$scratch/$label.err"; then
+      printf '%s: expected %q in: %s\n' "$label" "$word" "$(cat "$scratch/$label.err")" >&2
+      exit 1
+    fi
+  done
+}
+
+# expect_ok <label>: the guard exited 0 and printed the clean line.
+expect_ok() {
+  local label="$1"
+  if [[ "$guard_status" -ne 0 ]] || ! grep -Fxq 'test-processes: ok' "$scratch/$label.out"; then
+    printf '%s: expected exit 0 and ok, got %s: %s\n' "$label" "$guard_status" "$(cat "$scratch/$label.err")" >&2
+    exit 1
+  fi
+}
+
+# A ripgrep read error (exit 2) fails the gate even though the fixture has no
+# bare spawn to count, and the clean line never prints.
+mkdir -p "$scratch/rg-error/tests" "$scratch/bin-rg-error"
+printf '#!/bin/sh\necho "rg: read error" >&2\nexit 2\n' > "$scratch/bin-rg-error/rg"
+chmod +x "$scratch/bin-rg-error/rg"
+printf 'admiral.rs 0\n' > "$scratch/rg-error/baseline.txt"
+printf '%s\n' 'let child = SpawnedChild::spawn(&mut cmd);' > "$scratch/rg-error/tests/admiral.rs"
+run_guard rg-error "$scratch/bin-rg-error:$PATH" "$scratch/rg-error/tests" "$scratch/rg-error/baseline.txt"
+expect_reject rg-error 1 'could not scan' admiral.rs
+
+# The same read error from the grep fallback (no rg on PATH) fails the gate.
+mkdir -p "$scratch/grep-error/tests"
+link_tools "$scratch/bin-grep-error" basename dirname awk
+printf '#!/bin/sh\necho "grep: read error" >&2\nexit 2\n' > "$scratch/bin-grep-error/grep"
+chmod +x "$scratch/bin-grep-error/grep"
+printf 'admiral.rs 0\n' > "$scratch/grep-error/baseline.txt"
+printf '%s\n' 'let child = SpawnedChild::spawn(&mut cmd);' > "$scratch/grep-error/tests/admiral.rs"
+run_guard grep-error "$scratch/bin-grep-error" "$scratch/grep-error/tests" "$scratch/grep-error/baseline.txt"
+expect_reject grep-error 1 'could not scan' admiral.rs
+
+# With neither scanner on PATH the gate fails instead of counting zero.
+mkdir -p "$scratch/no-scanner/tests"
+link_tools "$scratch/bin-none" basename dirname awk
+printf 'admiral.rs 0\n' > "$scratch/no-scanner/baseline.txt"
+printf '%s\n' 'let child = SpawnedChild::spawn(&mut cmd);' > "$scratch/no-scanner/tests/admiral.rs"
+run_guard no-scanner "$scratch/bin-none" "$scratch/no-scanner/tests" "$scratch/no-scanner/baseline.txt"
+expect_reject no-scanner 1 'could not scan' admiral.rs
+
+# A valid zero-match result passes through the grep fallback: its exit 1 is
+# "no match", not an error.
+mkdir -p "$scratch/grep-zero/tests"
+link_tools "$scratch/bin-grep" basename dirname awk grep
+printf 'admiral.rs 0\n' > "$scratch/grep-zero/baseline.txt"
+printf '%s\n' 'let child = SpawnedChild::spawn(&mut cmd);' > "$scratch/grep-zero/tests/admiral.rs"
+run_guard grep-zero "$scratch/bin-grep" "$scratch/grep-zero/tests" "$scratch/grep-zero/baseline.txt"
+expect_ok grep-zero
+
+# Duplicate baseline rows fail before comparison, even for a file with a real
+# bare spawn, where the old arithmetic path printed the clean line.
+mkdir -p "$scratch/duplicate/tests"
+printf 'demo.rs 0\ndemo.rs 0\n' > "$scratch/duplicate/baseline.txt"
+printf '%s\n' 'Command::new("true").spawn().unwrap();' > "$scratch/duplicate/tests/demo.rs"
+run_guard duplicate "$PATH" "$scratch/duplicate/tests" "$scratch/duplicate/baseline.txt"
+expect_reject duplicate 1 'duplicates demo.rs'
+
+# A baseline count that is not a decimal number fails before comparison.
+mkdir -p "$scratch/bad-count/tests"
+printf 'demo.rs x\n' > "$scratch/bad-count/baseline.txt"
+printf '%s\n' 'Command::new("true").spawn().unwrap();' > "$scratch/bad-count/tests/demo.rs"
+run_guard bad-count "$PATH" "$scratch/bad-count/tests" "$scratch/bad-count/baseline.txt"
+expect_reject bad-count 1 'invalid count x'
+
+# A baseline row with no count fails, even where the fixture has no matches.
+mkdir -p "$scratch/short-row/tests"
+printf 'demo.rs\n' > "$scratch/short-row/baseline.txt"
+printf '%s\n' 'let child = SpawnedChild::spawn(&mut cmd);' > "$scratch/short-row/tests/demo.rs"
+run_guard short-row "$PATH" "$scratch/short-row/tests" "$scratch/short-row/baseline.txt"
+expect_reject short-row 1 'is not <file> <count>'
+
+printf '%s\n' 'test-processes self-test: bare/status, owned, ratchet-down, scanner-error and baseline cases passed'
