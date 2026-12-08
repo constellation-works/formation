@@ -8,7 +8,7 @@ status: Accepted
 feature: rule-catalog
 doc_role: overview
 stage: building
-next: The operator migrates the house file; then stage 2, day rules and the overlap check.
+next: Stage 1 shipped; migrate the house file, then build stage 2's day rules and overlap check.
 type: design
 summary: The admiral's standing directions on how seats act become typed rules beside the grants, in one house catalog, with a scope, a subject, a source and visible supersession.
 tags: [rule-catalog]
@@ -21,7 +21,7 @@ related_artifacts: []
 
 A grant records who may decide. A **rule** records how a seat acts: a standing direction of the admiral's, with the seats and workspaces it binds, the subject it is about, where he gave it and what it replaces. Rules live beside the grants in one house catalog, and a seat lists the rules that bind it with one command.
 
-The operator asked for this design and approved it on 2026-12-07. Stage 1 of three is built: the version 2 catalog, its load and check, and the rule lists.
+The operator asked for this design and approved it on 2026-12-07. Stage 1 of three is shipped: the version 2 catalog, its load and check, and the rule lists. Stages 2 and 3 remain future work.
 
 [Design](2_design.md) · [Decisions](4_decisions.md) · [House file migration](references/house-migration.md)
 
@@ -43,7 +43,7 @@ A direction in prose has no id, no scope and no link to what it replaced. Three 
 | --- | --- |
 | Rule | One standing direction on how seats act: a one-sentence statement, the seats it binds, its subject, its source |
 | Subject | What a rule is about, from a short list the house declares. Rules that share a subject are the ones that can conflict |
-| House catalog | The operator's file that holds the standing grants, the standing rules and the house's classes and subjects. Today's grants file, one version on |
+| House catalog | The operator's version 2 file for standing grants, rules, classes and subjects; version 1 grants files remain loadable |
 | Day rule | A rule entered during a shift. It ends with the room unless the operator keeps it by a change to the house catalog |
 | Supersede | A new rule names the rule it replaces. The old one stops applying, and each seat it bound is told |
 | Instead of | A rule for fewer workspaces or seats names a wider rule it replaces there. The wider rule stays in force everywhere else |

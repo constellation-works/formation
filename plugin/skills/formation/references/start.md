@@ -51,7 +51,7 @@ env -u FORMATION_ROOM formation mail who
      the roster in the room; a check alone does not apply it or grant authority.
    - Formation Rule 1 still applies: the roster grants no routes. Antigravity wake and notification limits are in [Antigravity mechanics](provider-antigravity.md).
    - If a seat or unit is added later, edit this file and apply the full roster again.
-6. When the house file names a house catalog (or version 1 grants file), load it now that the roster is applied: `FORMATION_FORMAT=json formation house load --room "$group" < <house catalog>`.
+6. When the house file names a house catalog, load it now that the roster is applied with the primary command: `FORMATION_FORMAT=json formation house load --room "$group" < <house catalog>`. It also accepts version 1 grants files for compatibility; `formation grant load` remains a compatibility alias for version 1 and version 2 inputs.
    - The load replaces the room's house classes, subjects, grants and rules together, leaves day grants alone, and changes nothing when the catalog is already loaded.
    - A standing grant or rule changes only through that catalog, which the admiral approves as a diff.
    - A catalog cannot grant `grant` or `credentials`, change a built-in catalog class, name an unknown version, or carry a malformed rule or undeclared subject. A nonempty `remove_classes` list is refused whole, even one naming a house class: omit the class to withdraw it. A refusal is JSON on stderr; report its `code` and continue without the catalog.

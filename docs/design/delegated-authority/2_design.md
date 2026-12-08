@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-06
+updated_date: 2026-12-08
 status: Accepted
 feature: delegated-authority
 doc_role: design
@@ -69,9 +69,9 @@ formation grant check --seat <seat> --class <class> [--workspace <workspace>]
 - **`withhold` narrows a default.** It is how a direction that takes a default away is recorded, such as one that leaves landing in a workspace to the admiral for a day: the same record as a grant, with the opposite effect.
 - **Who enters a grant.** The admiral from a terminal, or the seat in whose chat he said it. A grant entered by the seat that gains from it is marked `self-entered` in every list.
 - **A change is mailed.** `add`, `withhold` and `revoke` send one envelope to each joined seat whose reach changed, so no seat learns of it from a relay.
-- **Standing grants are a file.** The [house file](../role-reference/2_design.md#house-rules) names a grants file in the operator's own repository, in the grant's own fields. The chief loads it at start with `formation grant load`. A day grant becomes standing only by a change to that file, which the admiral approves as a diff. At close the chief lists the day's grants once and asks which to keep.
+- **Standing grants are a file.** The [house file](../role-reference/2_design.md#house-rules) names a grants file in the operator's own repository, in the grant's own fields. This design introduced the version 1 grants file, which the chief loaded at start with `formation grant load`. The current version 2 house catalog extends it with subjects and rules; `formation house load` is the primary command and `formation grant load` remains a compatibility alias. Version 1 files remain accepted. See the [rule-catalog overview](../rule-catalog/1_overview.md). A day grant becomes standing only by a change to the house catalog, which the admiral approves as a diff. At close the chief lists the day's grants once and asks which to keep.
 
-The grants file is a JSON document of version 1, read from standard input by `formation grant load --room <room>`:
+The original version 1 grants file is a JSON document, read from standard input. `formation grant load --room <room>` was the command when this design was written; the current `formation house load` command accepts the same version 1 format for compatibility:
 
 ```json
 {
@@ -251,7 +251,7 @@ The operator, 2026-11-27, in the advisor's chat, approved the scope as drafted. 
 0. **The rule, before any code.** The routing table above and a hand-kept grants table go into the operator's copy of the skill, so the next formation day already sends asks to the chief. The commands then replace the hand-keeping.
 1. **Classes, grants and the roster in the room.** The catalog file, roster version 2 and `roster apply`, the `grant` commands, the effective list, and the mail on a change. The authority reference keyed by class.
 2. **Requests.** The store, the commands and their refusals, mail on each change, `carry`. The request rule in the role files, the records reference, start and close-out.
-3. **Standing grants.** The grants file and `grant load`. In the operator's repository, the thirteen dated directions move into that file.
+3. **Standing grants.** The version 1 grants file and `grant load` alias. In the operator's repository, the thirteen dated directions move into that file; version 1 input remains compatible with the version 2 house catalog.
 4. **Notice.** The blocking announcement, per provider.
 
 ## Verification
