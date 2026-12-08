@@ -183,6 +183,26 @@ printf '%s\n' 'Command::new("true").spawn().unwrap();' > "$scratch/bad-count/tes
 run_guard bad-count "$PATH" "$scratch/bad-count/tests" "$scratch/bad-count/baseline.txt"
 expect_reject bad-count 1 'invalid count x'
 
+# A leading-zero baseline count fails closed before comparison: with 9 bare
+# spawns against a baseline of 08 the old octal arithmetic errored out of
+# both branches and printed the clean line, so the fixture exceeds the stated
+# baseline and the guard must exit 1 with empty stdout and no octal error.
+mkdir -p "$scratch/leading-zero/tests"
+printf 'demo.rs 08\n' > "$scratch/leading-zero/baseline.txt"
+for _ in $(seq 9); do
+  printf '%s\n' 'Command::new("true").spawn().unwrap();' >> "$scratch/leading-zero/tests/demo.rs"
+done
+run_guard leading-zero "$PATH" "$scratch/leading-zero/tests" "$scratch/leading-zero/baseline.txt"
+expect_reject leading-zero 1 'invalid count 08'
+if grep -Fq 'value too great for base' "$scratch/leading-zero.err"; then
+  printf 'leading-zero: octal arithmetic leaked into: %s\n' "$(cat "$scratch/leading-zero.err")" >&2
+  exit 1
+fi
+if grep -Fq 'test-processes: ok' "$scratch/leading-zero.out"; then
+  printf 'leading-zero: clean line must not print for a leading-zero baseline\n' >&2
+  exit 1
+fi
+
 # A baseline row with no count fails, even where the fixture has no matches.
 mkdir -p "$scratch/short-row/tests"
 printf 'demo.rs\n' > "$scratch/short-row/baseline.txt"

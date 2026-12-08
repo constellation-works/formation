@@ -25,8 +25,10 @@ if [[ ! -f "$baseline" ]]; then
   exit 1
 fi
 
-# Each row is `<file> <count>` with a decimal count, and a file appears once.
-# Checked before any comparison, so a bad row can never read as zero.
+# Each row is `<file> <count>` with a canonical decimal count (0 or
+# [1-9][0-9]*, never a leading-zero form like 08 or 010 that Bash would read
+# as octal), and a file appears once. Checked before any comparison, so a bad
+# row can never read as zero.
 validate_baseline() {
   local problems
   problems=$(awk '
@@ -35,7 +37,7 @@ validate_baseline() {
     }
     NF == 0 || $1 ~ /^#/ { next }
     NF != 2 { report("line " NR " is not <file> <count>"); next }
-    $2 !~ /^[0-9]+$/ { report("line " NR " has invalid count " $2 " for " $1); next }
+    $2 !~ /^(0|[1-9][0-9]*)$/ { report("line " NR " has invalid count " $2 " for " $1); next }
     ($1 in seen) { report("line " NR " duplicates " $1 " from line " seen[$1]); next }
     { seen[$1] = NR }
     END { print problems }
@@ -92,10 +94,12 @@ for file in "$test_dir"/*.rs; do
     continue
   fi
   expected=$(expected_for "$name")
-  if [[ "$count" -gt "$expected" ]]; then
+  # The 10# prefixes force decimal arithmetic: without them a leading-zero
+  # operand would read as octal (and 08/09 would error out of both branches).
+  if [[ "10#$count" -gt "10#$expected" ]]; then
     echo "test-processes: $name has $count bare-spawn lines (baseline $expected); start the child through support::SpawnedChild or record why the new call site is bounded" >&2
     fail=1
-  elif [[ "$count" -lt "$expected" ]]; then
+  elif [[ "10#$count" -lt "10#$expected" ]]; then
     echo "test-processes: $name has $count bare-spawn lines (baseline $expected); ratchet the baseline down to $count"
   fi
 done
