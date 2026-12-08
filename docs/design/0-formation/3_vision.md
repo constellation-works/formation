@@ -2,7 +2,7 @@
 title: "Vision: a channel that settles into its pathways"
 owner: claude
 created_date: 2026-11-16
-updated_date: 2026-12-06
+updated_date: 2026-12-07
 status: Draft
 feature: 0-formation
 doc_role: vision
