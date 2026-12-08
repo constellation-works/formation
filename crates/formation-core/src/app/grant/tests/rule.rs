@@ -12,7 +12,7 @@ use crate::app::grant::binding::{
     MAX_SEAT_BYTES, MAX_SEAT_RULES, format_seat_list, seat_rules, seat_size_warnings,
     unstaffed_workspaces,
 };
-use crate::app::grant::house;
+use crate::app::grant::house::{self, MAX_RULE_WORKSPACES};
 
 fn seat(name: &str, role: &str, workspace: Option<&str>) -> RosterSeat {
     RosterSeat {
@@ -119,6 +119,10 @@ fn version_two_catalog_validates_subjects_and_rules_offline_and_online() {
 #[test]
 fn malformed_v2_rules_and_subjects_refuse_with_expected_codes() {
     let over_240 = "a".repeat(241);
+    let over_workspaces = (1..=MAX_RULE_WORKSPACES + 1)
+        .map(|index| format!(r#""ws-{index:02}""#))
+        .collect::<Vec<_>>()
+        .join(",");
     let cases = [
         (
             r#"{"version":2,"subjects":[{"name":"bad name","covers":"x"}]}"#,
@@ -177,6 +181,15 @@ fn malformed_v2_rules_and_subjects_refuse_with_expected_codes() {
                 {"id":"r1","to":["chief"],"workspace":[],"about":["drain"],
                  "rule":"One.","source":"s"}
             ]}"#,
+            "invalid_workspace",
+        ),
+        (
+            &format!(
+                r#"{{"version":2,"subjects":[{{"name":"drain","covers":"x"}}],"rules":[
+                    {{"id":"r1","to":["chief"],"workspace":[{over_workspaces}],"about":["drain"],
+                     "rule":"One.","source":"s"}}
+                ]}}"#
+            ),
             "invalid_workspace",
         ),
     ];
@@ -342,4 +355,82 @@ fn seat_size_warnings_trigger_past_32_rules_or_8_kb() {
     assert_eq!(warnings[0].seat, "0-chief");
     assert_eq!(warnings[0].rules, MAX_SEAT_RULES);
     assert!(warnings[0].bytes > MAX_SEAT_BYTES);
+}
+
+#[test]
+fn rule_workspace_limit_accepts_max_and_size_warnings_match_group_width() {
+    let seats = roster();
+    let max_workspaces: Vec<String> = (1..=MAX_RULE_WORKSPACES)
+        .map(|index| format!("ws-{index:02}"))
+        .collect();
+    let max_ws_json = max_workspaces
+        .iter()
+        .map(|ws| format!(r#""{ws}""#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let doc = format!(
+        r#"{{"version":2,"subjects":[{{"name":"drain","covers":"x"}}],"rules":[
+            {{"id":"wide-rule","to":["chief"],"workspace":[{max_ws_json}],"about":["drain"],
+             "rule":"Short rule.","source":"s"}}
+        ]}}"#
+    );
+    let checked = house::check(doc.as_bytes()).expect("max workspace count checks offline");
+    assert_eq!(checked.rules, 1);
+    let loaded = house::decode(doc.as_bytes())
+        .expect("max workspace count decodes")
+        .validate(&seats)
+        .expect("max workspace count validates");
+    assert_eq!(loaded.rules[0].workspaces.len(), MAX_RULE_WORKSPACES);
+
+    // Multi-workspace width + scoped suppression produces the exact byte count of
+    // `format_seat_list`.
+    let ws_refs: Vec<&str> = max_workspaces.iter().map(String::as_str).collect();
+    let rules = vec![
+        rule_record(
+            1,
+            "global-drain",
+            &["chief"],
+            &["all"],
+            &["drain"],
+            "Start drains yourself.",
+            &[],
+        ),
+        rule_record(
+            2,
+            "multi-ws-drain",
+            &["chief"],
+            &ws_refs,
+            &["drain"],
+            "Coordinate multi-workspace drains.",
+            &["global-drain"],
+        ),
+    ];
+    let chief = seat_rules(&seats[0], &rules, None, None, false);
+    assert_eq!(chief.by_workspace.len(), MAX_RULE_WORKSPACES);
+    assert_eq!(chief.by_workspace[0].suppressed, ["global-drain"]);
+    let rendered = format_seat_list(&chief);
+    assert!(rendered.len() > MAX_SEAT_BYTES);
+    let warnings = seat_size_warnings(&seats, &rules);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].seat, "0-chief");
+    assert_eq!(warnings[0].rules, 2);
+    assert_eq!(warnings[0].bytes, rendered.len());
+
+    // Direct size-warning check stays bounded even on a wider synthetic RuleRecord.
+    let wide_names: Vec<String> = (1..=128).map(|index| format!("ws-{index:03}")).collect();
+    let wide_refs: Vec<&str> = wide_names.iter().map(String::as_str).collect();
+    let synthetic = vec![rule_record(
+        1,
+        "synthetic-wide",
+        &["chief"],
+        &wide_refs,
+        &["drain"],
+        "Short rule.",
+        &[],
+    )];
+    let synthetic_warnings = seat_size_warnings(&seats, &synthetic);
+    assert_eq!(synthetic_warnings.len(), 1);
+    assert_eq!(synthetic_warnings[0].seat, "0-chief");
+    assert_eq!(synthetic_warnings[0].rules, 1);
+    assert!(synthetic_warnings[0].bytes > MAX_SEAT_BYTES);
 }

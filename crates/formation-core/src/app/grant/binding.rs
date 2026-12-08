@@ -2,7 +2,7 @@
 
 use formation_store::contract::{RuleLifetime, RuleOrigin, RuleRecord, rfc3339};
 use formation_store::{Role, RosterSeat};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::house::RuleEntry;
 use super::rule::ALL_WORKSPACES;
@@ -121,6 +121,17 @@ pub struct RuleListWarning {
     pub bytes: usize,
 }
 
+struct ResolvedGroup<'a> {
+    workspace: &'a str,
+    rules: Vec<&'a RuleRecord>,
+    suppressed: Vec<&'a str>,
+}
+
+struct ResolvedSeat<'a> {
+    rules: Vec<&'a RuleRecord>,
+    by_workspace: Vec<ResolvedGroup<'a>>,
+}
+
 /// Format one rule as a single line for `formation rule list`.
 pub fn format_rule_line(rule: &RuleView) -> String {
     let about = rule.about.join(", ");
@@ -216,133 +227,25 @@ pub(super) fn seat_rules(
     about: Option<&str>,
     retired: bool,
 ) -> SeatRuleList {
-    let mut list = SeatRuleList {
+    let resolved = resolve_seat(seat, records, workspace, about, retired);
+    SeatRuleList {
         seat: seat.name.clone(),
         role: seat.role.clone(),
         workspace: seat.workspace.clone(),
         filter_workspace: workspace.map(str::to_owned),
         about: about.map(str::to_owned),
         retired,
-        rules: Vec::new(),
-        by_workspace: Vec::new(),
-    };
-
-    match seat.workspace.as_deref() {
-        Some(seat_ws) => {
-            let candidates: Vec<&RuleRecord> = match workspace {
-                None => records
-                    .iter()
-                    .filter(|record| {
-                        target_matches(&record.to, seat)
-                            && workspace_matches(&record.workspaces, seat_ws)
-                    })
-                    .collect(),
-                Some(ALL_WORKSPACES) => records
-                    .iter()
-                    .filter(|record| {
-                        target_matches(&record.to, seat)
-                            && record.workspaces.iter().any(|ws| ws == ALL_WORKSPACES)
-                    })
-                    .collect(),
-                Some(ws) if ws == seat_ws => records
-                    .iter()
-                    .filter(|record| {
-                        target_matches(&record.to, seat)
-                            && workspace_matches(&record.workspaces, seat_ws)
-                    })
-                    .collect(),
-                Some(ws) => records
-                    .iter()
-                    .filter(|record| {
-                        explicit_seat_target(&record.to, seat)
-                            && workspace_matches(&record.workspaces, ws)
-                    })
-                    .collect(),
-            };
-            list.rules = finalize(candidates, about, retired);
-        }
-        None => match workspace {
-            Some(ALL_WORKSPACES) => {
-                let candidates: Vec<&RuleRecord> = records
-                    .iter()
-                    .filter(|record| {
-                        target_matches(&record.to, seat)
-                            && record.workspaces.iter().any(|ws| ws == ALL_WORKSPACES)
-                    })
-                    .collect();
-                list.rules = finalize(candidates, about, retired);
-            }
-            Some(ws) => {
-                let candidates: Vec<&RuleRecord> = records
-                    .iter()
-                    .filter(|record| {
-                        target_matches(&record.to, seat)
-                            && workspace_matches(&record.workspaces, ws)
-                    })
-                    .collect();
-                list.rules = finalize(candidates, about, retired);
-            }
-            None => {
-                let global_candidates: Vec<&RuleRecord> = records
-                    .iter()
-                    .filter(|record| {
-                        target_matches(&record.to, seat)
-                            && record.workspaces.iter().any(|ws| ws == ALL_WORKSPACES)
-                    })
-                    .collect();
-                let global = resolve(global_candidates, retired);
-                list.rules = visible(&global, about);
-                let listed: HashSet<&str> =
-                    list.rules.iter().map(|rule| rule.id.as_str()).collect();
-
-                let mut named_workspaces = BTreeSet::new();
-                for record in records {
-                    if !target_matches(&record.to, seat) {
-                        continue;
-                    }
-                    for ws in &record.workspaces {
-                        if ws != ALL_WORKSPACES {
-                            named_workspaces.insert(ws.as_str());
-                        }
-                    }
-                }
-                for ws in named_workspaces {
-                    // Resolve the workspace against the wider rules too, so a scoped
-                    // `instead_of` exception replaces what it names in this workspace only.
-                    let ws_candidates: Vec<&RuleRecord> = records
-                        .iter()
-                        .filter(|record| {
-                            target_matches(&record.to, seat)
-                                && workspace_matches(&record.workspaces, ws)
-                        })
-                        .collect();
-                    let effective = resolve(ws_candidates, retired);
-                    let effective_ids: HashSet<&str> =
-                        effective.iter().map(|record| record.id.as_str()).collect();
-                    let suppressed: Vec<String> = list
-                        .rules
-                        .iter()
-                        .filter(|rule| !effective_ids.contains(rule.id.as_str()))
-                        .map(|rule| rule.id.clone())
-                        .collect();
-                    let own: Vec<&RuleRecord> = effective
-                        .into_iter()
-                        .filter(|record| !listed.contains(record.id.as_str()))
-                        .collect();
-                    let rules = visible(&own, about);
-                    if !rules.is_empty() || !suppressed.is_empty() {
-                        list.by_workspace.push(SeatRuleGroup {
-                            workspace: ws.to_owned(),
-                            rules,
-                            suppressed,
-                        });
-                    }
-                }
-            }
-        },
+        rules: to_views(&resolved.rules),
+        by_workspace: resolved
+            .by_workspace
+            .into_iter()
+            .map(|group| SeatRuleGroup {
+                workspace: group.workspace.to_owned(),
+                rules: to_views(&group.rules),
+                suppressed: group.suppressed.into_iter().map(str::to_owned).collect(),
+            })
+            .collect(),
     }
-
-    list
 }
 
 pub(super) fn unstaffed_workspaces(roster: &[RosterSeat], rules: &[RuleEntry]) -> Vec<String> {
@@ -367,9 +270,8 @@ pub(super) fn seat_size_warnings(
 ) -> Vec<RuleListWarning> {
     let mut warnings = Vec::new();
     for seat in roster {
-        let list = seat_rules(seat, active_rules, None, None, false);
-        let rules = list.all_rules().len();
-        let bytes = format_seat_list(&list).len();
+        let resolved = resolve_seat(seat, active_rules, None, None, false);
+        let (rules, bytes) = measure_resolved_seat(&resolved);
         if rules > MAX_SEAT_RULES || bytes > MAX_SEAT_BYTES {
             warnings.push(RuleListWarning {
                 seat: seat.name.clone(),
@@ -381,8 +283,153 @@ pub(super) fn seat_size_warnings(
     warnings
 }
 
-fn finalize(candidates: Vec<&RuleRecord>, about: Option<&str>, retired: bool) -> Vec<RuleView> {
-    visible(&resolve(candidates, retired), about)
+fn resolve_seat<'a>(
+    seat: &RosterSeat,
+    records: &'a [RuleRecord],
+    workspace: Option<&str>,
+    about: Option<&str>,
+    retired: bool,
+) -> ResolvedSeat<'a> {
+    if let Some(seat_ws) = seat.workspace.as_deref() {
+        let candidates = unit_seat_candidates(seat, seat_ws, records, workspace);
+        let resolved = resolve(candidates, retired);
+        return ResolvedSeat {
+            rules: filter_about(&resolved, about),
+            by_workspace: Vec::new(),
+        };
+    }
+
+    if let Some(ws) = workspace {
+        let candidates: Vec<&RuleRecord> = match ws {
+            ALL_WORKSPACES => records
+                .iter()
+                .filter(|record| {
+                    target_matches(&record.to, seat)
+                        && record.workspaces.iter().any(|item| item == ALL_WORKSPACES)
+                })
+                .collect(),
+            _ => records
+                .iter()
+                .filter(|record| {
+                    target_matches(&record.to, seat) && workspace_matches(&record.workspaces, ws)
+                })
+                .collect(),
+        };
+        let resolved = resolve(candidates, retired);
+        return ResolvedSeat {
+            rules: filter_about(&resolved, about),
+            by_workspace: Vec::new(),
+        };
+    }
+
+    resolve_cross_room_unfiltered(seat, records, about, retired)
+}
+
+fn unit_seat_candidates<'a>(
+    seat: &RosterSeat,
+    seat_ws: &str,
+    records: &'a [RuleRecord],
+    workspace: Option<&str>,
+) -> Vec<&'a RuleRecord> {
+    match workspace {
+        None => records
+            .iter()
+            .filter(|record| {
+                target_matches(&record.to, seat) && workspace_matches(&record.workspaces, seat_ws)
+            })
+            .collect(),
+        Some(ALL_WORKSPACES) => records
+            .iter()
+            .filter(|record| {
+                target_matches(&record.to, seat)
+                    && record.workspaces.iter().any(|ws| ws == ALL_WORKSPACES)
+            })
+            .collect(),
+        Some(ws) if ws == seat_ws => records
+            .iter()
+            .filter(|record| {
+                target_matches(&record.to, seat) && workspace_matches(&record.workspaces, seat_ws)
+            })
+            .collect(),
+        Some(ws) => records
+            .iter()
+            .filter(|record| {
+                explicit_seat_target(&record.to, seat) && workspace_matches(&record.workspaces, ws)
+            })
+            .collect(),
+    }
+}
+
+fn resolve_cross_room_unfiltered<'a>(
+    seat: &RosterSeat,
+    records: &'a [RuleRecord],
+    about: Option<&str>,
+    retired: bool,
+) -> ResolvedSeat<'a> {
+    let mut global_candidates = Vec::new();
+    let mut grouped: BTreeMap<&str, Vec<&RuleRecord>> = BTreeMap::new();
+    for record in records {
+        if !target_matches(&record.to, seat) {
+            continue;
+        }
+        if record.workspaces.iter().any(|ws| ws == ALL_WORKSPACES) {
+            global_candidates.push(record);
+        }
+        for ws in &record.workspaces {
+            if ws == ALL_WORKSPACES {
+                continue;
+            }
+            let bucket = grouped.entry(ws.as_str()).or_default();
+            if bucket
+                .last()
+                .is_none_or(|prev| !std::ptr::eq(*prev, record))
+            {
+                bucket.push(record);
+            }
+        }
+    }
+
+    let global = resolve(global_candidates.clone(), retired);
+    let rules = filter_about(&global, about);
+    let listed: HashSet<&str> = rules.iter().map(|rule| rule.id.as_str()).collect();
+
+    let mut by_workspace = Vec::new();
+    for (ws, ws_own) in grouped {
+        // Resolve the workspace against the wider rules too, so a scoped
+        // `instead_of` exception replaces what it names in this workspace only.
+        let mut ws_candidates = Vec::with_capacity(global_candidates.len() + ws_own.len());
+        ws_candidates.extend(global_candidates.iter().copied());
+        for record in ws_own {
+            if !record.workspaces.iter().any(|item| item == ALL_WORKSPACES) {
+                ws_candidates.push(record);
+            }
+        }
+        let effective = resolve(ws_candidates, retired);
+        let effective_ids: HashSet<&str> =
+            effective.iter().map(|record| record.id.as_str()).collect();
+        let suppressed: Vec<&str> = rules
+            .iter()
+            .filter(|rule| !effective_ids.contains(rule.id.as_str()))
+            .map(|rule| rule.id.as_str())
+            .collect();
+        let own: Vec<&RuleRecord> = effective
+            .into_iter()
+            .filter(|record| !listed.contains(record.id.as_str()))
+            .collect();
+        let group_rules = filter_about(&own, about);
+        if !group_rules.is_empty() || !suppressed.is_empty() {
+            by_workspace.push(ResolvedGroup {
+                workspace: ws,
+                rules: group_rules,
+                suppressed,
+            });
+        }
+    }
+
+    ResolvedSeat {
+        rules,
+        by_workspace,
+    }
 }
 
 /// Drop the candidates an `instead_of` in the same set replaces; retired lists keep them all.
@@ -400,14 +447,77 @@ fn resolve(candidates: Vec<&RuleRecord>, retired: bool) -> Vec<&RuleRecord> {
         .collect()
 }
 
-fn visible(records: &[&RuleRecord], about: Option<&str>) -> Vec<RuleView> {
+fn filter_about<'a>(records: &[&'a RuleRecord], about: Option<&str>) -> Vec<&'a RuleRecord> {
     records
         .iter()
+        .copied()
         .filter(|record| {
             about.is_none_or(|subject| record.about.iter().any(|item| item == subject))
         })
+        .collect()
+}
+
+fn to_views(records: &[&RuleRecord]) -> Vec<RuleView> {
+    records
+        .iter()
         .map(|record| rule_view((*record).clone()))
         .collect()
+}
+
+fn measure_resolved_seat(resolved: &ResolvedSeat<'_>) -> (usize, usize) {
+    let mut seen = HashSet::new();
+    let mut bytes = 0usize;
+    for rule in &resolved.rules {
+        seen.insert(rule.id.as_str());
+        bytes += rule_line_len(rule) + 1;
+    }
+    for group in &resolved.by_workspace {
+        if bytes > 0 {
+            bytes += 1;
+        }
+        bytes += group.workspace.len() + 2;
+        for rule in &group.rules {
+            seen.insert(rule.id.as_str());
+            bytes += rule_line_len(rule) + 1;
+        }
+        if !group.suppressed.is_empty() {
+            bytes += "  not here: ".len() + joined_len(group.suppressed.iter().copied(), 2) + 1;
+        }
+    }
+    (seen.len(), bytes)
+}
+
+fn rule_line_len(rule: &RuleRecord) -> usize {
+    let about_len = joined_len(rule.about.iter().map(String::as_str), 2);
+    let is_all = rule.workspaces.len() == 1 && rule.workspaces[0] == ALL_WORKSPACES;
+    let ws_len = if is_all {
+        0
+    } else {
+        4 + joined_len(rule.workspaces.iter().map(String::as_str), 2)
+    };
+    rule.id.len()
+        + 2
+        + rule.rule.len()
+        + 2
+        + 1
+        + about_len
+        + 1
+        + ws_len
+        + 2
+        + rule.origin.as_str().len()
+}
+
+fn joined_len<'a>(items: impl IntoIterator<Item = &'a str>, sep_len: usize) -> usize {
+    let mut total = 0usize;
+    let mut count = 0usize;
+    for item in items {
+        total += item.len();
+        count += 1;
+    }
+    if count > 1 {
+        total += (count - 1) * sep_len;
+    }
+    total
 }
 
 fn target_matches(targets: &[String], seat: &RosterSeat) -> bool {

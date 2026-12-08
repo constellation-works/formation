@@ -10,6 +10,7 @@
 )]
 
 use cw_testkit::TempRoot;
+use formation_core::app::grant::MAX_RULE_WORKSPACES;
 use serde_json::{Value, json};
 use std::io::Write;
 use std::process::{Output, Stdio};
@@ -465,6 +466,9 @@ fn house_check_and_load_share_structural_refusals() {
     let before = ok_json(&root, &["rule", "list", "--room", &room, "--json"]);
 
     let long_text = "z".repeat(241);
+    let over_workspaces: Vec<String> = (1..=MAX_RULE_WORKSPACES + 1)
+        .map(|index| format!("ws-{index:02}"))
+        .collect();
     let refused = [
         (json!({"version": 3}), "unknown_grants_version"),
         (json!({"version": 1, "rules": []}), "invalid_grants_file"),
@@ -559,6 +563,21 @@ fn house_check_and_load_share_structural_refusals() {
                 }]
             }),
             "rule_too_long",
+        ),
+        (
+            json!({
+                "version": 2,
+                "subjects": [{"name": "drain", "covers": "x"}],
+                "rules": [{
+                    "id": "too-many-workspaces",
+                    "to": ["chief"],
+                    "workspace": over_workspaces,
+                    "about": ["drain"],
+                    "rule": "One.",
+                    "source": "s"
+                }]
+            }),
+            "invalid_workspace",
         ),
     ];
 
@@ -1001,4 +1020,148 @@ fn rule_commands_refuse_a_room_without_an_applied_roster() {
         ),
         "no_roster"
     );
+}
+
+#[test]
+fn multi_workspace_rule_preserves_scope_and_bounds_group_width() {
+    let (root, room) = setup_room();
+    let mut workspaces = vec!["site".to_owned(), "docs".to_owned()];
+    for index in 3..=MAX_RULE_WORKSPACES {
+        workspaces.push(format!("ws-{index:02}"));
+    }
+
+    let doc = json!({
+        "version": 2,
+        "subjects": [{"name": "drain", "covers": "Drains"}],
+        "rules": [
+            {
+                "id": "admiral-starts-drains",
+                "to": ["captain", "chief"],
+                "about": ["drain"],
+                "rule": "The admiral starts drains.",
+                "source": "chat 2026-12-07"
+            },
+            {
+                "id": "multi-ws-drains",
+                "to": ["captain", "chief"],
+                "workspace": workspaces,
+                "about": ["drain"],
+                "rule": "Coordinate workspace drains locally.",
+                "source": "chat 2026-12-07",
+                "instead_of": ["admiral-starts-drains"]
+            }
+        ]
+    });
+
+    let check_bytes = serde_json::to_vec(&doc).unwrap();
+    assert!(
+        run(&root, &["house", "check"], Some(&check_bytes))
+            .status
+            .success()
+    );
+    let out = house_load(&root, &room, &doc);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let loaded: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(loaded["warnings"].as_array().unwrap().len(), 1);
+    assert_eq!(loaded["warnings"][0]["seat"], "0-chief");
+    assert_eq!(loaded["warnings"][0]["rules"], 2);
+    assert!(loaded["warnings"][0]["bytes"].as_u64().unwrap() > 8192);
+
+    // Scope correctness for unit seats and filtered chief queries.
+    let site_capt = ok_json(
+        &root,
+        &[
+            "rule",
+            "list",
+            "--room",
+            &room,
+            "--seat",
+            "site-capt",
+            "--json",
+        ],
+    );
+    assert_eq!(site_capt["rules"].as_array().unwrap().len(), 1);
+    assert_eq!(site_capt["rules"][0]["id"], "multi-ws-drains");
+
+    let orbit_capt = ok_json(
+        &root,
+        &[
+            "rule",
+            "list",
+            "--room",
+            &room,
+            "--seat",
+            "orbit-capt",
+            "--json",
+        ],
+    );
+    assert_eq!(orbit_capt["rules"].as_array().unwrap().len(), 1);
+    assert_eq!(orbit_capt["rules"][0]["id"], "admiral-starts-drains");
+
+    let chief_site = ok_json(
+        &root,
+        &[
+            "rule",
+            "list",
+            "--room",
+            &room,
+            "--seat",
+            "0-chief",
+            "--workspace",
+            "site",
+            "--json",
+        ],
+    );
+    assert_eq!(chief_site["rules"].as_array().unwrap().len(), 1);
+    assert_eq!(chief_site["rules"][0]["id"], "multi-ws-drains");
+
+    let chief_orbit = ok_json(
+        &root,
+        &[
+            "rule",
+            "list",
+            "--room",
+            &room,
+            "--seat",
+            "0-chief",
+            "--workspace",
+            "orbit",
+            "--json",
+        ],
+    );
+    assert_eq!(chief_orbit["rules"].as_array().unwrap().len(), 1);
+    assert_eq!(chief_orbit["rules"][0]["id"], "admiral-starts-drains");
+
+    // Unfiltered cross-room list preserves unique rules, workspace groups, and suppressions.
+    let chief = ok_json(
+        &root,
+        &[
+            "rule", "list", "--room", &room, "--seat", "0-chief", "--json",
+        ],
+    );
+    let rule_ids: Vec<&str> = chief["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(rule_ids, ["admiral-starts-drains", "multi-ws-drains"]);
+    assert_eq!(
+        chief["by_workspace"].as_object().unwrap().len(),
+        MAX_RULE_WORKSPACES
+    );
+    assert_eq!(
+        chief["suppressed_by_workspace"]["ws-32"],
+        json!(["admiral-starts-drains"])
+    );
+
+    let shown = ok_json(
+        &root,
+        &["rule", "show", "multi-ws-drains", "--room", &room, "--json"],
+    );
+    assert_eq!(shown["workspace"], json!(workspaces));
 }

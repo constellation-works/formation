@@ -51,7 +51,7 @@ A direction lives in one record. Which one is decided by what the direction bind
 | `id` | A short slug, unique in the catalog: `admiral-starts-drains` | A relay cites the id instead of restating the rule |
 | `rule` | One sentence in the imperative, at most 240 characters, in the catalog's own words | It is what a seat reads. A sentence keeps a seat's list short |
 | `to` | One or more ranks or seats, or `all` | A seat is shown only what binds it |
-| `workspace` | One or more workspaces, or `all` (the default) | The operator may want different rules in different workspaces. The names are the roster's, as for a grant |
+| `workspace` | One to 32 workspaces, or `all` (the default) | The operator may want different rules in different workspaces. The names are the roster's, as for a grant |
 | `about` | One to three subjects from the catalog's list | The overlap check compares rules by subject (§6), and a subject can attach its rules to a class (§5) |
 | `source` | Where and when the admiral gave it | The same field a grant has. In the house catalog it may point at a decision entry that holds his words |
 | `supersedes` | Ids of the rules this one replaces | Makes the replacement a recorded fact |
@@ -102,7 +102,7 @@ The grants file becomes the house catalog at version 2. A version 1 file still l
 }
 ```
 
-- **A rule's `workspace`** is a list of workspace names, or `all`. Left out, it is `all`. The first three rules above hold in every workspace. The fourth holds in two, where it replaces the first for captains; the chief and every other captain keep the first. The stage-1 load stores the `instead_of` and `beside` links above; their reference and overlap checks run from stage 2 (§11).
+- **A rule's `workspace`** is a list of 1 to 32 workspace names, or `all`. Left out, it is `all`. The first three rules above hold in every workspace. The fourth holds in two, where it replaces the first for captains; the chief and every other captain keep the first. The stage-1 load stores the `instead_of` and `beside` links above; their reference and overlap checks run from stage 2 (§11).
 - **A subject** has a `name` and `covers`, with an optional `class` from stage 3 (§11). Naming a class shows the subject's rules wherever that class is listed for a seat (§5). An unknown subject in a rule is refused, so a misspelling fails instead of hiding a rule from the overlap check.
 - **The skill ships no subjects and no rules.** Both are the house's. A house with no catalog has no rules, and every command reports an empty list.
 - **One load.** `formation house load --room <room>` reads the file from standard input and replaces the room's house grants, classes, subjects and rules together. `formation grant load` remains as a compatibility alias for the same command.
