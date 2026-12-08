@@ -31,7 +31,7 @@ Facts about the two providers are from their public documentation, read on 2026-
 | --- | --- | --- |
 | `id` | A short slug, unique in the catalog | The apply output and the check cite it |
 | `to` | One or more ranks, or `all` | A home is per rank, so a permit names ranks and never one seat |
-| `workspace` | One or more workspaces, or `all` (the default) | As for a rule |
+| `workspace` | One to 32 workspaces, or `all` (the default) | As for a rule |
 | `class` | Optional: the grant class this permit serves | Ties the permission to the authority it exists for (below) |
 | `commands` | Command prefixes, each a list of literal words: `["tracker", "task", "approve"]` | One form both providers can match |
 | `tools` | MCP tools, each a server name and a tool name | Some granted acts are tool calls, not shell commands |
