@@ -25,6 +25,7 @@ Record non-obvious decisions here by title. Task references carry provenance; su
 
 **Recorded:** YYYY-MM · <public reference>
 **Code anchors:** `crates/<crate>/src/<file>.rs::<symbol>`
+**Principles:** CP-<n> [over CP-<n>: <reason for the trade-off in one clause>]
 
 ### Context
 
@@ -42,6 +43,7 @@ Record non-obvious decisions here by title. Task references carry provenance; su
 ## <short title, noun phrase>
 
 **Recorded:** YYYY-MM · <public reference>
+**Principles:** CP-<n> [over CP-<n>: <reason for the trade-off in one clause>]
 
 ### Context
 
