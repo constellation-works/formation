@@ -27,7 +27,7 @@ composition.rs
 runtime/
 ```
 
-- `app/`: Subject-sliced application modules (`grant`, `hook`, `init`, `mail`, `request`, `roster`, `status`, `update`, `watch`) plus `wake.rs` for shared wake claims; each subject groups its command, outcome, flow, and pure `rule.rs`.
+- `app/`: Subject modules (`grant`, `hook`, `init`, `mail`, `request`, `roster`, `status`, `update`, `watch`) plus `wake.rs` for shared wake claims. Each app keeps its command and outcome types with its workflow; subjects with pure rules put them in `rule.rs`.
 - `composition.rs`: `Env` snapshot and per-invocation room, seat, session, home, and provider-directory resolution; the sole core module allowed to read process environment variables.
 - `runtime/`: `Ctx`, `exec`, `AuditAction`, `reserve_envelope_id`, and `presence::held` supplying uniform room opening, clocks, and audit recording.
 

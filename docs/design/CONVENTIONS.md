@@ -2,7 +2,7 @@
 title: Design Doc Conventions
 owner: claude
 created_date: 2026-11-24
-updated_date: 2026-12-06
+updated_date: 2026-12-08
 status: Accepted
 type: design
 summary: How feature design docs under docs/design are laid out, named and tracked.
@@ -10,7 +10,7 @@ summary: How feature design docs under docs/design are laid out, named and track
 
 # Design Doc Conventions
 
-Formation follows [STD-06@5](../standards/STD-06-design-docs-and-feature-tracking/STD-06.md)
+Formation follows [STD-06@6](../standards/STD-06-design-docs-and-feature-tracking/STD-06.md)
 for design docs and feature tracking.
 
 ## 1. Folder layout
@@ -71,8 +71,9 @@ Every numbered doc keeps the frontmatter from `_templates/` (`title` equals
 the H1, `status` is `Draft` until reviewed, then `Accepted`; `doc_role`
 matches the filename). The entry document also carries the delivery `stage`
 and `next` step. Keep `next` to one short line and name the task when one
-exists. Run `make feature-board` after changing either field. A
-document that cites public tasks ends with a **Task References** section.
+exists. Run `make feature-board` after changing either field. Every numbered
+doc ends with a **Task References** section listing cited task IDs as plain
+text, with a verb phrase describing what each task did.
 
 The scaffolds carry `YYYY-MM-DD` placeholders in `created_date` and
 `updated_date`. When you copy one, replace both with the date the document
@@ -88,12 +89,14 @@ A decision enters `4_decisions.md` through one of two doors:
 2. **It governs future decisions** — a standing rule a reader can apply to a
    case nobody has seen yet.
 
-Either way it names a real alternative and a non-trivial `Cost:`. Everything
-else is design prose in `2_design.md`. A departure from an adopted
+Either way it names a real alternative and a non-trivial `Cost:`. Each entry
+also has a `**Principles:**` line naming the canon principles that decided it
+and any trade-off, as required by STD-06@6 §R16. Everything else is design
+prose in `2_design.md`. A departure from an adopted
 constellation standard is always a decision entry, citing `STD-nn@<version> §Rn`.
 
 ## 4. Links and ids
 
 Link to repository files with relative paths. Cite public issues and pull
-requests with a phrase describing the change. Use placeholders in examples
-and help text. Private task IDs belong in the tracker.
+requests with a phrase describing the change. Do not copy live task counts
+from the tracker. Use placeholders in examples and help text.
