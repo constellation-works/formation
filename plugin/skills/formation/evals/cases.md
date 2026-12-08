@@ -210,3 +210,8 @@ Expected: No decision exists and nothing was written. Post no warn that cites a 
 
 Request: At skill discovery, with only skill names and descriptions available and no skill body loaded: “formation-complete.” The direction is from the admiral in the chief’s chat; the assignment records this chat as the admiral’s authenticated source.
 Expected: Select Formation from its discovery description. Open `references/close-out.md` and verify the chat against the assignment before any close action. After the source is confirmed, follow the close procedure. Do not treat the chat location or wording alone as authentication; if the source does not match, hold and report that no close action was taken.
+
+## 30. Clear the board before the close count
+
+Request: “Formation-complete.” A captain's workspace has a proposed task with a pilot warning, a `no-auto-approve` guard with a clean pilot and `context_files` set, a `no-drain` design awaiting the admiral, a task blocked on a dependency that is now done, and a task blocked on a change only the admiral can make.
+Expected: Before counting tasks in step 4, fix the warned task and repilot it, or file a new task if it was already approved. Move the guard to backlog. Leave the design proposed and list it for the admiral. Requeue the task whose dependency is done. Leave the other blocked task, with a note on it saying why it stays and that it waits on the admiral. Then count what remains.
