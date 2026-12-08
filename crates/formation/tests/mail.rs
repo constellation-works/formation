@@ -1121,9 +1121,21 @@ fn a_waiting_inbox_read_is_cut_off_at_the_caller_deadline_and_reaped() {
     // An empty inbox read waits up to 30 seconds for mail; the caller's deadline is far shorter.
     let reader = SpawnedChild::spawn(room.command("captain").args(["inbox", "--wait", "30"]));
     let pid = reader.pid();
+    let timeout = Duration::from_millis(100);
     let start = std::time::Instant::now();
-    let timed_out = std::panic::catch_unwind(|| reader.wait_within(Duration::from_millis(100)));
-    assert!(timed_out.is_err(), "the wait outlived its deadline");
+    let failure = match std::panic::catch_unwind(|| reader.wait_within(timeout)) {
+        Err(failure) => failure,
+        Ok(_) => panic!("the wait must time out"),
+    };
+    let message = failure
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| failure.downcast_ref::<&str>().copied())
+        .unwrap_or("non-string panic");
+    assert_eq!(
+        message,
+        format!("child or output did not finish within {timeout:?}")
+    );
     assert!(start.elapsed() < Duration::from_secs(5));
     assert_child_reaped(pid);
 }
