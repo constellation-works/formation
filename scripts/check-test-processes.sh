@@ -83,6 +83,19 @@ expected_for() {
   printf '%s' "${expected:-0}"
 }
 
+# Compare canonical decimal strings without converting them to Bash integers.
+# Baseline counts are unbounded by the input contract, so arithmetic can wrap
+# and reverse either comparison branch.
+decimal_gt() {
+  local left="$1" right="$2"
+  local LC_ALL=C
+  if [[ ${#left} -ne ${#right} ]]; then
+    [[ ${#left} -gt ${#right} ]]
+  else
+    [[ "$left" > "$right" ]]
+  fi
+}
+
 validate_baseline
 
 fail=0
@@ -94,12 +107,10 @@ for file in "$test_dir"/*.rs; do
     continue
   fi
   expected=$(expected_for "$name")
-  # The 10# prefixes force decimal arithmetic: without them a leading-zero
-  # operand would read as octal (and 08/09 would error out of both branches).
-  if [[ "10#$count" -gt "10#$expected" ]]; then
+  if decimal_gt "$count" "$expected"; then
     echo "test-processes: $name has $count bare-spawn lines (baseline $expected); start the child through support::SpawnedChild or record why the new call site is bounded" >&2
     fail=1
-  elif [[ "10#$count" -lt "10#$expected" ]]; then
+  elif decimal_gt "$expected" "$count"; then
     echo "test-processes: $name has $count bare-spawn lines (baseline $expected); ratchet the baseline down to $count"
   fi
 done

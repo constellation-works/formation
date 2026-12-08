@@ -131,6 +131,35 @@ expect_ok() {
   fi
 }
 
+# expect_ratchet <label> <count> <baseline>: a lower count remains accepted
+# and reports the exact baseline for large, canonical decimal values too.
+expect_ratchet() {
+  local label="$1" count="$2" baseline_count="$3"
+  local expected="test-processes: demo.rs has $count bare-spawn lines (baseline $baseline_count); ratchet the baseline down to $count"
+  if [[ "$guard_status" -ne 0 ]] || ! grep -Fxq "$expected" "$scratch/$label.out"; then
+    printf '%s: expected exact ratchet line and exit 0, got %s: %s\n' "$label" "$guard_status" "$(cat "$scratch/$label.out")" >&2
+    exit 1
+  fi
+  if [[ -s "$scratch/$label.err" ]]; then
+    printf '%s: expected a ratchet note without stderr\n' "$label" >&2
+    exit 1
+  fi
+}
+
+# These cases reproduce both former overflow outcomes with one actual spawn:
+# the signed-range overflow looked over budget, while the larger value wrapped
+# to one and suppressed the required ratchet note.
+mkdir -p "$scratch/signed-overflow/tests" "$scratch/unsigned-overflow/tests"
+printf 'demo.rs 9223372036854775808\n' > "$scratch/signed-overflow/baseline.txt"
+printf '%s\n' 'Command::new("true").spawn().unwrap();' > "$scratch/signed-overflow/tests/demo.rs"
+run_guard signed-overflow "$PATH" "$scratch/signed-overflow/tests" "$scratch/signed-overflow/baseline.txt"
+expect_ratchet signed-overflow 1 9223372036854775808
+
+printf 'demo.rs 18446744073709551617\n' > "$scratch/unsigned-overflow/baseline.txt"
+printf '%s\n' 'Command::new("true").spawn().unwrap();' > "$scratch/unsigned-overflow/tests/demo.rs"
+run_guard unsigned-overflow "$PATH" "$scratch/unsigned-overflow/tests" "$scratch/unsigned-overflow/baseline.txt"
+expect_ratchet unsigned-overflow 1 18446744073709551617
+
 # A ripgrep read error (exit 2) fails the gate even though the fixture has no
 # bare spawn to count, and the clean line never prints.
 mkdir -p "$scratch/rg-error/tests" "$scratch/bin-rg-error"
@@ -210,4 +239,4 @@ printf '%s\n' 'let child = SpawnedChild::spawn(&mut cmd);' > "$scratch/short-row
 run_guard short-row "$PATH" "$scratch/short-row/tests" "$scratch/short-row/baseline.txt"
 expect_reject short-row 1 'is not <file> <count>'
 
-printf '%s\n' 'test-processes self-test: bare/status, owned, ratchet-down, scanner-error and baseline cases passed'
+printf '%s\n' 'test-processes self-test: bare/status, owned, decimal ratchets, scanner-error and baseline cases passed'
