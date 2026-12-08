@@ -1,0 +1,705 @@
+//! Integration tests for `formation house load`, `formation house check`, `formation rule list`
+//! and `formation rule show`.
+#![allow(
+    clippy::unwrap_used,
+    reason = "integration tests panic on unexpected setup errors"
+)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test runs the built binary; production code may not"
+)]
+
+use cw_testkit::TempRoot;
+use serde_json::{Value, json};
+use std::io::Write;
+use std::process::{Output, Stdio};
+
+fn run(root: &TempRoot, args: &[&str], stdin: Option<&[u8]>) -> Output {
+    let mut child = root
+        .command(env!("CARGO_BIN_EXE_formation"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    if let Some(bytes) = stdin {
+        pipe.write_all(bytes).unwrap();
+    }
+    drop(pipe);
+    child.wait_with_output().unwrap()
+}
+
+fn ok_json(root: &TempRoot, args: &[&str]) -> Value {
+    let out = run(root, args, None);
+    assert!(
+        out.status.success(),
+        "{args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+fn ok_text(root: &TempRoot, args: &[&str]) -> String {
+    let out = run(root, args, None);
+    assert!(
+        out.status.success(),
+        "{args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn err_code(root: &TempRoot, args: &[&str], stdin: Option<&[u8]>) -> String {
+    let out = run(root, args, stdin);
+    assert_eq!(out.status.code(), Some(1), "{args:?} should be refused");
+    assert!(out.stdout.is_empty(), "{args:?} wrote stdout on refusal");
+    let doc: Value = serde_json::from_slice(&out.stderr).unwrap();
+    doc["code"].as_str().unwrap().to_owned()
+}
+
+fn roster() -> Value {
+    json!({
+        "version": 2,
+        "seats": [
+            {"name": "0-chief", "role": "chief", "host": "claude-desktop"},
+            {
+                "name": "orbit-capt",
+                "role": "captain",
+                "workspace": "orbit",
+                "host": "codex-desktop",
+                "reports_to": "0-chief"
+            },
+            {
+                "name": "site-capt",
+                "role": "captain",
+                "workspace": "site",
+                "host": "codex-desktop",
+                "reports_to": "0-chief"
+            },
+            {
+                "name": "docs-capt",
+                "role": "captain",
+                "workspace": "docs",
+                "host": "codex-desktop",
+                "reports_to": "0-chief"
+            },
+            {
+                "name": "orbit-1-sgt",
+                "role": "sergeant",
+                "workspace": "orbit",
+                "host": "codex-desktop",
+                "reports_to": "orbit-capt"
+            }
+        ],
+        "routes": []
+    })
+}
+
+fn setup_room() -> (TempRoot, String) {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.path().join("room").to_str().unwrap().to_owned();
+    for seat in [
+        "0-chief",
+        "orbit-capt",
+        "site-capt",
+        "docs-capt",
+        "orbit-1-sgt",
+    ] {
+        ok_json(&root, &["mail", "join", seat, "--room", &room]);
+    }
+    let bytes = serde_json::to_vec(&roster()).unwrap();
+    let out = run(&root, &["roster", "apply", "--room", &room], Some(&bytes));
+    assert!(out.status.success());
+    (root, room)
+}
+
+fn catalog_v2() -> Value {
+    json!({
+        "version": 2,
+        "classes": [
+            {
+                "name": "wording",
+                "covers": "Shared documentation wording fixes",
+                "holder": "chief"
+            }
+        ],
+        "subjects": [
+            {"name": "drain", "covers": "Starting, restarting and winding down drains"},
+            {"name": "refresh", "covers": "Compacting and refreshing seat sessions"},
+            {"name": "files", "covers": "Where scratch files and worktrees live"}
+        ],
+        "grants": [
+            {
+                "effect": "grant",
+                "to": "chief",
+                "class": "direction",
+                "workspace": "all",
+                "limit": "reversible workspace settings",
+                "source": "advisor chat 2026-12-07"
+            }
+        ],
+        "rules": [
+            {
+                "id": "admiral-starts-drains",
+                "to": ["captain", "chief"],
+                "about": ["drain"],
+                "rule": "The admiral starts and restarts drains; say once that one is needed.",
+                "source": "chief chat 2026-12-07"
+            },
+            {
+                "id": "captain-starts-drains",
+                "to": ["captain"],
+                "workspace": ["site", "docs"],
+                "about": ["drain"],
+                "rule": "Start and restart your workspace drain yourself; tell the chief.",
+                "source": "chief chat 2026-12-07",
+                "instead_of": ["admiral-starts-drains"]
+            },
+            {
+                "id": "compact-not-clear",
+                "to": ["chief"],
+                "about": ["refresh"],
+                "rule": "Compact your session; never clear it.",
+                "source": "chief chat 2026-12-07",
+                "beside": ["refresh-without-asking"]
+            },
+            {
+                "id": "chief-site-deploy",
+                "to": ["chief"],
+                "workspace": ["site"],
+                "about": ["drain"],
+                "rule": "Coordinate site drains with release windows.",
+                "source": "chief chat 2026-12-07"
+            },
+            {
+                "id": "no-files-in-home",
+                "to": "all",
+                "about": ["files"],
+                "rule": "Write no scratch files in the home directory.",
+                "source": "chief chat 2026-12-07",
+                "enforced_by": "host sandbox"
+            },
+            {
+                "id": "future-ws-rule",
+                "to": ["captain"],
+                "workspace": ["archived"],
+                "about": ["files"],
+                "rule": "Archive logs before closing.",
+                "source": "chief chat 2026-12-07"
+            }
+        ]
+    })
+}
+
+fn house_load(root: &TempRoot, room: &str, doc: &Value) -> Output {
+    let bytes = serde_json::to_vec(doc).unwrap();
+    run(
+        root,
+        &["house", "load", "--room", room, "--as", "0-chief"],
+        Some(&bytes),
+    )
+}
+
+#[test]
+fn house_load_replaces_all_four_and_supports_v1_and_grant_load_alias() {
+    let (root, room) = setup_room();
+
+    // No catalog loaded yet: rule list reports an empty list cleanly.
+    let empty = ok_json(&root, &["rule", "list", "--room", &room, "--json"]);
+    assert_eq!(empty["rules"], json!([]));
+
+    // Add a day grant to verify house loads leave day grants untouched.
+    ok_json(
+        &root,
+        &[
+            "grant",
+            "add",
+            "--room",
+            &room,
+            "--as",
+            "0-chief",
+            "--to",
+            "orbit-capt",
+            "--class",
+            "operator",
+            "--workspace",
+            "orbit",
+            "--source",
+            "day chat",
+        ],
+    );
+
+    // Load v2 catalog via `formation house load`.
+    let out = house_load(&root, &room, &catalog_v2());
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stderr.is_empty());
+    let loaded: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(loaded["loaded"], true);
+    assert_eq!(loaded["version"], 2);
+    assert_eq!(loaded["classes"], 1);
+    assert_eq!(loaded["subjects"], 3);
+    assert_eq!(loaded["grants"], 1);
+    assert_eq!(loaded["rules"], 6);
+    assert_eq!(loaded["unchanged"], false);
+    assert_eq!(loaded["unstaffed_workspaces"], json!(["archived"]));
+    assert_eq!(loaded["warnings"], json!([]));
+
+    // Reloading the identical catalog is a no-op.
+    let again = house_load(&root, &room, &catalog_v2());
+    assert!(again.status.success());
+    let again_json: Value = serde_json::from_slice(&again.stdout).unwrap();
+    assert_eq!(again_json["unchanged"], true);
+    assert_eq!(again_json["replaced"], 0);
+    assert_eq!(again_json["rules_replaced"], 0);
+
+    // Replace with a v1 grants file via `formation grant load` alias: clears v2 rules & subjects
+    // and replaces house grants/classes while keeping day grants intact.
+    let v1 = json!({
+        "version": 1,
+        "grants": [
+            {
+                "effect": "grant",
+                "to": "chief",
+                "class": "release",
+                "workspace": "all",
+                "source": "v1 chat"
+            }
+        ]
+    });
+    let v1_bytes = serde_json::to_vec(&v1).unwrap();
+    let v1_out = run(
+        &root,
+        &["grant", "load", "--room", &room, "--as", "0-chief"],
+        Some(&v1_bytes),
+    );
+    assert!(v1_out.status.success());
+    let v1_loaded: Value = serde_json::from_slice(&v1_out.stdout).unwrap();
+    assert_eq!(v1_loaded["version"], 1);
+    assert_eq!(v1_loaded["grants"], 1);
+    assert_eq!(v1_loaded["rules"], 0);
+    assert_eq!(v1_loaded["replaced"], 1);
+    assert_eq!(v1_loaded["rules_replaced"], 6);
+
+    let active_rules = ok_json(&root, &["rule", "list", "--room", &room, "--json"]);
+    assert_eq!(active_rules["rules"], json!([]));
+    let retired_rules = ok_json(
+        &root,
+        &["rule", "list", "--room", &room, "--retired", "--json"],
+    );
+    assert_eq!(retired_rules["rules"].as_array().unwrap().len(), 6);
+
+    // Day grant survived; house grant was replaced; house class `wording` was withdrawn.
+    let grants = ok_json(&root, &["grant", "list", "--room", &room, "--json"]);
+    assert_eq!(grants["grants"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        err_code(
+            &root,
+            &[
+                "grant", "check", "--room", &room, "--seat", "0-chief", "--class", "wording"
+            ],
+            None
+        ),
+        "unknown_class"
+    );
+
+    // `formation grant load` also loads a version 2 catalog as an alias.
+    let v2_bytes = serde_json::to_vec(&catalog_v2()).unwrap();
+    let alias_out = run(
+        &root,
+        &["grant", "load", "--room", &room, "--as", "0-chief"],
+        Some(&v2_bytes),
+    );
+    assert!(alias_out.status.success());
+    let alias_json: Value = serde_json::from_slice(&alias_out.stdout).unwrap();
+    assert_eq!(alias_json["version"], 2);
+    assert_eq!(alias_json["rules"], 6);
+}
+
+#[test]
+fn house_check_validates_offline_with_the_same_refusals_as_load() {
+    let (root, room) = setup_room();
+    let ok_bytes = serde_json::to_vec(&catalog_v2()).unwrap();
+    let check_human = run(&root, &["house", "check"], Some(&ok_bytes));
+    assert!(check_human.status.success());
+    assert_eq!(
+        String::from_utf8(check_human.stdout).unwrap(),
+        "version 2: 1 classes, 3 subjects, 1 grants, 6 rules\n"
+    );
+    let check_json = run(&root, &["house", "check", "--json"], Some(&ok_bytes));
+    assert!(check_json.status.success());
+    let doc: Value = serde_json::from_slice(&check_json.stdout).unwrap();
+    assert_eq!(
+        doc,
+        json!({"version": 2, "classes": 1, "subjects": 3, "grants": 1, "rules": 6})
+    );
+
+    // Load a valid catalog first so we can verify every refused load leaves the room unchanged.
+    assert!(house_load(&root, &room, &catalog_v2()).status.success());
+    let before = ok_json(&root, &["rule", "list", "--room", &room, "--json"]);
+
+    let long_text = "z".repeat(241);
+    let refused = [
+        (json!({"version": 3}), "unknown_grants_version"),
+        (json!({"version": 1, "rules": []}), "invalid_grants_file"),
+        (
+            json!({
+                "version": 2,
+                "subjects": [{"name": "drain", "covers": "x", "class": "operator"}]
+            }),
+            "invalid_grants_file",
+        ),
+        (
+            json!({
+                "version": 2,
+                "subjects": [{"name": "drain", "covers": "x"}],
+                "rules": [
+                    {
+                        "id": "dup",
+                        "to": ["chief"],
+                        "about": ["drain"],
+                        "rule": "One.",
+                        "source": "s"
+                    },
+                    {
+                        "id": "dup",
+                        "to": ["chief"],
+                        "about": ["drain"],
+                        "rule": "Two.",
+                        "source": "s"
+                    }
+                ]
+            }),
+            "rule_exists",
+        ),
+        (
+            json!({
+                "version": 2,
+                "subjects": [{"name": "drain", "covers": "x"}],
+                "rules": [{
+                    "id": "bad-subj",
+                    "to": ["chief"],
+                    "about": ["typo"],
+                    "rule": "One.",
+                    "source": "s"
+                }]
+            }),
+            "unknown_subject",
+        ),
+        (
+            json!({
+                "version": 2,
+                "subjects": [{"name": "drain", "covers": "x"}],
+                "rules": [{
+                    "id": "bad-rank",
+                    "to": ["admiral"],
+                    "about": ["drain"],
+                    "rule": "One.",
+                    "source": "s"
+                }]
+            }),
+            "unknown_rank",
+        ),
+        (
+            json!({
+                "version": 2,
+                "subjects": [{"name": "drain", "covers": "x"}],
+                "rules": [{
+                    "id": "multiline",
+                    "to": ["chief"],
+                    "about": ["drain"],
+                    "rule": "a\nb",
+                    "source": "s"
+                }]
+            }),
+            "rule_too_long",
+        ),
+        (
+            json!({
+                "version": 2,
+                "subjects": [{"name": "drain", "covers": "x"}],
+                "rules": [{
+                    "id": "too-long",
+                    "to": ["chief"],
+                    "about": ["drain"],
+                    "rule": long_text,
+                    "source": "s"
+                }]
+            }),
+            "rule_too_long",
+        ),
+    ];
+
+    for (document, expected) in refused {
+        let bytes = serde_json::to_vec(&document).unwrap();
+        assert_eq!(
+            err_code(&root, &["house", "check"], Some(&bytes)),
+            expected,
+            "house check: {document}"
+        );
+        assert_eq!(
+            err_code(
+                &root,
+                &["house", "load", "--room", &room, "--as", "0-chief"],
+                Some(&bytes)
+            ),
+            expected,
+            "house load: {document}"
+        );
+        assert_eq!(
+            ok_json(&root, &["rule", "list", "--room", &room, "--json"]),
+            before
+        );
+    }
+
+    // Oversized stdin is refused with `house_input`.
+    let oversized = vec![b' '; 256 * 1024 + 1];
+    assert_eq!(
+        err_code(&root, &["house", "check"], Some(&oversized)),
+        "house_input"
+    );
+}
+
+#[test]
+fn rule_list_and_show_bind_filter_and_format_per_design() {
+    let (root, room) = setup_room();
+    assert!(house_load(&root, &room, &catalog_v2()).status.success());
+
+    let seat_ids = |seat: &str, extra: &[&str]| -> Vec<String> {
+        let mut args = vec!["rule", "list", "--room", &room, "--seat", seat, "--json"];
+        args.extend_from_slice(extra);
+        let doc = ok_json(&root, &args);
+        doc["rules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    // Design §12: rule for captains in [site, docs] with instead_of binds site-capt & docs-capt
+    // and replaces admiral-starts-drains there; orbit-capt keeps admiral-starts-drains.
+    assert_eq!(
+        seat_ids("site-capt", &[]),
+        ["captain-starts-drains", "no-files-in-home"]
+    );
+    assert_eq!(
+        seat_ids("docs-capt", &[]),
+        ["captain-starts-drains", "no-files-in-home"]
+    );
+    assert_eq!(
+        seat_ids("orbit-capt", &[]),
+        ["admiral-starts-drains", "no-files-in-home"]
+    );
+    assert_eq!(seat_ids("orbit-1-sgt", &[]), ["no-files-in-home"]);
+
+    // `--about` narrows to matching subject.
+    assert_eq!(
+        seat_ids("site-capt", &["--about", "drain"]),
+        ["captain-starts-drains"]
+    );
+    assert_eq!(
+        seat_ids("orbit-capt", &["--about", "drain"]),
+        ["admiral-starts-drains"]
+    );
+
+    // Cross-room seat (`0-chief`) lists workspace-specific rules under the workspace name, and
+    // `--workspace` narrows to one.
+    let chief_text = ok_text(
+        &root,
+        &["rule", "list", "--room", &room, "--seat", "0-chief"],
+    );
+    assert!(chief_text.contains("admiral-starts-drains"), "{chief_text}");
+    assert!(chief_text.contains("compact-not-clear"), "{chief_text}");
+    assert!(
+        chief_text.contains("\nsite:\nchief-site-deploy"),
+        "{chief_text}"
+    );
+    assert!(
+        !chief_text.contains("captain-starts-drains"),
+        "{chief_text}"
+    );
+
+    let chief_site = seat_ids("0-chief", &["--workspace", "site"]);
+    assert_eq!(
+        chief_site,
+        [
+            "admiral-starts-drains",
+            "compact-not-clear",
+            "chief-site-deploy",
+            "no-files-in-home"
+        ]
+    );
+    let chief_orbit = seat_ids("0-chief", &["--workspace", "orbit"]);
+    assert_eq!(
+        chief_orbit,
+        [
+            "admiral-starts-drains",
+            "compact-not-clear",
+            "no-files-in-home"
+        ]
+    );
+
+    // `rule show <id>` prints one rule's full record in human and JSON modes.
+    let show_text = ok_text(
+        &root,
+        &["rule", "show", "captain-starts-drains", "--room", &room],
+    );
+    assert!(show_text.contains("rule         captain-starts-drains, house (standing)"));
+    assert!(show_text.contains("workspace    site, docs"));
+    assert!(show_text.contains("instead_of   admiral-starts-drains"));
+    let show_json = ok_json(
+        &root,
+        &[
+            "rule",
+            "show",
+            "no-files-in-home",
+            "--room",
+            &room,
+            "--json",
+        ],
+    );
+    assert_eq!(show_json["enforced_by"], "host sandbox");
+    assert_eq!(show_json["for"], "standing");
+    assert_eq!(show_json["origin"], "house");
+
+    assert_eq!(
+        err_code(&root, &["rule", "show", "missing", "--room", &room], None),
+        "unknown_rule"
+    );
+    assert_eq!(
+        err_code(
+            &root,
+            &["rule", "list", "--room", &room, "--seat", "nobody"],
+            None
+        ),
+        "unknown_seat"
+    );
+}
+
+#[test]
+fn house_load_warns_past_32_rules_or_8_kb_and_permits_no_stage_2_surface() {
+    let (root, room) = setup_room();
+
+    // 33 short rules on the same subject for chief: loads cleanly (NO stage 2 overlap refusal!)
+    // and warns for `0-chief` because count > 32.
+    let rules_33: Vec<Value> = (1..=33)
+        .map(|index| {
+            json!({
+                "id": format!("chief-rule-{index:02}"),
+                "to": ["chief"],
+                "about": ["drain"],
+                "rule": format!("Standing direction number {index}."),
+                "source": "chat 2026-12-07"
+            })
+        })
+        .collect();
+    let doc_33 = json!({
+        "version": 2,
+        "subjects": [{"name": "drain", "covers": "Drains"}],
+        "rules": rules_33
+    });
+    let out_33 = house_load(&root, &room, &doc_33);
+    assert!(out_33.status.success());
+    let stderr_33 = String::from_utf8(out_33.stderr).unwrap();
+    assert!(stderr_33.contains("warning: seat 0-chief rule list has 33 rules"));
+    let json_33: Value = serde_json::from_slice(&out_33.stdout).unwrap();
+    assert_eq!(json_33["warnings"].as_array().unwrap().len(), 1);
+    assert_eq!(json_33["warnings"][0]["seat"], "0-chief");
+    assert_eq!(json_33["warnings"][0]["rules"], 33);
+
+    // 32 long rules (240 chars each) -> count is 32 (<= 32) but rendered bytes > 8192 -> warns!
+    let long = "a".repeat(240);
+    let rules_8kb: Vec<Value> = (1..=32)
+        .map(|index| {
+            json!({
+                "id": format!("heavy-rule-{index:02}"),
+                "to": ["chief"],
+                "about": ["drain"],
+                "rule": long,
+                "source": "chat 2026-12-07"
+            })
+        })
+        .collect();
+    let doc_8kb = json!({
+        "version": 2,
+        "subjects": [{"name": "drain", "covers": "Drains"}],
+        "rules": rules_8kb
+    });
+    let out_8kb = house_load(&root, &room, &doc_8kb);
+    assert!(out_8kb.status.success());
+    let stderr_8kb = String::from_utf8(out_8kb.stderr).unwrap();
+    assert!(stderr_8kb.contains("warning: seat 0-chief rule list has 32 rules"));
+    let json_8kb: Value = serde_json::from_slice(&out_8kb.stdout).unwrap();
+    assert!(json_8kb["warnings"][0]["bytes"].as_u64().unwrap() > 8192);
+
+    // A rule permits nothing (design §12).
+    let permissive_rule = json!({
+        "version": 2,
+        "subjects": [{"name": "landing", "covers": "Landing pull requests"}],
+        "rules": [{
+            "id": "sgt-land-text",
+            "to": ["sergeant"],
+            "about": ["landing"],
+            "rule": "A sergeant may land reviewed pull requests.",
+            "source": "chat 2026-12-07"
+        }]
+    });
+    assert!(house_load(&root, &room, &permissive_rule).status.success());
+    assert_eq!(
+        err_code(
+            &root,
+            &[
+                "grant",
+                "check",
+                "--room",
+                &room,
+                "--seat",
+                "orbit-1-sgt",
+                "--class",
+                "land"
+            ],
+            None
+        ),
+        "not_authorized"
+    );
+
+    // Stage 2 subcommands do not exist (exit 2 clap usage error).
+    for sub in ["add", "retire"] {
+        let out = run(&root, &["rule", sub], None);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "`rule {sub}` must not ship in stage 1"
+        );
+    }
+}
+
+#[test]
+fn rule_commands_refuse_a_room_without_an_applied_roster() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.path().join("room").to_str().unwrap().to_owned();
+    ok_json(&root, &["mail", "join", "0-chief", "--room", &room]);
+    assert_eq!(
+        err_code(&root, &["rule", "list", "--room", &room], None),
+        "no_roster"
+    );
+    assert_eq!(
+        err_code(&root, &["rule", "show", "any", "--room", &room], None),
+        "no_roster"
+    );
+    let bytes = serde_json::to_vec(&catalog_v2()).unwrap();
+    assert_eq!(
+        err_code(
+            &root,
+            &["house", "load", "--room", &room, "--as", "0-chief"],
+            Some(&bytes)
+        ),
+        "no_roster"
+    );
+}

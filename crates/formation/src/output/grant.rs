@@ -10,6 +10,9 @@ use std::process::ExitCode;
 use super::common::{Mode, terminal};
 
 pub(crate) fn write(out: &Outcome) -> ExitCode {
+    if let Outcome::Loaded(loaded) = out {
+        return super::rule::house_load(loaded);
+    }
     super::common::json::write_json(&payload(out))
 }
 
@@ -102,15 +105,8 @@ fn payload(out: &Outcome) -> Value {
             "revoked_at": revoked_at,
             "notified": notified,
         }),
-        Outcome::Loaded(loaded) => json!({
-            "loaded": true,
-            "version": loaded.version,
-            "classes": loaded.classes,
-            "grants": loaded.grants,
-            "replaced": loaded.replaced,
-            "unchanged": loaded.unchanged,
-            "notified": loaded.notified,
-        }),
+        Outcome::Loaded(loaded) => super::rule::loaded_payload(loaded),
+        Outcome::CheckedHouse(checked) => super::rule::checked_house_payload(checked),
         Outcome::RoomList(grants) => room_list_payload(grants),
         Outcome::SeatList(effective) => seat_list_payload(effective),
         Outcome::Checked { seat, role, entry } => json!({
@@ -125,6 +121,9 @@ fn payload(out: &Outcome) -> Value {
             "limit": entry.limit,
             "self_entered": entry.self_entered,
         }),
+        Outcome::RuleRoomList { rules, retired } => super::rule::room_list_payload(rules, *retired),
+        Outcome::RuleSeatList(list) => super::rule::seat_list_payload(list),
+        Outcome::RuleShown(rule) => super::rule::rule_payload(rule),
     }
 }
 

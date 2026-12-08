@@ -22,9 +22,10 @@ Seat `0-chief`. Opened by the admiral on a formation order. Advises and coordina
      seat or unit is an edit to the file followed by another `formation roster apply`.
    - Use `formation roster show` to answer who is staffed and `formation roster list` to see
      which formations are open.
+   - Load any house catalog named by the house file (`formation house load --room "$group" < <catalog>`) and run `formation rule list --seat <seat>` to read the standing rules that bind you.
    - Using the receiving host's provider procedure ([**Claude mechanics**](provider-claude.md), [**Codex mechanics**](provider-codex.md) or [**Antigravity mechanics**](provider-antigravity.md)),
      fill one **seat card** for `0-aide`, each captain, any advisor and each named specialist.
-     Include the `house rules` path or `none` on each card.
+     Include the `house rules` path (or `none`) and `rules` line on each card.
    - Send roster routes before detaching. Verify coverage with `formation watch list`; record each
      captain’s watches and reader state on your assignment. Report who started, what carried over
      (open requests included) and what awaits the admiral.
@@ -85,7 +86,7 @@ Seat `0-chief`. Opened by the admiral on a formation order. Advises and coordina
 
 ## Refresh and close
 
-- Keep your standing decisions on your assignment, and preserve the admiral's conversation through host compaction (**handoff and replacement**). After compaction or refresh, re-read `<seat_dir>/card.md` (if present), your assignment and this role file; do not join Scribe again.
+- Keep your standing decisions on your assignment, and preserve the admiral's conversation through host compaction (**handoff and replacement**). After compaction or refresh, re-read `<seat_dir>/card.md` (if present), your assignment and this role file, and run `formation rule list --seat <seat>`; do not join Scribe again.
 - Replace a captain only when refresh fails or the admiral orders it, quoting the admiral's agreement on the record and updating the roster.
 - On the admiral's authenticated `formation-complete` in your chat, follow **close-out**: capture `formation watch list --json`, stop new work, tell captains, specialists and any advisor to close, issue `formation watch stop`, and verify overnight residents with the admiral for each workspace without a seat; for a workspace with a seat, record the seat and its shift's state and file no resident.
 - Before writing your close-out execution summary, run `"$formation_skill/scripts/record-check.sh" <coordination_selector> <task_id>=<role>:<crew> ...` again and resolve or record any drift.

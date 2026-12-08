@@ -25,8 +25,17 @@ fn drop_hook_state(connection: &Connection) -> cw_sqlite::rusqlite::Result<()> {
     )
 }
 
+/// Undo the rule-catalog step, so the file matches release 25's schema.
+fn drop_rules(connection: &Connection) -> cw_sqlite::rusqlite::Result<()> {
+    connection.execute_batch(
+        "DROP TABLE room_rule;
+         DROP TABLE room_house_subject;",
+    )
+}
+
 /// Undo the request-mail step, so the file matches release 22's schema.
 fn drop_request_mail(connection: &Connection) -> cw_sqlite::rusqlite::Result<()> {
+    drop_rules(connection)?;
     connection.execute_batch(
         "ALTER TABLE messages DROP COLUMN reply_to;
          ALTER TABLE messages DROP COLUMN request_id;",
@@ -747,6 +756,7 @@ fn upgrade_admits_antigravity_without_granting_a_codex_wake()
     })?;
 
     let connection = Connection::open(root.path().join("inbox.sqlite3"))?;
+    drop_rules(&connection)?;
     connection.execute_batch(
         "CREATE TABLE seats_prior(
             name TEXT PRIMARY KEY,
@@ -801,9 +811,90 @@ fn upgrade_admits_antigravity_without_granting_a_codex_wake()
         |row| row.get(0),
     )?;
     assert_eq!(provider, "antigravity");
+    assert!(connection.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))? >= 25);
+    Ok(())
+}
+
+#[test]
+fn a_release_twenty_five_room_upgrades_for_rules_and_keeps_grants()
+-> Result<(), Box<dyn std::error::Error>> {
+    use formation_store::contract::{
+        GrantEffect, GrantLifetime, GrantOrigin, GrantTargetKind, HouseSubject, NewGrant, NewRule,
+        RuleLifetime, RuleOrigin,
+    };
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let store = Store::create(root.path())?;
+    store.write(|tx| {
+        tx.grants().insert(&NewGrant {
+            effect: GrantEffect::Grant,
+            target_kind: GrantTargetKind::Rank,
+            target: "chief",
+            class: "direction",
+            workspace: "all",
+            limit: None,
+            lifetime: GrantLifetime::Day,
+            origin: GrantOrigin::Room,
+            source: "advisor chat 12:00",
+            entered_by: None,
+            entered_at: 200,
+            entered_at_ns: 0,
+        })?;
+        Ok(())
+    })?;
+    let db = Connection::open(root.path().join("inbox.sqlite3"))?;
+    drop_rules(&db)?;
+    db.execute_batch("PRAGMA user_version = 25;")?;
+    drop(db);
+
+    let snapshot = store.read()?;
+    assert!(snapshot.rules().subjects()?.is_empty());
+    assert!(snapshot.rules().active()?.is_empty());
+    assert!(snapshot.rules().retired()?.is_empty());
+    assert!(snapshot.rules().get("any")?.is_none());
+    drop(snapshot);
+
+    store.write(|tx| {
+        tx.rules().replace_subjects(&[HouseSubject {
+            name: "drain".to_owned(),
+            covers: "Starting and winding down drains".to_owned(),
+        }])?;
+        tx.rules().replace_house_rules(
+            &[NewRule {
+                id: "admiral-starts-drains",
+                rule: "The admiral starts drains.",
+                to: &["captain".to_owned()],
+                workspaces: &["all".to_owned()],
+                about: &["drain".to_owned()],
+                source: "chat 2026-12-07",
+                supersedes: &[],
+                instead_of: &[],
+                beside: &[],
+                enforced_by: None,
+                lifetime: RuleLifetime::Standing,
+                origin: RuleOrigin::House,
+                entered_by: Some("0-chief"),
+                entered_at: 300,
+                entered_at_ns: 0,
+            }],
+            Some("0-chief"),
+            300,
+        )?;
+        Ok(())
+    })?;
+
+    let snapshot = store.read()?;
+    assert_eq!(snapshot.grants().active()?.len(), 1);
+    assert_eq!(snapshot.rules().subjects()?.len(), 1);
+    let active = snapshot.rules().active()?;
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].id, "admiral-starts-drains");
     assert_eq!(
-        connection.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
-        25
+        snapshot
+            .rules()
+            .get("admiral-starts-drains")?
+            .map(|rule| rule.id),
+        Some("admiral-starts-drains".to_owned())
     );
     Ok(())
 }

@@ -28,7 +28,7 @@ output/
 ```
 
 - `cli.rs`: Root `Cli` parser declaration wrapping `command::Command`.
-- `command/`: Subcommand argument structs and dispatchers (`grant`, `hook`, `init`, `mail`, `request`, `roster`, `status`, `update`, `watch`) plus `common/` host adapters (`codex_wake.rs`, `probe.rs`, `stdin.rs`).
+- `command/`: Subcommand argument structs and dispatchers (`grant`, `hook`, `house`, `init`, `mail`, `request`, `roster`, `rule`, `status`, `update`, `watch`) plus `common/` host adapters (`codex_wake.rs`, `probe.rs`, `stdin.rs`).
 - `output/`: Terminal/JSON mode resolution, logging subscriber setup, diagnostic mapping, and per-command table and payload renderers.
 
 ## Dependencies

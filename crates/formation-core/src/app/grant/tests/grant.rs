@@ -479,9 +479,10 @@ fn validated(document: &str) -> Result<house::HouseFile, &'static str> {
 }
 
 #[test]
-fn a_house_file_names_version_one_and_nothing_else() {
+fn a_house_file_names_version_one_or_two_and_nothing_else() {
     for document in [
-        r#"{"version":2}"#,
+        r#"{"version":3}"#,
+        r#"{"version":0}"#,
         r#"{"version":"1"}"#,
         "{}",
         r#"{"version":null}"#,
@@ -492,11 +493,15 @@ fn a_house_file_names_version_one_and_nothing_else() {
         "",
         "[]",
         r#"{"version":1,"extra":1}"#,
+        r#"{"version":1,"rules":[]}"#,
+        r#"{"version":1,"subjects":[]}"#,
+        r#"{"version":2,"extra":1}"#,
         r#"{"version":1,"grants":[{}]}"#,
     ] {
         assert_eq!(validated(document).err(), Some("invalid_grants_file"));
     }
     assert!(validated(r#"{"version":1}"#).is_ok());
+    assert!(validated(r#"{"version":2}"#).is_ok());
 }
 
 #[test]

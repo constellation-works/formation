@@ -1,35 +1,49 @@
-//! `grant load`: replace the house entries of a room with the grants file's.
+//! `house load` (and its alias `grant load`): replace the room's house catalog together.
 
 use cw_base::Error;
 use formation_store::Store;
-use formation_store::contract::{GrantLifetime, GrantOrigin, GrantRecord, HouseClass, NewGrant};
+use formation_store::contract::{
+    GrantLifetime, GrantOrigin, GrantRecord, HouseClass, HouseSubject, NewGrant, NewRule,
+    RuleLifetime, RuleOrigin, RuleRecord,
+};
 use std::collections::HashSet;
 
-use super::house::{self, Entry, HouseFile};
+use super::binding::{self, RuleListWarning};
+use super::house::{self, Entry, HouseFile, RuleEntry};
 use super::{
     Audience, Change, Notifier, Outcome, catalog, notify_changed, require_joined_caller_tx,
     require_roster_tx, snapshot_effective,
 };
 use crate::composition::Caller;
 
-/// What a `grant load` changed.
+/// What a `house load` / `grant load` changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Loaded {
-    /// The file version that was read.
+    /// The catalog version that was read (1 or 2).
     pub version: u32,
-    /// Classes the file adds to the catalog.
+    /// Classes the catalog adds to the authority catalog.
     pub classes: usize,
-    /// Standing grants and withholds the file holds.
+    /// Subjects the catalog declares.
+    pub subjects: usize,
+    /// Standing grants and withholds the catalog holds.
     pub grants: usize,
-    /// Earlier house entries this load replaced.
+    /// Standing rules the catalog holds.
+    pub rules: usize,
+    /// Earlier house grant entries this load replaced.
     pub replaced: usize,
-    /// Whether the file matched what the room already held, so nothing changed.
+    /// Earlier house rules this load replaced.
+    pub rules_replaced: usize,
+    /// Whether the catalog matched what the room already held, so nothing changed.
     pub unchanged: bool,
-    /// Joined seats mailed because their effective list changed.
+    /// Joined seats mailed because their effective authority list changed.
     pub notified: Vec<String>,
+    /// Workspaces named by loaded rules that no seat in the roster is staffed for.
+    pub unstaffed_workspaces: Vec<String>,
+    /// Warnings for seats whose rule list passes 32 rules or 8 KB.
+    pub warnings: Vec<RuleListWarning>,
 }
 
-type Key<'a> = (
+type GrantKey<'a> = (
     &'static str,
     &'static str,
     &'a str,
@@ -37,6 +51,19 @@ type Key<'a> = (
     &'a str,
     Option<&'a str>,
     &'a str,
+);
+
+type RuleKey<'a> = (
+    &'a str,
+    &'a str,
+    &'a [String],
+    &'a [String],
+    &'a [String],
+    &'a str,
+    &'a [String],
+    &'a [String],
+    &'a [String],
+    Option<&'a str>,
 );
 
 pub(super) fn load(
@@ -54,21 +81,41 @@ pub(super) fn load(
 
         let before_house = tx.grants().house_classes()?;
         let before_grants = tx.grants().active()?;
-        let held = before_grants
+        let before_subjects = tx.rules().subjects()?;
+        let before_rules = tx.rules().active()?;
+        let held_grants = before_grants
             .iter()
             .filter(|grant| grant.origin == GrantOrigin::HouseFile)
             .count();
+        let held_rules = before_rules
+            .iter()
+            .filter(|rule| rule.origin == RuleOrigin::House)
+            .count();
+        let unstaffed = binding::unstaffed_workspaces(&roster, &file.rules);
         let mut loaded = Loaded {
-            version: house::VERSION,
+            version: file.version,
             classes: file.classes.len(),
+            subjects: file.subjects.len(),
             grants: file.entries.len(),
-            replaced: held,
+            rules: file.rules.len(),
+            replaced: held_grants,
+            rules_replaced: held_rules,
             unchanged: false,
             notified: Vec::new(),
+            unstaffed_workspaces: unstaffed,
+            warnings: Vec::new(),
         };
-        if unchanged(&file, &before_house, &before_grants) {
+        if unchanged(
+            &file,
+            &before_house,
+            &before_grants,
+            &before_subjects,
+            &before_rules,
+        ) {
             loaded.replaced = 0;
+            loaded.rules_replaced = 0;
             loaded.unchanged = true;
+            loaded.warnings = binding::seat_size_warnings(&roster, &before_rules);
             return Ok((Outcome::Loaded(loaded), Vec::new()));
         }
 
@@ -96,7 +143,35 @@ pub(super) fn load(
             })?;
         }
 
+        tx.rules().replace_subjects(&file.subjects)?;
+        let new_rules: Vec<NewRule<'_>> = file
+            .rules
+            .iter()
+            .map(|entry| NewRule {
+                id: &entry.id,
+                rule: &entry.rule,
+                to: &entry.to,
+                workspaces: &entry.workspaces,
+                about: &entry.about,
+                source: &entry.source,
+                supersedes: &entry.supersedes,
+                instead_of: &entry.instead_of,
+                beside: &entry.beside,
+                enforced_by: entry.enforced_by.as_deref(),
+                lifetime: RuleLifetime::Standing,
+                origin: RuleOrigin::House,
+                entered_by: Some(loaded_by.as_str()),
+                entered_at: now_sec,
+                entered_at_ns: now_ns,
+            })
+            .collect();
+        tx.rules()
+            .replace_house_rules(&new_rules, Some(loaded_by.as_str()), now_sec)?;
+
         let after_grants = tx.grants().active()?;
+        let after_rules = tx.rules().active()?;
+        loaded.warnings = binding::seat_size_warnings(&roster, &after_rules);
+
         let after_classes = catalog::with_house(&file.classes);
         let notified = notify_changed(
             tx,
@@ -122,23 +197,38 @@ pub(super) fn load(
     })
 }
 
-/// Whether the room already holds exactly these classes and entries.
-fn unchanged(file: &HouseFile, classes: &[HouseClass], active: &[GrantRecord]) -> bool {
-    if file.classes != classes {
+/// Whether the room already holds exactly these classes, grants, subjects and rules.
+fn unchanged(
+    file: &HouseFile,
+    classes: &[HouseClass],
+    active_grants: &[GrantRecord],
+    subjects: &[HouseSubject],
+    active_rules: &[RuleRecord],
+) -> bool {
+    if file.classes != classes || file.subjects != subjects {
         return false;
     }
-    let mut held: Vec<_> = active
+    let mut held_grants: Vec<_> = active_grants
         .iter()
         .filter(|grant| grant.origin == GrantOrigin::HouseFile)
-        .map(record_key)
+        .map(grant_record_key)
         .collect();
-    let mut wanted: Vec<_> = file.entries.iter().map(entry_key).collect();
-    held.sort();
-    wanted.sort();
-    held == wanted
+    let mut wanted_grants: Vec<_> = file.entries.iter().map(grant_entry_key).collect();
+    held_grants.sort();
+    wanted_grants.sort();
+    if held_grants != wanted_grants {
+        return false;
+    }
+    let held_rules: Vec<_> = active_rules
+        .iter()
+        .filter(|rule| rule.origin == RuleOrigin::House)
+        .map(rule_record_key)
+        .collect();
+    let wanted_rules: Vec<_> = file.rules.iter().map(rule_entry_key).collect();
+    held_rules == wanted_rules
 }
 
-fn record_key(grant: &GrantRecord) -> Key<'_> {
+fn grant_record_key(grant: &GrantRecord) -> GrantKey<'_> {
     (
         grant.effect.as_str(),
         grant.target_kind.as_str(),
@@ -150,7 +240,7 @@ fn record_key(grant: &GrantRecord) -> Key<'_> {
     )
 }
 
-fn entry_key(entry: &Entry) -> Key<'_> {
+fn grant_entry_key(entry: &Entry) -> GrantKey<'_> {
     (
         entry.effect.as_str(),
         entry.target_kind.as_str(),
@@ -159,5 +249,35 @@ fn entry_key(entry: &Entry) -> Key<'_> {
         &entry.workspace,
         entry.limit.as_deref(),
         &entry.source,
+    )
+}
+
+fn rule_record_key(rule: &RuleRecord) -> RuleKey<'_> {
+    (
+        &rule.id,
+        &rule.rule,
+        &rule.to,
+        &rule.workspaces,
+        &rule.about,
+        &rule.source,
+        &rule.supersedes,
+        &rule.instead_of,
+        &rule.beside,
+        rule.enforced_by.as_deref(),
+    )
+}
+
+fn rule_entry_key(entry: &RuleEntry) -> RuleKey<'_> {
+    (
+        &entry.id,
+        &entry.rule,
+        &entry.to,
+        &entry.workspaces,
+        &entry.about,
+        &entry.source,
+        &entry.supersedes,
+        &entry.instead_of,
+        &entry.beside,
+        entry.enforced_by.as_deref(),
     )
 }

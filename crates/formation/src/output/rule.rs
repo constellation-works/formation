@@ -1,0 +1,246 @@
+//! House catalog and rule command output: wire shapes, one-line lists and detail views.
+
+use formation_core::app::grant::{
+    ALL_WORKSPACES, CheckedHouse, Loaded, MAX_SEAT_BYTES, MAX_SEAT_RULES, RuleView, SeatRuleList,
+    format_rule_line, format_seat_list,
+};
+use serde_json::{Map, Value, json};
+use std::fmt::Display;
+use std::io::{self, Write};
+use std::process::ExitCode;
+
+use super::common::Mode;
+use super::common::time::{short_time, today};
+
+/// Render a house catalog input failure in the resolved output mode.
+pub(crate) fn house_input_failure(error: &dyn Display, mode: Mode) -> ExitCode {
+    if mode == Mode::Human {
+        return super::common::error::plain_error(error);
+    }
+    super::common::error::write_json_error(&json!({
+        "code": "house_input",
+        "error": error.to_string(),
+    }))
+}
+
+/// Render an offline `formation house check` summary.
+pub(crate) fn house_check(checked: &CheckedHouse, mode: Mode) -> ExitCode {
+    if mode == Mode::Json {
+        return super::common::json::write_json(&checked_house_payload(checked));
+    }
+    super::common::stdout_result(writeln!(
+        io::stdout().lock(),
+        "version {}: {} classes, {} subjects, {} grants, {} rules",
+        checked.version,
+        checked.classes,
+        checked.subjects,
+        checked.grants,
+        checked.rules
+    ))
+}
+
+/// Render `formation house load` (and `grant load`) JSON output and any seat-list size warnings.
+pub(crate) fn house_load(loaded: &Loaded) -> ExitCode {
+    if !loaded.warnings.is_empty() {
+        let mut err = io::stderr().lock();
+        for warning in &loaded.warnings {
+            let _ = writeln!(
+                err,
+                "warning: seat {} rule list has {} rules ({} bytes); \
+                 limit is {MAX_SEAT_RULES} rules or {MAX_SEAT_BYTES} bytes",
+                cw_cli::escape(&warning.seat),
+                warning.rules,
+                warning.bytes
+            );
+        }
+    }
+    super::common::json::write_json(&loaded_payload(loaded))
+}
+
+/// Render `formation rule list` without `--seat`.
+pub(crate) fn room_list(rules: &[RuleView], retired: bool, mode: Mode) -> ExitCode {
+    if rules.is_empty() {
+        let state = if retired { "retired" } else { "active" };
+        let _ = writeln!(io::stderr().lock(), "No {state} rules in this room.");
+    }
+    if mode == Mode::Json {
+        return super::common::json::write_json(&room_list_payload(rules, retired));
+    }
+    if rules.is_empty() {
+        return ExitCode::SUCCESS;
+    }
+    let mut out = io::stdout().lock();
+    let result = rules
+        .iter()
+        .try_for_each(|rule| writeln!(out, "{}", format_room_line(rule)));
+    super::common::stdout_result(result)
+}
+
+/// Render `formation rule list --seat <seat>`.
+pub(crate) fn seat_list(list: &SeatRuleList, mode: Mode) -> ExitCode {
+    if list.is_empty() {
+        let state = if list.retired { "retired" } else { "active" };
+        let _ = writeln!(io::stderr().lock(), "No {state} rules for {}.", list.seat);
+    }
+    if mode == Mode::Json {
+        return super::common::json::write_json(&seat_list_payload(list));
+    }
+    if list.is_empty() {
+        return ExitCode::SUCCESS;
+    }
+    let text = format_seat_list(list);
+    super::common::stdout_result(io::stdout().lock().write_all(text.as_bytes()))
+}
+
+/// Render `formation rule show <id>`.
+pub(crate) fn show(rule: &RuleView, mode: Mode) -> ExitCode {
+    if mode == Mode::Json {
+        return super::common::json::write_json(&rule_payload(rule));
+    }
+    super::common::stdout_result(write_detail(&mut io::stdout().lock(), rule))
+}
+
+pub(super) fn checked_house_payload(checked: &CheckedHouse) -> Value {
+    json!({
+        "version": checked.version,
+        "classes": checked.classes,
+        "subjects": checked.subjects,
+        "grants": checked.grants,
+        "rules": checked.rules,
+    })
+}
+
+pub(super) fn loaded_payload(loaded: &Loaded) -> Value {
+    let warnings: Vec<Value> = loaded
+        .warnings
+        .iter()
+        .map(|warning| {
+            json!({
+                "seat": warning.seat,
+                "rules": warning.rules,
+                "bytes": warning.bytes,
+            })
+        })
+        .collect();
+    json!({
+        "loaded": true,
+        "version": loaded.version,
+        "classes": loaded.classes,
+        "subjects": loaded.subjects,
+        "grants": loaded.grants,
+        "rules": loaded.rules,
+        "replaced": loaded.replaced,
+        "rules_replaced": loaded.rules_replaced,
+        "unchanged": loaded.unchanged,
+        "notified": loaded.notified,
+        "unstaffed_workspaces": loaded.unstaffed_workspaces,
+        "warnings": warnings,
+    })
+}
+
+pub(super) fn room_list_payload(rules: &[RuleView], retired: bool) -> Value {
+    json!({
+        "retired": retired,
+        "rules": rules.iter().map(rule_payload).collect::<Vec<_>>(),
+    })
+}
+
+pub(super) fn seat_list_payload(list: &SeatRuleList) -> Value {
+    let all: Vec<Value> = list.all_rules().into_iter().map(rule_payload).collect();
+    let mut map = Map::new();
+    map.insert("seat".to_owned(), json!(list.seat));
+    map.insert("role".to_owned(), json!(list.role));
+    map.insert("workspace".to_owned(), json!(list.workspace));
+    map.insert("retired".to_owned(), json!(list.retired));
+    map.insert("rules".to_owned(), Value::Array(all));
+    if !list.by_workspace.is_empty() {
+        let mut groups = Map::new();
+        for group in &list.by_workspace {
+            let items: Vec<Value> = group.rules.iter().map(rule_payload).collect();
+            groups.insert(group.workspace.clone(), Value::Array(items));
+        }
+        map.insert("by_workspace".to_owned(), Value::Object(groups));
+    }
+    Value::Object(map)
+}
+
+pub(super) fn rule_payload(rule: &RuleView) -> Value {
+    json!({
+        "id": rule.id,
+        "rule": rule.rule,
+        "to": rule.to,
+        "workspace": rule.workspaces,
+        "about": rule.about,
+        "source": rule.source,
+        "supersedes": rule.supersedes,
+        "instead_of": rule.instead_of,
+        "beside": rule.beside,
+        "enforced_by": rule.enforced_by,
+        "for": rule.lifetime.as_str(),
+        "origin": rule.origin.as_str(),
+        "entered_by": rule.entered_by,
+        "entered_at": rule.entered_at,
+        "retired_by": rule.retired_by,
+        "retired_at": rule.retired_at,
+    })
+}
+
+fn format_room_line(rule: &RuleView) -> String {
+    let to = rule.to.join(", ");
+    let base = format_rule_line(rule);
+    match base.split_once("  ") {
+        Some((id, rest)) => format!("{id}  to: {to}  {rest}"),
+        None => base,
+    }
+}
+
+fn write_detail(out: &mut impl Write, rule: &RuleView) -> io::Result<()> {
+    let day = today();
+    let status = if rule.retired_at.is_some() {
+        ", retired"
+    } else {
+        ""
+    };
+    writeln!(
+        out,
+        "rule         {}, {} ({}){status}",
+        rule.id,
+        rule.origin.as_str(),
+        rule.lifetime.as_str()
+    )?;
+    writeln!(out, "to           {}", rule.to.join(", "))?;
+    let ws = if rule.workspaces.len() == 1 && rule.workspaces[0] == ALL_WORKSPACES {
+        ALL_WORKSPACES.to_owned()
+    } else {
+        rule.workspaces.join(", ")
+    };
+    writeln!(out, "workspace    {ws}")?;
+    writeln!(out, "about        {}", rule.about.join(", "))?;
+    writeln!(out, "text         {}", cw_cli::escape(&rule.rule))?;
+    writeln!(out, "source       {}", cw_cli::escape(&rule.source))?;
+    if !rule.supersedes.is_empty() {
+        writeln!(out, "supersedes   {}", rule.supersedes.join(", "))?;
+    }
+    if !rule.instead_of.is_empty() {
+        writeln!(out, "instead_of   {}", rule.instead_of.join(", "))?;
+    }
+    if !rule.beside.is_empty() {
+        writeln!(out, "beside       {}", rule.beside.join(", "))?;
+    }
+    if let Some(enforced_by) = &rule.enforced_by {
+        writeln!(out, "enforced_by  {}", cw_cli::escape(enforced_by))?;
+    }
+    let entered_by = rule.entered_by.as_deref().unwrap_or("none");
+    let entered_at = short_time(rule.entered_at.as_deref(), day)
+        .or_else(|| rule.entered_at.clone())
+        .unwrap_or_else(|| "-".to_owned());
+    writeln!(out, "entered      {entered_by} at {entered_at}")?;
+    if rule.retired_at.is_some() {
+        let retired_by = rule.retired_by.as_deref().unwrap_or("none");
+        let retired_at = short_time(rule.retired_at.as_deref(), day)
+            .or_else(|| rule.retired_at.clone())
+            .unwrap_or_else(|| "-".to_owned());
+        writeln!(out, "retired      {retired_by} at {retired_at}")?;
+    }
+    Ok(())
+}

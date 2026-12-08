@@ -1,0 +1,3 @@
+admiral-starts-drains  to: captain, chief  The admiral starts drains; say once that one is needed.  [drain]  house
+captain-starts-drains  to: captain  Start your site drain yourself; tell the chief.  [drain]  (site)  house
+chief-site-note  to: chief  Compact before site release windows.  [refresh]  (site)  house

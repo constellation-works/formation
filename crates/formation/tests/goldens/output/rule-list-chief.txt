@@ -1,0 +1,4 @@
+admiral-starts-drains  The admiral starts drains; say once that one is needed.  [drain]  house
+
+site:
+chief-site-note  Compact before site release windows.  [refresh]  (site)  house

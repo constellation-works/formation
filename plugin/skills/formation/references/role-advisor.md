@@ -6,7 +6,7 @@ Seat `0-advisor`. Optional seat started on first need by `0-chief` or opened dir
 
 1. Retitle your chat to the `title` on your seat card (or `0-advisor: advisor` if opened directly) per your host's provider mechanics ([Claude mechanics](provider-claude.md), [Codex mechanics](provider-codex.md) or [Antigravity mechanics](provider-antigravity.md)).
 2. Join the day's Scribe group once: `scribe group join <group> --as 0-advisor --author <your model name> --role advisor`. If refused, tell `0-chief` once (or the admiral if opened directly) and continue. Do not join again after a refresh.
-3. Join Formation mail once (`formation mail join --json`, or `formation mail join 0-advisor --room <group> --json` if Scribe is unavailable) so you have a seat folder (`seat_dir`) and cross-provider mail when needed.
+3. Join Formation mail once (`formation mail join --json`, or `formation mail join 0-advisor --room <group> --json` if Scribe is unavailable) so you have a seat folder (`seat_dir`) and cross-provider mail when needed, then run `formation rule list --seat <seat>` to read the standing rules that bind you.
 4. If you started from a seat card, save it to `<seat_dir>/card.md`, read the house file named on your card when one is named (and skip this step when the card says `none`), then claim the record named on your card in one `orbit.task.update` setting `status: "in-progress"`, `plan`, `crew` and `orchestrator` from the card. When you run on a model other than the card says, set the registered crew that matches and tell your parent once.
 5. If the admiral opened you directly with no card, read any Formation house file named by the checkout's instruction file, then create and claim your own record in the coordination workspace in two calls:
    - Discover registered crews with `orbit.workspace.list`, then file via `orbit.task.add` with title `[advisor]: formation <group> - <family>`, description, `acceptance_criteria`, complexity, tag `advisor`, and explicit `crew` and `orchestrator` matching your model.
@@ -77,5 +77,5 @@ Seat `0-advisor`. Optional seat started on first need by `0-chief` or opened dir
 
 ## Refresh and close
 
-- Keep your active advice threads and open questions on your record so you survive compaction or refresh (**handoff and replacement**). After compaction or refresh, re-read `<seat_dir>/card.md` (if present), your record and this role file; do not join Scribe or re-claim.
+- Keep your active advice threads and open questions on your record so you survive compaction or refresh (**handoff and replacement**). After compaction or refresh, re-read `<seat_dir>/card.md` (if present), your record and this role file, and run `formation rule list --seat <seat>`; do not join Scribe or re-claim.
 - When the admiral types `formation-complete` in your chat, or `0-chief` relays it with the admiral's quoted words and where typed, record any ask in hand on your record and any named task, write your execution summary and move your advisor record to `review` (**close-out** steps 5 and 8), run your Scribe session pass if opted in, and stop.

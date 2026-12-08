@@ -4,10 +4,12 @@
 pub(crate) mod common;
 pub(crate) mod grant;
 pub(crate) mod hook;
+pub(crate) mod house;
 pub(crate) mod init;
 pub(crate) mod mail;
 pub(crate) mod request;
 pub(crate) mod roster;
+pub(crate) mod rule;
 pub(crate) mod status;
 pub(crate) mod update;
 pub(crate) mod watch;
@@ -32,6 +34,10 @@ pub(crate) enum Command {
     Watch(watch::Watch),
     /// Manage delegated authority grants and check what a seat settles.
     Grant(grant::Grant),
+    /// Validate and load the house catalog of grants, classes, subjects and rules.
+    House(house::House),
+    /// List and inspect standing rules in the room.
+    Rule(rule::Rule),
     /// File, route and decide requests under delegated authority.
     Request(request::Request),
 }

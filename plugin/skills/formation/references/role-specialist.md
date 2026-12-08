@@ -6,7 +6,7 @@ Seat `1-spec-<subject>`. Standing specialist on the subject named on your card, 
 
 1. When running in a visible chat, retitle it to the `title` on your seat card (or `1-spec-<subject>: <subject> specialist`) per your host's provider mechanics ([Claude mechanics](provider-claude.md), [Codex mechanics](provider-codex.md) or [Antigravity mechanics](provider-antigravity.md)).
 2. Join the day's Scribe group once: `scribe group join <group> --as 1-spec-<subject> --author <your model name> --role specialist`. If refused, say so in your next message to `0-chief` and go on. Do not join again after a refresh.
-3. Join Formation mail once (`formation mail join --json`, or `formation mail join 1-spec-<subject> --room <group> --json` if Scribe is unavailable) so you have a seat folder (`seat_dir`) and cross-provider mail when an asker uses another provider. Save your seat card to `<seat_dir>/card.md`. Read the house file named on your card when one is named, and skip this step when the card says `none`.
+3. Join Formation mail once (`formation mail join --json`, or `formation mail join 1-spec-<subject> --room <group> --json` if Scribe is unavailable) so you have a seat folder (`seat_dir`) and cross-provider mail when an asker uses another provider. Save your seat card to `<seat_dir>/card.md`. Read the house file named on your card when one is named (skip when `none`), and run `formation rule list --seat <seat>` to read the standing rules that bind you.
 4. Load the subject sources listed on your card, then end your turn with one line and wait for asks.
 
 ## Duties
@@ -39,5 +39,5 @@ Seat `1-spec-<subject>`. Standing specialist on the subject named on your card, 
 
 ## Refresh and close
 
-- After compaction or refresh, re-read `<seat_dir>/card.md` (which holds your subject and sources) and this role file; do not join Scribe again (**handoff and replacement**).
+- After compaction or refresh, re-read `<seat_dir>/card.md` (which holds your subject and sources) and this role file, and run `formation rule list --seat <seat>`; do not join Scribe again (**handoff and replacement**).
 - When `0-chief` tells you to stop, write the ask in hand, answered or not, as a comment on the task it names, and stop. Leave no other handoff: your card is your state.

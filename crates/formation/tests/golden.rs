@@ -107,6 +107,12 @@ fn help_and_roster_output() {
         ("help/grant-load.txt", vec!["grant", "load", "--help"]),
         ("help/grant-list.txt", vec!["grant", "list", "--help"]),
         ("help/grant-check.txt", vec!["grant", "check", "--help"]),
+        ("help/house.txt", vec!["house", "--help"]),
+        ("help/house-load.txt", vec!["house", "load", "--help"]),
+        ("help/house-check.txt", vec!["house", "check", "--help"]),
+        ("help/rule.txt", vec!["rule", "--help"]),
+        ("help/rule-list.txt", vec!["rule", "list", "--help"]),
+        ("help/rule-show.txt", vec!["rule", "show", "--help"]),
         ("help/request.txt", vec!["request", "--help"]),
         ("help/request-open.txt", vec!["request", "open", "--help"]),
         (
@@ -1093,6 +1099,226 @@ fn grant_list_output() {
                     "--json",
                 ],
             ),
+        )
+        .unwrap();
+}
+
+#[test]
+fn house_and_rule_output() {
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.path().join("trial").to_str().unwrap().to_owned();
+    let cwd = std::fs::canonicalize(root.home()).unwrap();
+    for seat in ["0-chief", "orbit-capt", "site-capt"] {
+        in_room(&root, &cwd, &["mail", "join", seat, "--room", &room]);
+    }
+    let roster = serde_json::json!({
+        "version": 2,
+        "seats": [
+            {"name": "0-chief", "role": "chief", "host": "claude-desktop"},
+            {
+                "name": "orbit-capt",
+                "role": "captain",
+                "workspace": "orbit",
+                "host": "codex-desktop",
+                "reports_to": "0-chief"
+            },
+            {
+                "name": "site-capt",
+                "role": "captain",
+                "workspace": "site",
+                "host": "codex-desktop",
+                "reports_to": "0-chief"
+            }
+        ],
+        "routes": []
+    });
+    let mut apply = root
+        .command(env!("CARGO_BIN_EXE_formation"))
+        .args(["roster", "apply", "--room", &room])
+        .current_dir(&cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    apply
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&serde_json::to_vec(&roster).unwrap())
+        .unwrap();
+    assert!(apply.wait_with_output().unwrap().status.success());
+
+    let catalog = serde_json::json!({
+        "version": 2,
+        "subjects": [
+            {"name": "drain", "covers": "Starting and winding down drains"},
+            {"name": "refresh", "covers": "Compacting and refreshing sessions"}
+        ],
+        "grants": [{
+            "effect": "grant",
+            "to": "captain",
+            "class": "operator",
+            "workspace": "site",
+            "source": "house catalog"
+        }],
+        "rules": [
+            {
+                "id": "admiral-starts-drains",
+                "to": ["captain", "chief"],
+                "about": ["drain"],
+                "rule": "The admiral starts drains; say once that one is needed.",
+                "source": "chief chat 2026-12-07"
+            },
+            {
+                "id": "captain-starts-drains",
+                "to": ["captain"],
+                "workspace": ["site"],
+                "about": ["drain"],
+                "rule": "Start your site drain yourself; tell the chief.",
+                "source": "chief chat 2026-12-07",
+                "instead_of": ["admiral-starts-drains"]
+            },
+            {
+                "id": "chief-site-note",
+                "to": ["chief"],
+                "workspace": ["site"],
+                "about": ["refresh"],
+                "rule": "Compact before site release windows.",
+                "source": "chief chat 2026-12-07"
+            }
+        ]
+    });
+    let bytes = serde_json::to_vec(&catalog).unwrap();
+
+    let checked_txt = run(&["house", "check"], &bytes);
+    assert!(checked_txt.status.success());
+    goldens
+        .check(
+            "output/house-check.txt",
+            std::str::from_utf8(&checked_txt.stdout).unwrap(),
+        )
+        .unwrap();
+    let checked_json = run(&["house", "check", "--json"], &bytes);
+    assert!(checked_json.status.success());
+    goldens
+        .check(
+            "output/house-check.json",
+            std::str::from_utf8(&checked_json.stdout).unwrap(),
+        )
+        .unwrap();
+
+    let mut load = root
+        .command(env!("CARGO_BIN_EXE_formation"))
+        .args(["house", "load", "--room", &room, "--as", "0-chief"])
+        .current_dir(&cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    load.stdin.take().unwrap().write_all(&bytes).unwrap();
+    let loaded = load.wait_with_output().unwrap();
+    assert!(loaded.status.success());
+    goldens
+        .check(
+            "output/house-load.json",
+            std::str::from_utf8(&loaded.stdout).unwrap(),
+        )
+        .unwrap();
+
+    goldens
+        .check(
+            "output/rule-list-room.txt",
+            &in_room(&root, &cwd, &["rule", "list", "--room", &room]),
+        )
+        .unwrap();
+    goldens
+        .check(
+            "output/rule-list-room.json",
+            &redact_timestamps(&in_room(
+                &root,
+                &cwd,
+                &["rule", "list", "--room", &room, "--json"],
+            )),
+        )
+        .unwrap();
+    goldens
+        .check(
+            "output/rule-list-seat.txt",
+            &in_room(
+                &root,
+                &cwd,
+                &["rule", "list", "--room", &room, "--seat", "site-capt"],
+            ),
+        )
+        .unwrap();
+    goldens
+        .check(
+            "output/rule-list-seat.json",
+            &redact_timestamps(&in_room(
+                &root,
+                &cwd,
+                &[
+                    "rule",
+                    "list",
+                    "--room",
+                    &room,
+                    "--seat",
+                    "site-capt",
+                    "--json",
+                ],
+            )),
+        )
+        .unwrap();
+    goldens
+        .check(
+            "output/rule-list-chief.txt",
+            &in_room(
+                &root,
+                &cwd,
+                &["rule", "list", "--room", &room, "--seat", "0-chief"],
+            ),
+        )
+        .unwrap();
+    goldens
+        .check(
+            "output/rule-list-chief.json",
+            &redact_timestamps(&in_room(
+                &root,
+                &cwd,
+                &[
+                    "rule", "list", "--room", &room, "--seat", "0-chief", "--json",
+                ],
+            )),
+        )
+        .unwrap();
+    goldens
+        .check(
+            "output/rule-show.txt",
+            &redact_short_times(&in_room(
+                &root,
+                &cwd,
+                &["rule", "show", "captain-starts-drains", "--room", &room],
+            )),
+        )
+        .unwrap();
+    goldens
+        .check(
+            "output/rule-show.json",
+            &redact_timestamps(&in_room(
+                &root,
+                &cwd,
+                &[
+                    "rule",
+                    "show",
+                    "captain-starts-drains",
+                    "--room",
+                    &room,
+                    "--json",
+                ],
+            )),
         )
         .unwrap();
 }

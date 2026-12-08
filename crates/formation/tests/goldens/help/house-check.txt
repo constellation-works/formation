@@ -1,0 +1,13 @@
+Validate a version 1 or 2 house catalog on stdin offline (maximum 256 KiB)
+
+Usage: formation house check [OPTIONS]
+
+Options:
+      --json  Print the result as JSON
+  -h, --help  Print help
+
+Validates a house catalog offline without opening a room or roster, with the same refusals as
+`formation house load`.
+
+Example:
+  formation house check < catalog.json

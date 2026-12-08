@@ -14,7 +14,7 @@ Contents:
 
 1. When running in a visible chat, retitle it to the `title` on your seat card (or `<seat>: <ws> sergeant`) per your host's provider mechanics ([Claude mechanics](provider-claude.md), [Codex mechanics](provider-codex.md) or [Antigravity mechanics](provider-antigravity.md)).
 2. Join the day's Scribe group once: `scribe group join <group> --as <seat> --author <your model name> --role sergeant`. If refused, say so in your next message to your captain and go on. Do not join again after a refresh.
-3. Join Formation mail once (`formation mail join --json`, or `formation mail join <seat> --room <group> --json` if Scribe is unavailable) so you have a seat folder (`seat_dir`) and can receive watch mail or manage room watches. Save your seat card to `<seat_dir>/card.md`. Read the house file named on your card when one is named, and skip this step when the card says `none`.
+3. Join Formation mail once (`formation mail join --json`, or `formation mail join <seat> --room <group> --json` if Scribe is unavailable) so you have a seat folder (`seat_dir`) and can receive watch mail or manage room watches. Save your seat card to `<seat_dir>/card.md`. Read the house file named on your card when one is named (skip when `none`), and run `formation rule list --seat <seat>` to read the standing rules that bind you.
 4. When your card names a task to own (or whenever you claim a task you own, such as a base-CI fix task), claim it in one update setting `status: "in-progress"`, `plan`, `crew` and `orchestrator` from your card. When you run on a model other than the card says, set the registered crew that matches and tell your captain once.
 5. Read active issues (`scribe entry list --tag issue --status active`), and read them again before passing anything up: apply and cite an `accepted` issue, never raise it, and send your sentry a `mute` line for each accepted issue in your workspace (**decisions and issues**).
 
@@ -93,5 +93,5 @@ Contents:
 
 ## Refresh and close
 
-- After compaction or refresh, re-read `<seat_dir>/card.md` and this role file; do not join Scribe again (**handoff and replacement**).
+- After compaction or refresh, re-read `<seat_dir>/card.md` and this role file, and run `formation rule list --seat <seat>`; do not join Scribe again (**handoff and replacement**).
 - When your captain tells you to wind down, follow your line in step 1 of **close-out**, write your handoff where step 5 says, end any background timer and any `formation watch run` of yours first (or you cannot be archived), and stop.

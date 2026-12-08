@@ -19,7 +19,7 @@ Contents:
 
 1. Retitle your chat to the `title` on your seat card (or `<seat>: <ws> captain`) per your host's provider mechanics ([Claude mechanics](provider-claude.md), [Codex mechanics](provider-codex.md) or [Antigravity mechanics](provider-antigravity.md)).
 2. Join the day's Scribe group once: `scribe group join <group> --as <seat> --author <your model name> --role captain`. A refusal goes to `0-chief` once and does not stop you.
-3. Join Formation mail once so the shared watch room, reader and seat folder work: `formation mail join --json` (or `formation mail join <seat> --room <group> --json` if Scribe is unavailable). Save your seat card to `<seat_dir>/card.md`. Read the house file named on your card when one is named, and skip this step when the card says `none`.
+3. Join Formation mail once (`formation mail join --json`, or `formation mail join <seat> --room <group> --json` if Scribe is unavailable). Save your seat card to `<seat_dir>/card.md`, read any house file named on it (skip when `none`), and run `formation rule list --seat <seat>`.
 4. Claim the record named on your card in one update with the `orchestration-session` skill, setting `status: "in-progress"`, `plan`, `crew` and `orchestrator` from your card. The chief filed it; you write its plan. When you run on a model other than the card says, set the registered crew that matches and tell `0-chief` once.
 5. When your context starts with a handoff instead of a fresh card, you were refreshed: do not join, claim or staff again; follow **Refresh and close**.
 6. Check, read and pass relevant lessons as in **lessons**; report a missing tag or failed check and retain pending lessons there.
@@ -41,7 +41,7 @@ Contents:
 
 ### Shared-room watches
 
-- When the card says `yours (no resident or seat)` or `unit temporary owner (seat <workspace> paused, shift <mandate id> cannot act)` (or `unit temporary owner (seat <workspace> paused, no shift)` for an empty seat), register `attention` (when a workspace selector is set) and `ci`, then start a background reader (`formation watch run`):
+- When the card says `yours (no resident or seat)` or `unit temporary owner (seat <workspace> paused, ...)` (live shift or no shift), register `attention` (when a workspace selector is set) and `ci`, then start a background reader (`formation watch run`):
   ```sh
   formation watch add attention --to <watch_recipient> -- "$formation_skill/scripts/attention-read.sh" <ws_selector>
   formation watch add ci --every 300 --to <watch_recipient> -- "$formation_skill/scripts/ci-read.sh" <repo> <base_branch>
@@ -106,5 +106,5 @@ Contents:
 ## Refresh and close
 
 - At the handoff threshold (nearing 75% context) or on `refresh continue`, follow your provider's refresh procedure (**handoff and replacement**). Keep the admiral's conversation through compaction.
-- On resumption, re-read `<seat_dir>/card.md`, this role file and the handoff, verify in-flight records, check `formation watch list` and start `formation watch run` in the background if no reader is live.
+- On resumption, re-read `<seat_dir>/card.md`, this role file and the handoff, run `formation rule list --seat <seat>`, verify in-flight records, check `formation watch list` and start `formation watch run` in the background if no reader is live.
 - On `formation-complete` from the admiral in your chat, or from `0-chief` quoting his words and where he typed them, follow **close-out** from step 1. Until then, keep going.

@@ -12,7 +12,7 @@ pub use contract::{InvalidSessionId, SessionId};
 pub use repository::scaffold;
 pub use repository::{
     GrantMut, GrantRead, HookWaiter, HookWaiterRead, LogQuery, PriorDelivery, RequestMut,
-    RequestRead, RosterRead, RosterSeat, RosterSeats, Seats, SeatsRead, SessionPointer,
-    SessionRoute, Snapshot, Tx, Watch, WatchLease, WatchRead,
+    RequestRead, RosterRead, RosterSeat, RosterSeats, RuleMut, RuleRead, Seats, SeatsRead,
+    SessionPointer, SessionRoute, Snapshot, Tx, Watch, WatchLease, WatchRead,
 };
 pub use store::Store;

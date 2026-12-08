@@ -1,0 +1,8 @@
+rule         captain-starts-drains, house (standing)
+to           captain
+workspace    site
+about        drain
+text         Start your site drain yourself; tell the chief.
+source       chief chat 2026-12-07
+instead_of   admiral-starts-drains
+entered      0-chief at 00:00
