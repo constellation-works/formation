@@ -402,6 +402,31 @@ fn npm_installed(package_path: &Path, package: &Path) -> Result<String, String> 
         .ok_or_else(|| String::from("its package.json has no version"))
 }
 
+/// The fallback for an executable `update` cannot replace: fetch the target asset and its
+/// published SHA-256 with the updater's curl policy (no curl config, HTTPS only, also across
+/// redirects), compare them, and only then install. Nothing downloaded is ever executed.
+fn installer_command(dir: &Path, target: Version, asset: &str) -> String {
+    let quote = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
+    let dir = dir.to_string_lossy();
+    let url = format!("{RELEASES}/download/v{target}/{asset}");
+    let fetch = concat!(
+        "curl --disable --fail --silent --show-error --location",
+        " --proto '=https' --proto-redir '=https'"
+    );
+    format!(
+        "(d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT \
+&& {fetch} --output \"$d/sha256\" {sum} \
+&& {fetch} --output \"$d/formation\" {bin} \
+&& [ \"$( (sha256sum || shasum -a 256) <\"$d/formation\" 2>/dev/null | cut -d' ' -f1)\" \
+= \"$(cat \"$d/sha256\")\" ] \
+&& s=$(mktemp {stage}) && install -m 0755 \"$d/formation\" \"$s\" && mv -f \"$s\" {dest})",
+        sum = quote(&format!("{url}.sha256")),
+        bin = quote(&url),
+        stage = quote(&format!("{dir}/.formation.XXXXXX")),
+        dest = quote(&format!("{dir}/formation")),
+    )
+}
+
 /// Replace a release binary with the target release, both verified against their published
 /// SHA-256; report anything that is not a release binary.
 fn replace(
@@ -421,10 +446,7 @@ fn replace(
     let dir = binary
         .parent()
         .ok_or_else(|| refused("update_binary", "the executable has no directory"))?;
-    let installer = format!(
-        "curl -fsSLO {RELEASES}/download/v{target}/install.sh && FORMATION_INSTALL_DIR='{}' sh install.sh v{target}",
-        dir.to_string_lossy().replace('\'', "'\\''")
-    );
+    let installer = installer_command(dir, target, asset);
     let Some(curl) = curl else {
         report.action = Action::Report;
         report.command = Some(installer);

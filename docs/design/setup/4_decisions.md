@@ -81,7 +81,7 @@ The private-data rules stay intact for rooms and sessions. **Cost:** a second fi
 
 ### Decision
 
-Every child goes through `probe.rs::run_process`: no fifth `#![expect]` module. Each has a fixed argument vector and no shell. `curl` adds `--proto =https`, a connect timeout and `--speed-limit`/`--speed-time`, so a stalled transfer ends before the deadline. Each child starts from a cleared environment plus one allowlist, `CHILD_ENV` (`STD-05@1 §R10`–`§R12`). `latest` resolves once to an exact tag (`STD-03@2 §R27`). SHA-256 is computed in process with the `sha2` crate rather than by `shasum` or `sha256sum`, which differ by platform. When `npm` is missing, the report gives the exact `npm install -g` command. When `curl` is missing, a default run is refused with `update_curl`, since no target exists to name a command for; an exact-version standalone run reports the `install.sh` command, which needs `curl` itself, and leaves the owner unchecked.
+Every child goes through `probe.rs::run_process`: no fifth `#![expect]` module. Each has a fixed argument vector and no shell. `curl` adds `--proto =https`, a connect timeout and `--speed-limit`/`--speed-time`, so a stalled transfer ends before the deadline. Each child starts from a cleared environment plus one allowlist, `CHILD_ENV` (`STD-05@1 §R10`–`§R12`). `latest` resolves once to an exact tag (`STD-03@2 §R27`). SHA-256 is computed in process with the `sha2` crate rather than by `shasum` or `sha256sum`, which differ by platform. When `npm` is missing, the report gives the exact `npm install -g` command. When `curl` is missing, a default run is refused with `update_curl`, since no target exists to name a command for; an exact-version standalone run reports the verified install command, which needs `curl` itself, and leaves the owner unchecked.
 
 ### Consequences
 
@@ -98,7 +98,7 @@ One adapter still owns every child Formation starts. **Cost:** `curl` is a host 
 
 ### Decision
 
-The executable is a release install only when its SHA-256 matches its own version's published `.sha256` file. A path through `node_modules/@orbit-tools/formation` is npm's and goes through `npm install -g`. Anything else is `unrecognized`: reported with the `install.sh` command for the target, never replaced. The converge step starts the new binary only when its file name is `formation`, so a test harness never runs as the product (`STD-03@2 §R19`); tests publish a stand-in script as the fixture release and serve it through a fake `curl`.
+The executable is a release install only when its SHA-256 matches its own version's published `.sha256` file. A path through `node_modules/@orbit-tools/formation` is npm's and goes through `npm install -g`. Anything else is `unrecognized`: reported with the verified install command for the target, never replaced. The command downloads the asset and its `.sha256` with the updater's curl policy (`--disable`, HTTPS-only for the first request and redirects), compares them, and installs only on a match. It is not `curl … install.sh && sh install.sh`: that script's own checksum runs only after the script has started, so the launcher bytes would execute unverified (`STD-05@1 §R23`). The converge step starts the new binary only when its file name is `formation`, so a test harness never runs as the product (`STD-03@2 §R19`); tests publish a stand-in script as the fixture release and serve it through a fake `curl`.
 
 ### Consequences
 
