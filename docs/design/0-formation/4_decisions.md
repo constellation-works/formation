@@ -145,11 +145,11 @@ Cost: the probes must cover the fallback's checks and expose failed reads. Their
 
 ### Context
 
-STD-01@4 §R9 says the piped form SHOULD be one tab-separated line per record. Mail's `join`, `who`, `send`, `inbox` and `ack` have printed one JSON document when piped since they shipped, and seats, briefs and hook launchers parse it (receipt IDs, `held`, message bodies and `seat_dir`). Mail also had no readable form for a terminal.
+STD-01@6 §R9 says the piped form SHOULD be one tab-separated line per record. Mail's `join`, `who`, `send`, `inbox` and `ack` have printed one JSON document when piped since they shipped, and seats, briefs and hook launchers parse it (receipt IDs, `held`, message bodies and `seat_dir`). Mail also had no readable form for a terminal.
 
 ### Decision
 
-The operator, in the task that added mail output modes, asked for human and JSON modes with the existing piped JSON kept as the compatibility form. Those five verbs keep one JSON document as their piped form and add a readable form on a terminal. `mail sent` keeps its tab-separated piped form. The mode resolves once: `--json`, then `FORMATION_FORMAT` (`auto`, `human`, `json`; unknown values mean `auto`), then terminal detection. This deviates from STD-01@4 §R9 only in the piped default of those five verbs.
+The operator, in the task that added mail output modes, asked for human and JSON modes with the existing piped JSON kept as the compatibility form. Those five verbs keep one JSON document as their piped form and add a readable form on a terminal. `mail sent` keeps its tab-separated piped form. The mode resolves once: `--json`, then `FORMATION_FORMAT` (`auto`, `human`, `json`; unknown values mean `auto`), then terminal detection. This deviates from STD-01@6 §R9 only in the piped default of those five verbs.
 
 ### Consequences
 
@@ -159,11 +159,11 @@ Cost: a pipeline that wants fields from `who` or `inbox` reads JSON rather than 
 
 ### Context
 
-STD-09@4 §R15 asks every root Markdown document for `type` and `summary` frontmatter. §R20 says a change never edits `CHANGELOG.md`; it is compiled at release time.
+STD-09@6 §R15 asks every root Markdown document for `type` and `summary` frontmatter. §R20 says a change never edits `CHANGELOG.md`; it is compiled at release time.
 
 ### Decision
 
-`CHANGELOG.md` stays without frontmatter, and `scripts/generate-docs-index.py` lists it under a fixed summary. This deviates from STD-09@4 §R15 for that one file so that §R20 holds.
+`CHANGELOG.md` stays without frontmatter, and `scripts/generate-docs-index.py` lists it under a fixed summary. This deviates from STD-09@6 §R15 for that one file so that §R20 holds.
 
 ### Consequences
 
@@ -275,12 +275,13 @@ their checks with nothing to apply them to.
 ### Decision
 
 The profile is `cli`, `rust`, `service` and `stateful`; `ui` is not declared.
-STD-07 is declined at version 20 in `canon.toml`. That file registers one
-deviation from an adopted rule under `[[adopt.deviation]]`: the local runtime
-chokepoint from STD-02@14 §R54, listed with its kind and scope. Prose
-deviations in decision entries, such as those above for STD-01@4 §R9 and
-STD-09@4 §R15, are not `[[adopt.deviation]]` entries and are not part of that
-count.
+STD-07 is declined at version 20 in `canon.toml`. That file registers three
+deviations from adopted rules under `[[adopt.deviation]]`, each a waiver with
+its kind, scope and anchored decision: the local runtime chokepoint from
+STD-02@14 §R54, the JSON piped default of the five mail verbs from
+STD-01@6 §R9, and the changelog's missing frontmatter from STD-09@6 §R15.
+Each deviation this file records has its entry there, so the manifest's count
+is the count of deviations recorded here.
 
 ### Consequences
 
