@@ -275,9 +275,12 @@ their checks with nothing to apply them to.
 ### Decision
 
 The profile is `cli`, `rust`, `service` and `stateful`; `ui` is not declared.
-STD-07 is declined at version 20 in `canon.toml`. Formation holds one deviation
-from an adopted rule: the local runtime chokepoint from STD-02@14 §R54, listed
-with its kind and scope.
+STD-07 is declined at version 20 in `canon.toml`. That file registers one
+deviation from an adopted rule under `[[adopt.deviation]]`: the local runtime
+chokepoint from STD-02@14 §R54, listed with its kind and scope. Prose
+deviations in decision entries, such as those above for STD-01@4 §R9 and
+STD-09@4 §R15, are not `[[adopt.deviation]]` entries and are not part of that
+count.
 
 ### Consequences
 

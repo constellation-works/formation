@@ -1,6 +1,7 @@
 //! Own and reap processes started by CLI test fixtures.
 //!
-//! [`process_guard`] holds the Scribe and Python fixture helpers that only `mail.rs` uses.
+//! [`process_guard`] holds the Scribe and Python fixture helpers that `mail.rs` and `fixture.rs`
+//! use.
 #![allow(clippy::unwrap_used, reason = "fixture failures should panic")]
 #![expect(
     clippy::disallowed_methods,
