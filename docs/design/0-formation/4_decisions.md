@@ -2,7 +2,7 @@
 title: Formation decisions
 owner: codex
 created_date: 2026-11-24
-updated_date: 2026-12-08
+updated_date: 2026-12-09
 status: Draft
 feature: 0-formation
 doc_role: decisions
@@ -254,3 +254,35 @@ local chokepoint remains verifiable until it moves into the kit.
 Cost: the local trait and chokepoint remain until the kit supports Formation's
 stages; touching this area for unrelated work does not itself trigger the
 migration.
+
+## STD-07 is declined: formation renders no screen
+
+**Recorded:** 2026-12-09 · the format-2 Canon profile
+
+**Principles:** CP-4 over CP-3: a standard that binds no file here costs a reader its rules for nothing.
+
+### Context
+
+Canon format 2 records the repository's profile and each standard it does not
+adopt. Formation is a command-line tool with Rust source that runs watches and
+hooks as a local service and keeps a record store, so its profile is `cli`,
+`rust`, `service` and `stateful`. The one active standard it does not adopt is
+STD-07 (UI/UX). Formation renders no screen, and no tracked file matches
+STD-07's `binds` globs (no `**/*.css`, `**/*.html`, `**/*.tsx`, dashboard or
+site assets). The alternative was to adopt STD-07 and carry its UI rules and
+their checks with nothing to apply them to.
+
+### Decision
+
+The profile is `cli`, `rust`, `service` and `stateful`; `ui` is not declared.
+STD-07 is declined at version 20 in `canon.toml`. Formation holds one deviation
+from an adopted rule: the local runtime chokepoint from STD-02@14 §R54, listed
+with its kind and scope.
+
+### Consequences
+
+- Formation adds STD-07 and the `ui` key if it ever renders a screen; the
+  decline is listed for review when STD-07 changes in a part that would bind
+  the repository.
+- Cost: a screen added without revisiting this entry would go unchecked until
+  `canon status` reports the decline due.
