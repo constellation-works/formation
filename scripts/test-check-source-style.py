@@ -25,10 +25,16 @@ def violations(source):
 
 class SourceStyleCases(unittest.TestCase):
     def test_mod_block(self):
-        for gap in ("", "\n"):
-            self.assertEqual(violations("mod a;\n" + gap + "/// B\n#[cfg(test)]\nmod b;\n\nfn f() {}"), [])
+        # STD-12@10 R12: a run of `mod x;` declarations takes no blank line.
+        self.assertEqual(violations("mod a;\nmod b;\nmod c;\n\nfn f() {}"), [])
+        self.assertEqual(violations("mod a;\n/// B\n#[cfg(test)]\nmod b;\n\nfn f() {}"), [])
         self.assertEqual(violations("mod a;\n/* B\n\n/* nested */\n\n*/\nmod b;"), [])
-        self.assertTrue(any(x[2] == "R12" for x in violations("mod a;\n\n\nmod b;")))
+        for source in ("mod a;\n\nmod b;", "mod a;\n\n\nmod b;", "mod a;\n\n/// B\nmod b;"):
+            result = violations(source)
+            self.assertTrue(any(x[2] == "R12" and "run of mod" in x[3] for x in result), result)
+        # An inline module or another item ends the run.
+        self.assertEqual(violations("mod a;\n\nmod b {\n    fn f() {}\n}\n\nmod c;"), [])
+        self.assertEqual(violations("mod a;\n\nfn f() {}\n\nmod b;"), [])
         for source in ("fn f() {}\nmod a;", "mod a;\nfn f() {}", "fn f() {}\n/* A\n\n*/\nmod a;"):
             self.assertTrue(any(x[2] == "R12" for x in violations(source)))
 

@@ -20,7 +20,8 @@ printed as file:line: rule: message, and any breach exits 1.
   (file-scope or in an inline module) from the member before and after it.
   Doc comments, comments and attributes belong to the item they precede, and
   a comment inside a use block does not split it. Consecutive out-of-line
-  modules form a block with at most one intervening blank line.
+  modules (`mod x;`) form one block with no blank line inside it (STD-12@10);
+  an inline module is an item and ends the block.
 - R13: no line is longer than 100 characters, the width R11 and R13 fix;
   `rustfmt.toml` must not set `max_width` to anything else. A line that lies
   within one string literal (plain, byte, C or raw, maybe followed by the
@@ -368,8 +369,8 @@ def scan_units(path, lines, begin, end, depth, mode, report):
             separated = any(between.is_blank() for between in gap)
             same_use_block = previous[0] == "use" and kind == "use"
             same_mod_block = previous[0] == "mod_decl" and kind == "mod_decl"
-            if same_mod_block and sum(between.is_blank() for between in gap) > 1:
-                report(path, unit_start + 1, "R12", "more than one blank line inside mod block")
+            if same_mod_block and separated:
+                report(path, unit_start + 1, "R12", "blank line inside a run of mod declarations")
             grouped_members = mode == "impl" and "method" not in (previous[0], kind)
             if not separated and not same_use_block and not same_mod_block and not grouped_members:
                 if mode == "impl":
