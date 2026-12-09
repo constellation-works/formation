@@ -222,6 +222,191 @@ fn a_chief_all_grant_covers_the_unit_workspaces_and_the_list_says_all() {
     assert_eq!(operator, ["all"], "{listed}");
 }
 
+/// A room whose chief is staffed in `hq` and whose captain is staffed in `orbit`, roster applied.
+fn chief_in_hq_room() -> (TempRoot, String) {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.path().join("room").to_str().unwrap().to_owned();
+    for seat in ["0-chief", "orbit-capt"] {
+        ok_json(&root, &["mail", "join", seat, "--room", &room], &[]);
+    }
+    apply_roster(
+        &root,
+        &room,
+        &json!({
+            "version": 2,
+            "seats": [
+                {"name": "0-chief", "role": "chief", "workspace": "hq", "host": "claude-desktop"},
+                {"name": "orbit-capt", "role": "captain", "workspace": "orbit",
+                 "host": "codex-desktop", "reports_to": "0-chief"}
+            ],
+            "routes": []
+        }),
+    );
+    (root, room)
+}
+
+#[test]
+fn an_omitted_check_workspace_is_the_chiefs_roster_workspace() {
+    let (root, room) = chief_in_hq_room();
+    ok_json(
+        &root,
+        &[
+            "grant",
+            "add",
+            "--as",
+            "orbit-capt",
+            "--room",
+            &room,
+            "--to",
+            "chief",
+            "--class",
+            "operator",
+            "--workspace",
+            "all",
+            "--source",
+            "operator chat",
+        ],
+        &[],
+    );
+    ok_json(
+        &root,
+        &[
+            "grant",
+            "withhold",
+            "--as",
+            "0-chief",
+            "--room",
+            &room,
+            "--to",
+            "chief",
+            "--class",
+            "operator",
+            "--workspace",
+            "hq",
+            "--source",
+            "operator chat",
+        ],
+        &[],
+    );
+
+    // The omitted workspace defaults to the chief's roster workspace, `hq`, so it refuses
+    // exactly as the explicit `hq` check does, despite the rank `all` grant.
+    let implicit = err_code(
+        &root,
+        &[
+            "grant", "check", "--room", &room, "--seat", "0-chief", "--class", "operator",
+        ],
+        &[],
+    );
+    let explicit_hq = err_code(
+        &root,
+        &[
+            "grant",
+            "check",
+            "--room",
+            &room,
+            "--seat",
+            "0-chief",
+            "--class",
+            "operator",
+            "--workspace",
+            "hq",
+        ],
+        &[],
+    );
+    assert_eq!(implicit, "not_authorized");
+    assert_eq!(explicit_hq, "not_authorized");
+
+    // The chief's `all` row still covers another unit workspace, and its list says `all`.
+    let orbit_check = ok_json(
+        &root,
+        &[
+            "grant",
+            "check",
+            "--room",
+            &room,
+            "--seat",
+            "0-chief",
+            "--class",
+            "operator",
+            "--workspace",
+            "orbit",
+        ],
+        &[],
+    );
+    assert_eq!(orbit_check["allowed"], true);
+    assert_eq!(orbit_check["from"], "grant");
+
+    let listed = ok_json(
+        &root,
+        &[
+            "grant", "list", "--room", &room, "--seat", "0-chief", "--json",
+        ],
+        &[],
+    );
+    let operator: Vec<&str> = listed["settles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["class"] == "operator")
+        .map(|entry| entry["workspace"].as_str().unwrap())
+        .collect();
+    assert_eq!(operator, ["all"], "{listed}");
+}
+
+#[test]
+fn an_omitted_check_workspace_takes_a_rank_grant_for_the_chiefs_roster_workspace() {
+    let (root, room) = chief_in_hq_room();
+    ok_json(
+        &root,
+        &[
+            "grant",
+            "add",
+            "--as",
+            "orbit-capt",
+            "--room",
+            &room,
+            "--to",
+            "chief",
+            "--class",
+            "operator",
+            "--workspace",
+            "hq",
+            "--source",
+            "operator chat",
+        ],
+        &[],
+    );
+
+    // The rank's named `hq` grant covers the omitted check exactly as `--workspace hq` does.
+    let implicit = ok_json(
+        &root,
+        &[
+            "grant", "check", "--room", &room, "--seat", "0-chief", "--class", "operator",
+        ],
+        &[],
+    );
+    let explicit = ok_json(
+        &root,
+        &[
+            "grant",
+            "check",
+            "--room",
+            &room,
+            "--seat",
+            "0-chief",
+            "--class",
+            "operator",
+            "--workspace",
+            "hq",
+        ],
+        &[],
+    );
+    assert_eq!(implicit["allowed"], true, "{implicit}");
+    assert_eq!(implicit["workspace"], "hq", "{implicit}");
+    assert_eq!(implicit, explicit);
+}
+
 #[test]
 fn add_check_and_revoke_direction_for_chief() {
     let (root, room) = setup_room();
