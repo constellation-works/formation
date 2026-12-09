@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-08
+updated_date: 2026-12-09
 status: Accepted
 feature: delegated-authority
 doc_role: design
@@ -105,7 +105,7 @@ The original version 1 grants file is a JSON document, read from standard input.
 | Room, house file, catalog | The room, then the house file, then the catalog |
 | Same on all three | The later one; a `withhold` over a grant entered at the same time |
 
-A rank grant reaches the workspace its holder is staffed in, so a captain's `all` row covers that captain's own workspace. The chief serves the room: a chief's rank row for `all` covers every workspace, whatever workspace its roster entry names, and `grant list --seat <chief>` shows it as `all`. A request from any unit workspace therefore routes to a chief who can settle it under that row.
+A rank grant reaches the workspace its holder is staffed in, so a captain's `all` row covers that captain's own workspace. The chief serves the room: a chief's rank row for `all` covers every workspace, whatever workspace its roster entry names, and `grant list --seat <chief>` shows it as `all`. That row is settlement authority: a request that reaches a chief under the roster-based routing rules can be settled under it whatever unit workspace the request targets. The routing table below decides who holds a request, so not every unit-workspace request lands with the chief — one opened by a lieutenant reporting to its captain is held by the captain.
 
 The seat card's line for what a seat settles is filled from this list, and each role file's "You settle" section names the command instead of repeating a row.
 
