@@ -76,7 +76,7 @@ formation request settle <request> --option b --note 'Keep them separate'
 
 You can also answer in chat. The chief then records your answer with its source.
 
-Authority comes from a built-in catalog: captains ship and land, the chief staffs, and design, breaking changes, releases and operator actions stay yours. Credentials and grants are never delegated. A grant widens that for the day:
+Authority comes from a built-in catalog: captains ship and land, the chief staffs, and design, breaking changes, direction, releases and operator actions stay yours. Credentials and grants are never delegated. A grant widens that for the day:
 
 ```sh
 formation grant add --to chief --class operator --workspace all
@@ -88,23 +88,23 @@ Standing grants and house rules belong in the house file, which you approve. The
 
 ## Watching
 
-A watch is a small script that a reader runs on a timer. When the script reports something new, the reader mails it to a seat. Captains set up their own watches for CI and the Orbit board. You see them with:
+A watch is a small script that a reader runs on a timer. When the script reports something new, the reader mails it to a seat. Captains set up their own watches for CI and the Orbit board. `formation status` shows whether a reader is live and how many watches are on. To see each watch, name a seat, because the watch commands have no admiral default at a terminal:
 
 ```sh
-formation watch list
+formation watch list --as chief
 ```
 
-The `RESULT` column says `read failed` when a probe breaks; the seat that owns the watch gets one mail about it. If nothing is reading a room, each seat gets one notice saying so. Ask any live seat to restart the reader with `formation watch run`. At close, the chief stops every watch with `formation watch stop`.
+The `RESULT` column says `read failed` when a probe breaks; the seat the watch reports to gets one mail about it. If watches are on and nothing is reading them, the seat a watch reports to and the seat that added it each get one notice saying so. Ask any live seat to restart the reader with `formation watch run`. At close, the chief runs `formation watch stop`, which stops the reader and its standbys and sends no notice; the watches stay in the set.
 
 ## Hooks
 
 Hooks deliver mail into each chat: on your next message, and while an agent is idle.
 
-- **Claude Code:** the idle hook waits up to 55 minutes and wakes the chat when mail arrives.
-- **Codex:** mail arrives at the next turn; Formation can also queue a wake for an idle Codex chat.
+- **Claude Code:** the idle hook waits up to 55 minutes and wakes the chat when mail arrives. Mail that arrives after the wait ends waits for your next message.
+- **Codex:** mail arrives at the next turn. Formation also queues a wake for an idle Codex chat, but that is qualified only on the desktop build its trial used.
 - **Antigravity:** mail arrives at the next turn and stop, with no idle wake.
 
-Long mail is cut to fit the client's limit, with a count of what's waiting; `mail inbox` shows the rest. `formation init` installs the hooks. They do nothing in a chat that hasn't joined a room.
+A delivery carries as many whole messages as fit the client's limit and ends with a count of what's waiting; `mail inbox` shows the rest. `formation init` installs the hooks. They do nothing in a chat that hasn't joined a room.
 
 ## When something refuses
 
