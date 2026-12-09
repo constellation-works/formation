@@ -1,21 +1,109 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
+
+Install and update from the command line, a version 2 house rule catalog, an advisor role and
+overnight resident and consensus procedures. Request commands now follow `FORMATION_FORMAT`,
+and a chief's grant for `all` workspaces now covers every workspace. Pre-1.0, so the minor
+bump marks the compatibility changes listed first.
+
+### Compatibility changes
+
+- Request commands (`request list`, `open`, `pass`, `settle` and the rest) now honor
+  `FORMATION_FORMAT`. With `FORMATION_FORMAT=json`, a piped `request list` writes the JSON
+  array and a refusal writes one coded JSON error on stderr with empty stdout. An explicit
+  `--json` still wins, and unset, `auto` or an invalid value keep the terminal table and the
+  piped tab-separated rows.
+- A chief's grant or house rule scoped to `all` workspaces now covers every workspace, so a
+  chief can settle a request from any workspace's seat. Binaries before 0.3.0 scope a chief's
+  rank grant to the chief's roster workspace, so the same grant did not settle a request from
+  another workspace. `grant list` and `rule list` now print `all` for a chief's rank and seat
+  rows. A captain's, aide's, advisor's or specialist's `all` grant still stops at its own
+  roster workspace.
+- `formation house check` and `house load` refuse a grant holder or rule target named
+  `admiral`: `unknown_holder` for grants and `unknown_rank` for rules, with a message that says
+  the name is reserved. A rule may list at most 32 workspaces, refused with
+  `invalid_workspace`.
+- Human `rule list` text escapes control characters.
 
 ### Added
 
-- `formation init` installs the Formation skill and provider hooks embedded in the binary for
-  Claude Code, Codex and Antigravity, and creates the Formation home. Reruns update only what
-  it wrote and preserve edits; it never trusts hooks and skips a provider whose Formation
-  plugin is installed. `make update-plugins` is unchanged.
+- `formation init` installs the skill and hooks embedded in the binary for Claude Code, Codex
+  and Antigravity, and creates the Formation home. A receipt records what it wrote, so reruns
+  update only owned files, drop files a newer payload retires and keep your edits. It never
+  trusts hooks, skips a provider whose Formation plugin is installed and reports a refused
+  provider. `make update-plugins` is unchanged.
 - `formation update` installs the newest release (`--version` for an exact one, `--check` to
   report only). It replaces only a published release binary, and only with a download whose
   SHA-256 matches the release's; a local build is reported, not replaced. An npm install is
-  upgraded through `npm install -g`. It then reruns `formation init` with the new
-  binary for the providers it had installed.
-  When it cannot replace the executable, the report's command checks the downloaded asset's
-  SHA-256 before installing it and never runs a downloaded script.
+  upgraded through `npm install -g`. It then reruns `formation init` for the providers it had
+  installed. When it cannot replace the executable, the report gives a command that checks the
+  downloaded asset's SHA-256 before installing it, and it never runs a downloaded script.
+  Update checks leave no npm debug or timing files.
 - The README setup leads with `npm install -g @orbit-tools/formation` and `formation init`.
+- Version 2 house rule catalog. `formation house check` validates a catalog offline and
+  `formation house load` replaces the room's house classes, subjects, grants and rules
+  together, leaving day grants alone. A rule names a sentence, a subject, one or more
+  workspaces (or `all`) and a seat or rank target, and can replace another rule with
+  `instead_of`. `house load` reports workspaces no seat is staffed for and warns when a seat's
+  rules pass 32 entries or 8 KB.
+- `formation rule list` shows active or retired rules, narrowed by `--seat`, `--workspace` and
+  `--about`, with `instead_of` exceptions applied and a `not here:` line for rules a workspace
+  replaces. `formation rule show <id>` prints one rule.
+- Advisor role guidance: a design-doc flow through a draft pull request in the owning
+  repository, holds for tasks filed for another workspace, rules for acceptance criteria and
+  where captures go.
+- Overnight resident mandate: a resident's questions go to decision requests and the
+  close-out checks that the owner has a usable decision channel. A new resident gets a night
+  crew only when it is new, and shipped resident defaults apply to new mandates.
+- Consensus requests: a consensus request is answered by the seats, not by a session.
+- Procedures for a workspace with a standing resident seat, including its warning notices and
+  a temporary attention watch with carried ownership.
+- Roles read and pass down active lesson entries, and the skill advertises lesson requests.
+  Scribe lesson tags are checked at close-out, with orphaned, unconfigured and incompletely
+  listed tags reported distinctly.
+- Every Formation seat retitles its chat on its first turn.
+- Codex staffing uses explicit defaults by Formation rank.
+
+### Changed
+
+- Request routing guidance is generated from the CLI's own behavior and checked in the docs,
+  so the table of who holds a request by role and parent cannot drift. The mail guidance no
+  longer says a chief always handles requests first.
+- A grant withdrawal and a rules-only or subjects-only catalog reload leave unchanged grant
+  and rule records, and their provenance, in place; a partial reload mails only the changes
+  that touch authority.
+- `house check` accepts valid named seats offline and says it cannot confirm they exist;
+  `house load` checks them against the applied roster.
+
+### Fixes
+
+- `formation update` verifies the release asset before replacing the executable, flushes the
+  staged binary first, binds the replacement to the running executable and refuses a
+  non-Formation executable. It reaps its children on interrupt and uses a cleared
+  environment. A missing release, a same-version update, an npm install it cannot confirm it
+  owns and an unfinished npm upgrade each get a specific message or failure, and a malformed
+  update returns a usage error. When npm defers the upgrade, hooks are still refreshed.
+- `formation init` hides a refused provider from the report when other providers are detected,
+  shows skipped providers in the human output and reports a refusal when every detected
+  provider refuses.
+- Grants and watches no longer fail with `mail_identifier_exhausted` after reserving the last
+  free envelope ID.
+- `watch` probes close their pipes before the reader publishes results, and captured probe
+  output is bounded.
+- `mail join` bounds its Scribe lookup, names Scribe in process errors and reaps the Scribe
+  child when interrupted.
+- The CI-read helper honors its probe grace period for GitHub status contexts and keeps probe
+  arguments out of the command line.
+- `formation-complete` stays visible during close-out, and the close-out count clears each
+  captain's board first.
+- Updated `serde_json` and `pin-project-lite` past a security advisory and a yanked release.
+
+### Distribution
+
+- The `@orbit-tools/formation` npm package moves to 0.3.0 and still installs the matching
+  release binary after checking its SHA-256. `npm install -g` is also how `formation update`
+  upgrades an npm install. See [RELEASING](RELEASING.md#publish-to-npm).
 
 ## 0.2.0
 
