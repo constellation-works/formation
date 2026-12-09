@@ -60,13 +60,13 @@ make install && formation init
 
 ## Features
 
-- **One lead, many sessions.** Units from solo to squad stack a captain, lieutenant, sergeant and sentry per workspace.
-- **Mail between sessions.** A private local mailbox per room, delivered into each chat by hooks. Claude Code wakes on mail while idle only while its Stop hook holds, up to 55 minutes; after that, mail waits for the next prompt or a [manual wake](plugin/skills/formation/references/mail.md#wake-an-unheld-claude-seat). Codex can queue a wake.
+- **One lead, many sessions.** Units run from solo (a captain alone) to squad (a captain, lieutenant, sergeant and sentry) per workspace.
+- **Mail between sessions.** A private local mailbox per room, delivered into each chat by hooks. Claude Code wakes on mail while idle only while its Stop hook holds, up to 55 minutes; after that, mail waits for the next prompt or a [manual wake](plugin/skills/formation/references/mail.md#wake-an-unheld-claude-seat). Codex can queue a wake in the tested build.
 - **Watches.** CI and board probes run on a timer, and only new results are mailed.
 - **Requests and authority.** Each decision has an owner. Releases, designs and operator actions stay yours unless you grant them for the day.
 - **Handoffs.** Close-out leaves every workspace with a counted board and a written handoff.
 
-Claude staffing needs a Claude Desktop Code chat. Antigravity has no idle wake. See the [provider guides](plugin/skills/formation/references/provider-claude.md).
+Claude staffing needs a Claude Desktop Code chat that exposes the session tools. Antigravity has no idle wake. See the [provider guides](plugin/skills/formation/references/provider-claude.md).
 
 ## Learn more
 
