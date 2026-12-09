@@ -1,0 +1,6 @@
+domain = "formation.constellation-works.com"
+logo = "assets/logo.svg"
+accent = { dark = "#B197FC", light = "#6741D9" }
+
+[[page]]
+source = "docs/usage.md"
