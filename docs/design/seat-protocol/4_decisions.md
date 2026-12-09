@@ -24,6 +24,7 @@ The five entries below are proposed with the [design](2_design.md). None is appr
 ## A tracker loads the protocol and asks nothing at run time
 
 **Recorded:** 2026-12 · the seat-protocol design proposal
+**Principles:** CP-1 over CP-4: a tracker's enforcement never waits on a second store that could disagree, at the cost of two operator acts per change
 
 ### Context
 
@@ -42,6 +43,7 @@ Formation exports the protocol as one document. The operator loads it into the t
 ## The class is the only word for authority
 
 **Recorded:** 2026-12 · the seat-protocol design proposal
+**Principles:** CP-3 over CP-2: the lists already disagreed, so one name now beats finer rights that use would shape later
 
 ### Context
 
@@ -61,6 +63,7 @@ A kind of authority has one name, a Formation class. A tracker declares which cl
 ## Only standing entries reach a tracker
 
 **Recorded:** 2026-12 · the seat-protocol design proposal
+**Principles:** CP-1 over CP-3: a seat's recorded grant would widen what a tracker enforces, so the two fills of one seat differ until the catalog changes
 
 ### Context
 
@@ -79,6 +82,7 @@ A tracker's enforcement is fed only by the house catalog: the file the operator 
 ## A route addresses a seat, never what fills it
 
 **Recorded:** 2026-12 · the seat-protocol design proposal
+**Principles:** CP-6 over CP-1: a session's shared rules stay on its instructions until a session can bind to a seat, and the gap is stated
 
 ### Context
 
@@ -97,6 +101,7 @@ Every rule of the protocol names a seat, a rank, a layer or a class. None names 
 ## A move of ownership changes no outcome
 
 **Recorded:** 2026-12 · the seat-protocol design proposal
+**Principles:** CP-5 over CP-4: replaying recorded calls is the only evidence a move changed nothing, and separate stages cost extra carried text
 
 ### Context
 
