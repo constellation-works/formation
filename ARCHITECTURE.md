@@ -2,7 +2,7 @@
 type: architecture
 summary: Crate layering, the component dependency table and links to Formation's architecture pages.
 created_date: 2026-11-24
-updated_date: 2026-12-08
+updated_date: 2026-12-09
 ---
 
 # Formation architecture
@@ -23,7 +23,7 @@ Formation is organized into three layers whose dependencies point strictly downw
 
 ## Component dependencies
 
-Every edge in this table is enforced by [the dependency gate](scripts/check-dependency-direction.sh). All workspace crates may use `cw-testkit` as a dev-dependency only.
+Every production edge in this table is enforced by [the dependency gate](scripts/check-dependency-direction.sh). All workspace crates may use `cw-testkit` as a dev-dependency only. The gate leaves other dev-dependency edges free: the `formation` integration tests build room state through `formation-store`, an edge that never reaches the binary.
 
 | Component | Layer | Workspace dependencies | Kit dependencies | Architecture page |
 | --- | --- | --- | --- | --- |
