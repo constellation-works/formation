@@ -88,10 +88,10 @@ Standing grants and house rules belong in the house file, which you approve. The
 
 ## Watching
 
-A watch is a small script that a reader runs on a timer. When the script reports something new, the reader mails it to a seat. Captains set up their own watches for CI and the Orbit board. `formation status` shows whether a reader is live and how many watches are on. To see each watch, name a seat, because the watch commands have no admiral default at a terminal:
+A watch is a small script that a reader runs on a timer. When the script reports something new, the reader mails it to a seat. Captains set up their own watches for CI and the Orbit board. `formation status` shows whether a reader is live and how many watches are on. To see each watch from a terminal, name both a room and a seat. The watch commands have no admiral default and do not find the single active room on their own, so pass `--room <name>` (or set `FORMATION_ROOM`) and `--as <seat>`:
 
 ```sh
-formation watch list --as chief
+formation watch list --room <name> --as chief
 ```
 
 The `RESULT` column says `read failed` when a probe breaks; the seat the watch reports to gets one mail about it. If watches are on and nothing is reading them, the seat a watch reports to and the seat that added it each get one notice saying so. Ask any live seat to restart the reader with `formation watch run`. At close, the chief runs `formation watch stop`, which stops the reader and its standbys and sends no notice; the watches stay in the set.
