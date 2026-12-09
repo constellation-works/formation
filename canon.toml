@@ -15,3 +15,15 @@ rule = "STD-02@14 §R54"
 decision = "docs/design/0-formation/4_decisions.md#the-local-runtime-chokepoint-deviates-from-std-0214-r54-until-it-converges-on-the-shared-kit"
 kind = "waiver"
 scope = "formation-core runtime::exec pending kit convergence"
+
+[[adopt.deviation]]
+rule = "STD-01@6 §R9"
+decision = "docs/design/0-formation/4_decisions.md#keep-json-as-the-piped-form-of-mail-output"
+kind = "waiver"
+scope = "formation mail join, who, send, inbox and ack piped output (one JSON document)"
+
+[[adopt.deviation]]
+rule = "STD-09@6 §R15"
+decision = "docs/design/0-formation/4_decisions.md#the-changelog-carries-no-frontmatter"
+kind = "waiver"
+scope = "CHANGELOG.md at the repository root, kept without frontmatter so STD-09 §R20 holds"
