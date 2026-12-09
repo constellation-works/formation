@@ -86,6 +86,21 @@ impl ProcessGuard {
         Self(path)
     }
 
+    /// Write the identity of `pid`, as read now, where the guard looks for it.
+    pub(crate) fn record(&self, pid: u32) {
+        let pid = libc::pid_t::try_from(pid).unwrap();
+        let Probe::Present { token, .. } = probe(pid) else {
+            panic!("process {pid} has no readable identity");
+        };
+        std::fs::write(&self.0, format!("{pid} {token}")).unwrap();
+    }
+
+    /// Write an identity whose start token is not the live process's.
+    pub(crate) fn record_stale(&self, pid: u32) {
+        let pid = libc::pid_t::try_from(pid).unwrap();
+        std::fs::write(&self.0, format!("{pid} not-the-start-token")).unwrap();
+    }
+
     pub(crate) fn path(&self) -> &Path {
         &self.0
     }
