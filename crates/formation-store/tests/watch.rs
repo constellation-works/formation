@@ -187,26 +187,73 @@ fn stopped_notice_resets_when_a_new_reader_claims_the_lease()
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let store = Store::create(root.path())?;
     store.write(|tx| {
-        tx.watch().put(&NewWatch {
-            recipient: "alpha",
-            name: "ci",
-            command: "true",
-            cwd: "/",
-            every: 120,
-            added_by: "beta",
+        let watch = tx.watch();
+        watch.put(&NewWatch {
             added_at: 10,
+            ..new("alpha", "ci", "true", "beta")
         })?;
+        watch.put(&NewWatch {
+            added_at: 5,
+            ..new("gamma", "other", "true", "gamma")
+        })?;
+        watch.put(&new("delta", "ci", "true", "epsilon"))?;
+        watch.set_state("delta", "ci", WatchState::Paused)
+    })?;
+    let ready = |seat: &str, now: i64| -> Result<bool, Box<dyn std::error::Error>> {
+        Ok(store.read()?.watch().has_stopped_notice(seat, now)?)
+    };
+
+    // The read-only precheck consumes nothing and ignores paused and unrelated seats.
+    for _ in 0..2 {
+        assert!(ready("alpha", 11)? && ready("beta", 11)? && ready("gamma", 11)?);
+        assert!(!ready("delta", 11)? && !ready("epsilon", 11)? && !ready("other", 11)?);
+    }
+
+    // Both sides of a watch are noticed independently, with the room-wide count.
+    store.write(|tx| {
         let lease = tx.watch_reader();
-        assert!(lease.claim_stopped_notice("alpha", 11)?.is_some());
+        assert_eq!(lease.claim_stopped_notice("alpha", 11)?, Some((2, 5)));
         assert!(lease.claim_stopped_notice("alpha", 11)?.is_none());
-        let (_, role) = lease.register("beta", 1, 12, 20)?;
+        assert!(lease.claim_stopped_notice("delta", 11)?.is_none());
+        assert!(lease.claim_stopped_notice("other", 11)?.is_none());
+        Ok(())
+    })?;
+    assert!(!ready("alpha", 11)? && ready("beta", 11)?);
+    store.write(|tx| {
+        let lease = tx.watch_reader();
+        assert_eq!(lease.claim_stopped_notice("beta", 11)?, Some((2, 5)));
+        assert!(lease.claim_stopped_notice("beta", 11)?.is_none());
+        Ok(())
+    })?;
+    assert!(!ready("beta", 11)?);
+
+    // A new reader clears the receipts; its lease refuses notices until it expires.
+    store.write(|tx| {
+        let (_, role) = tx.watch_reader().register("beta", 1, 12, 20)?;
         assert!(matches!(role, WatchRole::Reader));
+        Ok(())
+    })?;
+    assert!(!ready("alpha", 19)? && !ready("beta", 19)?);
+    assert!(ready("alpha", 20)? && ready("beta", 20)?);
+    store.write(|tx| {
+        let lease = tx.watch_reader();
         assert!(lease.claim_stopped_notice("alpha", 19)?.is_none());
-        assert!(lease.claim_stopped_notice("alpha", 20)?.is_some());
-        assert!(lease.claim_stopped_notice("beta", 20)?.is_some());
+        assert_eq!(lease.claim_stopped_notice("alpha", 20)?, Some((2, 20)));
+        assert!(lease.claim_stopped_notice("alpha", 20)?.is_none());
+        assert_eq!(lease.claim_stopped_notice("beta", 20)?, Some((2, 20)));
         assert!(lease.claim_stopped_notice("other", 20)?.is_none());
-        lease.stop(21)?;
-        assert!(lease.claim_stopped_notice("alpha", 21)?.is_none());
+        Ok(())
+    })?;
+
+    // A stopped room has nobody to notify.
+    store.write(|tx| tx.watch_reader().stop(21))?;
+    assert!(!ready("gamma", 21)?);
+    store.write(|tx| {
+        assert!(
+            tx.watch_reader()
+                .claim_stopped_notice("gamma", 21)?
+                .is_none()
+        );
         Ok(())
     })?;
     Ok(())
