@@ -94,7 +94,7 @@ run_case "legacy-managed-exempt" 0 "" ignored
 cat >"$fixture/AGENTS.md" <<EOF
 # Fixture guide
 
-Short intro.
+$long_paragraph
 
 <!-- canon:begin -->
 $long_paragraph
@@ -102,7 +102,53 @@ $long_paragraph
 
 $long_paragraph
 EOF
-run_case "ordinary-over-limit-rejected" 1 "STD-11 §R11 ./AGENTS.md: line 9: 540 characters, limit 500" normal
-run_case "ordinary-over-limit-rejected" 1 "STD-11 §R11 ./AGENTS.md: line 9: 540 characters, limit 500" ignored
+run_case "ordinary-before-and-after-rejected" 1 "STD-11 §R11 ./AGENTS.md: line 3: 540 characters, limit 500" normal
+run_case "ordinary-before-and-after-rejected" 1 "STD-11 §R11 ./AGENTS.md: line 9: 540 characters, limit 500" normal
+run_case "ordinary-before-and-after-rejected" 1 "STD-11 §R11 ./AGENTS.md: line 3: 540 characters, limit 500" ignored
+run_case "ordinary-before-and-after-rejected" 1 "STD-11 §R11 ./AGENTS.md: line 9: 540 characters, limit 500" ignored
+
+cat >"$fixture/AGENTS.md" <<EOF
+# Fixture guide
+
+Mention \`<!-- canon:begin -->\` inline in normal prose.
+
+$long_paragraph
+EOF
+run_case "inline-marker-rejected" 1 "STD-11 §R11 ./AGENTS.md: line 5: 540 characters, limit 500" normal
+run_case "inline-marker-rejected" 1 "STD-11 §R11 ./AGENTS.md: line 5: 540 characters, limit 500" ignored
+
+cat >"$fixture/AGENTS.md" <<EOF
+# Fixture guide
+
+Mention <!-- canon:begin --> inline without backticks.
+
+$long_paragraph
+EOF
+run_case "inline-plain-marker-rejected" 1 "STD-11 §R11 ./AGENTS.md: line 5: 540 characters, limit 500" normal
+run_case "inline-plain-marker-rejected" 1 "STD-11 §R11 ./AGENTS.md: line 5: 540 characters, limit 500" ignored
+
+cat >"$fixture/AGENTS.md" <<EOF
+# Fixture guide
+
+| Marker | Role |
+| --- | --- |
+| <!-- canon:begin --> | Opens managed block |
+
+$long_paragraph
+EOF
+run_case "table-marker-rejected" 1 "STD-11 §R11 ./AGENTS.md: line 7: 540 characters, limit 500" normal
+run_case "table-marker-rejected" 1 "STD-11 §R11 ./AGENTS.md: line 7: 540 characters, limit 500" ignored
+
+cat >"$fixture/AGENTS.md" <<EOF
+# Fixture guide
+
+\`\`\`markdown
+<!-- canon:begin -->
+\`\`\`
+
+$long_paragraph
+EOF
+run_case "fenced-marker-rejected" 1 "STD-11 §R11 ./AGENTS.md: line 7: 540 characters, limit 500" normal
+run_case "fenced-marker-rejected" 1 "STD-11 §R11 ./AGENTS.md: line 7: 540 characters, limit 500" ignored
 
 printf '%s\n' 'canon agent-context regression passed with normal and ignored AGENTS.md configurations'
