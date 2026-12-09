@@ -175,7 +175,7 @@ impl Home {
 
 #[cfg(unix)]
 fn python3_in_space(root: &Path) -> std::path::PathBuf {
-    python3_in_space_from(root, &support::python3())
+    python3_in_space_from(root, &support::process_guard::python3())
 }
 
 #[cfg(unix)]
@@ -187,7 +187,7 @@ fn python3_in_space_from(root: &Path, source: &Path) -> std::path::PathBuf {
     let python = python_dir.join("python3");
     symlink(std::fs::canonicalize(source).unwrap(), &python).unwrap();
     let path = std::env::join_paths([python_dir.as_path()]).unwrap();
-    let selected = support::python3_from_path(path.as_os_str());
+    let selected = support::process_guard::python3_from_path(path.as_os_str());
     assert_eq!(selected, python);
     assert!(selected.to_string_lossy().contains(' '));
     selected
@@ -765,7 +765,7 @@ fn scribe_python_fixture_resolves_a_relative_host_path_entry() {
     std::fs::create_dir(&host_tools).unwrap();
     let host_python = host_tools.join("python3");
     symlink(
-        std::fs::canonicalize(support::python3()).unwrap(),
+        std::fs::canonicalize(support::process_guard::python3()).unwrap(),
         &host_python,
     )
     .unwrap();
@@ -773,7 +773,7 @@ fn scribe_python_fixture_resolves_a_relative_host_path_entry() {
     let cwd = std::env::current_dir().unwrap();
     let relative_host_tools = relative_path(&cwd, &host_tools);
     assert!(relative_host_tools.is_relative());
-    let discovered = support::python3_from_path(relative_host_tools.as_os_str());
+    let discovered = support::process_guard::python3_from_path(relative_host_tools.as_os_str());
     assert_eq!(discovered, relative_host_tools.join("python3"));
     let python = python3_in_space_from(root.path(), &discovered);
     assert!(python.is_absolute());
@@ -783,7 +783,7 @@ fn scribe_python_fixture_resolves_a_relative_host_path_entry() {
     let bin = root.path().join("scribe-bin");
     std::fs::create_dir(&bin).unwrap();
     let scribe = bin.join("scribe");
-    support::write_python_fixture(
+    support::process_guard::write_python_fixture(
         &scribe,
         r#"import json, os
 assert os.environ['PATH'] == os.environ['EXPECTED_PATH']
@@ -798,7 +798,7 @@ print(json.dumps({'items': [{'id': 'trial', 'closed': None, 'seats': [
         formation_with_home(&root, &home)
             .env("PATH", &bin)
             .env("EXPECTED_PATH", &bin)
-            .env(support::PYTHON3_ENV, &python)
+            .env(support::process_guard::PYTHON3_ENV, &python)
             .env("CLAUDE_CODE_SESSION_ID", "session-one")
             .args(["mail", "join"]),
     );
@@ -894,7 +894,7 @@ fn interrupted_scribe_lookup_reaps_the_group_without_joining() {
         let python = python3_in_space(root.path());
         std::fs::create_dir(&bin).unwrap();
         let scribe = bin.join("scribe");
-        support::write_python_fixture(
+        support::process_guard::write_python_fixture(
             &scribe,
             r#"import os, signal
 ready, stopped = os.environ['READY'], os.environ['STOPPED']
@@ -927,7 +927,7 @@ while True:
         let mut join = SpawnedChild::spawn(
             formation_with_home(&root, &home)
                 .env("PATH", &bin)
-                .env(support::PYTHON3_ENV, &python)
+                .env(support::process_guard::PYTHON3_ENV, &python)
                 .env("READY", &ready)
                 .env("STOPPED", &stopped)
                 .env("CLAUDE_CODE_SESSION_ID", "session-one")
@@ -959,7 +959,7 @@ while True:
 #[cfg(unix)]
 #[test]
 fn scribe_capture_refuses_overflow_and_sweeps_pipe_holders() {
-    use support::ProcessGuard;
+    use support::process_guard::ProcessGuard;
     const DEADLINE: Duration = Duration::from_secs(5);
     let root = TempRoot::new("FORMATION").unwrap();
     let home = root.path().join("home");
@@ -970,18 +970,18 @@ fn scribe_capture_refuses_overflow_and_sweeps_pipe_holders() {
     assert!(!bin.join("python3").exists());
     // Every fixture bounds its own life, so a regression cannot leave it running.
     let fixture = |body: &str| {
-        support::write_python_fixture(
+        support::process_guard::write_python_fixture(
             &scribe,
             &format!(
                 "import os, signal\nsignal.alarm(10)\n{}\n{body}\n",
-                support::RECORD_IDENTITY_PY
+                support::process_guard::RECORD_IDENTITY_PY
             ),
         );
     };
     let join = |pids: &Path| {
         let mut cmd = formation_with_home(&root, &home);
         cmd.env("PATH", &bin)
-            .env(support::PYTHON3_ENV, &python)
+            .env(support::process_guard::PYTHON3_ENV, &python)
             .env("PIDFILE", pids)
             .env("CLAUDE_CODE_SESSION_ID", "session-one")
             .args(["mail", "join"]);
@@ -1037,12 +1037,6 @@ sys.stdout.write('{"items":[{"id":"shift","closed":null,'
     assert!(home.join("rooms/shift/inbox.sqlite3").exists());
 }
 
-/// A fixture process that stays up until the guard or the test stops it.
-#[cfg(unix)]
-fn sleeper() -> SpawnedChild {
-    SpawnedChild::spawn(Command::new("sleep").arg("30"))
-}
-
 #[cfg(unix)]
 #[test]
 fn inbox_streams_a_reply_larger_than_a_pipe_and_keeps_refusal_exit_codes() {
@@ -1074,43 +1068,6 @@ fn inbox_streams_a_reply_larger_than_a_pipe_and_keeps_refusal_exit_codes() {
     let refused = SpawnedChild::spawn(room.command("nobody").arg("inbox"))
         .wait_within(Duration::from_secs(10));
     expect_refusal(&refused, "unknown_seat", None);
-}
-
-#[cfg(unix)]
-#[test]
-fn spawned_child_rejects_output_over_capture_limit() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    for stream in ["stdout", "stderr"] {
-        let script = format!(
-            "import sys\nsys.{stream}.buffer.write(b'x' * {})",
-            support::MAX_CAPTURED_OUTPUT_BYTES + 1
-        );
-        let start = std::time::Instant::now();
-        let failure = match std::panic::catch_unwind(|| {
-            SpawnedChild::spawn(
-                root.command(support::python3())
-                    .args(["-I", "-S", "-c", &script]),
-            )
-            .wait_within(Duration::from_secs(10))
-        }) {
-            Err(failure) => failure,
-            Ok(_) => panic!("output above the capture limit must fail distinctly"),
-        };
-        let message = failure
-            .downcast_ref::<String>()
-            .map(String::as_str)
-            .or_else(|| failure.downcast_ref::<&str>().copied())
-            .unwrap_or("non-string panic");
-        assert!(
-            message.contains(&format!("child {stream} output exceeded the")),
-            "unexpected limit failure: {message}"
-        );
-        assert!(
-            start.elapsed() < Duration::from_secs(5),
-            "limit failure cleanup was not bounded: {:?}",
-            start.elapsed()
-        );
-    }
 }
 
 #[cfg(unix)]
@@ -1160,82 +1117,8 @@ fn assert_child_reaped(pid: u32) {
 
 #[cfg(unix)]
 #[test]
-fn stream_holder_is_reaped_when_setup_unwinds() {
-    let mut pid = None;
-    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let writer = sleeper();
-        pid = Some(writer.pid());
-        // Simulate a setup assertion before a pipe can be handed to the leader.
-        panic!("fixture setup failed");
-    }));
-    assert!(failure.is_err());
-    assert_child_reaped(pid.unwrap());
-}
-
-#[cfg(unix)]
-#[test]
-fn process_guard_reads_an_exited_unreaped_process_as_exited() {
-    use support::{ProcessGuard, ProcessState};
-    let root = TempRoot::new("FORMATION").unwrap();
-    let guard = ProcessGuard::new(root.path().join("exited.pid"));
-    // The owner reaps the child if an assertion unwinds; it stays unreaped until `wait_within`.
-    let child = SpawnedChild::spawn(Command::new("sh").args(["-c", "exit 0"]));
-    guard.record(child.pid());
-    // The child stays unreaped, so its PID still answers a signal-zero probe.
-    assert!(guard.exited_within(Duration::from_secs(5)));
-    let pid = libc::pid_t::try_from(child.pid()).unwrap();
-    // SAFETY: signal zero only queries the PID of a child this test has not yet reaped.
-    assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
-    assert_eq!(guard.state(), ProcessState::Exited);
-    child.wait_within(Duration::from_secs(5));
-    assert_eq!(guard.state(), ProcessState::Exited);
-}
-
-#[cfg(unix)]
-#[test]
-fn process_guard_signals_only_the_process_it_verified() {
-    use std::os::unix::process::ExitStatusExt;
-    use support::{ProcessGuard, ProcessState};
-    let root = TempRoot::new("FORMATION").unwrap();
-    let bystander = sleeper();
-    let stale = ProcessGuard::new(root.path().join("stale.pid"));
-    stale.record_stale(bystander.pid());
-    assert_eq!(stale.state(), ProcessState::Exited);
-    drop(stale);
-    let live = ProcessGuard::new(root.path().join("live.pid"));
-    live.record(bystander.pid());
-    // A stale identity sent nothing, and a live one is not exited.
-    assert_eq!(live.state(), ProcessState::Running);
-    assert!(!live.exited_within(Duration::from_millis(100)));
-    drop(live);
-    let output = bystander.wait_within(Duration::from_secs(5));
-    assert_eq!(output.status.signal(), Some(libc::SIGKILL));
-}
-
-#[cfg(unix)]
-#[test]
-fn process_guard_matches_the_identity_a_fixture_records() {
-    use support::{ProcessGuard, ProcessState};
-    let root = TempRoot::new("FORMATION").unwrap();
-    let guard = ProcessGuard::new(root.path().join("recorded.pid"));
-    let script = format!(
-        "import os, signal\nsignal.alarm(10)\n{}\nrecord_identity(os.environ['PIDFILE'])\nsignal.pause()\n",
-        support::RECORD_IDENTITY_PY
-    );
-    let mut cmd = Command::new(support::python3());
-    cmd.args(["-c", &script]).env("PIDFILE", guard.path());
-    let mut fixture = SpawnedChild::spawn(&mut cmd);
-    fixture.until(Duration::from_secs(5), || guard.pid());
-    assert_eq!(guard.state(), ProcessState::Running);
-    drop(guard);
-    let output = fixture.wait_within(Duration::from_secs(5));
-    assert!(!output.status.success());
-}
-
-#[cfg(unix)]
-#[test]
 fn scribe_fixture_records_identity_without_proc_or_the_ambient_path() {
-    use support::ProcessGuard;
+    use support::process_guard::ProcessGuard;
     let root = TempRoot::new("FORMATION").unwrap();
     let home = root.path().join("home");
     let bin = root.path().join("scribe-bin");
@@ -1245,7 +1128,7 @@ fn scribe_fixture_records_identity_without_proc_or_the_ambient_path() {
     assert!(!bin.join("python3").exists());
     let guard = ProcessGuard::new(root.path().join("recorded.pid"));
     // Refuse /proc, as a host without it does, so the recorder falls back to `ps`.
-    support::write_python_fixture(
+    support::process_guard::write_python_fixture(
         &bin.join("scribe"),
         &format!(
             "import builtins, os, signal, sys\nsignal.alarm(10)\n{}\n\
@@ -1259,13 +1142,13 @@ fn scribe_fixture_records_identity_without_proc_or_the_ambient_path() {
              sys.stdout.write('{{\"items\":[{{\"id\":\"shift\",\"closed\":null,'\n\
                               '\"seats\":[{{\"name\":\"captain\",'\n\
                               '\"transcripts\":[\"session-one\"]}}]}}]}}')\n",
-            support::RECORD_IDENTITY_PY
+            support::process_guard::RECORD_IDENTITY_PY
         ),
     );
     let out = SpawnedChild::spawn(
         formation_with_home(&root, &home)
             .env("PATH", &bin)
-            .env(support::PYTHON3_ENV, &python)
+            .env(support::process_guard::PYTHON3_ENV, &python)
             .env("PIDFILE", guard.path())
             .env("CLAUDE_CODE_SESSION_ID", "session-one")
             .args(["mail", "join"]),
@@ -1278,22 +1161,6 @@ fn scribe_fixture_records_identity_without_proc_or_the_ambient_path() {
     };
     assert!(pid.parse::<u32>().is_ok(), "{text:?}");
     assert!(!token.trim().is_empty(), "{text:?}");
-}
-
-#[cfg(unix)]
-#[test]
-fn process_guard_treats_an_unreadable_identity_as_unknown() {
-    use support::{ProcessGuard, ProcessState};
-    let root = TempRoot::new("FORMATION").unwrap();
-    let child = sleeper();
-    let guard = ProcessGuard::new(root.path().join("bare.pid"));
-    std::fs::write(guard.path(), child.pid().to_string()).unwrap();
-    assert_eq!(guard.state(), ProcessState::Unknown);
-    assert!(!guard.exited_within(Duration::from_millis(100)));
-    drop(guard);
-    // SAFETY: signal zero only queries the PID of a child this test has not yet reaped.
-    let pid = libc::pid_t::try_from(child.pid()).unwrap();
-    assert_eq!(unsafe { libc::kill(pid, 0) }, 0);
 }
 
 #[test]
