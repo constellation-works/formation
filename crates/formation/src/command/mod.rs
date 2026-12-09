@@ -15,6 +15,10 @@ pub(crate) mod update;
 pub(crate) mod watch;
 
 use clap::Subcommand;
+use formation_core::Env;
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::process::ExitCode;
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
@@ -40,4 +44,29 @@ pub(crate) enum Command {
     Rule(rule::Rule),
     /// File, route and decide requests under delegated authority.
     Request(request::Request),
+}
+
+/// Route a parsed command to its handler. The composition root resolves the
+/// environment snapshot, the wake queue, the update child environment and the
+/// current executable, and passes them in.
+pub(crate) fn dispatch(
+    command: Command,
+    env: Env,
+    queue: &dyn Fn(&str) -> bool,
+    update_env: &[(&'static str, OsString)],
+    current_exe: Option<PathBuf>,
+) -> ExitCode {
+    match command {
+        Command::Init(args) => init::run(&env, args),
+        Command::Update(args) => update::run(&env, args, current_exe, update_env),
+        Command::Status(args) => status::run(env, args),
+        Command::Roster(args) => roster::run(&env, args),
+        Command::Mail(args) => mail::run(env, args, queue),
+        Command::Hook(args) => hook::run(&env, args),
+        Command::Watch(args) => watch::run(env, args, queue),
+        Command::Grant(args) => grant::run(env, args, queue),
+        Command::House(args) => house::run(env, args, queue),
+        Command::Rule(args) => rule::run(env, args),
+        Command::Request(args) => request::run(env, args, queue),
+    }
 }
