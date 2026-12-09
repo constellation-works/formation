@@ -1011,6 +1011,33 @@ fn open_names_a_roster_workspace_and_a_matching_grant_covers_it() {
 }
 
 #[test]
+fn a_chief_grant_for_all_settles_a_request_from_any_workspace() {
+    let room = Room::new(&[CHIEF, CAPTAIN, WEB_CAPTAIN]);
+    // The chief sits in a workspace of its own, as a chief staffed from a home workspace does.
+    room.apply(&json!({
+        "version": 2,
+        "seats": [
+            {"name": CHIEF, "role": "chief", "host": "claude-desktop", "workspace": "hq"},
+            {"name": CAPTAIN, "role": "captain", "host": "claude-desktop",
+             "workspace": "app", "reports_to": CHIEF},
+            {"name": WEB_CAPTAIN, "role": "captain", "host": "claude-desktop",
+             "workspace": "web", "reports_to": CHIEF}
+        ],
+        "routes": []
+    }));
+    room.grant("add", CHIEF, "all");
+
+    let opened = room.json(Some(WEB_CAPTAIN), OPEN);
+    assert_eq!(opened["workspace"], "web");
+    assert_eq!(opened["holder"], CHIEF);
+    let id = opened["id"].as_str().unwrap();
+
+    let settled = room.json(Some(CHIEF), &["settle", id, "--option", "a"]);
+    assert_eq!(settled["state"], "settled");
+    assert_eq!(settled["settlement"]["seat"], CHIEF);
+}
+
+#[test]
 fn open_refuses_an_unknown_workspace_and_changes_nothing() {
     let room = Room::new(&[CHIEF, CAPTAIN, ADVISOR]);
     room.apply(&two_workspace_roster());

@@ -298,6 +298,81 @@ fn precedence_follows_seat_workspace_layer_time_and_withhold_tie() {
 }
 
 #[test]
+fn a_chief_grant_for_all_covers_every_workspace_whatever_its_roster_workspace() {
+    let roster = vec![
+        seat("0-chief", "chief", Some("hq"), None),
+        seat("site-capt", "captain", Some("site"), Some("0-chief")),
+        seat("orbit-capt", "captain", Some("orbit"), Some("0-chief")),
+    ];
+    let grant_all = |target: &'static str| {
+        make_grant(GrantSpec {
+            id: 1,
+            effect: GrantEffect::Grant,
+            target_kind: GrantTargetKind::Rank,
+            target,
+            class: "operator",
+            workspace: "all",
+            origin: GrantOrigin::HouseFile,
+            entered_by: None,
+            entered_at: 10,
+            entered_at_ns: 0,
+        })
+    };
+    let chief_row = grant_all("chief");
+    let grants = std::slice::from_ref(&chief_row);
+
+    // The chief settles a unit workspace's request, and the list says `all`.
+    for workspace in ["site", "orbit", "hq", "all"] {
+        let winner =
+            evaluate_one(&roster[0], "operator", workspace, &roster, grants, CATALOG).unwrap();
+        assert_eq!(winner.effect, GrantEffect::Grant, "{workspace}");
+        assert_eq!(winner.grant_id, Some(1), "{workspace}");
+    }
+    let listed = effective_for_seat(&roster[0], &roster, grants, CATALOG);
+    let operator: Vec<_> = listed
+        .settles
+        .iter()
+        .filter(|entry| entry.class == "operator")
+        .map(|entry| entry.workspace.as_str())
+        .collect();
+    assert_eq!(operator, ["all"]);
+
+    // A grant aimed at the chief seat itself for `all` reads the same way.
+    let seat_row = make_grant(GrantSpec {
+        id: 2,
+        effect: GrantEffect::Grant,
+        target_kind: GrantTargetKind::Seat,
+        target: "0-chief",
+        class: "operator",
+        workspace: "all",
+        origin: GrantOrigin::Room,
+        entered_by: None,
+        entered_at: 20,
+        entered_at_ns: 0,
+    });
+    let grants = std::slice::from_ref(&seat_row);
+    for workspace in ["site", "orbit", "hq"] {
+        let winner =
+            evaluate_one(&roster[0], "operator", workspace, &roster, grants, CATALOG).unwrap();
+        assert_eq!(winner.grant_id, Some(2), "{workspace}");
+    }
+    let listed = effective_for_seat(&roster[0], &roster, grants, CATALOG);
+    let operator: Vec<_> = listed
+        .settles
+        .iter()
+        .filter(|entry| entry.class == "operator")
+        .map(|entry| entry.workspace.as_str())
+        .collect();
+    assert_eq!(operator, ["all"]);
+
+    // A captain's `all` row still stops at its own workspace.
+    let captain_row = grant_all("captain");
+    let grants = std::slice::from_ref(&captain_row);
+    assert!(evaluate_one(&roster[1], "operator", "site", &roster, grants, CATALOG).is_some());
+    assert!(evaluate_one(&roster[1], "operator", "orbit", &roster, grants, CATALOG).is_none());
+}
+
+#[test]
 fn self_entered_matches_caller_seat_or_rank() {
     let roster = vec![
         seat("0-chief", "chief", None, None),
