@@ -25,7 +25,6 @@ bump marks the compatibility changes listed first.
   the name is reserved. A rule may list at most 32 workspaces, refused with
   `invalid_workspace`.
 - Human `rule list` text escapes control characters.
-- `formation grant load` is now an alias for `formation house load`.
 
 ### Added
 
