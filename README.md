@@ -61,7 +61,7 @@ make install && formation init
 ## Features
 
 - **One lead, many sessions.** Units from solo to squad stack a captain, lieutenant, sergeant and sentry per workspace.
-- **Mail between sessions.** A private local mailbox per room, delivered into each chat by hooks. Claude Code wakes on mail while idle, and Codex can queue a wake.
+- **Mail between sessions.** A private local mailbox per room, delivered into each chat by hooks. Claude Code wakes on mail while idle only while its Stop hook holds, up to 55 minutes; after that, mail waits for the next prompt or a [manual wake](plugin/skills/formation/references/mail.md#wake-an-unheld-claude-seat). Codex can queue a wake.
 - **Watches.** CI and board probes run on a timer, and only new results are mailed.
 - **Requests and authority.** Each decision has an owner. Releases, designs and operator actions stay yours unless you grant them for the day.
 - **Handoffs.** Close-out leaves every workspace with a counted board and a written handoff.
