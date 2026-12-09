@@ -70,10 +70,13 @@ not assigned yet.
 Every numbered doc keeps the frontmatter from `_templates/` (`title` equals
 the H1, `status` is `Draft` until reviewed, then `Accepted`; `doc_role`
 matches the filename). The entry document also carries the delivery `stage`
-and `next` step. Keep `next` to one short line and name the task when one
-exists. Run `make feature-board` after changing either field. Every numbered
-doc ends with a **Task References** section listing cited task IDs as plain
-text, with a verb phrase describing what each task did.
+and `next` step. Keep `next` to one short line naming the concrete next step;
+identify its task only with a public issue or pull request, or use a
+placeholder while no public reference exists. Run `make feature-board` after
+changing either field. Every numbered doc ends with a **Task References**
+section listing cited public issues or pull requests as plain text, with a
+verb phrase describing what each did. Use a placeholder when no public
+reference exists.
 
 The scaffolds carry `YYYY-MM-DD` placeholders in `created_date` and
 `updated_date`. When you copy one, replace both with the date the document
@@ -97,6 +100,9 @@ constellation standard is always a decision entry, citing `STD-nn@<version> §Rn
 
 ## 4. Links and ids
 
-Link to repository files with relative paths. Cite public issues and pull
-requests with a phrase describing the change. Do not copy live task counts
-from the tracker. Use placeholders in examples and help text.
+Link to repository files with relative paths. Private Orbit task IDs (`ORB-*`)
+belong in the tracker and MUST NOT appear in tracked files;
+`scripts/check-private-task-ids.sh` enforces this outside the vendored
+`docs/standards/` tree. Cite public issues and pull requests with a phrase
+describing the change. Do not copy live task counts from the tracker. Use
+placeholders in examples and help text.
