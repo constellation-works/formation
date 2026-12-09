@@ -1,8 +1,8 @@
 //! Track the processes a fixture's helper leaves behind, and start Python fixtures.
 //!
-//! Only the Scribe fixtures in `mail.rs` and `fixture.rs` fork helpers or script Python,
-//! yet every test binary
-//! compiles `support`, so each item here may go unused in a binary.
+//! Two test binaries use these helpers: `mail.rs` runs its Scribe integration fixtures with them,
+//! and `fixture.rs` tests the helpers themselves. Other binaries that include `support` compile
+//! this module without using these items.
 #![allow(dead_code, reason = "only some test binaries use these fixtures")]
 
 use std::path::{Path, PathBuf};
