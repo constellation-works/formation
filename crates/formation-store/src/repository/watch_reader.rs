@@ -6,6 +6,17 @@ use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
 use crate::contract::{WatchLeaseStatus, WatchParticipant, WatchRole};
 use crate::error;
 
+/// SQL: an enabled watch names seat `?1`, and no stop or live lease blocks a notice at `?2`.
+macro_rules! seat_can_be_noticed {
+    () => {
+        "EXISTS (SELECT 1 FROM watch_set e CROSS JOIN watch_reader r
+                  WHERE e.state = 'on' AND r.stopped_at IS NULL
+                    AND (e.recipient = ?1 OR e.added_by = ?1)
+                    AND NOT EXISTS (SELECT 1 FROM watch_participant p
+                      WHERE p.id = r.reader_id AND p.expires_at > ?2))"
+    };
+}
+
 /// Lease operations within a room write transaction.
 pub struct WatchLease<'a> {
     pub(crate) conn: &'a Connection,
@@ -100,15 +111,14 @@ impl WatchLease<'_> {
         let state: Option<(i64, i64)> = self
             .conn
             .query_row(
-                "SELECT count(*), coalesce((SELECT p.expires_at FROM watch_participant p
-                 WHERE p.id = r.reader_id), r.released_at, min(w.added_at))
-               FROM watch_set w CROSS JOIN watch_reader r
-              WHERE w.state = 'on' AND r.stopped_at IS NULL
-                AND NOT EXISTS (SELECT 1 FROM watch_participant p
-                  WHERE p.id = r.reader_id AND p.expires_at > ?2)
-                AND EXISTS (SELECT 1 FROM watch_set eligible WHERE eligible.state = 'on'
-                  AND (eligible.recipient = ?1 OR eligible.added_by = ?1))
-              HAVING count(*) > 0",
+                concat!(
+                    "SELECT count(*), coalesce((SELECT p.expires_at FROM watch_participant p
+                     WHERE p.id = r.reader_id), r.released_at, min(w.added_at))
+                   FROM watch_set w CROSS JOIN watch_reader r
+                  WHERE w.state = 'on' AND ",
+                    seat_can_be_noticed!(),
+                    " HAVING count(*) > 0"
+                ),
                 params![seat, now],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -187,17 +197,11 @@ pub(super) fn holds_lease(conn: &Connection, id: i64, now: i64) -> Result<bool, 
 
 pub(super) fn has_stopped_notice(conn: &Connection, seat: &str, now: i64) -> Result<bool, Error> {
     conn.query_row(
-        "SELECT EXISTS (
-            SELECT 1
-              FROM watch_set w CROSS JOIN watch_reader r
-             WHERE w.state = 'on' AND r.stopped_at IS NULL
-               AND (w.recipient = ?1 OR w.added_by = ?1)
-               AND NOT EXISTS (SELECT 1 FROM watch_notice WHERE seat = ?1)
-               AND NOT EXISTS (
-                   SELECT 1 FROM watch_participant p
-                    WHERE p.id = r.reader_id AND p.expires_at > ?2
-               )
-         )",
+        concat!(
+            "SELECT ",
+            seat_can_be_noticed!(),
+            " AND NOT EXISTS (SELECT 1 FROM watch_notice WHERE seat = ?1)"
+        ),
         params![seat, now],
         |row| row.get(0),
     )
