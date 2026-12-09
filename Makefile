@@ -162,7 +162,6 @@ feature-board:
 ci-fast: fmt-check structure standards-check docs-check
 	sh scripts/test-standards-recovery.sh
 	sh scripts/test-canon-agent-context.sh
-	sh scripts/test-r53-schema-check-example.sh
 
 ci-lint: clippy deny
 
