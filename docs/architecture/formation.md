@@ -28,7 +28,7 @@ output/
 ```
 
 - `cli.rs`: Root `Cli` parser declaration wrapping `command::Command`.
-- `command/`: Subcommand argument structs and dispatchers (`grant`, `hook`, `house`, `init`, `mail`, `request`, `roster`, `rule`, `status`, `update`, `watch`) plus `common/` host adapters (`codex_wake.rs`, `probe.rs`, `stdin.rs`).
+- `command/`: The `Command` enum, `dispatch` routing to each handler, and subcommand argument structs and handlers (`grant`, `hook`, `house`, `init`, `mail`, `request`, `roster`, `rule`, `status`, `update`, `watch`) plus `common/` host adapters (`codex_wake.rs`, `probe.rs`, `stdin.rs`).
 - `output/`: Terminal/JSON mode resolution, logging subscriber setup, diagnostic mapping, and per-command table and payload renderers.
 
 ## Dependencies
@@ -41,4 +41,5 @@ output/
 ## Entry points
 
 - `main` in `main.rs`, which captures `formation_core::Env::from_process()` and returns the `ExitCode` from `formation::run`.
-- `formation::run` in `lib.rs`, which parses `cli::Cli`, initializes logging for non-hook commands, records terminal attachment, constructs host-port closures for wake and updates, and dispatches to `command::*`.
+- `formation::run` in `lib.rs`, which parses `cli::Cli`, initializes logging for non-hook commands, records terminal attachment, snapshots the wake and update child environments and the current executable, and passes the parsed command and those host ports to `command::dispatch`.
+- `command::dispatch` in `command/mod.rs`, which routes each `Command` variant to its `command::*` handler.
