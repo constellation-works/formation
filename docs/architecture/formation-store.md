@@ -2,7 +2,7 @@
 type: architecture
 summary: Persistence contracts, SQLite driver and transactional repositories in formation-store.
 created_date: 2026-12-08
-updated_date: 2026-12-08
+updated_date: 2026-12-09
 ---
 
 # formation-store
@@ -32,7 +32,7 @@ store.rs
 ```
 
 - `contract/`: Pure record shapes (`audit`, `grant`, `message`, `request`, `roster`, `rule`, `watch`) and identifier validators (`SessionId`, `ADMIRAL`).
-- `driver/`: SQLite connection setup and the ordered schema step list in `driver/sqlite/schema/mod.rs` with one module per table (`room`, `seat`, `message`, `request`, `grant`, `rule`, `watch`, `audit`).
+- `driver/`: SQLite connection setup and the ordered schema step list in `driver/sqlite/schema/mod.rs` with one module per record family (`room`, `seat`, `message`, `request`, `grant`, `rule`, `watch`, `audit`); a module can create several tables, such as `seat` for `seats`, `hook_waiter` and the roster tables.
 - `error.rs`: `Failure` enum mapping file, SQLite, lock, and scaffold errors to `cw_base::Error`.
 - `repository/`: Per-record readers and mutators (`Snapshot` and `Tx`), session pointer locks, private `seat_dir`, and `scaffold` for shared provider directories and binary replacement.
 - `store.rs`: The `Store` facade opening, creating, reading (`read` / `read_strict`), and committing atomic `write` closures.
