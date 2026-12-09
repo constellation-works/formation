@@ -4,8 +4,8 @@
 
 Install and update from the command line, a version 2 house rule catalog, an advisor role and
 overnight resident and consensus procedures. Request commands now follow `FORMATION_FORMAT`,
-and a chief's grant for `all` workspaces now covers every workspace. Pre-1.0, so the minor
-bump marks the compatibility changes listed first.
+and a chief's rank grant for `all` workspaces now covers every workspace. Pre-1.0, so the
+minor bump marks the compatibility changes listed first.
 
 ### Compatibility changes
 
@@ -14,12 +14,12 @@ bump marks the compatibility changes listed first.
   array and a refusal writes one coded JSON error on stderr with empty stdout. An explicit
   `--json` still wins, and unset, `auto` or an invalid value keep the terminal table and the
   piped tab-separated rows.
-- A chief's grant or house rule scoped to `all` workspaces now covers every workspace, so a
-  chief can settle a request from any workspace's seat. Binaries before 0.3.0 scope a chief's
-  rank grant to the chief's roster workspace, so the same grant did not settle a request from
-  another workspace. `grant list` and `rule list` now print `all` for a chief's rank and seat
-  rows. A captain's, aide's, advisor's or specialist's `all` grant still stops at its own
-  roster workspace.
+- Grant evaluation now lets a chief's rank-targeted grant scoped to `all` workspaces cover
+  requests from any workspace's seat. Before 0.3.0, the chief's roster workspace narrowed the
+  same rank grant. `grant list --seat <chief>` prints `all` in the `WORKSPACE` column for a
+  chief's rank grant. For other roles, rank-targeted `all` grants remain scoped to that role's
+  roster workspace when it has one; seat-targeted `all` grants and rank grants for seats
+  without a roster workspace remain workspace-wide.
 - `formation house check` and `house load` refuse a grant holder or rule target named
   `admiral`: `unknown_holder` for grants and `unknown_rank` for rules, with a message that says
   the name is reserved. A rule may list at most 32 workspaces, refused with
@@ -70,11 +70,13 @@ bump marks the compatibility changes listed first.
 - Request routing guidance is generated from the CLI's own behavior and checked in the docs,
   so the table of who holds a request by role and parent cannot drift. The mail guidance no
   longer says a chief always handles requests first.
-- A grant withdrawal and a rules-only or subjects-only catalog reload leave unchanged grant
-  and rule records, and their provenance, in place; a partial reload mails only the changes
-  that touch authority.
-- `house check` accepts valid named seats offline and says it cannot confirm they exist;
-  `house load` checks them against the applied roster.
+- Withdrawing a grant changes only that grant's revocation fields. Partial catalog reloads
+  preserve each unchanged grant or rule section and its provenance: rules-only or subjects-only
+  reloads retain house grants, while grants-only reloads retain house rules. Records in a
+  changed section are rewritten with new provenance; partial reloads mail only the changes that
+  touch authority.
+- `house check --help` and the usage docs explain that offline validation cannot confirm
+  whether named seats exist; `house load` checks them against the applied roster.
 
 ### Fixes
 
@@ -84,19 +86,20 @@ bump marks the compatibility changes listed first.
   environment. A missing release, a same-version update, an npm install it cannot confirm it
   owns and an unfinished npm upgrade each get a specific message or failure, and a malformed
   update returns a usage error. When npm defers the upgrade, hooks are still refreshed.
-- `formation init` hides a refused provider from the report when other providers are detected,
-  shows skipped providers in the human output and reports a refusal when every detected
-  provider refuses.
+- `formation init` reports a refused provider as skipped, with its reason, alongside
+  installable providers. It returns the refusal when no detected provider can be installed.
+  `formation update` now shows skipped providers in its human output.
 - Grants and watches no longer fail with `mail_identifier_exhausted` after reserving the last
   free envelope ID.
 - `watch` probes close their pipes before the reader publishes results, and captured probe
   output is bounded.
 - `mail join` bounds its Scribe lookup, names Scribe in process errors and reaps the Scribe
   child when interrupted.
-- The CI-read helper honors its probe grace period for GitHub status contexts and keeps probe
-  arguments out of the command line.
-- `formation-complete` stays visible during close-out, and the close-out count clears each
-  captain's board first.
+- The CI-read helper honors its probe grace period for GitHub status contexts, passes probe
+  values to `jq` with `--arg` or `--argjson` instead of interpolating them into `jq` expressions,
+  and validates its numeric grace input before using it in arithmetic.
+- `formation-complete` stays visible during skill discovery, and the close-out count clears
+  each captain's board first.
 - Updated `serde_json` and `pin-project-lite` past a security advisory and a yanked release.
 
 ### Distribution
