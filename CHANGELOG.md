@@ -1,30 +1,20 @@
 # Changelog
 
-## 0.3.0
+## Unreleased
+
+## 0.3.0 - 2026-12-08
 
 Install and update from the command line, a version 2 house rule catalog, an advisor role and
 overnight resident and consensus procedures. Request commands now follow `FORMATION_FORMAT`,
 and a chief's rank grant for `all` workspaces now covers every workspace. Pre-1.0, so the
-minor bump marks the compatibility changes listed first.
+minor bump marks the breaking changes listed first.
 
-### Compatibility changes
+### Breaking
 
-- Request commands (`request list`, `open`, `pass`, `settle` and the rest) now honor
-  `FORMATION_FORMAT`. With `FORMATION_FORMAT=json`, a piped `request list` writes the JSON
-  array and a refusal writes one coded JSON error on stderr with empty stdout. An explicit
-  `--json` still wins, and unset, `auto` or an invalid value keep the terminal table and the
-  piped tab-separated rows.
-- Grant evaluation now lets a chief's rank-targeted grant scoped to `all` workspaces cover
-  requests from any workspace's seat. Before 0.3.0, the chief's roster workspace narrowed the
-  same rank grant. `grant list --seat <chief>` prints `all` in the `WORKSPACE` column for a
-  chief's rank grant. For other roles, rank-targeted `all` grants remain scoped to that role's
-  roster workspace when it has one; seat-targeted `all` grants and rank grants for seats
-  without a roster workspace remain workspace-wide.
-- `formation house check` and `house load` refuse a grant holder or rule target named
-  `admiral`: `unknown_holder` for grants and `unknown_rank` for rules, with a message that says
-  the name is reserved. A rule may list at most 32 workspaces, refused with
-  `invalid_workspace`.
-- Human `rule list` text escapes control characters.
+- Piped request commands (`request list`, `open`, `pass`, `settle` and the rest) follow `FORMATION_FORMAT`, so `FORMATION_FORMAT=json` makes a piped `request list` write JSON and a refusal one coded JSON error -> pass `--json` or set `FORMATION_FORMAT` to pick the output explicitly.
+- A chief's rank-targeted grant scoped to `all` workspaces now covers requests from any workspace's seat, and `grant list --seat <chief>` prints `all` in its `WORKSPACE` column; other roles' rank-targeted `all` grants stay scoped to their roster workspace -> review chief rank grants scoped to `all` before installing 0.3.0.
+- `house check` and `house load` refuse a grant holder or rule target named `admiral` (`unknown_holder`, `unknown_rank`), and a rule naming more than 32 workspaces (`invalid_workspace`) -> rename the holder or target and split the rule.
+- Human `rule list` text escapes control characters -> read `rule list --json` for the raw values.
 
 ### Added
 
