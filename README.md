@@ -71,7 +71,7 @@ Roster checks work offline without a provider account, Orbit or a broker.
 
 ## Learn more
 
-- [Usage](docs/usage.md): roster, mail, watches, terminal output and command behavior.
+- [Usage](docs/usage.md): running a shift as the admiral, the commands worth typing yourself and what to do when one refuses.
 - [Formation skill](plugin/skills/formation/SKILL.md): how the chief staffs and runs a shift.
 - [Terminal output design](docs/design/terminal-output/1_overview.md): shipped terminal behavior and its limits.
 - [Feature board](docs/design/FEATURES.md): shipped and in-progress design areas; start with the [Formation overview](docs/design/0-formation/1_overview.md) for roles and authority.
