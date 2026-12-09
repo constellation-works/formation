@@ -51,10 +51,11 @@ This repository adopts these standards from the `constellation` canon, vendored 
 - `STD-08@4` — [STD-08.md](docs/standards/STD-08-economy/STD-08.md): Economy — bounded agent context, delta-only records, one channel per ask, bookkeeping off the page, one-line errors…
 - `STD-09@6` — [STD-09.md](docs/standards/STD-09-project-docs/STD-09.md): Project docs — a shared structure for the README and common repository documentation
 - `STD-11@6` — [STD-11.md](docs/standards/STD-11-agent-context/STD-11.md): Agent context files — skills and instruction files loaded by an agent harness
-- `STD-12@9` — [STD-12.md](docs/standards/STD-12-source-style/STD-12.md): Language and source style — names, layout and idiom, as a common core with one subgroup per language
+- `STD-12@10` — [STD-12.md](docs/standards/STD-12-source-style/STD-12.md): Language and source style — names, layout and idiom, as a common core with one subgroup per language
 
 Follow them; they are normative. To deviate from a rule, record a decision in this repository's design docs citing `STD-nn@<version> §Rn` and list it under `[[adopt.deviation]]` in `canon.toml`; never edit `docs/standards/` (`sh docs/standards/check.sh` enforces this).
 Reviewers check every change against the adopted standards and report violations as `STD-nn §Rn` with file:line evidence.
+If a vendored standards file is wrong, attach a patch for the canon to the task and stop; never sync from a local canon clone.
 Profile: [cli, rust, service, stateful]
 Principles v1: [principles/principles.md](docs/standards/principles/principles.md)
 <!-- canon:end -->
