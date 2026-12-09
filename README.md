@@ -7,75 +7,73 @@
   <a href="https://github.com/constellation-works/formation/actions/workflows/ci.yml"><img src="https://github.com/constellation-works/formation/actions/workflows/ci.yml/badge.svg?branch=agent-main" alt="CI"></a>
 </div>
 
-Formation coordinates AI coding sessions across workspaces. It lets an operator assign roles, exchange messages through a private local inbox and monitor CI or other checks for changes.
+Formation lets you run a team of AI coding sessions the way you'd run a small crew: you talk to one lead session, and it staffs and directs the rest. The sessions message each other, watch CI for you, and bring you only the decisions that are yours.
 
 **Status:** pre-1.0; commands and provider behavior may change.
 
 ## How it works
 
-An operator (the admiral) applies a roster naming a chief and workspace captains. The chief asks a captain to own a workspace, and the captain can assign a CI probe to a sentry. One reader runs the room's watches and mails new results to the assigned seat; a provider hook delivers unread mail on a turn. Requests that need the operator's decision go to the reserved admiral seat. A roster describes reporting lines and intended routes; it grants no host route, idle wake or notification.
+You open a chat and say `formation solo orbit, solo scribe`. That chat becomes the **chief**. It starts one **captain** per workspace, and each captain works its own backlog. Captains watch CI and the task board, and the new results reach them as mail in their chat. When a captain needs your call, such as releasing or changing a design, it asks the chief, and the request reaches you. You answer in chat, or with `formation request settle` from a terminal. At the end of the day you say `formation-complete`: each captain clears its board and leaves a handoff for the next shift.
 
 ## Quick start
 
-**Prerequisites:** macOS or Linux on arm64 or x86_64, Node.js 18 or newer, and Claude Code, Codex or Antigravity.
+**Prerequisites:** macOS or Linux on arm64 or x86_64, Node.js 18 or newer, Claude Code, Codex or Antigravity, and [Orbit](https://github.com/constellation-works/orbit) for task records and the attention board.
 
 ```sh
 npm install -g @orbit-tools/formation
 formation init
 ```
 
-1. The [npm package](npm/README.md) downloads the release binary for your platform and verifies its SHA-256. `formation init` installs the skill and hooks the binary carries for every client it finds ([plugin package](docs/usage.md#plugin-package)).
-2. Open a new client chat so its hooks load. Codex asks you to review and trust the new hooks.
-3. Verify a roster offline: `formation roster check --json < examples/roster.json` from a checkout prints `{"version":1,"seats":4,"routes":5}`.
+1. `formation init` installs the skill and hooks in every client it finds ([plugin package](docs/usage.md#plugin-package)).
+2. Open a new chat so the hooks load. In Codex, trust the new hooks when asked.
+3. Say `formation solo <workspace>`. The chat becomes your chief and starts a captain.
+4. Run `formation status` in a terminal to see the seats, your inbox and the open requests.
 
-Run `formation update` later to install the newest release and refresh the skill and hooks; `formation update --check` only reports.
+Later, `formation update` installs the newest release and refreshes the skill and hooks.
 
 <details>
 <summary>Install without npm</summary>
 
-Choose a tag from the [GitHub releases](https://github.com/constellation-works/formation/releases) and download its `install.sh` asset.
+Download `install.sh` from a [GitHub release](https://github.com/constellation-works/formation/releases), then:
 
 ```sh
-sh install.sh vX.Y.Z  # Replace vX.Y.Z with the release tag you chose.
+sh install.sh vX.Y.Z  # the release tag you chose
 formation init
 ```
 
-The [installer](install.sh) uses `curl` and verifies the binary's SHA-256 before installing it to `~/.local/bin`. Set `FORMATION_INSTALL_DIR` to choose a different directory, and add it to `PATH` if needed.
+The [installer](install.sh) verifies the binary's SHA-256 and installs it to `~/.local/bin`, or `FORMATION_INSTALL_DIR`.
 </details>
 
 <details>
 <summary>Build from a checkout</summary>
 
-With Rust 1.89 or newer, Git, Make, `jq`, and both `codex` and `claude` on `PATH`:
+With Rust 1.89 or newer, Git, Make and `jq`:
 
 ```sh
 git clone https://github.com/constellation-works/formation.git
 cd formation
-make update-plugins
+make install && formation init
 ```
 
-`make update-plugins` installs the CLI into `~/.cargo/bin`, then adds the skill and hooks as Codex and Claude Code plugins. It needs both executables, so it stops partway, after the CLI install, when either is missing. Antigravity (`agy`) is optional: when `agy` is on `PATH`, the target also installs the Antigravity plugin. Keep the checkout in place and rerun it after pulling.
-
-With only one provider, use this route instead. With Rust 1.89 or newer and Make, run `make install`, keep `~/.cargo/bin` on `PATH`, and run `formation init --provider claude` (or `codex`, or `antigravity`) for the provider you use; repeat `--provider` to add more. Rerun both after pulling.
-
-Roster checks work offline without a provider account, Orbit or a broker.
+`make update-plugins` installs the CLI and the plugins for Codex and Claude Code together (both must be on `PATH`, and Antigravity's `agy` is optional). Rerun it after pulling.
 </details>
 
 ## Features
 
-- **Roster and admiral.** A version 2 roster names seats, roles, hosts, workspaces and reporting lines. The operator is the reserved `admiral` seat; no agent joins it, and terminal mail, request and grant calls can use it. A roster check validates its data but does not grant routes or wake access.
-- **Seat mail.** Joined seats exchange durable messages in a local SQLite room. Provider hooks deliver unread mail on a turn; envelopes remain available until acknowledged.
-- **Provider support.** Claude Code and Codex have prompt and Stop hooks. Claude's Stop hook can wait for mail; Codex can queue an idle-seat wake when a current hook binding and its local queue are available, but a completed child or message alone does not start a new turn. Claude staffing requires a Claude Desktop Code chat that exposes session tools; the plugin alone does not provide desktop session management. Antigravity is a supported roster host with an optional plugin, but live hook firing is unverified and idle wake and blocking-request notifications are unavailable. See the [Claude](plugin/skills/formation/references/provider-claude.md), [Codex](plugin/skills/formation/references/provider-codex.md) and [Antigravity](plugin/skills/formation/references/provider-antigravity.md) guides for details.
-- **Watches.** One lease-holding reader runs a room's probes; other readers stand by to take over. New probe results go by seat mail, so delivery follows the recipient host's behavior.
-- **Terminal output.** Human views of mail, status, roster, watch, grant and request share a CLI table kit for aligned columns and short UTC times. On terminals, mail bodies wrap and prose cells can be shortened to fit; optional columns and then further rightmost columns may be omitted with a stderr notice; an oversized leading fixed cell may be shortened. JSON preserves the full values, and piped output keeps its documented form.
+- **One lead, many sessions.** Units from solo to squad stack a captain, lieutenant, sergeant and sentry per workspace.
+- **Mail between sessions.** A private local mailbox per room, delivered into each chat by hooks. Claude Code wakes on mail while idle, and Codex can queue a wake.
+- **Watches.** CI and board probes run on a timer, and only new results are mailed.
+- **Requests and authority.** Each decision has an owner. Releases, designs and operator actions stay yours unless you grant them for the day.
+- **Handoffs.** Close-out leaves every workspace with a counted board and a written handoff.
+
+Claude staffing needs a Claude Desktop Code chat. Antigravity has no idle wake. See the [provider guides](plugin/skills/formation/references/provider-claude.md).
 
 ## Learn more
 
 - [Usage](docs/usage.md): running a shift as the admiral, the commands worth typing yourself and what to do when one refuses.
 - [Formation skill](plugin/skills/formation/SKILL.md): how the chief staffs and runs a shift.
-- [Terminal output design](docs/design/terminal-output/1_overview.md): shipped terminal behavior and its limits.
-- [Feature board](docs/design/FEATURES.md): shipped and in-progress design areas; start with the [Formation overview](docs/design/0-formation/1_overview.md) for roles and authority.
-- [Documentation index](docs/INDEX.md): the full document list; [architecture](ARCHITECTURE.md) explains crate boundaries.
+- [Formation overview](docs/design/0-formation/1_overview.md): roles, units and authority. The [feature board](docs/design/FEATURES.md) lists the design areas.
+- [Documentation index](docs/INDEX.md): every document. [Architecture](ARCHITECTURE.md) covers the crate boundaries.
 - [Changelog](CHANGELOG.md): release history.
 
 ## Contributing
