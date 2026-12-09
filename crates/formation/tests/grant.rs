@@ -145,6 +145,84 @@ fn seed_last_receipt(root: &TempRoot, room: &str) {
 }
 
 #[test]
+fn a_chief_all_grant_covers_the_unit_workspaces_and_the_list_says_all() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.path().join("room").to_str().unwrap().to_owned();
+    for seat in ["0-chief", "orbit-capt"] {
+        ok_json(&root, &["mail", "join", seat, "--room", &room], &[]);
+    }
+    // The chief's roster entry names a workspace of its own, apart from the unit's.
+    apply_roster(
+        &root,
+        &room,
+        &json!({
+            "version": 2,
+            "seats": [
+                {"name": "0-chief", "role": "chief", "workspace": "hq", "host": "claude-desktop"},
+                {"name": "orbit-capt", "role": "captain", "workspace": "orbit",
+                 "host": "codex-desktop", "reports_to": "0-chief"}
+            ],
+            "routes": []
+        }),
+    );
+    ok_json(
+        &root,
+        &[
+            "grant",
+            "add",
+            "--as",
+            "orbit-capt",
+            "--room",
+            &room,
+            "--to",
+            "chief",
+            "--class",
+            "operator",
+            "--workspace",
+            "all",
+            "--source",
+            "operator chat",
+        ],
+        &[],
+    );
+
+    let checked = ok_json(
+        &root,
+        &[
+            "grant",
+            "check",
+            "--room",
+            &room,
+            "--seat",
+            "0-chief",
+            "--class",
+            "operator",
+            "--workspace",
+            "orbit",
+        ],
+        &[],
+    );
+    assert_eq!(checked["allowed"], true);
+    assert_eq!(checked["from"], "grant");
+
+    let listed = ok_json(
+        &root,
+        &[
+            "grant", "list", "--room", &room, "--seat", "0-chief", "--json",
+        ],
+        &[],
+    );
+    let operator: Vec<&str> = listed["settles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["class"] == "operator")
+        .map(|entry| entry["workspace"].as_str().unwrap())
+        .collect();
+    assert_eq!(operator, ["all"], "{listed}");
+}
+
+#[test]
 fn add_check_and_revoke_direction_for_chief() {
     let (root, room) = setup_room();
 

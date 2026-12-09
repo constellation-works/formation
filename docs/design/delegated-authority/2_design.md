@@ -105,6 +105,8 @@ The original version 1 grants file is a JSON document, read from standard input.
 | Room, house file, catalog | The room, then the house file, then the catalog |
 | Same on all three | The later one; a `withhold` over a grant entered at the same time |
 
+A rank grant reaches the workspace its holder is staffed in, so a captain's `all` row covers that captain's own workspace. The chief serves the room: a chief's rank row for `all` covers every workspace, whatever workspace its roster entry names, and `grant list --seat <chief>` shows it as `all`. A request from any unit workspace therefore routes to a chief who can settle it under that row.
+
 The seat card's line for what a seat settles is filled from this list, and each role file's "You settle" section names the command instead of repeating a row.
 
 ### The roster in the room

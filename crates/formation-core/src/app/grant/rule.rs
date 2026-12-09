@@ -232,13 +232,25 @@ pub(super) fn is_self_entered(grant: &GrantRecord, roster: &[RosterSeat]) -> boo
     }
 }
 
+/// The one workspace a seat's rank grants and defaults are confined to.
+///
+/// A chief serves the whole room, so its roster workspace (where it happens to sit) never
+/// narrows what its rank holds: `None` means every workspace.
+pub(super) fn scope_workspace(seat: &RosterSeat) -> Option<&str> {
+    if seat.role == Role::Chief.as_str() {
+        None
+    } else {
+        seat.workspace.as_deref()
+    }
+}
+
 pub(super) fn effective_for_seat(
     seat: &RosterSeat,
     roster: &[RosterSeat],
     grants: &[GrantRecord],
     catalog: &[ClassSpec<'_>],
 ) -> EffectiveSeat {
-    let base_workspace = seat.workspace.as_deref().unwrap_or(ALL_WORKSPACES);
+    let base_workspace = scope_workspace(seat).unwrap_or(ALL_WORKSPACES);
     let mut class_names: Vec<&str> = catalog.iter().map(|spec| spec.name).collect();
     let mut extra_classes = BTreeSet::new();
     for grant in grants {
@@ -264,7 +276,9 @@ pub(super) fn effective_for_seat(
             }
             let applies_extra = match grant.target_kind {
                 GrantTargetKind::Seat => grant.target == seat.name,
-                GrantTargetKind::Rank => seat.workspace.is_none() && grant.target == seat.role,
+                GrantTargetKind::Rank => {
+                    scope_workspace(seat).is_none() && grant.target == seat.role
+                }
             };
             if applies_extra {
                 extra_workspaces.insert(grant.workspace.as_str());
@@ -479,7 +493,7 @@ fn holds_catalog_default(
 }
 
 fn seat_default_workspace_matches(seat: &RosterSeat, query_workspace: &str) -> bool {
-    match seat.workspace.as_deref() {
+    match scope_workspace(seat) {
         Some(seat_ws) => query_workspace == seat_ws,
         None => true,
     }
@@ -503,7 +517,7 @@ fn grant_matches(
             if grant.target != seat.role {
                 return false;
             }
-            match seat.workspace.as_deref() {
+            match scope_workspace(seat) {
                 Some(seat_ws) => {
                     query_workspace == seat_ws
                         && (grant.workspace == ALL_WORKSPACES || grant.workspace == seat_ws)
