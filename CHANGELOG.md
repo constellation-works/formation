@@ -1,30 +1,20 @@
 # Changelog
 
-## 0.3.0
+## Unreleased
+
+## 0.3.0 - 2026-12-08
 
 Install and update from the command line, a version 2 house rule catalog, an advisor role and
 overnight resident and consensus procedures. Request commands now follow `FORMATION_FORMAT`,
 and a chief's grant for `all` workspaces now covers every workspace. Pre-1.0, so the minor
-bump marks the compatibility changes listed first.
+bump marks the breaking changes listed first.
 
-### Compatibility changes
+### Breaking
 
-- Request commands (`request list`, `open`, `pass`, `settle` and the rest) now honor
-  `FORMATION_FORMAT`. With `FORMATION_FORMAT=json`, a piped `request list` writes the JSON
-  array and a refusal writes one coded JSON error on stderr with empty stdout. An explicit
-  `--json` still wins, and unset, `auto` or an invalid value keep the terminal table and the
-  piped tab-separated rows.
-- A chief's grant or house rule scoped to `all` workspaces now covers every workspace, so a
-  chief can settle a request from any workspace's seat. Binaries before 0.3.0 scope a chief's
-  rank grant to the chief's roster workspace, so the same grant did not settle a request from
-  another workspace. `grant list` and `rule list` now print `all` for a chief's rank and seat
-  rows. A captain's, aide's, advisor's or specialist's `all` grant still stops at its own
-  roster workspace.
-- `formation house check` and `house load` refuse a grant holder or rule target named
-  `admiral`: `unknown_holder` for grants and `unknown_rank` for rules, with a message that says
-  the name is reserved. A rule may list at most 32 workspaces, refused with
-  `invalid_workspace`.
-- Human `rule list` text escapes control characters.
+- Piped request commands follow `FORMATION_FORMAT` -> pass `--json` or set `FORMATION_FORMAT` to pick the output explicitly.
+- A chief's `all` grant or house rule now covers every workspace, and `grant list` and `rule list` print `all` for a chief's rows -> review chief grants scoped to `all` before installing 0.3.0.
+- `house check` and `house load` refuse a grant holder or rule target named `admiral` (`unknown_holder`, `unknown_rank`), and a rule naming more than 32 workspaces (`invalid_workspace`) -> rename the holder or target and split the rule.
+- Human `rule list` text escapes control characters -> read `rule list --json` for the raw values.
 
 ### Added
 
