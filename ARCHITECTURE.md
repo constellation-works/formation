@@ -23,7 +23,7 @@ Formation is organized into three layers whose dependencies point strictly downw
 
 ## Component dependencies
 
-Every production edge in this table is enforced by [the dependency gate](scripts/check-dependency-direction.sh). All workspace crates may use `cw-testkit` as a dev-dependency only. The gate leaves other dev-dependency edges free: the `formation` integration tests build room state through `formation-store`, an edge that never reaches the binary.
+Every production edge in this table is enforced by [the dependency gate](scripts/check-dependency-direction.sh). For dev-dependencies, the gate restricts each crate's `cw-*` kit dependencies to its allowed kit crates plus `cw-testkit`. It also bars Rust code outside `formation-store`—including tests—from naming `rusqlite` or `cw_sqlite`. Other non-kit dev-dependency edges are free: for example, `formation` integration tests build room state through `formation-store`, an edge that never reaches the binary.
 
 | Component | Layer | Workspace dependencies | Kit dependencies | Architecture page |
 | --- | --- | --- | --- | --- |
