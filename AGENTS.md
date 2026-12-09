@@ -25,13 +25,16 @@ Keep the template architecture as Formation grows. The CLI maps arguments and ou
 
 ## Contract footprints
 
-- Before implementing a task that changes request-routing or threaded-mail contracts, inspect the corresponding paths below as a review set. Add every file needing edits to the task's `context_files`; explain why any other listed companion is unaffected. Leave unaffected files untouched.
+- Before implementing a task that changes a contract listed below, inspect the corresponding paths below as a review set. Add every file needing edits to the task's `context_files`; explain why any other listed companion is unaffected. Leave unaffected files untouched.
+- When the review set leads to editing a frontmatter-bearing doc, refresh its `updated_date` per STD-09 §R29.
 - Keep existing development gates and review requirements in force.
 
 | Contract | Code | Usage | Design | Shipped skill |
 | --- | --- | --- | --- | --- |
 | Request routing | `crates/formation-core/src/app/request/rule.rs` | `docs/usage.md` | `docs/design/delegated-authority/2_design.md`; `docs/design/admiral-seat/2_design.md` | `plugin/skills/formation/references/mail.md` |
 | Threaded mail | `crates/formation/src/output/mail.rs` | `docs/usage.md` | `docs/design/mail-log/2_design.md` | `plugin/skills/formation/references/mail.md` |
+| Update | `crates/formation-core/src/app/update/mod.rs`; `crates/formation/src/command/update.rs` | `docs/usage.md` | `docs/design/setup/2_design.md` | `—` |
+| Rule catalog | `crates/formation-core/src/app/grant/house.rs`; `crates/formation-core/src/app/grant/binding.rs`; `crates/formation-core/src/app/grant/rule.rs` | `docs/usage.md` | `docs/design/rule-catalog/2_design.md` | `plugin/skills/formation/references/start.md` |
 
 <!-- canon:begin -->
 <!-- Managed by canon sync; edits inside this block are overwritten. -->
