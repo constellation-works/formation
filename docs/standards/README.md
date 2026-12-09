@@ -46,7 +46,7 @@ From this repository's root:
     # change the declared set, then sync
     canon adopt STD-nn
 
-Profile: [cli, rust, service, stateful, ui]
+Profile: [cli, rust, service, stateful]
 Principles v1: [principles.md](principles/principles.md)
 - STD-01: common
 - STD-02: common, rust
@@ -58,5 +58,6 @@ Principles v1: [principles.md](principles/principles.md)
 - STD-09: common
 - STD-11: common
 - STD-12: common, rust
+- Declined STD-07: formation renders no screen, and no tracked file matches STD-07's binds globs
 
 1 deviations recorded in canon.toml.

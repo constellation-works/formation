@@ -1,7 +1,17 @@
 [adopt]
+format = 2
 canon = "https://github.com/constellation-works/constellation.git"
 standards = ["STD-01", "STD-02", "STD-03", "STD-04", "STD-05", "STD-06", "STD-08", "STD-09", "STD-11", "STD-12"]
+profile = ["cli", "rust", "service", "stateful"]
+
+[[adopt.declined]]
+standard = "STD-07"
+version = 20
+reason = "formation renders no screen, and no tracked file matches STD-07's binds globs"
+decision = "docs/design/0-formation/4_decisions.md#std-07-is-declined-formation-renders-no-screen"
 
 [[adopt.deviation]]
 rule = "STD-02@14 §R54"
-decision = "docs/design/0-formation/4_decisions.md"
+decision = "docs/design/0-formation/4_decisions.md#the-local-runtime-chokepoint-deviates-from-std-0214-r54-until-it-converges-on-the-shared-kit"
+kind = "waiver"
+scope = "formation-core runtime::exec pending kit convergence"
