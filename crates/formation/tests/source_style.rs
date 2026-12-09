@@ -70,8 +70,8 @@ impl Source<'_> {
                 start -= 1;
             }
             if mod_declaration && was_mod_declaration {
-                if self.blank_lines(previous, start) > 1 {
-                    self.report(start, "more than one blank line inside mod block");
+                if self.blank_lines(previous, start) > 0 {
+                    self.report(start, "blank line inside a run of mod declarations");
                 }
             } else if !(import && was_import) {
                 self.separate(previous, start);
@@ -250,10 +250,15 @@ fn grouped_imports_and_adjacent_methods_are_reported() -> Result<(), Box<dyn Err
 fn mod_declarations_form_a_block() -> Result<(), Box<dyn Error>> {
     for (fixture, expected) in [
         ("mod a;\n/// B\n#[cfg(test)]\nmod b;\n\nfn f() {}", 0),
-        ("mod a;\n\nmod b;", 0),
+        ("mod a;\nmod b;\nmod c;", 0),
         ("mod a; mod b;", 0),
         ("mod a;\n/* B\n\n/* nested */\n\n*/\nmod b;", 0),
+        ("mod a;\n\nmod b {\n    fn f() {}\n}\n\nmod c;", 0),
+        ("mod a;\n\nfn f() {}\n\nmod b;", 0),
+        ("mod a;\n\nmod b;", 1),
         ("mod a;\n\n\nmod b;", 1),
+        ("mod a;\n\n/// B\nmod b;", 1),
+        ("mod a;\n\n#[cfg(test)]\nmod b;", 1),
         ("mod a;\n// B\nmod b;\nfn f() {}", 1),
         ("fn f() {}\n// A\nmod a;", 1),
         ("fn f() {}\n/* A\n\n*/\nmod a;", 1),
