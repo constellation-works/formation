@@ -3,7 +3,7 @@ title: "Overview: session formations"
 id: DS-00
 owner: claude
 created_date: 2026-11-15
-updated_date: 2026-12-08
+updated_date: 2026-12-10
 status: Accepted
 feature: 0-formation
 doc_role: overview
@@ -50,6 +50,7 @@ of its own, mapped here once. Stage and next step are on the
 | Who is in a shift | [roster](../roster/1_overview.md) | Listing the formations in the home and one formation's seats beside their live state; a recorded close | 2026-11-27 |
 | | [admiral-seat](../admiral-seat/1_overview.md) | The admiral as a member of every room, with a mailbox | 2026-11-27 |
 | | [role-reference](../role-reference/1_overview.md) | One skill in which each role reads one reference; the seat card | 2026-11-27 |
+| | [formation-scale](../formation-scale/1_overview.md) | Unbounded advisors with blind rounds, multi-chief captain groups and model-agnostic roles (proposal) | 2026-12-10 |
 | | [seat-folder](../seat-folder/1_overview.md) | A folder in the room for the files a seat keeps between turns | 2026-11-27 |
 | Who may decide | [delegated-authority](../delegated-authority/1_overview.md) | Authority as a record the admiral changes with one command, and the list of what no seat may settle | 2026-11-27 |
 | | [rule-catalog](../rule-catalog/1_overview.md) | The admiral's standing directions as typed rules beside grants; stage 1 shipped, stages 2 and 3 are future work | 2026-12-07 |
