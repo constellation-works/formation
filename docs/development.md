@@ -5,7 +5,7 @@ reader: a contributor who is about to hand off a change to Formation
 question: what must I run before handoff, and what else does my kind of change need?
 created_date: 2026-11-24
 updated_date: 2026-12-10
-last_validated: 2026-12-09
+last_validated: 2026-12-10
 ---
 
 # Development
