@@ -160,7 +160,7 @@ formation grant check --seat 0-chief-core --class staffing --workspace site   # 
 
 ### Grant lists and precedence
 
-Every `grant list` form uses the flags below to ask either what is entered or who settles what. A grant entered for `all` still reads `all` on every seat it reaches (`--json` adds `applies_in`).
+Every `grant list` form uses the flags below to ask either what is entered or who settles what. In the grouped view, a grant entered for `all` reads `all` on every seat it reaches; the seat-only view shows the workspace each seat settles it in instead. [JSON fields](#json-fields-for-grant-lists) names the workspace field each form gives.
 
 | Command | What it shows |
 | --- | --- |
@@ -194,10 +194,24 @@ Every form of `formation grant list` follows one output mode across stdout and s
 
 | Mode | Nonempty success | Empty list | Refusal after argument parsing |
 | --- | --- | --- | --- |
-| `--json` or `FORMATION_FORMAT=json` | JSON on stdout | Empty JSON document on stdout | JSON on stderr |
+| `--json` or `FORMATION_FORMAT=json` | JSON on stdout | Empty JSON document on stdout, diagnostic on stderr | JSON on stderr |
 | Automatic (`FORMATION_FORMAT=auto` or unset), terminal | Table on stdout | Empty stdout, diagnostic on stderr | Plain text on stderr |
 | Automatic (`FORMATION_FORMAT=auto` or unset), piped | Table on stdout | Empty stdout, diagnostic on stderr | JSON on stderr |
 | `FORMATION_FORMAT=human` | Table on stdout | Empty stdout, diagnostic on stderr | Plain text on stderr (even piped) |
+
+In JSON mode an empty result is still a document. Every form writes the diagnostic to stderr and the document to stdout, so a script that parses stdout gets an empty document and finds the message on stderr.
+
+### JSON fields for grant lists
+
+A grant's **recorded** workspace is the one it was entered for (a catalog default has no entry, so it reads the workspace it applies in). Its **effective** workspace is the one the seat settles it in. The three forms put these in different JSON fields:
+
+| Form | Entries | Entry `workspace` | Other workspace fields |
+| --- | --- | --- | --- |
+| No option (`formation grant list`) | `grants` | Recorded | None |
+| Seat only (`--seat <seat>`, with no other option) | `settles` and `withheld` | Effective | Top-level `workspace`: the seat's roster workspace |
+| Grouped (`--by`, or `--class`, `--workspace`, `--rank` or `--origin`, with or without `--seat`) | `groups[].entries` | Recorded | `applies_in`: effective; `seat_workspace`: the seat's roster workspace |
+
+`applies_in` appears only on grouped entries. A grant entered for `all` reads `all` in the grouped `workspace`, but the seat-only `workspace` can show the seat's own workspace instead. A script that needs the recorded workspace for one seat should use the grouped form, such as `--seat <seat> --class <class>`.
 
 ### Standing grants and house rules
 
