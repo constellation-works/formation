@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-09
+updated_date: 2026-12-10
 status: Accepted
 feature: delegated-authority
 doc_role: design
@@ -115,7 +115,7 @@ A rank grant reaches the workspace its holder is staffed in, so a captain's `all
 - **Groups.** By class, groups follow the catalog order, then house classes, then classes only a grant names; `default_holder` is the class's catalog or house default, or `null` when the class has no catalog or house definition or when grouping by another axis. A class nobody settles is an empty group, unless a seat, rank, workspace or origin filter narrows the view. By workspace the `all` group comes first.
 - **JSON.** `{"by", "filters", "groups": [{"key", "default_holder", "entries": [{class, seat, rank, seat_workspace, workspace, applies_in, effect, from, origin, grant_id, limit, self_entered}]}]}`.
 - **Table.** One row per entry, the grouping axis as the first column; `FLAGS`, then `ORIGIN`, then `RANK` are left out first on a narrow terminal, except the axis column.
-- **Output mode.** All three forms of `grant list` resolve the mode once: `--json`, then `FORMATION_FORMAT`, then the terminal. JSON, by flag or variable, gives the document on success and the JSON refusal. Otherwise every form, the grouped view included, prints its table on a terminal or piped, and a piped refusal writes the JSON refusal to stderr.
+- **Output mode.** All three forms of `grant list` resolve the mode once: `--json`, then `FORMATION_FORMAT`, then the terminal. `--json` or `FORMATION_FORMAT=json` selects JSON for success and writes application refusals after argument parsing as JSON to stderr. In automatic mode, a piped refusal is JSON on stderr too; a refusal on a terminal is plain text. `FORMATION_FORMAT=human` gives a plain refusal even through a pipe. A nonempty list prints a table in non-JSON mode, whether stdout is a terminal or a pipe. An empty non-JSON list succeeds with empty stdout and a diagnostic on stderr; JSON mode emits the empty result as JSON.
 - **Refusals.** An unknown class, rank or seat is refused. A workspace is checked by its spelling alone: anything other than `all` or 1 to 96 ASCII letters, digits, hyphens or underscores is refused as `invalid_workspace`. A well-formed workspace that no roster seat is staffed in is accepted, not refused; the view keeps the lines whose `applies_in` is that workspace or `all`: a staffed seat's seat-targeted grant for `all` with `applies_in` set to that workspace, and a chief's room-wide rows with `applies_in` `all`. `--seat` with no other option is still the seat list.
 
 The seat card's line for what a seat settles is filled from this list, and each role file's "You settle" section names the command instead of repeating a row.
