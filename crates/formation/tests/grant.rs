@@ -8,6 +8,9 @@
     reason = "a test runs the built binary; production code may not"
 )]
 
+#[allow(dead_code, reason = "grant tests use the bounded stdin helper")]
+mod support;
+
 use cw_testkit::TempRoot;
 use formation_store::Store;
 use formation_store::contract::{
@@ -69,6 +72,21 @@ fn apply_roster(root: &TempRoot, room: &str, roster: &Value) {
     assert!(
         out.status.success(),
         "roster apply failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn load_house_file(root: &TempRoot, room: &str, file: &Value) {
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command.args(["grant", "load", "--room", room, "--as", "0-chief"]);
+    let out = support::output_with_input(
+        &mut command,
+        root.path(),
+        &serde_json::to_vec(file).unwrap(),
+    );
+    assert!(
+        out.status.success(),
+        "grant load failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
 }
@@ -1556,6 +1574,34 @@ fn every_class_is_listed_by_default_and_a_class_nobody_holds_says_so() {
     let one = authority(&root, &room, &["--class", "override"]);
     assert_eq!(one["groups"].as_array().unwrap().len(), 1);
     assert_eq!(group(&one, "override")["entries"], json!([]));
+}
+
+#[test]
+fn a_withdrawn_house_class_with_a_day_grant_has_no_default_holder_in_the_class_view() {
+    let (root, room) = setup_room();
+    load_house_file(
+        &root,
+        &room,
+        &json!({
+            "version": 1,
+            "classes": [{
+                "name": "wording",
+                "covers": "A wording fix to shared documents",
+                "holder": "chief"
+            }]
+        }),
+    );
+    chief_grant(&root, &room, "add", "orbit-capt", "wording", "all");
+
+    // Omitting the house class withdraws its definition but leaves its day grant active.
+    load_house_file(&root, &room, &json!({"version": 1}));
+
+    let doc = authority(&root, &room, &["--by", "class"]);
+    let wording = group(&doc, "wording");
+    assert_eq!(wording["default_holder"], Value::Null, "{doc}");
+    assert_eq!(wording["entries"].as_array().unwrap().len(), 1, "{doc}");
+    assert_eq!(wording["entries"][0]["effect"], "grant", "{doc}");
+    assert_eq!(wording["entries"][0]["origin"], "room", "{doc}");
 }
 
 #[test]
