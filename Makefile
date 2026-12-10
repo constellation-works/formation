@@ -61,6 +61,7 @@ fmt-check:
 structure:
 	bash scripts/test-cleanup-branches.sh
 	bash scripts/test-ci-read.sh
+	bash scripts/test-ci-docs-only.sh
 	./scripts/check-architecture-map.sh
 	./scripts/check-dependency-direction.sh
 	./scripts/check-test-modules.sh
