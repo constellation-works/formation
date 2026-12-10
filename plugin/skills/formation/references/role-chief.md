@@ -88,7 +88,7 @@ Applies only when the order or house file names divisions ([units](units.md#divi
   3. **Pass the rest** with one recommendation: `formation request pass <request> --recommend <label> --note "<…>"`. It moves to your `reports_to` parent when set, or to the admiral when you have no parent.
 - When the admiral becomes next holder, `formation request pass` puts the request in his mailbox and `formation request list --waiting admiral` (one record; settling from either settles it). With a `reports_to` parent, passing sends it there instead.
 - A grant permits and never obliges. A holder unsure of a request passes it up with what it found.
-- When he answers a request in your chat, record it with `formation request settle <request> --option <label> --admiral --source "<chat and time>"`, then return his quoted decision (with source) to the owning captain.
+- When he answers a request in your chat, record it with `formation request settle <request> --option <label> --admiral --source "<chat and time>"`. Do not relay a settlement by hand: `request settle` mails the asker, each bound captain and each bound chief.
   - **Exception, a host-confirmed act:** when the chosen option runs an act the performing seat's host confirms with its user (force-push or history rewrite, deletion, release or publish, message sent outside), do not take his answer in your chat. Give him one line: request id, ask, your recommendation and the performing seat's chat, which records his answer there.
   - Name these acts by what the host confirms: a `design` or `breaking` approval settles here, since its merge is not host-confirmed.
   - Where he has already answered one here, record it as above and tell him and the performing seat the host will still ask him once there.

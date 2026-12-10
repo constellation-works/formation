@@ -1101,16 +1101,16 @@ fn a_passed_request_lands_in_the_admirals_mailbox_and_terminal_settlement_clears
 
     let log = json_of(&home.terminal(None, &["log"]));
     let messages = log["messages"].as_array().unwrap();
-    assert_eq!(messages.len(), 4);
+    assert_eq!(messages.len(), 5);
     assert!(
-        messages[..3]
+        messages[..4]
             .iter()
             .all(|message| message["request_id"] == id)
     );
-    assert_eq!(messages[3]["request_id"], Value::Null);
+    assert_eq!(messages[4]["request_id"], Value::Null);
     let threads = json_of(&home.terminal(None, &["log", "--threads"]));
     assert_eq!(threads["total"], 2);
-    assert_eq!(threads["threads"][0]["count"], 3);
+    assert_eq!(threads["threads"][0]["count"], 4);
     assert_eq!(threads["threads"][1]["count"], 1);
 
     let waiting_after = json_of(&home.terminal_cmd(
@@ -1127,17 +1127,22 @@ fn a_passed_request_lands_in_the_admirals_mailbox_and_terminal_settlement_clears
     ));
     assert_eq!(waiting_after, json!([]));
 
-    // The asker receives one terminal-marked envelope from the admiral.
-    let captain_inbox = home.ok(CAPTAIN, &["inbox"]);
-    let notices: Vec<_> = captain_inbox["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|message| message["body"].as_str().unwrap().contains(id))
-        .collect();
-    assert_eq!(notices.len(), 1, "{captain_inbox}");
-    assert_eq!(notices[0]["sender"], "admiral");
-    assert_eq!(notices[0]["terminal"], true);
+    // The asker (and bound captain) and bound division's chief each receive one terminal-marked
+    // envelope from the admiral.
+    for seat in [CAPTAIN, CHIEF] {
+        let inbox = home.ok(seat, &["inbox"]);
+        let notices: Vec<_> = inbox["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|message| {
+                message["sender"] == "admiral" && message["body"].as_str().unwrap().contains(id)
+            })
+            .collect();
+        assert_eq!(notices.len(), 1, "{seat}: {inbox}");
+        assert_eq!(notices[0]["request_id"], id);
+        assert_eq!(notices[0]["terminal"], true);
+    }
 
     let settle_event = home
         .audit()

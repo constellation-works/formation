@@ -7,8 +7,8 @@ use std::process::ExitCode;
 
 use crate::output;
 
-/// Record a decision under your authority, or as the admiral from a terminal, and mail the
-/// asker.
+/// Record a decision under your authority, or as the admiral from a terminal, and mail everyone
+/// it binds.
 #[derive(Args)]
 pub(super) struct Settle {
     /// Request identifier.

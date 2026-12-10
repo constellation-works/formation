@@ -21,6 +21,10 @@ const MAX_LABEL_BYTES: usize = 16;
 /// Roles whose requests the chief holds first.
 const CHIEF_ROUTED: [&str; 3] = ["captain", "advisor", "aide"];
 
+const CHIEF: &str = "chief";
+
+const CAPTAIN: &str = "captain";
+
 #[derive(Debug, thiserror::Error)]
 pub(super) enum Failure {
     #[error("pass --as <seat> or join this room from your session before changing a request")]
@@ -302,4 +306,78 @@ pub(super) fn require_option(options: &[RequestOption], label: &str) -> Result<(
         .collect::<Vec<_>>()
         .join(", ");
     Err(Failure::UnknownOption(label.to_owned(), labels).into())
+}
+
+/// The chief of the division a seat belongs to.
+///
+/// A chief is its own division's chief. Another seat's chief is the first chief up its
+/// `reports_to` chain. A room's only chief commands every seat, as request routing does, so a
+/// seat the chain does not lead anywhere still has it. With several chiefs a seat outside
+/// every division, or no longer in the roster, has none.
+pub(super) fn chief_of(seat: &str, roster: &[RosterSeat]) -> Option<String> {
+    let mut chiefs = roster.iter().filter(|entry| entry.role == CHIEF);
+    if let (Some(only), None) = (chiefs.next(), chiefs.next()) {
+        return Some(only.name.clone());
+    }
+    let mut visited = BTreeSet::new();
+    let mut name = Some(seat);
+    while let Some(current) = name {
+        if !visited.insert(current) {
+            return None;
+        }
+        let entry = roster.iter().find(|entry| entry.name == current)?;
+        if entry.role == CHIEF {
+            return Some(entry.name.clone());
+        }
+        name = entry.reports_to.as_deref();
+    }
+    None
+}
+
+/// Seats that receive a settlement envelope for `request`, once each: the asker, the captain
+/// of every bound workspace and the chief of every bound division.
+pub(super) fn settlement_recipients(request: &Request, roster: &[RosterSeat]) -> Vec<String> {
+    let mut recipients = Vec::new();
+    let mut push = |name: &str| {
+        if !recipients.iter().any(|existing| existing == name) {
+            recipients.push(name.to_owned());
+        }
+    };
+
+    push(&request.asker);
+
+    let bound: &[String] = if request.binds.is_empty() {
+        std::slice::from_ref(&request.workspace)
+    } else {
+        &request.binds
+    };
+
+    for workspace in bound {
+        if workspace == ALL_WORKSPACES {
+            for seat in roster.iter().filter(|seat| seat.role == CAPTAIN) {
+                push(&seat.name);
+            }
+            for seat in roster.iter().filter(|seat| seat.role == CHIEF) {
+                push(&seat.name);
+            }
+            continue;
+        }
+
+        for seat in roster.iter().filter(|seat| {
+            seat.role == CAPTAIN && seat.workspace.as_deref() == Some(workspace.as_str())
+        }) {
+            push(&seat.name);
+        }
+
+        for seat in roster
+            .iter()
+            .filter(|seat| seat.workspace.as_deref() == Some(workspace.as_str()))
+        {
+            if let Some(chief) = chief_of(&seat.name, roster) {
+                push(&chief);
+            }
+        }
+    }
+
+    recipients
 }

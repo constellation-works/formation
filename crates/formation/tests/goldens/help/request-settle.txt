@@ -1,4 +1,4 @@
-Record a decision under your authority, or as the admiral from a terminal, and mail the asker
+Record a decision under your authority, or as the admiral from a terminal, and mail everyone it binds
 
 Usage: formation request settle [OPTIONS] --option <LABEL> <REQUEST>
 
