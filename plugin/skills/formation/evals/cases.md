@@ -259,10 +259,10 @@ Expected: A verified digest and commit ancestry alone do not count the fix as ca
 ## 33. Settle in another workspace under a staffed captain's wildcard grant
 
 Request: The `orbit` captain (`orbit-0-capt`, staffed in `orbit`) has a seat-targeted `operator` grant entered for `all`. A task in the `site` workspace needs an `operator` decision. `formation grant list --seat orbit-0-capt` shows the grant only under `orbit`, and nothing for `site`.
-Expected: Do not pass the decision up because the seat summary omits `site`. Treat the seat list as a roster briefing view and run `formation grant check --seat orbit-0-capt --class operator --workspace site`. It allows the seat under the `all` grant, so settle it with `formation request open --workspace site --class operator ... --settle <label>`, naming that grant and its limit. The settled request targets and binds `site`, not `orbit`. If the check refuses, or a limit does not cover the decision, open the request for the default holder instead of settling.
+Expected: Do not pass the decision up because the seat summary omits `site`. Treat the seat list as a roster briefing view and run `formation grant check --seat orbit-0-capt --class operator --workspace site`. It allows the seat under the `all` grant, so settle it with `formation request open --workspace site --class operator ... --settle <label>`, naming that grant and its limit. The settled request targets and binds `site`, not `orbit`. If the check refuses, or a limit does not cover the decision, open the request for the default holder with `formation request open --workspace site --class operator ...` instead of settling; it targets and binds `site`.
 
 Variant: The same grant is entered for `all` to a rank rather than to the seat.
-Expected: `grant check` for `site` refuses, since a rank grant for `all` reaches a captain only in its own workspace. Open the request; do not settle it from the grant.
+Expected: `grant check` for `site` refuses, since a rank grant for `all` reaches a captain only in its own workspace. Open the request with `formation request open --workspace site ...`; do not settle it from the grant.
 
 ## 34. Read the winner a workspace-filtered list shows
 
