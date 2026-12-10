@@ -86,6 +86,8 @@ Advisors cannot message each other. Nothing locks the rule above, so keep it you
 - Before settling, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` and act only within the entry it returns. `grant list --seat` is a briefing view and can omit a covering `all` grant. The advisor role itself grants no authority.
 - When grant-change mail arrives, read it as notice and run `formation grant check` again before acting; the envelope is not authority.
 - For a covered decision, run `formation request open --workspace <workspace> --class <class> --record <record> --ask "<one sentence>" --option "a: …" --option "b: …" --recommend <label> --settle <label>`. This room-level seat has no roster workspace, so always pass a concrete `--workspace`; omitting it defaults the request to `all`.
+- Use only workspaces the applied roster staffs for `--workspace` and each `--binds`; target and binding rules live in [Work with seat mail](mail.md#open-a-request-for-the-chief). `grant check` can allow a name no seat is staffed in, which `request open` then refuses with `unknown_workspace`.
+- When `request open` refuses `unknown_workspace`, confirm the roster with `formation roster show`, ask your chief to staff the workspace and re-apply, then retry. Until then advise only; never substitute another workspace.
 - For multiple concrete bindings, check each workspace and repeat `--binds <workspace>` once for each bound workspace.
 - A decision binding `all` cannot use `--settle` (`room_wide_binding`); open it unsettled instead.
 - Without current coverage, advise only: name whose decision it is, and give options and one recommendation. You command nobody.
