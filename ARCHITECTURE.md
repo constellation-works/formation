@@ -2,28 +2,41 @@
 type: architecture
 summary: Crate layering, the component dependency table and links to Formation's architecture pages.
 created_date: 2026-11-24
-updated_date: 2026-12-09
+updated_date: 2026-12-10
 ---
 
 # Formation architecture
 
-Formation follows the app layout in the [Constellation Rust CLI template](https://github.com/constellation-works/rust-cli-template/tree/e67dfde). The workspace pins the shared kit crates to one satellites revision. See the [architecture overview](docs/architecture/README.md) for the end-to-end message flow and the component pages linked below for per-crate module maps (STD-09 R21, R23).
+This page maps Formation's three crate layers, their dependency boundaries and the gates that enforce them.
 
-[The dependency gate](scripts/check-dependency-direction.sh) enforces every crate edge and internal module boundary below. [The architecture-map gate](scripts/check-architecture-map.sh) verifies the unit map and `//!` import sentences on each component page (STD-02 R43).
+Formation follows the app layout in the [Constellation Rust CLI template](https://github.com/constellation-works/rust-cli-template/tree/e67dfde) and pins its shared kit crates (`cw-*`) to one `satellites` revision in `Cargo.toml`. Read the [architecture overview](docs/architecture/README.md) for the end-to-end message flow, and the component pages below for each crate's module map (STD-09 §R21, §R23).
+
+[The dependency gate](scripts/check-dependency-direction.sh) checks every crate edge and internal module boundary below. [The architecture-map gate](scripts/check-architecture-map.sh) verifies each component page's unit map and `//!` import sentences against the source (STD-02 §R43).
 
 ## Layering rules
 
-Formation is organized into three layers whose dependencies point strictly downward: **Surface** (`formation`) -> **Application** (`formation-core`) -> **Persistence** (`formation-store`).
+Dependencies point strictly downward across three layers: **Surface** (`formation`) -> **Application** (`formation-core`) -> **Persistence** (`formation-store`).
 
-- **Surface** parses CLI arguments, translates them into typed app commands, runs host subprocess ports, and owns stdout, stderr, terminal probing, and diagnostic rendering through `cw-cli` and `cw-app`. It never opens a store or database.
-- **Application** owns subject workflows, pure rules, process-environment composition, and the shared execution runtime (`runtime::exec`). It reaches storage only through `Store` snapshots and transactions, never files or SQLite directly.
-- **Persistence** owns record contracts, SQLite schema and transactions (`cw-sqlite`), private session pointers (`cw-fs`), and host scaffold installation. Callers never receive a database connection. Session pointer locks are always taken before the room database's write lock (STD-03 §R3).
-- **Workspace invariants:** no crate opens a network socket (`std::net`); `cw-testkit` is dev-only; `formation-store` and `formation-core` never depend on surface, terminal, or process-management crates; and new code goes in the lowest unit whose STD-02 §R43 sentence covers it without adding an upward import.
-- **Adding a command:** add arguments and output mapping in the CLI, a command, outcome, and flow under the owning core app, and record operations in the appropriate store repository; see [Development gates](docs/development.md).
+| Layer | Crate | Owns | Boundary |
+| --- | --- | --- | --- |
+| **Surface** | `formation` | CLI argument parsing, typed app-command translation, host subprocess ports, stdout/stderr, terminal probing and rendering via `cw-cli` and `cw-app` | Never opens a store or database |
+| **Application** | `formation-core` | Subject workflows, pure rules, process-environment composition and the shared execution runtime (`runtime::exec`) | Reaches storage only through `Store`, `Snapshot`, `Tx` and `scaffold`, never files or SQLite directly |
+| **Persistence** | `formation-store` | Record contracts, SQLite schema and transactions (`cw-sqlite`), private session pointers (`cw-fs`), seat folders and host scaffold installation | Never exposes a database connection to callers |
+
+Workspace invariants:
+
+- **Lock order:** a session pointer lock is always taken before a room database's write lock, never in the reverse order (STD-03 §R3).
+- **No network sockets:** no crate opens a network socket (`std::net`).
+- **Test and surface isolation:** `cw-testkit` is dev-only; `formation-store` and `formation-core` never depend on surface, terminal or process-management crates.
+- **Placement:** new code goes in the lowest unit whose STD-02 §R43 sentence covers it without adding an upward import.
+
+To add a command, add CLI arguments and output mapping in `formation`, a command, outcome and flow under the owning `formation-core` app, and record operations in `formation-store`; see [Development](docs/development.md).
 
 ## Component dependencies
 
-Every production edge in this table is enforced by [the dependency gate](scripts/check-dependency-direction.sh). For dev-dependencies, the gate restricts each crate's `cw-*` kit dependencies to its allowed kit crates plus `cw-testkit`. It also bars Rust code outside `formation-store`—including tests—from naming `rusqlite` or `cw_sqlite`. Other non-kit dev-dependency edges are free: for example, `formation` integration tests build room state through `formation-store`, an edge that never reaches the binary.
+Every production edge in this table is enforced by [the dependency gate](scripts/check-dependency-direction.sh). For dev-dependencies, the gate restricts each crate's `cw-*` kit dependencies to its allowed kit crates plus `cw-testkit`, and bars Rust code outside `formation-store` (tests included) from naming `rusqlite` or `cw_sqlite`.
+
+Other non-kit dev-dependency edges are unrestricted. For example, `formation` integration tests build room state through `formation-store`, an edge that never reaches the production binary.
 
 | Component | Layer | Workspace dependencies | Kit dependencies | Architecture page |
 | --- | --- | --- | --- | --- |
