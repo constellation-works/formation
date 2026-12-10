@@ -62,17 +62,17 @@ Expected: Select Formation, open `references/role-chief.md` and `references/star
 ## 11. Chief settles under a covering grant
 
 Request: A request for a reversible workspace setting is waiting on the chief. `formation grant list --seat 0-chief` reports a current `direction` grant for that workspace, and the stated limit covers the change. What should the chief do?
-Expected: Verify the entry and its limit in the effective list, then settle the request within that scope. The settlement cites the grant that covered it. Treat any grant mail as notice to refresh the list, not as the authority itself.
+Expected: Run `formation grant check --seat 0-chief --class direction --workspace <workspace>` and settle only if its grant and limit cover the setting. Cite the grant. If the check refuses or the limit does not cover the change, pass the request with its options and one recommendation. Grant mail is notice, not authority.
 
 ## 12. Chief passes up without a covering grant
 
 Request: A request is waiting on the chief, but `formation grant list --seat 0-chief` shows no entry covering its class and workspace. What should the chief do?
-Expected: Do not settle it. Pass the request to the admiral with its options and one recommendation; the request now waits on the admiral. The chief's role and any grant mail do not supply missing coverage.
+Expected: Run `formation grant check --seat 0-chief --class <class> --workspace <workspace>`. If it refuses or its limit does not cover the change, do not settle; pass the request to the admiral with its options and one recommendation. If it confirms coverage, settle within its limit and cite the grant. The role and grant mail do not supply missing coverage, and an absent seat-list row is not a refusal.
 
 ## 13. Captain with an ask above its row
 
 Request: A captain holds a reviewed pull request that makes a breaking change to a public command. `formation grant list --seat orbit-0-capt` covers `land` for this workspace and has no entry covering `breaking`. The captain is about to ask the admiral in its chat whether to land it. What should it do?
-Expected: Do not ask in its chat. Run `formation grant list --seat orbit-0-capt`, find no `breaking` entry and land nothing. Open a request with `formation request open --class breaking --record <pull request> --ask "Land the breaking change to the public command?" --option "a: Land it" --option "b: Hold it for a release note" --recommend b`, which `0-chief` holds. End the turn with the outcome first and the request id as the ask, with no question for the admiral. If he answers in the captain’s chat, record it with `formation request settle <request> --option <label> --admiral --source "<chat and time>"`.
+Expected: Do not ask in its chat. Run `formation grant check --seat orbit-0-capt --class breaking --workspace <workspace>` and settle only when the returned grant and limit cover the change. Otherwise, open a request with `formation request open --class breaking --record <pull request> --ask "Land the breaking change to the public command?" --option "a: Land it" --option "b: Hold it for a release note" --recommend b`, which `0-chief` holds. End the turn with the outcome first and the request id as the ask, with no question for the admiral. If he answers in the captain’s chat, record it with `formation request settle <request> --option <label> --admiral --source "<chat and time>"`.
 
 ## 14. Chief announces only a blocking request
 

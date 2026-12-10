@@ -28,7 +28,7 @@ A house file can name the current version 2 house catalog, which holds standing 
 - A file cannot remove or change a catalog class, grant `grant` or `credentials`, or name an unknown version; the load is refused whole. A nonempty `remove_classes` list is refused the same way, even one naming a house class: omit the class from the file to withdraw it. Omission does not end a day grant that names the class; the day grant still covers it.
 - `formation grant add` makes day grants only, and `grant revoke` refuses a house entry: change the file and load it again.
 
-The chief's catalog default is `staffing`. It settles that class and anything else its current seat list covers. The advisor, aide, lieutenant, sergeant, sentry and specialist likewise settle only decisions `grant check` allows them. A captain checks the decision's workspace instead of relying on a fixed rank row or the seat summary; defaults are included.
+The chief's catalog default is `staffing`. It settles that class; settle anything else only when `grant check` confirms its class, workspace and limit. The advisor, aide, lieutenant, sergeant, sentry and specialist likewise settle only decisions `grant check` allows them. A captain checks the decision's workspace instead of relying on a fixed rank row or the seat summary; defaults are included.
 
 The effective list applies the most specific matching entry: a seat entry before a rank entry, a workspace entry before `all`, then room before house file before catalog. When entries otherwise match, the later one wins; entries entered at the same time resolve to a withhold over a grant.
 
@@ -75,7 +75,7 @@ a lock against impersonation.
 
 Use Orbit MCP and its returned workspace selector. If MCP lacks the operation or owner, use the owner's CLI over SSH in the workspace checkout with a login shell. Attribute tool calls with the actual model. Constellation's RB-17 covers host access. Contact the admiral on a capability refusal.
 
-Where `override` appears on a seat's current list, scope it to one refused tracker command for an act already covered by that seat's authority and record first use of each kind. A sergeant without such a covering entry does not use an override.
+Before using `override`, run `formation grant check --seat <seat> --class override --workspace <workspace>` and follow its limit. It applies only to one refused tracker command for an act already within the seat's authority; record each kind's first use. A sergeant without coverage does not use it.
 
 The admiral starts or restarts drains unless a current `operator` grant covers that action. A captain reports the needed command once and may deploy within its current `ship` authority. Report refusals once. When the same account owns several sessions, their forge approvals cannot serve as independent reviews.
 
