@@ -38,7 +38,7 @@ The three forms of `formation grant list` differ:
 - `formation grant list --seat <seat>` with no other option is the seat list: what that seat settles and what is withheld, each line under the workspace the seat settles it in (a grant entered for `all` shows under the staffed workspace, such as `orbit` for `orbit-capt`, or `all` for a chief). It is a briefing view and does not decide a workspace. Run it again after grant-change mail: the envelope is a notice to refresh, not authority itself; run `grant check` before acting.
 - Any of `--by`, `--class`, `--workspace`, `--rank` or `--origin` gives the grouped view described below, with or without `--seat`; a `--seat` passed alongside them narrows that view to the one seat.
 
-Add `--json` or set `FORMATION_FORMAT=json` to any form for a JSON document on success and a JSON refusal on failure. Otherwise all three forms, the grouped view included, print their table on a terminal or piped, and a piped refusal writes the JSON refusal to stderr.
+`--json` or `FORMATION_FORMAT=json` selects JSON on success; application refusals after argument parsing are JSON on stderr. In automatic mode, piped refusals are also JSON on stderr, while terminal refusals are plain text. `FORMATION_FORMAT=human` gives plain refusals even through a pipe. Nonempty non-JSON lists print a table on terminal or pipe. An empty non-JSON list succeeds with empty stdout and a diagnostic on stderr; JSON mode emits empty results as JSON.
 
 To see who settles a class, start from the class instead of the seat. Each line below gives the seat, the grant, the workspace the grant was entered for, its limit and its origin:
 
