@@ -348,7 +348,7 @@ After any of these, open a new chat so the refreshed hooks load.
 | `no_roster` | No roster has been applied to the room yet: ask the chief to apply one |
 | `room_closed` | The room is already closed; open a new room or inspect read-only with `show`/`list` |
 | `not_authorized` | The seat lacks the authority class; settle it yourself or grant it with `formation grant add` |
-| `room_wide_binding` | A seat cannot settle a binding of `all`. The refused request remains open and unchanged; settle that request as admiral, or run `formation request open` to create a new request with `--binds <workspace>` for each concrete workspace |
+| `room_wide_binding` | A seat cannot settle a binding of `all`. For `formation request settle <request>`, the existing request remains open and unchanged; ask the admiral to settle it. For a refused `formation request open --settle`, no request is stored; retry `formation request open` without `--settle` so it can follow normal routing to the admiral, or retry with `--binds <workspace>` for each concrete workspace in the intended scope |
 | `ruling_exists` | Read the standing ruling printed, then pass `--after <request>` if opening a follow-up |
 | An `inbox.sqlite3` permission error in an old room | Run `chmod 600 <room>/inbox.sqlite3` |
 | A new hook does nothing | Open a new chat; in Codex, trust the changed hooks |
