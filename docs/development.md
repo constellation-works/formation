@@ -109,11 +109,14 @@ Do not edit `docs/standards/`. It is a read-only copy; `make standards-check` fa
 
 ## After a change to Rust source
 
-Run `make fmt` to format. The source-style checks cover what rustfmt cannot, such as line width and import grouping. `make structure` runs them, and so does this test on its own:
+Run `make fmt` to format. The source-style checks cover what rustfmt cannot, such as line width and import grouping. `make structure` runs them; to run only them, run:
 
 ```sh
-cargo test --locked -p formation --test source_style
+./scripts/check-source-style.sh
+python3 -I scripts/check-source-style.py names
 ```
+
+The `source_style` integration test covers only an older subset (blank lines, line width, one module per `use`, `rustfmt::skip` comments, and file names), not import grouping.
 
 The store tests also check that a new room's table names are singular, except `seats` and `messages`.
 
