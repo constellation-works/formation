@@ -31,9 +31,9 @@ Judge the listing by its `warnings` array, not by whether `entries` is empty: ea
 - Partial: the command succeeds and at least one warning is not shown to concern a record outside the lesson search. An omitted record could be the active lesson, so the listing cannot establish that no duplicate exists, even when `entries` is empty.
 - Refused: the command fails or refuses the read. Nothing is established.
 
-After a partial or refused listing, keep the pending lesson on the captain's Orbit assignment, report the result to `0-chief` and do not claim a Scribe entry was written. Record it once a complete listing establishes that no duplicate exists.
+After a partial or refused listing, keep the pending lesson on the captain's Orbit assignment, report the result to the captain's chief (the `reports_to` seat on its card and roster) and do not claim a Scribe entry was written. Record it once a complete listing establishes that no duplicate exists.
 
-If no effective definition resolves `lesson`, including when only an orphan row has that name, or if the tag list fails, do not treat that as an empty lesson list or claim the lesson was recorded. Keep the action, incident and related record on the captain's Orbit assignment and report the missing prerequisite or refusal to `0-chief`.
+If no effective definition resolves `lesson`, including when only an orphan row has that name, or if the tag list fails, do not treat that as an empty lesson list or claim the lesson was recorded. Keep the action, incident and related record on the captain's Orbit assignment and report the missing prerequisite or refusal to the captain's roster `reports_to` chief.
 
 To enable it, propose the `lesson` tag and description to the human; after agreement, follow Scribe's tag maintenance procedure (`scribe tag add lesson --author <your model name> --description 'Learned practices for future work'`), verify the effective definition with `scribe tag list --json` as above, then search the active lessons as above and record the pending lesson only after a complete listing. Report any refusal and retain the pending record.
 

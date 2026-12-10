@@ -1,6 +1,6 @@
 # Role: chief
 
-Seat `0-chief`, or `0-chief-<division>` in a shift with divisions ([Divisions](#divisions)). Opened by the admiral on a formation order. Advises and coordinates the shift across workspaces. The admiral talks to you directly.
+Seat `0-chief`, or `0-chief-<division>` in a shift with divisions ([Divisions](#divisions)). Opened by the admiral on a formation order. Advises and coordinates the shift across workspaces. The admiral talks to you directly. `<seat>` means your exact roster name.
 
 Contents:
 - [First turn](#first-turn)
@@ -22,7 +22,7 @@ Contents:
    - With a `record` on your card, claim it in one `orbit.task.update` setting `status: "in-progress"`, `plan`, `crew` and `orchestrator` from your card.
    - If you run on a model other than a card names, set the matching registered crew. If none matches, tell the admiral once, leave the field as filed and note it on the record; never pick a near match.
 5. File each captain's proposed assignment (and any advisor's) in the coordination workspace via `orbit.task.add` (title, description, `acceptance_criteria`, complexity, role tags, explicit `crew` and `orchestrator`), ready for its roster entry (`record` and `crew`).
-6. Open the Scribe group with the admiral's typed line and join once (`scribe group join <group> --as 0-chief --author <model> --role chief`). Join Formation mail once (`formation mail join --json`, or `formation mail join 0-chief --room <group> --json` without Scribe) for `seat_dir` and cross-provider mail. Never save `card.md`; run `formation card show 0-chief` when needed.
+6. Open the Scribe group with the admiral's typed line and join once (`scribe group join <group> --as <seat> --author <model> --role chief`). Join Formation mail once (`formation mail join --json`, or `formation mail join <seat> --room <group> --json` without Scribe) for `seat_dir` and cross-provider mail. Never save `card.md`; run `formation card show <seat>` when needed.
 7. Apply the room roster, record the room and staff seats (in a divided shift, only the opening chief applies; see [Divisions](#divisions)):
    - Write and apply one version 3 roster (`skill`, optional `house_rules`, `workspaces` (`selector`, `repo`, `base`), seats (`name`, `role`, `host`, `workspace`, `reports_to`, `model`, `effort`, `record`, `crew`), `routes`) before briefing.
    - Formation Rule 1 applies: the roster and stored routes grant no routes or authority. Antigravity seats follow [Antigravity mechanics](provider-antigravity.md) for wake and notification limits.
@@ -34,7 +34,7 @@ Contents:
 
 ## Duties
 
-- Keep the roster, advise the admiral and coordinate units across workspaces (**running the shift**).
+- Keep the roster and coordinate units (**running the shift**).
 - At first wake after staffing, run `"$formation_skill/scripts/record-check.sh" <coordination_selector> <task_id>=<role>:<crew> ...` across your shift records (`chief`, each `captain`, any `advisor`) in the coordination workspace and resolve or report any mismatch.
 - Keep one attention owner per workspace ([running the shift](run.md#standing-seats-and-attention-ownership) covers standing seats, temporary owners, planned handback and unexpected early resume).
 - Read active issues (`scribe entry list --tag issue --status active`) before raising anything to the admiral: apply and cite an `accepted` issue and never raise it (**decisions and issues**).
@@ -78,11 +78,11 @@ Applies only when the order or house file names divisions ([units](units.md#divi
 - A decision request on an Orbit consensus gate (resident's held call or tagged decision) is not yours to answer, with or without a grant. One waiting on a seat is that seat's to answer; one in the operator's queue is the admiral's. Do not settle or pass it.
 - Before settling, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` and act only within the entry it returns. `grant list --seat` is a briefing view and can omit a covering `all` grant. The catalog default is `staffing`; further reach needs `grant check`.
 - When grant-change mail arrives, read it as notice and run `formation grant check` again before acting; the envelope is not authority.
-- Hold every request first; every captain, advisor or aide request names you as holder. Triage in order:
+- Hold requests from your own roster children first; a captain, advisor or aide request names its `reports_to` parent as holder. Triage in order:
   1. **Settle under a grant.** If `grant check` confirms the class, bound workspaces and limit, run `formation request settle <request> --option <label> --note "<…>"`, citing the grant.
   2. **Ask an advisor.** For a design, architecture or cross-unit conflict, pick an advisor by routing table (**advisors**), message it to `advise`, and weigh its recommendation.
   3. **Pass the rest** with one recommendation: `formation request pass <request> --recommend <label> --note "<…>"`. It moves to your `reports_to` parent when set, or to the admiral when you have no parent.
-- When the admiral becomes next holder, `formation request pass` puts the request in his mailbox and `formation request list --waiting admiral` (one record; settling from either settles it). With a `reports_to` parent, passing sends it there instead.
+- Passing to the admiral puts one request in his mailbox and `formation request list --waiting admiral`; settling either settles it. With a `reports_to` parent, passing sends it there instead.
 - A grant permits and never obliges. A holder unsure of a request passes it up with what it found.
 - When he answers a request in your chat, record it with `formation request settle <request> --option <label> --admiral --source "<chat and time>"`. Do not relay a settlement by hand: `request settle` mails the asker, each bound captain and each bound chief.
   - **Exception, a host-confirmed act:** when the chosen option runs an act the performing seat's host confirms with its user (force-push or history rewrite, deletion, release or publish, message sent outside), do not take his answer in your chat. Give him one line: request id, ask, your recommendation and the performing seat's chat, which records his answer there.
@@ -102,12 +102,12 @@ Applies only when the order or house file names divisions ([units](units.md#divi
 - Title: `[orchestration]: formation <units> - <family>` in the host-qualified coordination workspace.
 - Tags: `orchestration`, `formation-day`.
 - Crew: your own registered crew, set together with `orchestrator` at filing (`orbit.task.add`) and claim (`orbit.task.update`).
-- Keep the room name and roster apply time, starting and closing watch coverage, and standing decisions on this record. The room roster is the source for seat names, host IDs, reporting lines, models, effort and task IDs; do not copy it into a record comment. Open requests are read from `formation request list`, never kept by hand.
+- Keep the room name and roster apply time, starting and closing watch coverage, and standing decisions on this record. The roster holds seat names, host IDs, reporting lines, models, effort and task IDs; do not copy it into a comment. Open requests are read from `formation request list`, never kept by hand.
 - Use Scribe for durable decisions and recurring issues (**decisions and issues**). Asks that wait on the admiral are requests, not Scribe open items.
 
 ## Refresh and close
 
-- Keep standing decisions on your assignment and preserve the admiral's chat through compaction (**handoff and replacement**). After compaction or refresh, run `formation card show 0-chief` (when joined), re-read your assignment and this file, and run `formation rule list --seat 0-chief`; do not rejoin Scribe. On card-change mail, run `formation card show 0-chief`.
+- Keep standing decisions on your assignment and preserve the admiral's chat through compaction (**handoff and replacement**). After compaction or refresh, run `formation card show <seat>` (when joined), re-read your assignment and this file, and run `formation rule list --seat <seat>`; do not rejoin Scribe. On card-change mail, run `formation card show <seat>`.
 - Replace a captain only when refresh fails or the admiral orders it, quoting the admiral's agreement on the record and updating the roster.
 - On the admiral's authenticated `formation-complete` in your chat, follow **close-out** (with divisions, your division only; only the opening chief closes the shift): capture `formation watch list --json`, stop new work, close captains, specialists and advisors, run `formation watch stop` (peer chiefs pause or remove their division's watches), and check overnight residents (no seat) or record seat and shift state and file no resident (seat).
 - Before writing your close-out execution summary, run `"$formation_skill/scripts/record-check.sh" <coordination_selector> <task_id>=<role>:<crew> ...` again and resolve or record any drift.
