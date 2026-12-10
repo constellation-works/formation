@@ -1,11 +1,11 @@
 # Start the shift
 
 1. Read the admiral’s unit/workspace pairs and named specialists, and establish context:
-   - When the instruction file of the checkout the chief runs in names a Formation house file, read it after this skill (order: the admiral’s current words, then the house file, then this skill’s defaults; it grants no new authority).
+   - If the checkout's instruction file names a Formation house file, read it after this skill (order: admiral's current words, house file, skill defaults; it grants no new authority).
    - Resolve each seat’s model and effort in order, first match wins: (1) the admiral’s words in the order (keyed by role, e.g. `duo scribe (captain <model>:<effort>, sergeant <model>:<effort>)`; a bare model list no longer selects ranks), (2) the house file’s line-up for that role, (3) the skill’s example line-up for that seat’s host ([unit definitions](../assets/units.yaml), [Claude](provider-claude.md), [Codex](provider-codex.md)).
-   - Record which source (`order`, `house line-up`, `host example`) supplied each seat’s model. Nothing refuses, renames or ranks a seat because of its model. If the host cannot give the named model (or no model is resolved), report the gap before staffing the seat and substitute nothing.
-   - Discover the actual owners and their registered crews with `orbit.workspace.list` and retain their host-qualified selectors.
-   - Read the previous formation with `scribe group list` and `scribe group show <id>`, then the handoffs and Orbit records it names; for a still-open group use seat handoffs and report it, and with no group read the latest closed orchestration assignment per workspace.
+   - Record each seat’s model source (`order`, `house line-up`, `host example`). Nothing refuses, renames or ranks a seat by model. If the host lacks the named model (or none resolves), report the gap before staffing and substitute nothing.
+   - Discover actual owners and registered crews with `orbit.workspace.list` and keep their host-qualified selectors.
+   - Read the prior formation (`scribe group list`, `scribe group show <id>`) and the handoffs and Orbit records it names; for a still-open group use seat handoffs and report it; with none, read each workspace's latest closed orchestration assignment.
 2. Read `orbit.attention` with `limit: 1` for counts and degraded sources. Then read each requested workspace's seat with `orbit.resident.list`: the seat's state (live, between shifts, paused or stopped). Captains read the items.
    - A live shift: read it with `orbit.resident.show` for its checkpoint and deadline. It returns no warn notices: read those with `orbit.notice.list` with `workspace: "<ws_selector>"`, `kind: ["warn"]` and the default open status on the shift's owner (`hm_<owner>/ws_<name>`). Report an open warn from that response only.
    - An empty seat (no live shift): record its state and that it has no shift. Do not look for or invent a mandate, checkpoint or deadline; the same owner-scoped notice read still reports any open warn.
@@ -16,44 +16,43 @@
 3. In the host-qualified coordination workspace (a house file records it), file each shift record with `crew` and `orchestrator` set together to the workspace’s registered crew matching the model that seat actually runs on (from step 1):
    - File the chief’s assignment via `orbit.task.add` with title `[orchestration]: formation <units> - <family>`, description, `acceptance_criteria`, complexity, tags `orchestration` and `formation-day`, and explicit `crew` and `orchestrator`; then claim the returned task ID in one `orbit.task.update` carrying `status: "in-progress"`, `plan`, `crew` and `orchestrator`.
    - File one proposed captain assignment per workspace via `orbit.task.add` titled `[orchestration]: <ws> - <family>` with description, `acceptance_criteria`, complexity, tags `orchestration` and `<ws>`, and explicit `crew` and `orchestrator`. Set the record ID and crew on the captain’s roster entry (step 5); the captain reads them from its printed card and claims it on its first turn in one `orbit.task.update` setting `status: "in-progress"`, `plan`, `crew` and `orchestrator` from the card.
-   - If starting an advisor (named `0-advisor-<n>`, counted from 1):
+   - If starting an advisor (`0-advisor-<n>`, from 1):
      - File its proposed assignment via `orbit.task.add` titled `[advisor]: formation <group> - <family>` with description, `acceptance_criteria`, complexity, tag `advisor`, and explicit `crew` and `orchestrator`.
-     - Set the record ID and crew on its roster entry (step 5); the advisor reads them from its printed card and claims it on its first turn in one `orbit.task.update` setting `status: "in-progress"`, `plan`, `crew` and `orchestrator` from the card.
+     - Set the record ID and crew on its roster entry (step 5) so it claims them from its card on first turn via `orbit.task.update` (`status: "in-progress"`, `plan`, `crew`, `orchestrator`).
    - If no registered crew matches a seat’s model, tell the admiral once, leave the field as filed and note it on the record; never pick a near match.
 
    Use the installed `orchestration-session` and `orchestration-manager` procedures for those records.
-4. Where Scribe is configured, open the shift group with the admiral’s actual typed line. Join once under the seat’s own name, author and rank. Carry its ID as the roster's room (printed on every card's `group / room` line). Group membership records member context under Scribe’s rules. Session capture is a separate admiral opt-in. If a quote or join is refused, report once and continue staffing. Retry opening on a valid typed turn. Repair the seat only when its recorded identity is established.
+4. Where Scribe is configured, open the shift group with the admiral’s typed line and join once under the seat’s name, author and rank; carry its ID as the room (`group / room` on cards). Group membership records member context under Scribe’s rules; session capture is a separate admiral opt-in. If a quote or join is refused, report once and continue staffing; retry opening on a valid typed turn and repair the seat only once its recorded identity is established.
 
 ```sh
 scribe group open --kind formation --project "$project" --title "$title" --related "task:$assignment" --quote "$typed_line"
 scribe group join "$group" --as "$seat" --author "$model" --role "$rank"
 ```
 
-   Every captain, plus any seat with a cross-provider edge or registering, receiving or reading watches (including each chief, `0-aide` when relaying across providers, each advisor and shared specialists), joins Formation mail once beside `scribe group join` so each seat gets its seat folder (`seat_dir`) and local mailbox. Same-provider seat messages keep native channels.
+   Every captain, plus any seat with a cross-provider edge or registering, receiving or reading watches (each chief, `0-aide` relaying across providers, each advisor, shared specialists), joins Formation mail once beside `scribe group join` for its `seat_dir` and local mailbox. Same-provider messages keep native channels.
 
 ```sh
 formation mail join --json
 ```
 
-   Pass `"$seat" --room "$group" --json` if Scribe is unavailable. A seat prints its card with `formation card show` instead of saving it in `seat_dir`; `seat_dir` holds seat-local runtime files such as `mute` and `held` (a terminal shows a `Seat folder:` line instead of JSON).
+   Pass `"$seat" --room "$group" --json` without Scribe. Seats print cards via `formation card show` rather than saving them in `seat_dir`; `seat_dir` holds runtime files like `mute` and `held` (terminals print `Seat folder:` instead of JSON).
 
-   After `formation mail join --json` succeeds, run this route check in the assigned session. Include the join command and the check in each seat’s startup instructions.
+   After `formation mail join --json`, run this route check in the assigned session; include both in each seat’s startup instructions.
 
 ```sh
 env -u FORMATION_ROOM formation mail who
 ```
 
-   - The check must list the assigned seat. Clearing `FORMATION_ROOM` makes `mail who` use the session route that the hook reads.
-   - If the join or route check fails, report a startup failure and repair it before the seat takes work. A passing check after a failed join can reflect an earlier route.
-   - For `seat_dir_unavailable` on a legacy seat folder, follow the mode `0700` correction and retry. For `session_route_unrestored`, repair the named session pointer and join again.
+   - The check must list the assigned seat; clearing `FORMATION_ROOM` uses the session route that the hook reads.
+   - If join or the check fails, report a startup failure and repair before taking work; a pass after a failed join can reflect an earlier route.
+   - For `seat_dir_unavailable` on a legacy folder, fix mode `0700` and retry. For `session_route_unrestored`, repair the session pointer and rejoin.
 
 5. Before briefing any seat, write and apply one version 3 roster for the full lineup:
-   - In `roster.json`, set `"version": 3`, optional `"skill"` (absolute path to the Formation skill directory) and `"house_rules"` (absolute path to the house file, when one is named), and optional `"workspaces"` keyed by each seat's `workspace` with `"selector"`, `"repo"` and `"base"`.
-   - Under `"seats"`, include each seat's `name`, `role`, `host` (`claude-desktop`,
-     `codex-desktop`, `antigravity` or `headless`), `workspace`, `reports_to` parent, `model`, `effort`,
-     `record` ID (`null` if it has no record) and `crew` (`null` if none), plus `routes` as `from`/`to` seat pairs (`[]` if none).
-   - Apply it with `formation roster apply --room "$group" --json < roster.json`. This stores
-     the roster and its routes in the room so `card show` prints `skill`, `house rules`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to` and `may message`; a check alone does not apply it or grant authority.
+   - In `roster.json`, set `"version": 3`, optional `"skill"` (Formation skill absolute path) and `"house_rules"` (named house file absolute path), and optional `"workspaces"` keyed by `workspace` with `"selector"`, `"repo"` and `"base"`.
+   - Under `"seats"`, set `name`, `role`, `host` (`claude-desktop`,
+     `codex-desktop`, `antigravity` or `headless`), `workspace`, `reports_to`, `model`, `effort`,
+     `record` (`null` if none) and `crew` (`null` if none), plus `routes` (`from`/`to` pairs, `[]` if none).
+   - Apply with `formation roster apply --room "$group" --json < roster.json` so `card show` prints `skill`, `house rules`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to` and `may message`; a check alone neither applies it nor grants authority.
    - Formation Rule 1 still applies: the roster and stored routes grant no routes or authority. Antigravity wake and notification limits are in [Antigravity mechanics](provider-antigravity.md).
    - If a seat or unit is added later, edit this file and apply the full roster again.
 6. When the house file names a house catalog, load it now that the roster is applied with the primary command: `FORMATION_FORMAT=json formation house load --room "$group" < <house catalog>`. It also accepts version 1 grants files for compatibility; `formation grant load` remains a compatibility alias for version 1 and version 2 inputs.
@@ -63,11 +62,11 @@ env -u FORMATION_ROOM formation mail who
    - House classes are not fixed: a class the catalog omits leaves the catalog on that load, and one it lists again takes its new definition, so its holder can change. Omission does not end a day grant: a day grant that names the class still covers it.
    - Check the load output for any `unstaffed_workspaces` and any `warnings` (a seat's rule list passing 32 rules or 8 KB).
 7. Carry open requests from the previous formation into this room: `formation request carry --from <previous group id>`. It copies each open request with its id and history, skips settled ones, and maps a holder missing from the new roster to the chief (the first chief in roster order when there are several). Then `formation request list --waiting admiral` gives the queue to report in step 10.
-8. The chief runs `formation grant list` and records each active grant or withhold and the loaded rule count on the shift assignment, including each grant's class, effect, target, workspace, limit, `entered_by` and `source`.
+8. Run `formation grant list` and record each active grant or withhold (`class`, `effect`, `target`, `workspace`, `limit`, `entered_by`, `source`) and loaded rule count on the shift assignment.
    - `entered_by` says who entered it; `source` says where and when the admiral gave it.
-   - Do not copy `formation grant list --seat <seat>` onto `settles` or `formation rule list --seat <seat>` onto `rules`: `card show` reads both live at each print, and both labels are reserved in `card set`. After grant-change mail, a seat sees the updated `settles` line on its next `formation card show` and still runs `formation grant check` before acting.
+   - Do not copy `formation grant list --seat <seat>` onto `settles` or `formation rule list --seat <seat>` onto `rules`: `card show` reads both live, and `card set` reserves both. After grant-change mail, a seat sees updated `settles` on its next `card show` and still runs `formation grant check` before acting.
 9. File each seat's written lines with `formation card set <seat> --room "$group"` ([seat card](../assets/seat-card.md)) for the aide, each captain, each advisor and each named specialist, then start each seat (or give the admiral for any seat he opens himself) with the seat line `formation seat <seat> <group>`.
-   - Filed lines: `title`, `unit`, `repair mode`, `attention`, `handoff`, `open items`, plus role-specific lines (`order`, `subject`, `sources`, `specialists`). Room lines (`skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, a chief's `commands`, `settles`, `rules`) come from the version 3 roster, grants and rules.
+   - Filed lines: `title`, `unit`, `repair mode`, `attention`, `handoff`, `open items`, plus role lines (`order`, `subject`, `sources`, `specialists`). Room lines (`skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, a chief's `commands`, `settles`, `rules`) come from the version 3 roster, grants and rules.
    - Select [Claude mechanics](provider-claude.md), [Codex mechanics](provider-codex.md) or [Antigravity mechanics](provider-antigravity.md) according to each seat's host.
    - Every seat, including `0-chief`, retitles its own visible chat to its `title` on its first turn using its host's provider procedure.
    - A captain owning its workspace’s attention registers `attention` (when Orbit is configured) and `ci` in the room watch set and starts `formation watch run` in the background; other captains join `formation watch run` as standbys through the shared room.
@@ -76,14 +75,16 @@ env -u FORMATION_ROOM formation mail who
    - After the admiral pauses the seat and the live shift is paused, stopped or ended, file `attention: unit temporary owner (seat <workspace> paused, shift <mandate id> cannot act)` on the captain's card with `formation card set` (or `attention: unit temporary owner (seat <workspace> paused, no shift)` for an empty seat).
    - The captain files that same `attention` line on each card it sets for its unit and registers the single `attention` watch; the sentry uses the same recipient and adds no second watch.
    - Keep the chief’s fallback probes unconfigured until the seat-network design settles their recipient (`0-aide` vs `0-chief`).
-   - A captain files cards for its own unit with `formation card set` (setting the unit's `attention` line, `title`, `order`, etc.; `house rules` and room lines come from the roster) and starts each seat with `formation seat <seat> <group>`, starting the sergeant before the sentry; a lieutenant starts only when ordered. Name any missing integration and what the seat can still do.
-10. Record the room name (`$group`) on the chief’s assignment; keep the roster in the room, not in a record comment. Verify starting watch coverage with `formation watch list` (or `--json`), record each captain’s watches and reader state, and each seat workspace’s seat state and any live shift, on the chief’s assignment for close-out comparison, and apply the provider’s reporting mode.
-    - Tell the admiral who started (naming each seat’s model and which source — `order`, `house line-up` or `host example` — it came from), any model gap reported unstaffed, what carried over (open requests included) and what awaits them.
+   - A captain files unit cards with `formation card set` (`attention`, `title`, `order`, etc.; room lines and `house rules` come from the roster) and starts seats with `formation seat <seat> <group>`, sergeant before sentry; a lieutenant starts only when ordered. Name any missing integration and what the seat can still do.
+10. Record `$group` on the chief’s assignment; keep the roster in the room, not in a record comment. Verify watches (`formation watch list` or `--json`), record each captain’s watches, reader state, and each seat workspace’s seat state and live shift on the chief’s assignment, and apply the provider’s reporting mode.
+    - Tell the admiral who started (each seat’s model and source: `order`, `house line-up` or `host example`), any unstaffed model gap, carried-over items (open requests included) and what awaits.
 
 ## A divided start
 
-When the order or house file names divisions ([units](units.md#divisions)), steps 1-10 are the opening chief's, for its own division and the room. It reads the order, settles the segmentation and writes the whole roster, every planned seat included, before any seat starts. Each chief is `0-chief-<division>`, role `chief`; every captain, advisor and the aide names its chief in `reports_to`.
+With divisions ([units](units.md#divisions)), steps 1-10 are the opening chief's for its division and the room. Every chief is `0-chief-<division>`, role `chief`; every captain, advisor and the aide names its chief in `reports_to`.
 
-- The opening chief applies the roster, loads the house catalog, files each other chief's orchestration record (titled with its division and units) and starts those chiefs with `formation seat 0-chief-<division> <group>`. They report to the admiral, not to it.
-- Each other chief claims its record, files its captains' assignments, cards and seat lines, starts them (and any advisor it needs), and tells the admiral once who started in its division, on which model and from which source, and what waits for him. The opening chief adds what carried over.
+- Before step 5's initial `formation roster apply`, the opening chief settles segmentation, resolves every planned seat's model and registered crew, files and claims its own record, files its division's captains' (and any planned advisor's) assignments, and files each peer chief's orchestration record (titled with its division and units, tags `orchestration` and `formation-day`, explicit `crew` and `orchestrator`).
+- It writes and applies the full version 3 roster (every planned seat, each chief's `record` and `crew`, and its division's IDs; peer divisions' planned seats keep `crew` and `record: null` until their chief files them). It loads the house catalog, carries open requests, files cards (`card set`) for `0-aide`, specialists and its division (never a peer chief, which reports to the admiral), and starts them plus each peer chief (`formation seat 0-chief-<division> <group>`).
+- Each peer chief runs `formation card show 0-chief-<division> --room "$group"` (whose applied roster already supplies its `record`, `crew`, `commands` and room lines), claims that record in one `orbit.task.update`, files its captains' (and any advisor's) proposed assignments with explicit `crew` and `orchestrator`, hands off each seat's `record` ID and `crew` by message to the opening chief, and waits for apply confirmation before `card set` or `formation seat`.
+- The opening chief remains the sole full-roster writer: it serializes those IDs into `roster.json`, runs a second `formation roster apply --room "$group" --json < roster.json`, and confirms to the peer chief. Only then does the peer chief file its seats' cards, start them, and tell the admiral who started in its division (model and source) and what waits; the opening chief adds what carried over.
 - On a host where a child cannot run a larger model than its parent, a chief cannot start a captain ordered on a larger model than its own. The admiral, or a chief on a large enough model, starts that captain, which still reports to its own chief.
