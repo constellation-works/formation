@@ -103,8 +103,12 @@ impl Room {
     }
 
     fn apply(&self, roster: &Value) {
+        self.apply_in("trial", roster);
+    }
+
+    fn apply_in(&self, room: &str, roster: &Value) {
         let mut command = self.command();
-        command.args(["roster", "apply", "--room", "trial"]);
+        command.args(["roster", "apply", "--room", room]);
         success(run_with_input(&mut command, roster));
     }
 
@@ -843,8 +847,10 @@ fn carry_preserves_open_history_and_maps_missing_holders() {
     let carried = carry();
     assert_eq!(carried.as_array().unwrap().len(), 1);
     assert_eq!(carried[0]["id"], id);
-    assert_eq!(carried[0]["holder"], CHIEF);
+    assert_eq!(carried[0]["holder"], "admiral");
+    assert_eq!(carried[0]["holder_kind"], "admiral");
     assert_eq!(carried[0]["advice"][0]["note"], "context");
+    assert_eq!(admiral_mail(&room, "tomorrow", id).len(), 1);
     assert_eq!(carry(), json!([]));
 }
 
@@ -2281,4 +2287,150 @@ fn a_withdrawn_ruling_does_not_block_and_after_needs_a_standing_one() {
     assert_eq!(refused["error_code"], "invalid_after");
     assert_eq!(refused["inputs"]["after"], "redacted");
     assert!(!refused.to_string().contains("req-trial-missing"));
+}
+
+#[test]
+fn carry_gives_orphaned_requests_to_the_askers_division_chief_or_admiral() {
+    let old_chief = "old-chief";
+    let old_sergeant = "old-sergeant";
+    let web_worker = "web-worker";
+    let gone_captain = "gone-captain";
+    let room = Room::new(&[
+        old_chief,
+        old_sergeant,
+        CAPTAIN,
+        WEB_CAPTAIN,
+        WORKER,
+        web_worker,
+        gone_captain,
+        ADVISOR,
+    ]);
+    room.apply(&json!({
+        "version": 2,
+        "seats": [
+            {"name": old_chief, "role": "chief", "host": "claude-desktop"},
+            {"name": CAPTAIN, "role": "captain", "host": "claude-desktop",
+             "workspace": "app", "reports_to": old_chief},
+            {"name": WEB_CAPTAIN, "role": "captain", "host": "claude-desktop",
+             "workspace": "web", "reports_to": old_chief},
+            {"name": old_sergeant, "role": "sergeant", "host": "claude-desktop",
+             "workspace": "web", "reports_to": WEB_CAPTAIN},
+            {"name": WORKER, "role": "worker", "host": "headless",
+             "workspace": "app", "reports_to": CAPTAIN},
+            {"name": web_worker, "role": "worker", "host": "headless",
+             "workspace": "web", "reports_to": old_sergeant},
+            {"name": gone_captain, "role": "captain", "host": "claude-desktop",
+             "workspace": "gone", "reports_to": old_chief},
+            {"name": ADVISOR, "role": "advisor", "host": "claude-desktop",
+             "reports_to": old_chief}
+        ],
+        "routes": []
+    }));
+
+    let open_as = |seat: &str, record: &str| {
+        room.json(Some(seat), &open_on(record, &[]))["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let app_capt_id = open_as(CAPTAIN, "rec-app-capt");
+    let web_capt_id = open_as(WEB_CAPTAIN, "rec-web-capt");
+    let web_worker_id = open_as(web_worker, "rec-web-worker");
+    let gone_capt_id = open_as(gone_captain, "rec-gone-capt");
+    let unattached_id = open_as(ADVISOR, "rec-advisor");
+    let kept_holder_id = open_as(WORKER, "rec-kept-holder");
+
+    // Destination room with two divisions: CHIEF is listed first, UPPER_CHIEF second.
+    // old_chief, old_sergeant and gone_captain all left; ADVISOR stays with no reports_to.
+    room.join_in(CHIEF, "divided");
+    room.apply_in(
+        "divided",
+        &json!({
+            "version": 2,
+            "seats": [
+                {"name": CHIEF, "role": "chief", "host": "claude-desktop"},
+                {"name": UPPER_CHIEF, "role": "chief", "host": "claude-desktop"},
+                {"name": CAPTAIN, "role": "captain", "host": "claude-desktop",
+                 "workspace": "app", "reports_to": CHIEF},
+                {"name": WORKER, "role": "worker", "host": "headless",
+                 "workspace": "app", "reports_to": CAPTAIN},
+                {"name": WEB_CAPTAIN, "role": "captain", "host": "claude-desktop",
+                 "workspace": "web", "reports_to": UPPER_CHIEF},
+                {"name": web_worker, "role": "worker", "host": "headless",
+                 "workspace": "web", "reports_to": WEB_CAPTAIN},
+                {"name": ADVISOR, "role": "advisor", "host": "claude-desktop"}
+            ],
+            "routes": []
+        }),
+    );
+
+    let carried = parse(room.request_in("divided", None, &["carry", "--from", "trial", "--json"]));
+    let holder_of = |id: &str| -> String {
+        carried
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap()["holder"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(holder_of(&app_capt_id), CHIEF);
+    assert_eq!(holder_of(&web_capt_id), UPPER_CHIEF);
+    assert_eq!(holder_of(&web_worker_id), UPPER_CHIEF);
+    assert_eq!(holder_of(&gone_capt_id), "admiral");
+    assert_eq!(holder_of(&unattached_id), "admiral");
+    assert_eq!(holder_of(&kept_holder_id), CAPTAIN);
+
+    // Orphaned requests that went to the admiral appear in its queue and inbox.
+    let waiting =
+        parse(room.request_in("divided", None, &["list", "--waiting", "admiral", "--json"]));
+    let mut waiting_ids = ids(&waiting);
+    waiting_ids.sort_unstable();
+    let mut expected_admiral = [gone_capt_id.as_str(), unattached_id.as_str()];
+    expected_admiral.sort_unstable();
+    assert_eq!(waiting_ids, expected_admiral);
+    assert_eq!(admiral_mail(&room, "divided", &gone_capt_id).len(), 1);
+    assert_eq!(admiral_mail(&room, "divided", &unattached_id).len(), 1);
+    assert!(admiral_mail(&room, "divided", &web_capt_id).is_empty());
+
+    // Carrying again is a no-op and duplicates no mail.
+    assert_eq!(
+        parse(room.request_in("divided", None, &["carry", "--from", "trial", "--json"])),
+        json!([])
+    );
+    assert_eq!(admiral_mail(&room, "divided", &gone_capt_id).len(), 1);
+
+    // In a single-chief room, an asker still on the roster (even without `reports_to`) goes to
+    // the sole chief, while a gone asker goes to the admiral.
+    room.join_in(CHIEF, "single");
+    room.apply_in(
+        "single",
+        &json!({
+            "version": 2,
+            "seats": [
+                {"name": CHIEF, "role": "chief", "host": "claude-desktop"},
+                {"name": WEB_CAPTAIN, "role": "captain", "host": "claude-desktop",
+                 "workspace": "web"}
+            ],
+            "routes": []
+        }),
+    );
+    let single = parse(room.request_in("single", None, &["carry", "--from", "trial", "--json"]));
+    let single_holder = |id: &str| -> String {
+        single
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap()["holder"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(single_holder(&web_capt_id), CHIEF);
+    assert_eq!(single_holder(&gone_capt_id), "admiral");
+    assert_eq!(admiral_mail(&room, "single", &gone_capt_id).len(), 1);
+    assert!(admiral_mail(&room, "single", &web_capt_id).is_empty());
 }

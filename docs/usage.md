@@ -1,6 +1,8 @@
 ---
 type: guide
 summary: How the admiral runs a shift in practice — what to say to the chief, the few commands worth typing yourself, and what to do when something refuses.
+reader: an operator acting as the admiral for a Formation shift
+question: how do I run a shift in practice?
 created_date: 2026-11-24
 updated_date: 2026-12-10
 ---
@@ -8,6 +10,19 @@ updated_date: 2026-12-10
 # Using Formation
 
 You run a shift by talking to the chief. The chief staffs captains, and the captains run the commands: mail, watches, requests, grants. This page covers what you say, the few commands worth typing yourself, and what to do when something refuses. For every flag, run `formation <command> --help`. The agents' side is in the [Formation skill](../plugin/skills/formation/SKILL.md).
+
+## Contents
+
+- [Running a shift](#running-a-shift)
+- [Plugin package](#plugin-package)
+- [Room status](#room-status)
+- [Local inbox](#local-inbox)
+- [Seat cards](#seat-cards)
+- [Requests and authority](#requests-and-authority)
+- [Watching](#watching)
+- [Hooks](#hooks)
+- [When something refuses](#when-something-refuses)
+- [Reference](#reference)
 
 ## Running a shift
 
@@ -136,6 +151,10 @@ A request on a record that already has a ruling is refused. `formation request o
 ```sh
 formation request list --waiting admiral --chief 0-chief-web
 ```
+
+`formation request carry --from <room>` copies open requests from an earlier room into the new one, keeping each id, history and holder that stays on the new roster. Settled requests are skipped, and requests already held by you (`admiral`) stay with you.
+
+When a carried request's holder is missing from the new roster, it goes to the chief of the asker's division in the new roster, found by the asker's `reports_to` chain (or the sole chief in a one-chief room). When the asker is gone too, or has no chief in the new roster, it goes to you (`admiral`) and enters your inbox.
 
 Authority comes from a built-in catalog: captains ship and land, the chief staffs, and design, breaking changes, direction, releases and operator actions stay yours. Credentials and grants are never delegated. A grant widens that for the day:
 

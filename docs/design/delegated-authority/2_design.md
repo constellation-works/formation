@@ -206,7 +206,7 @@ Each row is one seat. `reports_to` is that seat's parent in the applied roster: 
 - **The asker reads the state, not the mail.** A message from another session stays a request and never an approval. A request in state `settled` is the approval: it names either the admiral's answer and its source, or a seat and a grant that `grant check` confirms.
 - **A grant permits and never obliges.** A holder that is unsure passes the request up with what it found.
 - **`--blocking`** means the asker's work has stopped. Everything else waits for the next batch.
-- **A request's id names its room,** so one still open at close keeps its id when `formation request carry --from <room>` copies it into the next day's room.
+- **A request's id names its room,** so one still open at close keeps its id when `formation request carry --from <room>` copies it into the next day's room. A holder still on the new roster keeps it; if the holder left, it goes to the chief of the asker's division in the new roster (walking `reports_to`, or the sole chief in a one-chief room for an asker still on the roster), and to the admiral when the asker is gone too or has no chief above it.
 
 ### Routing
 
@@ -295,7 +295,7 @@ The operator, 2026-11-27, in the advisor's chat, approved the scope as drafted. 
 | The admiral reads one list | With three open requests of which the chief can settle two, `request list --waiting admiral` shows one after the chief has acted |
 | Decisions on his behalf are listable | `request list --settled-by <chief seat>` shows each settlement with its grant and limit; `reopen` marks one overturned and mails the asker and the admiral, and the settling seat when it is neither |
 | Seats learn of a change | A joined captain receives one envelope when a grant or a withhold changes its reach |
-| An open request survives the close | After `request carry`, the request has the same id and holder in the new room |
+| An open request survives the close | After `request carry`, the request keeps its id and holder when the holder stays on the new roster; if the holder left, it goes to the chief of the asker's division in the new roster, or to the admiral when the asker is gone too |
 | Fewer chats wait on the admiral | On the first formation day after phase 0, count the chats in which a seat ended a turn with a question for him. The day this was written the count was three |
 
 ## Concerns & Honest Limitations
