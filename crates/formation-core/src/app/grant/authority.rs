@@ -233,10 +233,12 @@ pub(super) fn authority_list(
 ///
 /// A seat's `all` row and its workspace-specific row are separate evaluations. Where the
 /// workspace has its own row it is the one `grant check` selects, so the `all` row for that class
-/// is dropped before any other filter can leave the overridden row standing. A staffed seat is
-/// evaluated only in its own workspace and those its grants name, so a grant entered for `all`
-/// has no row in another workspace; for each class with no row there, the workspace is evaluated
-/// the way `grant check` does and its winner is added. Without a workspace filter every row stays.
+/// is dropped before any other filter can leave the overridden row standing. Only a seat whose
+/// `scope_workspace` is `None` (a chief or an unstaffed seat) holds genuine room-wide `all` rows;
+/// a staffed seat assigned a literal workspace — even `"all"` — is confined to that workspace
+/// for defaults and rank grants, so for another filtered workspace its classes are evaluated the
+/// way `grant check` does and its literal `all` rows are not retained as room-wide authority.
+/// Without a workspace filter every row stays.
 fn resolve_in_workspace(
     query: &ListQuery,
     seat: &RosterSeat,
@@ -253,9 +255,11 @@ fn resolve_in_workspace(
             .chain(effective.withheld)
             .collect();
     };
+    let room_wide = rule::scope_workspace(seat).is_none();
     let (mut settles, mut withheld) = (effective.settles, effective.withheld);
-    let covered =
-        |entry: &EffectiveEntry| entry.workspace == workspace || entry.workspace == ALL_WORKSPACES;
+    let covered = |entry: &EffectiveEntry| {
+        entry.workspace == workspace || (room_wide && entry.workspace == ALL_WORKSPACES)
+    };
     let mut present: BTreeSet<String> = settles
         .iter()
         .chain(&withheld)
@@ -296,7 +300,9 @@ fn resolve_in_workspace(
         .chain(withheld)
         .filter(|entry| {
             entry.workspace == workspace
-                || (entry.workspace == ALL_WORKSPACES && !specific.contains(&entry.class))
+                || (room_wide
+                    && entry.workspace == ALL_WORKSPACES
+                    && !specific.contains(&entry.class))
         })
         .collect()
 }
