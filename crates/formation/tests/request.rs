@@ -1795,3 +1795,162 @@ fn cross_division_request_refuses_chief_settle_takes_other_chief_advice_and_pass
     assert_eq!(settled["settlement"]["seat"], "admiral");
     assert_eq!(settled["binds"], json!(["app", "web"]));
 }
+
+fn settlement_envelopes(room: &Room, seat: &str, sender: &str, id: &str) -> Vec<Value> {
+    room.inbox(seat)
+        .into_iter()
+        .filter(|message| {
+            message["sender"] == sender
+                && message["request_id"] == id
+                && message["body"]
+                    .as_str()
+                    .is_some_and(|body| body.contains(id) && body.contains("settled"))
+        })
+        .collect()
+}
+
+#[test]
+fn settle_two_workspaces_mails_asker_bound_captains_and_bound_chiefs_once_each() {
+    let room = Room::new(&[CHIEF, UPPER_CHIEF, CAPTAIN, WEB_CAPTAIN, ADVISOR]);
+    let mut divided = two_chief_roster();
+    divided["seats"].as_array_mut().unwrap().push(json!({
+        "name": ADVISOR,
+        "role": "advisor",
+        "host": "claude-desktop",
+        "reports_to": CHIEF
+    }));
+    room.apply(&divided);
+
+    let mut multi_args = OPEN.to_vec();
+    multi_args.extend(["--binds", "app", "--binds", "web"]);
+
+    // Distinct asker (advisor): asker, both bound captains, and both bound division chiefs each
+    // receive one envelope carrying the request id.
+    let from_advisor = room.json(Some(ADVISOR), &multi_args);
+    let advisor_id = from_advisor["id"].as_str().unwrap();
+    let terminal = terminal_request(
+        &room,
+        None,
+        Some("json"),
+        &["settle", advisor_id, "--option", "a"],
+    );
+    assert!(terminal.status.success(), "{}", terminal.stderr);
+    for seat in [ADVISOR, CAPTAIN, WEB_CAPTAIN, CHIEF, UPPER_CHIEF] {
+        let envelopes = settlement_envelopes(&room, seat, "admiral", advisor_id);
+        assert_eq!(envelopes.len(), 1, "{seat}: {envelopes:?}");
+    }
+
+    // Captain who is also the asker gets one envelope, not two; unbound advisor gets none.
+    let from_captain = room.json(Some(CAPTAIN), &multi_args);
+    let captain_id = from_captain["id"].as_str().unwrap();
+    room.json(
+        Some(CHIEF),
+        &[
+            "settle",
+            captain_id,
+            "--option",
+            "b",
+            "--admiral",
+            "--source",
+            "chief chat",
+        ],
+    );
+    for seat in [CAPTAIN, WEB_CAPTAIN, CHIEF, UPPER_CHIEF] {
+        let envelopes = settlement_envelopes(&room, seat, "admiral", captain_id);
+        assert_eq!(envelopes.len(), 1, "{seat}: {envelopes:?}");
+    }
+    assert!(settlement_envelopes(&room, ADVISOR, "admiral", captain_id).is_empty());
+
+    // Chief who is also the asker gets one envelope, not two.
+    let from_chief = room.json(Some(CHIEF), &multi_args);
+    let chief_id = from_chief["id"].as_str().unwrap();
+    let terminal = terminal_request(
+        &room,
+        None,
+        Some("json"),
+        &["settle", chief_id, "--option", "a"],
+    );
+    assert!(terminal.status.success(), "{}", terminal.stderr);
+    for seat in [CHIEF, CAPTAIN, WEB_CAPTAIN, UPPER_CHIEF] {
+        let envelopes = settlement_envelopes(&room, seat, "admiral", chief_id);
+        assert_eq!(envelopes.len(), 1, "{seat}: {envelopes:?}");
+    }
+    assert!(settlement_envelopes(&room, ADVISOR, "admiral", chief_id).is_empty());
+}
+
+#[test]
+fn delegated_settle_mails_bound_workspaces_once_per_seat_and_skips_unjoined() {
+    let room = Room::new(&[CHIEF, CAPTAIN, WEB_CAPTAIN, ADVISOR]);
+    room.apply(&two_workspace_roster());
+    room.grant("add", CHIEF, "all");
+
+    // Two workspaces in one division: asker/captain, other bound captain, and their shared chief
+    // each get one envelope from the settling chief.
+    let mut multi_args = OPEN.to_vec();
+    multi_args.extend(["--binds", "app", "--binds", "web"]);
+    let opened = room.json(Some(CAPTAIN), &multi_args);
+    let id = opened["id"].as_str().unwrap();
+    room.json(Some(CHIEF), &["settle", id, "--option", "a"]);
+
+    for seat in [CAPTAIN, WEB_CAPTAIN, CHIEF] {
+        let envelopes = settlement_envelopes(&room, seat, CHIEF, id);
+        assert_eq!(envelopes.len(), 1, "{seat}: {envelopes:?}");
+    }
+    assert!(settlement_envelopes(&room, ADVISOR, CHIEF, id).is_empty());
+
+    // Binding `all` reaches every captain and chief once each.
+    let all_opened = room.json(Some(ADVISOR), OPEN);
+    let all_id = all_opened["id"].as_str().unwrap();
+    room.json(Some(CHIEF), &["settle", all_id, "--option", "b"]);
+    for seat in [ADVISOR, CAPTAIN, WEB_CAPTAIN, CHIEF] {
+        let envelopes = settlement_envelopes(&room, seat, CHIEF, all_id);
+        assert_eq!(envelopes.len(), 1, "{seat}: {envelopes:?}");
+    }
+
+    // An unjoined bound captain on the roster does not fail settlement.
+    let partial = Room::new(&[CHIEF, CAPTAIN]);
+    partial.apply(&two_workspace_roster());
+    partial.grant("add", CHIEF, "all");
+    let partial_opened = partial.json(Some(CAPTAIN), &multi_args);
+    let partial_id = partial_opened["id"].as_str().unwrap();
+    let settled = partial.json(Some(CHIEF), &["settle", partial_id, "--option", "a"]);
+    assert_eq!(settled["state"], "settled");
+    for seat in [CAPTAIN, CHIEF] {
+        let envelopes = settlement_envelopes(&partial, seat, CHIEF, partial_id);
+        assert_eq!(envelopes.len(), 1, "{seat}: {envelopes:?}");
+    }
+}
+
+#[test]
+fn settle_one_workspace_mails_asker_captain_and_captains_chief() {
+    let room = Room::new(&[CHIEF, UPPER_CHIEF, CAPTAIN, WEB_CAPTAIN, WORKER]);
+    let mut divided = two_chief_roster();
+    divided["seats"].as_array_mut().unwrap().push(json!({
+        "name": WORKER,
+        "role": "worker",
+        "host": "headless",
+        "workspace": "app",
+        "reports_to": CAPTAIN
+    }));
+    room.apply(&divided);
+    room.grant("add", CHIEF, "app");
+
+    // Worker opens in `app`; captain passes to chief; chief settles under grant.
+    // Asker (`WORKER`), `app`'s captain (`CAPTAIN`), and that captain's chief (`CHIEF`) each
+    // receive one envelope carrying the request id; the other division receives nothing.
+    let opened = room.json(Some(WORKER), OPEN);
+    let id = opened["id"].as_str().unwrap();
+    room.json(Some(CAPTAIN), &["pass", id]);
+    room.json(Some(CHIEF), &["settle", id, "--option", "a"]);
+
+    for seat in [WORKER, CAPTAIN, CHIEF] {
+        let envelopes = settlement_envelopes(&room, seat, CHIEF, id);
+        assert_eq!(envelopes.len(), 1, "{seat}: {envelopes:?}");
+    }
+    for seat in [WEB_CAPTAIN, UPPER_CHIEF] {
+        assert!(
+            settlement_envelopes(&room, seat, CHIEF, id).is_empty(),
+            "{seat} should not receive mail for unbound workspace"
+        );
+    }
+}

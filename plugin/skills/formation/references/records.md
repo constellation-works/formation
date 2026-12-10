@@ -39,7 +39,9 @@ To enable it, propose the `lesson` tag and description to the human; after agree
 
 A lesson records learned practice, not a decision or its rationale. A rule for all code belongs in a standard. Something still wrong belongs in an issue. A trap in a skill's own procedure is fixed in that skill. Where Scribe is not configured, skip lesson recording and reading.
 
-Inside a formation an open item is a request, opened with `formation request open`. It records the asker, the one-line ask, full options, the recommendation with its reason, the record it concerns and its holder. Give the admiral the request id. When he answers in a seat’s chat, that seat records the answer with `formation request settle <request> --option <label> --admiral --source "<chat and time>"` and relays it to the owner. The settled request is the record.
+Inside a formation an open item is a request, opened with `formation request open`. It records the asker, the one-line ask, full options, the recommendation with its reason, the record it concerns and its holder. Give the admiral the request id.
+
+When he answers in a seat’s chat, that seat records the answer with `formation request settle <request> --option <label> --admiral --source "<chat and time>"`, which mails the asker, every bound workspace’s captain and every bound division’s chief once each (no hand relay). The settled request is the record.
 
 Outside a formation, an open item is a Scribe entry. It identifies the asker, blocking question, full options, recommendation with reason, where the answer must be entered, and affected record. Give the admiral the item ID. Append his exact answer, time and source using `scribe entry update`. Relay it to the owner. The owner retires the item with the result only after carrying the decision out. The aide can list and update items.
 

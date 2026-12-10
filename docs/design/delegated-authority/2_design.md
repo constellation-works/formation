@@ -161,9 +161,9 @@ formation request show <request>
 | --- | --- | --- |
 | `open` | Stores the request (with every `--binds <workspace>`, defaulting to the target workspace) and mails its holder, as the [routing table](#request-routing-table) shows. `--settle <option>` opens and settles in one step, for a seat using a grant on its own question | No roster, unknown class, unknown workspace (`unknown_workspace`), or a routing refusal (`chief_required`, `chief_ambiguous`, `request_parent_not_chief`, `request_parent_required`) |
 | `advise` | Appends the recommendation to the record. While the request is open with a non-admiral holder, Formation mails that holder; it leaves the request's state and holder unchanged. No holder notice is sent for a settled or admiral-held request | — |
-| `settle` | Records the choice and the grant that covers it, and mails the asker | No entry covers this seat, class and every bound workspace. The refusal names who holds the class |
+| `settle` | Records the choice and the grant that covers it, and mails the asker, the captain of every bound workspace and the chief of every bound division once each (with the request id on the envelope) | No entry covers this seat, class and every bound workspace. The refusal names who holds the class |
 | `pass` | Moves the request to its next holder, as the [routing table](#request-routing-table) shows | The caller does not hold it, or the table shows a refusal (request and mail unchanged) |
-| `settle --admiral` | Records the admiral's answer with where he gave it. Run by him, or by the seat he told | — |
+| `settle --admiral` | Records the admiral's answer with where he gave it, and mails the same recipients once each. Run by him, or by the seat he told | — |
 | `reopen` | Marks a settlement overturned, returns the request to the admiral, and mails the asker and the admiral. It also mails the settling seat when that seat is neither the asker nor the admiral | The caller is a seat acting without `--admiral` |
 
 ### Request routing table

@@ -22,9 +22,9 @@ struct Mutation<'a> {
 }
 
 impl Mutation<'_> {
-    fn update(&self, id: &str, action: Action) -> Result<(Request, Option<String>), Error> {
+    fn update(&self, id: &str, action: Action) -> Result<(Request, Vec<String>), Error> {
         let mut request = rule::require_request(id, self.tx.requests().get(id)?)?;
-        let (action, recipient) = match action {
+        let (action, recipients) = match action {
             Action::Advise { option, note } => {
                 self.advise(&mut request, option, Some(note))?;
                 let recipient = match &request.state {
@@ -33,7 +33,7 @@ impl Mutation<'_> {
                     }
                     RequestState::Open { .. } | RequestState::Settled(_) => None,
                 };
-                ("received advice", recipient)
+                ("received advice", recipient.into_iter().collect())
             }
             Action::Settle {
                 option,
@@ -45,7 +45,8 @@ impl Mutation<'_> {
                 }
                 self.settle(&mut request, option, note)?;
                 self.tx.messages().ack_request(ADMIRAL, &request.id)?;
-                ("settled", Some(request.asker.clone()))
+                let recipients = joined_settlement_recipients(self.tx, &request, self.roster)?;
+                ("settled", recipients)
             }
             Action::Settle {
                 source: Some(_), ..
@@ -53,16 +54,16 @@ impl Mutation<'_> {
             | Action::Reopen { .. } => unreachable!("handled before seat mutations"),
             Action::Pass { option, note } => {
                 let recipient = self.pass(&mut request, option, note)?;
-                ("passed", recipient)
+                ("passed", recipient.into_iter().collect())
             }
         };
 
         self.tx.requests().update(&request)?;
-        self.notify(&request, action, recipient.as_deref())?;
-        Ok((request, recipient))
+        self.notify_all(&request, action, &recipients)?;
+        Ok((request, recipients))
     }
 
-    fn open(&self, input: Open, room: &str) -> Result<(Request, Option<String>), Error> {
+    fn open(&self, input: Open, room: &str) -> Result<(Request, Vec<String>), Error> {
         let record = rule::text("record", &input.record)?.to_owned();
         let ask = rule::text("ask", &input.ask)?.to_owned();
         let options = rule::options(&input.options)?;
@@ -103,21 +104,21 @@ impl Mutation<'_> {
             advice: Vec::new(),
             overturned: Vec::new(),
         };
-        let (action, recipient) = if let Some(option) = input.settle {
+        let (action, recipients) = if let Some(option) = input.settle {
             self.settle(&mut request, option, None)?;
-            ("opened and settled", Some(request.asker.clone()))
+            ("opened and settled", vec![request.asker.clone()])
         } else {
             grant::validate_class(
                 &request.class,
                 &self.tx.grants().active()?,
                 &self.tx.grants().house_classes()?,
             )?;
-            ("opened", holder)
+            ("opened", holder.into_iter().collect())
         };
 
         self.tx.requests().insert(&request)?;
-        self.notify(&request, action, recipient.as_deref())?;
-        Ok((request, recipient))
+        self.notify_all(&request, action, &recipients)?;
+        Ok((request, recipients))
     }
 
     fn advise(
@@ -227,10 +228,19 @@ impl Mutation<'_> {
         Ok(next_holder)
     }
 
-    fn notify(&self, request: &Request, action: &str, to: Option<&str>) -> Result<(), Error> {
-        let Some(to) = to else {
-            return Ok(());
-        };
+    fn notify_all(
+        &self,
+        request: &Request,
+        action: &str,
+        recipients: &[String],
+    ) -> Result<(), Error> {
+        for to in recipients {
+            self.notify(request, action, to)?;
+        }
+        Ok(())
+    }
+
+    fn notify(&self, request: &Request, action: &str, to: &str) -> Result<(), Error> {
         let mut sequence = self.tx.messages().next_receipt()?;
         let id = crate::runtime::reserve_envelope_id(
             self.tx,
@@ -287,7 +297,7 @@ pub(super) fn run(
     ) {
         return admiral_change(ctx, change, queue);
     }
-    let (request, recipient) = room.store.write(|tx| {
+    let (request, recipients) = room.store.write(|tx| {
         let roster = grant::require_roster_tx(tx)?;
         let name = joined_caller(tx, &room.caller)?;
         let actor = grant::find_roster_seat(&roster, &name)?;
@@ -303,10 +313,24 @@ pub(super) fn run(
         }
     })?;
 
-    if let Some(recipient) = recipient {
+    for recipient in recipients {
         wake::after_commit(ctx, &recipient, queue);
     }
     Ok(request)
+}
+
+fn joined_settlement_recipients(
+    tx: &Tx<'_>,
+    request: &Request,
+    roster: &[RosterSeat],
+) -> Result<Vec<String>, Error> {
+    let mut recipients = Vec::new();
+    for seat in rule::settlement_recipients(request, roster) {
+        if seat == request.asker || tx.seats().seen(&seat)?.is_some() {
+            recipients.push(seat);
+        }
+    }
+    Ok(recipients)
 }
 
 fn joined_caller(tx: &Tx<'_>, caller: &Caller) -> Result<String, Error> {
@@ -430,6 +454,7 @@ fn admiral_change(
                     at: now,
                 });
                 tx.messages().ack_request(ADMIRAL, &request.id)?;
+                recipients = joined_settlement_recipients(tx, &request, &roster)?;
                 "settled"
             }
             Action::Reopen { admiral } => {

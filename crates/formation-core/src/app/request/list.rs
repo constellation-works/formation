@@ -1,8 +1,7 @@
 //! The room's request list: filtered, blocking requests first, each with its asker's chief.
 
 use cw_base::Error;
-use formation_store::{RosterSeat, Snapshot};
-use std::collections::BTreeSet;
+use formation_store::Snapshot;
 
 use super::{Filter, Listed, Listing, rule};
 
@@ -21,7 +20,7 @@ pub(super) fn read(snapshot: &Snapshot, mut filter: Filter) -> Result<Listing, E
         .into_iter()
         .filter(|request| filter.matches(request))
         .map(|request| {
-            let chief = chief_of(&request.asker, &roster);
+            let chief = rule::chief_of(&request.asker, &roster);
             Listed { request, chief }
         })
         .filter(|row| {
@@ -33,30 +32,4 @@ pub(super) fn read(snapshot: &Snapshot, mut filter: Filter) -> Result<Listing, E
     // A stable sort keeps the newest-first order inside each group.
     rows.sort_by_key(|row| !row.request.blocking);
     Ok(Listing { rows, by_chief })
-}
-
-/// The chief of the division the asker belongs to.
-///
-/// A chief is its own division's chief. Another seat's chief is the first chief up its
-/// `reports_to` chain. A room's only chief commands every seat, as request routing does, so an
-/// asker the chain does not lead anywhere still has it. With several chiefs an asker outside
-/// every division, or no longer in the roster, has none.
-fn chief_of(asker: &str, roster: &[RosterSeat]) -> Option<String> {
-    let mut chiefs = roster.iter().filter(|seat| seat.role == CHIEF);
-    if let (Some(only), None) = (chiefs.next(), chiefs.next()) {
-        return Some(only.name.clone());
-    }
-    let mut visited = BTreeSet::new();
-    let mut name = Some(asker);
-    while let Some(current) = name {
-        if !visited.insert(current) {
-            return None;
-        }
-        let seat = roster.iter().find(|seat| seat.name == current)?;
-        if seat.role == CHIEF {
-            return Some(seat.name.clone());
-        }
-        name = seat.reports_to.as_deref();
-    }
-    None
 }
