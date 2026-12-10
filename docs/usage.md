@@ -327,7 +327,11 @@ A rerun updates or retires unchanged files and hook groups that `init` wrote, an
 
 Run `formation update`, or `formation update --check` to preview changes without modifying anything.
 
-It upgrades through npm when installed via `@orbit-tools/formation`; otherwise it downloads the release binary, verifies its SHA-256 checksum, and swaps the executable in place. After either path installs the new binary, it runs the new binary's `formation init` for the providers that an earlier `init` recorded. It never replaces a local checkout build and never downgrades a newer build; when it refuses, it prints the command to run instead.
+It upgrades through npm when installed via `@orbit-tools/formation`; otherwise it downloads the release binary, verifies its SHA-256 checksum, and swaps the executable in place. After either path installs the new binary, it runs the new binary's `formation init` for the providers that an earlier `init` recorded.
+
+Without `--version`, it installs the newest release and never moves a newer build back. A build newer than the latest release exits `0` with `already at <current>` and prints no command. With `--version <X.Y.Z>`, it installs that exact release, even an older one, on an npm or release install. It never replaces a local checkout build.
+
+A run that reports rather than replaces exits `0` and prints the command to run instead. That covers a binary that is not a published release, or whose owner cannot be verified, such as a local checkout build or an npm install when npm is not on PATH. Other errors exit nonzero on stderr and print no verified install command; the `update_npm_verify` error below prints a repair command.
 
 A successful update does not always finish the skill and hook work. Only providers recorded by a previous `init` in the init receipt (`init.json` under `~/.formation`, or `$FORMATION_HOME`) are refreshed. Until that refresh succeeds, the installed skill and hook files stay as the previous `init` wrote them, even though the new binary is in place. The update report names the next step:
 
