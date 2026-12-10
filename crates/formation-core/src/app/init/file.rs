@@ -41,12 +41,14 @@ pub(super) fn place(
             mode: current_mode,
         } => {
             if current == bytes {
-                if current_mode != mode && mode == SCRIPT_MODE {
+                if owned == Some(&digest(&current)) && current_mode != mode && mode == SCRIPT_MODE {
                     scaffold::write(path, bytes, mode)?;
                     after.insert(key, digest(bytes));
                     (Status::Updated, None)
                 } else {
-                    after.insert(key, digest(bytes));
+                    if let Some(owned) = owned {
+                        after.insert(key, owned.clone());
+                    }
                     (Status::Unchanged, None)
                 }
             } else if owned == Some(&digest(&current)) {

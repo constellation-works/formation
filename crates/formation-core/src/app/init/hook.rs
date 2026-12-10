@@ -63,7 +63,9 @@ pub(super) fn merge(
         if groups.iter().all(|group| list.contains(group))
             && before.iter().all(|group| groups.contains(group))
         {
-            owned.insert(event.clone(), groups.clone());
+            if !before.is_empty() {
+                owned.insert(event.clone(), before.to_vec());
+            }
             continue;
         }
         if !before.iter().all(|group| list.contains(group)) {
@@ -78,17 +80,17 @@ pub(super) fn merge(
             .unwrap_or(list.len());
         list.retain(|item| !before.contains(item));
         let at = at.min(list.len());
-        for (offset, group) in groups
+        let inserted: Vec<_> = groups
             .iter()
             .filter(|group| !list.contains(group))
             .cloned()
-            .collect::<Vec<_>>()
-            .into_iter()
-            .enumerate()
-        {
+            .collect();
+        for (offset, group) in inserted.iter().cloned().enumerate() {
             list.insert(at + offset, group);
         }
-        owned.insert(event.clone(), groups.clone());
+        if !inserted.is_empty() {
+            owned.insert(event.clone(), inserted);
+        }
     }
     for (event, before) in previous {
         if wanted.contains_key(event) {
