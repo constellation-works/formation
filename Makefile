@@ -29,7 +29,7 @@ endef
 help:
 	@echo "formation make targets"
 	@echo ""
-	@echo "  make ci-fast          Pre-handoff gate, no compile: fmt, structure, docs and standards"
+	@echo "  make ci-fast          Iteration gate, no compile: fmt, structure, docs and standards (handoff needs make ci)"
 	@echo "  make ci-lint          clippy -D warnings + cargo-deny (skipped locally if not installed)"
 	@echo "  make test             All tests (nextest when installed, else cargo test) + doctests"
 	@echo "  make goldens          Compare --help and output goldens with the built binary"
@@ -149,9 +149,9 @@ standards-check:
 		echo "         from the repository root: canon fetch && canon sync" >&2; \
 	fi
 
-# Pre-handoff gate for agents: no compile, and every parity check CI runs
+# Iteration gate for agents: no compile, and every parity check CI runs
 # that needs no build (STD-04 R12). Goldens need the binary, so they are
-# their own target.
+# their own target. Handoff still needs `make ci` (see docs/development.md).
 docs-check:
 	python3 scripts/check-readme.py
 	python3 scripts/check-skill.py
