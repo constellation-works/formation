@@ -5,7 +5,7 @@ description: Coordinates Claude, Codex or Antigravity sessions in a Formation sh
 
 # Formation
 
-Formation staffs a working shift of AI sessions by rank and workspace and coordinates them with local seat mail and shared watches. The session receiving the admiral’s formation order is chief; a shift has one aide, one captain per named workspace and optional specialists or an advisor. A request to inspect a roster or an inbox runs only that operation.
+Formation staffs a working shift of AI sessions by rank and workspace and coordinates them with local seat mail and shared watches. The session receiving the admiral’s formation order is chief; a shift has one aide, one captain per named workspace and optional specialists or advisors. A request to inspect a roster or an inbox runs only that operation.
 
 For a request solely about previously recorded group sessions, select the Scribe skill directly.
 
@@ -22,7 +22,7 @@ Apply choices in this order: the admiral’s current words, then the house file,
 ## Bundled files
 
 - Open [Role: chief](references/role-chief.md) when you are `0-chief` starting or running a shift.
-- Open [Role: advisor](references/role-advisor.md) when your card names `advisor` or the admiral opens you as `0-advisor`.
+- Open [Role: advisor](references/role-advisor.md) when your card names `advisor` or the admiral opens you as `0-advisor-<n>`.
 - Open [Role: aide](references/role-aide.md) when your card names `aide` (`0-aide`).
 - Open [Role: captain](references/role-captain.md) when your card names `captain` (`<ws>-0-capt`).
 - Open [Role: lieutenant](references/role-lieutenant.md) when your card names `lieutenant` (`<ws>-1-lt`).

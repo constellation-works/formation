@@ -55,7 +55,7 @@ The chief or a captain starts these, most of them when the work calls for them. 
 | Lieutenant (`<workspace>-1-lt`) | Takes one heavy order at a time in its own copy of the repository, such as a root-cause hunt or a pull request rescue | A piece of work would tie up the captain for a long time |
 | Sergeant (`<workspace>-1-sgt`) | Clears routine items and reports to the captain only when it needs a decision | The workspace has steady small items |
 | Sentry (`<workspace>-1-sentry`) | Watches CI and the task board and tells the seat above it only what is new | A workspace needs watching but little clearing |
-| Advisor (`0-advisor`) | Advises the chief on design, standards and rules for the shift | You want a second opinion on how the shift itself should work |
+| Advisor (`0-advisor-<n>`) | Advises the chief on design, standards and rules for the shift | You want a second opinion on how the shift itself should work |
 | Aide (`0-aide`) | Briefs you, relays your quoted words to the right captain and keeps the Scribe record on instruction | Always: the chief starts one with the shift, so your questions stay off the chief |
 | Specialist (`1-spec-<subject>`) | Answers questions on one subject you name, and never acts | Seats keep asking about one subject that takes a lot of context to load |
 
