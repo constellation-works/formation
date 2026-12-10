@@ -1,6 +1,8 @@
 ---
 type: guide
 summary: The one command to run before handoff, and what to run after a change to help or output, request routing, docs or the npm package.
+reader: a contributor who is about to hand off a change to Formation
+question: what must I run before handoff, and what else does my kind of change need?
 created_date: 2026-11-24
 updated_date: 2026-12-10
 last_validated: 2026-12-10
@@ -91,12 +93,15 @@ Request routing decides which seat a request goes to. Its table in the [delegate
 
 ## After a change to docs
 
-Every Markdown file in `docs/` and at the repository root, apart from the README and the agent files, opens with YAML frontmatter carrying `type` and a one-sentence `summary`. Follow these steps for each kind of edit:
+Every Markdown file in `docs/` and at the repository root, apart from the README and the agent files, opens with YAML frontmatter carrying `type` and a one-sentence `summary`. For each kind of edit, do what its row says:
 
-- **Edited a page:** set its `updated_date` to today. Never change `created_date`.
-- **Changed a page's title or `summary`, or added or removed a page:** run `make docs-index`. It regenerates `docs/INDEX.md`; do not edit that file by hand.
-- **Added a feature folder under `docs/design/`, or changed the `owner`, `next`, `stage` or `title` in a feature's `1_overview.md`:** run `make feature-board`. It regenerates `docs/design/FEATURES.md`.
-- **Then, always:** run `make docs-check`. It fails when the index or the board is stale.
+| Edit | What to do |
+| --- | --- |
+| Edited a page | Set its `updated_date` to today. Never change `created_date` |
+| Added or edited a guide | Its frontmatter also carries `reader` and `question`, one line each. Its first sentence answers the question. A guide past 1,200 words has a contents list |
+| Changed a page's title or `summary`, or added or removed a page | Run `make docs-index`. It regenerates `docs/INDEX.md`; do not edit that file by hand |
+| Added a feature folder under `docs/design/`, or changed the `owner`, `next`, `stage` or `title` in a feature's `1_overview.md` | Run `make feature-board`. It regenerates `docs/design/FEATURES.md` |
+| Any change to docs | Run `make docs-check`. It fails when the index or the board is stale |
 
 Do not edit `docs/standards/`. It is a read-only copy; `make standards-check` fails when it changes.
 
