@@ -1,17 +1,21 @@
 ---
 type: architecture
 summary: CLI argument parsing, command dispatch, host process ports and output rendering in formation.
+reader: a contributor adding or changing a CLI command, subprocess adapter or output renderer
+question: what does the formation binary crate own, how are its modules arranged, and where does execution enter?
 created_date: 2026-12-08
 updated_date: 2026-12-10
 ---
 
 # formation
 
+`formation` is the CLI surface crate: it declares arguments in `cli.rs`, translates subcommands and supervises host subprocesses in `command/`, renders all stdout, stderr and diagnostics in `output/`, and enters through `main`, `formation::run` and `command::dispatch`.
+
 ## What it owns
 
 `formation` owns CLI composition, dispatch and output and may import `formation-core`, `cw-app`, `cw-cli`, `clap`, `serde`, `serde_json`, `time`, `tracing-subscriber`, `unicode-width` and (on Unix) `libc`.
 
-It declares the clap command grammar, adapts host subprocesses (probes, Codex wake queue, release updates), and owns all stdout, stderr, terminal probing, and JSON/table rendering. See the [Formation overview](../design/0-formation/1_overview.md), [terminal-output](../design/terminal-output/1_overview.md), [setup](../design/setup/1_overview.md), and [usage guide](../usage.md) for intent.
+The crate defines the `clap` command grammar, adapts **host ports** (supervised subprocesses for watch probes, Codex wake queues, Scribe seat lookup and release updates), and owns stdout, stderr, terminal probing and human or JSON rendering. See the [Formation overview](../design/0-formation/1_overview.md), [terminal-output](../design/terminal-output/1_overview.md), [setup](../design/setup/1_overview.md) and [usage guide](../usage.md) for intent.
 
 ## Main modules
 
@@ -27,19 +31,66 @@ command/
 output/
 ```
 
-- `cli.rs`: Root `Cli` parser declaration wrapping `command::Command`.
-- `command/`: The `Command` enum, `dispatch` routing to each handler, and subcommand argument structs and handlers (`card`, `grant`, `hook`, `house`, `init`, `mail`, `request`, `roster`, `rule`, `status`, `update`, `watch`) plus `common/` host adapters (`codex_wake.rs`, `probe.rs`, `stdin.rs`).
-- `output/`: Terminal/JSON mode resolution, logging subscriber setup, diagnostic mapping, and per-command table and payload renderers, including the seat card in `card.rs`.
+### Root parser
+
+`cli.rs` declares the root `Cli` parser struct and wraps `command::Command`.
+
+### Command handlers and host adapters
+
+`command/` defines the `Command` enum, `dispatch` routing, twelve subcommand modules and the shared host adapters under `command/common/`.
+
+| Subcommand | Role |
+| --- | --- |
+| `card` | File and read **seat cards** (structured per-seat summaries) |
+| `grant` | Add, withhold, revoke, list and check **grants** (permissions delegated by the operator) |
+| `hook` | Deliver unread mail through client **hooks** (Claude Code, Codex or Antigravity callbacks) |
+| `house` | Validate and load the house catalog of grants, classes, subjects and rules |
+| `init` | Install the embedded Formation skill and provider hooks |
+| `mail` | Join a **room** (local mailbox), check presence, send, read, log and acknowledge mail |
+| `request` | Open, advise, pass, settle, reopen, carry and list decision requests |
+| `roster` | Validate, apply, show, list and close **rosters** (planned seat assignments) and rooms |
+| `rule` | List and inspect standing rules in a room |
+| `status` | Show a read-only overview of a room |
+| `update` | Install a published release and refresh the skill and hooks |
+| `watch` | Manage timed probes and wait for new probe results |
+
+Shared host adapters in `command/common/`:
+
+| Adapter | Role |
+| --- | --- |
+| `codex_wake.rs` | Queues the fixed wake line for an idle Codex session using an allowlisted child environment |
+| `probe.rs` | Supervises every child process (watch probes, Codex wake, Scribe lookup, release updates) with timeouts, output caps and signal handling |
+| `stdin.rs` | Reads bounded standard input for commands that accept a document |
+
+### Output rendering
+
+`output/` owns all terminal and machine output. Helpers in `output/common/` resolve the output mode (`--json`, `FORMATION_FORMAT` or terminal attachment), configure `tracing-subscriber` on stderr, map core errors to diagnostics and exit codes, and read width and colour from `cw-cli` and `cw-app`.
+
+Per-command modules render tables and JSON payloads for each subject, including the seat card renderer in `card.rs`.
 
 ## Dependencies
 
-- **Workspace crates:** `formation-core` in production (`formation-store` is a dev-dependency only for tests; see [ARCHITECTURE.md](../../ARCHITECTURE.md)).
-- **Shared kit:** `cw-app`, `cw-cli` (`cw-testkit` in dev-dependencies only).
-- **External crates:** `clap`, `serde`, `serde_json`, `time`, `tracing-subscriber`, `unicode-width`, and on Unix `libc` (plus `sha2`, `syn`, `proc-macro2`, and `tempfile` in dev-dependencies).
-- **Internal boundaries:** enforced by [the dependency gate](../../scripts/check-dependency-direction.sh) and `clippy.toml` — `command/` translates arguments and runs host ports without opening a `Store` or `Runtime`; `output/` is the sole layer permitted to write stdout/stderr, probe terminal attachment, read output-format variables, or install the log subscriber, and it never imports `cli.rs` or `command/`.
+| Kind | Crates |
+| --- | --- |
+| Workspace (production) | `formation-core` (`formation-store` is a dev-dependency for tests only; see [ARCHITECTURE.md](../../ARCHITECTURE.md)) |
+| Shared kit | `cw-app`, `cw-cli` (`cw-testkit` in dev-dependencies only) |
+| External (production) | `clap`, `serde`, `serde_json`, `time`, `tracing-subscriber`, `unicode-width`, and on Unix `libc` |
+| External (dev-only) | `sha2`, `syn`, `proc-macro2`, `tempfile` |
+
+### Internal boundaries
+
+[The dependency gate](../../scripts/check-dependency-direction.sh) and `clippy.toml` enforce three boundaries inside `formation`:
+
+| Boundary | Rule |
+| --- | --- |
+| `command/` | Translates arguments and runs host ports without opening a `Store`, `Runtime` or `Ctx` |
+| `output/` | Sole layer allowed to write stdout or stderr, probe terminal attachment, read `FORMATION_FORMAT` or install the log subscriber; never imports `cli.rs` or `command/` |
+| Child processes | Only `command/common/probe.rs` may spawn a child process in production code |
 
 ## Entry points
 
-- `main` in `main.rs`, which captures `formation_core::Env::from_process()` and returns the `ExitCode` from `formation::run`.
-- `formation::run` in `lib.rs`, which parses `cli::Cli`, initializes logging for non-hook commands, records terminal attachment, snapshots the wake and update child environments and the current executable, and passes the parsed command and those host ports to `command::dispatch`.
-- `command::dispatch` in `command/mod.rs`, which routes each `Command` variant to its `command::*` handler.
+| Entry point | File | Role |
+| --- | --- | --- |
+| `main` | `main.rs` | Captures `formation_core::Env::from_process()` and returns the `ExitCode` from `formation::run` |
+| `formation::run` | `lib.rs` | Parses `cli::Cli`, routes `hook` usage errors, starts logging for non-hook commands, attaches terminal status, snapshots wake/update child environments and `current_exe`, and calls `command::dispatch` |
+| `command::dispatch` | `command/mod.rs` | Routes each `Command` variant to its `command::*` handler |

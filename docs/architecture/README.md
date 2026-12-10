@@ -2,26 +2,83 @@
 type: architecture
 summary: End-to-end data flow across Formation's crates and links to each component architecture page.
 created_date: 2026-12-08
-updated_date: 2026-12-08
+updated_date: 2026-12-10
 ---
 
 # Formation architecture overview
 
-Formation coordinates desktop and headless agent sessions across a three-layer Rust workspace: the CLI surface (`formation`), the application core (`formation-core`), and transactional persistence (`formation-store`). See [ARCHITECTURE.md](../../ARCHITECTURE.md) for the layering rules and component dependency table, and the [Formation overview](../design/0-formation/1_overview.md) and [feature board](../design/FEATURES.md) for design intent.
+This page lists Formation's component architecture guides and traces how commands flow across the workspace for contributors new to the codebase.
+
+Formation coordinates desktop and headless agent sessions during a **shift** (a period of coordinated work) through a private local **room** where each participant holds a named **seat**. See [ARCHITECTURE.md](../../ARCHITECTURE.md) for the layering rules and dependency table, and the [Formation overview](../design/0-formation/1_overview.md) and [feature board](../design/FEATURES.md) for design intent.
 
 ## Component pages
 
-- [formation](formation.md): CLI composition root, argument parsing, host ports and output rendering.
-- [formation-core](formation-core.md): Subject applications, domain rules, composition and shared execution runtime.
-- [formation-store](formation-store.md): Record contracts, SQLite schema, transactional repositories and session pointers.
+- [formation](formation.md): CLI entry points, argument parsing, host subprocess adapters and terminal or JSON output rendering.
+- [formation-core](formation-core.md): Subject applications, pure domain rules, environment composition and the shared execution runtime.
+- [formation-store](formation-store.md): Record contracts, SQLite migrations, transactional repositories, session pointers and host scaffolding.
 
 ## Follow a message
 
-1. The [executable](../../crates/formation/src/main.rs) captures the environment once. The [mail handler](../../crates/formation/src/command/mail/mod.rs) applies `--room` and `--as` options and translates clap arguments into a typed app command. The output module owns JSON payloads, rendering and diagnostics. It resolves the output mode itself and takes tables, width and colour from the shared kit's `cw-cli`, with the environment snapshot from `cw-app`.
-2. The [mail app](../../crates/formation-core/src/app/mail/mod.rs) enters through the [shared runtime](../../crates/formation-core/src/runtime/exec.rs). Composition resolves the room (name or path), caller session id and seat; for mail, request and grant it treats a terminal call with no agent session and no `--as` as the reserved `admiral` seat. The runtime supplies context, the clock and a guard that records the outcome of join, send and acknowledge commands. Audit events include structured input evidence, with placeholders for protected values such as message bodies. Hook deliveries record their input evidence and outcome in the transaction that marks the receipt delivered.
-3. The [send flow](../../crates/formation-core/src/app/mail/send.rs) validates input, refreshes the sender, and resolves recipient membership, replay and `held` presence in the same write transaction that inserts the envelope. After committing new mail, ordinary send and the leased watch reader use the same [wake decision](../../crates/formation-core/src/app/wake.rs). The CLI launches the bounded queue command after the wake claim commits. The inbox flow releases each snapshot before sleeping. Presence renewals for inbox and who calls are operational heartbeats.
-4. The [store](../../crates/formation-store/src/store.rs) exposes snapshots, transactions and session pointer files. Each repository owns one record's queries and mappings. The SQLite driver opens the database through `cw-sqlite`; its [schema](../../crates/formation-store/src/driver/sqlite/schema/mod.rs) lists append-only steps from modules for rooms, seats, messages, requests, grants, rules, watches and audit events. The session repository uses `cw-fs` to read and write private session files. A join from a provider session holds that session's advisory lock while it replaces the pointer and, if the join fails, puts it back. That lock is taken before the room database's write lock, and no path takes the two in the other order (STD-03 §R3). Callers never receive a database connection. Existing room files retain their published table names, seats and messages, and upgrade in place for compatibility with the original inbox format (STD-12 §R1).
+A `formation mail send` call crosses all three layers in four steps:
 
-The [roster app](../../crates/formation-core/src/app/roster/mod.rs) follows the same dispatch boundary. Validation runs offline. List discovers rooms through composition and opens a strict snapshot of each, without creating or updating SQLite sidecars. Close and apply check the same room marker inside their write transactions. Mail and roster use the same presence rule.
+1. **Surface (`formation`):** The [executable](../../crates/formation/src/main.rs) captures the environment once, and the [mail handler](../../crates/formation/src/command/mail/mod.rs) translates CLI flags into a typed app command and renders the result.
+2. **Runtime and composition (`formation-core`):** The [mail app](../../crates/formation-core/src/app/mail/mod.rs) enters [the shared runtime](../../crates/formation-core/src/runtime/exec.rs), which resolves the room, caller seat and clock, and attaches an audit guard.
+3. **Send flow and wake (`formation-core`):** The [send flow](../../crates/formation-core/src/app/mail/send.rs) validates and commits the envelope, then calls [the wake decision](../../crates/formation-core/src/app/wake.rs) so the CLI can queue an idle Codex session.
+4. **Persistence (`formation-store`):** The [store](../../crates/formation-store/src/store.rs) runs the transaction against SQLite through `cw-sqlite` and manages private session pointer files through `cw-fs`, without exposing a database connection.
 
-The [init app](../../crates/formation-core/src/app/init/mod.rs) needs no room. The [CLI handler](../../crates/formation/src/command/init.rs) embeds the plugin payload with `include_bytes!` and passes it in; composition resolves the Formation home and each provider's directory. Provider directories are shared user configuration that `cw_fs` refuses as not private, so the store's [scaffold repository](../../crates/formation-store/src/repository/scaffold.rs) is the one module exempt from the file entries in `clippy.toml`: it never follows a link and refuses anything writable by group or other users. The [update app](../../crates/formation-core/src/app/update/mod.rs) decides the release, owner and verification; its host port in the [CLI handler](../../crates/formation/src/command/update.rs) runs `curl`, `npm` and the new binary's `init` through the supervised-process adapter (`command/common/probe.rs`) with a cleared environment; the core computes SHA-256 in process with `sha2`, and the same scaffold repository renames the verified asset over the executable.
+### Surface parsing and output
+
+The [mail handler](../../crates/formation/src/command/mail/mod.rs) applies `--room` and `--as` over the captured environment and maps `clap` arguments into a typed `mail::Command`.
+
+The output module owns JSON payloads, human tables and diagnostics. It resolves the output mode itself (`--json`, `FORMATION_FORMAT` or terminal attachment) and takes table layout, width and colour from the **shared kit** (`cw-cli`), backed by the environment snapshot from `cw-app`.
+
+### Composition, the admiral seat and auditing
+
+Composition resolves the target room (by name or path), caller session id and seat. For `mail`, `request`, `grant`, `card` and `status`, a terminal call with no agent session and no `--as` resolves as the reserved `admiral` seat (the human operator).
+
+The runtime supplies execution context, the UTC clock and a fail-open audit guard for audited write commands across apps (such as `mail` join, send and acknowledge, `roster apply`, `grant` or `house` writes, `request` changes, `watch` set mutations, and admiral `mail who` or `inbox` calls).
+
+Audit events record structured input evidence, replacing protected values such as message bodies with redacted placeholders. **Hook** deliveries (injecting unread mail into a host client) and **seat card** (per-seat summary) edits write their audit records inside the same database transaction as their effects.
+
+### Send, wake and inbox polling
+
+Inside one write transaction, the [send flow](../../crates/formation-core/src/app/mail/send.rs) validates the input, refreshes the sender's **presence** (last-seen timestamp) and checks recipient membership, duplicate replay and `held` presence (whether a process was recently waiting on the recipient's mailbox) before inserting the envelope and returning its **receipt** (sequence number).
+
+After committing new mail, four paths share [the wake decision](../../crates/formation-core/src/app/wake.rs): `mail` send, the leased **watch** (timed probe) reader, `grant` notifications and `request` notifications. Once a wake claim commits, the CLI launches the bounded queue command through a **host port** (an adapter that supervises an external subprocess).
+
+The inbox flow releases each read snapshot before sleeping between polls. Presence renewals during `mail inbox` and `mail who` act as operational heartbeats.
+
+### Storage, locks and compatibility
+
+Each repository in `formation-store` owns one record family's SQL queries and row mappings. The SQLite driver opens the room database through `cw-sqlite`, and its [schema](../../crates/formation-store/src/driver/sqlite/schema/mod.rs) lists append-only migration steps from nine modules: rooms, seats, messages, requests, grants, rules, seat cards, watches and audit events.
+
+The session repository uses `cw-fs` to read and write private **session pointers** (files mapping a provider session id to its current room). A join from a provider session holds that session's advisory lock while replacing the pointer and restores the prior pointer if the join fails.
+
+That session advisory lock is always taken before the room database's write lock, and no path takes them in the reverse order (STD-03 §R3). Callers never receive a database connection. Existing room files keep their published `seats` and `messages` table names and upgrade in place for compatibility with the original inbox format (STD-12 §R1).
+
+## Roster commands
+
+The [roster app](../../crates/formation-core/src/app/roster/mod.rs) enters through the same runtime dispatch boundary and uses the same presence rule as mail.
+
+| Command | Storage access | Behavior |
+| --- | --- | --- |
+| `roster check` | None (offline) | Validates a roster document without opening a room |
+| `roster list` | Strict snapshots | Discovers rooms via composition and reads each without creating or updating SQLite sidecars |
+| `roster show` | Read snapshot | Shows the applied roster and joined seats without renewing presence |
+| `roster apply` and `roster close` | Write transaction | Check the room close marker inside the write transaction; `close` checks a strict snapshot first |
+
+## Setup and self-update
+
+Both setup commands run offline with respect to rooms and operate on the Formation home, provider configuration directories or the executable itself.
+
+### Installing skills and hooks
+
+The [init app](../../crates/formation-core/src/app/init/mod.rs) needs no room. Its [CLI handler](../../crates/formation/src/command/init.rs) embeds the plugin payload at compile time (`include_bytes!` and `include_str!`) and passes it in, while composition resolves the Formation home and each provider's configuration directory.
+
+Provider directories are shared user configuration that `cw-fs` refuses as not private. The store's [scaffold repository](../../crates/formation-store/src/repository/scaffold.rs) is therefore the one module exempt from the file rules in `clippy.toml`: it never follows symbolic links and refuses entries writable by group or other users.
+
+### Updating the binary
+
+The [update app](../../crates/formation-core/src/app/update/mod.rs) selects the target release, verifies executable ownership and computes SHA-256 digests in process with `sha2`.
+
+Its host port in the [CLI handler](../../crates/formation/src/command/update.rs) runs `curl`, `npm` and the new binary's `init` through the supervised-process adapter (`command/common/probe.rs`) using a cleared environment with an explicit allowlist. The scaffold repository then renames the verified binary over the executable.
