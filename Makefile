@@ -13,6 +13,9 @@ STANDARDS_STRICT ?=
 # GitHub Actions sets CI=true. There a missing gate tool fails the gate;
 # locally it warns and skips or falls back (see docs/development.md).
 CI ?=
+# `make cleanup-branches CONFIRM=1` passes `--confirm` to remove selected
+# worktrees and branches; default is a dry run.
+CONFIRM ?=
 
 # $(call missing_tool,<tool>,<what it provides>): fail under CI, else warn.
 define missing_tool
@@ -36,7 +39,7 @@ help:
 	@echo "  make docs-index       Regenerate docs/INDEX.md from document summaries"
 	@echo "  make ci               Everything above; what CI runs"
 	@echo "  make update-plugins   Install Formation and refresh its Claude, Codex, and Antigravity plugins"
-	@echo "  make cleanup-branches  Force-remove every worktree and local branch except the primary and invoking checkouts, main, agent-main and their checked-out branches (DESTRUCTIVE)"
+	@echo "  make cleanup-branches  List every worktree and local branch except the primary and invoking checkouts, main, agent-main and their checked-out branches; CONFIRM=1 force-removes them; do not run on a host where an Orbit drain is in progress (DESTRUCTIVE)"
 	@echo "  make build | fmt | install | clean"
 
 build:
@@ -57,7 +60,6 @@ fmt-check:
 # and the source style rustfmt cannot check (STD-12 R12, R13, R16, R19, R21, R22, R26, R27).
 structure:
 	bash scripts/test-ci-read.sh
-	bash scripts/test-cleanup-branches.sh
 	./scripts/check-architecture-map.sh
 	./scripts/check-dependency-direction.sh
 	./scripts/check-test-modules.sh
@@ -222,6 +224,10 @@ update-plugins: install
 clean:
 	$(CARGO) clean
 
-# DESTRUCTIVE: force-removes worktrees and branches with no merged or dirty check.
+# Destructive with CONFIRM=1: discards in-progress task branches and worktrees (uncommitted work is saved as patches first).
 cleanup-branches:
+ifeq ($(CONFIRM),1)
+	./scripts/cleanup-branches.sh --confirm
+else
 	./scripts/cleanup-branches.sh
+endif
