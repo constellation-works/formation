@@ -23,6 +23,12 @@ kind = "waiver"
 scope = "formation mail join, who, send, inbox and ack piped output (one JSON document)"
 
 [[adopt.deviation]]
+rule = "STD-05@1 §R21"
+decision = "docs/design/0-formation/4_decisions.md#standing-grants-load-without-an-approval-digest-deviating-from-std-051-r21"
+kind = "waiver"
+scope = "formation house load and grant load: standing grants files load without an approval digest"
+
+[[adopt.deviation]]
 rule = "STD-09@6 §R15"
 decision = "docs/design/0-formation/4_decisions.md#the-changelog-carries-no-frontmatter"
 kind = "waiver"
