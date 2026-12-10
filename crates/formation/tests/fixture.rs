@@ -12,7 +12,6 @@
 mod support;
 
 use cw_testkit::TempRoot;
-use std::os::unix::process::ExitStatusExt;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -60,37 +59,14 @@ fn a_stale_identity_reads_as_exited_and_leaves_the_live_child_running() {
     let stale = ProcessGuard::new(root.path().join("stale.pid"));
     stale.record_stale(bystander.pid());
     assert_eq!(stale.state(), ProcessState::Exited);
-    drop(stale);
-    // A signal sent by the stale guard would leave the child exited or unreaped.
     let live = ProcessGuard::new(root.path().join("live.pid"));
     live.record(bystander.pid());
     assert_eq!(live.state(), ProcessState::Running);
     assert!(!live.exited_within(Duration::from_millis(100)));
-    drop(live);
-    let output = bystander.wait_within(Duration::from_secs(5));
-    assert_eq!(output.status.signal(), Some(libc::SIGKILL));
 }
 
 #[test]
-fn a_verified_live_identity_is_signaled_and_waited_out_when_the_guard_drops() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    let child = sleeper();
-    let guard = ProcessGuard::new(root.path().join("live.pid"));
-    guard.record(child.pid());
-    assert_eq!(guard.pid(), Some(pid_t(child.pid())));
-    assert_eq!(guard.state(), ProcessState::Running);
-    let start = Instant::now();
-    drop(guard);
-    assert!(
-        start.elapsed() < Duration::from_secs(5),
-        "cleanup unbounded"
-    );
-    let output = child.wait_within(Duration::from_secs(5));
-    assert_eq!(output.status.signal(), Some(libc::SIGKILL));
-}
-
-#[test]
-fn a_malformed_identity_reads_as_unknown_and_signals_nothing() {
+fn a_malformed_identity_reads_as_unknown() {
     let root = TempRoot::new("FORMATION").unwrap();
     let child = sleeper();
     for (name, text) in [
@@ -103,12 +79,9 @@ fn a_malformed_identity_reads_as_unknown_and_signals_nothing() {
         std::fs::write(guard.path(), text).unwrap();
         assert_eq!(guard.state(), ProcessState::Unknown, "{name}");
         assert!(!guard.exited_within(Duration::from_millis(50)), "{name}");
-        drop(guard);
     }
     let missing = ProcessGuard::new(root.path().join("missing.pid"));
     assert_eq!(missing.state(), ProcessState::Unknown);
-    drop(missing);
-    assert!(pid_answers(child.pid()));
     let live = ProcessGuard::new(root.path().join("live.pid"));
     live.record(child.pid());
     assert_eq!(live.state(), ProcessState::Running);
@@ -134,17 +107,19 @@ fn a_fixture_recorded_identity_matches_the_running_process() {
     let root = TempRoot::new("FORMATION").unwrap();
     let guard = ProcessGuard::new(root.path().join("recorded.pid"));
     let script = format!(
-        "import os, signal\nsignal.alarm(10)\n{}\nrecord_identity(os.environ['PIDFILE'])\nsignal.pause()\n",
+        "import os, signal\n{}\nrecord_identity(os.environ['PIDFILE'])\nassert signal.alarm(10) > 0\nopen(os.environ['PIDFILE'] + '.bounded', 'w')\nsignal.pause()\n",
         support::process_guard::RECORD_IDENTITY_PY
     );
     let mut cmd = Command::new(support::process_guard::python3());
     cmd.args(["-c", &script]).env("PIDFILE", guard.path());
     let mut fixture = SpawnedChild::spawn(&mut cmd);
-    fixture.until(Duration::from_secs(5), || guard.pid());
+    // The fixture writes this only if recording its identity had set an alarm.
+    let bounded = root.path().join("recorded.pid.bounded");
+    fixture.until(Duration::from_secs(5), || bounded.exists().then_some(()));
     assert_eq!(guard.state(), ProcessState::Running);
-    drop(guard);
-    let output = fixture.wait_within(Duration::from_secs(5));
-    assert!(!output.status.success());
+    // The test spawned this one, so it may stop it. A helper it did not spawn ends on its alarm.
+    drop(fixture);
+    assert_eq!(guard.state(), ProcessState::Exited);
 }
 
 #[test]
