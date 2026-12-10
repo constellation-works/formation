@@ -213,10 +213,41 @@ pub(super) fn workspace(
             .unwrap_or(ALL_WORKSPACES)
             .to_owned());
     };
-    let known: BTreeSet<&str> = roster
+    let known = known_workspaces(roster);
+    check_workspace(&known, requested)
+}
+
+/// Choose the workspaces a new request binds.
+///
+/// With no `--binds`, the request binds its own target workspace. Each explicit value must be
+/// `all` or a workspace some applied seat belongs to; duplicates are dropped in supply order.
+pub(super) fn binds(
+    roster: &[RosterSeat],
+    target_workspace: &str,
+    requested: Vec<String>,
+) -> Result<Vec<String>, Error> {
+    if requested.is_empty() {
+        return Ok(vec![target_workspace.to_owned()]);
+    }
+    let known = known_workspaces(roster);
+    let mut result = Vec::with_capacity(requested.len());
+    for value in requested {
+        let valid = check_workspace(&known, value)?;
+        if !result.contains(&valid) {
+            result.push(valid);
+        }
+    }
+    Ok(result)
+}
+
+fn known_workspaces(roster: &[RosterSeat]) -> BTreeSet<&str> {
+    roster
         .iter()
         .filter_map(|seat| seat.workspace.as_deref())
-        .collect();
+        .collect()
+}
+
+fn check_workspace(known: &BTreeSet<&str>, requested: String) -> Result<String, Error> {
     if requested == ALL_WORKSPACES || known.contains(requested.as_str()) {
         return Ok(requested);
     }

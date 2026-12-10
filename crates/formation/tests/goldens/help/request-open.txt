@@ -13,5 +13,6 @@ Options:
       --recommend <LABEL>      Label of the option you recommend
       --blocking               Mark the request as blocking the asker's work
       --workspace <WORKSPACE>  Workspace the request concerns: `all` or one in the roster (default: your own)
+      --binds <WORKSPACE>      Workspace this decision binds. Repeat for each bound workspace (default: target workspace)
       --settle <LABEL>         Open and settle with this option under your own authority
   -h, --help                   Print help

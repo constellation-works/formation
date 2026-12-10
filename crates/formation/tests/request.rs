@@ -84,10 +84,14 @@ impl Room {
     }
 
     fn join(&self, seat: &str) {
+        self.join_in(seat, "trial");
+    }
+
+    fn join_in(&self, seat: &str, room: &str) {
         let out = self
             .command()
             .env("CLAUDE_CODE_SESSION_ID", format!("session-{seat}"))
-            .args(["mail", "join", seat, "--room", "trial"])
+            .args(["mail", "join", seat, "--room", room])
             .output()
             .unwrap();
         success(out);
@@ -120,12 +124,16 @@ impl Room {
     }
 
     fn request(&self, seat: Option<&str>, args: &[&str]) -> Output {
+        self.request_in("trial", seat, args)
+    }
+
+    fn request_in(&self, room: &str, seat: Option<&str>, args: &[&str]) -> Output {
         let mut cmd = self.command();
         cmd.arg("request");
         if let Some(seat) = seat {
             cmd.env("CLAUDE_CODE_SESSION_ID", format!("session-{seat}"));
         } else {
-            cmd.args(["--room", "trial"]);
+            cmd.args(["--room", room]);
         }
         cmd.args(args).output().unwrap()
     }
@@ -158,6 +166,10 @@ impl Room {
     }
 
     fn grant(&self, action: &str, seat: &str, workspace: &str) -> Value {
+        self.grant_with_limit(action, seat, workspace, "reversible settings")
+    }
+
+    fn grant_with_limit(&self, action: &str, seat: &str, workspace: &str, limit: &str) -> Value {
         parse(
             self.command()
                 .args([
@@ -174,7 +186,7 @@ impl Room {
                     "--workspace",
                     workspace,
                     "--limit",
-                    "reversible settings",
+                    limit,
                     "--source",
                     "operator chat",
                 ])
@@ -1546,4 +1558,240 @@ fn list_with_one_chief_has_no_chief_column_and_still_filters() {
         room.json(None, &["list", "--chief", UPPER_CHIEF]),
         json!([])
     );
+}
+
+#[test]
+fn open_records_bound_workspaces_defaults_to_askers_and_refuses_unknown() {
+    let room = Room::new(&[CHIEF, CAPTAIN, WEB_CAPTAIN, ADVISOR]);
+    room.apply(&two_workspace_roster());
+
+    // Without `--binds`, the request binds its own target workspace and text output omits `binds`.
+    let single = room.json(Some(CAPTAIN), OPEN);
+    let single_id = single["id"].as_str().unwrap();
+    assert_eq!(single["workspace"], "app");
+    assert_eq!(single["binds"], json!(["app"]));
+    let single_text = success(room.request(None, &["show", single_id]));
+    assert!(!single_text.contains("binds     "), "{single_text}");
+    assert_eq!(
+        room.json(None, &["show", single_id])["binds"],
+        json!(["app"])
+    );
+
+    // Without `--binds` and with `--workspace`, the request binds that target workspace.
+    let targeted = room.json(Some(ADVISOR), &with_workspace("web", &[]));
+    let targeted_id = targeted["id"].as_str().unwrap();
+    assert_eq!(targeted["workspace"], "web");
+    assert_eq!(targeted["binds"], json!(["web"]));
+    let targeted_text = success(room.request(None, &["show", targeted_id]));
+    assert!(!targeted_text.contains("binds     "), "{targeted_text}");
+
+    // Repeatable `--binds` stores each workspace once in order; text and JSON both print them.
+    let mut multi_args = OPEN.to_vec();
+    multi_args.extend(["--binds", "app", "--binds", "web", "--binds", "app"]);
+    let multi = room.json(Some(CAPTAIN), &multi_args);
+    let multi_id = multi["id"].as_str().unwrap();
+    assert_eq!(multi["workspace"], "app");
+    assert_eq!(multi["binds"], json!(["app", "web"]));
+    let multi_text = success(room.request(None, &["show", multi_id]));
+    assert!(multi_text.contains("binds     app, web\n"), "{multi_text}");
+    assert_eq!(
+        room.json(None, &["show", multi_id])["binds"],
+        json!(["app", "web"])
+    );
+    let listed = room.json(None, &["list"]);
+    let listed_multi = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == multi_id)
+        .unwrap();
+    assert_eq!(listed_multi["binds"], json!(["app", "web"]));
+
+    // A single bound workspace different from the request's own workspace still shows in text.
+    let mut other_args = OPEN.to_vec();
+    other_args.extend(["--binds", "web"]);
+    let other = room.json(Some(CAPTAIN), &other_args);
+    let other_id = other["id"].as_str().unwrap();
+    assert_eq!(other["workspace"], "app");
+    assert_eq!(other["binds"], json!(["web"]));
+    let other_text = success(room.request(None, &["show", other_id]));
+    assert!(other_text.contains("binds     web\n"), "{other_text}");
+
+    // Unknown bound workspace is refused without storing a request or mailing the chief.
+    let before_count = room.json(None, &["list"]).as_array().unwrap().len();
+    let before_mail = room.inbox(CHIEF).len();
+    let mut bad_args = OPEN.to_vec();
+    bad_args.extend(["--binds", "app", "--binds", "missing"]);
+    let error = room.refuse(Some(CAPTAIN), &bad_args, "unknown_workspace");
+    assert!(
+        error["error"].as_str().unwrap().contains("`app`"),
+        "{error}"
+    );
+    assert_eq!(
+        room.json(None, &["list"]).as_array().unwrap().len(),
+        before_count
+    );
+    assert_eq!(room.inbox(CHIEF).len(), before_mail);
+
+    // `request carry` preserves `binds` into the next room.
+    room.join_in(CHIEF, "next");
+    let mut apply_next = room.command();
+    apply_next.args(["roster", "apply", "--room", "next"]);
+    success(run_with_input(&mut apply_next, &two_workspace_roster()));
+    let carried = parse(room.request_in("next", None, &["carry", "--from", "trial", "--json"]));
+    let carried_multi = carried
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == multi_id)
+        .unwrap();
+    assert_eq!(carried_multi["binds"], json!(["app", "web"]));
+}
+
+#[test]
+fn settle_requires_covering_grant_in_every_bound_workspace() {
+    let room = Room::new(&[CHIEF, CAPTAIN, WEB_CAPTAIN, ADVISOR]);
+    room.apply(&two_workspace_roster());
+
+    // Captain's catalog default for `land` covers `app` only, not `web`.
+    let open_land = [
+        "open",
+        "--class",
+        "land",
+        "--record",
+        "pr-1",
+        "--ask",
+        "Land across both?",
+        "--option",
+        "a: Yes",
+        "--option",
+        "b: No",
+        "--recommend",
+        "a",
+        "--binds",
+        "app",
+        "--binds",
+        "web",
+        "--settle",
+        "a",
+    ];
+    let error = room.refuse(Some(CAPTAIN), &open_land, "not_authorized");
+    assert!(
+        error["error"].as_str().unwrap().contains("`web`"),
+        "{error}"
+    );
+    assert_eq!(room.json(None, &["list"]), json!([]));
+
+    // Chief granted `design` in `app` only cannot settle a request binding `app` and `web`.
+    room.grant("add", CHIEF, "app");
+    let mut multi_args = OPEN.to_vec();
+    multi_args.extend(["--binds", "app", "--binds", "web"]);
+    let opened = room.json(Some(CAPTAIN), &multi_args);
+    let id = opened["id"].as_str().unwrap();
+
+    let error = room.refuse(
+        Some(CHIEF),
+        &["settle", id, "--option", "a"],
+        "not_authorized",
+    );
+    assert!(
+        error["error"].as_str().unwrap().contains("`web`"),
+        "{error}"
+    );
+    assert_eq!(room.json(None, &["show", id])["state"], "open");
+
+    // Once covered in `web` too, the chief settles it and both limits are recorded.
+    room.grant_with_limit("add", CHIEF, "web", "web limit");
+    let settled = room.json(Some(CHIEF), &["settle", id, "--option", "a"]);
+    assert_eq!(settled["state"], "settled");
+    assert_eq!(settled["settlement"]["seat"], CHIEF);
+    assert_eq!(
+        settled["settlement"]["limit"],
+        "reversible settings; web limit"
+    );
+}
+
+#[test]
+fn cross_division_request_refuses_chief_settle_takes_other_chief_advice_and_passes_to_admiral() {
+    let room = Room::new(&[CHIEF, UPPER_CHIEF, CAPTAIN, WEB_CAPTAIN]);
+    room.apply(&two_chief_roster());
+    // Rank grant to `chief` for `all` covers each chief inside its own division only.
+    room.grant("add", "chief", "all");
+
+    // Single-division request is still settled by its own chief.
+    let single = room.json(Some(CAPTAIN), OPEN);
+    let single_id = single["id"].as_str().unwrap();
+    let settled_single = room.json(Some(CHIEF), &["settle", single_id, "--option", "a"]);
+    assert_eq!(settled_single["state"], "settled");
+    assert_eq!(settled_single["settlement"]["seat"], CHIEF);
+
+    // Request binding both divisions is held by the asker's chief (`CHIEF`).
+    let mut multi_args = OPEN.to_vec();
+    multi_args.extend(["--binds", "app", "--binds", "web"]);
+    let opened = room.json(Some(CAPTAIN), &multi_args);
+    let id = opened["id"].as_str().unwrap();
+    assert_eq!(opened["holder"], CHIEF);
+    assert_eq!(opened["binds"], json!(["app", "web"]));
+
+    // Neither chief's reach covers both divisions, so both are refused with `not_authorized`.
+    let chief_err = room.refuse(
+        Some(CHIEF),
+        &["settle", id, "--option", "a"],
+        "not_authorized",
+    );
+    assert!(
+        chief_err["error"].as_str().unwrap().contains("`web`"),
+        "{chief_err}"
+    );
+    let other_err = room.refuse(
+        Some(UPPER_CHIEF),
+        &["settle", id, "--option", "b"],
+        "not_authorized",
+    );
+    assert!(
+        other_err["error"].as_str().unwrap().contains("`app`"),
+        "{other_err}"
+    );
+
+    // The other bound chief advises on it; holder stays `CHIEF` and `CHIEF` is mailed.
+    let advised = room.json(
+        Some(UPPER_CHIEF),
+        &[
+            "advise",
+            id,
+            "--recommend",
+            "b",
+            "--note",
+            "Web needs the shared service",
+        ],
+    );
+    assert_eq!(advised["holder"], CHIEF);
+    assert_eq!(advised["advice"].as_array().unwrap().len(), 1);
+    assert_eq!(advised["advice"][0]["seat"], UPPER_CHIEF);
+    room.assert_mail(CHIEF, UPPER_CHIEF, id);
+
+    // The holding chief passes it to the admiral with its own recommendation.
+    let passed = room.json(
+        Some(CHIEF),
+        &[
+            "pass",
+            id,
+            "--recommend",
+            "a",
+            "--note",
+            "App prefers keeping it local",
+        ],
+    );
+    assert_eq!(passed["holder"], "admiral");
+    assert_eq!(passed["advice"].as_array().unwrap().len(), 2);
+    assert_eq!(passed["advice"][0]["seat"], UPPER_CHIEF);
+    assert_eq!(passed["advice"][1]["seat"], CHIEF);
+
+    // The admiral settles the cross-division request from the terminal.
+    let terminal = terminal_request(&room, None, Some("json"), &["settle", id, "--option", "a"]);
+    assert!(terminal.status.success(), "{}", terminal.stderr);
+    let settled: Value = serde_json::from_str(&terminal.stdout).unwrap();
+    assert_eq!(settled["state"], "settled");
+    assert_eq!(settled["settlement"]["seat"], "admiral");
+    assert_eq!(settled["binds"], json!(["app", "web"]));
 }

@@ -46,6 +46,8 @@ pub(crate) const RULE_SCHEMA_VERSION: u32 = 26;
 
 pub(crate) const CARD_SCHEMA_VERSION: u32 = 27;
 
+pub(crate) const REQUEST_BINDS_SCHEMA_VERSION: u32 = 28;
+
 pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[
     seat::CREATE,
     message::CREATE,
@@ -74,4 +76,5 @@ pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[
     seat::HOOK_PROVIDER,
     rule::CREATE,
     card::CREATE,
+    request::BINDS,
 ];

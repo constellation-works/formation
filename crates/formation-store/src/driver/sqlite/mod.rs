@@ -81,3 +81,7 @@ pub(crate) fn has_rule(version: u32) -> bool {
 pub(crate) fn has_card(version: u32) -> bool {
     version >= schema::CARD_SCHEMA_VERSION
 }
+
+pub(crate) fn has_request_binds(version: u32) -> bool {
+    version >= schema::REQUEST_BINDS_SCHEMA_VERSION
+}

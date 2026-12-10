@@ -3243,6 +3243,56 @@ fn request_list_with_two_chiefs() {
     let rows = String::from_utf8(chief.stdout).unwrap();
     assert_eq!(rows.lines().count(), 1, "{rows}");
     assert!(rows.contains(&ids[0]), "{rows}");
+
+    let bound_open = run(
+        &[
+            "request",
+            "open",
+            "--room",
+            room,
+            "--as",
+            "app-captain",
+            "--json",
+            "--class",
+            "design",
+            "--record",
+            "shared-contract",
+            "--ask",
+            "Share the contract across app and web?",
+            "--option",
+            "a: Share it",
+            "--option",
+            "b: Keep copies",
+            "--recommend",
+            "a",
+            "--binds",
+            "app",
+            "--binds",
+            "web",
+        ],
+        b"",
+    );
+    assert!(bound_open.status.success(), "{bound_open:?}");
+    let bound_doc: serde_json::Value = serde_json::from_slice(&bound_open.stdout).unwrap();
+    let bound_id = bound_doc["id"].as_str().unwrap();
+    let normalize_bound = |out: Output| {
+        assert!(out.status.success(), "{out:?}");
+        redact_timestamps(std::str::from_utf8(&out.stdout).unwrap())
+            .replace(bound_id, "<bound request>")
+    };
+    goldens
+        .check(
+            "output/request-show-binds.json",
+            &normalize_bound(bound_open),
+        )
+        .unwrap();
+    let bound_shown = run(&["request", "show", bound_id, "--room", room], b"");
+    goldens
+        .check(
+            "output/request-show-binds.txt",
+            &redact_short_times(&normalize_bound(bound_shown)),
+        )
+        .unwrap();
 }
 
 fn card_roster(version: u32) -> serde_json::Value {

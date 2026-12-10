@@ -97,6 +97,7 @@ impl Snapshot {
             conn: &self.reader,
             available: sqlite::has_request(self.reader.version()),
             history: sqlite::has_request_history(self.reader.version()),
+            binds: sqlite::has_request_binds(self.reader.version()),
         }
     }
 
