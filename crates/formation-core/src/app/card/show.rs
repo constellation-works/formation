@@ -1,10 +1,12 @@
 //! Compose a card from one read-only room snapshot.
 
 use cw_base::Error;
+use formation_store::RosterSeat;
 use formation_store::contract::{ADMIRAL, rfc3339};
 use serde::Serialize;
+use std::collections::BTreeSet;
 
-use super::{find, grant};
+use super::{find, grant, rule};
 use crate::runtime::Ctx;
 
 // Stable line order, including the optional labels of the existing seat-card template.
@@ -22,6 +24,7 @@ const TEMPLATE: &[&str] = &[
     "repo",
     "reports to",
     "may message",
+    "commands",
     "repair mode",
     "attention",
     "settles",
@@ -161,6 +164,7 @@ pub(super) fn show(ctx: &Ctx<'_>, name: &str) -> Result<Shown, Error> {
         };
         lines.room("may message", Some(recipients));
     }
+    lines.room("commands", commands(&roster, seat));
     let effective = grant::effective_seat(&snapshot, seat, &roster)?;
     lines.room("settles", Some(settles(&effective)));
     let rule_count = grant::active_rule_count(&snapshot, seat)?;
@@ -197,6 +201,20 @@ pub(super) fn show(ctx: &Ctx<'_>, name: &str) -> Result<Shown, Error> {
         lines: lines.ordered(),
         warnings,
     })
+}
+
+/// The workspaces staffed beneath a chief on the roster's reporting line, each once, in name order.
+fn commands(roster: &[RosterSeat], seat: &RosterSeat) -> Option<String> {
+    if seat.role != "chief" {
+        return None;
+    }
+    let workspaces = roster
+        .iter()
+        .filter(|entry| rule::above(roster, &seat.name, entry))
+        .filter_map(|entry| entry.workspace.as_deref())
+        .filter(|name| !name.trim().is_empty())
+        .collect::<BTreeSet<_>>();
+    (!workspaces.is_empty()).then(|| workspaces.into_iter().collect::<Vec<_>>().join(", "))
 }
 
 fn settles(effective: &grant::EffectiveSeat) -> String {

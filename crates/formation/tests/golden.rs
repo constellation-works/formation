@@ -3546,3 +3546,61 @@ fn card_warnings_follow_applied_roster_version() {
     );
     assert_eq!(std::fs::read(&db).unwrap(), before);
 }
+
+#[test]
+fn chief_card_commands_follow_the_roster() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let invoke = |args: &[&str], input: &[u8]| card_command(&root, args, input);
+    let apply = |roster: &serde_json::Value| {
+        card_ok(invoke(
+            &["roster", "apply", "--room", "shift"],
+            &serde_json::to_vec(roster).unwrap(),
+        ))
+    };
+    let show = |seat: &str| {
+        card_json(invoke(
+            &["card", "show", seat, "--room", "shift", "--json"],
+            b"",
+        ))
+    };
+    let commands = |seat: &str| {
+        show(seat)["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|line| line["label"] == "commands")
+            .map(|line| {
+                (
+                    line["source"].clone(),
+                    line["text"].as_str().unwrap().to_owned(),
+                )
+            })
+    };
+    card_ok(invoke(&["mail", "join", "chief", "--room", "shift"], b""));
+    let mut roster = card_roster(3);
+    roster["seats"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({ "name": "second", "role": "chief", "host": "headless" }));
+    apply(&roster);
+    assert_eq!(
+        commands("chief"),
+        Some(("room".into(), "orbit, sites".to_owned()))
+    );
+    assert_eq!(commands("second"), None);
+    assert_eq!(commands("orbit-capt"), None);
+    assert_eq!(commands("orbit-sgt"), None);
+
+    roster["seats"][3]["reports_to"] = "second".into();
+    apply(&roster);
+    assert_eq!(commands("chief"), Some(("room".into(), "orbit".to_owned())));
+    assert_eq!(
+        commands("second"),
+        Some(("room".into(), "sites".to_owned()))
+    );
+
+    let set = ["card", "set", "chief", "--room", "shift", "--json"];
+    let before = show("chief");
+    assert_card_refusal(invoke(&set, b"commands: orbit\n"), "card_label_reserved");
+    assert_eq!(show("chief"), before);
+}
