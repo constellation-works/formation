@@ -349,7 +349,7 @@ fn joined_settlement_recipients(
 ) -> Result<Vec<String>, Error> {
     let mut recipients = Vec::new();
     for seat in rule::settlement_recipients(request, roster) {
-        if seat == request.asker || tx.seats().seen(&seat)?.is_some() {
+        if tx.seats().seen(&seat)?.is_some() {
             recipients.push(seat);
         }
     }
@@ -447,7 +447,7 @@ fn admiral_change(
         };
         let mut request = rule::require_request(&id, tx.requests().get(&id)?)?;
         let now = (ctx.clock)();
-        let mut recipients = vec![request.asker.clone()];
+        let mut recipients = Vec::new();
         let verb = match action {
             Action::Settle {
                 option,
@@ -488,7 +488,13 @@ fn admiral_change(
                 let RequestState::Settled(settlement) = request.state else {
                     return Err(Failure::NotSettled(id).into());
                 };
-                if settlement.seat != ADMIRAL && settlement.seat != request.asker {
+                if request.asker != ADMIRAL && tx.seats().seen(&request.asker)?.is_some() {
+                    recipients.push(request.asker.clone());
+                }
+                if settlement.seat != ADMIRAL
+                    && settlement.seat != request.asker
+                    && tx.seats().seen(&settlement.seat)?.is_some()
+                {
                     recipients.push(settlement.seat.clone());
                 }
                 request.overturned.push(settlement);

@@ -2445,3 +2445,151 @@ fn carry_gives_orphaned_requests_to_the_askers_division_chief_or_admiral() {
     assert_eq!(admiral_mail(&room, "single", &gone_capt_id).len(), 1);
     assert!(admiral_mail(&room, "single", &web_capt_id).is_empty());
 }
+
+fn request_mail(room: &Room, room_name: &str, seat: &str, id: &str, verb: &str) -> usize {
+    room.store(room_name)
+        .read()
+        .unwrap()
+        .messages()
+        .unread(seat)
+        .unwrap()
+        .iter()
+        .filter(|message| message.request_id.as_deref() == Some(id) && message.body.contains(verb))
+        .count()
+}
+
+#[test]
+fn carried_requests_skip_unjoined_asker_and_prior_settler() {
+    use formation_store::contract::RequestState;
+
+    let room = Room::new(&[CHIEF, CAPTAIN, WORKER]);
+    let mut roster = room.default_roster();
+    roster["seats"].as_array_mut().unwrap().push(json!({
+        "name": WEB_CAPTAIN, "role": "captain", "host": "claude-desktop",
+        "workspace": "web", "reports_to": CHIEF
+    }));
+    room.apply(&roster);
+    let delegated = room.json(
+        Some(WORKER),
+        &open_on("delegated", &["--binds", "app", "--binds", "web"]),
+    );
+    let admiral = room.json(
+        Some(WORKER),
+        &open_on("admiral", &["--binds", "app", "--binds", "web"]),
+    );
+    let delegated_id = delegated["id"].as_str().unwrap();
+    let admiral_id = admiral["id"].as_str().unwrap();
+
+    for seat in [CHIEF, CAPTAIN, WEB_CAPTAIN] {
+        room.join_in(seat, "tomorrow");
+    }
+    room.apply_in("tomorrow", &two_workspace_roster());
+    parse(room.request_in("tomorrow", None, &["carry", "--from", "trial", "--json"]));
+    let mut grant = room.command();
+    grant.args([
+        "grant",
+        "add",
+        "--room",
+        "tomorrow",
+        "--as",
+        CAPTAIN,
+        "--to",
+        CHIEF,
+        "--class",
+        "design",
+        "--workspace",
+        "all",
+        "--limit",
+        "reversible settings",
+        "--source",
+        "operator chat",
+    ]);
+    parse(support::SpawnedChild::spawn(&mut grant).wait_within(Duration::from_secs(30)));
+
+    let settled = parse(room.request_in(
+        "tomorrow",
+        Some(CHIEF),
+        &["settle", delegated_id, "--option", "a", "--json"],
+    ));
+    assert_eq!(settled["state"], "settled");
+    for seat in [CHIEF, CAPTAIN, WEB_CAPTAIN] {
+        assert_eq!(
+            request_mail(&room, "tomorrow", seat, delegated_id, "settled"),
+            1
+        );
+    }
+    assert_eq!(
+        request_mail(&room, "tomorrow", WORKER, delegated_id, "settled"),
+        0
+    );
+
+    let settled = parse(room.request_in(
+        "tomorrow",
+        Some(CHIEF),
+        &[
+            "settle",
+            admiral_id,
+            "--option",
+            "a",
+            "--admiral",
+            "--source",
+            "chat",
+            "--json",
+        ],
+    ));
+    assert_eq!(settled["state"], "settled");
+    for seat in [CHIEF, CAPTAIN, WEB_CAPTAIN] {
+        assert_eq!(
+            request_mail(&room, "tomorrow", seat, admiral_id, "settled"),
+            1
+        );
+    }
+    assert_eq!(
+        request_mail(&room, "tomorrow", WORKER, admiral_id, "settled"),
+        0
+    );
+
+    // Model a historical settlement by a seat absent from this room.
+    room.store("tomorrow")
+        .write(|tx| {
+            let mut request = tx.requests().get(admiral_id)?.unwrap();
+            if let RequestState::Settled(settlement) = &mut request.state {
+                settlement.seat = ADVISOR.to_owned();
+            } else {
+                panic!("expected settlement");
+            }
+            tx.requests().update(&request)
+        })
+        .unwrap();
+    let reopened = parse(room.request_in(
+        "tomorrow",
+        Some(CHIEF),
+        &["reopen", admiral_id, "--admiral", "--json"],
+    ));
+    assert_eq!(reopened["state"], "open");
+    for seat in [WORKER, ADVISOR] {
+        assert_eq!(
+            request_mail(&room, "tomorrow", seat, admiral_id, "reopened"),
+            0
+        );
+    }
+    assert_eq!(
+        request_mail(&room, "tomorrow", "admiral", admiral_id, "reopened"),
+        1
+    );
+
+    // Joined asker and prior settler still receive their reopen envelopes.
+    room.join_in(WORKER, "tomorrow");
+    let reopened = parse(room.request_in(
+        "tomorrow",
+        Some(CHIEF),
+        &["reopen", delegated_id, "--admiral", "--json"],
+    ));
+    assert_eq!(reopened["state"], "open");
+    for seat in [WORKER, CHIEF, "admiral"] {
+        assert_eq!(
+            request_mail(&room, "tomorrow", seat, delegated_id, "reopened"),
+            1
+        );
+    }
+}
