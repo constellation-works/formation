@@ -298,7 +298,7 @@ is the count of deviations recorded here.
 ### Context
 
 STD-05@1 §R21 says a grant must bind to a digest of the approved content. The
-security review in ORB-31518 found that `formation house load` (and its alias
+security review of 2026-12-04 found that `formation house load` (and its alias
 `grant load`) stores a grants file as standing house grants without checking
 any approval of those bytes. The design says the admiral approves the file as
 a diff in his own repository, which the binary cannot read.
@@ -317,7 +317,7 @@ reach the admiral as a git diff.
 The admiral accepted the risk within Formation's cooperating-room model
 (`req-g-15-299df4ef3f249be2fc50e169aea890a0`, option c; chief's chat,
 2026-12-10, "go with c"). Grants files load without an approval digest, and
-ORB-31518 is rejected. This deviates from STD-05@1 §R21 for standing grants
+the finding's task is rejected. This deviates from STD-05@1 §R21 for standing grants
 only. Day grants keep their `source` and `self-entered` marks.
 
 ### Consequences
