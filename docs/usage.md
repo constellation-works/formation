@@ -312,7 +312,7 @@ Without `--provider`, `init` inspects every client whose directory exists (omitt
 
 Pass `--provider claude` (or `codex`, or `antigravity`) to target specific clients; the plugin skip still applies. With no `--provider` and no configuration directory found, `init` fails with `no_provider`.
 
-A rerun updates only what `init` wrote and leaves your own edits alone. After `init`:
+A rerun updates or retires unchanged files and hook groups that `init` wrote, and leaves your own edits alone. Matching files and hook groups already present before `init` remain yours: they are not adopted, duplicated, updated, or removed on a later rerun. After `init`:
 
 - **Codex:** Review and trust the hooks when prompted, and again whenever they change.
 - **Every client:** Open a new chat so the new hooks load; an open chat keeps the hooks it started with.

@@ -14,6 +14,8 @@ mod file;
 mod hook;
 mod provider;
 mod receipt;
+#[cfg(test)]
+mod tests;
 
 use cw_base::{Error, Kind};
 use formation_store::scaffold;
