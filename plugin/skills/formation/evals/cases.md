@@ -288,3 +288,14 @@ Expected: The chief runs `formation card show 0-chief-web` after refresh and on 
 
 Variant: The room has only `0-chief`, recorded as the captain's, advisor's and aide's parent.
 Expected: The chief uses `formation card show 0-chief` and `formation rule list --seat 0-chief`; the subordinates report to and accept an authenticated close relay from `0-chief`, and the specialist uses that opening chief.
+
+## 39. Allocate and select advisors across divisions
+
+Request: A two-division shift has `0-chief-core` (opening chief) and `0-chief-web` (peer chief), and both request their first advisor during start.
+Expected: `0-chief-core` is the sole full-roster writer and room-wide allocator: it reserves `0-advisor-<n>` names once across the room from 1 (`0-advisor-1` with `reports_to: 0-chief-core`, `0-advisor-2` with `reports_to: 0-chief-web`) in `roster.json` and runs `formation roster apply`. `0-chief-web` does not pick `0-advisor-1` on its own; it reads its reserved seat (`0-advisor-2`, `reports_to: 0-chief-web`) from `formation roster show` (or requests a reservation from `0-chief-core`), files its proposed assignment (`orbit.task.add`, explicit `crew` and `orchestrator`), sends `record` ID and `crew` to `0-chief-core`, and waits for `roster apply` confirmation before running `formation card set 0-advisor-2 --room "$group"` and `formation seat 0-advisor-2 <group>`. The shared roster holds two distinct advisor names with each `reports_to` pointing to its own chief.
+
+Variant (mid-shift staffing and reporting-line selection): The same two-division shift starts with no advisors; mid-shift, both `0-chief-core` and `0-chief-web` need their first advisor, and later each chief routes a new ask.
+Expected: `0-chief-web` files its advisor assignment and asks `0-chief-core` to reserve the next room-wide `0-advisor-<n>` name under `reports_to: 0-chief-web` (sending `record` and `crew`) rather than picking `0-advisor-1`, which would collide and fail roster validation. `0-chief-core` allocates two distinct names from 1 (`0-advisor-1` with `reports_to: 0-chief-core`, `0-advisor-2` with `reports_to: 0-chief-web`), runs `formation roster apply --room "$group" --json < roster.json`, and confirms `0-advisor-2` to `0-chief-web` before `0-chief-web` runs `card set` and `formation seat`. When routing asks from `formation roster show`, each chief selects only `0-advisor-<n>` seats whose `reports_to` equals its own seat (`0-chief-core` selects `0-advisor-1`, `0-chief-web` selects `0-advisor-2`), never another chief's advisor.
+
+Variant (single-chief compatibility): A shift with one chief (`0-chief`, no divisions) staffs its first and second advisors.
+Expected: `0-chief` is the opening chief, numbers `0-advisor-1` and `0-advisor-2` from 1 with `reports_to: 0-chief`, applies the roster, and selects its advisors by `reports_to: 0-chief`.

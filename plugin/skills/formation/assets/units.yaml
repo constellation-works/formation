@@ -12,11 +12,11 @@ once:                        # staffed once, whatever the units
       crew: the chief's
       filed_by: chief
   advisor:                   # optional, one or more, each started on first need
-    name: "0-advisor-{n}"      # n counts from 1; one advisor is 0-advisor-1
+    name: "0-advisor-{n}"      # n counts from 1 room-wide (allocated by opening chief); one advisor is 0-advisor-1
     started_by: chief        # or opened directly by the admiral
     claude_detach: true
     on_demand: true
-    reports_to: chief        # reaches the chief only; role grants no default authority
+    reports_to: chief        # exact chief seat (0-chief or 0-chief-<division>); reaches that chief only
     role: references/role-advisor.md
     record:
       title: "[advisor]: formation <group> - <family>"
