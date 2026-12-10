@@ -2,7 +2,9 @@
 
 Use this procedure in a Claude Desktop Code chat that exposes the session tools. In a headless or CLI session inspect the available tools. A plugin install alone does not provide desktop session management.
 
-| Rank | Claude default |
+Resolve each seat’s model and effort from the order (keyed by role), then the house line-up, then the example line-up below. Nothing refuses, renames or ranks a seat because of its model. If the host cannot give the named model, report the gap before staffing the seat and substitute nothing.
+
+| Rank | Claude example line-up |
 | --- | --- |
 | Chief | Current Fable or Opus, high effort |
 | Aide | Haiku, high |
@@ -11,7 +13,7 @@ Use this procedure in a Claude Desktop Code chat that exposes the session tools.
 | Sergeant or specialist | Sonnet, medium |
 | Sentry | Haiku, medium |
 
-A named Sonnet in a duo selects a sergeant who watches on its own wakes. Keep Haiku for a Claude sentry. Apply the admiral’s actual model and effort choices to other seats. Check `get_session` on self before staffing. A child cannot exceed its parent’s model or starting effort. Ask for the required parent capacity if unavailable. Confirm the child’s effective settings. Where supported, `set_session_effort` changes effort for its next turn.
+Check `get_session` on self before staffing. A child cannot exceed its parent’s model or starting effort. Ask for the required parent capacity if unavailable (or have the admiral start that seat when the host allows). Confirm the child’s effective settings. Where supported, `set_session_effort` changes effort for its next turn.
 
 On a requested formation in Constellation, turn off the Claude Docs connector for formation sessions before spawning if the app offers `set_session_connector_enabled`. Inherit the permission mode. Use `start_session` with fresh context, name, model, effort and the one-line seat message (`formation seat <seat> <room>`), on the admiral’s own initiating turn. Shared-checkout seats use no worktree.
 

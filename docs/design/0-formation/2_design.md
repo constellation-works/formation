@@ -2,7 +2,7 @@
 title: "Design: formations composed from units"
 owner: claude
 created_date: 2026-11-16
-updated_date: 2026-12-06
+updated_date: 2026-12-10
 status: Draft
 feature: 0-formation
 doc_role: design
@@ -43,10 +43,11 @@ needs to vary (see [Chain of command](#chain-of-command)).
 
 ## Ranks
 
-A rank fixes a session's model and effort. It does not fix its duty: the captain hands out
-duties as orders.
+A rank names a duty; the captain hands out duties as orders. No role is bound to a model: the
+model column below is an example line-up used only when neither the order nor the house file
+names one ([formation-scale §9](../formation-scale/2_design.md#9-no-role-is-bound-to-a-model)).
 
-| Rank | Name | Model, effort | Replaces | Work | Record |
+| Rank | Name | Example model, effort | Replaces | Work | Record |
 |---|---|---|---|---|---|
 | admiral | None: a person, never a session | None | the person the skill called "the operator" | Gives the formation order and is the only one who settles what the authority table reserves | None |
 | chief | `0-chief` | Fable or Opus, high | lead, manager | Staffs the units, keeps the roster, is the first stop for every captain's questions and blockers, and is Daniel's design partner | Its assignment in `ws_constellation` |
@@ -55,7 +56,7 @@ duties as orders.
 | lieutenant | `<ws>-1-lt` | Opus, medium | implementer, reviewer | Whatever needs the big model: implementation outside the drains, root-cause analysis, debugging, PR rescue, review | The Orbit task it claims or is ordered onto |
 | sergeant | `<ws>-1-sgt` | Sonnet, medium | resolver | Routine work: triage, re-runs, rebases, pilot warnings and holds, stuck PRs, and in a squad the mechanical red-CI fixes | A comment on each task it touches |
 | sentry, on request | `<ws>-1-sentry` | Haiku, medium | watcher | Dispatches incoming items to the appropriate sergeant or lieutenant in its squad | See the [open dispatcher question](references/network.md#open-questions) |
-| specialist | `1-spec-<subject>` | Sonnet, medium, unless Daniel names another | reviewer, in part | Answers asks on one subject from any captain; never acts ([Specialists](#specialists)) | None: a comment on the task an ask names |
+| specialist | `1-spec-<subject>` | Sonnet, medium | reviewer, in part | Answers asks on one subject from any captain; never acts ([Specialists](#specialists)) | None: a comment on the task an ask names |
 
 The optional dispatcher in this draft is not the shipped sentry role. Until this draft is
 approved, use the [sentry guide](../../../plugin/skills/formation/references/role-sentry.md),

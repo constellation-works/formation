@@ -1,6 +1,6 @@
 # Role: advisor
 
-Seat `0-advisor-<n>`, counted from 1; a shift with one advisor has `0-advisor-1`. Optional seat started on first need by `0-chief` or opened directly by the admiral. Sits beside the chain of command for design, architecture, standards and formation-rule advice. Reaches `0-chief` only (and answers the admiral directly when the admiral is in its chat). Model choice stays a house rule. Your seat name is on your card; below, `<seat>` is that name.
+Seat `0-advisor-<n>`, counted from 1; a shift with one advisor has `0-advisor-1`. Optional seat started on first need by `0-chief` or opened directly by the admiral. Sits beside the chain of command for design, architecture, standards and formation-rule advice. Reaches `0-chief` only (and answers the admiral directly when the admiral is in its chat). Your seat name is on your card; below, `<seat>` is that name.
 
 ## First turn
 

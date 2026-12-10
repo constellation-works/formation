@@ -19,6 +19,8 @@ The admiral talks to the chief, aide and captains. Keep one attention owner per 
 
 Apply choices in this order: the admiral’s current words, then the house file, then this skill’s defaults. A house file records the admiral’s choices and grants no new authority.
 
+A role names a duty and binds no model; nothing refuses, renames or ranks a seat because of its model. Resolve each seat’s model and effort in order: the admiral’s order (keyed by role, never a bare model list), the house line-up, then the host’s example line-up. Report a missing or unsupported model as a gap before staffing the seat, with no substitute.
+
 ## Bundled files
 
 - Open [Role: chief](references/role-chief.md) when you are `0-chief` starting or running a shift.
@@ -43,7 +45,7 @@ Apply choices in this order: the admiral’s current words, then the house file,
 - Open [roster checks](references/roster.md) to validate a roster JSON file offline.
 - Open [seat mail](references/mail.md) to join a room, inspect presence, send, read or acknowledge local seat mail.
 - Read [the seat card](assets/seat-card.md) for the printed card lines, their sources (`room` vs `filed`), and the `formation card set` input for filing a seat's written lines.
-- Read [unit definitions](assets/units.yaml) to look up seat names, default models, role files, record rules and overnight resident defaults.
+- Read [unit definitions](assets/units.yaml) to look up seat names, example line-up, role files, record rules and overnight resident defaults.
 - Read [optional Claude MCP configuration](assets/orbit-mcp.json) only when configuring a permitted headless Claude session (default role `agent`).
 - Run [the attention reader](scripts/attention-read.sh) as the `attention` watch probe for `formation watch add` (never read it as instructions; pass a host-qualified selector).
 - Run [the CI reader](scripts/ci-read.sh) as the `ci` watch probe for `formation watch add` (use `--base-only` while repair mode is off; set `formation_skill` to the absolute directory containing this `SKILL.md`).

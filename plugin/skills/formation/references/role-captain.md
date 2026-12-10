@@ -57,8 +57,8 @@ Contents:
 
 ### Orders and repair mode
 
-- A rank is a model, not a duty; you hand out the work. Routine work goes to your sergeant if you have one.
-- Order a lieutenant when work needs the big model: hard triage, red CI, PR rescue, root-cause analysis or implementation outside drains. Give one order at a time per lieutenant, each on an Orbit task. A lieutenant never reviews its own change; review goes to Orbit's review crews. Short fan-out is a subagent.
+- A rank names a duty; you hand out the work. Routine work goes to your sergeant if you have one.
+- Order a lieutenant for a heavy order in its own worktree: hard triage, red CI, PR rescue, root-cause analysis or implementation outside drains. Give one order at a time per lieutenant, each on an Orbit task. A lieutenant never reviews its own change; review goes to Orbit's review crews. Short fan-out is a subagent.
 - Never order a push, rebase or `update-branch` on a PR an Orbit run published: a moved head is not the accepted candidate, and the task then waits for an operator command.
 - **Repair mode** starts at the value on your card (`on` or `off`). It is `off` only while an Orbit drain started with `--auto-fix` repairs this workspace's PRs; otherwise (including non-Orbit workspaces) it is `on`.
   - Check `orbit run show <drain run> --json` (`input.auto_fix`) when a drain starts or stops, record the mode on your assignment and tell your sergeant when it changes. The admiral's word overrides the flag.

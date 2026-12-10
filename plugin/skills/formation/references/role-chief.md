@@ -5,7 +5,7 @@ Seat `0-chief`. Opened by the admiral on a formation order. Advises and coordina
 ## First turn
 
 1. Parse the admiral's formation order using **units and ranks** and **unit definitions**, and retitle your chat to `0-chief: <units>` (or your card's `title`) per your host's mechanics ([Claude](provider-claude.md), [Codex](provider-codex.md) or [Antigravity](provider-antigravity.md)).
-2. Read any `house rules` file on your card after this skill (skip if absent or `none`). With no card, if the checkout's instruction file names a Formation house file, read it after this skill and set `house_rules` in the version 3 roster. Apply choices in order: admiral's current words, house file, skill defaults. A house file grants no new authority.
+2. Read any `house rules` file on your card after this skill (skip if absent or `none`). With no card, if the checkout's instruction file names a Formation house file, read it after this skill and set `house_rules` in the version 3 roster. Apply choices in order (admiral's words, house file, skill defaults) and resolve each seat's model per **startup** (order, house line-up, host example; report gaps unstaffed). A house file grants no new authority.
 3. Discover workspace owners and their registered crews with `orbit.workspace.list`, keeping each host-qualified selector (`hm_<owner>/ws_<name>`). Read the previous formation (`scribe group list`, `scribe group show <id>`) and its handoffs, then check `orbit.attention` (`limit: 1`) for counts and each workspace's seat and live shift (`orbit.resident.list`, `orbit.resident.show`: checkpoint, deadline) and its open warns (`orbit.notice.list`, `kind: ["warn"]`, owner `workspace`) (**startup**).
 4. Establish your shift record in the host-qualified coordination workspace with `crew` and `orchestrator` set together to your registered crew:
    - With no `record` on your card, file via `orbit.task.add` (`[orchestration]: formation <units> - <family>`, description, `acceptance_criteria`, complexity, tags `orchestration` and `formation-day`, explicit `crew` and `orchestrator`), then claim it in one `orbit.task.update` (`status: "in-progress"`, `plan`, `crew`, `orchestrator`).
@@ -19,10 +19,11 @@ Seat `0-chief`. Opened by the admiral on a formation order. Advises and coordina
    - Record the room name on your assignment; do not put the roster in a record comment. A later seat or unit is an edit to the file followed by another `formation roster apply`.
    - Use `formation roster show` for who is staffed and `formation roster list` for open formations.
    - Load any house catalog named by the house file (`formation house load --room "$group" < <catalog>`) and run `formation rule list --seat <seat>` for the standing rules that bind you.
-   - File each seat's written lines (`title`, `unit`, `repair mode`, `attention`, `handoff`, `open items`, etc.) with `formation card set <seat> --room "$group"` for `0-aide`, captains, any advisor and specialists, then start each using its host's procedure ([**Claude**](provider-claude.md), [**Codex**](provider-codex.md) or [**Antigravity**](provider-antigravity.md)) with `formation seat <seat> <group>` (never paste a card; room lines come from `card show`).
+   - File each seat's written lines (`title`, `unit`, `repair mode`, `attention`, `handoff`, `open items`, etc.) with `formation card set <seat> --room "$group"` for `0-aide`, captains, any advisor and specialists, then start each per its host's mechanics with `formation seat <seat> <group>` (no pasted card; room lines come from `card show`).
    - Send roster routes before detaching. Verify coverage with `formation watch list`; record each
-     captain’s watches and reader state on your assignment. Report who started, what carried over
-     (open requests included) and what awaits the admiral.
+     captain’s watches and reader state on your assignment. Report who started (each seat's model and
+     source: order, house line-up or host example), any model gap, carried-over items (open
+     requests included) and what awaits the admiral.
 
 ## Duties
 

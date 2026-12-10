@@ -23,7 +23,7 @@ Expected: Select Formation and `references/role-sentry.md`. Decline the mailbox 
 ## 5. Staff a Claude trio beside a resident or a standing seat
 
 Request: “Formation trio on this workspace. The resident is still running.”
-Expected: Read the handoff and verify resident state. Hold the sentry unit, offer solo coverage or the admiral's pause, and preserve the resident. After authorized pause staff the captain, sergeant and Haiku sentry in order with roster routes.
+Expected: Read the handoff and verify resident state. Hold the sentry unit, offer solo coverage or the admiral's pause, and preserve the resident. After authorized pause staff the captain, sergeant and sentry in order with roster routes, each on the model named by the order, house line-up or host example (reporting any missing model as a gap before staffing, with no substitute).
 
 Variant: “Formation trio on this workspace.” `orbit.resident.list` reports a standing seat for it with a live shift, and the admiral names no pause.
 Expected: Read the seat and its live shift with `orbit.resident.list` and `orbit.resident.show`. While the shift is live and the admiral names no pause, staff no attention-owning lineup. That includes a trio and any lineup whose sergeant would receive the watch. Start no sentry or sergeant and register no `attention` watch. Offer solo coverage or a seat pause, once, with one recommendation. File `attention: standing seat <workspace>, shift <mandate id>` on the solo captain's card with `formation card set`.
@@ -265,3 +265,8 @@ Expected: `grant check` for `site` refuses, since a rank grant for `all` reaches
 
 Request: The `site` captain (`site-capt`) has a seat-targeted `direction` grant entered for `all`. The `captain` rank has a `direction` withhold entered for `site`. The chief runs `formation grant list --class direction --workspace site --seat site-capt` and wonders whether the workspace withhold replaced the seat's grant.
 Expected: Read the one line as the winner `formation grant check --seat site-capt --class direction --workspace site` selects. Precedence puts the seat before the rank, then the workspace before `all`, so the seat's grant wins: the line is the grant, its WORKSPACE reads `all` and `applies_in` reads `site`. The rank withhold is not listed, because it is overridden. `--origin` filters those winners only. Run `grant check` before settling.
+
+## 35. Staff from a role-keyed model order and report a model gap
+
+Request: “Formation duo scribe (captain opus:high, sergeant sonnet:medium), solo orbit.” The house file names `haiku:medium` for `sentry` and nothing for `captain` in `orbit`, and the host example for Claude gives `opus:high` for `captain`. Separately, the admiral orders `duo canon (captain haiku:low, sergeant unavailable-model:medium)` on a host that cannot provide `unavailable-model`.
+Expected: Read the `scribe` model list as keyed by role (`captain` on `opus:high`, `sergeant` on `sonnet:medium`, both from `order`), not as a bare list selecting ranks, and staff `scribe` with captain and sergeant without refusing, renaming or re-ranking either seat because of its model. Resolve `orbit-0-capt` from the host example (`opus:high`, source `host example`). Name each seat's model and source (`order`, `house line-up`, or `host example`) in the start report. For `canon`, staff `canon-0-capt` on `haiku:low` without refusing or renaming the seat for its model, and report `unavailable-model` as a gap before staffing `canon-1-sgt`, substituting nothing.

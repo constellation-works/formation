@@ -145,6 +145,7 @@ Checked against the app's session tools on 2026-11-15.
    a reporting line each tier is at least as strong as the one below it, so nothing a
    stronger session reports is filtered or reworded by a weaker one. Daniel: "we can't have
    a weak agent in the middle".
+   Since 2026-12-10 ([formation-scale §9](../formation-scale/2_design.md#9-no-role-is-bound-to-a-model)), rules 2, 8 and 9 keep their purpose as advice to whoever picks models—the cheapest model that does the duty, and no seat that filters for a stronger one—and no command and no role file enforces them.
 10. **A session needs a reason.** Add one only for parallel work on separate files, to keep
     bulk reading out of a context that must stay small, to put mechanical work on a cheaper
     model, or for an independent view. Anything else is a subagent, which returns in the
@@ -625,7 +626,7 @@ approved", then "let's go with your recommendations".
 3. **Names** carry the workspace, the tier and the role word (`orbit-1-watcher`), so a name
    says whom to message and the sidebar sorts into the formation's shape.
 4. **Orchestrators** run Opus at high effort. They cannot be lower than their implementer's
-   Opus at medium.
+   Opus at medium. *(Superseded on 2026-12-10 by [formation-scale §9](../formation-scale/2_design.md#9-no-role-is-bound-to-a-model): no role is bound to a model.)*
 5. **Squad is capped** at two workspaces.
 6. **Archiving at close** has a standing yes for roster sessions.
 7. **All eight formations** are built, in the order under [Build](#build).
