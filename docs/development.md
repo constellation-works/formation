@@ -1,18 +1,130 @@
 ---
 type: guide
-summary: Toolchain, the make gates to run before handoff, and how to refresh goldens and the feature board.
+summary: The one command to run before handoff, and what to run after a change to help or output, request routing, docs or the npm package.
 created_date: 2026-11-24
-updated_date: 2026-12-06
+updated_date: 2026-12-10
+last_validated: 2026-12-10
 ---
 
 # Development
 
-Use a Rust toolchain with Cargo, rustfmt and Clippy. The GitHub Actions workflow pins the CI toolchain and tool versions. The local gates also use jq, Python 3, cargo-nextest and cargo-deny.
+Before you hand off a change, run `make ci` from the repository root and make it pass; this page then says what else to run after each kind of change.
 
-Run `make ci` from the repository root. It checks formatting, crate dependencies, the architecture unit map, tests, stdout ownership, vendored standards, documentation, Clippy, dependency policy, CLI integration tests and output goldens. The `structure` gate runs the architecture-map check with the dependency direction, test-module, test-process and terminal guards. The test-process guard ratchets bare child spawns in `crates/formation/tests/` against the per-file baseline in `scripts/test-processes-baseline.txt`. After an intentional help or output change, run `make goldens UPDATE=1` and review the generated files. Regenerate the design board with `make feature-board` and the documentation index with `make docs-index`; `make docs-check` fails when either is stale. The request-routing table in the delegated-authority design comes from the `request_routing_golden` test: after a routing change run `make goldens UPDATE=1`, then `python3 scripts/check-request-routing-docs.py --write`; `make docs-check` fails when the design table differs from the golden. Cargo commands use the committed lockfile. CI runs on Linux and macOS.
+```sh
+make ci
+```
 
-The source-style integration test parses Rust files to check spacing, imports, names and line width alongside stable rustfmt and Clippy. Run it alone with `cargo test --locked -p formation --test source_style`. The store integration tests check names against the live SQLite schema.
+A **gate** is a check that must pass before handoff. `make ci` runs every gate, and it is what the CI workflow runs. Cargo commands in the Makefile use `--locked`, so a stale `Cargo.lock` fails the gate instead of being rewritten.
 
-The npm package under `npm/` needs Node.js, which `make ci` does not provision; its wrapper tests run a POSIX-sh stand-in for the native binary, and its installer tests replace downloads with a Node transport stand-in. The package has its own checks, which `make ci` does not run: `npm test --prefix npm` runs the fixture tests and `scripts/smoke-npm-install.sh --local-package-check` packs and drives the candidate. The `smoke npm install` workflow runs both on pull requests that touch `npm/`.
+Changes integrate on `agent-main`. Publishing a release is a separate decision by the operator; see [Releasing Formation](../RELEASING.md).
 
-Agent integration work targets `agent-main`. Release publication is a separate operator decision.
+## Contents
+
+- [Set up your machine](#set-up-your-machine)
+- [What `make ci` runs](#what-make-ci-runs)
+- [After a change to help or output](#after-a-change-to-help-or-output)
+- [After a change to request routing](#after-a-change-to-request-routing)
+- [After a change to docs](#after-a-change-to-docs)
+- [After a change to Rust source](#after-a-change-to-rust-source)
+- [After a change to the npm package](#after-a-change-to-the-npm-package)
+- [What CI adds](#what-ci-adds)
+
+## Set up your machine
+
+You need a Rust toolchain with Cargo, rustfmt and Clippy. `Cargo.toml` sets the minimum Rust version in `rust-version`. [ci.yml](../.github/workflows/ci.yml) pins the toolchain and the tool versions CI uses.
+
+| Tool | Used for | If it is missing |
+|---|---|---|
+| cargo-nextest | `make test` and `make goldens` | Locally a warning, then plain `cargo test`. That has no per-test timeouts and does not fail when no test matches. In CI the gate fails |
+| cargo-deny | `make deny`, the dependency policy | Locally a warning, and the check is skipped. In CI the gate fails |
+| jq | The crate dependency check in `make structure` | The check stops with an error. It is never skipped |
+| Python 3 | The doc and source-style scripts | The gate fails |
+| Node.js | The npm package only; `make ci` does not use it | You cannot run the npm checks |
+
+Install the two cargo tools with `cargo install cargo-nextest --locked` and `cargo install cargo-deny --locked`. GitHub Actions sets `CI=true`. Set it yourself to make a missing tool fail locally, as it does there.
+
+## What `make ci` runs
+
+`make ci` runs the gates below in this order. When one fails, run just that target to iterate.
+
+| Make target | What it checks |
+|---|---|
+| `fmt-check` | Rust formatting |
+| `structure` | Crate layering, source style and test hygiene. See the list below |
+| `standards-check` | The vendored standards in `docs/standards/` are unmodified |
+| `docs-check` | The README, the shipped skill, the routing table, the feature board and the docs index |
+| `ci-lint` | Clippy with warnings denied, then the dependency policy in cargo-deny |
+| `test` | All unit and integration tests, including the CLI tests, and doctests |
+| `goldens` | Help and output match their stored copies |
+
+`make ci-fast` runs the first four rows with no compile, plus two self-tests of the standards checks. It is enough for a change to docs only. Run `make ci` before handoff.
+
+`structure` runs these checks:
+
+- The architecture unit map matches the crates.
+- Crate dependencies follow the direction in [ARCHITECTURE.md](../ARCHITECTURE.md).
+- Every unit-test module is reachable.
+- The terminal guard confirms which code owns standard output.
+- The test-process guard counts bare child spawns in `crates/formation/tests/` against the per-file baseline in `scripts/test-processes-baseline.txt`.
+- The source-style checks cover what rustfmt cannot: line width, imports and singular module names.
+- No Orbit task ID, `ORB-` followed by digits, appears in a tracked file outside `docs/standards/`.
+
+## After a change to help or output
+
+A **golden** is the stored copy of a command's help or output that a test compares against. They live in `crates/formation/tests/goldens/`. After you change help text or output on purpose, regenerate them:
+
+```sh
+make goldens UPDATE=1
+```
+
+Then review every changed file with `git diff crates/formation/tests/goldens` before you commit. Without `UPDATE=1`, `make goldens` only compares and fails on a difference.
+
+## After a change to request routing
+
+Request routing decides which seat a request goes to. Its table in the [delegated-authority design](design/delegated-authority/2_design.md) is generated from a golden, so a routing change takes three steps:
+
+1. Run `make goldens UPDATE=1`. The `request_routing_golden` test rewrites `crates/formation/tests/goldens/output/request-routing.txt`.
+2. Run `python3 scripts/check-request-routing-docs.py --write`. It copies the golden into the design table.
+3. Run `make docs-check`. It fails when the table and the golden differ.
+
+[AGENTS.md](../AGENTS.md) lists the usage page, design and shipped skill to review with a routing change.
+
+## After a change to docs
+
+Every Markdown file in `docs/` and at the repository root, apart from the README and the agent files, opens with YAML frontmatter carrying `type` and a one-sentence `summary`. Follow these steps for each kind of edit:
+
+- **Edited a page:** set its `updated_date` to today. Never change `created_date`.
+- **Changed a page's title or `summary`, or added or removed a page:** run `make docs-index`. It regenerates `docs/INDEX.md`; do not edit that file by hand.
+- **Added a feature folder under `docs/design/`, or changed the `owner`, `next`, `stage` or `title` in a feature's `1_overview.md`:** run `make feature-board`. It regenerates `docs/design/FEATURES.md`.
+- **Then, always:** run `make docs-check`. It fails when the index or the board is stale.
+
+Do not edit `docs/standards/`. It is a read-only copy; `make standards-check` fails when it changes.
+
+## After a change to Rust source
+
+Run `make fmt` to format. The source-style checks cover what rustfmt cannot, such as line width and import grouping. `make structure` runs them, and so does this test on its own:
+
+```sh
+cargo test --locked -p formation --test source_style
+```
+
+The store tests also check that a new room's table names are singular, except `seats` and `messages`.
+
+## After a change to the npm package
+
+The package under `npm/` needs Node.js 18 or later, which `make ci` does not provision. `make ci` does not run its checks either, so run them yourself:
+
+```sh
+npm test --prefix npm
+scripts/smoke-npm-install.sh --local-package-check
+```
+
+The first command runs the fixture tests. Their wrapper tests use a POSIX-sh script in place of the native binary, and their installer tests replace downloads with a Node stand-in. The second command packs the package, installs it into a temporary prefix and drives it.
+
+The package version must equal the workspace version in `Cargo.toml`. Both commands check it.
+
+## What CI adds
+
+CI runs `make ci` on Linux and macOS, because path handling and file locking differ between them. It sets `STANDARDS_STRICT=1`, so a missing `docs/standards/` fails.
+
+The `smoke npm install` workflow runs on a pull request that touches `npm/`, its own workflow file, `Cargo.toml`, `examples/roster.json` or `scripts/smoke-npm-install.sh`. It runs the two commands above, then `scripts/smoke-npm-install.sh --self-test`, on Linux and macOS.
