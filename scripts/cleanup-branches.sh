@@ -20,7 +20,10 @@ if ! git worktree list --porcelain -z >"$inventory_dir/before"; then
     echo "cleanup-branches: failed to enumerate worktrees" >&2
     exit 1
 fi
-if ! branch_inventory=$(git for-each-ref --format '%(refname:short)' refs/heads/); then
+# Exact local names: lstrip drops only refs/heads/. %(refname:short) would
+# qualify a name shared with a tag (heads/main), which matches neither the
+# protection list nor the branch that git branch -D names.
+if ! branch_inventory=$(git for-each-ref --format '%(refname:lstrip=2)' refs/heads/); then
     echo "cleanup-branches: failed to enumerate branches" >&2
     exit 1
 fi
