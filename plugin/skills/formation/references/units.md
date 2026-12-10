@@ -8,7 +8,7 @@
 | squad | Captain, lieutenant, sergeant, sentry | Sentry reports to sergeant. Lieutenant starts on its first heavy order |
 | squad, repair mode off | Captain, lieutenant, sergeant | The sergeant receives the unit's watches and keeps its own wake ([running the shift](run.md)) |
 
-`formation` alone staffs chief and aide. `formation squad orbit, solo scribe` requests two units. `formation add duo site` adds a workspace. An order with no division names reads as above. `formation trio scribe` resizes the existing unit. `formation add specialist standards` requests a standing adviser. `formation-complete` applies to the chief’s shift or, in a captain’s chat, that unit.
+`formation` alone staffs chief and aide. `formation squad orbit, solo scribe` requests two units. `formation add duo site` adds a workspace. An order with no division names reads as above. `formation trio scribe` resizes the existing unit. `formation add specialist standards` requests a standing adviser. `formation-complete` applies to the chief’s shift (with divisions, a non-opening chief’s division only) or, in a captain’s chat, that unit.
 
 Read a model list after a unit as keyed by role: `duo scribe (captain <model>:<effort>, sergeant <model>:<effort>)`. A bare model list no longer selects ranks; a unit whose line-up departs from its definition says so in roles.
 
