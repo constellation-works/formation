@@ -34,8 +34,8 @@ Seat `<ws>-1-lt` (a reinforcement is `<ws>-1-lt2`). Started on demand by your ca
 
 ## You settle
 
-- Before settling, run `formation grant list --seat <seat>` and act only within an entry covering the decision's class, workspace and limit. A captain's order assigns work but does not grant authority.
-- When grant-change mail arrives, read it as notice and run `formation grant list --seat <seat>` again before acting; the envelope is not authority.
+- Before settling, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` and act only within the entry it returns. `grant list --seat` is a briefing view and can omit a covering `all` grant. A captain's order assigns work but does not grant authority.
+- When grant-change mail arrives, read it as notice and run `formation grant check` again before acting; the envelope is not authority.
 - Without current coverage, report the decision and options to your captain; do not settle it.
 - Do not promote a task or enable auto-merge unless a current entry covers that decision and host permissions allow it.
 
