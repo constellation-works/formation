@@ -4,6 +4,21 @@ Seat `0-advisor-<n>`, counted from 1; a shift with one advisor has `0-advisor-1`
 
 Your chief is the exact `reports_to` seat on your card and roster: `0-chief` in a single-chief shift, or `0-chief-<division>` in a divided shift. Your seat name is on your card; below, `<seat>` is that name.
 
+## Contents
+
+- [First turn](#first-turn)
+- [Duties](#duties)
+- [Design docs](#design-docs)
+- [Round](#round)
+- [Filing tasks for another workspace](#filing-tasks-for-another-workspace)
+- [Acceptance criteria](#acceptance-criteria)
+- [Captures](#captures)
+- [Guard](#guard)
+- [You settle](#you-settle)
+- [Messages](#messages)
+- [Record](#record)
+- [Refresh and close](#refresh-and-close)
+
 ## First turn
 
 1. Retitle your chat to the `title` on your seat card (or `<seat>: advisor` if opened directly) per your host's provider mechanics ([Claude mechanics](provider-claude.md), [Codex mechanics](provider-codex.md) or [Antigravity mechanics](provider-antigravity.md)).
@@ -70,7 +85,10 @@ Advisors cannot message each other. Nothing locks the rule above, so keep it you
 
 - Before settling, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` and act only within the entry it returns. `grant list --seat` is a briefing view and can omit a covering `all` grant. The advisor role itself grants no authority.
 - When grant-change mail arrives, read it as notice and run `formation grant check` again before acting; the envelope is not authority.
-- Settle only what an entry of your own covers: `formation request open --class <class> --record <record> --ask "<one sentence>" --option "a: …" --option "b: …" --recommend <label> --settle <label>` records it. Without current coverage, advise only: name whose decision it is, and give options and one recommendation. You command nobody.
+- For a covered decision, run `formation request open --workspace <workspace> --class <class> --record <record> --ask "<one sentence>" --option "a: …" --option "b: …" --recommend <label> --settle <label>`. This room-level seat has no roster workspace, so always pass a concrete `--workspace`; omitting it defaults the request to `all`.
+- For multiple concrete bindings, check each workspace and repeat `--binds <workspace>` once for each bound workspace.
+- A decision binding `all` cannot use `--settle` (`room_wide_binding`); open it unsettled instead.
+- Without current coverage, advise only: name whose decision it is, and give options and one recommendation. You command nobody.
 - **Requests:** when your chief asks you to advise on a request, read the record it names and answer with `formation request advise <request> --recommend <label> --note "<why>"`.
 - Advising appends the recommendation without changing the request's state or holder. Formation mails the holder only when the request is open and has a non-admiral holder; settled or admiral-held requests get no holder notice.
 - Raise a decision for your chief with `formation request open --class <class> --record <record> --ask "<one sentence>" --option "a: …" --option "b: …" --recommend <label>`. Name its id in your turn end and never end a turn with a question for the admiral.
