@@ -17,6 +17,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # One group per pull request, so a newer pull request run cancels the
+  # older one, queued or in progress. Every other run (a tag push, a
+  # manual run) gets its own group from the run id, so a release run is
+  # never cancelled and never waits on another run because of this group.
+  # (The draft job keeps its own group below.)
+  group: ${{ github.event_name == 'pull_request' &&
+    format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) ||
+    format('{0}-run-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build ${{ matrix.target }}

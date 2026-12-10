@@ -4,14 +4,62 @@ on:
   pull_request:
 permissions:
   contents: read
+concurrency:
+  # One group per pull request, so a newer pull request run cancels the
+  # older one, queued or in progress. Every other run (a branch push, a
+  # tag, a manual run) gets its own group from the run id, so it is never
+  # cancelled and never waits on another run because of this group.
+  group: ${{ github.event_name == 'pull_request' &&
+    format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) ||
+    format('{0}-run-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: true
 jobs:
-  ci:
-    strategy:
-      fail-fast: false
-      matrix:
-        # Both: path handling and file locking differ between them.
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+  changes:
+    # Decides from git whether a pull request is docs-only. A push always
+    # runs both jobs, so this only ever reports true for a pull request.
+    # No third-party action: the file list comes from git, which needs
+    # only contents: read.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.detect.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - id: detect
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -uo pipefail
+          docs_only=false
+          if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" && -n "${BASE_REF:-}" ]]; then
+            git fetch --no-tags origin "$BASE_REF" >/dev/null 2>&1 || true
+            if git rev-parse --verify --quiet "origin/$BASE_REF" >/dev/null; then
+              files="$(git diff --name-only "origin/$BASE_REF...HEAD" -- 2>/dev/null || true)"
+              if [[ -n "$files" ]]; then
+                docs_only=true
+                while IFS= read -r f; do
+                  [[ -z "$f" ]] && continue
+                  # docs/ is always docs-only; anywhere else only Markdown
+                  # counts, at the repository root or under npm/.
+                  # plugin/ counts as code: the binary embeds it.
+                  if [[ "$f" == docs/* ]]; then
+                    continue
+                  fi
+                  lower="${f,,}"
+                  if [[ "$lower" == *.md || "$lower" == *.markdown ]] && [[ "$f" != */* || "$f" == npm/* ]]; then
+                    continue
+                  fi
+                  docs_only=false
+                  break
+                done <<< "$files"
+              fi
+            fi
+          fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+  linux:
+    name: ci (ubuntu-latest)
+    runs-on: ubuntu-latest
     # A hard wall-clock bound outside the process (STD-03 R22); nextest's
     # per-test timeouts are the inner bound.
     timeout-minutes: 30
@@ -27,7 +75,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with: { toolchain: "1.96.0", components: "rustfmt, clippy" }
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+        with: { tool: "cargo-nextest@0.9.136,cargo-deny@0.19.9" }
+      - run: make ci
+  macos:
+    name: ci (macos-latest)
+    # A docs-only pull request needs no macOS runner: this job is skipped,
+    # never passed (STD-04 §R15: a skipped step is not a pass). Anything
+    # else runs, including a pull request whose files cannot be determined
+    # and every push; a failed detection also runs, rather than skipping.
+    needs: changes
+    if: ${{ needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true' }}
+    runs-on: macos-latest
+    # A hard wall-clock bound outside the process (STD-03 R22); nextest's
+    # per-test timeouts are the inner bound.
+    timeout-minutes: 30
+    env:
+      # In CI a missing docs/standards/ vendor is a failure, not a warning.
+      # (GitHub also sets CI=true, which makes a missing gate tool fail.)
+      STANDARDS_STRICT: "1"
+    # Every input is pinned to an immutable id (STD-05 R23): actions by full
+    # commit SHA (the tag in the comment is for humans and Dependabot), the
+    # toolchain by version, and each tool by version; install-action checks
+    # every download against the SHA-256 recorded in its manifest.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with: { toolchain: "1.96.0", components: "rustfmt, clippy" }
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b8f12e0 # v2.9.3
       - uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
         with: { tool: "cargo-nextest@0.9.136,cargo-deny@0.19.9" }
       - run: make ci
