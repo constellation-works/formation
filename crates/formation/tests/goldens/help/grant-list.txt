@@ -15,7 +15,9 @@ Options:
   -h, --help                   Print help
 
 Without a view option, lists every active grant and withhold recorded in the room.
-With `--seat` alone, lists what that seat settles now and where each line came from.
+With `--seat` alone, lists what that seat settles now and where each line came from. A room's
+only chief settles in `all`; with several chiefs, a chief's lines name each workspace staffed
+beneath it instead, its reach, and it settles nothing outside it.
 With `--by` or a filter (`--class`, `--workspace`, `--rank`, `--origin`), lists what each seat
 in the applied roster settles or has withheld, grouped by the `--by` axis (default `class`).
 A line's WORKSPACE is the workspace its grant was entered for, so a grant for `all` reads `all`;

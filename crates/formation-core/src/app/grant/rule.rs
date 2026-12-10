@@ -78,6 +78,29 @@ struct Precedence {
     id: i64,
 }
 
+/// Where a seat's rank grants and catalog defaults apply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Reach<'a> {
+    /// Every workspace in the room: a room's only chief, or a seat with no workspace.
+    Room,
+    /// The one workspace a staffed seat below chief sits in.
+    Workspace(&'a str),
+    /// The workspaces staffed beneath a chief in a room with more than one chief. Seat grants
+    /// to the chief are confined here too, and an empty set reaches nothing.
+    Division(BTreeSet<&'a str>),
+}
+
+impl Reach<'_> {
+    /// Whether a query for `workspace` falls inside this reach.
+    fn covers(&self, workspace: &str) -> bool {
+        match self {
+            Self::Room => true,
+            Self::Workspace(own) => *own == workspace,
+            Self::Division(staffed) => staffed.contains(workspace),
+        }
+    }
+}
+
 pub(super) fn refused(code: &'static str, message: impl Into<String>) -> Error {
     Error::new(Kind::Refused, code, Refusal(message.into()))
 }
@@ -235,16 +258,51 @@ pub(super) fn is_self_entered(grant: &GrantRecord, roster: &[RosterSeat]) -> boo
     }
 }
 
-/// The one workspace a seat's rank grants and defaults are confined to.
+/// Resolve where a seat's authority reaches.
 ///
-/// A chief serves the whole room, so its roster workspace (where it happens to sit) never
-/// narrows what its rank holds: `None` means every workspace.
-pub(super) fn scope_workspace(seat: &RosterSeat) -> Option<&str> {
-    if seat.role == Role::Chief.as_str() {
-        None
-    } else {
-        seat.workspace.as_deref()
+/// A room's only chief serves the whole room, so its roster workspace (where it happens to sit)
+/// never narrows what its rank holds. With several chiefs each reaches the workspaces of the
+/// seats whose `reports_to` chain leads to it; a literal `all` workspace is never part of it.
+pub(super) fn reach<'a>(seat: &'a RosterSeat, roster: &'a [RosterSeat]) -> Reach<'a> {
+    if seat.role != Role::Chief.as_str() {
+        return seat
+            .workspace
+            .as_deref()
+            .map_or(Reach::Room, Reach::Workspace);
     }
+    let chiefs = roster
+        .iter()
+        .filter(|other| other.role == Role::Chief.as_str())
+        .count();
+    if chiefs <= 1 {
+        return Reach::Room;
+    }
+    let staffed = roster
+        .iter()
+        .filter(|other| other.name != seat.name && reports_up_to(other, &seat.name, roster))
+        .filter_map(|other| other.workspace.as_deref())
+        .filter(|workspace| *workspace != ALL_WORKSPACES)
+        .collect();
+    Reach::Division(staffed)
+}
+
+/// Whether `seat`'s `reports_to` chain reaches the seat named `chief`, stopping on a loop.
+fn reports_up_to(seat: &RosterSeat, chief: &str, roster: &[RosterSeat]) -> bool {
+    let mut visited = BTreeSet::new();
+    let mut parent = seat.reports_to.as_deref();
+    while let Some(name) = parent {
+        if name == chief {
+            return true;
+        }
+        if !visited.insert(name) {
+            return false;
+        }
+        parent = roster
+            .iter()
+            .find(|other| other.name == name)
+            .and_then(|other| other.reports_to.as_deref());
+    }
+    false
 }
 
 pub(super) fn effective_for_seat(
@@ -253,7 +311,12 @@ pub(super) fn effective_for_seat(
     grants: &[GrantRecord],
     catalog: &[ClassSpec<'_>],
 ) -> EffectiveSeat {
-    let base_workspace = scope_workspace(seat).unwrap_or(ALL_WORKSPACES);
+    let reach = reach(seat, roster);
+    let base_workspaces: Vec<&str> = match &reach {
+        Reach::Room => vec![ALL_WORKSPACES],
+        Reach::Workspace(own) => vec![own],
+        Reach::Division(staffed) => staffed.iter().copied().collect(),
+    };
     let mut class_names: Vec<&str> = catalog.iter().map(|spec| spec.name).collect();
     let mut extra_classes = BTreeSet::new();
     for grant in grants {
@@ -267,20 +330,21 @@ pub(super) fn effective_for_seat(
     let mut withheld = Vec::new();
 
     for class_name in class_names {
-        let mut workspaces = Vec::new();
-        workspaces.push(base_workspace);
+        let mut workspaces = base_workspaces.clone();
         let mut extra_workspaces = BTreeSet::new();
         for grant in grants {
             if grant.revoked_at.is_some() || grant.class != class_name {
                 continue;
             }
-            if grant.workspace == ALL_WORKSPACES || grant.workspace == base_workspace {
+            if grant.workspace == ALL_WORKSPACES
+                || base_workspaces.contains(&grant.workspace.as_str())
+            {
                 continue;
             }
             let applies_extra = match grant.target_kind {
                 GrantTargetKind::Seat => grant.target == seat.name,
                 GrantTargetKind::Rank => {
-                    scope_workspace(seat).is_none() && grant.target == seat.role
+                    !matches!(reach, Reach::Workspace(_)) && grant.target == seat.role
                 }
             };
             if applies_extra {
@@ -290,7 +354,8 @@ pub(super) fn effective_for_seat(
         workspaces.extend(extra_workspaces);
 
         for workspace in workspaces {
-            let Some(winner) = evaluate_one(seat, class_name, workspace, roster, grants, catalog)
+            let Some(winner) =
+                evaluate_in(seat, &reach, class_name, workspace, roster, grants, catalog)
             else {
                 continue;
             };
@@ -310,6 +375,10 @@ pub(super) fn effective_for_seat(
     }
 }
 
+/// The entry that decides whether `seat` settles `class` in `query_workspace`, if any.
+///
+/// A chief in a room with several chiefs holds nothing outside its reach: no rank grant, seat
+/// grant, withhold or catalog default applies there.
 pub(super) fn evaluate_one(
     seat: &RosterSeat,
     class: &str,
@@ -318,10 +387,34 @@ pub(super) fn evaluate_one(
     grants: &[GrantRecord],
     catalog: &[ClassSpec<'_>],
 ) -> Option<EffectiveEntry> {
+    let reach = reach(seat, roster);
+    evaluate_in(
+        seat,
+        &reach,
+        class,
+        query_workspace,
+        roster,
+        grants,
+        catalog,
+    )
+}
+
+fn evaluate_in(
+    seat: &RosterSeat,
+    reach: &Reach<'_>,
+    class: &str,
+    query_workspace: &str,
+    roster: &[RosterSeat],
+    grants: &[GrantRecord],
+    catalog: &[ClassSpec<'_>],
+) -> Option<EffectiveEntry> {
+    if matches!(reach, Reach::Division(_)) && !reach.covers(query_workspace) {
+        return None;
+    }
     let mut best: Option<(Precedence, EffectiveEntry)> = None;
 
     if let Some(spec) = catalog.iter().find(|entry| entry.name == class)
-        && holds_catalog_default(seat, spec.default_holder, query_workspace, roster)
+        && holds_catalog_default(seat, reach, spec.default_holder, query_workspace, roster)
     {
         let precedence = Precedence {
             target_rank: 1,
@@ -348,7 +441,7 @@ pub(super) fn evaluate_one(
     }
 
     for grant in grants {
-        if !grant_matches(grant, seat, class, query_workspace) {
+        if !grant_matches(grant, seat, reach, class, query_workspace) {
             continue;
         }
         let precedence = grant_precedence(grant);
@@ -465,18 +558,17 @@ fn settle_lines(seat: &str, after: &EffectiveSeat) -> [String; 2] {
 
 fn holds_catalog_default(
     seat: &RosterSeat,
+    reach: &Reach<'_>,
     holder: DefaultHolder,
     query_workspace: &str,
     roster: &[RosterSeat],
 ) -> bool {
     match holder {
         DefaultHolder::Admiral | DefaultHolder::Nobody => false,
-        DefaultHolder::Role(role) => {
-            seat.role == role.as_str() && seat_default_workspace_matches(seat, query_workspace)
-        }
+        DefaultHolder::Role(role) => seat.role == role.as_str() && reach.covers(query_workspace),
         DefaultHolder::SergeantOrCaptain => {
             if seat.role == Role::Sergeant.as_str() {
-                seat_default_workspace_matches(seat, query_workspace)
+                reach.covers(query_workspace)
             } else if seat.role == Role::Captain.as_str() {
                 let Some(captain_ws) = seat.workspace.as_deref() else {
                     return false;
@@ -497,16 +589,10 @@ fn holds_catalog_default(
     }
 }
 
-fn seat_default_workspace_matches(seat: &RosterSeat, query_workspace: &str) -> bool {
-    match scope_workspace(seat) {
-        Some(seat_ws) => query_workspace == seat_ws,
-        None => true,
-    }
-}
-
 fn grant_matches(
     grant: &GrantRecord,
     seat: &RosterSeat,
+    reach: &Reach<'_>,
     class: &str,
     query_workspace: &str,
 ) -> bool {
@@ -522,13 +608,8 @@ fn grant_matches(
             if grant.target != seat.role {
                 return false;
             }
-            match scope_workspace(seat) {
-                Some(seat_ws) => {
-                    query_workspace == seat_ws
-                        && (grant.workspace == ALL_WORKSPACES || grant.workspace == seat_ws)
-                }
-                None => grant.workspace == ALL_WORKSPACES || grant.workspace == query_workspace,
-            }
+            reach.covers(query_workspace)
+                && (grant.workspace == ALL_WORKSPACES || grant.workspace == query_workspace)
         }
     }
 }

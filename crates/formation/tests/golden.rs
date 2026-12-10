@@ -1133,6 +1133,79 @@ fn grant_list_output() {
         .unwrap();
 }
 
+/// A room with two chiefs: each chief's seat list names the workspaces staffed beneath it where a
+/// room's only chief reads `all`.
+#[test]
+fn grant_list_divided_seat_output() {
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.path().to_str().unwrap().to_owned();
+    let cwd = std::fs::canonicalize(root.home()).unwrap();
+    for seat in ["0-chief-core", "0-chief-web"] {
+        in_room(&root, &cwd, &["mail", "join", seat, "--room", &room]);
+    }
+    let roster = serde_json::json!({
+        "version": 2,
+        "seats": [
+            {"name": "0-chief-core", "role": "chief", "workspace": "hq", "host": "claude-desktop"},
+            {"name": "0-chief-web", "role": "chief", "workspace": "hq", "host": "claude-desktop"},
+            {"name": "orbit-capt", "role": "captain", "workspace": "orbit",
+             "host": "codex-desktop", "reports_to": "0-chief-core"},
+            {"name": "scribe-capt", "role": "captain", "workspace": "scribe",
+             "host": "codex-desktop", "reports_to": "0-chief-core"},
+            {"name": "site-capt", "role": "captain", "workspace": "site",
+             "host": "codex-desktop", "reports_to": "0-chief-web"}
+        ],
+        "routes": []
+    });
+    let mut apply_cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    apply_cmd
+        .args(["roster", "apply", "--room", &room])
+        .current_dir(&cwd);
+    let applied = support::output_with_input(
+        &mut apply_cmd,
+        root.path(),
+        &serde_json::to_vec(&roster).unwrap(),
+    );
+    assert!(applied.status.success());
+    in_room(
+        &root,
+        &cwd,
+        &[
+            "grant",
+            "add",
+            "--room",
+            &room,
+            "--as",
+            "0-chief-web",
+            "--to",
+            "chief",
+            "--class",
+            "operator",
+            "--workspace",
+            "all",
+            "--for",
+            "day",
+            "--source",
+            "admiral chat 09:00",
+        ],
+    );
+    let seat = ["grant", "list", "--room", &room, "--seat", "0-chief-core"];
+    goldens
+        .check(
+            "output/grant-list-seat-divided.txt",
+            &in_room(&root, &cwd, &seat),
+        )
+        .unwrap();
+    let json = [&seat[..], &["--json"]].concat();
+    goldens
+        .check(
+            "output/grant-list-seat-divided.json",
+            &in_room(&root, &cwd, &json),
+        )
+        .unwrap();
+}
+
 #[test]
 fn house_and_rule_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));

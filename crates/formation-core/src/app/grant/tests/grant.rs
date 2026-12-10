@@ -668,3 +668,186 @@ fn a_house_entry_is_never_self_entered() {
     });
     assert!(!is_self_entered(&entry, &roster));
 }
+
+/// Two divisions: `0-chief-core` commands orbit (with a sergeant under its captain) and scribe;
+/// `0-chief-web` commands site. Nobody is staffed in `hq` or `docs`.
+fn divided_roster() -> Vec<RosterSeat> {
+    vec![
+        seat("0-chief-core", "chief", Some("hq"), None),
+        seat("0-chief-web", "chief", Some("hq"), None),
+        seat("orbit-capt", "captain", Some("orbit"), Some("0-chief-core")),
+        seat("orbit-sgt", "sergeant", Some("orbit"), Some("orbit-capt")),
+        seat(
+            "scribe-capt",
+            "captain",
+            Some("scribe"),
+            Some("0-chief-core"),
+        ),
+        seat("site-capt", "captain", Some("site"), Some("0-chief-web")),
+    ]
+}
+
+fn operator_grant(id: i64, kind: GrantTargetKind, target: &str, workspace: &str) -> GrantRecord {
+    make_grant(GrantSpec {
+        id,
+        effect: GrantEffect::Grant,
+        target_kind: kind,
+        target,
+        class: "operator",
+        workspace,
+        origin: GrantOrigin::Room,
+        entered_by: None,
+        entered_at: 10 + id,
+        entered_at_ns: 0,
+    })
+}
+
+fn settles_in(
+    seat: &RosterSeat,
+    class: &str,
+    roster: &[RosterSeat],
+    grants: &[GrantRecord],
+) -> Vec<String> {
+    ["orbit", "scribe", "site", "hq", "docs", "all"]
+        .into_iter()
+        .filter(|workspace| {
+            evaluate_one(seat, class, workspace, roster, grants, CATALOG)
+                .is_some_and(|entry| entry.effect == GrantEffect::Grant)
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+fn listed(
+    seat: &RosterSeat,
+    class: &str,
+    roster: &[RosterSeat],
+    grants: &[GrantRecord],
+) -> Vec<String> {
+    effective_for_seat(seat, roster, grants, CATALOG)
+        .settles
+        .into_iter()
+        .filter(|entry| entry.class == class)
+        .map(|entry| entry.workspace)
+        .collect()
+}
+
+#[test]
+fn a_chief_in_a_divided_room_settles_only_inside_its_reach() {
+    let roster = divided_roster();
+    let (core, web) = (&roster[0], &roster[1]);
+
+    // The catalog default `staffing` reaches each chief inside its own division.
+    assert_eq!(
+        settles_in(core, "staffing", &roster, &[]),
+        ["orbit", "scribe"]
+    );
+    assert_eq!(settles_in(web, "staffing", &roster, &[]), ["site"]);
+    assert_eq!(listed(core, "staffing", &roster, &[]), ["orbit", "scribe"]);
+    assert_eq!(listed(web, "staffing", &roster, &[]), ["site"]);
+
+    // A rank grant for `all` reaches every chief, each inside its own reach.
+    let rank_all = [operator_grant(1, GrantTargetKind::Rank, "chief", "all")];
+    assert_eq!(
+        settles_in(core, "operator", &roster, &rank_all),
+        ["orbit", "scribe"]
+    );
+    assert_eq!(settles_in(web, "operator", &roster, &rank_all), ["site"]);
+    assert_eq!(
+        listed(core, "operator", &roster, &rank_all),
+        ["orbit", "scribe"]
+    );
+    let entry = evaluate_one(core, "operator", "orbit", &roster, &rank_all, CATALOG).unwrap();
+    assert_eq!((entry.scope.as_str(), entry.grant_id), ("all", Some(1)));
+
+    // A rank grant for one workspace reaches only the chief whose division holds it.
+    let rank_site = [operator_grant(2, GrantTargetKind::Rank, "chief", "site")];
+    assert!(settles_in(core, "operator", &roster, &rank_site).is_empty());
+    assert_eq!(settles_in(web, "operator", &roster, &rank_site), ["site"]);
+    assert!(listed(core, "operator", &roster, &rank_site).is_empty());
+    assert_eq!(listed(web, "operator", &roster, &rank_site), ["site"]);
+
+    // A seat grant reaches that chief inside its reach, for `all` or for one workspace.
+    let seat_all = [operator_grant(
+        3,
+        GrantTargetKind::Seat,
+        "0-chief-core",
+        "all",
+    )];
+    assert_eq!(
+        settles_in(core, "operator", &roster, &seat_all),
+        ["orbit", "scribe"]
+    );
+    assert!(settles_in(web, "operator", &roster, &seat_all).is_empty());
+    let seat_other = [operator_grant(
+        4,
+        GrantTargetKind::Seat,
+        "0-chief-core",
+        "site",
+    )];
+    assert!(settles_in(core, "operator", &roster, &seat_other).is_empty());
+    assert!(listed(core, "operator", &roster, &seat_other).is_empty());
+
+    // A grant to the seat `0-chief` reaches nobody: no seat carries that name.
+    let bare = [operator_grant(5, GrantTargetKind::Seat, "0-chief", "all")];
+    for seat in &roster {
+        assert!(
+            settles_in(seat, "operator", &roster, &bare).is_empty(),
+            "{}",
+            seat.name
+        );
+    }
+
+    // Ranks below chief are unchanged.
+    let captain_all = [operator_grant(6, GrantTargetKind::Rank, "captain", "all")];
+    assert_eq!(
+        settles_in(&roster[2], "operator", &roster, &captain_all),
+        ["orbit"]
+    );
+    assert_eq!(
+        settles_in(&roster[5], "operator", &roster, &captain_all),
+        ["site"]
+    );
+    let captain_seat = [operator_grant(7, GrantTargetKind::Seat, "site-capt", "all")];
+    assert_eq!(
+        settles_in(&roster[5], "operator", &roster, &captain_seat),
+        ["orbit", "scribe", "site", "hq", "docs", "all"]
+    );
+}
+
+#[test]
+fn a_chief_with_nobody_beneath_it_reaches_nothing() {
+    let mut roster = divided_roster();
+    roster.retain(|seat| seat.name != "site-capt");
+    let web = &roster[1];
+    let rank_all = [operator_grant(1, GrantTargetKind::Rank, "chief", "all")];
+    assert!(settles_in(web, "operator", &roster, &rank_all).is_empty());
+    assert!(settles_in(web, "staffing", &roster, &[]).is_empty());
+    let listed = effective_for_seat(web, &roster, &rank_all, CATALOG);
+    assert!(listed.settles.is_empty() && listed.withheld.is_empty());
+}
+
+#[test]
+fn a_rooms_only_chief_still_reaches_the_whole_room() {
+    let mut roster = divided_roster();
+    roster.retain(|seat| seat.name != "0-chief-web");
+    let core = &roster[0];
+    let rank_all = [operator_grant(1, GrantTargetKind::Rank, "chief", "all")];
+    assert_eq!(
+        settles_in(core, "operator", &roster, &rank_all),
+        ["orbit", "scribe", "site", "hq", "docs", "all"]
+    );
+    assert_eq!(listed(core, "operator", &roster, &rank_all), ["all"]);
+    assert_eq!(listed(core, "staffing", &roster, &[]), ["all"]);
+}
+
+#[test]
+fn a_reports_to_loop_ends_the_walk_without_reaching_the_chief() {
+    let mut roster = divided_roster();
+    roster.push(seat("loop-a", "captain", Some("docs"), Some("loop-b")));
+    roster.push(seat("loop-b", "captain", Some("docs"), Some("loop-a")));
+    assert_eq!(
+        settles_in(&roster[0], "staffing", &roster, &[]),
+        ["orbit", "scribe"]
+    );
+}

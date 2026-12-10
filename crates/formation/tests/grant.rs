@@ -2842,3 +2842,195 @@ fn a_staffed_seats_seat_wildcard_rows_appear_under_workspace_all_as_grant_check_
         "{all_view}"
     );
 }
+
+/// Two chiefs: `0-chief-core` commands orbit and scribe, `0-chief-web` commands site. Nobody is
+/// staffed in `hq`, where both chiefs sit.
+fn divided_room() -> (TempRoot, String) {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.path().join("room").to_str().unwrap().to_owned();
+    for seat in ["0-chief-core", "0-chief-web", "orbit-capt", "site-capt"] {
+        ok_json(&root, &["mail", "join", seat, "--room", &room], &[]);
+    }
+    apply_roster(
+        &root,
+        &room,
+        &json!({
+            "version": 2,
+            "seats": [
+                {"name": "0-chief-core", "role": "chief", "workspace": "hq",
+                 "host": "claude-desktop"},
+                {"name": "0-chief-web", "role": "chief", "workspace": "hq",
+                 "host": "claude-desktop"},
+                {"name": "orbit-capt", "role": "captain", "workspace": "orbit",
+                 "host": "codex-desktop", "reports_to": "0-chief-core"},
+                {"name": "scribe-capt", "role": "captain", "workspace": "scribe",
+                 "host": "codex-desktop", "reports_to": "0-chief-core"},
+                {"name": "site-capt", "role": "captain", "workspace": "site",
+                 "host": "codex-desktop", "reports_to": "0-chief-web"}
+            ],
+            "routes": []
+        }),
+    );
+    (root, room)
+}
+
+/// The workspaces among orbit, scribe, site, hq and `all` where `grant check` lets `seat` settle
+/// `class`; every other one must refuse with `not_authorized`.
+fn checked_in(root: &TempRoot, room: &str, seat: &str, class: &str) -> Vec<&'static str> {
+    let mut allowed = Vec::new();
+    for workspace in ["orbit", "scribe", "site", "hq", "all"] {
+        let args = [
+            "grant",
+            "check",
+            "--room",
+            room,
+            "--seat",
+            seat,
+            "--class",
+            class,
+            "--workspace",
+            workspace,
+        ];
+        let out = run_bin(root, &args, &[]);
+        if out.status.success() {
+            allowed.push(workspace);
+        } else {
+            let doc: Value = serde_json::from_slice(&out.stderr).unwrap();
+            assert_eq!(doc["code"], "not_authorized", "{seat} {workspace}: {doc}");
+        }
+    }
+    allowed
+}
+
+fn add_operator(root: &TempRoot, room: &str, to: &str, workspace: &str) -> String {
+    let added = ok_json(
+        root,
+        &[
+            "grant",
+            "add",
+            "--as",
+            "orbit-capt",
+            "--room",
+            room,
+            "--to",
+            to,
+            "--class",
+            "operator",
+            "--workspace",
+            workspace,
+            "--source",
+            "admiral chat",
+        ],
+        &[],
+    );
+    added["id"].to_string()
+}
+
+fn revoke(root: &TempRoot, room: &str, id: &str) {
+    ok_json(
+        root,
+        &["grant", "revoke", id, "--room", room, "--as", "orbit-capt"],
+        &[],
+    );
+}
+
+#[test]
+fn a_chief_in_a_divided_room_settles_only_where_it_is_staffed_beneath() {
+    let (root, room) = divided_room();
+    let (core, web) = ("0-chief-core", "0-chief-web");
+
+    // The catalog default `staffing`.
+    assert_eq!(
+        checked_in(&root, &room, core, "staffing"),
+        ["orbit", "scribe"]
+    );
+    assert_eq!(checked_in(&root, &room, web, "staffing"), ["site"]);
+
+    // A rank grant for `all`.
+    let id = add_operator(&root, &room, "chief", "all");
+    assert_eq!(
+        checked_in(&root, &room, core, "operator"),
+        ["orbit", "scribe"]
+    );
+    assert_eq!(checked_in(&root, &room, web, "operator"), ["site"]);
+    let listed = ok_json(
+        &root,
+        &["grant", "list", "--room", &room, "--seat", core, "--json"],
+        &[],
+    );
+    let operator: Vec<&str> = listed["settles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["class"] == "operator")
+        .map(|entry| entry["workspace"].as_str().unwrap())
+        .collect();
+    assert_eq!(operator, ["orbit", "scribe"], "{listed}");
+    let by_class = ok_json(
+        &root,
+        &[
+            "grant", "list", "--room", &room, "--class", "operator", "--rank", "chief", "--json",
+        ],
+        &[],
+    );
+    let applies: Vec<(&str, &str, &str)> = by_class["groups"][0]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["seat"].as_str().unwrap(),
+                entry["workspace"].as_str().unwrap(),
+                entry["applies_in"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        applies,
+        [
+            (core, "all", "orbit"),
+            (core, "all", "scribe"),
+            (web, "all", "site")
+        ]
+    );
+    revoke(&root, &room, &id);
+
+    // A rank grant for one workspace.
+    let id = add_operator(&root, &room, "chief", "site");
+    assert!(checked_in(&root, &room, core, "operator").is_empty());
+    assert_eq!(checked_in(&root, &room, web, "operator"), ["site"]);
+    revoke(&root, &room, &id);
+
+    // A seat grant to one chief, and one to the seat `0-chief` nobody holds.
+    let id = add_operator(&root, &room, core, "all");
+    assert_eq!(
+        checked_in(&root, &room, core, "operator"),
+        ["orbit", "scribe"]
+    );
+    assert!(checked_in(&root, &room, web, "operator").is_empty());
+    revoke(&root, &room, &id);
+    let refused = err_code(
+        &root,
+        &[
+            "grant",
+            "add",
+            "--as",
+            "orbit-capt",
+            "--room",
+            &room,
+            "--to",
+            "0-chief",
+            "--class",
+            "operator",
+            "--source",
+            "admiral chat",
+        ],
+        &[],
+    );
+    assert_eq!(refused, "unknown_holder");
+
+    // A captain keeps its own workspace.
+    let id = add_operator(&root, &room, "captain", "all");
+    assert_eq!(checked_in(&root, &room, "site-capt", "operator"), ["site"]);
+    revoke(&root, &room, &id);
+}

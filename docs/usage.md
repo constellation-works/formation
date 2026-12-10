@@ -84,6 +84,12 @@ formation grant list
 formation grant revoke 3
 ```
 
+A room's only chief settles its grants in every workspace. With more than one chief, each chief settles only inside its reach: the workspaces of the seats whose `reports_to` chain leads to it. That holds for a grant to the rank `chief`, for `all` or one workspace, for a grant to one chief's seat, and for the `staffing` default. No chief settles in a workspace nobody is staffed beneath it in; that decision stays yours. `grant list --seat <chief>` lists the workspaces of its reach where a room's only chief shows `all`, and `grant check` refuses the rest. Captains and the seats under them are unchanged.
+
+```sh
+formation grant check --seat 0-chief-core --class staffing --workspace site   # refused: site is another chief's
+```
+
 `grant list` shows what is entered. To see who settles what, ask by class, workspace, seat, rank or origin. A grant you entered for `all` reads `all` on every seat it reaches:
 
 ```sh

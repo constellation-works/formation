@@ -30,14 +30,14 @@ A house file can name the current version 2 house catalog, which holds standing 
 - A file cannot remove or change a catalog class, grant `grant` or `credentials`, or name an unknown version; the load is refused whole. A nonempty `remove_classes` list is refused the same way, even one naming a house class: omit the class from the file to withdraw it. Omission does not end a day grant that names the class; the day grant still covers it.
 - `formation grant add` makes day grants only, and `grant revoke` refuses a house entry: change the file and load it again.
 
-The chief's catalog default is `staffing`. It settles that class; settle anything else only when `grant check` confirms its class, workspace and limit. The advisor, aide, lieutenant, sergeant, sentry and specialist likewise settle only decisions `grant check` allows them. A captain checks the decision's workspace instead of relying on a fixed rank row or the seat summary; defaults are included.
+The chief's catalog default is `staffing`. It settles that class inside its reach; settle anything else only when `grant check` confirms its class, workspace and limit. The advisor, aide, lieutenant, sergeant, sentry and specialist likewise settle only decisions `grant check` allows them. A captain checks the decision's workspace instead of relying on a fixed rank row or the seat summary; defaults are included.
 
 The effective list applies the most specific matching entry: a seat entry before a rank entry, a workspace entry before `all`, then room before house file before catalog. When entries otherwise match, the later one wins; entries entered at the same time resolve to a withhold over a grant.
 
 The three forms of `formation grant list` differ:
 
 - With no option, it lists the active grant and withhold entries, including who entered each and their source.
-- `formation grant list --seat <seat>` with no other option is the seat list: what that seat settles and what is withheld, each line under the workspace the seat settles it in (a grant entered for `all` shows under the staffed workspace, such as `orbit` for `orbit-capt`, or `all` for a chief). It is a briefing view and does not decide a workspace. Run it again after grant-change mail: the envelope is a notice to refresh, not authority itself; run `grant check` before acting.
+- `formation grant list --seat <seat>` with no other option is the seat list: what that seat settles and what is withheld, each line under the workspace the seat settles it in (a grant for `all` shows under `orbit` for `orbit-capt`, `all` for a room's only chief, or each workspace of a chief's reach). It is a briefing view and does not decide a workspace. Run it again after grant-change mail: the envelope is a notice to refresh, not authority itself; run `grant check` before acting.
 - Any of `--by`, `--class`, `--workspace`, `--rank` or `--origin` gives the grouped view described below, with or without `--seat`; a `--seat` passed alongside them narrows that view to the one seat.
 
 `--json` or `FORMATION_FORMAT=json` selects JSON on success; application refusals after argument parsing are JSON on stderr. In automatic mode, piped refusals are also JSON on stderr, while terminal refusals are plain text. `FORMATION_FORMAT=human` gives plain refusals even through a pipe. Nonempty non-JSON lists print a table on terminal or pipe. An empty non-JSON list succeeds with empty stdout and a diagnostic on stderr; JSON mode emits empty results as JSON.
@@ -47,12 +47,13 @@ To see who settles a class, start from the class instead of the seat. Each line 
 - `formation grant list --class <class>` lists each seat that settles the class or has it withheld.
 - `--by class` does that for every class at once and lists a class nobody settles with its default holder.
 - `--by workspace`, `--by seat`, `--by rank` and `--by origin` group the same lines by another axis; `--workspace`, `--rank`, `--seat` and `--origin` narrow them. `--json` gives the same groups.
-- A grant entered for `all` shows as `all` on each seat it reaches; `applies_in` in the JSON names the workspace that seat settles it in. A chief serves the room, so its `applies_in` is `all` unless an entry exists for that workspace; then it is the workspace the winning row was evaluated in.
+- A grant entered for `all` shows as `all` on each seat it reaches; `applies_in` in the JSON names the workspace that seat settles it in. A room's only chief serves the room, so its `applies_in` is `all` unless an entry exists for that workspace; then it is the workspace the winning row was evaluated in.
+- With more than one chief in the room, a chief's reach is the workspaces of the seats whose `reports_to` chain leads to it. Its rank grants, seat grants and `staffing` default apply only there, so `applies_in` names each workspace of the reach and `grant check` refuses the rest. A grant to the seat `0-chief` then reaches nobody.
 - With `--workspace`, each seat shows one winner per class, as `grant check` decides it: seat before rank, then workspace before `all`.
 - A staffed seat's grant for `all` shows in the filtered workspace with `applies_in` set to it, keeps `all` as its workspace, and still beats a rank withhold entered for that workspace. A rank grant for `all` reaches a captain only in its own workspace.
-- A chief's grant for `all` is a room-wide row: it stays with `applies_in` `all` under any `--workspace`, staffed or not, until something is entered for that workspace.
+- A room's only chief's grant for `all` is a room-wide row: it stays with `applies_in` `all` under any `--workspace`, staffed or not, until something is entered for that workspace.
 - Once the chief has an entry for the workspace, the list shows the winner `grant check` selects there: that entry if it wins, otherwise the same wildcard grant, with `workspace` `all`, the same grant ID and `applies_in` set to the workspace. A seat-targeted `all` grant still beats a rank withhold for the workspace, so the withhold changes `applies_in` without removing the grant.
-- A `--workspace` no seat is staffed in is accepted: it lists a staffed seat's grant for `all` with `applies_in` set to that workspace; a chief's row has `applies_in` `all` only while the chief has no entry for that workspace.
+- A `--workspace` no seat is staffed in is accepted: it lists a staffed seat's grant for `all` with `applies_in` set to that workspace; a room's only chief's row has `applies_in` `all` only while it has no entry for that workspace.
 - `--origin` filters those winners.
 
 One such call shows a class across the room; do not run `--seat` once per seat to find it.

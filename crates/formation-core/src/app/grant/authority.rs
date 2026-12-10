@@ -234,7 +234,8 @@ pub(super) fn authority_list(
 /// A seat's `all` row and its workspace-specific row are separate evaluations. Where the
 /// workspace has its own row it is the one `grant check` selects, so the `all` row for that class
 /// is dropped before any other filter can leave the overridden row standing. Only a seat whose
-/// `scope_workspace` is `None` (a chief or an unstaffed seat) holds genuine room-wide `all` rows;
+/// reach is the whole room (a room's only chief or an unstaffed seat) holds genuine room-wide
+/// `all` rows; a chief in a room with several chiefs lists one row per workspace in its reach;
 /// a staffed seat assigned a literal workspace — even `"all"` — is confined to that workspace
 /// for defaults and rank grants, so for another filtered workspace its classes are evaluated the
 /// way `grant check` does and its literal `all` rows are not retained as room-wide authority.
@@ -257,7 +258,7 @@ fn resolve_in_workspace(
             .chain(effective.withheld)
             .collect();
     };
-    let room_wide = rule::scope_workspace(seat).is_none();
+    let room_wide = rule::reach(seat, roster) == rule::Reach::Room;
     let (mut settles, mut withheld) = (effective.settles, effective.withheld);
     let covered = |entry: &EffectiveEntry| {
         entry.workspace == workspace || (room_wide && entry.workspace == ALL_WORKSPACES)

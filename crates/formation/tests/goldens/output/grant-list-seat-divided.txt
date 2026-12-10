@@ -1,0 +1,5 @@
+CLASS     WORKSPACE  FROM     FLAGS         LIMIT
+staffing  orbit      catalog  -             -
+staffing  scribe     catalog  -             -
+operator  orbit      grant 1  self-entered  -
+operator  scribe     grant 1  self-entered  -
