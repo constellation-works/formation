@@ -31,6 +31,9 @@ pub(super) struct Open {
     /// Workspace the request concerns: `all` or one in the roster (default: your own).
     #[arg(long, value_name = "WORKSPACE")]
     workspace: Option<String>,
+    /// Workspace this decision binds. Repeat for each bound workspace (default: target workspace).
+    #[arg(long = "binds", value_name = "WORKSPACE")]
+    binds: Vec<String>,
     /// Open and settle with this option under your own authority.
     #[arg(long, value_name = "LABEL")]
     settle: Option<String>,
@@ -51,6 +54,7 @@ pub(super) fn run(
             recommendation: args.recommendation,
             blocking: args.blocking,
             workspace: args.workspace,
+            binds: args.binds,
             settle: args.settle,
         }),
         queue,

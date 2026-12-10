@@ -69,6 +69,7 @@ impl Mutation<'_> {
         rule::require_option(&options, &input.recommendation)?;
 
         let workspace = rule::workspace(self.actor, self.roster, input.workspace)?;
+        let binds = rule::binds(self.roster, &workspace, input.binds)?;
         let id = format!(
             "req-{}-{}",
             room_label(room),
@@ -88,6 +89,7 @@ impl Mutation<'_> {
             asker: self.actor.name.clone(),
             class: input.class,
             workspace,
+            binds,
             record,
             ask,
             options,
@@ -140,20 +142,40 @@ impl Mutation<'_> {
         option: String,
         note: Option<String>,
     ) -> Result<(), Error> {
-        let entry = grant::check_authority(
-            self.actor,
-            &request.class,
-            &request.workspace,
-            self.roster,
-            &self.tx.grants().active()?,
-            &self.tx.grants().house_classes()?,
-        )?;
+        let grants = self.tx.grants().active()?;
+        let house = self.tx.grants().house_classes()?;
+        let bound: &[String] = if request.binds.is_empty() {
+            std::slice::from_ref(&request.workspace)
+        } else {
+            &request.binds
+        };
+        let mut grant_id = None;
+        let mut limits: Vec<String> = Vec::new();
+        for workspace in bound {
+            let entry = grant::check_authority(
+                self.actor,
+                &request.class,
+                workspace,
+                self.roster,
+                &grants,
+                &house,
+            )?;
+            if grant_id.is_none() {
+                grant_id = entry.grant_id;
+            }
+            if let Some(limit) = entry.limit
+                && !limits.contains(&limit)
+            {
+                limits.push(limit);
+            }
+        }
         rule::require_option(&request.options, &option)?;
+        let limit = (!limits.is_empty()).then(|| limits.join("; "));
         request.state = RequestState::Settled(RequestSettlement {
             option,
             seat: self.actor.name.clone(),
-            grant_id: entry.grant_id,
-            limit: entry.limit,
+            grant_id,
+            limit,
             note: checked_note(note)?,
             source: None,
             entered_by: None,

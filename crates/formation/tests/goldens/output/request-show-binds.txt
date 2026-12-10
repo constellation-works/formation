@@ -1,0 +1,11 @@
+request   <bound request>, open
+holder    0-chief-app
+asker     app-captain
+class     design (app)
+binds     app, web
+record    shared-contract
+opened    00:00, updated 00:00
+ask       Share the contract across app and web?
+            a  Share it
+            b  Keep copies
+advice    asker recommends a

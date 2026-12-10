@@ -76,6 +76,8 @@ pub struct Request {
     pub class: String,
     /// Workspace in which the choice is made.
     pub workspace: String,
+    /// Workspaces bound by this decision, defaulting to the request's own workspace.
+    pub binds: Vec<String>,
     /// Pointer to the task, pull request or other record.
     pub record: String,
     /// One-sentence question.

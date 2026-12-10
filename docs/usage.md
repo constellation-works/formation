@@ -117,6 +117,8 @@ formation request settle <request> --option b --note 'Keep them separate'
 
 You can also answer in chat. The chief then records your answer with its source.
 
+A request names every workspace the decision binds with repeatable `--binds <workspace>` flags on `formation request open` (defaulting to the request's workspace, which defaults to the asker's own). `request settle` needs a covering grant in every bound workspace and refuses otherwise with `not_authorized`. When a request binds workspaces across two divisions, no chief reaches both, so the asker's chief holds it, asks each other bound chief to `request advise` on it, and passes it to you with every chief's recommendation on the record. `request show` prints a `binds` line when a request binds more than one workspace, and JSON output always includes `binds`.
+
 `request list` puts blocking requests first, newest first within each group. When the room has more than one chief, it adds a `CHIEF` column after `HOLDER`: the chief of the division the asker belongs to, read from the roster, so you know whose chat holds the context. `--chief <seat>` lists only the requests whose asker's chief is that seat, and combines with `--waiting`, `--settled-by` and `--since`. With one chief there is no `CHIEF` column, and `--chief` names that chief. An asker the roster no longer places under any chief shows `-`.
 
 ```sh

@@ -29,6 +29,7 @@ struct Payload<'a> {
     chief: Option<&'a str>,
     class: &'a str,
     workspace: &'a str,
+    binds: &'a [String],
     record: &'a str,
     ask: &'a str,
     options: &'a [RequestOption],
@@ -65,6 +66,7 @@ impl<'a> Payload<'a> {
             chief: None,
             class: &record.class,
             workspace: &record.workspace,
+            binds: &record.binds,
             record: &record.record,
             ask: &record.ask,
             options: &record.options,
@@ -205,6 +207,9 @@ fn write_detail(out: &mut impl Write, record: &Payload<'_>) -> io::Result<()> {
     }
     writeln!(out, "asker     {}", record.asker)?;
     writeln!(out, "class     {} ({})", record.class, record.workspace)?;
+    if record.binds.len() > 1 || matches!(record.binds, [only] if only != record.workspace) {
+        writeln!(out, "binds     {}", record.binds.join(", "))?;
+    }
     writeln!(out, "record    {}", record.record)?;
     writeln!(
         out,

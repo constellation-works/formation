@@ -62,4 +62,4 @@ Formation-day watch verification: compare each attention-owning captain’s watc
 | Record | Writes its summary with its division's measures and moves its record to review once its captains report review | Does so last, once every chief reports review |
 | Room | Tells the opening chief its division is closed | Asks which day grants to keep, closes the Scribe group and the roster (steps 5 and 9) |
 
-Take the measures above per division, and report each division's figures on its chief's record. Add one: requests that bound more than one division (not measured until `request open --binds` is built). The opening chief also records how many chiefs and advisors talked to the admiral in the shift, and how many requests waited on him and for how long.
+Take the measures above per division, and report each division's figures on its chief's record. Add one: requests that bound more than one division (from `binds` in `formation request list --json`). The opening chief also records how many chiefs and advisors talked to the admiral in the shift, and how many requests waited on him and for how long.

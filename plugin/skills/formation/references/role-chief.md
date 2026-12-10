@@ -59,18 +59,22 @@ Your advisors are the `0-advisor-<n>` seats on the roster; `formation roster sho
 
 ## Divisions
 
-This applies only when the order or house file names divisions ([units](units.md#divisions)). With none you are `0-chief`, the only chief. Every chief has role `chief`, reads this file and talks to the admiral directly. A chief other than the opening chief starts per [a divided start](start.md#a-divided-start).
+Applies only when the order or house file names divisions ([units](units.md#divisions)); otherwise you are `0-chief`. Every chief has role `chief`, reads this file and talks to the admiral. Non-opening chiefs start per [a divided start](start.md#a-divided-start).
 
-- **What you command** is your division and nothing else: all this file says, inside your reach (`commands:` on your card lists its workspaces). Chiefs are peers: none reports to another and nothing passes through two chiefs. A decision that binds workspaces in two divisions is the admiral's: pass it with one recommendation. Chiefs advising each other's requests is not built.
+- **What you command** is your division and nothing else: all this file says, inside your reach (`commands:` on your card lists its workspaces). Chiefs are peers: none reports to another and nothing passes through two chiefs.
+- **Across two divisions.** A request opened with `--binds <workspace>` across divisions is the admiral's:
+  1. The asker's chief holds it (`request settle` needs a grant in every bound workspace, so it is refused outside your reach).
+  2. Ask each other bound chief to `request advise` on it (appends advice and mails the holder, leaving state and holder unchanged).
+  3. Pass it to the admiral; he sees one request with each chief's recommendation.
 - **The opening chief** is the session the admiral typed the order in. It alone does the room's work, and has no say over the others and holds none of their requests:
   - Receives the order, settles the segmentation and starts the other chiefs.
-  - Opens the Scribe group and room, applies the roster, loads the house catalog and carries open requests over (`roster apply` and `house load` each replace the whole, so each has one writer).
+  - Opens the Scribe group and room, applies the roster, loads the house catalog and carries open requests (single writer for `roster apply` and `house load`).
   - Starts the aide and any specialist.
   - Closes the room once every chief reports its division closed.
-- **A line-up change** (a reinforcement, a resized unit) goes by message to the opening chief, which edits the roster and applies it. The limited apply, to the seats beneath the calling chief, is not built.
-- **Every chief talks to the admiral.** Present your own part of his queue: `formation request list --waiting admiral --chief <your seat>`. Bring requests, not relays: an event that needs nothing from him goes on your record. He may type in your chat: answer him there.
-  - His whole queue is the list without `--chief`; its `CHIEF` column says whose chat holds the context.
-  - Between asks his view is that list and his settlements since he last looked (`formation request list --settled-by admiral --since <RFC 3339 time>`).
+- **Line-up changes** (reinforcements, resizes) go by message to the opening chief to edit and apply the roster; chief-scoped apply is not built.
+- **Every chief talks to the admiral.** Present your queue (`formation request list --waiting admiral --chief <your seat>`). Bring requests, not relays; log events on your record. Answer him in your chat.
+  - Without `--chief` he sees the whole queue, with `CHIEF` naming whose chat holds context.
+  - Between asks he reads that list and `formation request list --settled-by admiral --since <RFC 3339 time>`.
 - **A grant to seat `0-chief`** reaches no one in a divided shift. A day grant to "the chief" names a chief or the rank.
 
 ## You settle
@@ -79,7 +83,7 @@ This applies only when the order or house file names divisions ([units](units.md
 - Before settling, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` and act only within the entry it returns. `grant list --seat` is a briefing view and can omit a covering `all` grant. The catalog default is `staffing`; further reach needs `grant check`.
 - When grant-change mail arrives, read it as notice and run `formation grant check` again before acting; the envelope is not authority.
 - Hold every request first. Every request a captain, an advisor or the aide opens names you as holder. Triage each in this order:
-  1. **Settle under a grant.** If `grant check` confirms the class, workspace and limit, run `formation request settle <request> --option <label> --note "<…>"`. The settlement cites the grant.
+  1. **Settle under a grant.** If `grant check` confirms the class, every bound workspace and limit, run `formation request settle <request> --option <label> --note "<…>"`. The settlement cites the grant.
   2. **Ask an advisor.** For a design, an architecture question or a conflict between units, when you have advisors, pick one by the routing table (**advisors**), message it to `advise` on the request, then weigh its recommendation.
   3. **Pass the rest** with one recommendation: `formation request pass <request> --recommend <label> --note "<…>"`. It moves to your `reports_to` parent when set, or to the admiral when you have no parent.
 - When the admiral becomes next holder, `formation request pass` puts the request in his mailbox and `formation request list --waiting admiral` (one record; settling from either settles it). With a `reports_to` parent, passing sends it there instead.

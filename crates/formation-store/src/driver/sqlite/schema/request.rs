@@ -24,3 +24,7 @@ pub(super) const CREATE: cw_sqlite::Step = cw_sqlite::Step::sql(
 pub(super) const HISTORY: cw_sqlite::Step = cw_sqlite::Step::sql(
     "ALTER TABLE room_request ADD COLUMN overturned TEXT NOT NULL DEFAULT '[]';",
 );
+
+/// Record every workspace a request binds.
+pub(super) const BINDS: cw_sqlite::Step =
+    cw_sqlite::Step::sql("ALTER TABLE room_request ADD COLUMN binds TEXT NOT NULL DEFAULT '[]';");

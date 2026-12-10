@@ -33,6 +33,8 @@ pub struct Open {
     pub blocking: bool,
     /// Target workspace: `all` or a workspace in the applied roster; absent keeps the asker's own.
     pub workspace: Option<String>,
+    /// Workspaces bound by this decision; empty defaults to the target workspace.
+    pub binds: Vec<String>,
     /// Option to settle with the caller's own authority, when opening and settling at once.
     pub settle: Option<String>,
 }
@@ -205,6 +207,7 @@ fn audit_change(change: &Change) -> AuditAction {
                     "workspace",
                     AuditInput::redacted_if(open.workspace.is_some()),
                 ),
+                ("binds", AuditInput::redacted_if(!open.binds.is_empty())),
                 ("settle", AuditInput::redacted_if(open.settle.is_some())),
             ],
         ),

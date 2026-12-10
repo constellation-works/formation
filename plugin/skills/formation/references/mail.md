@@ -70,9 +70,11 @@ When a non-chief seat cannot settle an ask, open a request instead of sending ma
 
 ```sh
 formation request open --class <class> --record <task-or-pull-request> \
-  --ask "<one sentence>" --option "a: …" --option "b: …" --recommend a [--blocking]
+  --ask "<one sentence>" --option "a: …" --option "b: …" --recommend a \
+  [--binds <workspace>]... [--blocking]
 ```
 
+- Repeat `--binds <workspace>` for every workspace the decision binds (defaults to the target workspace, or the asker's own). `request settle` requires a covering grant in every bound workspace and refuses otherwise with `not_authorized`. When a request binds workspaces across two divisions, the asker's chief holds it, each other bound chief runs `request advise`, and the holder passes it to the admiral.
 - Who holds the request, and what `request pass` does for a seat that holds one, is in the [request routing table](https://github.com/constellation-works/formation/blob/agent-main/docs/design/delegated-authority/2_design.md#request-routing-table). It comes from the CLI's behavior; do not infer a holder from a rank.
 - A routing refusal (`chief_required`, `chief_ambiguous`, `request_parent_not_chief` or `request_parent_required`) stores neither the request nor mail, and a refused `request pass` leaves the request and mail unchanged. For `request_parent_required`, set the seat's `"reports_to": "<parent-seat>"` in the version 2 roster, apply it with `formation roster apply --room <room> < roster.json`, then retry the refused command.
 - An authorized `--settle <option>` uses the asker's own effective authority, is not routed, and needs no parent.

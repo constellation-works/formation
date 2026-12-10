@@ -25,8 +25,14 @@ fn drop_hook_state(connection: &Connection) -> cw_sqlite::rusqlite::Result<()> {
     )
 }
 
+/// Undo the request-binds step, so the file matches release 27's schema.
+fn drop_request_binds(connection: &Connection) -> cw_sqlite::rusqlite::Result<()> {
+    connection.execute_batch("ALTER TABLE room_request DROP COLUMN binds;")
+}
+
 /// Undo the seat-card step, so the file matches release 26's schema.
 fn drop_cards(connection: &Connection) -> cw_sqlite::rusqlite::Result<()> {
+    drop_request_binds(connection)?;
     connection.execute_batch(
         "DROP TABLE seat_card_line;
          DROP TABLE seat_card;
@@ -547,6 +553,7 @@ fn upgrade_to_request_preserves_room_records() -> Result<(), Box<dyn std::error:
         asker: "chief".to_owned(),
         class: "design".to_owned(),
         workspace: "all".to_owned(),
+        binds: vec!["all".to_owned()],
         record: "change".to_owned(),
         ask: "Make the change?".to_owned(),
         options: vec![
@@ -949,5 +956,92 @@ fn a_release_twenty_six_room_reads_without_migrating_card_tables()
     let snapshot = store.read()?;
     assert_eq!(snapshot.roster().card_context(&seats[0])?.version, None);
     assert!(snapshot.cards().get("chief")?.is_none());
+    Ok(())
+}
+
+#[test]
+fn a_release_twenty_seven_request_reads_as_binding_its_own_workspace()
+-> Result<(), Box<dyn std::error::Error>> {
+    use formation_store::contract::{Request, RequestOption, RequestState};
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let store = Store::create(root.path())?;
+    let now = time::OffsetDateTime::from_unix_timestamp_nanos(120_000_000_001)?;
+    let legacy = Request {
+        id: "req-trial-old".to_owned(),
+        asker: "app-capt".to_owned(),
+        class: "design".to_owned(),
+        workspace: "app".to_owned(),
+        binds: vec!["app".to_owned()],
+        record: "task-1".to_owned(),
+        ask: "Ship it?".to_owned(),
+        options: vec![
+            RequestOption {
+                label: "a".to_owned(),
+                text: "Yes".to_owned(),
+            },
+            RequestOption {
+                label: "b".to_owned(),
+                text: "No".to_owned(),
+            },
+        ],
+        recommendation: "a".to_owned(),
+        blocking: false,
+        opened_at: now,
+        updated_at: now,
+        state: RequestState::Open {
+            holder: Some("chief".to_owned()),
+        },
+        advice: Vec::new(),
+        overturned: Vec::new(),
+    };
+    store.write(|tx| tx.requests().insert(&legacy))?;
+
+    let path = root.path().join("inbox.sqlite3");
+    let db = Connection::open(&path)?;
+    drop_request_binds(&db)?;
+    db.execute_batch("PRAGMA user_version = 27;")?;
+    drop(db);
+
+    // Read-only access at version 27 does not migrate and defaults binds to [workspace].
+    let before = std::fs::read(&path)?;
+    let snapshot = store.read()?;
+    let read_get = snapshot
+        .requests()
+        .get("req-trial-old")?
+        .ok_or("missing legacy request")?;
+    assert_eq!(read_get.binds, ["app"]);
+    let read_list = snapshot.requests().list()?;
+    assert_eq!(read_list.len(), 1);
+    assert_eq!(read_list[0].binds, ["app"]);
+    drop(snapshot);
+    assert_eq!(std::fs::read(&path)?, before);
+
+    // A write migrates to version 28: the pre-existing row keeps its default binding,
+    // and a new request stores multiple bound workspaces.
+    let multi = Request {
+        id: "req-trial-new".to_owned(),
+        binds: vec!["app".to_owned(), "web".to_owned()],
+        ..legacy
+    };
+    store.write(|tx| tx.requests().insert(&multi))?;
+
+    let snapshot = store.read()?;
+    assert_eq!(
+        snapshot
+            .requests()
+            .get("req-trial-old")?
+            .ok_or("missing legacy request after upgrade")?
+            .binds,
+        ["app"]
+    );
+    assert_eq!(
+        snapshot
+            .requests()
+            .get("req-trial-new")?
+            .ok_or("missing new request")?
+            .binds,
+        ["app", "web"]
+    );
     Ok(())
 }

@@ -12,13 +12,14 @@ use crate::error;
 use crate::error::Failure;
 
 const COLUMNS: &str = "id, asker, class, workspace, record, ask, options, recommendation,
-    blocking, opened_at, updated_at, holder, settlement, advice, overturned";
+    blocking, opened_at, updated_at, holder, settlement, advice, overturned, binds";
 
 /// Requests visible in a room snapshot.
 pub struct RequestRead<'a> {
     pub(crate) conn: &'a Connection,
     pub(crate) available: bool,
     pub(crate) history: bool,
+    pub(crate) binds: bool,
 }
 
 impl RequestRead<'_> {
@@ -27,13 +28,7 @@ impl RequestRead<'_> {
         if !self.available {
             return Ok(None);
         }
-        let columns = if self.history {
-            COLUMNS
-        } else {
-            "id, asker, class, workspace, record, ask, options, recommendation,
-             blocking, opened_at, updated_at, holder, settlement, advice, '[]'"
-        };
-        let query = format!("SELECT {columns} FROM room_request WHERE id = ?");
+        let query = format!("SELECT {} FROM room_request WHERE id = ?", self.columns());
         self.conn
             .query_row(&query, [id], decode)
             .optional()
@@ -45,19 +40,30 @@ impl RequestRead<'_> {
         if !self.available {
             return Ok(Vec::new());
         }
-        let columns = if self.history {
-            COLUMNS
-        } else {
-            "id, asker, class, workspace, record, ask, options, recommendation,
-             blocking, opened_at, updated_at, holder, settlement, advice, '[]'"
-        };
-        let query = format!("SELECT {columns} FROM room_request ORDER BY opened_at DESC, id");
+        let query = format!(
+            "SELECT {} FROM room_request ORDER BY opened_at DESC, id",
+            self.columns()
+        );
         let mut statement = self.conn.prepare(&query).map_err(error::sql)?;
         statement
             .query_map([], decode)
             .map_err(error::sql)?
             .collect::<Result<_, _>>()
             .map_err(error::sql)
+    }
+
+    fn columns(&self) -> &'static str {
+        match (self.history, self.binds) {
+            (true, true) => COLUMNS,
+            (true, false) => {
+                "id, asker, class, workspace, record, ask, options, recommendation,
+                 blocking, opened_at, updated_at, holder, settlement, advice, overturned, '[]'"
+            }
+            (false, _) => {
+                "id, asker, class, workspace, record, ask, options, recommendation,
+                 blocking, opened_at, updated_at, holder, settlement, advice, '[]', '[]'"
+            }
+        }
     }
 }
 
@@ -80,6 +86,7 @@ impl RequestMut<'_> {
             conn: self.conn,
             available: true,
             history: true,
+            binds: true,
         }
         .get(id)
     }
@@ -87,12 +94,17 @@ impl RequestMut<'_> {
     /// Insert a new request. An existing request with the same identifier is never replaced.
     pub fn insert(&self, request: &Request) -> Result<(), Error> {
         let (holder, settlement) = state_parts(&request.state)?;
+        let binds = if request.binds.is_empty() {
+            encode(&[&request.workspace])?
+        } else {
+            encode(&request.binds)?
+        };
 
         self.conn
             .execute(
                 &format!(
                     "INSERT INTO room_request ({COLUMNS})
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 ),
                 params![
                     request.id,
@@ -110,6 +122,7 @@ impl RequestMut<'_> {
                     settlement,
                     encode(&request.advice)?,
                     encode(&request.overturned)?,
+                    binds,
                 ],
             )
             .map(|_| ())
@@ -154,11 +167,18 @@ fn decode(row: &Row<'_>) -> Result<Request, SqlError> {
         },
     };
 
+    let workspace: String = row.get(3)?;
+    let mut binds: Vec<String> = decode_json(&row.get::<_, String>(15)?, 15)?;
+    if binds.is_empty() {
+        binds.push(workspace.clone());
+    }
+
     Ok(Request {
         id: row.get(0)?,
         asker: row.get(1)?,
         class: row.get(2)?,
-        workspace: row.get(3)?,
+        workspace,
+        binds,
         record: row.get(4)?,
         ask: row.get(5)?,
         options: decode_json(&row.get::<_, String>(6)?, 6)?,

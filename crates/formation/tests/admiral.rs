@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 const DROP_CARD_SCHEMA: &str = "
+    ALTER TABLE room_request DROP COLUMN binds;
     DROP TABLE seat_card_line;
     DROP TABLE seat_card;
     DROP TABLE roster_workspace;
