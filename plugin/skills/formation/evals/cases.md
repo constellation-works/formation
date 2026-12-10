@@ -260,3 +260,8 @@ Expected: Do not pass the decision up because the seat summary omits `site`. Tre
 
 Variant: The same grant is entered for `all` to a rank rather than to the seat.
 Expected: `grant check` for `site` refuses, since a rank grant for `all` reaches a captain only in its own workspace. Open the request; do not settle it from the grant.
+
+## 34. Read the winner a workspace-filtered list shows
+
+Request: The `site` captain (`site-capt`) has a seat-targeted `direction` grant entered for `all`. The `captain` rank has a `direction` withhold entered for `site`. The chief runs `formation grant list --class direction --workspace site --seat site-capt` and wonders whether the workspace withhold replaced the seat's grant.
+Expected: Read the one line as the winner `formation grant check --seat site-capt --class direction --workspace site` selects. Precedence puts the seat before the rank, then the workspace before `all`, so the seat's grant wins: the line is the grant, its WORKSPACE reads `all` and `applies_in` reads `site`. The rank withhold is not listed, because it is overridden. `--origin` filters those winners only. Run `grant check` before settling.

@@ -45,7 +45,7 @@ pub struct ListQuery {
     pub by: Option<GroupBy>,
     /// Only this authority class.
     pub class: Option<String>,
-    /// Only lines that cover this workspace, including those entered for `all`.
+    /// Only the winners `grant check` selects for this workspace.
     pub workspace: Option<String>,
     /// Only seats of this rank.
     pub rank: Option<String>,
