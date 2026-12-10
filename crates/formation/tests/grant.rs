@@ -1600,6 +1600,90 @@ fn a_withhold_and_a_limit_show_in_the_class_view() {
 }
 
 #[test]
+fn a_workspace_filter_shows_the_winner_grant_check_selects() {
+    let (root, room) = setup_room();
+    chief_grant(&root, &room, "add", "0-chief", "operator", "all");
+    chief_grant(&root, &room, "withhold", "0-chief", "operator", "site");
+
+    let checked = err_code(
+        &root,
+        &[
+            "grant",
+            "check",
+            "--room",
+            &room,
+            "--seat",
+            "0-chief",
+            "--class",
+            "operator",
+            "--workspace",
+            "site",
+        ],
+        &[],
+    );
+    assert_eq!(checked, "not_authorized");
+
+    // The specific withhold is the only row, so the overridden `all` grant is not listed.
+    let doc = authority(
+        &root,
+        &room,
+        &[
+            "--class",
+            "operator",
+            "--workspace",
+            "site",
+            "--seat",
+            "0-chief",
+        ],
+    );
+    let entries = group(&doc, "operator")["entries"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(entries.len(), 1, "{doc}");
+    assert_eq!(entries[0]["effect"], "withhold");
+    assert_eq!(entries[0]["workspace"], "site");
+    assert_eq!(entries[0]["applies_in"], "site");
+
+    // Filtering by origin cannot surface the overridden grant as effective.
+    let doc = authority(
+        &root,
+        &room,
+        &[
+            "--class",
+            "operator",
+            "--workspace",
+            "site",
+            "--seat",
+            "0-chief",
+            "--origin",
+            "room",
+        ],
+    );
+    let entries = group(&doc, "operator")["entries"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(entries.len(), 1, "{doc}");
+    assert_eq!(entries[0]["effect"], "withhold");
+
+    // The unfiltered view keeps the all-workspaces summary row beside the specific one.
+    let doc = authority(&root, &room, &["--class", "operator", "--seat", "0-chief"]);
+    let scopes: Vec<(&str, &str)> = group(&doc, "operator")["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["effect"].as_str().unwrap(),
+                entry["applies_in"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(scopes, [("grant", "all"), ("withhold", "site")], "{doc}");
+}
+
+#[test]
 fn the_view_groups_by_workspace_seat_rank_and_origin() {
     let (root, room) = setup_room();
     chief_grant(&root, &room, "add", "captain", "operator", "all");

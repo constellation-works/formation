@@ -94,7 +94,7 @@ formation grant list --by rank --origin room     # only the day's entries, by ra
 formation grant list --by seat --seat orbit-capt --json
 ```
 
-Each line gives the seat, its rank, the workspace the grant was entered for, where it came from (`catalog`, `grant <id>`, `withhold <id>`), its origin and its limit. A class nobody settles still shows, with its default holder.
+Each line gives the seat, its rank, the workspace the grant was entered for, where it came from (`catalog`, `grant <id>`, `withhold <id>`), its origin and its limit. A class nobody settles still shows, with its default holder. With `--workspace`, each seat shows what `grant check` decides for that workspace: a grant or withhold entered for that workspace replaces the seat's `all` line for the class, and the line keeps the workspace the grant was entered for.
 
 Standing grants and house rules belong in the house file, which you approve. The chief proposes changes to it as a diff; it never adds them by command. Rules describe how a seat works and grant nothing.
 
