@@ -143,6 +143,7 @@ resident:                    # close-out step 4, for a workspace without a seat:
     crew: ask admiral       # the admiral's choice each night; do not copy the last mandate's crew
   procedure:
     - "Check `orbit.resident.list` for the workspace first. An active or paused resident takes the existing-resident branch of close-out step 4 instead: record its state and ask the admiral about resuming it. File no mandate, ask for no night crew, run no channel preflight and request no grant for it. The items below apply only when no active or paused resident exists."
+    - "Before filing, name the landed fixes the host's build does not carry and get the admiral's choice on each gap (close-out step 4): install the build first, or write each gap into the mandate's goal and instructions. The chief installs nothing."
     - File the mandate as the orbit skill's Manager reference describes (an [orchestration]
       task tagged resident with resident/mandate.json), with the defaults above unless the admiral
       named something else. Write the artifact from a file under the checkout's `.orbit/tmp/`
