@@ -13,7 +13,10 @@ Accept formation-complete from the admiral in the chief’s or captain’s chat,
      - When no human crew is configured, or more than one exists and none is named, record `capability failure: no human crew configured` or `capability failure: ambiguous human crew`, do not assign an agent crew, and keep the gate held.
      - Give two to four options, exactly one `recommended` and first, each with a one-line `label`, a one-line `consequence` and a `risk_tier` of `routine`, `reversible`, `irreversible`, `authority` or `spend`.
      - Reuse an open human-crew task that already holds that gate’s question; otherwise file one related to the assignment (`related_to`). Only an `id` the raise returns is a decision: write it, the gate and the act on the assignment.
-     - A refused raise writes nothing, so record the gate as held with no decision and name the refusal in the handoff. Work that waits on the gate lists the human-crew task in `dependencies`.
+     - A refused raise writes nothing, so record the gate as held with no decision and name the refusal in the handoff.
+     - Keep the work that waits on the gate held with an Orbit task hold (`orbit.task.update` with `hold`, or `orbit task update --hold-reason … --hold-until …`). The `reason` names the gate. The `until` names the decision id and each condition still unmet.
+     - Do not list the human-crew task in `dependencies`. Orbit completes a decision request on any answer and makes its dependents eligible, so a keep-frozen answer, or a go-line answer given before CI and the freeze clear, would release the work.
+     - Completing the decision task releases nothing. The seat that owns the act, named in the question, reads the answer, verifies each live gate condition, and only then releases the hold (`hold: {}` or `--release-hold`). An answer to keep the gate held leaves the hold in place.
      - The request sits in the admiral’s queue from the close. The close does not wait for the answer, and no session needs to stay awake.
 4. Each captain first clears its board, so the count below holds only real leftovers:
    - **Pilot warnings.** Resolve every `pilot_warning` and `pilot_hold` in `orbit attention`: fix the task, then repilot it. A text edit stales an approved task's pilot, so for an approved task file a new task instead. Reject duplicates.
