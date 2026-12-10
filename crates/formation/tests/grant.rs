@@ -2761,3 +2761,84 @@ fn a_literal_all_captain_keeps_seat_wildcard_grants_beside_room_wide_chief_rows(
         "grant"
     );
 }
+
+#[test]
+fn a_staffed_seats_seat_wildcard_rows_appear_under_workspace_all_as_grant_check_decides() {
+    let (root, room) = setup_literal_all_captain_room();
+    chief_grant(&root, &room, "add", "site-capt", "design", "all");
+    chief_grant(&root, &room, "withhold", "site-capt", "land", "all");
+    // A grant for another workspace and a rank grant stay out of the `all` view.
+    chief_grant(&root, &room, "add", "site-capt", "operator", "site");
+    chief_grant(&root, &room, "add", "captain", "staffing", "all");
+
+    let all_view = authority(&root, &room, &["--by", "class", "--workspace", "all"]);
+    assert_eq!(
+        holders(group(&all_view, "design")),
+        [("site-capt", "all", "all")],
+        "{all_view}"
+    );
+    let design_id = group(&all_view, "design")["entries"][0]["grant_id"].clone();
+    let design_check = ok_json(
+        &root,
+        &[
+            "grant",
+            "check",
+            "--room",
+            &room,
+            "--seat",
+            "site-capt",
+            "--class",
+            "design",
+            "--workspace",
+            "all",
+        ],
+        &[],
+    );
+    assert_eq!(design_check["grant_id"], design_id, "{design_check}");
+
+    let land_err = err_code(
+        &root,
+        &[
+            "grant",
+            "check",
+            "--room",
+            &room,
+            "--seat",
+            "site-capt",
+            "--class",
+            "land",
+            "--workspace",
+            "all",
+        ],
+        &[],
+    );
+    assert_eq!(land_err, "not_authorized");
+    let land = group(&all_view, "land");
+    assert_eq!(
+        land["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| (entry["seat"].as_str().unwrap(), entry["effect"].as_str()))
+            .collect::<Vec<_>>(),
+        [("all-capt", Some("grant")), ("site-capt", Some("withhold"))],
+        "{all_view}"
+    );
+
+    // Defaults, rank grants and other-workspace seat grants of the staffed seat stay omitted,
+    // and the literal-`all` captain's own rows remain.
+    let site_capt_rows: Vec<_> = all_view["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|group| group["entries"].as_array().unwrap())
+        .filter(|entry| entry["seat"] == "site-capt")
+        .map(|entry| entry["class"].as_str().unwrap())
+        .collect();
+    assert_eq!(site_capt_rows, ["land", "design"], "{all_view}");
+    assert_eq!(
+        holders(group(&all_view, "repair")),
+        [("all-capt", "all", "all")],
+        "{all_view}"
+    );
+}

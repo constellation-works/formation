@@ -238,7 +238,9 @@ pub(super) fn authority_list(
 /// a staffed seat assigned a literal workspace — even `"all"` — is confined to that workspace
 /// for defaults and rank grants, so for another filtered workspace its classes are evaluated the
 /// way `grant check` does and its literal `all` rows are not retained as room-wide authority.
-/// Without a workspace filter every row stays.
+/// Filtering by `all` evaluates the same way: a staffed seat's seat-targeted `all` grants and
+/// withholds match there, as `grant check --workspace all` reports, while its defaults and rank
+/// grants stay confined to its own workspace. Without a workspace filter every row stays.
 fn resolve_in_workspace(
     query: &ListQuery,
     seat: &RosterSeat,
@@ -266,29 +268,26 @@ fn resolve_in_workspace(
         .filter(|entry| covered(entry))
         .map(|entry| entry.class.clone())
         .collect();
-    if workspace != ALL_WORKSPACES {
-        for class in order {
-            if present.contains(class) {
-                continue;
-            }
-            if let Some(entry) = rule::evaluate_one(seat, class, workspace, roster, grants, classes)
-            {
-                present.insert(class.clone());
-                match entry.effect {
-                    GrantEffect::Grant => settles.push(entry),
-                    GrantEffect::Withhold => withheld.push(entry),
-                }
+    for class in order {
+        if present.contains(class) {
+            continue;
+        }
+        if let Some(entry) = rule::evaluate_one(seat, class, workspace, roster, grants, classes) {
+            present.insert(class.clone());
+            match entry.effect {
+                GrantEffect::Grant => settles.push(entry),
+                GrantEffect::Withhold => withheld.push(entry),
             }
         }
-        let position = |entry: &EffectiveEntry| {
-            order
-                .iter()
-                .position(|name| *name == entry.class)
-                .unwrap_or(usize::MAX)
-        };
-        settles.sort_by_key(position);
-        withheld.sort_by_key(position);
     }
+    let position = |entry: &EffectiveEntry| {
+        order
+            .iter()
+            .position(|name| *name == entry.class)
+            .unwrap_or(usize::MAX)
+    };
+    settles.sort_by_key(position);
+    withheld.sort_by_key(position);
     let specific: BTreeSet<String> = settles
         .iter()
         .chain(&withheld)
