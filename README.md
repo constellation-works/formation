@@ -75,7 +75,7 @@ Claude Code can wake on mail while its Stop hook holds, up to 55 minutes. Later 
 - [Documentation home](docs/README.md): find a page by subject.
 - [Usage](docs/usage.md): run a shift, use commands and resolve refusals.
 - [Formation skill](plugin/skills/formation/SKILL.md): how the chief staffs and runs a shift.
-- [Formation overview](docs/design/0-formation/1_overview.md): the original design record; some role names have since changed. The [feature board](docs/design/FEATURES.md) lists design areas.
+- [Your first shift](docs/first-shift.md): what a shift is, who the seats are and what to type. The [feature board](docs/design/FEATURES.md) lists design areas.
 - [Documentation index](docs/INDEX.md): the generated catalogue. [Architecture](ARCHITECTURE.md) covers crate boundaries.
 - [Changelog](CHANGELOG.md): release history.
 
