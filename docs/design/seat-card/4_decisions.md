@@ -37,8 +37,9 @@ Each card line is a room line or a filed line, and never both. A value the room 
 ### Consequences
 
 - A card cannot disagree with the roster, the grants or the rules.
-- Two template lines that mixed sources are split: `record` and `crew`, `workspace` and `repo`.
-- Cost: a value the room does not hold stays hand-written however obvious it looks. Crew, repository, base branch, `may message` and the two paths are typed per seat, and making one of them live means changing the roster format or another room record first.
+- `record` and `crew`, and `workspace` and `repo`, are separate lines, so each is left out on its own when the roster lacks it.
+- A fact about the room, or about a seat's place in it, goes on the roster. Only what the seat above writes for the day is filed. Crew, repository and base, `may message` and the two paths became roster fields this way, in version 3 of the format.
+- Cost: a new room line is a roster format change, and a room whose roster predates it prints without that line until the roster is applied again.
 
 ## A session fetches its card
 

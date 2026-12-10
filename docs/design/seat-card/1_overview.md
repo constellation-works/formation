@@ -35,8 +35,8 @@ Filling those cards cost the chief more than the paste cost him:
 
 ## 2. Core Concepts
 
-- **Room line.** A card line whose value the room holds: the seat's role, workspace, record, model and effort, parent, effective settles list and rule count. It is read when the card is printed and never stored on the card.
-- **Filed line.** A card line only its writer knows: title, unit, crew, order, handoff and the rest. The room stores it under the seat's name.
+- **Room line.** A card line whose value the room holds: the seat's role, workspace and repository, record and crew, model and effort, parent, allowed recipients, effective settles list and rule count, and the room's skill and house-rules paths. It is read when the card is printed and never stored on the card.
+- **Filed line.** A card line only its writer knows: title, unit, attention, order, handoff and the rest. The room stores it under the seat's name.
 - **One source per line.** Every line is a room line or a filed line. A filed line cannot carry a room line's label.
 - **The seat line.** `formation seat <seat> <room>`, the one line a person or a parent seat gives a new session. The skill turns it into `formation card show`.
 
@@ -45,7 +45,7 @@ Filling those cards cost the chief more than the paste cost him:
 | Concern | Where it is settled |
 |---------|------|
 | Which lines are stored and which are read live | [2_design.md §1](2_design.md#1-what-a-card-is-made-of) |
-| The record and its schema step | [2_design.md §2](2_design.md#2-the-record) |
+| Roster version 3, the card record and their schema step | [2_design.md §2](2_design.md#2-the-roster-and-the-record) |
 | `card set` and `card show`, their outputs and refusals | [2_design.md §3](2_design.md#3-commands) |
 | Who may write a card | [2_design.md §4](2_design.md#4-who-may-write-a-card) |
 | How a session on each provider gets its card | [2_design.md §5](2_design.md#5-how-a-session-gets-its-card) |
