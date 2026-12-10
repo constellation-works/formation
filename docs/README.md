@@ -18,6 +18,7 @@ Find the Formation page you need by subject below.
 - [Run your first shift](first-shift.md): learn what a shift is, who the seats are and what to type.
 - [Open a shift](usage.md#running-a-shift): start a period of coordinated work from a chat.
 - [See what is happening](usage.md#room-status): inspect the roster, inbox and requests.
+- [Seat cards](usage.md#seat-cards): read a seat's briefing or file lines for a seat.
 - [End a shift](usage.md#running-a-shift): ask the sessions to close out and leave handoffs.
 
 ## Mail
@@ -28,9 +29,12 @@ Find the Formation page you need by subject below.
 
 - [Answer a request](usage.md#requests-and-authority): review a decision and record your answer.
 - [Hand out authority](usage.md#requests-and-authority): grant or revoke permission for a decision.
+- [Authority rules and precedence](usage.md#grant-lists-and-precedence): inspect who settles what and how conflicts resolve.
+- [Standing grants and house rules](usage.md#standing-grants-and-house-rules): load a house catalog and list standing rules.
 
 ## Watches and hooks
 
+- [Watches](usage.md#watching): check timed probes and restart a stopped reader.
 - [Hooks](usage.md#hooks): see when messages reach each supported client.
 
 ## Commands and refusals

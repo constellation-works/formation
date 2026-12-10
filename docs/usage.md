@@ -1,128 +1,84 @@
 ---
 type: guide
-summary: How the admiral runs a shift in practice — what to say to the chief, the few commands worth typing yourself, and what to do when something refuses.
-reader: an operator acting as the admiral for a Formation shift
+summary: How an operator runs a shift in practice — what to say to the chief, the commands worth typing yourself, and what to do when something refuses.
+reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
 updated_date: 2026-12-10
+last_validated: 2026-12-10
 ---
 
 # Using Formation
 
-You run a shift by talking to the chief. The chief staffs captains, and the captains run the commands: mail, watches, requests, grants. This page covers what you say, the few commands worth typing yourself, and what to do when something refuses. For every flag, run `formation <command> --help`. The agents' side is in the [Formation skill](../plugin/skills/formation/SKILL.md).
+You run a shift by opening a chat with the chief, typing the workspaces you want staffed, answering the decisions it brings you, and ending with `formation-complete`.
 
-## Contents
+A **shift** is a period of coordinated work across one or more **workspaces** (projects tracked by [Orbit](https://github.com/constellation-works/orbit)). You act as the **admiral** (the human operator), while the **chief** (`0-chief`, the chat you start in) staffs a **captain** (`<workspace>-0-capt`) per workspace.
+
+See [Your first shift](first-shift.md) for the full walk-through before your first run. Run `formation <command> --help` for every flag, or read the [Formation skill](../plugin/skills/formation/SKILL.md) for what the agents run.
+
+**On this page**
 
 - [Running a shift](#running-a-shift)
-- [Plugin package](#plugin-package)
 - [Room status](#room-status)
 - [Local inbox](#local-inbox)
-- [Seat cards](#seat-cards)
 - [Requests and authority](#requests-and-authority)
+- [Seat cards](#seat-cards)
 - [Watching](#watching)
 - [Hooks](#hooks)
+- [Plugin package](#plugin-package)
 - [When something refuses](#when-something-refuses)
 - [Reference](#reference)
 
 ## Running a shift
 
-| You want | Say to a new chat, or to the chief |
-| --- | --- |
-| Open a shift | `formation solo formation`, or `formation squad orbit, solo scribe` (a unit and its workspace, comma-separated) |
-| Take a seat | `formation seat <seat> <room>`, for example `formation seat 0-advisor-2 g-15` (the session prints its card from the room) |
-| See how it's going | "status", or run `formation status` yourself |
-| Add a workspace | `formation add duo canon` |
-| Resize a unit | `formation trio scribe` |
-| Watch CI or the Orbit board | "watch CI on agent-main". The captain adds the watch. |
-| Hand out authority for the day | "you can land release PRs on Linux green". The chief records a grant. |
-| End the shift | "formation-complete". Each captain clears its board and leaves a handoff. |
+A **seat** is one named AI session in the shift. A **unit** is the line-up of seats for one workspace: `solo`, `duo`, `trio` or `squad`.
 
-Your words in chat are what count. A message between seats is a request, never your approval. A captain that is refused something brings it to you through the chief.
-
-## Plugin package
-
-Install once per machine:
-
-```sh
-npm install -g @orbit-tools/formation   # or a release binary
-formation init                           # skill and hooks for Claude Code, Codex and Antigravity
-```
-
-`formation init` looks for each client's configuration directory:
-
-| Client | Directory it looks for | What it writes |
+| You want | What to type | Where to type it |
 | --- | --- | --- |
-| Claude Code | `$CLAUDE_CONFIG_DIR`, or `~/.claude` | the skill in `skills/formation/`, and hooks merged into `settings.json` |
-| Codex | `$CODEX_HOME`, or `~/.codex` | the skill in `~/.agents/skills/formation/`, and hooks merged into `hooks.json` |
-| Antigravity | `~/.gemini` | the Formation plugin in `~/.gemini/config/plugins/formation/` |
+| Open a shift | `formation solo formation`, or `formation squad orbit, solo scribe` | A new chat (it becomes the chief) |
+| Take a seat manually | `formation seat 0-advisor-2 g-15` (`formation seat <seat> <room>`) | That seat's chat |
+| Check progress | `status` in chat, or `formation status` in a terminal | The chief's chat, or your terminal |
+| Add a workspace | `formation add duo canon` | The chief's chat |
+| Resize a unit | `formation trio scribe` | The chief's chat |
+| Watch CI or Orbit | `watch CI on agent-main` (captain adds the watch) | The chief's chat |
+| Grant day authority | `you can land release PRs on Linux green` | The chief's chat |
+| End the shift | `formation-complete` (closes the shift, or one unit in a captain's chat) | The chief's or captain's chat |
 
-Without `--provider`, `init` considers each client whose directory exists, and its report says whether each one was installed or skipped, with the reason:
+In the opening order, each comma-separated pair names a unit and its workspace. When you type `formation seat <seat> <room>` into a session, it prints its briefing card from the **room**, the private local mailbox and shared **roster** (the JSON list of seats and reporting lines) on your machine.
 
-- **Installed.** The skill and hooks are written, or updated from an earlier `init`.
-- **Skipped: plugin-managed.** The client already has a Formation plugin installed, such as one from `make update-plugins` or `agy plugin install`. That plugin supplies the skill and hooks, so `init` leaves them alone. The reason names the uninstall command that hands the client to `init`.
-- **Skipped: refused.** Its directory is writable by group or other users, so `init` neither treats it as absent nor writes into it. The other clients still install. If no client can install, the command fails and names each refusal.
-
-Without `--provider`, a client with no directory does not appear in the report. `--provider claude` (or `codex`, or `antigravity`) names the clients to install for, and the plugin skip still applies to a named client. With no `--provider` and no configuration directory found, the command fails with `no_provider`.
-
-A rerun updates what it wrote and leaves your own edits alone. Then:
-
-- **Codex** asks you to review and trust the hooks, once, and again whenever they change.
-- **Every client** needs a new chat: an open chat keeps the hooks it started with.
-- If `init` refuses a client because its directory is writable by others, run `chmod go-w` on that directory and rerun.
-
-From a checkout, use `make update-plugins` instead; run it again after each pull.
-
-To update, run `formation update`, or `formation update --check` to see what would change. It updates through npm when npm installed it. Otherwise it downloads the release, verifies the checksum and swaps the binary in place. It never replaces a build from a checkout, and never moves a newer build back. When it refuses, it prints the command to run instead.
+Your words in chat are what count. A message between seats is a request, never your approval. If a captain lacks authority for an action, it brings the ask to you through the chief.
 
 ## Room status
 
+A terminal with no agent session is you, the admiral. Run `formation status` to inspect seats, your inbox, open requests, the **watch reader** (the process running timed checks) and recent mail:
+
 ```sh
-formation status          # seats, your inbox, open requests, watch reader, recent mail
+formation status
 watch -n 5 formation status   # keep it open in a pane
 ```
 
-A terminal with no agent session is you, the admiral. When exactly one room is active, commands find it on their own. Otherwise add `--room <name>`; `formation roster list` names the rooms.
+When exactly one active, readable room exists on your machine and no room is unreadable, terminal commands for status, mail, cards, requests and grants find it on their own. Otherwise pass `--room <name>` or set `FORMATION_ROOM`. Run `formation roster list` to list active and closed rooms.
 
 ## Local inbox
 
-Seats talk through a mailbox per room on this machine. Hooks deliver mail into each chat, so agents rarely read it by hand. You only see mail the chief sends you, and anything a request puts in your queue.
+Seats talk through a mailbox per room on your machine. **Hooks** (client steps that run between turns) deliver mail into each agent chat, so agents rarely read it by hand.
+
+You only receive mail the chief sends you, plus request notices queued for you. Other seats reach you through a request, which appears in your inbox and in `formation request list`.
 
 ```sh
-formation mail inbox                        # what is waiting for you
-formation mail send chief --id hold-1 --body 'Hold the canon tag until I say so'
-formation mail log --threads                # the room's conversations
-formation mail show 42                      # one thread in full
+formation mail inbox
+formation mail send 0-chief --id hold-1 --body 'Hold the canon tag until I say so'
+formation mail log --threads
+formation mail show 42
 ```
 
-Only the chief mails you. Other seats reach you through a request, which comes up in your inbox and in `request list`.
+In a shift split into **divisions** (multiple chiefs), address that division's chief, such as `0-chief-core`. `formation mail send` requires the exact joined seat name and has no `chief` alias.
 
-## Seat cards
-
-Read any seat's card before joining the room or after returning to a session.
-
-```sh
-formation card show orbit-capt --room g-15
-formation card show orbit-capt --json
-```
-
-The room comes from `--room`, the joined session, or the only active room for a terminal call. The card reads the current roster, grants and rule count. It also prints any lines filed for the seat. An older roster or an empty card produces a note on stderr. Apply a version 3 roster to supply the skill and house rules paths, crews and repository details. Routes are stored on apply for both versions 2 and 3. They describe intended recipients and grant no authority.
-
-File lines for a seat below you on the roster's reporting line. The terminal admiral can file for any seat.
-
-```sh
-formation card set orbit-capt --room g-15 <<'EOF'
-title: orbit-capt: Orbit delivery
-handoff: the review queue is clear
-order: watch the next drain
-EOF
-printf 'handoff:\n' | formation card set orbit-capt --room g-15
-```
-
-A label is at most 24 characters, with lowercase letters and single spaces between words. Supply one line per label. An empty value removes that line. Lines you omit keep their values. Room labels such as `record`, `crew` and `settles` are reserved. Each update applies as a whole, with up to 64 KiB on stdin and 8 KiB of filed text after the update. A change to a joined seat's card stores one notice with the changed labels. Use `card set --json` to see which lines changed and whether a notice was stored.
+Each message is stored with a numeric **receipt** (such as `42` above). Use `--id` with a fresh identifier per new message, and reuse the same ID if you retry a send.
 
 ## Requests and authority
 
-A request is a decision someone needs: an ask, two to four options and a recommendation. Ones waiting on you:
+A **request** is a decision a seat needs: a one-sentence ask, two to four options and a recommendation. List requests waiting on you, inspect one and record your answer:
 
 ```sh
 formation request list --waiting admiral
@@ -130,33 +86,11 @@ formation request show <request>
 formation request settle <request> --option b --note 'Keep them separate'
 ```
 
-You can also answer in chat. The chief then records your answer with its source.
+You can also answer in chat. The chief then records your answer with where you gave it.
 
-A request's target workspace (`--workspace`) defaults to the asker's own workspace, or `all` when the asker has no workspace. Repeat `--binds <workspace>` on `formation request open` for every workspace the decision binds; with no `--binds`, it binds the target workspace. `request settle` needs a covering grant in every bound workspace and refuses otherwise with `not_authorized`.
+Each decision belongs to an **authority class** in the built-in catalog: captains ship and land (and repair where there is no sergeant), sergeants repair, and the chief staffs. Design, breaking changes, direction, releases and operator actions stay yours. `override` belongs to nobody until granted, and `credentials` and `grant` are never delegated.
 
-When a request binds workspaces across two divisions, no chief reaches both, so the asker's chief holds it, asks each other bound chief to `request advise` on it, and passes it to you with every chief's recommendation on the record. Settling mails the asker, the captain of every bound workspace and the chief of every bound division once each with the request id on the envelope, so no chief relays a settlement by hand.
-
-`request show` prints a human-readable `binds` line when the request binds more than one workspace or its only bound workspace differs from the target workspace, and JSON output always includes `binds`.
-
-A settlement over several bound workspaces also records the winning entry for each, in workspace order and whatever order they were bound in: `request show` prints an `authority <workspace>: grant <id>|catalog, limit …` line for each, and JSON carries `settlement.workspaces` as `[{workspace, grant_id, limit}]`, where a null `grant_id` is a catalog default.
-
-The settlement's own `grant_id` is then the lowest of them and its `limit` joins the distinct limits with `; `. A settlement over one workspace, and one stored before this record, has no `workspaces`.
-
-A binding of `all`, whether explicit, defaulted from the target, or stored in an older request, cannot be settled using a seat's grant: Formation refuses with `room_wide_binding`. Ask the admiral to settle it, or open a new request naming each concrete bound workspace. Existing requests remain readable and can be settled by the admiral; existing settlements are unchanged.
-
-A request on a record that already has a ruling is refused. `formation request open` checks its `--record` against the requests settled now: when one stands, it exits 1 with `ruling_exists` and prints the newest, with who settled it, the option and when, so you read the ruling before asking again. A settlement a reopen withdrew does not count. Repeat the open with `--after <request>`, naming the request the refusal printed, to open a follow-up anyway; any other value is refused with `ruling_exists` too, and `--after` on a record with no standing ruling is refused as `invalid_after`. `--settle` does not get past the check: an open that settles at once needs `--after` too. The match is on the same `--record` text only, so a ruling filed against another record, or given in chat and not yet recorded, is not seen. The audit log records the request `--after` named, and for a refused open only that a value was supplied.
-
-`request list` puts blocking requests first, newest first within each group. When the room has more than one chief, it adds a `CHIEF` column after `HOLDER`: the chief of the division the asker belongs to, read from the roster, so you know whose chat holds the context. `--chief <seat>` lists only the requests whose asker's chief is that seat, and combines with `--waiting`, `--settled-by` and `--since`. With one chief there is no `CHIEF` column, and `--chief` names that chief. An asker the roster no longer places under any chief shows `-`.
-
-```sh
-formation request list --waiting admiral --chief 0-chief-web
-```
-
-`formation request carry --from <room>` copies open requests from an earlier room into the new one, keeping each id, history and holder that stays on the new roster. Settled requests are skipped, and requests already held by you (`admiral`) stay with you.
-
-When a carried request's holder is missing from the new roster, it goes to the chief of the asker's division in the new roster, found by the asker's `reports_to` chain (or the sole chief in a one-chief room). When the asker is gone too, or has no chief in the new roster, it goes to you (`admiral`) and enters your inbox.
-
-Authority comes from a built-in catalog: captains ship and land, the chief staffs, and design, breaking changes, direction, releases and operator actions stay yours. Credentials and grants are never delegated. A grant widens that for the day:
+To widen authority for the day, add a **grant** (and list or revoke active grants by ID):
 
 ```sh
 formation grant add --to chief --class operator --workspace all
@@ -164,64 +98,237 @@ formation grant list
 formation grant revoke 3
 ```
 
-A room's only chief settles its grants in every workspace. With more than one chief, each chief settles only inside its reach: the workspaces of the seats whose `reports_to` chain leads to it. That holds for a grant to the rank `chief`, for `all` or one workspace, for a grant to one chief's seat, and for the `staffing` default. No chief settles in a workspace nobody is staffed beneath it in; that decision stays yours. `grant list --seat <chief>` lists the workspaces of its reach where a room's only chief shows `all`, and `grant check` refuses the rest. Captains and the seats under them are unchanged.
+Here `--to` accepts a rank (such as `chief` or `captain`) or a specific seat name from the applied roster.
+
+### Multi-workspace and cross-division requests
+
+A request's target workspace (`--workspace`) defaults to the asker's own workspace, or `all` when the asker has none. On `formation request open`, repeat `--binds <workspace>` for each workspace the decision binds; without `--binds`, it binds the target workspace.
+
+Settling a request requires a covering grant in every bound workspace, or `request settle` refuses with `not_authorized`.
+
+When a request binds workspaces across two divisions, no chief reaches both. The asker's chief holds it, asks each other bound chief to run `formation request advise`, and passes it to you with every chief's recommendation on the record.
+
+Settling mails the asker, the captain of every bound workspace and the chief of every bound division once each with the request ID on the envelope. No chief needs to relay a settlement by hand.
+
+- **Reading bindings:** `request show` prints a `binds` line when more than one workspace is bound or when the sole bound workspace differs from the target workspace. `--json` always includes `binds`.
+- **Multi-workspace authority records:** When a settlement covers several bound workspaces, `request show` prints an `authority <workspace>: grant <id>|catalog, limit …` line for each in workspace order.
+- **JSON authority fields:** Multi-workspace settlements carry `settlement.workspaces` as `[{workspace, grant_id, limit}]`, where `null` `grant_id` means a catalog default. The settlement's own `grant_id` is the lowest ID among them, and its `limit` joins distinct limits with `; `. Single-workspace and older settlements omit `workspaces`.
+- **Room-wide binding (`all`):** A binding of `all` (explicit, defaulted or older) cannot be settled by a seat and refuses with `room_wide_binding`. Ask the admiral to settle it, or open a new request naming each concrete workspace. Existing requests stay readable for the admiral to settle.
+
+### Follow-up requests on a record
+
+`formation request open` checks its `--record` text against standing rulings (settled requests whose settlements were not overturned by a reopen). When a ruling stands, it exits `1` with `ruling_exists` and prints the newest ruling with who settled it, the option and when.
+
+To open a follow-up anyway, repeat `open` with `--after <request>`, naming the exact request ID the refusal printed. Any other `--after` value refuses with `ruling_exists`, and passing `--after` when no ruling stands refuses with `invalid_after`.
+
+- **Opening and settling together:** `--settle` does not bypass this check and requires `--after` too when a ruling stands.
+- **Exact text match:** The check compares the exact `--record` text only. Rulings under another record, or chat answers not yet recorded, are not matched.
+- **Audit log:** A successful open records the request ID `--after` named. A refused open records only that a value was supplied.
+
+### Filtering and carrying requests
+
+`formation request list` puts `--blocking` requests (those holding up the asker's work) first, newest first within each group. In a room with one chief, there is no `CHIEF` column and `--chief` names that chief.
+
+When a room has more than one chief, `request list` adds a `CHIEF` column after `HOLDER` showing the chief of the asker's division from the roster. `--chief <seat>` filters to that chief's division and combines with `--waiting`, `--settled-by` and `--since`; an unplaced asker shows `-`.
 
 ```sh
-formation grant check --seat 0-chief-core --class staffing --workspace site   # refused: site is another chief's
+formation request list --waiting admiral --chief 0-chief-web
 ```
 
-`grant list` shows what is entered. To see who settles what, ask by class, workspace, seat, rank or origin. A grant you entered for `all` reads `all` on every seat it reaches:
+`formation request carry --from <room>` copies open requests from an earlier room into the new room, keeping each ID and history.
+
+| Request in earlier room | What `request carry` does |
+| --- | --- |
+| Settled | Skips it |
+| Held by `admiral`, or by a seat on the new roster | Keeps the holder |
+| Holder missing from new roster; asker has a chief | Routes to the asker's division chief (or sole chief) |
+| Holder missing; asker gone or has no chief | Routes to `admiral` and puts a notice in your inbox |
+
+### Multi-chief reach
+
+A room's sole chief settles its grants in every workspace. When a room has more than one chief, each chief settles only inside its **reach**: the workspaces of the seats whose `reports_to` chain leads to it.
+
+This limit applies to grants to the `chief` rank (`all` or one workspace), grants to one chief's seat, and the `staffing` catalog default. No chief settles in a workspace where nobody is staffed beneath it; that decision stays yours.
+
+`formation grant list --seat <chief>` lists the workspaces in that chief's reach (a sole chief shows `all`), and `formation grant check` refuses workspaces outside it. Captains and the seats beneath them are unchanged.
 
 ```sh
-formation grant list --class operator            # every seat that settles `operator`, and under which grant
-formation grant list --by class                  # every class, with the seats that settle it
-formation grant list --by workspace --workspace site
-formation grant list --by rank --origin room     # only the day's entries, by rank
-formation grant list --by seat --seat orbit-capt --json
+formation grant check --seat 0-chief-core --class staffing --workspace site   # refused: site belongs to another chief
 ```
 
-Every form of `grant list` follows one output mode. `--json` or `FORMATION_FORMAT=json` selects JSON for success and writes application refusals after argument parsing as JSON to stderr. In automatic mode, a piped refusal is JSON on stderr too; a refusal on a terminal is plain text. `FORMATION_FORMAT=human` prints a plain refusal even through a pipe. A nonempty list prints a table in non-JSON mode, whether stdout is a terminal or a pipe. An empty non-JSON list succeeds with empty stdout and a diagnostic on stderr; JSON mode emits the empty result as JSON.
+### Grant lists and precedence
 
-Each line gives the seat, its rank, the workspace the grant was entered for, where it came from (`catalog`, `grant <id>`, `withhold <id>`), its origin and its limit. Grouped by class, a class nobody settles still shows with its default holder, unless `--seat`, `--rank`, `--workspace` or `--origin` narrows the view; `--class` keeps that class's group even when it is empty. With `--workspace`, each seat shows one line per class: the winner `grant check` selects for that workspace, by the same precedence (a seat entry before a rank entry, then a workspace entry before `all`, then room, house file, catalog). A seat-wide `all` grant therefore still beats a rank withhold entered for the workspace, and shows with the workspace it was entered for, `all`. `--origin` then keeps the winners from that layer, so an overridden entry never appears as effective. For example, with a withhold of `operator` entered for the `captain` rank in `site` and a grant of `operator` for `all` entered to `site-capt`, `grant list --workspace site --seat site-capt --class operator` shows only the `all` grant.
+Every `grant list` form uses the flags below to ask either what is entered or who settles what. A grant entered for `all` still reads `all` on every seat it reaches (`--json` adds `applies_in`).
 
-Standing grants and house rules belong in the house file, which you approve. The chief proposes changes to it as a diff; it never adds them by command. Rules describe how a seat works and grant nothing.
+| Command | What it shows |
+| --- | --- |
+| `formation grant list` | Every active day and house-catalog grant or **withhold** (an explicit removal of authority) |
+| `formation grant list --seat <seat>` | Briefing view of what one seat settles and what is withheld |
+| `formation grant list --class <class>` | Every seat that settles or is withheld `<class>`, and under which entry |
+| `formation grant list --by class` | Every authority class, with the seats that settle it |
+| `formation grant list --by workspace --workspace <ws>` | Winners for `<ws>`, grouped by entered workspace |
+| `formation grant list --by rank --origin room` | Room-only day winners, grouped by rank |
+| `formation grant list --by seat --seat <seat> --json` | One seat's winners grouped by seat, as JSON |
+
+Each row gives the seat, its rank, the workspace the grant was entered for, where it came from (`catalog`, `grant <id>` or `withhold <id>`), its origin and any limit. Grouped by class, classes nobody settles still show with their default holder unless `--seat`, `--rank`, `--workspace` or `--origin` narrows the view (`--class` keeps its group).
+
+With `--workspace`, each seat shows one line per class: the winner `grant check` selects for that workspace. `--origin` filters those winners, so an overridden entry never appears as effective.
+
+Precedence picks the winner in this order (highest priority first):
+
+| Order | Rule |
+| --- | --- |
+| 1 | A seat-specific entry beats a rank entry |
+| 2 | A named-workspace entry beats `all` |
+| 3 | Origin layer: room day entry beats house catalog, which beats catalog default |
+| 4 | More recent entry beats an earlier entry |
+| 5 | Tie-breaker at the same timestamp: a withhold beats a grant |
+
+Because seat beats rank before workspace beats `all`, a seat-wide `all` grant to `site-0-capt` for `operator` beats a rank withhold for `captain` in `site`. `grant list --workspace site --seat site-0-capt --class operator` therefore shows only the `all` grant with workspace `all`.
+
+### Output modes for grants
+
+Every form of `formation grant list` follows one output mode across stdout and stderr.
+
+| Mode | Nonempty success | Empty list | Refusal after argument parsing |
+| --- | --- | --- | --- |
+| `--json` or `FORMATION_FORMAT=json` | JSON on stdout | Empty JSON document on stdout | JSON on stderr |
+| Automatic (`FORMATION_FORMAT=auto` or unset), terminal | Table on stdout | Empty stdout, diagnostic on stderr | Plain text on stderr |
+| Automatic (`FORMATION_FORMAT=auto` or unset), piped | Table on stdout | Empty stdout, diagnostic on stderr | JSON on stderr |
+| `FORMATION_FORMAT=human` | Table on stdout | Empty stdout, diagnostic on stderr | Plain text on stderr (even piped) |
+
+### Standing grants and house rules
+
+Standing grants and standing rules live in a JSON **house catalog**, which your [house file](first-shift.md#the-house-file) (your prose preferences document) may point to. You approve changes to either as a diff; the chief never adds standing entries by command. Rules describe how a seat works and grant no authority.
+
+Check a house catalog offline or load it into a room from a terminal (or as chief):
+
+```sh
+formation house check < catalog.json
+formation house load --room <room> < catalog.json
+formation rule list --seat 0-chief
+```
+
+## Seat cards
+
+A **seat card** prints a seat's current briefing from the room's applied roster, grants and rules, plus any lines filed for that seat. Read any seat's card before joining or returning to a session:
+
+```sh
+formation card show orbit-0-capt --room g-15
+formation card show orbit-0-capt --json
+```
+
+The room comes from `--room`, the joined session, or the sole active room for a terminal call. An older roster or an empty card prints a note on stderr.
+
+Apply a version 3 roster so cards include the skill and house rules paths, crews and repository details. Routes are stored on apply for both versions 2 and 3; they describe intended recipients and grant no authority.
+
+### Filing lines on a card
+
+You can file lines for any seat below you on the roster's `reports_to` chain. A terminal admiral can file for any seat:
+
+```sh
+formation card set orbit-0-capt --room g-15 <<'EOF'
+title: orbit-0-capt: Orbit delivery
+handoff: the review queue is clear
+order: watch the next drain
+EOF
+printf 'handoff:\n' | formation card set orbit-0-capt --room g-15
+```
+
+- **Labels:** At most 24 characters, using lowercase ASCII letters and single spaces between words. Supply one `label: text` pair per line.
+- **Partial updates:** Supplying an empty value removes that line; omitted lines keep their values.
+- **Limits:** Each update is atomic, accepting up to 64 KiB on stdin and 8 KiB of filed text after the update.
+- **Reserved labels:** Room labels (`skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `commands`, `settles`, `rules` and `home`) are read from the room and refused by `card set`.
+- **Change notice:** Updating a joined seat's card stores one mail notice naming the changed labels. Use `formation card set --json` to see which labels changed and whether a notice was stored.
 
 ## Watching
 
-A watch is a small script that a reader runs on a timer. When the script reports something new, the reader mails it to a seat. Captains set up their own watches for CI and the Orbit board. `formation status` shows whether a reader is live and how many watches are on. To see each watch from a terminal, name both a room and a seat. The watch commands have no admiral default and do not find the single active room on their own, so pass `--room <name>` (or set `FORMATION_ROOM`) and `--as <seat>`:
+A **watch** is a small script that a **watch reader** runs on a timer. When the script reports something new, the reader mails it to a seat. Captains set up watches for CI and the Orbit board.
+
+`formation status` shows whether a reader is live and how many watches are on. Watch commands have no admiral default and do not find a single active room on their own, so pass `--room <name>` (or set `FORMATION_ROOM`) and `--as <seat>` from a terminal:
 
 ```sh
-formation watch list --room <name> --as chief
+formation watch list --room <name> --as 0-chief
 ```
 
-The `RESULT` column says `read failed` when a probe breaks; the seat the watch reports to gets one mail about it. If watches are on and nothing is reading them, the seat a watch reports to and the seat that added it each get one notice saying so. Ask any live seat to restart the reader with `formation watch run`. At close, the chief runs `formation watch stop`, which stops the reader and its standbys and sends no notice; the watches stay in the set.
+`watch list` requires an exact joined seat name such as `0-chief`; there is no `chief` alias.
+
+- **Failed probes:** The `RESULT` column prints `read failed` when a probe breaks, and the seat the watch reports to gets one mail about it.
+- **Stopped reader:** If watches are on and no reader is running, the reporting seat and the seat that added the watch each get one notice. Ask a live seat to start `formation watch run` in a background shell.
+- **Shift close:** At close, the chief runs `formation watch stop`, which stops the reader and any standby readers waiting to take over without sending a notice; the watches stay in the set.
 
 ## Hooks
 
-Hooks deliver mail into each chat: on your next message, and while an agent is idle.
+Hooks deliver mail into each chat on your next message and, where supported, while an agent is idle. `formation init` installs them, and they do nothing in a chat that has not joined a room.
 
-- **Claude Code:** the idle hook waits up to 55 minutes and wakes the chat when mail arrives. Mail that arrives after the wait ends waits for your next message.
-- **Codex:** mail arrives at the next turn. Formation also queues a wake for an idle Codex chat, but that is qualified only on the desktop build its trial used.
-- **Antigravity:** mail arrives at the next turn and stop, with no idle wake.
+| Client | When mail is delivered | Idle behavior |
+| --- | --- | --- |
+| Claude Code | On prompt submit (`UserPromptSubmit`) and idle `Stop` | Holds up to 55 minutes and wakes when mail arrives; later mail waits for your next message |
+| Codex | On prompt submit (`UserPromptSubmit`) and `Stop` | Queues a wake for an idle chat (qualified only on the tested desktop build) |
+| Antigravity | On prompt submit (`PreInvocation`) and `Stop` | No idle wake; mail waits for the next turn or stop |
 
-A delivery carries as many whole messages as fit the client's limit and ends with a count of what's waiting; `mail inbox` shows the rest. `formation init` installs the hooks. They do nothing in a chat that hasn't joined a room.
+Each delivery carries as many whole messages as fit the client's budget and ends with a count of remaining messages. Run `formation mail inbox` to read the rest.
+
+## Plugin package
+
+Install the Formation CLI and skill once per machine:
+
+```sh
+npm install -g @orbit-tools/formation   # or download a release binary
+formation init                           # installs skill and hooks for detected clients
+```
+
+`formation init` looks for each supported client's configuration directory:
+
+| Client | Directory it looks for | What it writes |
+| --- | --- | --- |
+| Claude Code | `$CLAUDE_CONFIG_DIR`, or `~/.claude` | The skill in `skills/formation/`, and hooks merged into `settings.json` |
+| Codex | `$CODEX_HOME`, or `~/.codex` | The skill in `~/.agents/skills/formation/`, and hooks merged into `hooks.json` |
+| Antigravity | `~/.gemini` | The Formation plugin in `~/.gemini/config/plugins/formation/` |
+
+Without `--provider`, `init` inspects every client whose directory exists (omitting missing directories) and prints one outcome per found client:
+
+| Outcome | Meaning |
+| --- | --- |
+| Installed | The skill and hooks were written, or updated from an earlier `init` |
+| Skipped: plugin-managed | A Formation plugin is already installed (for example via `make update-plugins` or `agy plugin install`); the reason prints the uninstall command |
+| Skipped: refused | The directory is writable by group or other users; other clients still install, or `init` fails if none can |
+
+Pass `--provider claude` (or `codex`, or `antigravity`) to target specific clients; the plugin skip still applies. With no `--provider` and no configuration directory found, `init` fails with `no_provider`.
+
+A rerun updates only what `init` wrote and leaves your own edits alone. After `init`:
+
+- **Codex:** Review and trust the hooks when prompted, and again whenever they change.
+- **Every client:** Open a new chat so the new hooks load; an open chat keeps the hooks it started with.
+- **Permission refusal:** If `init` refuses a directory writable by others, run `chmod go-w` on that directory and rerun.
+- **From a checkout:** Run `make update-plugins` instead of `init`, and rerun it after pulling changes.
+
+### Updating Formation
+
+Run `formation update`, or `formation update --check` to preview changes without modifying anything.
+
+It upgrades through npm when installed via `@orbit-tools/formation`. Otherwise it downloads the release binary, verifies its SHA-256 checksum, swaps the executable in place, and runs `formation init` to refresh skills and hooks. It never replaces a local checkout build and never downgrades a newer build; when it refuses, it prints the command to run instead.
 
 ## When something refuses
 
-| Message | What to do |
+| Error or symptom | What to do |
 | --- | --- |
-| `room_required` | Several rooms are active, or none: add `--room <name>` (see `formation roster list`) |
-| `seat_required` | The command needs a seat: run it from the agent's chat, or as yourself from a terminal |
-| `seat_dir_unavailable` | The seat folder is too open: run the `chmod 700` the message prints |
-| `admiral_via_chief` | Only the chief mails you. The seat should open a request instead |
-| `no_roster` | The chief hasn't applied the roster yet: ask it to |
-| `not_authorized` | The seat lacks the class. The message names who holds it. Settle it yourself or grant it |
-| An `inbox.sqlite3` permission error in an old room | `chmod 600 <room>/inbox.sqlite3` |
-| A new hook does nothing | Open a new chat. In Codex, trust the changed hooks |
+| `room_required` | Several rooms are active, none are active, or one is unreadable: pass `--room <name>` (see `formation roster list`) |
+| `seat_required` | The command needs a seat: run it from the seat's chat, or pass `--as <seat>` (for watch commands) |
+| `unknown_seat` or `unknown_recipient` | Name the exact joined seat, such as `0-chief` or `0-chief-<division>`, not `chief` |
+| `seat_dir_unavailable` | The seat folder is too open: run the `chmod -- 700` command printed in the error |
+| `admiral_via_chief` | Only a chief mails `admiral`. Other seats must open a request with `formation request open` |
+| `no_roster` | No roster has been applied to the room yet: ask the chief to apply one |
+| `room_closed` | The room is already closed; open a new room or inspect read-only with `show`/`list` |
+| `not_authorized` | The seat lacks the authority class; settle it yourself or grant it with `formation grant add` |
+| `room_wide_binding` | A seat cannot settle a binding of `all`; settle it as admiral or reopen naming concrete workspaces |
+| `ruling_exists` | Read the standing ruling printed, then pass `--after <request>` if opening a follow-up |
+| An `inbox.sqlite3` permission error in an old room | Run `chmod 600 <room>/inbox.sqlite3` |
+| A new hook does nothing | Open a new chat; in Codex, trust the changed hooks |
 
 ## Reference
 
-- `formation <command> --help` documents every flag and output.
-- [Mail](../plugin/skills/formation/references/mail.md) and [running the shift](../plugin/skills/formation/references/run.md) describe the agents' side.
-- Exact behaviour: [setup and update](design/setup/2_design.md), [admiral seat](design/admiral-seat/2_design.md), [mail log](design/mail-log/2_design.md), [watch](design/watch/2_design.md), [delegated authority](design/delegated-authority/2_design.md) and [rule catalog](design/rule-catalog/2_design.md).
-- The roster format is in [the example](../examples/roster.json); `formation roster check < roster.json` validates one offline.
+- `formation <command> --help` documents every subcommand, flag and output format.
+- [Mail](../plugin/skills/formation/references/mail.md) and [running the shift](../plugin/skills/formation/references/run.md) document the agents' side.
+- Design specs for exact behavior: [setup and update](design/setup/2_design.md), [admiral seat](design/admiral-seat/2_design.md), [mail log](design/mail-log/2_design.md), [watch](design/watch/2_design.md), [delegated authority](design/delegated-authority/2_design.md), [seat cards](design/seat-card/2_design.md) and [rule catalog](design/rule-catalog/2_design.md).
+- A minimal version 1 roster example is in [the example roster](../examples/roster.json); `formation roster check < roster.json` validates a draft offline (`formation roster apply` requires version 2 or 3).
