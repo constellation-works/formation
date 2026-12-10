@@ -91,6 +91,7 @@ One step is appended to the schema registry as version 27 (STD-03@3 §R23). It a
 
 ```sql
 ALTER TABLE roster_seat ADD COLUMN crew TEXT;
+ALTER TABLE roster_application ADD COLUMN version INTEGER;
 ALTER TABLE roster_application ADD COLUMN skill TEXT;
 ALTER TABLE roster_application ADD COLUMN house_rules TEXT;
 CREATE TABLE roster_route(
@@ -148,10 +149,11 @@ Formation has released version 2 of the roster format, and the format refuses un
 - **`roster check`** accepts versions 1, 2 and 3. **`roster apply`** accepts 2 and 3; version 1 stays check-only.
 - **A version 2 file that carries a version 3 field** is refused as an unknown field, as it is today.
 - **One apply replaces all of it.** The seats, routes, workspaces and the two paths are replaced together in the transaction that replaces the seats today. The two paths sit on the roster's one application row, since they arrive and leave with the roster.
+- **The application row records the version.** `roster apply` stores the version of the file it applied, with the time and the seat. A row with no version was written by an earlier build, which accepted only version 2 (`roster apply` refused any other version), so it reads as version 2. The card reads this stored version and nothing else: a version 3 roster that sets none of its optional version 3 fields is still version 3.
 - **Stored routes authorize nothing.** They are what a card prints under `may message`. `mail send` does not read them, and a roster still grants no routes.
 - **`roster show` is unchanged.** `card show` is the reader of the new fields.
 
-**What a card shows in a room that applied a version 2 roster.**
+**What a card shows, by the roster version the room stores.**
 
 | The room's roster | `skill`, `house rules`, `crew`, `repo` | `may message` |
 | --- | --- | --- |
@@ -159,7 +161,7 @@ Formation has released version 2 of the roster format, and the format refuses un
 | Version 2, applied by a build with this step | Left out. `workspace` prints the short name | Printed |
 | Version 2, applied by an earlier build | Left out | Left out, until the roster is applied again |
 
-`card show` adds one stderr line when the roster in the room is version 2, naming the lines it cannot print. Those labels are reserved ([§3](#card-set)), so nobody files them by hand. The remedy is a version 3 roster.
+`card show` adds one stderr line when the stored roster version is 2, or is absent because an earlier build applied the roster, naming the lines it cannot print. For an absent version the line also names `may message`, whose routes an earlier build did not store. A stored version 3 prints no such line, whatever fields the roster sets. Those labels are reserved ([§3](#card-set)), so nobody files them by hand. The remedy is a version 3 roster.
 
 ### The card record
 
@@ -329,7 +331,7 @@ Skill and repository files:
 | --- | --- |
 | Filed lines are stored and printed | After `card set`, `card show` prints each filed line once, in template order, and `--json` carries the same lines with `source: filed` |
 | Room lines are live | Change the seat's model and crew and one route in the roster and apply it, enter a grant for the seat, then `card show`: `model`, `crew`, `may message` and `settles` show the new values with no `card set` between |
-| Older rosters still apply | A version 2 roster applies, its routes are stored and the card prints `may message` and leaves out `skill`, `house rules`, `crew` and `repo`, with the stderr line. A version 2 file with a `crew` field is refused. A version 1 file checks and does not apply |
+| Older rosters still apply | A version 2 roster applies, its routes are stored and the card prints `may message` and leaves out `skill`, `house rules`, `crew` and `repo`, with the stderr line. A room whose roster an earlier build applied (no stored version) prints the stderr line and also leaves out `may message`. A version 3 roster that sets none of its optional fields stores version 3 and prints no stderr line. A version 2 file with a `crew` field is refused. A version 1 file checks and does not apply |
 | A partial write leaves the rest | Set five lines, then set one and remove one; the other three are unchanged and `unchanged` is empty |
 | A refused write changes nothing | Input with one reserved label among valid lines exits 1 with `card_label_reserved` and the card is as before |
 | The reporting line is enforced | A captain sets its sergeant's card and is refused on another unit's seat with `card_writer_not_on_line`; a terminal call sets any |
