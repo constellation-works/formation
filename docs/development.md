@@ -4,8 +4,8 @@ summary: The one command to run before handoff, and what to run after a change t
 reader: a contributor who is about to hand off a change to Formation
 question: what must I run before handoff, and what else does my kind of change need?
 created_date: 2026-11-24
-updated_date: 2026-12-10
-last_validated: 2026-12-10
+updated_date: 2026-12-09
+last_validated: 2026-12-09
 ---
 
 # Development
@@ -130,6 +130,10 @@ The package version must equal the workspace version in `Cargo.toml`. Both comma
 
 ## What CI adds
 
-CI runs `make ci` on Linux and macOS, because path handling and file locking differ between them. It sets `STANDARDS_STRICT=1`, so a missing `docs/standards/` fails.
+CI runs `make ci` on Linux for every pull request and every push to `main` or `agent-main`. macOS runs on every such push and on every pull request that is not docs-only.
+
+The [workflow](../.github/workflows/ci.yml) classifies a pull request as docs-only when its nonempty changed-file list contains only paths under `docs/`, Markdown files at the repository root, or Markdown files under `npm/`. A change under `plugin/` counts as code because the binary embeds it. If change detection fails or cannot determine a docs-only result, macOS runs. The [pinned condition check](../scripts/test-ci-docs-only.sh) covers these selection cases.
+
+For a docs-only pull request, GitHub skips the macOS job rather than reporting it as passed (STD-04 §R15). CI sets `STANDARDS_STRICT=1`, so a missing `docs/standards/` fails.
 
 The `smoke npm install` workflow runs on a pull request that touches `npm/`, its own workflow file, `Cargo.toml`, `examples/roster.json` or `scripts/smoke-npm-install.sh`. It runs the two commands above, then `scripts/smoke-npm-install.sh --self-test`, on Linux and macOS.
