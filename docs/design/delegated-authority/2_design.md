@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-10
+updated_date: 2026-12-09
 status: Accepted
 feature: delegated-authority
 doc_role: design
@@ -112,8 +112,8 @@ A rank grant reaches the workspace its holder is staffed in, so a captain's `all
 `formation grant list --by <axis>`, or any of `--class`, `--workspace`, `--rank` and `--origin`, prints what each seat in the applied roster settles or has withheld, grouped by the axis: `class` (the default), `workspace`, `seat`, `rank` or `origin`. `--seat` narrows it to one seat. It is the effective list of every seat read once, so the precedence above decides each line.
 
 - **Scope.** A line's `workspace` is the workspace its entry was entered for, so a grant for `all` reads `all` on every seat it reaches. `applies_in` is the workspace the seat settles it in, which for a captain is its own. A catalog default has no entry and takes the workspace it applies in. `--workspace` keeps the lines whose `applies_in` is that workspace or `all`.
-- **Groups.** By class, groups follow the catalog order, then house classes, then classes only a grant names; each carries its `default_holder`. A class nobody settles is an empty group, unless a seat, rank, workspace or origin filter narrows the view. By workspace the `all` group comes first.
-- **JSON.** `{"by", "filters", "groups": [{"key", "default_holder"?, "entries": [{class, seat, rank, seat_workspace, workspace, applies_in, effect, from, origin, grant_id, limit, self_entered}]}]}`.
+- **Groups.** By class, groups follow the catalog order, then house classes, then classes only a grant names; each carries its `default_holder`, or `null` when that grouping axis has no default holder. A class nobody settles is an empty group, unless a seat, rank, workspace or origin filter narrows the view. By workspace the `all` group comes first.
+- **JSON.** `{"by", "filters", "groups": [{"key", "default_holder", "entries": [{class, seat, rank, seat_workspace, workspace, applies_in, effect, from, origin, grant_id, limit, self_entered}]}]}`.
 - **Table.** One row per entry, the grouping axis as the first column; `FLAGS`, then `ORIGIN`, then `RANK` are left out first on a narrow terminal, except the axis column.
 - **Refusals.** An unknown class, rank, workspace or seat is refused; `--seat` with no other option is still the seat list.
 
