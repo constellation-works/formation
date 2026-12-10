@@ -1911,17 +1911,6 @@ fn the_view_groups_by_workspace_seat_rank_and_origin() {
     );
     assert!(!keys.contains(&"orbit"));
 
-    // By seat, for one seat, in class order.
-    let doc = authority(&root, &room, &["--by", "seat", "--seat", "site-capt"]);
-    assert_eq!(doc["groups"].as_array().unwrap().len(), 1);
-    let classes: Vec<&str> = group(&doc, "site-capt")["entries"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|entry| entry["class"].as_str().unwrap())
-        .collect();
-    assert_eq!(classes, ["repair", "ship", "land", "design", "operator"]);
-
     // By rank.
     let doc = authority(&root, &room, &["--by", "rank", "--class", "operator"]);
     let keys: Vec<&str> = doc["groups"]
@@ -1945,6 +1934,33 @@ fn the_view_groups_by_workspace_seat_rank_and_origin() {
     assert_eq!(doc["groups"].as_array().unwrap().len(), 1);
     assert_eq!(doc["filters"]["origin"], "room");
     assert_eq!(group(&doc, "room")["entries"].as_array().unwrap().len(), 3);
+
+    // By seat, for one seat, in class order, including a withheld class before a granted one.
+    chief_grant(&root, &room, "withhold", "site-capt", "repair", "all");
+    let doc = authority(&root, &room, &["--by", "seat", "--seat", "site-capt"]);
+    assert_eq!(doc["groups"].as_array().unwrap().len(), 1);
+    let entries = group(&doc, "site-capt")["entries"].as_array().unwrap();
+    let classes: Vec<&str> = entries
+        .iter()
+        .map(|entry| entry["class"].as_str().unwrap())
+        .collect();
+    assert_eq!(classes, ["repair", "ship", "land", "design", "operator"]);
+    assert_eq!(
+        entries
+            .iter()
+            .find(|entry| entry["class"] == "repair")
+            .unwrap()["effect"],
+        "withhold",
+        "{doc}"
+    );
+    assert_eq!(
+        entries
+            .iter()
+            .find(|entry| entry["class"] == "land")
+            .unwrap()["effect"],
+        "grant",
+        "{doc}"
+    );
 }
 
 #[test]
