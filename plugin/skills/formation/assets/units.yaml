@@ -13,8 +13,8 @@ once:                        # staffed once, whatever the units
       tags: [orchestration, formation-day]
       crew: the chief's
       filed_by: chief
-  advisor:                   # optional, started on first need; model is a house choice
-    name: 0-advisor
+  advisor:                   # optional, one or more, each started on first need; model is a house choice
+    name: "0-advisor-{n}"      # n counts from 1; one advisor is 0-advisor-1
     started_by: chief        # or opened directly by the admiral
     claude_detach: true
     on_demand: true

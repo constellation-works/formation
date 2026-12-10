@@ -14,7 +14,7 @@
 3. In the host-qualified coordination workspace (a house file records it), file each shift record with `crew` and `orchestrator` set together to the workspace’s registered crew matching the model that seat actually runs on (from step 1):
    - File the chief’s assignment via `orbit.task.add` with title `[orchestration]: formation <units> - <family>`, description, `acceptance_criteria`, complexity, tags `orchestration` and `formation-day`, and explicit `crew` and `orchestrator`; then claim the returned task ID in one `orbit.task.update` carrying `status: "in-progress"`, `plan`, `crew` and `orchestrator`.
    - File one proposed captain assignment per workspace via `orbit.task.add` titled `[orchestration]: <ws> - <family>` with description, `acceptance_criteria`, complexity, tags `orchestration` and `<ws>`, and explicit `crew` and `orchestrator`. Set the record ID and crew on the captain’s roster entry (step 5); the captain reads them from its printed card and claims it on its first turn in one `orbit.task.update` setting `status: "in-progress"`, `plan`, `crew` and `orchestrator` from the card.
-   - If starting an advisor, file its proposed assignment via `orbit.task.add` titled `[advisor]: formation <group> - <family>` with description, `acceptance_criteria`, complexity, tag `advisor`, and explicit `crew` and `orchestrator`, and set the record ID and crew on its roster entry (step 5); the advisor reads them from its printed card and claims it on its first turn in one `orbit.task.update` setting `status: "in-progress"`, `plan`, `crew` and `orchestrator` from the card.
+   - If starting an advisor (named `0-advisor-<n>`, counted from 1), file its proposed assignment via `orbit.task.add` titled `[advisor]: formation <group> - <family>` with description, `acceptance_criteria`, complexity, tag `advisor`, and explicit `crew` and `orchestrator`, and set the record ID and crew on its roster entry (step 5); the advisor reads them from its printed card and claims it on its first turn in one `orbit.task.update` setting `status: "in-progress"`, `plan`, `crew` and `orchestrator` from the card.
    - If no registered crew matches a seat’s model, tell the admiral once, leave the field as filed and note it on the record; never pick a near match.
 
    Use the installed `orchestration-session` and `orchestration-manager` procedures for those records.
@@ -25,7 +25,7 @@ scribe group open --kind formation --project "$project" --title "$title" --relat
 scribe group join "$group" --as "$seat" --author "$model" --role "$rank"
 ```
 
-   Every captain, plus any seat with a cross-provider edge or registering, receiving or reading watches (including `0-chief`, `0-aide` when relaying across providers, `0-advisor` and shared specialists), joins Formation mail once beside `scribe group join` so each seat gets its seat folder (`seat_dir`) and local mailbox. Same-provider seat messages keep native channels.
+   Every captain, plus any seat with a cross-provider edge or registering, receiving or reading watches (including `0-chief`, `0-aide` when relaying across providers, each advisor and shared specialists), joins Formation mail once beside `scribe group join` so each seat gets its seat folder (`seat_dir`) and local mailbox. Same-provider seat messages keep native channels.
 
 ```sh
 formation mail join --json
@@ -62,7 +62,7 @@ env -u FORMATION_ROOM formation mail who
 8. The chief runs `formation grant list` and records each active grant or withhold and the loaded rule count on the shift assignment, including each grant's class, effect, target, workspace, limit, `entered_by` and `source`.
    - `entered_by` says who entered it; `source` says where and when the admiral gave it.
    - Do not copy `formation grant list --seat <seat>` onto `settles` or `formation rule list --seat <seat>` onto `rules`: `card show` reads both live at each print, and both labels are reserved in `card set`. After grant-change mail, a seat sees the updated `settles` line on its next `formation card show` and still runs `formation grant check` before acting.
-9. File each seat's written lines with `formation card set <seat> --room "$group"` ([seat card](../assets/seat-card.md)) for the aide, each captain, any advisor and each named specialist, then start each seat (or give the admiral for any seat he opens himself) with the seat line `formation seat <seat> <group>`.
+9. File each seat's written lines with `formation card set <seat> --room "$group"` ([seat card](../assets/seat-card.md)) for the aide, each captain, each advisor and each named specialist, then start each seat (or give the admiral for any seat he opens himself) with the seat line `formation seat <seat> <group>`.
    - Filed lines: `title`, `unit`, `repair mode`, `attention`, `handoff`, `open items`, plus role-specific lines (`order`, `subject`, `sources`, `specialists`). Room lines (`skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `settles`, `rules`) come from the version 3 roster, grants and rules.
    - Select [Claude mechanics](provider-claude.md), [Codex mechanics](provider-codex.md) or [Antigravity mechanics](provider-antigravity.md) according to each seat's host.
    - Every seat, including `0-chief`, retitles its own visible chat to its `title` on its first turn using its host's provider procedure.
