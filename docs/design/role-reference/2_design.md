@@ -2,7 +2,7 @@
 title: Formation — Role references design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-06
+updated_date: 2026-12-10
 status: Accepted
 feature: role-reference
 doc_role: design
@@ -88,29 +88,39 @@ Who you may message is on your card. …
 
 ### Seat card
 
-The card is the only thing a starting session pastes. It holds the day's values and nothing a role file could hold:
+The card is printed by `formation card show <seat> --room <room>`, not pasted ([seat-card](../seat-card/2_design.md)). A starting session receives `formation seat <seat> <room>` and prints its own card:
 
 ```markdown
 You are `orbit-0-capt`, captain of `orbit` in formation `g-12`.
 Read the Formation skill, then `references/role-captain.md`, and follow its First turn.
 
 skill:        /abs/path/to/skills/formation
-house rules:  /abs/path/to/house.md        (or: none)
+house rules:  /abs/path/to/house.md
+title:        orbit-0-capt: orbit captain
 unit:         trio (you, a sergeant, a sentry)
 group / room: g-12
-record:       <task id>, crew `opus`
-workspace:    hm_<owner>/ws_orbit, repo owner/name, base agent-main
-reports to:   0-chief (<session id>)
-may message:  0-chief, orbit-1-sgt, orbit-1-sentry, the other captains
+record:       <task id>
+crew:         `opus`
+model:        opus, high
+workspace:    orbit
+repo:         owner/name, base agent-main, selector hm_<owner>/ws_orbit
+reports to:   0-chief
+may message:  0-chief, orbit-1-sgt, orbit-1-sentry
 repair mode:  on
 attention:    yours (no resident or seat)
+settles:      ship (orbit); land (orbit)
+rules:        `formation rule list --seat orbit-0-capt` (0 rules)
 handoff:      <two or three lines from the last group's summary>
 open items:   <attention counts by kind; what waits for the admiral>
 ```
 
-- **One template for every role.** A line a role does not use is left out when the card is filled.
-- **The card is kept.** The seat writes it to its [seat folder](../seat-folder/1_overview.md) as `card.md` on its first turn. After a compaction or a refresh it reads the card and its role file again instead of relying on a summary of its first message.
-- **`skill` is an absolute path** so a seat whose host cannot load a skill by name still reaches the files. The existing `formation_skill` value in the briefs is the same path.
+Each line has one source:
+
+- **Room lines** (`skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `settles`, `rules`) are read live from the applied version 3 roster, grants and rules at each `card show`, never stored on the card.
+- **Filed lines** (`title`, `unit`, `repair mode`, `attention`, `handoff`, `open items`, and role-specific lines such as `order`) are filed in the room with `formation card set <seat> --room <room>`.
+- **One template for every role.** A line a role does not use or a room field left empty is omitted when the card is printed.
+- **The card is printed again, not saved.** A seat does not write `card.md` to its [seat folder](../seat-folder/1_overview.md). After a compaction or a refresh, or when card-change mail arrives, it runs `formation card show <seat>` and reads its role file again so room and filed lines stay current.
+- **`skill` is an absolute path** (from the version 3 roster) so a seat whose host cannot load a skill by name still reaches the files. The existing `formation_skill` value in the briefs is the same path.
 
 ### Records
 

@@ -2,6 +2,11 @@
 
 Antigravity is a supported roster host with the wire value `antigravity`. Include it in a seat's `host` when staffing an Antigravity conversation. A roster describes seats and proposed routes; it grants no communication route or wake capability. Idle wake and blocking-request desktop notifications are unavailable until qualified on the receiving Antigravity host.
 
+## First message
+
+- Give any started Antigravity seat the one-line seat message `formation seat <seat> <room>` as its first message; the skill directs the seat to run `formation card show <seat> --room <room>` and take its output as the seat card.
+- If the skill is not loaded in that session yet, send `"Run formation card show <seat> --room <room> and take that seat."` instead; the printed card's `skill` line gives it the path to read.
+
 ## Join seat mail
 
 - The conversation id comes from `ANTIGRAVITY_CONVERSATION_ID`, which Formation reads when the Claude and Codex ids are unset. The hook reads the same id from the event's `conversationId`.
