@@ -1,4 +1,4 @@
-Record a decision under your authority, or as the admiral from a terminal, and mail everyone it binds
+Record a decision under your authority, or as the admiral from a terminal, and mail each joined seat it reaches once. Unjoined askers, captains and chiefs are skipped
 
 Usage: formation request settle [OPTIONS] --option <LABEL> <REQUEST>
 

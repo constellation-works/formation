@@ -43,7 +43,7 @@ Contents:
 - Alert the responsible captain immediately whenever you learn the admiral started a drain.
 - Keep chief fallback probes unconfigured until the seat-network design settles their recipient (`0-aide` vs `0-chief`).
 - At wake, read the room via `formation status` once shipped; until then use `formation roster show`, `formation mail who`, `formation mail inbox`, `formation request list`, `formation watch list` and `formation mail log`.
-- At wake and turn end with the admiral, present `formation request list --waiting admiral` (with divisions, `--chief <your seat>`) with options and one recommendation, plus grant settlements since last check (`formation request list --since <last time>`; `formation request show <request>` gives seat, choice, grant, limit). If overturned, run `formation request reopen <request> --admiral`.
+- At wake and turn end with the admiral, present `formation request list --waiting admiral` (with divisions, `--chief <your seat>`) with options and one recommendation, plus grant settlements since last check (`formation request list --since <last time>`; `formation request show <request>` gives seat, choice, grant, limit). If overturned, run `formation request reopen <request> --admiral`; the admiral is always mailed.
 - Announce a request once when `formation request show <request> --json` reports `blocking: true` and the admiral holds it: one line (id, asker, one-sentence ask, no options) per **Claude mechanics** or **Codex mechanics** ("Announce a blocking request"), naming the id at turn end. If the host has none, send nothing.
 - End every turn with the outcome first, then the evidence pointer, then the ask.
 
@@ -85,7 +85,7 @@ Applies only when the order or house file names divisions ([units](units.md#divi
   3. **Pass the rest** with one recommendation: `formation request pass <request> --recommend <label> --note "<…>"`. It moves to your `reports_to` parent when set, or to the admiral when you have no parent.
 - Passing to the admiral puts one request in his mailbox and `formation request list --waiting admiral`; settling either settles it. A `reports_to` parent receives it instead.
 - A grant permits and never obliges. A holder unsure of a request passes it up with what it found.
-- When he answers a request in your chat, record it with `formation request settle <request> --option <label> --admiral --source "<chat and time>"`. Do not relay a settlement by hand: `request settle` mails the asker, each bound captain and each bound chief.
+- When he answers a request in your chat, record it with `formation request settle <request> --option <label> --admiral --source "<chat and time>"`. Do not relay a settlement by hand: `request settle` mails each joined asker, bound captain and bound chief.
   - **Exception, a host-confirmed act:** when the chosen option runs an act the performing host confirms with its user (force-push/history rewrite, deletion, release/publish, external send), do not take his answer here. Give one line (request id, ask, recommendation, performing seat's chat), which records his answer there.
   - Name these acts by what the host confirms: a `design` or `breaking` approval settles here, since its merge is not host-confirmed.
   - If he already answered one here, record it as above and tell both the host will still ask him once there.
