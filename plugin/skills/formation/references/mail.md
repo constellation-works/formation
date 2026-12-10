@@ -27,6 +27,18 @@ A seat with a cross-provider edge runs `formation mail join` once, beside its `s
 - A hooked seat is not expected to acknowledge, so its `unacknowledged` count only grows and says nothing about whether it received its mail. A seat with no hook has nothing delivered, so both counts match.
 - Acknowledge only after the responsible recipient has handled the message and authorized marking it handled. Reading an inbox leaves the envelope unacknowledged.
 
+## Who may message whom
+
+One rule per role, so a card does not list every name. The card's `may message` line is the roster's routes for the seat.
+
+| Seat | May message |
+| --- | --- |
+| Chief | The admiral's seat, its captains, its advisors, other chiefs, the aide, specialists |
+| Captain | Its chief, its own unit, any captain for a cross-workspace ask, specialists |
+| Advisor | Its chief |
+
+In a divided shift each chief mails the admiral directly. A chief's line-up change goes to the opening chief, which applies the roster (see [Role: chief](role-chief.md#divisions)).
+
 ## The admiral's seat
 
 A mail call from a terminal with no agent session and no `--as` is the operator, the admiral.
@@ -48,7 +60,7 @@ The active-room scan reads rooms without creating files.
 Every room already has the reserved `admiral` seat; no session joins it. It has no presence, so `mail who` lists it with its counts and `held` null.
 
 - Never pass `--as admiral` and never join `admiral`: inside an agent session both are refused with `reserved_seat`, and a roster that names the seat fails `roster check`.
-- Only the seat holding the chief's rank in the applied roster runs `formation mail send admiral`. Any other seat is refused with `admiral_via_chief`: open a request for the chief with `formation request open` instead. A room with no applied roster refuses the send with `no_roster`.
+- Only a seat holding the chief's rank in the applied roster (any chief, in a divided shift) runs `formation mail send admiral`. Any other seat is refused with `admiral_via_chief`: open a request for the chief with `formation request open` instead. A room with no applied roster refuses the send with `no_roster`.
 - Mail with sender `admiral` and `"terminal": true`, which the hook labels as sent from a terminal, carries the operator's word with the same standing as their words in a chat. If one seems doubtful, ask the chief.
 - The terminal is a signal, not proof of the person: a seat that relays an admiral answer still names its source.
 

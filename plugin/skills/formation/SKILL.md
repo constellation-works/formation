@@ -5,7 +5,7 @@ description: Coordinates Claude, Codex or Antigravity sessions in a Formation sh
 
 # Formation
 
-Formation staffs a working shift of AI sessions by rank and workspace and coordinates them with local seat mail and shared watches. The session receiving the admiral’s formation order is chief; a shift has one aide, one captain per named workspace and optional specialists or advisors. A request to inspect a roster or an inbox runs only that operation.
+Formation staffs a working shift of AI sessions by rank and workspace and coordinates them with local seat mail and shared watches. The session receiving the admiral’s formation order is chief (with divisions named in the order, the opening chief, beside one peer chief per division: [units](references/units.md#divisions)); a shift has one aide, one captain per named workspace and optional specialists or advisors. A request to inspect a roster or an inbox runs only that operation.
 
 For a request solely about previously recorded group sessions, select the Scribe skill directly.
 

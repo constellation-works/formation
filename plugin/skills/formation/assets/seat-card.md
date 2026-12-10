@@ -26,6 +26,7 @@ workspace:    <ws>
 repo:         <owner/name>, base <base_branch>, selector <hm_owner/ws_name>
 reports to:   <parent seat | admiral>
 may message:  <allowed seat names | none>
+commands:     <a chief's workspaces, comma separated; chief cards only>
 repair mode:  <on | off>
 attention:    <yours (no resident or seat) | standing seat <workspace>, shift <mandate id> | standing seat <workspace>, <between shifts | paused | stopped>, no shift | unit temporary owner (seat <workspace> paused, shift <mandate id> cannot act) | unit temporary owner (seat <workspace> paused, no shift) | resident <mandate id>>
 settles:      <briefing: classes, workspaces and limits from `formation grant list --seat <seat>` | nothing>
@@ -47,6 +48,7 @@ Any extra filed labels (`order`, `task`, `done`, `subject`, `sources`, `speciali
 | `repo` | Room | Roster's `workspaces` entry (`repo`, `base`, `selector`) for that workspace |
 | `reports to` | Room | Seat's `reports_to` (`admiral` when empty) |
 | `may message` | Room | Roster's `routes` from this seat in name order (`none` when empty) |
+| `commands` | Room | A chief's card only: the `workspace` of every roster seat whose `reports_to` chain reaches this chief, each once, in name order. Read from the roster and never filed. Omitted when none are staffed beneath it |
 | `settles` | Room | Effective list from `formation grant list --seat <seat>` (`nothing` when empty) |
 | `rules` | Room | `formation rule list --seat <seat>` and the live rule count |
 | `title`, `unit`, `repair mode`, `attention`, `handoff`, `open items` | Filed | Seat's card record (`formation card set`) |
@@ -54,7 +56,7 @@ Any extra filed labels (`order`, `task`, `done`, `subject`, `sources`, `speciali
 
 ## Filing lines with `card set`
 
-A seat sets only cards below it on the roster's `reports_to` chain (no seat sets its own card; a terminal admiral call sets any). Room labels (`skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `settles`, `rules`, and `home`) are reserved and refused by `card set`.
+A seat sets only cards below it on the roster's `reports_to` chain (no seat sets its own card; a terminal admiral call sets any). Room labels (`skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `commands`, `settles`, `rules`, and `home`) are reserved and refused by `card set`.
 
 ```sh
 formation card set <seat> --room <room> <<'EOF'
