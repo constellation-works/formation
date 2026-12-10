@@ -174,8 +174,14 @@ pub(super) fn authority_list(
             continue;
         }
         let effective = rule::effective_for_seat(seat, roster, grants, classes);
-        let entries =
+        let mut entries =
             resolve_in_workspace(&query, seat, roster, grants, classes, &order, effective);
+        entries.sort_by_key(|entry| {
+            order
+                .iter()
+                .position(|name| name == &entry.class)
+                .unwrap_or(usize::MAX)
+        });
         for entry in entries {
             if !matches(&query, &entry) {
                 continue;
