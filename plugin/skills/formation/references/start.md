@@ -29,7 +29,7 @@ scribe group open --kind formation --project "$project" --title "$title" --relat
 scribe group join "$group" --as "$seat" --author "$model" --role "$rank"
 ```
 
-   Every captain, plus any seat with a cross-provider edge or registering, receiving or reading watches (including `0-chief`, `0-aide` when relaying across providers, each advisor and shared specialists), joins Formation mail once beside `scribe group join` so each seat gets its seat folder (`seat_dir`) and local mailbox. Same-provider seat messages keep native channels.
+   Every captain, plus any seat with a cross-provider edge or registering, receiving or reading watches (including each chief, `0-aide` when relaying across providers, each advisor and shared specialists), joins Formation mail once beside `scribe group join` so each seat gets its seat folder (`seat_dir`) and local mailbox. Same-provider seat messages keep native channels.
 
 ```sh
 formation mail join --json
@@ -62,12 +62,12 @@ env -u FORMATION_ROOM formation mail who
    - A catalog cannot grant `grant` or `credentials`, change a built-in catalog class, name an unknown version, or carry a malformed rule or undeclared subject. A nonempty `remove_classes` list is refused whole, even one naming a house class: omit the class to withdraw it. A refusal is JSON on stderr; report its `code` and continue without the catalog.
    - House classes are not fixed: a class the catalog omits leaves the catalog on that load, and one it lists again takes its new definition, so its holder can change. Omission does not end a day grant: a day grant that names the class still covers it.
    - Check the load output for any `unstaffed_workspaces` and any `warnings` (a seat's rule list passing 32 rules or 8 KB).
-7. Carry open requests from the previous formation into this room: `formation request carry --from <previous group id>`. It copies each open request with its id and history, skips settled ones, and maps a holder missing from the new roster to the chief. Then `formation request list --waiting admiral` gives the queue to report in step 10.
+7. Carry open requests from the previous formation into this room: `formation request carry --from <previous group id>`. It copies each open request with its id and history, skips settled ones, and maps a holder missing from the new roster to the chief (the first chief in roster order when there are several). Then `formation request list --waiting admiral` gives the queue to report in step 10.
 8. The chief runs `formation grant list` and records each active grant or withhold and the loaded rule count on the shift assignment, including each grant's class, effect, target, workspace, limit, `entered_by` and `source`.
    - `entered_by` says who entered it; `source` says where and when the admiral gave it.
    - Do not copy `formation grant list --seat <seat>` onto `settles` or `formation rule list --seat <seat>` onto `rules`: `card show` reads both live at each print, and both labels are reserved in `card set`. After grant-change mail, a seat sees the updated `settles` line on its next `formation card show` and still runs `formation grant check` before acting.
 9. File each seat's written lines with `formation card set <seat> --room "$group"` ([seat card](../assets/seat-card.md)) for the aide, each captain, each advisor and each named specialist, then start each seat (or give the admiral for any seat he opens himself) with the seat line `formation seat <seat> <group>`.
-   - Filed lines: `title`, `unit`, `repair mode`, `attention`, `handoff`, `open items`, plus role-specific lines (`order`, `subject`, `sources`, `specialists`). Room lines (`skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `settles`, `rules`) come from the version 3 roster, grants and rules.
+   - Filed lines: `title`, `unit`, `repair mode`, `attention`, `handoff`, `open items`, plus role-specific lines (`order`, `subject`, `sources`, `specialists`). Room lines (`skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, a chief's `commands`, `settles`, `rules`) come from the version 3 roster, grants and rules.
    - Select [Claude mechanics](provider-claude.md), [Codex mechanics](provider-codex.md) or [Antigravity mechanics](provider-antigravity.md) according to each seat's host.
    - Every seat, including `0-chief`, retitles its own visible chat to its `title` on its first turn using its host's provider procedure.
    - A captain owning its workspace’s attention registers `attention` (when Orbit is configured) and `ci` in the room watch set and starts `formation watch run` in the background; other captains join `formation watch run` as standbys through the shared room.
@@ -79,3 +79,11 @@ env -u FORMATION_ROOM formation mail who
    - A captain files cards for its own unit with `formation card set` (setting the unit's `attention` line, `title`, `order`, etc.; `house rules` and room lines come from the roster) and starts each seat with `formation seat <seat> <group>`, starting the sergeant before the sentry; a lieutenant starts only when ordered. Name any missing integration and what the seat can still do.
 10. Record the room name (`$group`) on the chief’s assignment; keep the roster in the room, not in a record comment. Verify starting watch coverage with `formation watch list` (or `--json`), record each captain’s watches and reader state, and each seat workspace’s seat state and any live shift, on the chief’s assignment for close-out comparison, and apply the provider’s reporting mode.
     - Tell the admiral who started (naming each seat’s model and which source — `order`, `house line-up` or `host example` — it came from), any model gap reported unstaffed, what carried over (open requests included) and what awaits them.
+
+## A divided start
+
+When the order or house file names divisions ([units](units.md#divisions)), steps 1-10 are the opening chief's, for its own division and the room. It reads the order, settles the segmentation and writes the whole roster, every planned seat included, before any seat starts. Each chief is `0-chief-<division>`, role `chief`; every captain, advisor and the aide names its chief in `reports_to`.
+
+- The opening chief applies the roster, loads the house catalog, files each other chief's orchestration record (titled with its division and units) and starts those chiefs with `formation seat 0-chief-<division> <group>`. They report to the admiral, not to it.
+- Each other chief claims its record, files its captains' assignments, cards and seat lines, starts them (and any advisor it needs), and tells the admiral once who started in its division, on which model and from which source, and what waits for him. The opening chief adds what carried over.
+- On a host where a child cannot run a larger model than its parent, a chief cannot start a captain ordered on a larger model than its own. The admiral, or a chief on a large enough model, starts that captain, which still reports to its own chief.
