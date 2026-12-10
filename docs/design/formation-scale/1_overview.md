@@ -8,11 +8,11 @@ status: Draft
 feature: formation-scale
 doc_role: overview
 stage: designing
-next: The operator picks between two drafts of this design; nothing is built before that.
+next: The operator reads the design; nothing is built before he approves it.
 type: design
-summary: A shift takes any number of advisors and chiefs. Captains are segmented into divisions, each under a chief, with one chief above them; a design can go to several advisors as a round; and no role is tied to a model.
+summary: A shift takes any number of advisors and chiefs. Captains are segmented into divisions, each under a chief; the chiefs are peers and each talks to the admiral; a design can go to several advisors as a round; and no role is tied to a model.
 tags: [formation-scale]
-paths: ["plugin/skills/formation/**", "crates/formation-core/src/app/grant/**", "crates/formation-core/src/app/request/**", "crates/formation-core/src/app/mail/**"]
+paths: ["plugin/skills/formation/**", "crates/formation-core/src/app/grant/**", "crates/formation-core/src/app/request/**"]
 related_features: [0-formation, roster, delegated-authority, shift-messaging, watch, role-reference]
 related_artifacts: []
 ---
@@ -23,7 +23,7 @@ A shift today has one chief and at most one advisor, and every captain reports t
 This design removes both limits. A shift staffs as many advisors as it needs, and a design task
 can go to several of them at once as a round the admiral judges. Past a certain number of
 captains the shift is segmented into divisions. Each division is a chief and the captains under
-it, and one chief sits above the division chiefs. The design also separates a role from the
+it. The chiefs are peers, and each talks to the admiral directly. The design also separates a role from the
 model that fills it: a role names a duty, and any model can hold it.
 
 ## 1. Motivation
@@ -47,20 +47,19 @@ advisors, and its chief recorded what strained:
 The chief's own estimate was that five captains is workable and the limit is nearer eight than
 fifty. What breaks first is the fan-out between captains through one seat.
 
-The code is ahead of the skill in one place. The request router already sends a chief's
-request to a chief above it (`crates/formation-core/src/app/request/rule.rs`), and its tests
-cover that case. Grants, the admiral's mailbox and the request carry-over still assume one
-chief.
+The code already allows several chiefs in one room. Any seat with role `chief` may mail the
+admiral, and a chief's request passes to him (`crates/formation-core/src/app/mail/send.rs`,
+`crates/formation-core/src/app/request/rule.rs`). Grants and the request carry-over still
+assume one chief.
 
 ## 2. Core Concepts
 
 | Term | Meaning |
 |---|---|
 | **Division** | A chief and every seat that reports to it, directly or through a captain. The brief calls this a group. This design uses another word because every seat card already uses "group" for the shift's Scribe group and room |
-| **Division chief** | A chief whose parent is another chief. It holds the requests of its division first |
-| **Shift chief** | The one chief with no chief above it: the session the admiral opens. In a shift with no divisions it is the only chief, and nothing changes for it |
-| **Reach** | The workspaces staffed beneath a chief. A chief settles only inside its reach. The shift chief's reach is the room |
-| **Span** | How many seats report directly to one seat. A house number; eight where the house gives none |
+| **Opening chief** | The chief whose chat the admiral typed the formation order in. It keeps the room: the roster, the house catalog, the start and the close. That is a duty, not a rank; the other chiefs do not report to it |
+| **Reach** | The workspaces staffed beneath a chief. With several chiefs, each settles only inside its reach |
+| **Span** | How many seats report directly to one chief. A house number; eight where the house gives none |
 | **Round** | One design task given to two or more advisors in the same words, each writing alone, for the admiral to pick from |
 | **Line-up example** | A table of models that have filled each role. It suggests and decides nothing |
 
@@ -72,8 +71,8 @@ Nothing here is built. The last column says whether a part is skill text or code
 |---|---|---|
 | Naming, staffing and routing for advisors | [2_design.md §1](2_design.md#1-advisors) | Skill |
 | A round between advisors | [2_design.md §2](2_design.md#2-a-design-round) | Skill |
-| Divisions, the shift chief, the order and seat names | [2_design.md §3](2_design.md#3-divisions) | Skill |
-| Who the admiral hears from | [2_design.md §4](2_design.md#4-who-the-admiral-hears-from) | Skill and `mail/send.rs` |
+| Divisions, peer chiefs, the opening chief, the order and seat names | [2_design.md §3](2_design.md#3-divisions) | Skill |
+| Who the admiral hears from, and his one list | [2_design.md §4](2_design.md#4-who-the-admiral-hears-from) | Skill and the request list |
 | Grants and the house file per division | [2_design.md §5](2_design.md#5-grants-and-the-house-file) | `grant/rule.rs` |
 | Requests inside a division and across two | [2_design.md §6](2_design.md#6-requests) | `request/` |
 | Room, roster, mail, watches, records | [2_design.md §7](2_design.md#7-one-room) | Skill and `roster/` |

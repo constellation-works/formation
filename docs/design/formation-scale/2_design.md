@@ -8,7 +8,7 @@ status: Draft
 feature: formation-scale
 doc_role: design
 type: design
-summary: How a shift staffs several advisors and runs a design round, how captains are segmented into divisions under chiefs with one chief above them, how grants, requests, mail, watches and close-out work across divisions, and every place that ties a role to a model today.
+summary: How a shift staffs several advisors and runs a design round, how captains are segmented into divisions under peer chiefs that each talk to the admiral, how grants, requests, mail, watches and close-out work across divisions, and every place that ties a role to a model today.
 tags: [formation-scale]
 paths: ["plugin/skills/formation/**", "crates/formation-core/src/app/grant/**", "crates/formation-core/src/app/request/**", "crates/formation-core/src/app/mail/**"]
 related_features: [0-formation, roster, delegated-authority, shift-messaging, watch, role-reference]
@@ -43,7 +43,7 @@ With several advisors the chief picks:
 | A new ask | An advisor that has answered everything sent to it. If none has, the one with the fewest asks outstanding |
 | A second reading of a draft design | An advisor other than its writer |
 | A design the admiral wants to compare | A round (§2) |
-| An ask from a division chief that has no advisor | Its parent chief, which routes it to one of its own |
+| An ask from a chief that has no advisor | It starts one, or asks another chief to route the ask to one of its own |
 
 A subject that several units keep asking about is a specialist's, as today. An advisor is not
 tied to a subject.
@@ -76,17 +76,15 @@ rendered documents by letter.
 
 ## 3. Divisions
 
-**Shape.** A division is a chief and the captains under it. A division chief is a seat with
-role `chief` whose `reports_to` is another chief. It reads the chief's role file. There is no
-new rank and no new role in the roster. One chief, the shift chief, has no chief above it.
+**Shape.** A division is a chief and the captains under it. Chiefs are peers. None reports to
+another, and each reports to the admiral, as the one chief does today. There is no new rank and
+no new role in the roster: every chief has role `chief` and reads the chief's role file.
 
-Two levels of chiefs hold sixty-four captains at a span of eight. A third level would work the
-same way and is untried.
-
-**When.** A shift whose captains fit inside one chief's span has no divisions, and nothing in
-this section applies to it. The span is a house number. Where the house gives none it is eight
-direct reports, counting captains, advisors and chiefs. The one shift measured ran five
-captains with errors that came from relay volume, and its chief put the limit nearer eight.
+**When.** A shift whose captains fit inside one chief's span has one chief and no divisions,
+and nothing in this section applies to it. The span is a house number. Where the house gives
+none it is eight direct reports, counting captains and advisors. The one shift measured ran
+five captains with errors that came from relay volume, and its chief put the limit nearer
+eight.
 
 **By what.** By subject. Workspaces that send each other work, or that one ruling tends to
 bind together, share a division. The ruling that took eight messages bound four repositories
@@ -98,9 +96,9 @@ size do not decide a division.
 
 | Source | What happens |
 |---|---|
-| The order names divisions | The chief staffs them as named |
-| The order names none, and the house file records standing divisions | The chief applies the house's |
-| Neither, and the captains exceed the span | The shift chief proposes a segmentation in its first reply and staffs on the admiral's answer |
+| The order names divisions | The chief that received the order staffs them as named |
+| The order names none, and the house file records standing divisions | It applies the house's |
+| Neither, and the captains exceed the span | It proposes a segmentation in its first reply and staffs on the admiral's answer |
 | Mid-shift, a chief's direct reports pass the span | It says so once, with a proposed split. Adding a chief is the admiral's: the `staffing` class covers a rank inside a unit, not a chief |
 
 **The order.** `formation core: squad orbit, solo scribe; web: duo site, solo docs` names two
@@ -111,47 +109,60 @@ names reads as it does today.
 
 | Seat | Name |
 |---|---|
-| Shift chief | `0-chief` |
-| Division chief | `0-chief-<division>` |
+| The chief of a shift with no divisions | `0-chief`, as today |
+| A division's chief | `0-chief-<division>` |
 | Advisor | `0-advisor-<n>` |
 | Aide, captains and the seats under them, specialists | Unchanged. A workspace is in one division, so a captain's name needs no division |
 
-**What each chief commands.**
+**What a chief commands** is its own division and nothing else: everything the chief's role
+file says today, inside its reach (§5). It staffs its captains and its advisors, keeps one
+attention owner per workspace, reads its division's merged pull requests about every two
+hours, and holds its captains' requests first. Nothing passes through two chiefs, so each
+chief stands where today's one chief stands.
 
-| | Shift chief | Division chief |
+**One chief keeps the room.** A room has work that belongs to no division. It is a duty of one
+named chief, the opening chief, and gives that chief no say over the others.
+
+| Room duty | Who | Why one seat |
 |---|---|---|
-| Staffs | Division chiefs, the aide, its own advisors, specialists | Its captains, and its own advisors when it needs one |
-| Commands | Division chiefs. No captain directly | Its captains: everything the chief's role file says today, inside its reach |
-| Holds first | What a division chief passes up or opens | Its captains' requests |
-| Keeps | The roster, the house catalog load, the admiral's waiting list | One attention owner per workspace in its reach, the two-hour read of merged pull requests |
-| Closes | The shift | Its division |
+| Receives the formation order, settles the segmentation, starts the other chiefs | The opening chief: the session the admiral typed the order in | The order arrives in one chat |
+| Opens the Scribe group and the room, applies the roster, loads the house catalog, carries open requests over | The opening chief | `roster apply` and `house load` each replace the whole of what they load, so each has one writer |
+| Starts the aide and any specialist | The opening chief | They serve the shift, not a division |
+| Closes the room | The opening chief, once every chief reports its division closed (§8) | One command closes the group, the roster and the watch reader |
 
-**A middle seat must not weaken what passes through it.** The project design has a standing
-rule against a weaker seat in the middle of a reporting line. A division chief is a middle
-seat, and this design does not fix its model (§9). Two things stand in for model strength.
-First, `request pass` moves the request itself, with its ask, options and history, so the
-middle seat adds a recommendation and rewords nothing. Second, a division chief earns its seat
-by settling. Close-out already counts the requests each tier settled and passed. A division
-chief that passed everything on was a relay, and the next shift does not staff it.
+The room already records which seat applied its roster, so the opening chief is on record
+without a new field. The other chiefs do not report to it, it holds none of their requests,
+and it commands its own division like any other chief.
 
 ## 4. Who the admiral hears from
 
-The admiral may type in any chat, and that seat answers him there. That is unchanged.
+Every chief. Each talks to him directly: it mails his seat, passes requests to him, and
+presents its own part of his queue. This is what the one chief does today, and the code
+already lets any seat with role `chief` mail him
+(`only_the_chief`, `crates/formation-core/src/app/mail/send.rs`). He may also type in any
+chat, and that seat answers him there.
 
-Unasked, one seat brings him things: the shift chief.
+**His single view is a command, not a seat.** `formation request list --waiting admiral` lists
+every request in the room that waits on him, from every division.
 
-- Only the shift chief mails the admiral's seat. Today any seat with role `chief` may
-  (`only_the_chief`, `crates/formation-core/src/app/mail/send.rs`). The check becomes "a chief
-  with no chief above it". A division chief that tries gets the refusal every other seat gets,
-  and opens or passes a request instead.
-- He has one queue, `formation request list --waiting admiral`. The shift chief presents it at
-  each wake and at the end of any turn he is in, and announces a blocking request once. Both
-  are its duties today.
-- A division chief reports upward for three things, as a captain does: it is blocked, it needs
-  a decision, or work it was ordered to do is finished. Everything else goes on its record.
-- The shift chief does not relay events one at a time. Between asks, the admiral's view of the
-  shift is the waiting list and the settlements made since he last looked
-  (`formation request list --since`).
+| | Today | With several chiefs |
+|---|---|---|
+| Rows | Every request whose holder is the admiral | The same, across all divisions |
+| Columns | `ID`, `STATE`, `HOLDER`, `CLASS`, `ASK` | Gains `CHIEF`: the chief of the asker's division, read from the roster. It tells him whose chat holds the context |
+| Filter | `--waiting`, `--settled-by`, `--since` | Gains `--chief <seat>`, so a chief presents its own part and nothing else |
+| Order | As today | Blocking requests first |
+
+The column appears only when the roster has more than one chief. It needs no stored field: a
+request already names its asker, and the roster names the asker's chief.
+
+**What keeps his reading down** with several chiefs talking to him:
+
+- A chief brings him requests, not relays. An event that needs nothing from him goes on the
+  chief's record.
+- Each chief presents its part of the queue at its wake and at the end of a turn he is in, and
+  announces a blocking request once. Both are a chief's duties today.
+- Between asks, his view of the shift is the list above and the settlements made since he last
+  looked (`formation request list --since`).
 
 The aide is unchanged: one seat, his, relaying his quoted words to the owning captain in any
 division.
@@ -160,41 +171,45 @@ division.
 
 **A chief settles inside its reach.** Today a chief's rank grants cover every workspace in the
 room (`scope_workspace`, `crates/formation-core/src/app/grant/rule.rs`). With two chiefs, a
-grant to the rank `chief` would give each of them every workspace. The change: a chief's reach
-is the set of workspaces staffed beneath it. The shift chief's reach stays the room, including
-workspaces nobody is staffed in.
+grant to the rank `chief` would give each of them the other's workspaces. The change: in a
+room with more than one chief, a chief's reach is the set of workspaces staffed beneath it. A
+room's only chief reaches the room, as today.
 
 | Grant | Reaches |
 |---|---|
 | To rank `chief`, workspace `all` | Every chief, each inside its own reach |
-| To rank `chief`, one workspace | The division chief whose reach holds it, and the shift chief |
-| To seat `0-chief` | The shift chief alone. A day grant of the `operator` class to the chief is this kind and stays with it |
-| To seat `0-chief-<division>` | That division chief, inside its reach |
+| To rank `chief`, one workspace | The chief whose division holds it |
+| To seat `0-chief-<division>` | That chief, inside its reach |
 | Catalog default `staffing` | Every chief, for reinforcements inside its reach |
 | To rank `captain` and below | Unchanged |
 
-`formation grant list --seat <division chief>` then shows its reach where it shows `all` today.
+No chief reaches a workspace nobody is staffed in. A decision there is the admiral's.
 
-**The house file.** One room has one house catalog, loaded once by the shift chief. Its format
-does not change. The house file records standing divisions the way it records aliases: a name
-and its workspaces. With standing division names, a standing grant can name
+A grant made to the seat `0-chief` reaches nobody in a divided shift, because no seat has that
+name. A day grant the admiral gives "the chief" there names a chief, or the rank.
+
+`formation grant list --seat <chief>` shows the chief's reach where it shows `all` today.
+
+**The house file.** One room has one house catalog, loaded once by the opening chief. Its
+format does not change. The house file records standing divisions the way it records aliases:
+a name and its workspaces. With standing division names, a standing grant can name
 `0-chief-<division>`. Each seat reads its rules with `formation rule list --seat`, as today.
 
 **Day grants** are entered as today, on the admiral's words, by the seat he tells.
 
 **The card.** A chief's seat card gains one line, `commands:`, listing its division's
-workspaces, or `the shift` for the shift chief.
+workspaces.
 
 ## 6. Requests
 
 ### 6.1 Inside a division
 
-A captain's request goes to its division chief. That chief settles it under a grant, asks one
-of its advisors, or passes it to its parent with one recommendation. The shift chief does the
-same, and its pass reaches the admiral. The router does this today when each seat names its
-parent ([routing table](../delegated-authority/2_design.md#request-routing-table)). In a roster
-with several chiefs, a captain, advisor or aide with no `reports_to` is refused as
-`chief_ambiguous`, so every seat in a divided shift names its parent.
+A captain's request goes to its chief. The chief settles it under a grant, asks one of its
+advisors, or passes it to the admiral with one recommendation. The router does this today when
+each seat names its parent
+([routing table](../delegated-authority/2_design.md#request-routing-table)). In a roster with
+several chiefs, a captain, advisor or aide with no `reports_to` is refused as
+`chief_ambiguous`, so every such seat in a divided shift names its chief.
 
 ### 6.2 Across two divisions
 
@@ -203,21 +218,35 @@ Two different things cross a division line.
 | What crosses | Path |
 |---|---|
 | An ask for work: one workspace needs another to do something | Unchanged, and no chief is in it. A task in the workspace that must act, and one message from captain to captain |
-| A decision that binds workspaces in two divisions | A request that names every workspace it binds. It is settled by the lowest chief whose reach covers all of them |
+| A decision that binds workspaces in two divisions | The admiral settles it |
+
+**Why the admiral and not the two chiefs.** A ruling that binds two divisions has to be one
+answer. No chief holds authority in both, so the chiefs could only reach it by agreeing in
+mail, and a message is a request and never an approval. Two chiefs each settling their half
+would be two settlements that can differ. Divisions are drawn by subject so that such rulings
+are rare, and the one seen this shift was the admiral's own.
 
 A request has one workspace today (`Request.workspace`,
 `crates/formation-store/src/contract/request.rs`). It gains the list of workspaces it binds:
-`--binds <workspace>`, repeated, defaulting to the asker's own. `request settle` then needs a
-covering grant in every bound workspace. A division chief has none outside its reach, so its
-settle is refused as it is today for an uncovered class, and it passes the request up. A
-ruling across divisions is therefore the shift chief's under a grant, or the admiral's.
+`--binds <workspace>`, repeated, defaulting to the asker's own. The path is then:
+
+1. The asker's chief holds the request. `request settle` needs a covering grant in every bound
+   workspace, and the chief has none outside its reach, so its settle is refused as it is
+   today for an uncovered class.
+2. That chief asks the chief of each other bound division to `request advise` on it. The
+   command exists and changes nothing but the record.
+3. It passes the request to the admiral. He sees one request with each chief's recommendation
+   on it.
+
+Close-out counts these requests. If a shift shows many, the next step is a settle that two
+chiefs can complete between them on the record. It is not designed here.
 
 ### 6.3 A settlement reaches everyone it binds
 
 Today a settlement mails the asker. The chief then tells every other unit by hand, which is
-where the eight messages went. The change: `request settle` mails the asker and the captain of
-every bound workspace, from the one record. The envelope carries the request id, so nobody
-retypes an id.
+where the eight messages went. The change: `request settle` mails the asker, the captain of
+every bound workspace and the chief of every bound division, from the one record. The envelope
+carries the request id, so nobody retypes an id.
 
 ### 6.4 Opening reads the rulings first
 
@@ -229,74 +258,79 @@ as a follow-up to the ruling. This catches only a crossing on the same record.
 ### 6.5 Carry-over
 
 `formation request carry` gives a request whose holder is missing from the new roster to the
-first chief in roster order (`crates/formation-core/src/app/request/change.rs`). It becomes
-the shift chief.
+first chief in roster order (`crates/formation-core/src/app/request/change.rs`). With several
+chiefs that is arbitrary. It becomes the chief of the asker's division in the new roster, and
+the admiral where the asker is gone too.
 
 ## 7. One room
 
 A shift is one room whatever its size, and divisions live inside it. A request's id names its
-room and a request cannot pass between rooms. Grants, the roster and the admiral's queue are
-per room. A room per division would give him one queue per division and leave a ruling across
-divisions with no record to live on.
+room, and grants, the roster and the admiral's queue are per room. A room per division would
+give him one queue per division.
 
-**Roster.** One roster. `reports_to` already carries the tree, so a seat gains no division
-field: a seat's division is its nearest chief. `formation roster show` draws the tree today.
-`roster apply` replaces the whole roster, so it has one writer, the shift chief. A division
-chief sends a line-up change to the shift chief, which applies it. That is one more message
-per reinforcement and is the first thing to change if it binds: an apply limited to the seats
-beneath the calling chief.
+**Roster.** One roster. `reports_to` already carries the divisions, so a seat gains no division
+field: a seat's division is its chief. `formation roster show` draws the tree today.
+`roster apply` replaces the whole roster, so it has one writer, the opening chief (§3). Another
+chief sends a line-up change to the opening chief, which applies it. That is one message per
+reinforcement, and it is the one place a chief still goes through another. If it binds, the
+change is an apply limited to the seats beneath the calling chief.
 
 **Mail.** Who may message whom is a rule per role. A card states the rule for peers and does
 not list fifty names.
 
 | Seat | May message |
 |---|---|
-| Shift chief | The admiral's seat, the aide, division chiefs, its advisors, specialists |
-| Division chief | Its parent chief, its captains, its advisors, other division chiefs, specialists |
+| Chief | The admiral's seat, its captains, its advisors, other chiefs, the aide, specialists |
 | Captain | Its chief, its own unit, any captain for a cross-workspace ask, specialists |
 | Advisor | Its chief |
 
 **Watches.** Unchanged. A room has one reader with standbys, and each attention-owning captain
 registers its unit's watches. Closing one division pauses or removes that division's watches.
-Only the shift's close runs `formation watch stop`.
+Only the room's close runs `formation watch stop`.
 
 **Records.**
 
 | Seat | Record | Filed by |
 |---|---|---|
-| Shift chief | Its shift record, as today | Itself |
-| Division chief | An orchestration record titled with its division and units | The shift chief, before the start |
-| Captain | Its assignment, as today | Its division chief, before the start |
+| Opening chief | Its shift record, as today, which also holds the room's name and roster apply time | Itself |
+| Every other chief | An orchestration record titled with its division and units | The opening chief, before the start |
+| Captain | Its assignment, as today | Its chief, before the start |
 | Advisor | Its advisor record, as today | The chief that starts it |
 
 **Scribe.** One Scribe group per shift. A division is not a Scribe group.
 
 ## 8. Start and close-out
 
-**Start.** The shift chief reads the order, settles the segmentation (§3) and writes the whole
-roster, every planned seat included, before any seat starts. It applies the roster, loads the
-house catalog, files each division chief's record and starts the division chiefs. Each
-division chief files its captains' assignments, starts them, and reports once to the shift
-chief. The shift chief reports once to the admiral: who started, on which model, what carried
-over and what waits for him.
+**Start.** The opening chief reads the order, settles the segmentation (§3) and writes the
+whole roster, every planned seat included, before any seat starts. It applies the roster,
+loads the house catalog, files each other chief's record and starts those chiefs. Each chief
+files its captains' assignments, starts them, and tells the admiral once who started in its
+division, on which model, and what waits for him. The opening chief adds what carried over.
 
 The roster's `reports_to` is the reporting line. Which session started a seat is a host fact.
-On a host where a child cannot run a larger model than its parent, a division chief cannot
-start a captain ordered on a larger model than its own. The shift chief or the admiral starts
-that captain, and it still reports to its division chief.
+The opening chief starts the other chiefs and they report to the admiral, not to it. On a host
+where a child cannot run a larger model than its parent, a chief cannot start a captain
+ordered on a larger model than its own. The admiral, or a chief on a large enough model,
+starts that captain, and it still reports to its own chief.
 
-**Close-out.** `formation-complete` closes what the chat it is typed in commands: the shift in
-the shift chief's chat, one division in a division chief's, one unit in a captain's.
+**Close-out.** `formation-complete` closes what the chat it is typed in commands.
 
-| Step | Division chief | Shift chief |
+| Typed in | Closes |
+|---|---|
+| A captain's chat | That unit, as today |
+| A chief's chat, other than the opening chief's | That division. The room stays open |
+| The opening chief's chat | The shift. It relays the admiral's quoted words and where he typed them to every other chief, as a parent relays them today, and closes its own division |
+
+| Step | Each chief | The opening chief, as well |
 |---|---|---|
-| Stop new work | Tells its captains to close; pauses or removes its division's watches | Tells division chiefs to close; runs `formation watch stop` |
-| Held gates, boards, overnight residents | Its captains do these as today. It collects what needs the admiral into one request for the division, in place of one question per workspace | Presents those requests in the waiting list |
-| Record | Writes its summary with its division's measures and moves its record to review once its captains report review | The same for the shift, once every division chief reports review |
-| Room | — | Asks which day grants to keep, closes the Scribe group and the roster |
+| Stop new work | Tells its captains to close; pauses or removes its division's watches | Runs `formation watch stop` once every division's watches are down |
+| Held gates, boards, overnight residents | Its captains do these as today. It collects what needs the admiral into one request for the division, in place of one question per workspace | — |
+| Record | Writes its summary with its division's measures and moves its record to review once its captains report review | Does so last, once every chief reports review |
+| Room | Tells the opening chief its division is closed | Asks which day grants to keep, closes the Scribe group and the roster |
 
-The measures close-out already takes are taken per division: requests settled and passed at
-each tier, and how many passed up could have been settled lower.
+The measures close-out already takes are taken per division: requests settled and passed, and
+how many passed to the admiral could have been settled lower. One is added: how many requests
+bound more than one division.
 
 ## 9. No role is bound to a model
 
@@ -364,12 +398,14 @@ and not a binding of the role.
 |---|---|---|
 | Numbered advisors, addressed by role | One shift ran three advisor seats. The role files name one fixed seat | Nothing; the shift did it by hand |
 | The round as a named procedure | Four rounds in one shift, rules retyped each time, one contradiction | A round of three or more |
-| Divisions as a chief's subtree | The operator's direction; the chief's estimate of its own span; the router already passes from a chief to a chief above it | Any shift with two chiefs. The estimate of eight comes from one shift of five |
-| One seat brings things to the admiral | He read one relay per event | Whether a waiting list read at each wake is enough for him between asks |
-| A chief settles inside its reach | None observed. Without it, a rank grant to `chief` gives every division chief every workspace | All of it |
+| Divisions under peer chiefs | The operator's direction; the chief's estimate of its own span; what broke first with five captains was every message between units going through one seat | Any shift with two chiefs. The estimate of eight comes from one shift of five |
+| The admiral's queue as one command with a `CHIEF` column | He read one relay per event. With several chiefs the list is the only place the whole shift's asks meet | Whether the list is enough for him between asks; how many chiefs he can talk to in a day |
+| A chief settles inside its reach | None observed. Without it, a rank grant to `chief` gives every chief every workspace | All of it |
+| The opening chief keeps the room | The roster and the house catalog are each replaced whole, by one caller | Roster changes from another chief going through it |
 | A request names what it binds; a settlement mails every bound captain | One ruling, eight messages | Whether captains act on a settlement envelope as they do on a chief's message |
+| A ruling across divisions is the admiral's | The one such ruling seen was his | How often it happens at fifty captains |
 | Opening reads the rulings first | One crossing | It catches only the same record. The crossing seen was on one record |
-| Carry-over to the shift chief | None observed. With two chiefs the holder would depend on roster order | All of it |
+| Carry-over to the asker's chief | None observed. With two chiefs the holder would depend on roster order | All of it |
 | No role bound to a model | The operator's direction | A shift staffed from a role-keyed order |
 
 Three observations get no mechanism here. A retyped id is helped only where a record replaces
@@ -386,20 +422,22 @@ Four stages. Each is usable alone.
 |---|---|---|
 | 1 | Advisors by number and by role, and the round, in the role files and unit definitions | Skill text |
 | 2 | No role bound to a model: the table in §9, applied | Skill text and docs |
-| 3 | Divisions: the order, names, the chief's role file for both positions, start and close-out; with the two guards, a chief's reach and the admiral's mailbox | Skill text, `grant/rule.rs`, `mail/send.rs` |
+| 3 | Divisions under peer chiefs: the order, names, the chief's role file, the opening chief's room duties, start and close-out; with a chief's reach, and the `CHIEF` column and filter on the request list | Skill text, `grant/rule.rs`, the request list |
 | 4 | Requests that bind several workspaces, settlement mail, `ruling_exists`, carry-over | `request/`, the routing table and its golden |
 
-Stage 3 is judged on the first shift with two divisions, from figures close-out already takes:
-requests settled and passed at each tier, messages a chief sent per ruling that bound more than
-one unit, crossings, and how many relays the admiral read.
+Stage 3 is judged on the first shift with two divisions, from figures close-out takes:
+requests settled and passed per division, requests that bound more than one division,
+messages a chief sent per ruling that bound more than one unit, crossings, and how many times
+the admiral was brought something that needed nothing from him.
 
 ## 12. Alternatives rejected
 
 | Alternative | Why not |
 |---|---|
+| One chief above the division chiefs, as this design first had it | The operator did not see how one chief could carry every other chief's requests and its own, and would sooner deal with several chiefs. This shift agrees: what broke first with five captains was every message between units going through one seat, and a top chief puts that seat back one level up |
+| The chiefs of two divisions settle a ruling that binds both, by agreeing in mail | A message is never an approval, and two settlements can differ. The admiral settles it, with both chiefs' advice on the record (§6.2) |
 | A room per division | A request cannot leave its room, so a ruling across divisions has no record, and the admiral gets one queue per division |
-| A new rank above the chief | The router and the role file already work for a chief above a chief. A second role would restate the first |
-| Peer chiefs with nothing above them | The admiral would hear from every chief, and a ruling across divisions would have no seat below him |
+| A new rank or role for the chief that keeps the room | The duties are a few commands at start and close. The room already records who applied its roster |
 | A division field on each seat | `reports_to` already says it. Two fields could disagree |
 | A relay seat between the chief and the captains | It settles nothing, and the project design rejected it once |
 | Advisors named by subject | That is a specialist |
@@ -410,14 +448,14 @@ one unit, crossings, and how many relays the admiral read.
 
 - **One shift is the whole evidence.** It had one chief and five captains. Every number here,
   the span above all, is an estimate from it.
-- **Two seats now stand between a captain and the admiral.** A blocking request crosses both
-  before he sees it. The request itself is not reworded, but each pass waits for a chief's
-  turn.
-- **A division chief is a middle seat with no fixed model.** §3 gives the two things that
-  stand in for it. Neither stops a weak chief from settling badly under a grant it holds.
-- **The shift chief is still one seat.** It holds every cross-division ruling, the roster and
-  the admiral's queue. At eight division chiefs it is where this design's chief was at five
-  captains.
+- **The admiral is the only seat above the chiefs.** Everything that crosses divisions and
+  needs a decision comes to him, and each chief talks to him. At fifty captains that is about
+  seven chiefs. The design gives him one list and cannot shorten it.
+- **Chiefs can still relay.** The rule that a chief brings requests and not events is skill
+  text. Nothing stops a chief from mailing him every event.
+- **The opening chief is a single point for the roster.** While it is busy or compacting,
+  another chief's reinforcement waits to be applied.
+- **A chief has no fixed model.** A weak chief can settle badly under a grant it holds.
 - **A round's independence rests on the seats following the rule.** The record that names the
   writer, the commit, is public.
 - **`ruling_exists` is narrow.** A ruling filed against another record, or made in a chat and
@@ -428,9 +466,9 @@ Not checked:
 
 - Whether the desktop app runs fifty sessions on one machine, and how many sessions one session
   may start.
-- Whether a division chief that another seat started can start its own captains after its
-  first turn. The Claude reference says a turn another session began may need the admiral to
-  approve the start.
+- Whether a chief that another seat started can start its own captains after its first turn.
+  The Claude reference says a turn another session began may need the admiral to approve the
+  start.
 - How the room's store behaves with a hundred seats writing mail, and how one watch reader
   behaves with a hundred probes. The reader runs each probe on its own thread
   (`crates/formation-core/src/app/watch/reader.rs`); nothing was measured.
@@ -439,6 +477,8 @@ Not checked:
   it, and they were read only in the delegated-authority design.
 - The command line itself with a two-chief roster. The routing claims in §6.1 rest on the
   routing table and its golden test, which were read and not run.
+- Whether `request advise` accepts a chief that does not hold the request. §6.2 assumes it
+  does.
 
 ## Task References
 

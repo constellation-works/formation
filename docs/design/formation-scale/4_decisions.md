@@ -8,9 +8,9 @@ status: Draft
 feature: formation-scale
 doc_role: decisions
 type: design
-summary: Proposed standing rules for a large shift. A division is a chief's subtree, one seat brings things to the admiral, a chief settles only inside its reach, a role names a duty and never a model, and a round is independent by rule.
+summary: Proposed standing rules for a large shift. A division is a chief's subtree, chiefs are peers under the admiral, a chief settles only inside its reach, a role names a duty and never a model, and a round is independent by rule.
 tags: [formation-scale]
-paths: ["plugin/skills/formation/**", "crates/formation-core/src/app/grant/**", "crates/formation-core/src/app/request/**", "crates/formation-core/src/app/mail/**"]
+paths: ["plugin/skills/formation/**", "crates/formation-core/src/app/grant/**", "crates/formation-core/src/app/request/**"]
 related_features: [0-formation, roster, delegated-authority]
 related_artifacts: []
 ---
@@ -24,7 +24,7 @@ These entries are proposed with the design and bind nothing until the operator a
 ## A division is a chief's subtree
 
 **Recorded:** 2026-12 · the formation-scale design proposal
-**Principles:** `CP-3` over `CP-4`: one role and one room serve every size of shift, at the price of a longer path to the admiral
+**Principles:** `CP-3` over `CP-4`: one role and one room serve every size of shift, at the price of a derived view for each division
 
 ### Context
 
@@ -34,8 +34,7 @@ role the roster already has, repeated.
 ### Decision
 
 A division is a seat with role `chief` and everything that reports to it. It is not a rank, a
-room or a field on a seat. A division chief reads the chief's role file, and one chief has no
-chief above it. A mechanism added for a large shift must leave a shift with one chief exactly
+room or a field on a seat. Every chief reads the chief's role file. A mechanism added for a large shift must leave a shift with one chief exactly
 as it is.
 
 ### Consequences
@@ -44,27 +43,33 @@ as it is.
 - Cost: the roster stores no division name, so a view of one division is derived each time,
   and the chief's role file has to read correctly from two positions.
 
-## One seat brings things to the admiral
+## Chiefs are peers under the admiral
 
 **Recorded:** 2026-12 · the formation-scale design proposal
-**Code anchors:** `crates/formation-core/src/app/mail/send.rs::only_the_chief`
-**Principles:** `CP-9` over `CP-4`: the owner gets only his decisions, in one queue, and an urgent one takes a step longer to arrive
+**Principles:** `CP-9` over `CP-4`: nothing stands between a chief and the owner of the decision, and the owner then talks to several chiefs
 
 ### Context
 
-With several chiefs, each could mail the admiral. He read one relay per event from a single
-chief already.
+With several chiefs, either one chief sits above the others and brings the admiral everything,
+or each chief talks to him. The first draft chose a chief above. The operator did not see how
+one chief could carry every other chief's requests and its own, and chose to deal with several
+chiefs. The shift's own evidence points the same way: what broke first with five captains was
+every message between units going through one seat.
 
 ### Decision
 
-Whatever the number of chiefs, only the chief with no chief above it mails the admiral's seat
-and presents his queue. Every other seat reaches him through a request. He may still type in
-any chat.
+No chief reports to another. Each commands one division, talks to the admiral directly and
+passes its requests to him. His view of the whole shift is a command over the room's requests,
+not a seat. Work that belongs to the room and not to a division, such as applying the roster
+and closing the room, is a duty of the chief that opened the shift and gives it no authority
+over the others.
 
 ### Consequences
 
-- A division chief's send to the admiral is refused like any other seat's.
-- Cost: a blocking request from a captain waits for two chiefs' turns before he sees it.
+- No seat can settle a decision that binds two divisions. It is the admiral's.
+- A new room-wide duty goes to the opening chief as a duty. It is never a reason to add a rank.
+- Cost: the admiral talks to as many chiefs as there are divisions, and everything that
+  crosses two divisions and needs a decision reaches him.
 
 ## A chief settles only inside its reach
 
@@ -79,15 +84,15 @@ other's workspaces.
 
 ### Decision
 
-A chief's rank grants and defaults reach the workspaces staffed beneath it and no others. The
-chief with no chief above it reaches the room. A decision that binds workspaces outside a
-chief's reach is passed up, whatever grant that chief holds.
+In a room with several chiefs, a chief's rank grants and defaults reach the workspaces staffed
+beneath it and no others. A room's only chief reaches the room. A decision that binds
+workspaces outside a chief's reach is passed to the admiral, whatever grant that chief holds.
 
 ### Consequences
 
 - The same rank grant means a different set of workspaces for each chief.
-- Cost: every ruling across two divisions goes to the shift chief or the admiral, including
-  ones a division chief understood well enough to settle.
+- Cost: every ruling across two divisions goes to the admiral, including ones a chief
+  understood well enough to settle.
 
 ## A role names a duty, never a model
 
