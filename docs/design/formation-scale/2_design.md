@@ -65,8 +65,11 @@ The round's rules go into the advisor's and the chief's role files once, under t
 | What each may read | The task, the code, and its own earlier work. Not another letter's branch, worktree or pull request, and not comments on the task about the round |
 | Where it reports | The pull request number goes to the chief by message. Nothing about the design is written on the task until the admiral has picked |
 | When the chief compares | Once every letter answers the same questions. If an addition reached one letter late, the chief waits for it |
-| What the admiral sees | One request of class `design` whose options are the letters, with the chief's recommendation and where the drafts differ |
-| After the pick | The chosen draft goes to that repository's captain to land. The other is closed with one line naming anything the admiral wants carried over. The advisors may then read each other's drafts |
+| What the admiral sees | A sequence of requests of class `design`, each with two to four letter options, the chief's recommendation and how those drafts differ |
+| How the chief compares | The first request offers the first two to four letters. After the admiral chooses, the chief carries that letter forward provisionally and offers it with up to three letters not yet compared. The chief waits for each answer before opening the next request. Earlier choices are provisional; the answer to the last request is the round's pick. |
+| After the pick | The chosen draft goes to that repository's captain to land. Every other draft is closed with one line naming anything the admiral wants carried over. The advisors may then read each other's drafts |
+
+Requests accept two to four options. This does not limit how many advisors may write in a round: every draft is considered through the sequence before the admiral's final choice. For five drafts, the first request offers four letters; the next offers the provisional choice and the fifth letter. The chief includes the relevant rendered drafts by letter with each request, so the admiral can compare the complete proposals rather than summaries alone.
 
 **What keeps the drafts independent** is that advisors cannot message each other and the rules
 above. Nothing locks it. Every seat runs as the same user and can read every worktree on the
@@ -447,7 +450,7 @@ Four stages. Each is usable alone.
 
 | # | Stage | Kind |
 |---|---|---|
-| 1 | Advisors by number and by role, and the round, in the role files and unit definitions | Skill text |
+| 1 | Advisors by number and by role, and the round's four-option decision sequence, in the role files and unit definitions | Skill text |
 | 2 | No role bound to a model: the table in §9, applied | Skill text and docs |
 | 3 | Divisions under peer chiefs: the order, names, the chief's role file, the opening chief's room duties, start and close-out; with a chief's reach, and the `CHIEF` column and filter on the request list | Skill text, `grant/rule.rs`, the request list |
 | 4 | Requests that bind several workspaces, settlement mail, `ruling_exists`, carry-over | `request/`, the routing table and its golden |
