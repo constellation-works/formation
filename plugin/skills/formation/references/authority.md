@@ -32,7 +32,11 @@ The chief's catalog default is `staffing`. It settles that class and anything el
 
 The effective list applies the most specific matching entry: a seat entry before a rank entry, a workspace entry before `all`, then room before house file before catalog. When entries otherwise match, the later one wins; entries entered at the same time resolve to a withhold over a grant.
 
-`formation grant list --seat <seat>` shows what the seat settles and what is withheld. Run it again after grant-change mail: the envelope is a notice to refresh the list, not authority itself. `formation grant list` without `--seat` shows active entries, including who entered each and their source.
+The three forms of `formation grant list` differ:
+
+- With no option, it lists the active grant and withhold entries, including who entered each and their source.
+- `formation grant list --seat <seat>` with no other option is the seat list: what that seat settles and what is withheld. Run it again after grant-change mail: the envelope is a notice to refresh the list, not authority itself.
+- Any of `--by`, `--class`, `--workspace`, `--rank` or `--origin` gives the grouped view described below, with or without `--seat`; a `--seat` passed alongside them narrows that view to the one seat.
 
 To see who settles a class, start from the class instead of the seat. Each line below gives the seat, the grant, the workspace the grant was entered for, its limit and its origin:
 

@@ -1790,13 +1790,12 @@ fn the_authority_view_prints_one_table_row_per_line() {
 }
 
 #[test]
-fn the_authority_view_refuses_an_unknown_class_rank_workspace_or_seat() {
+fn the_authority_view_refuses_bad_names_and_accepts_a_well_formed_absent_workspace() {
     let (root, room) = setup_room();
     let base = ["grant", "list", "--room", &room, "--json"];
     for (flags, code) in [
         (["--class", "nonsense"], "unknown_class"),
         (["--rank", "admiral"], "unknown_rank"),
-        (["--workspace", "bad name"], "invalid_workspace"),
         (["--seat", "ghost"], "unknown_seat"),
     ] {
         // `--seat` alone is the seat list; pair it with a filter so the view validates it too.
@@ -1805,6 +1804,30 @@ fn the_authority_view_refuses_an_unknown_class_rank_workspace_or_seat() {
         args.extend(flags);
         assert_eq!(err_code(&root, &args, &[]), code, "{flags:?}");
     }
+    // A malformed workspace is refused by its spelling: a space, a dot, empty, or 97 bytes.
+    let too_long = "a".repeat(97);
+    for workspace in ["bad name", "a.b", "", too_long.as_str()] {
+        let mut args = base.to_vec();
+        args.extend(["--by", "class", "--workspace", workspace]);
+        assert_eq!(
+            err_code(&root, &args, &[]),
+            "invalid_workspace",
+            "{workspace:?}"
+        );
+    }
+    // A well-formed workspace is accepted even when no roster seat is staffed in it, and so is
+    // `all` and a name at the 96-byte limit. For `nowhere` only the chief's room-wide row survives.
+    let longest = "a".repeat(96);
+    for workspace in ["all", "site", "nowhere", longest.as_str()] {
+        let doc = authority(&root, &room, &["--by", "class", "--workspace", workspace]);
+        assert_eq!(doc["filters"]["workspace"], workspace, "{doc}");
+    }
+    let nowhere = authority(&root, &room, &["--by", "class", "--workspace", "nowhere"]);
+    assert_eq!(nowhere["groups"].as_array().unwrap().len(), 1, "{nowhere}");
+    assert_eq!(
+        holders(group(&nowhere, "staffing")),
+        [("0-chief", "all", "all")]
+    );
     let out = run_bin(
         &root,
         &[&base[..], &["--origin", "elsewhere"]].concat(),
