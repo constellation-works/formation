@@ -199,11 +199,11 @@ It grants no authority. The chief applies choices in this order:
 
 ### Where it lives and how the chief finds it
 
-The skill fixes no path. The instruction file of the checkout the chief runs in names the house file, and the chief reads that instruction file as it starts. That is the agent guide your client loads for the checkout, such as `AGENTS.md` or `CLAUDE.md`. The chief writes the house file's path on every seat card, or `none` when no file is named.
+The skill fixes no path. The instruction file of the checkout the chief runs in names the house file, and the chief reads that instruction file as it starts. That is the agent guide your client loads for the checkout, such as `AGENTS.md` or `CLAUDE.md`. The chief records its absolute path in the version 3 roster's `house_rules` field. `formation card show` prints `house rules` with that path on each seat card.
 
 ### A first shift needs none
 
-With no house file named, the chief uses the skill's defaults and every card says `none`. Add a house file when you want the same choices to apply to every shift.
+If no house file is named, leave `house_rules` out of the roster. The chief then uses the skill's defaults, and `formation card show` omits the `house rules` line from every printed seat card. Add a house file when you want the same choices to apply to every shift.
 
 ### The house file is not the house catalog
 
