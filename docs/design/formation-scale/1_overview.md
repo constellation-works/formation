@@ -21,10 +21,11 @@ related_artifacts: []
 
 A shift today has one chief and at most one advisor, and every captain reports to that chief.
 This design removes both limits. A shift staffs as many advisors as it needs, and a design task
-can go to several of them at once as a round the admiral judges. Past a certain number of
-captains the shift is segmented into divisions. Each division is a chief and the captains under
-it. The chiefs are peers, and each talks to the admiral directly. The design also separates a role from the
-model that fills it: a role names a duty, and any model can hold it.
+can go to several of them at once as a round judged by the chief and approved by the admiral.
+Past a certain number of captains the shift is segmented into divisions. Each division is a
+chief and the captains under it. The chiefs are peers, and each talks to the admiral directly.
+The design also separates a role from the model that fills it: a role names a duty, and any
+model can hold it.
 
 ## 1. Motivation
 
@@ -60,7 +61,7 @@ assume one chief.
 | **Opening chief** | The chief whose chat the admiral typed the formation order in. It keeps the room: the roster, the house catalog, the start and the close. That is a duty, not a rank; the other chiefs do not report to it |
 | **Reach** | The workspaces staffed beneath a chief. With several chiefs, each settles only inside its reach |
 | **Span** | How many seats report directly to one chief. A house number; eight where the house gives none |
-| **Round** | One design task given to two or more advisors in the same words, each writing alone, for the admiral to pick from |
+| **Round** | One design task given to two or more advisors in the same words, each writing alone, for the chief to choose a document for the admiral to approve |
 | **Line-up example** | A table of models that have filled each role. It suggests and decides nothing |
 
 ## 3. At a Glance
