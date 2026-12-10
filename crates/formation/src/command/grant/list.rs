@@ -15,9 +15,12 @@ With `--seat` alone, lists what that seat settles now and where each line came f
 With `--by` or a filter (`--class`, `--workspace`, `--rank`, `--origin`), lists what each seat
 in the applied roster settles or has withheld, grouped by the `--by` axis (default `class`).
 A line's WORKSPACE is the workspace its grant was entered for, so a grant for `all` reads `all`;
-`--json` also gives `applies_in`, the workspace the seat settles it in. `--workspace` keeps the
-lines that cover that workspace, including those entered for `all`. Grouping by class also
-lists classes nobody settles, with their default holder, unless another filter narrows the view.
+`--json` also gives `applies_in`, the workspace the seat settles it in. `--workspace` shows one
+winner per seat and class, the line `grant check` selects for that workspace: seat before rank,
+then workspace before `all`, then room, house file, catalog. A seat's `all` grant still beats a
+rank withhold entered for the workspace, and keeps `all` as its WORKSPACE. `--origin` filters
+the winners. Grouping by class also lists classes nobody settles, with their default holder,
+unless another filter narrows the view.
 
 Examples:
   formation grant list
@@ -36,7 +39,7 @@ pub(super) struct List {
     /// Only this authority class.
     #[arg(long, value_name = "CLASS")]
     class: Option<String>,
-    /// Only lines that cover this workspace, including those entered for `all`.
+    /// Only the winners `grant check` selects for this workspace.
     #[arg(long, value_name = "WORKSPACE")]
     workspace: Option<String>,
     /// Only seats of this rank.

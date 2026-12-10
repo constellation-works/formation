@@ -1882,6 +1882,75 @@ fn a_workspace_specific_row_overrides_the_wildcard_seat_grant_in_the_filtered_wo
 }
 
 #[test]
+fn a_workspace_filter_keeps_a_seat_wide_grant_that_beats_a_workspace_rank_withhold() {
+    let (root, room) = setup_room();
+    chief_grant(&root, &room, "withhold", "captain", "direction", "site");
+    chief_grant(&root, &room, "add", "site-capt", "direction", "all");
+
+    // `grant check` lets the seat-targeted `all` grant beat the rank's `site` withhold.
+    let checked = ok_json(
+        &root,
+        &[
+            "grant",
+            "check",
+            "--room",
+            &room,
+            "--seat",
+            "site-capt",
+            "--class",
+            "direction",
+            "--workspace",
+            "site",
+        ],
+        &[],
+    );
+    assert_eq!(checked["allowed"], true, "{checked}");
+
+    // The list shows that one winner, with the scope it was entered for, not the rank withhold.
+    for flags in [
+        &["--seat", "site-capt"][..],
+        &["--seat", "site-capt", "--origin", "room"][..],
+    ] {
+        let mut args = vec!["--class", "direction", "--workspace", "site"];
+        args.extend_from_slice(flags);
+        let doc = authority(&root, &room, &args);
+        let entries = group(&doc, "direction")["entries"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(entries.len(), 1, "{doc}");
+        assert_eq!(entries[0]["effect"], "grant", "{doc}");
+        assert_eq!(entries[0]["workspace"], "all", "{doc}");
+        assert_eq!(entries[0]["applies_in"], "site", "{doc}");
+        assert_eq!(entries[0]["grant_id"], checked["grant_id"], "{doc}");
+    }
+
+    // The origin filter applies to the resolved winner, so a layer that holds only the
+    // overridden withhold shows nothing.
+    let doc = authority(
+        &root,
+        &room,
+        &[
+            "--class",
+            "direction",
+            "--workspace",
+            "site",
+            "--seat",
+            "site-capt",
+            "--origin",
+            "catalog",
+        ],
+    );
+    let entries: Vec<&Value> = doc["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|group| group["entries"].as_array().unwrap())
+        .collect();
+    assert!(entries.is_empty(), "{doc}");
+}
+
+#[test]
 fn the_view_groups_by_workspace_seat_rank_and_origin() {
     let (root, room) = setup_room();
     chief_grant(&root, &room, "add", "captain", "operator", "all");

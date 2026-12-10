@@ -45,7 +45,10 @@ To see who settles a class, start from the class instead of the seat. Each line 
 - `formation grant list --class <class>` lists each seat that settles the class or has it withheld.
 - `--by class` does that for every class at once and lists a class nobody settles with its default holder.
 - `--by workspace`, `--by seat`, `--by rank` and `--by origin` group the same lines by another axis; `--workspace`, `--rank`, `--seat` and `--origin` narrow them. `--json` gives the same groups.
-- A grant entered for `all` shows as `all` on each seat it reaches; `applies_in` in the JSON names the workspace that seat settles it in. With `--workspace`, a grant entered for `all` to one seat shows in that workspace with the seat's `applies_in` set to it, as `grant check` decides it; a rank grant for `all` reaches a captain only in its own workspace.
+- A grant entered for `all` shows as `all` on each seat it reaches; `applies_in` in the JSON names the workspace that seat settles it in.
+- With `--workspace`, each seat shows one winner per class, as `grant check` decides it: seat before rank, then workspace before `all`.
+- A seat's grant for `all` shows in that workspace with `applies_in` set to it, keeps `all` as its workspace, and still beats a rank withhold entered for that workspace. A rank grant for `all` reaches a captain only in its own workspace.
+- `--origin` filters those winners.
 
 One such call shows a class across the room; do not run `--seat` once per seat to find it.
 
