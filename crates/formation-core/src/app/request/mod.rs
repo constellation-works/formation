@@ -14,7 +14,7 @@ use crate::runtime;
 use crate::runtime::{App, AuditAction, Ctx, RoomAccess};
 
 pub use formation_store::contract::{
-    Request, RequestAdvice, RequestOption, RequestSettlement, RequestState,
+    Request, RequestAdvice, RequestOption, RequestSettlement, RequestState, WorkspaceAuthority,
 };
 
 /// Data supplied when opening a request.

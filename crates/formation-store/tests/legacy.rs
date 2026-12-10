@@ -1045,3 +1045,41 @@ fn a_release_twenty_seven_request_reads_as_binding_its_own_workspace()
     );
     Ok(())
 }
+
+#[test]
+fn a_settlement_stored_before_workspace_authority_still_decodes_and_encodes_the_same()
+-> Result<(), Box<dyn std::error::Error>> {
+    use formation_store::contract::{RequestSettlement, WorkspaceAuthority};
+
+    let stored = concat!(
+        r#"{"option":"a","seat":"chief","grant_id":3,"limit":"reversible","#,
+        r#""note":null,"at":"1970-01-01T00:02:00Z"}"#
+    );
+    let old: RequestSettlement = serde_json::from_str(stored)?;
+    assert_eq!(old.grant_id, Some(3));
+    assert_eq!(old.limit.as_deref(), Some("reversible"));
+    assert!(old.workspaces.is_empty());
+    assert!(
+        !serde_json::to_string(&old)?.contains("workspaces"),
+        "a single-workspace settlement keeps its stored shape"
+    );
+
+    let multi = RequestSettlement {
+        workspaces: vec![
+            WorkspaceAuthority {
+                workspace: "app".to_owned(),
+                grant_id: Some(3),
+                limit: Some("reversible".to_owned()),
+            },
+            WorkspaceAuthority {
+                workspace: "web".to_owned(),
+                grant_id: None,
+                limit: None,
+            },
+        ],
+        ..old
+    };
+    let again: RequestSettlement = serde_json::from_str(&serde_json::to_string(&multi)?)?;
+    assert_eq!(again.workspaces, multi.workspaces);
+    Ok(())
+}

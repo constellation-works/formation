@@ -269,8 +269,25 @@ fn write_settlement(
             writeln!(out, "entered   none")?;
         }
     }
-    if let Some(limit) = &settlement.limit {
+    if let Some(limit) = &settlement.limit
+        && settlement.workspaces.is_empty()
+    {
         writeln!(out, "limit     {}", limit.escape_debug())?;
+    }
+    for entry in &settlement.workspaces {
+        writeln!(
+            out,
+            "authority {}: {}{}",
+            entry.workspace,
+            entry
+                .grant_id
+                .map_or_else(|| "catalog".to_owned(), |id| format!("grant {id}")),
+            entry
+                .limit
+                .as_deref()
+                .map(|limit| format!(", limit {}", limit.escape_debug()))
+                .unwrap_or_default()
+        )?;
     }
     if let Some(note) = &settlement.note {
         writeln!(out, "note      {note}")?;
@@ -325,6 +342,19 @@ fn request_table(records: &[Payload<'_>], by_chief: bool) -> Table {
 fn grant(settlement: &RequestSettlement) -> String {
     if settlement.terminal || settlement.source.is_some() || settlement.seat == "admiral" {
         return "admiral".to_owned();
+    }
+    if !settlement.workspaces.is_empty() {
+        return settlement
+            .workspaces
+            .iter()
+            .map(|entry| {
+                let from = entry
+                    .grant_id
+                    .map_or_else(|| "catalog".to_owned(), |id| id.to_string());
+                format!("{}={from}", entry.workspace)
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
     }
     settlement
         .grant_id

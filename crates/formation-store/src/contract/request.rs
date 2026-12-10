@@ -26,6 +26,17 @@ pub struct RequestAdvice {
     pub at: OffsetDateTime,
 }
 
+/// The entry that covered one bound workspace when a request was settled.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkspaceAuthority {
+    /// Bound workspace the entry covers.
+    pub workspace: String,
+    /// Winning room grant, or absent for a catalog entry.
+    pub grant_id: Option<i64>,
+    /// Condition attached to the winning entry when the choice was made.
+    pub limit: Option<String>,
+}
+
 /// The choice and authority recorded at settlement.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct RequestSettlement {
@@ -33,10 +44,16 @@ pub struct RequestSettlement {
     pub option: String,
     /// Seat that made the choice.
     pub seat: String,
-    /// Winning room grant, or absent for a catalog entry.
+    /// Winning room grant, or absent for a catalog entry. With several bound workspaces, the
+    /// lowest grant ID among them, whatever order they were bound in; `workspaces` has each.
     pub grant_id: Option<i64>,
-    /// Condition attached to the winning entry when the choice was made.
+    /// Condition attached to the winning entry when the choice was made. With several bound
+    /// workspaces, the distinct limits in workspace order, joined by `; `.
     pub limit: Option<String>,
+    /// The winning entry for each bound workspace, in workspace order. Recorded only when
+    /// several workspaces are bound; a settlement stored without it decodes with none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspaces: Vec<WorkspaceAuthority>,
     /// Explanation, when supplied.
     pub note: Option<String>,
     /// Source of an admiral answer, if any.
