@@ -2114,25 +2114,31 @@ fn an_explicit_json_flag_overrides_the_human_format_variable_in_the_grouped_view
 }
 
 #[test]
-fn the_legacy_room_and_seat_lists_keep_their_table_under_the_format_variable() {
+fn the_room_and_seat_lists_follow_the_resolved_output_mode() {
     let (root, room) = setup_room();
     chief_grant(&root, &room, "add", "captain", "operator", "all");
     let json_env = [("FORMATION_FORMAT", "json")];
     let human_env = [("FORMATION_FORMAT", "human")];
-    // Compatibility pin: the no-option and seat-only views read `--json` alone, so the variable
-    // leaves their table in place until the scope review decides whether they follow it.
     let cases: [(&[&str], &str); 2] = [(&[], "ID"), (&["--seat", "site-capt"], "CLASS")];
     for (flags, header) in cases {
-        let table = list_with(&root, &room, flags, &json_env);
-        assert!(table.status.success(), "{flags:?}: {table:?}");
-        let text = String::from_utf8(table.stdout).unwrap();
-        assert!(text.starts_with(header), "{flags:?}: {text}");
+        // The variable selects JSON; the flag keeps precedence over `human`.
+        let json = list_with(&root, &room, flags, &json_env);
+        assert!(json.status.success(), "{flags:?}: {json:?}");
+        serde_json::from_slice::<Value>(&json.stdout).unwrap();
 
         let mut with_flag = flags.to_vec();
         with_flag.push("--json");
-        let json = list_with(&root, &room, &with_flag, &human_env);
-        assert!(json.status.success(), "{flags:?}: {json:?}");
-        serde_json::from_slice::<Value>(&json.stdout).unwrap();
+        let flagged = list_with(&root, &room, &with_flag, &human_env);
+        assert!(flagged.status.success(), "{flags:?}: {flagged:?}");
+        serde_json::from_slice::<Value>(&flagged.stdout).unwrap();
+
+        // Human and the automatic piped default keep the table.
+        for env in [&human_env[..], &[][..]] {
+            let table = list_with(&root, &room, flags, env);
+            assert!(table.status.success(), "{flags:?}: {table:?}");
+            let text = String::from_utf8(table.stdout).unwrap();
+            assert!(text.starts_with(header), "{flags:?}: {text}");
+        }
     }
 }
 
