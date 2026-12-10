@@ -174,7 +174,12 @@ pub(super) fn authority_list(
             continue;
         }
         let effective = rule::effective_for_seat(seat, roster, grants, classes);
-        for entry in effective.settles.into_iter().chain(effective.withheld) {
+        let entries: Vec<EffectiveEntry> = effective
+            .settles
+            .into_iter()
+            .chain(effective.withheld)
+            .collect();
+        for entry in resolve_in_workspace(&query, entries) {
             if !matches(&query, &entry) {
                 continue;
             }
@@ -221,13 +226,34 @@ pub(super) fn authority_list(
     Ok(AuthorityList { by, query, groups })
 }
 
+/// Narrow one seat's entries to the winners for the filtered workspace.
+///
+/// A seat's `all` row and its workspace-specific row are separate evaluations. Where the
+/// workspace has its own row it is the one `grant check` selects, so the `all` row for that class
+/// is dropped before any other filter can leave the overridden row standing. Without a workspace
+/// filter every row stays.
+fn resolve_in_workspace(query: &ListQuery, entries: Vec<EffectiveEntry>) -> Vec<EffectiveEntry> {
+    let Some(workspace) = query.workspace.as_deref() else {
+        return entries;
+    };
+    let specific: BTreeSet<String> = entries
+        .iter()
+        .filter(|entry| entry.workspace == workspace)
+        .map(|entry| entry.class.clone())
+        .collect();
+    entries
+        .into_iter()
+        .filter(|entry| {
+            entry.workspace == workspace
+                || (entry.workspace == ALL_WORKSPACES && !specific.contains(&entry.class))
+        })
+        .collect()
+}
+
 fn matches(query: &ListQuery, entry: &EffectiveEntry) -> bool {
     query
         .class
         .as_deref()
         .is_none_or(|class| class == entry.class)
         && query.origin.is_none_or(|origin| origin == entry.origin)
-        && query.workspace.as_deref().is_none_or(|workspace| {
-            entry.workspace == ALL_WORKSPACES || entry.workspace == workspace
-        })
 }
