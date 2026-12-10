@@ -48,7 +48,8 @@ jobs:
                   if [[ "$f" == docs/* ]]; then
                     continue
                   fi
-                  lower="${f,,}"
+                  # Not ${f,,}: the macOS job tests this step, and its Bash is 3.2.
+                  lower="$(printf '%s' "$f" | tr '[:upper:]' '[:lower:]')"
                   if [[ "$lower" == *.md || "$lower" == *.markdown ]] && [[ "$f" != */* || "$f" == npm/* ]]; then
                     continue
                   fi
