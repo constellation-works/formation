@@ -179,11 +179,11 @@ pub(crate) fn seat_list(effective: &EffectiveSeat, json: bool) -> ExitCode {
 }
 
 /// Who settles which class, as a table in the grouping axis's order or as a JSON document.
-pub(crate) fn authority_list(list: &AuthorityList, json: bool) -> ExitCode {
+pub(crate) fn authority_list(list: &AuthorityList, mode: Mode) -> ExitCode {
     if list.groups.is_empty() {
         let _ = writeln!(io::stderr().lock(), "No authority entries match.");
     }
-    if json {
+    if mode == Mode::Json {
         return super::common::json::write_json(&authority_list_payload(list));
     }
     if list.groups.is_empty() {

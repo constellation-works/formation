@@ -1789,6 +1789,94 @@ fn the_authority_view_prints_one_table_row_per_line() {
     assert!(String::from_utf8_lossy(&none.stderr).contains("No authority entries match"));
 }
 
+/// `grant list` for `room` with `flags` and the environment `env`, through a pipe.
+fn list_with(root: &TempRoot, room: &str, flags: &[&str], env: &[(&str, &str)]) -> Output {
+    let mut args = vec!["grant", "list", "--room", room];
+    args.extend_from_slice(flags);
+    run_bin(root, &args, env)
+}
+
+#[test]
+fn the_format_variable_selects_the_grouped_json_document_as_the_json_flag_does() {
+    let (root, room) = setup_room();
+    chief_grant(&root, &room, "add", "captain", "operator", "all");
+    let json_env = [("FORMATION_FORMAT", "json")];
+    // Grouped views, a filtered view, and a grouped view with no lines: each prints the same
+    // document whether `--json` or the variable asks for it.
+    for flags in [
+        &["--by", "class"][..],
+        &["--class", "operator"][..],
+        &["--by", "workspace", "--workspace", "site"][..],
+        &["--by", "workspace", "--class", "design"][..],
+    ] {
+        let mut with_flag = flags.to_vec();
+        with_flag.push("--json");
+        let by_flag = list_with(&root, &room, &with_flag, &[]);
+        let by_env = list_with(&root, &room, flags, &json_env);
+        assert!(by_flag.status.success(), "{flags:?}: {by_flag:?}");
+        assert!(by_env.status.success(), "{flags:?}: {by_env:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&by_env.stdout),
+            String::from_utf8_lossy(&by_flag.stdout),
+            "{flags:?}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&by_env.stderr),
+            String::from_utf8_lossy(&by_flag.stderr),
+            "{flags:?}"
+        );
+        serde_json::from_slice::<Value>(&by_env.stdout).unwrap();
+    }
+    let empty = list_with(
+        &root,
+        &room,
+        &["--by", "workspace", "--class", "design"],
+        &json_env,
+    );
+    let doc: Value = serde_json::from_slice(&empty.stdout).unwrap();
+    assert_eq!(doc["groups"], json!([]), "{doc}");
+    assert!(String::from_utf8_lossy(&empty.stderr).contains("No authority entries match"));
+}
+
+#[test]
+fn an_explicit_json_flag_overrides_the_human_format_variable_in_the_grouped_view() {
+    let (root, room) = setup_room();
+    chief_grant(&root, &room, "add", "captain", "operator", "all");
+    let human_env = [("FORMATION_FORMAT", "human")];
+    let flag = list_with(&root, &room, &["--by", "class", "--json"], &human_env);
+    let plain = list_with(&root, &room, &["--by", "class", "--json"], &[]);
+    assert!(flag.status.success(), "{flag:?}");
+    assert_eq!(flag.stdout, plain.stdout);
+    serde_json::from_slice::<Value>(&flag.stdout).unwrap();
+    // The same variable without the flag keeps the table.
+    let table = list_with(&root, &room, &["--by", "class"], &human_env);
+    let text = String::from_utf8(table.stdout).unwrap();
+    assert!(text.starts_with("CLASS"), "{text}");
+}
+
+#[test]
+fn the_legacy_room_and_seat_lists_keep_their_table_under_the_format_variable() {
+    let (root, room) = setup_room();
+    chief_grant(&root, &room, "add", "captain", "operator", "all");
+    let json_env = [("FORMATION_FORMAT", "json")];
+    let human_env = [("FORMATION_FORMAT", "human")];
+    // Compatibility pin: the no-option and seat-only views read `--json` alone, so the variable
+    // leaves their table in place until the scope review decides whether they follow it.
+    let cases: [(&[&str], &str); 2] = [(&[], "ID"), (&["--seat", "site-capt"], "CLASS")];
+    for (flags, header) in cases {
+        let table = list_with(&root, &room, flags, &json_env);
+        assert!(table.status.success(), "{flags:?}: {table:?}");
+        let text = String::from_utf8(table.stdout).unwrap();
+        assert!(text.starts_with(header), "{flags:?}: {text}");
+
+        let mut with_flag = flags.to_vec();
+        with_flag.push("--json");
+        let json = list_with(&root, &room, &with_flag, &human_env);
+        assert!(json.status.success(), "{flags:?}: {json:?}");
+        serde_json::from_slice::<Value>(&json.stdout).unwrap();
+    }
+}
+
 #[test]
 fn the_authority_view_refuses_bad_names_and_accepts_a_well_formed_absent_workspace() {
     let (root, room) = setup_room();
