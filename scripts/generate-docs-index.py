@@ -15,9 +15,9 @@ UNSUMMARISED = {"CHANGELOG.md"}
 # Feature folders and templates under docs/design belong to the feature board; the
 # vendored standards are read-only copies, indexed by their own README.
 SKIPPED_DIRS = {ROOT / "docs" / "design", ROOT / "docs" / "standards"}
-# The index's own frontmatter dates. Bump updated_date when this generator's output changes shape.
+# The index's own frontmatter dates. Bump updated_date when its content changes.
 CREATED = "2026-11-28"
-UPDATED = "2026-11-28"
+UPDATED = "2026-12-10"
 SUMMARY = "Index of the repository documents, generated from their frontmatter summaries."
 
 
