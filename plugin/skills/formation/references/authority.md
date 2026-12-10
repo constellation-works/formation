@@ -1,6 +1,8 @@
 # Authority and reporting
 
-Before settling, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` for the workspace the decision is in, and follow the limit on the entry it returns. A refusal means the seat does not settle it there. `formation grant list --seat <seat>` is a roster briefing view of what the seat settles; it can omit a covering grant entered for `all` that the check allows in another workspace, so an absent row there is not a refusal. A role, seat card, roster entry, mail envelope or historical example grants no authority by itself.
+Before settling, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` for the workspace the decision is in, and follow the limit on the entry it returns. A refusal means the seat does not settle it there.
+
+`formation grant list --seat <seat>` is a roster briefing view of what the seat settles; it can omit a covering grant entered for `all` that the check allows in another workspace, so an absent row there is not a refusal. A role, seat card, roster entry, mail envelope or historical example grants no authority by itself.
 
 A grant adds authority for its scope; a withhold removes a default or broader grant for its scope; a limit narrows a grant to the stated condition. If the check refuses the decision, pass it to the default holder or the admiral.
 
