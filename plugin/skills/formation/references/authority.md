@@ -43,7 +43,7 @@ To see who settles a class, start from the class instead of the seat. Each line 
 
 One such call shows a class across the room; do not run `--seat` once per seat to find it.
 
-The admiral remains the only default holder of `credentials` and `grant`; neither class can be granted. A grant never changes host permissions. It is Formation's record of who may decide, not a capability or a tracker permission.
+The admiral remains the only default holder of `credentials` and `grant`; neither class can be granted. A grant never changes host permissions; neither does a settlement. It is Formation's record of who may decide, not a capability or a tracker permission.
 
 From a terminal, the admiral lists requests waiting on him with
 `formation request list --waiting admiral` and settles one directly with
