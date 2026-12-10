@@ -1,0 +1,27 @@
+---
+type: guide
+summary: Find Formation documentation by subject, from installation to design.
+created_date: 2026-12-10
+updated_date: 2026-12-10
+---
+
+# Documentation
+
+Find the Formation page you need by subject below.
+
+- [Install and update](usage.md#plugin-package): install the skill and hooks, or update an installation.
+- [Open a shift](usage.md#running-a-shift): start a period of coordinated work from a chat.
+- [See what is happening](usage.md#room-status): inspect the roster, inbox and requests.
+- [Read mail](usage.md#local-inbox): see messages and conversations.
+- [Answer a request](usage.md#requests-and-authority): review a decision and record your answer.
+- [Hand out authority](usage.md#requests-and-authority): grant or revoke permission for a decision.
+- [End a shift](usage.md#running-a-shift): ask the sessions to close out and leave handoffs.
+- [Fix a refusal](usage.md#when-something-refuses): find common errors and remedies.
+- [Hooks](usage.md#hooks): see when messages reach each supported client.
+- [Command reference](usage.md#reference): find command help and detailed references.
+- [Contribute](development.md): set up the toolchain and run the required checks.
+- [Release](../RELEASING.md): validate and publish a release.
+- [Architecture](../ARCHITECTURE.md): understand the crate boundaries and data flow.
+- [Changelog](../CHANGELOG.md): read release history.
+- [Documentation index](INDEX.md): browse the generated catalogue of documents.
+- [Designs](design/FEATURES.md): browse the feature board and design records.

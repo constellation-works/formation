@@ -1,19 +1,21 @@
 <div align="center">
-  <img src="assets/logo.svg" alt="Formation logo" width="96" height="96">
+  <a href="https://github.com/constellation-works/formation"><img src="assets/logo.svg" alt="Formation" width="96" height="96"></a>
   <h1>Formation</h1>
   <p>Coordinate AI coding sessions across workspaces.</p>
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/version-0.3.0-blue" alt="Version 0.3.0"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/version-0.3.0-blue" alt="Current version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <a href="https://github.com/constellation-works/formation/actions/workflows/ci.yml"><img src="https://github.com/constellation-works/formation/actions/workflows/ci.yml/badge.svg?branch=agent-main" alt="CI"></a>
 </div>
 
-Formation lets you run a team of AI coding sessions the way you'd run a small crew: you talk to one lead session, and it staffs and directs the rest. The sessions message each other, watch CI for you, and bring you only the decisions that are yours.
+Formation coordinates AI coding sessions across workspaces, so you can direct work from one chat and receive decisions there.
 
 **Status:** pre-1.0; commands and provider behavior may change.
 
 ## How it works
 
-You open a chat and say `formation solo orbit, solo scribe`. That chat becomes the **chief**. It starts one **captain** per workspace, and each captain works its own backlog. Captains watch CI and the task board, and the new results reach them as mail in their chat. When a captain needs your call, such as releasing or changing a design, it asks the chief, and the request reaches you. You answer in chat, or with `formation request settle` from a terminal. At the end of the day you say `formation-complete`: each captain clears its board and leaves a handoff for the next shift.
+You open a chat and say `formation solo orbit, solo scribe`. That chat becomes the **chief**, the lead session you talk to. It starts a **captain**, a session that directs work, for each workspace. The captains work their backlogs and receive new CI and task-board results as mail.
+
+The chief brings decisions to you, such as releases or design changes. You can answer in chat or use `formation request settle` in a terminal. When you say `formation-complete`, the captains clear their boards and leave handoffs for the next **shift**, a period of coordinated work.
 
 ## Quick start
 
@@ -24,12 +26,12 @@ npm install -g @orbit-tools/formation
 formation init
 ```
 
-1. `formation init` installs the skill and hooks in every client it finds ([plugin package](docs/usage.md#plugin-package)).
-2. Open a new chat so the hooks load. In Codex, trust the new hooks when asked.
-3. Say `formation solo <workspace>`. The chat becomes your chief and starts a captain.
-4. Run `formation status` in a terminal to see the seats, your inbox and the open requests.
+1. `formation init` installs the skill and hooks for clients with an existing configuration directory ([plugin package](docs/usage.md#plugin-package)).
+2. Open a new chat so the hooks load. In Codex, trust the hooks when asked.
+3. Say `formation solo <workspace>`. Your chat becomes the chief and starts a captain.
+4. Run `formation status` in a terminal to see the sessions, your inbox and open requests.
 
-Later, `formation update` installs the newest release and refreshes the skill and hooks.
+Later, `formation update` updates a supported installation and refreshes the skill and hooks. See [updating](docs/usage.md#plugin-package) for its limits.
 
 <details>
 <summary>Install without npm</summary>
@@ -55,25 +57,26 @@ cd formation
 make install && formation init
 ```
 
-`make update-plugins` installs the CLI and the plugins for Codex and Claude Code together (both must be on `PATH`, and Antigravity's `agy` is optional). Rerun it after pulling.
+`make update-plugins` installs the CLI and plugins for Codex and Claude Code together. Both must be on `PATH`; Antigravity's `agy` is optional. Rerun it after pulling.
 </details>
 
 ## Features
 
-- **One lead, many sessions.** Units run from solo (a captain alone) to squad (a captain, lieutenant, sergeant and sentry) per workspace.
-- **Mail between sessions.** A private local mailbox per room, delivered into each chat by hooks. Claude Code wakes on mail while idle only while its Stop hook holds, up to 55 minutes; after that, mail waits for the next prompt or a [manual wake](plugin/skills/formation/references/mail.md#wake-an-unheld-claude-seat). Codex can queue a wake in the tested build.
-- **Watches.** CI and board probes run on a timer, and only new results are mailed.
-- **Requests and authority.** Each decision has an owner. Releases, designs and operator actions stay yours unless you grant them for the day.
-- **Handoffs.** Close-out leaves every workspace with a counted board and a written handoff.
+- **One lead, many sessions.** A **unit** is a team in one workspace: solo has a captain alone; squad adds a lieutenant, sergeant and sentry.
+- **Mail between sessions.** A **room** is the private local mailbox and shared roster for a shift; a **seat** is a named participant. Hooks deliver mail into each chat.
+- **Watches.** Timed CI and board probes mail only new results.
+- **Requests and authority.** Decisions have owners. Releases, designs and operator actions stay yours unless you grant authority for the day.
+- **Handoffs.** Close-out leaves each workspace with a counted board and a written handoff.
 
-Claude staffing needs a Claude Desktop Code chat that exposes the session tools. Antigravity has no idle wake. See the [provider guides](plugin/skills/formation/references/provider-claude.md).
+Claude Code can wake on mail while its Stop hook holds, up to 55 minutes. Later mail waits for the next prompt or a [manual wake](plugin/skills/formation/references/mail.md#wake-an-unheld-claude-seat). Codex can queue a wake in the tested build; Antigravity has no idle wake. Claude staffing needs a Claude Desktop Code chat that exposes session tools. See the [provider guide](plugin/skills/formation/references/provider-claude.md).
 
 ## Learn more
 
-- [Usage](docs/usage.md): running a shift as the admiral, the commands worth typing yourself and what to do when one refuses.
+- [Documentation home](docs/README.md): find a page by subject.
+- [Usage](docs/usage.md): run a shift, use commands and resolve refusals.
 - [Formation skill](plugin/skills/formation/SKILL.md): how the chief staffs and runs a shift.
-- [Formation overview](docs/design/0-formation/1_overview.md): roles, units and authority. The [feature board](docs/design/FEATURES.md) lists the design areas.
-- [Documentation index](docs/INDEX.md): every document. [Architecture](ARCHITECTURE.md) covers the crate boundaries.
+- [Formation overview](docs/design/0-formation/1_overview.md): the original design record; some role names have since changed. The [feature board](docs/design/FEATURES.md) lists design areas.
+- [Documentation index](docs/INDEX.md): the generated catalogue. [Architecture](ARCHITECTURE.md) covers crate boundaries.
 - [Changelog](CHANGELOG.md): release history.
 
 ## Contributing
