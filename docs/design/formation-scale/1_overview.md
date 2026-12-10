@@ -73,6 +73,7 @@ Nothing here is built. The last column says whether a part is skill text or code
 | A round between advisors | [2_design.md §2](2_design.md#2-a-design-round) | Skill |
 | Divisions, peer chiefs, the opening chief, the order and seat names | [2_design.md §3](2_design.md#3-divisions) | Skill |
 | Who the admiral hears from, and his one list | [2_design.md §4](2_design.md#4-who-the-admiral-hears-from) | Skill and the request list |
+| The growth path past the span of chiefs | [2_design.md §4](2_design.md#past-the-span-of-chiefs) | Not built |
 | Grants and the house file per division | [2_design.md §5](2_design.md#5-grants-and-the-house-file) | `grant/rule.rs` |
 | Requests inside a division and across two | [2_design.md §6](2_design.md#6-requests) | `request/` |
 | Room, roster, mail, watches, records | [2_design.md §7](2_design.md#7-one-room) | Skill and `roster/` |

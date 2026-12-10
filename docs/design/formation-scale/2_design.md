@@ -167,6 +167,33 @@ request already names its asker, and the roster names the asker's chief.
 The aide is unchanged: one seat, his, relaying his quoted words to the owning captain in any
 division.
 
+### Past the span of chiefs
+
+Several peer chiefs is still echelon 4, commanded. In the constellation
+[glossary](https://github.com/constellation-works/constellation/blob/agent-main/docs/domain/glossary.md)'s terms an echelon counts how deep the chain of command is, not how wide: one
+chief or seven at the command layer is the same echelon. The admiral still talks to each chief
+and each advisor separately and integrates them himself.
+
+This design widens echelon 4 and stops there. The limit it leaves is the admiral: how many
+chiefs and advisors one operator can talk to. Past that limit the next step is echelon 5,
+fronted. A front door is one seat that integrates the chiefs and the advisors, briefs him,
+carries his words and holds the decisions he has delegated. It is not a chief above chiefs. It
+commands nobody, and the chiefs keep their divisions and their grants. What moves to it is the
+admiral's side of the conversation.
+
+**The trigger** is the glossary's promotion test: move up when the added scale is worth more
+than the added coordination, selection and error cost. Close-out gives the figures to read it
+from: how many chiefs and advisors talked to him in the shift, how many requests waited on him
+and for how long, and how many bound more than one division (§8).
+
+**The evidence so far** is one shift. Its one chief doubled as the front door, which is what
+the glossary says a chief does at echelon 4. It routed three advisors and five captains and
+judged design rounds, and that doubling was most of its load. With peer chiefs each chief
+fronts its own division, and the integration across chiefs and advisors falls to the admiral.
+
+This design does not build the front door. It leaves nothing in its way: requests are records
+and his queue is a command, so a front door would read the list he reads.
+
 ## 5. Grants and the house file
 
 **A chief settles inside its reach.** Today a chief's rank grants cover every workspace in the
@@ -450,7 +477,8 @@ the admiral was brought something that needed nothing from him.
   the span above all, is an estimate from it.
 - **The admiral is the only seat above the chiefs.** Everything that crosses divisions and
   needs a decision comes to him, and each chief talks to him. At fifty captains that is about
-  seven chiefs. The design gives him one list and cannot shorten it.
+  seven chiefs. The design gives him one list and cannot shorten it. The step past that is a
+  front door, named in §4 and not built.
 - **Chiefs can still relay.** The rule that a chief brings requests and not events is skill
   text. Nothing stops a chief from mailing him every event.
 - **The opening chief is a single point for the roster.** While it is busy or compacting,

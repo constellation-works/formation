@@ -68,6 +68,8 @@ over the others.
 
 - No seat can settle a decision that binds two divisions. It is the admiral's.
 - A new room-wide duty goes to the opening chief as a duty. It is never a reason to add a rank.
+- When the chiefs outgrow one operator, the next step is a front door that commands nobody,
+  not a chief above chiefs.
 - Cost: the admiral talks to as many chiefs as there are divisions, and everything that
   crosses two divisions and needs a decision reaches him.
 
