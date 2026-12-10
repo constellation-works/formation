@@ -2095,6 +2095,17 @@ fn delegated_settle_mails_bound_workspaces_once_per_seat_and_skips_unjoined() {
 fn settle_one_workspace_mails_asker_captain_and_captains_chief() {
     let room = Room::new(&[CHIEF, UPPER_CHIEF, CAPTAIN, WEB_CAPTAIN, WORKER]);
     let mut divided = two_chief_roster();
+    // Peer chiefs carry roster workspaces of their own: `CHIEF` sits in the
+    // shared `hq` checkout while `UPPER_CHIEF` was started from the other
+    // division's `app` checkout, yet commands only `web`. Neither workspace
+    // places a chief in its own division.
+    for seat in divided["seats"].as_array_mut().unwrap() {
+        if seat["name"] == CHIEF {
+            seat["workspace"] = json!("hq");
+        } else if seat["name"] == UPPER_CHIEF {
+            seat["workspace"] = json!("app");
+        }
+    }
     divided["seats"].as_array_mut().unwrap().push(json!({
         "name": WORKER,
         "role": "worker",
