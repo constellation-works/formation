@@ -1655,6 +1655,72 @@ fn open_records_bound_workspaces_defaults_to_askers_and_refuses_unknown() {
 }
 
 #[test]
+fn room_wide_bindings_require_the_admiral_even_with_a_room_grant() {
+    let room = Room::new(&[CHIEF, CAPTAIN, WEB_CAPTAIN, ADVISOR]);
+    room.apply(&two_workspace_roster());
+    room.grant("add", CHIEF, "all");
+    room.grant("withhold", CHIEF, "web");
+
+    let mut args = OPEN.to_vec();
+    args.extend(["--binds", "app", "--binds", "all"]);
+    let opened = room.json(Some(CAPTAIN), &args);
+    let id = opened["id"].as_str().unwrap();
+    let before = room.json(None, &["show", id]);
+    room.refuse(
+        Some(CHIEF),
+        &["settle", id, "--option", "a"],
+        "room_wide_binding",
+    );
+    assert_eq!(room.json(None, &["show", id]), before);
+
+    let mut self_settle = args.clone();
+    self_settle.extend(["--settle", "a"]);
+    room.refuse(Some(CAPTAIN), &self_settle, "room_wide_binding");
+
+    // A record predating binding lists falls back to its room-wide target.
+    let legacy = room.json(Some(ADVISOR), OPEN);
+    let legacy_id = legacy["id"].as_str().unwrap();
+    room.store("trial")
+        .write(|tx| {
+            let mut request = tx.requests().get(legacy_id)?.unwrap();
+            request.binds.clear();
+            tx.requests().update(&request)
+        })
+        .unwrap();
+    room.refuse(
+        Some(CHIEF),
+        &["settle", legacy_id, "--option", "a"],
+        "room_wide_binding",
+    );
+    let settled = room.json(
+        Some(CHIEF),
+        &[
+            "settle",
+            legacy_id,
+            "--option",
+            "a",
+            "--admiral",
+            "--source",
+            "chat",
+        ],
+    );
+    assert_eq!(settled["settlement"]["seat"], "admiral");
+    let settled = room.json(
+        Some(CHIEF),
+        &[
+            "settle",
+            id,
+            "--option",
+            "a",
+            "--admiral",
+            "--source",
+            "chat",
+        ],
+    );
+    assert_eq!(settled["settlement"]["seat"], "admiral");
+}
+
+#[test]
 fn settle_requires_covering_grant_in_every_bound_workspace() {
     let room = Room::new(&[CHIEF, CAPTAIN, WEB_CAPTAIN, ADVISOR]);
     room.apply(&two_workspace_roster());
@@ -1952,12 +2018,23 @@ fn delegated_settle_mails_bound_workspaces_once_per_seat_and_skips_unjoined() {
     }
     assert!(settlement_envelopes(&room, ADVISOR, CHIEF, id).is_empty());
 
-    // Binding `all` reaches every captain and chief once each.
+    // An admiral settlement binding `all` reaches every captain and chief once each.
     let all_opened = room.json(Some(ADVISOR), OPEN);
     let all_id = all_opened["id"].as_str().unwrap();
-    room.json(Some(CHIEF), &["settle", all_id, "--option", "b"]);
+    room.json(
+        Some(CHIEF),
+        &[
+            "settle",
+            all_id,
+            "--option",
+            "b",
+            "--admiral",
+            "--source",
+            "chat",
+        ],
+    );
     for seat in [ADVISOR, CAPTAIN, WEB_CAPTAIN, CHIEF] {
-        let envelopes = settlement_envelopes(&room, seat, CHIEF, all_id);
+        let envelopes = settlement_envelopes(&room, seat, "admiral", all_id);
         assert_eq!(envelopes.len(), 1, "{seat}: {envelopes:?}");
     }
 

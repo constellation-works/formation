@@ -152,6 +152,12 @@ impl Mutation<'_> {
         } else {
             &request.binds
         };
+        if bound
+            .iter()
+            .any(|workspace| workspace == grant::ALL_WORKSPACES)
+        {
+            return Err(Failure::RoomWideBinding.into());
+        }
         let mut covering: Vec<WorkspaceAuthority> = Vec::new();
         for workspace in bound {
             let entry = grant::check_authority(

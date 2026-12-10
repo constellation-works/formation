@@ -127,6 +127,8 @@ A settlement over several bound workspaces also records the winning entry for ea
 
 The settlement's own `grant_id` is then the lowest of them and its `limit` joins the distinct limits with `; `. A settlement over one workspace, and one stored before this record, has no `workspaces`.
 
+A binding of `all`, whether explicit, defaulted from the target, or stored in an older request, cannot be settled using a seat's grant: Formation refuses with `room_wide_binding`. Ask the admiral to settle it, or open a new request naming each concrete bound workspace. Existing requests remain readable and can be settled by the admiral; existing settlements are unchanged.
+
 `request list` puts blocking requests first, newest first within each group. When the room has more than one chief, it adds a `CHIEF` column after `HOLDER`: the chief of the division the asker belongs to, read from the roster, so you know whose chat holds the context. `--chief <seat>` lists only the requests whose asker's chief is that seat, and combines with `--waiting`, `--settled-by` and `--since`. With one chief there is no `CHIEF` column, and `--chief` names that chief. An asker the roster no longer places under any chief shows `-`.
 
 ```sh

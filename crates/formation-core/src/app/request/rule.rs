@@ -45,6 +45,10 @@ pub(super) enum Failure {
     UnknownOption(String, String),
     #[error("workspace {0:?} is not in the applied roster; choose `all`{1}")]
     UnknownWorkspace(String, String),
+    #[error(
+        "room-wide binding `all` cannot be settled by a seat; ask the admiral or open a request naming each bound workspace"
+    )]
+    RoomWideBinding,
     #[error("`--note` on a pass requires `--recommend <option>`")]
     NoteRequiresRecommendation,
     #[error("invalid `--since` {0:?}; use an RFC 3339 timestamp with an offset")]
@@ -87,6 +91,7 @@ impl From<Failure> for Error {
             Failure::InvalidOptions => "invalid_options",
             Failure::UnknownOption(..) => "unknown_option",
             Failure::UnknownWorkspace(..) => "unknown_workspace",
+            Failure::RoomWideBinding => "room_wide_binding",
             Failure::NoteRequiresRecommendation => "note_requires_recommendation",
             Failure::InvalidSince(_) => "invalid_since",
         };
