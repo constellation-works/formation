@@ -32,11 +32,27 @@ npm install -g @orbit-tools/formation   # or a release binary
 formation init                           # skill and hooks for Claude Code, Codex and Antigravity
 ```
 
-`formation init` installs for every client whose configuration directory exists. Pass `--provider claude` to install for one client. A rerun updates what it wrote and leaves your own edits alone. Then:
+`formation init` looks for each client's configuration directory:
+
+| Client | Directory it looks for | What it writes |
+| --- | --- | --- |
+| Claude Code | `$CLAUDE_CONFIG_DIR`, or `~/.claude` | the skill in `skills/formation/`, and hooks merged into `settings.json` |
+| Codex | `$CODEX_HOME`, or `~/.codex` | the skill in `~/.agents/skills/formation/`, and hooks merged into `hooks.json` |
+| Antigravity | `~/.gemini` | the Formation plugin in `~/.gemini/config/plugins/formation/` |
+
+Without `--provider`, `init` considers each client whose directory exists, and its report says whether each one was installed or skipped, with the reason:
+
+- **Installed.** The skill and hooks are written, or updated from an earlier `init`.
+- **Skipped: plugin-managed.** The client already has a Formation plugin installed, such as one from `make update-plugins` or `agy plugin install`. That plugin supplies the skill and hooks, so `init` leaves them alone. The reason names the uninstall command that hands the client to `init`.
+- **Skipped: refused.** Its directory is writable by group or other users, so `init` neither treats it as absent nor writes into it. The other clients still install. If no client can install, the command fails and names each refusal.
+
+Without `--provider`, a client with no directory does not appear in the report. `--provider claude` (or `codex`, or `antigravity`) names the clients to install for, and the plugin skip still applies to a named client. With no `--provider` and no configuration directory found, the command fails with `no_provider`.
+
+A rerun updates what it wrote and leaves your own edits alone. Then:
 
 - **Codex** asks you to review and trust the hooks, once, and again whenever they change.
 - **Every client** needs a new chat: an open chat keeps the hooks it started with.
-- If `init` skips a client because its directory is writable by others, run `chmod go-w` on that directory and rerun.
+- If `init` refuses a client because its directory is writable by others, run `chmod go-w` on that directory and rerun.
 
 From a checkout, use `make update-plugins` instead; run it again after each pull.
 

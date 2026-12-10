@@ -14,7 +14,7 @@ formation init      # install the skill and provider hooks
 formation --version
 ```
 
-`formation init` is the first command to run. It installs the Formation skill and hooks for each supported client whose configuration directory exists. For what to do next, read the [usage guide](https://github.com/constellation-works/formation/blob/HEAD/docs/usage.md#plugin-package).
+`formation init` is the first command to run. It installs the Formation skill and hooks for each supported client whose configuration directory exists, except a client whose Formation plugin is already installed or whose directory is writable by group or other users. Its report gives the reason for each skip. For what to do next, read the [usage guide](https://github.com/constellation-works/formation/blob/HEAD/docs/usage.md#plugin-package).
 
 To try it without a global install, run one command with `npx`:
 
