@@ -21,6 +21,7 @@ const RESERVED: &[&str] = &[
     "repo",
     "reports to",
     "may message",
+    "commands",
     "settles",
     "rules",
     "home",

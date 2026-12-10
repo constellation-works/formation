@@ -61,6 +61,7 @@ order:        stand by for the chief's asks
 | `repo` | Room | The roster's `workspaces` entry for that workspace: repository, base branch and selector |
 | `reports to` | Room | The roster's `reports_to`; `admiral` when it is empty |
 | `may message` | Room | The roster's `routes` from this seat, as seat names in name order |
+| `commands` | Room | A chief's card only: the `workspace` of every roster seat whose `reports_to` chain reaches this chief, each once, in name order, comma separated. Printed after `may message`. A chief with none staffed beneath it has no line, and no other role's card has one. Nothing is filed |
 | `settles` | Room | The seat's effective list, as `formation grant list --seat <seat>` resolves it: one clause per entry with class, workspace and limit, or `nothing` |
 | `rules` | Room | The list command and the count of rules `formation rule list --seat <seat>` returns |
 | `title`, `unit`, `repair mode`, `attention`, `handoff`, `open items` | Filed | The seat's card record |
@@ -211,7 +212,7 @@ EOF
 | `seat_not_on_roster` | The roster does not name the seat. The message lists the seats it does name |
 | `card_writer_not_on_line` | The caller is not above the seat on the reporting line ([§4](#4-who-may-write-a-card)) |
 | `card_line_malformed` | A line has no label and colon, or the label breaks the grammar. Names the input line number |
-| `card_label_reserved` | The label is a room line's: `skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `settles`, `rules`, or `home`, which the [seat-home design](../seat-home/2_design.md) adds. Names the label and says the value comes from the roster or the lists |
+| `card_label_reserved` | The label is a room line's: `skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `commands`, `settles`, `rules`, or `home`, which the [seat-home design](../seat-home/2_design.md) adds. Names the label and says the value comes from the roster or the lists |
 | `card_label_repeated` | One input names a label twice |
 | `card_too_large` | The seat's filed text would pass 8 KiB. Names the size reached |
 | `room_closed` | The room is closed, as for `roster apply` |
