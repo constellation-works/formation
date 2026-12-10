@@ -435,13 +435,20 @@ pub(super) fn settlement_recipients(request: &Request, roster: &[RosterSeat]) ->
             push(&seat.name);
         }
 
-        for seat in roster
-            .iter()
-            .filter(|seat| seat.workspace.as_deref() == Some(workspace.as_str()))
-        {
+        // A chief's own workspace never places it in its own division: only
+        // subordinate seats resolve to their division chief. A lone chief
+        // reaches the whole room, so it is mailed for every bound workspace.
+        for seat in roster.iter().filter(|seat| {
+            seat.role != CHIEF && seat.workspace.as_deref() == Some(workspace.as_str())
+        }) {
             if let Some(chief) = chief_of(&seat.name, roster) {
                 push(&chief);
             }
+        }
+
+        let mut chiefs = roster.iter().filter(|seat| seat.role == CHIEF);
+        if let (Some(only), None) = (chiefs.next(), chiefs.next()) {
+            push(&only.name);
         }
     }
 
