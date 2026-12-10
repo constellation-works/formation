@@ -1,4 +1,4 @@
-.PHONY: help build test goldens fmt fmt-check clippy deny structure standards-check docs-check docs-index feature-board ci-fast ci-lint ci install update-plugins clean
+.PHONY: help build test goldens fmt fmt-check clippy deny structure standards-check docs-check docs-index feature-board ci-fast ci-lint ci install update-plugins clean cleanup-branches
 
 CARGO ?= cargo
 # Every build uses the committed Cargo.lock as is; a stale lock fails instead
@@ -36,6 +36,7 @@ help:
 	@echo "  make docs-index       Regenerate docs/INDEX.md from document summaries"
 	@echo "  make ci               Everything above; what CI runs"
 	@echo "  make update-plugins   Install Formation and refresh its Claude, Codex, and Antigravity plugins"
+	@echo "  make cleanup-branches  Force-remove every worktree and local branch except the primary and invoking checkouts, main, agent-main and their checked-out branches (DESTRUCTIVE)"
 	@echo "  make build | fmt | install | clean"
 
 build:
@@ -219,3 +220,7 @@ update-plugins: install
 
 clean:
 	$(CARGO) clean
+
+# DESTRUCTIVE: force-removes worktrees and branches with no merged or dirty check.
+cleanup-branches:
+	./scripts/cleanup-branches.sh
