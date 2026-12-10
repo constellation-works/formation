@@ -141,7 +141,7 @@ Do the steps in order, each after the previous one.
 18. Confirm that the GitHub Release for the version is published, not a draft, and lists all eight binary and checksum assets. See [Publish after confirmation](#publish-after-confirmation). **npm must never be ahead of its release.**
 19. Work from a clean checkout of the reviewed commit. Confirm that `npm/package.json`, `Cargo.toml` and the tag agree.
 
-The next five steps are the pre-publish checks. None of them publishes the package. Check that each one passes.
+Steps 20 to 23 are the pre-publish checks. None of them publishes the package. Check that each one passes before you go on to step 24.
 
 20. Run the npm fixture tests.
 
@@ -168,7 +168,7 @@ The next five steps are the pre-publish checks. None of them publishes the packa
     (cd npm && npm publish --dry-run)
     ```
 
-24. Publish from `npm/` as an authorized publisher. Complete any registry 2FA challenge if prompted.
+24. **Live write: this is the first step that publishes to the npm registry.** Run it only after steps 20 to 23 pass. Publish from `npm/` as an authorized publisher. Complete any registry 2FA challenge if prompted.
 
     ```sh
     (cd npm && npm publish)
