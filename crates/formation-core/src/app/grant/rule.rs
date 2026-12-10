@@ -20,8 +20,11 @@ const MAX_TEXT_LEN: usize = 4096;
 pub struct EffectiveEntry {
     /// Authority class identifier.
     pub class: String,
-    /// Workspace scope (`"all"` or a specific workspace name).
+    /// Workspace the seat settles the class in (`"all"` or a specific workspace name).
     pub workspace: String,
+    /// The winning grant's own workspace as entered (`"all"` or a workspace name); a catalog
+    /// default has no entry and takes the workspace it applies in.
+    pub scope: String,
     /// Layer where the winning entry came from.
     pub origin: GrantOrigin,
     /// Whether the winning entry grants or withholds authority.
@@ -334,6 +337,7 @@ pub(super) fn evaluate_one(
             EffectiveEntry {
                 class: class.to_owned(),
                 workspace: query_workspace.to_owned(),
+                scope: query_workspace.to_owned(),
                 origin: GrantOrigin::Catalog,
                 effect: GrantEffect::Grant,
                 grant_id: None,
@@ -357,6 +361,7 @@ pub(super) fn evaluate_one(
                 EffectiveEntry {
                     class: class.to_owned(),
                     workspace: query_workspace.to_owned(),
+                    scope: grant.workspace.clone(),
                     origin: grant.origin,
                     effect: grant.effect,
                     grant_id: Some(grant.id),

@@ -2,7 +2,7 @@
 title: Formation — Terminal output design
 owner: claude
 created_date: 2026-11-28
-updated_date: 2026-11-29
+updated_date: 2026-12-10
 status: Accepted
 feature: terminal-output
 doc_role: design
@@ -43,6 +43,7 @@ Each list states which columns it can lose and in what order. No table is reorde
 | `roster list` | `CLOSED BY`, `WORKSPACES` | JSON |
 | `watch list` | `ADDED BY`, `SENT`, `EVERY (s)` | JSON |
 | `grant list` | `FLAGS`, `ENTERED BY`, `FROM` | JSON |
+| `grant list --by …` (authority view) | `FLAGS`, `ORIGIN`, `RANK` | JSON |
 | `request list` | `OPTIONS`, `RECOMMEND`, `GRANT`, `LIMIT` | `request show` |
 
 - **When they go.** The kit leaves them out while a prose column would be cut below 20 columns, or while the table is still wider than the terminal. A list with no prose column loses them only in the second case.

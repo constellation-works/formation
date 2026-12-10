@@ -1,5 +1,6 @@
 //! Room-scoped authority grants, withholds, effective lists and checks.
 
+mod authority;
 mod binding;
 pub mod catalog;
 mod house;
@@ -24,6 +25,7 @@ use crate::runtime::AuditAction;
 use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
 
+pub use authority::{AuthorityGroup, AuthorityLine, AuthorityList, GroupBy, ListQuery};
 pub use binding::{
     MAX_SEAT_BYTES, MAX_SEAT_RULES, RuleListWarning, RuleView, SeatRuleGroup, SeatRuleList,
     format_rule_line, format_seat_list,
@@ -78,10 +80,10 @@ pub enum Command<'a> {
         /// The house catalog (version 1 or 2), a JSON document.
         bytes: Vec<u8>,
     },
-    /// List active room grants, or one seat's effective authority.
+    /// List active room grants, one seat's effective authority, or who settles what.
     List {
-        /// Optional seat whose effective authority should be listed.
-        seat: Option<String>,
+        /// The seat, grouping axis and filters to list by.
+        query: ListQuery,
     },
     /// Check whether a seat may settle a class in a workspace.
     Check {
@@ -169,6 +171,8 @@ pub enum Outcome {
     RoomList(Vec<GrantView>),
     /// Effective authority for one seat.
     SeatList(EffectiveSeat),
+    /// Who settles which class, grouped by one axis.
+    AuthorityList(AuthorityList),
     /// A `grant check` succeeded.
     Checked {
         /// Checked seat name.
@@ -337,7 +341,7 @@ impl<'a> App for GrantApp<'a> {
                 Ok(outcome)
             }
             Command::CheckHouse { .. } => unreachable!(),
-            Command::List { seat } => list_grants(store, &mail.caller, seat.as_deref()),
+            Command::List { query } => list_grants(store, &mail.caller, query),
             Command::Check {
                 seat,
                 class,
@@ -368,6 +372,7 @@ impl<'a> App for GrantApp<'a> {
             | Outcome::CheckedHouse(_)
             | Outcome::RoomList(_)
             | Outcome::SeatList(_)
+            | Outcome::AuthorityList(_)
             | Outcome::Checked { .. }
             | Outcome::RuleRoomList { .. }
             | Outcome::RuleSeatList(_)
@@ -537,13 +542,19 @@ fn revoke_grant(
     })
 }
 
-fn list_grants(store: &Store, caller: &Caller, seat: Option<&str>) -> Result<Outcome, Error> {
+fn list_grants(store: &Store, caller: &Caller, query: ListQuery) -> Result<Outcome, Error> {
     let snapshot = store.read()?;
     let roster = require_roster_snapshot(&snapshot)?;
     validate_caller_snapshot(&snapshot, caller, &roster)?;
     let grants = snapshot.grants().active()?;
 
-    if let Some(seat_name) = seat {
+    if query.is_authority_view() {
+        let house = snapshot.grants().house_classes()?;
+        let classes = catalog::with_house(&house);
+        return authority::authority_list(&roster, &grants, &classes, query)
+            .map(Outcome::AuthorityList);
+    }
+    if let Some(seat_name) = query.seat.as_deref() {
         let roster_seat = find_roster_seat(&roster, seat_name)?;
         let house = snapshot.grants().house_classes()?;
         let classes = catalog::with_house(&house);

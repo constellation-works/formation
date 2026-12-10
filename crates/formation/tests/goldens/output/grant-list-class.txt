@@ -1,0 +1,2 @@
+CLASS     SEAT       RANK     WORKSPACE  FROM     ORIGIN      FLAGS  LIMIT
+operator  site-capt  captain  site       grant 3  house file  -      answering a tracker decision that a later change can undo

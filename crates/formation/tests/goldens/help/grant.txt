@@ -7,7 +7,7 @@ Commands:
   withhold  Withhold an authority class from a rank or seat for the day
   revoke    Revoke an active grant or withhold by identifier
   load      Load the house catalog from standard input (alias for `formation house load`)
-  list      List active room grants, or what one seat settles now
+  list      List active room grants, what one seat settles now, or who settles each class
   check     Check whether a seat may settle an authority class in a workspace
   help      Print this message or the help of the given subcommand(s)
 

@@ -1,17 +1,32 @@
-List active room grants, or what one seat settles now
+List active room grants, what one seat settles now, or who settles each class
 
 Usage: formation grant list [OPTIONS]
 
 Options:
-      --room <NAME|PATH>  Room name or directory path (default: $FORMATION_ROOM or session file)
-      --seat <SEAT>       Show effective authority for one seat in the applied roster
-      --as <SEAT>         Seat name for this command (default: seat recorded for this session, or admiral at a terminal)
-      --json              Print a JSON document
-  -h, --help              Print help
+      --room <NAME|PATH>       Room name or directory path (default: $FORMATION_ROOM or session file)
+      --seat <SEAT>            Show effective authority for one seat in the applied roster
+      --as <SEAT>              Seat name for this command (default: seat recorded for this session, or admiral at a terminal)
+      --by <AXIS>              Group what each seat settles by this axis (default: class when a filter is given) [possible values: class, workspace, seat, rank, origin]
+      --class <CLASS>          Only this authority class
+      --workspace <WORKSPACE>  Only lines that cover this workspace, including those entered for `all`
+      --rank <RANK>            Only seats of this rank
+      --origin <ORIGIN>        Only lines from this layer [possible values: catalog, room, house_file]
+      --json                   Print a JSON document
+  -h, --help                   Print help
 
-Without `--seat`, lists every active grant and withhold recorded in the room.
-With `--seat`, lists what that seat settles now and where each line came from.
+Without a view option, lists every active grant and withhold recorded in the room.
+With `--seat` alone, lists what that seat settles now and where each line came from.
+With `--by` or a filter (`--class`, `--workspace`, `--rank`, `--origin`), lists what each seat
+in the applied roster settles or has withheld, grouped by the `--by` axis (default `class`).
+A line's WORKSPACE is the workspace its grant was entered for, so a grant for `all` reads `all`;
+`--json` also gives `applies_in`, the workspace the seat settles it in. `--workspace` keeps the
+lines that cover that workspace, including those entered for `all`. Grouping by class also
+lists classes nobody settles, with their default holder, unless another filter narrows the view.
 
 Examples:
   formation grant list
   formation grant list --seat chief --json
+  formation grant list --class land
+  formation grant list --by class
+  formation grant list --by workspace --origin room
+  formation grant list --by rank --workspace site --json

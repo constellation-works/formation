@@ -9,6 +9,7 @@ use formation_store::contract::{
     AuditInput, GrantEffect, GrantLifetime, GrantOrigin, GrantRecord, GrantTargetKind,
 };
 
+use crate::app::grant::ListQuery;
 use crate::app::grant::catalog::{self, CATALOG, DefaultHolder};
 use crate::app::grant::house;
 use crate::app::grant::rule::{effective_for_seat, evaluate_one, is_self_entered};
@@ -506,7 +507,9 @@ fn audit_metadata_redacts_grant_inputs_and_keeps_the_target_identifier() {
         ))
     );
 
-    let list_cmd = Command::List { seat: None };
+    let list_cmd = Command::List {
+        query: ListQuery::default(),
+    };
     assert_eq!(GrantApp::audit(&list_cmd), None);
 
     let check_cmd = Command::Check {

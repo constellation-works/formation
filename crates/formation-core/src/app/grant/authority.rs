@@ -1,0 +1,233 @@
+//! The room's authority view: who settles each class, grouped by one axis.
+
+use cw_base::Error;
+use formation_store::contract::{GrantOrigin, GrantRecord};
+use formation_store::{Role, RosterSeat};
+use std::collections::BTreeSet;
+
+use super::catalog::ClassSpec;
+use super::rule::{self, ALL_WORKSPACES, EffectiveEntry};
+
+/// The axis an authority view groups its lines by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupBy {
+    /// One group per authority class.
+    Class,
+    /// One group per workspace scope as the grant was entered.
+    Workspace,
+    /// One group per seat.
+    Seat,
+    /// One group per rank.
+    Rank,
+    /// One group per layer an entry came from.
+    Origin,
+}
+
+impl GroupBy {
+    /// Stable wire token for this axis.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Class => "class",
+            Self::Workspace => "workspace",
+            Self::Seat => "seat",
+            Self::Rank => "rank",
+            Self::Origin => "origin",
+        }
+    }
+}
+
+/// What `grant list` was asked to show; an absent axis and filters mean the active-grant list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ListQuery {
+    /// Only this seat in the applied roster.
+    pub seat: Option<String>,
+    /// Group the authority view by this axis; `class` when a filter alone asks for the view.
+    pub by: Option<GroupBy>,
+    /// Only this authority class.
+    pub class: Option<String>,
+    /// Only lines that cover this workspace, including those entered for `all`.
+    pub workspace: Option<String>,
+    /// Only seats of this rank.
+    pub rank: Option<String>,
+    /// Only lines from this layer.
+    pub origin: Option<GrantOrigin>,
+}
+
+impl ListQuery {
+    /// Whether the query asks for the authority view rather than a seat list or the grant list.
+    pub fn is_authority_view(&self) -> bool {
+        self.by.is_some()
+            || self.class.is_some()
+            || self.workspace.is_some()
+            || self.rank.is_some()
+            || self.origin.is_some()
+    }
+}
+
+/// One line of the authority view: what one seat settles or is withheld, and under which entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorityLine {
+    /// Seat that settles or is withheld the class.
+    pub seat: String,
+    /// The seat's rank.
+    pub rank: String,
+    /// The seat's workspace in the applied roster, if any.
+    pub seat_workspace: Option<String>,
+    /// The winning entry; its `scope` is the grant's own workspace.
+    pub entry: EffectiveEntry,
+}
+
+impl AuthorityLine {
+    fn key(&self, by: GroupBy) -> String {
+        match by {
+            GroupBy::Class => self.entry.class.clone(),
+            GroupBy::Workspace => self.entry.scope.clone(),
+            GroupBy::Seat => self.seat.clone(),
+            GroupBy::Rank => self.rank.clone(),
+            GroupBy::Origin => self.entry.origin.as_str().to_owned(),
+        }
+    }
+}
+
+/// The lines sharing one value of the grouping axis.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorityGroup {
+    /// The class, workspace scope, seat, rank or origin token the lines share.
+    pub key: String,
+    /// Who holds a class by default, set only when grouping by class and the class is known.
+    pub default_holder: Option<&'static str>,
+    /// Lines in roster order, then class order.
+    pub lines: Vec<AuthorityLine>,
+}
+
+/// The authority view for a room.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorityList {
+    /// Axis the groups follow.
+    pub by: GroupBy,
+    /// The filters that produced it.
+    pub query: ListQuery,
+    /// Groups in axis order.
+    pub groups: Vec<AuthorityGroup>,
+}
+
+/// Build the authority view over the applied roster.
+pub(super) fn authority_list(
+    roster: &[RosterSeat],
+    grants: &[GrantRecord],
+    classes: &[ClassSpec<'_>],
+    query: ListQuery,
+) -> Result<AuthorityList, Error> {
+    if let Some(class) = query.class.as_deref() {
+        rule::validate_class_for_check(class, classes, grants)?;
+    }
+    if let Some(workspace) = query.workspace.as_deref() {
+        rule::validate_workspace(workspace)?;
+    }
+    if let Some(rank) = query.rank.as_deref()
+        && Role::from_wire(rank).is_none()
+    {
+        return Err(rule::refused(
+            "unknown_rank",
+            format!("`{rank}` is not a known rank; try chief, captain or sergeant"),
+        ));
+    }
+    if let Some(seat) = query.seat.as_deref() {
+        super::find_roster_seat(roster, seat)?;
+    }
+    let by = query.by.unwrap_or(GroupBy::Class);
+
+    let mut order: Vec<String> = classes.iter().map(|spec| spec.name.to_owned()).collect();
+    let extra: BTreeSet<&str> = grants
+        .iter()
+        .filter(|grant| grant.revoked_at.is_none())
+        .map(|grant| grant.class.as_str())
+        .filter(|class| !order.iter().any(|name| name == class))
+        .collect();
+    order.extend(extra.into_iter().map(str::to_owned));
+
+    let mut groups: Vec<AuthorityGroup> = Vec::new();
+    if by == GroupBy::Class {
+        let narrowed = query.seat.is_some()
+            || query.rank.is_some()
+            || query.workspace.is_some()
+            || query.origin.is_some();
+        for name in &order {
+            if query.class.as_deref().is_some_and(|class| class != name) || narrowed {
+                continue;
+            }
+            groups.push(AuthorityGroup {
+                key: name.clone(),
+                default_holder: classes
+                    .iter()
+                    .find(|spec| spec.name == name)
+                    .map(|spec| spec.default_holder.label()),
+                lines: Vec::new(),
+            });
+        }
+    }
+
+    for seat in roster {
+        if query.seat.as_deref().is_some_and(|name| name != seat.name)
+            || query.rank.as_deref().is_some_and(|rank| rank != seat.role)
+        {
+            continue;
+        }
+        let effective = rule::effective_for_seat(seat, roster, grants, classes);
+        for entry in effective.settles.into_iter().chain(effective.withheld) {
+            if !matches(&query, &entry) {
+                continue;
+            }
+            let line = AuthorityLine {
+                seat: seat.name.clone(),
+                rank: seat.role.clone(),
+                seat_workspace: seat.workspace.clone(),
+                entry,
+            };
+            let key = line.key(by);
+            if let Some(group) = groups.iter_mut().find(|group| group.key == key) {
+                group.lines.push(line);
+            } else {
+                let default_holder = (by == GroupBy::Class)
+                    .then(|| {
+                        classes
+                            .iter()
+                            .find(|spec| spec.name == key)
+                            .map(|spec| spec.default_holder.label())
+                    })
+                    .flatten();
+                groups.push(AuthorityGroup {
+                    key,
+                    default_holder,
+                    lines: vec![line],
+                });
+            }
+        }
+    }
+
+    match by {
+        GroupBy::Class => groups.sort_by_key(|group| {
+            order
+                .iter()
+                .position(|name| *name == group.key)
+                .unwrap_or(usize::MAX)
+        }),
+        GroupBy::Workspace => {
+            groups.sort_by_key(|group| (group.key != ALL_WORKSPACES, group.key.clone()));
+        }
+        GroupBy::Rank | GroupBy::Origin => groups.sort_by_key(|group| group.key.clone()),
+        GroupBy::Seat => {}
+    }
+    Ok(AuthorityList { by, query, groups })
+}
+
+fn matches(query: &ListQuery, entry: &EffectiveEntry) -> bool {
+    query
+        .class
+        .as_deref()
+        .is_none_or(|class| class == entry.class)
+        && query.origin.is_none_or(|origin| origin == entry.origin)
+        && query.workspace.as_deref().is_none_or(|workspace| {
+            entry.workspace == ALL_WORKSPACES || entry.workspace == workspace
+        })
+}

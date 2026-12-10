@@ -1435,3 +1435,296 @@ fn grant_refusals_follow_output_mode() {
     let doc: Value = serde_json::from_slice(&add_piped.stderr).unwrap();
     assert_eq!(doc["code"], "class_not_grantable");
 }
+
+/// `grant add` as the chief with a source, for the authority-view tests.
+fn chief_grant(root: &TempRoot, room: &str, effect: &str, to: &str, class: &str, workspace: &str) {
+    ok_json(
+        root,
+        &[
+            "grant",
+            effect,
+            "--room",
+            room,
+            "--as",
+            "0-chief",
+            "--to",
+            to,
+            "--class",
+            class,
+            "--workspace",
+            workspace,
+            "--source",
+            "operator chat",
+        ],
+        &[],
+    );
+}
+
+fn authority(root: &TempRoot, room: &str, flags: &[&str]) -> Value {
+    let mut args = vec!["grant", "list", "--room", room, "--json"];
+    args.extend_from_slice(flags);
+    ok_json(root, &args, &[])
+}
+
+fn group<'a>(doc: &'a Value, key: &str) -> &'a Value {
+    doc["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| group["key"] == key)
+        .unwrap_or_else(|| panic!("no group `{key}` in {doc}"))
+}
+
+fn holders(group: &Value) -> Vec<(&str, &str, &str)> {
+    group["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["seat"].as_str().unwrap(),
+                entry["workspace"].as_str().unwrap(),
+                entry["applies_in"].as_str().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_class_view_names_each_seat_that_settles_it_and_the_grants_own_scope() {
+    let (root, room) = setup_room();
+    chief_grant(&root, &room, "add", "captain", "operator", "all");
+    chief_grant(&root, &room, "add", "chief", "operator", "all");
+
+    let doc = authority(&root, &room, &["--class", "operator"]);
+    assert_eq!(doc["by"], "class");
+    assert_eq!(doc["filters"]["class"], "operator");
+    assert_eq!(doc["groups"].as_array().unwrap().len(), 1, "{doc}");
+    let operator = group(&doc, "operator");
+    assert_eq!(operator["default_holder"], "admiral");
+    // A grant entered for `all` reads `all` on every seat, whatever the seat's own workspace.
+    assert_eq!(
+        holders(operator),
+        [
+            ("0-chief", "all", "all"),
+            ("orbit-capt", "all", "orbit"),
+            ("site-capt", "all", "site"),
+        ]
+    );
+    let first = &operator["entries"][0];
+    assert_eq!(first["rank"], "chief");
+    assert_eq!(first["effect"], "grant");
+    assert_eq!(first["from"], "grant");
+    assert_eq!(first["origin"], "room");
+    assert_eq!(first["grant_id"], 2);
+    assert_eq!(first["limit"], Value::Null);
+}
+
+#[test]
+fn every_class_is_listed_by_default_and_a_class_nobody_holds_says_so() {
+    let (root, room) = setup_room();
+    let doc = authority(&root, &room, &["--by", "class"]);
+    let keys: Vec<&str> = doc["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| group["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(&keys[..3], ["repair", "ship", "land"], "{keys:?}");
+    assert_eq!(keys.len(), 12, "{keys:?}");
+    let land = group(&doc, "land");
+    assert_eq!(
+        holders(land),
+        [
+            ("orbit-capt", "orbit", "orbit"),
+            ("site-capt", "site", "site")
+        ]
+    );
+    assert_eq!(land["entries"][0]["origin"], "catalog");
+    // The sergeant holds repair for orbit, so the captain does not.
+    assert_eq!(
+        holders(group(&doc, "repair")),
+        [
+            ("orbit-sgt", "orbit", "orbit"),
+            ("site-capt", "site", "site")
+        ]
+    );
+    let override_class = group(&doc, "override");
+    assert_eq!(override_class["default_holder"], "nobody");
+    assert_eq!(override_class["entries"], json!([]));
+
+    let one = authority(&root, &room, &["--class", "override"]);
+    assert_eq!(one["groups"].as_array().unwrap().len(), 1);
+    assert_eq!(group(&one, "override")["entries"], json!([]));
+}
+
+#[test]
+fn a_withhold_and_a_limit_show_in_the_class_view() {
+    let (root, room) = setup_room();
+    ok_json(
+        &root,
+        &[
+            "grant",
+            "add",
+            "--room",
+            &room,
+            "--as",
+            "0-chief",
+            "--to",
+            "site-capt",
+            "--class",
+            "override",
+            "--workspace",
+            "site",
+            "--limit",
+            "own rows only",
+            "--source",
+            "operator chat",
+        ],
+        &[],
+    );
+    chief_grant(&root, &room, "withhold", "captain", "land", "site");
+
+    let doc = authority(&root, &room, &["--class", "override"]);
+    let entry = &group(&doc, "override")["entries"][0];
+    assert_eq!(entry["seat"], "site-capt");
+    assert_eq!(entry["limit"], "own rows only");
+    assert_eq!(entry["workspace"], "site");
+
+    let doc = authority(&root, &room, &["--class", "land", "--workspace", "site"]);
+    let entries = group(&doc, "land")["entries"].as_array().unwrap().clone();
+    assert_eq!(entries.len(), 1, "{doc}");
+    assert_eq!(entries[0]["seat"], "site-capt");
+    assert_eq!(entries[0]["effect"], "withhold");
+    assert_eq!(entries[0]["from"], "withhold");
+}
+
+#[test]
+fn the_view_groups_by_workspace_seat_rank_and_origin() {
+    let (root, room) = setup_room();
+    chief_grant(&root, &room, "add", "captain", "operator", "all");
+    chief_grant(&root, &room, "add", "site-capt", "design", "site");
+
+    // By workspace: the grant's own scope, with `all` first.
+    let doc = authority(&root, &room, &["--by", "workspace", "--workspace", "site"]);
+    let keys: Vec<&str> = doc["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| group["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["all", "site"], "{doc}");
+    // The chief's catalog default (`staffing`) is also scope `all`; the operator grant is the
+    // one that reaches the site captain.
+    assert_eq!(
+        holders(group(&doc, "all")),
+        [("0-chief", "all", "all"), ("site-capt", "all", "site")]
+    );
+    assert!(
+        group(&doc, "site")["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["seat"] == "site-capt")
+    );
+    assert!(!keys.contains(&"orbit"));
+
+    // By seat, for one seat, in class order.
+    let doc = authority(&root, &room, &["--by", "seat", "--seat", "site-capt"]);
+    assert_eq!(doc["groups"].as_array().unwrap().len(), 1);
+    let classes: Vec<&str> = group(&doc, "site-capt")["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["class"].as_str().unwrap())
+        .collect();
+    assert_eq!(classes, ["repair", "ship", "land", "design", "operator"]);
+
+    // By rank.
+    let doc = authority(&root, &room, &["--by", "rank", "--class", "operator"]);
+    let keys: Vec<&str> = doc["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| group["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["captain"]);
+    let doc = authority(&root, &room, &["--rank", "sergeant"]);
+    assert!(
+        group(&doc, "repair")["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["rank"] == "sergeant")
+    );
+
+    // By origin: the room's day grants apart from the catalog.
+    let doc = authority(&root, &room, &["--by", "origin", "--origin", "room"]);
+    assert_eq!(doc["groups"].as_array().unwrap().len(), 1);
+    assert_eq!(doc["filters"]["origin"], "room");
+    assert_eq!(group(&doc, "room")["entries"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn the_authority_view_prints_one_table_row_per_line() {
+    let (root, room) = setup_room();
+    chief_grant(&root, &room, "add", "captain", "operator", "all");
+    let out = run_bin(
+        &root,
+        &["grant", "list", "--room", &room, "--class", "operator"],
+        &[("NO_COLOR", "1")],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(lines[0].starts_with("CLASS"), "{text}");
+    assert!(
+        lines[1].contains("orbit-capt") && lines[1].contains("all"),
+        "{text}"
+    );
+    assert!(lines[1].contains("grant 1"), "{text}");
+    assert!(lines[2].contains("site-capt"), "{text}");
+
+    let none = run_bin(
+        &root,
+        &[
+            "grant",
+            "list",
+            "--room",
+            &room,
+            "--by",
+            "workspace",
+            "--class",
+            "design",
+        ],
+        &[],
+    );
+    assert!(none.status.success());
+    assert!(none.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&none.stderr).contains("No authority entries match"));
+}
+
+#[test]
+fn the_authority_view_refuses_an_unknown_class_rank_workspace_or_seat() {
+    let (root, room) = setup_room();
+    let base = ["grant", "list", "--room", &room, "--json"];
+    for (flags, code) in [
+        (["--class", "nonsense"], "unknown_class"),
+        (["--rank", "admiral"], "unknown_rank"),
+        (["--workspace", "bad name"], "invalid_workspace"),
+        (["--seat", "ghost"], "unknown_seat"),
+    ] {
+        // `--seat` alone is the seat list; pair it with a filter so the view validates it too.
+        let mut args = base.to_vec();
+        args.extend(["--by", "class"]);
+        args.extend(flags);
+        assert_eq!(err_code(&root, &args, &[]), code, "{flags:?}");
+    }
+    let out = run_bin(
+        &root,
+        &[&base[..], &["--origin", "elsewhere"]].concat(),
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(2));
+}

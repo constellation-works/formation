@@ -28,8 +28,9 @@ pub(crate) use common::failure;
 pub(crate) use common::init_logging;
 pub(crate) use common::mode::resolve as resolve_mode;
 pub(crate) use grant::{
-    input_failure as grant_input_failure, refusal as grant_refusal, room_list as grant_room_list,
-    seat_list as grant_seat_list, write as grant_write,
+    authority_list as grant_authority_list, input_failure as grant_input_failure,
+    refusal as grant_refusal, room_list as grant_room_list, seat_list as grant_seat_list,
+    write as grant_write,
 };
 pub(crate) use hook::{
     antigravity_prompt as hook_antigravity_prompt, antigravity_stop as hook_antigravity_stop,

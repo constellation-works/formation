@@ -34,6 +34,15 @@ The effective list applies the most specific matching entry: a seat entry before
 
 `formation grant list --seat <seat>` shows what the seat settles and what is withheld. Run it again after grant-change mail: the envelope is a notice to refresh the list, not authority itself. `formation grant list` without `--seat` shows active entries, including who entered each and their source.
 
+To see who settles a class, start from the class instead of the seat. Each line below gives the seat, the grant, the workspace the grant was entered for, its limit and its origin:
+
+- `formation grant list --class <class>` lists each seat that settles the class or has it withheld.
+- `--by class` does that for every class at once and lists a class nobody settles with its default holder.
+- `--by workspace`, `--by seat`, `--by rank` and `--by origin` group the same lines by another axis; `--workspace`, `--rank`, `--seat` and `--origin` narrow them. `--json` gives the same groups.
+- A grant entered for `all` shows as `all` on each seat it reaches; `applies_in` in the JSON names the workspace that seat settles it in.
+
+One such call shows a class across the room; do not run `--seat` once per seat to find it.
+
 The admiral remains the only default holder of `credentials` and `grant`; neither class can be granted. A grant never changes host permissions. It is Formation's record of who may decide, not a capability or a tracker permission.
 
 From a terminal, the admiral lists requests waiting on him with

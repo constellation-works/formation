@@ -2,7 +2,7 @@
 type: guide
 summary: How the admiral runs a shift in practice — what to say to the chief, the few commands worth typing yourself, and what to do when something refuses.
 created_date: 2026-11-24
-updated_date: 2026-12-09
+updated_date: 2026-12-10
 ---
 
 # Using Formation
@@ -83,6 +83,18 @@ formation grant add --to chief --class operator --workspace all
 formation grant list
 formation grant revoke 3
 ```
+
+`grant list` shows what is entered. To see who settles what, ask by class, workspace, seat, rank or origin. A grant you entered for `all` reads `all` on every seat it reaches:
+
+```sh
+formation grant list --class operator            # every seat that settles `operator`, and under which grant
+formation grant list --by class                  # every class, with the seats that settle it
+formation grant list --by workspace --workspace site
+formation grant list --by rank --origin room     # only the day's entries, by rank
+formation grant list --by seat --seat orbit-capt --json
+```
+
+Each line gives the seat, its rank, the workspace the grant was entered for, where it came from (`catalog`, `grant <id>`, `withhold <id>`), its origin and its limit. A class nobody settles still shows, with its default holder.
 
 Standing grants and house rules belong in the house file, which you approve. The chief proposes changes to it as a diff; it never adds them by command. Rules describe how a seat works and grant nothing.
 
