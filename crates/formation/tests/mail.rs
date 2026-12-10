@@ -1003,7 +1003,7 @@ fn scribe_capture_refuses_overflow_and_sweeps_pipe_holders() {
     // The leader waits until its child holds both inherited streams before exiting.
     // Successful JSON collection requires the supervisor to close those streams first.
     // The holder records its PID and ends on its own alarm. When supervision regresses, the
-    // deadline fails the test and the guard kills the holder.
+    // deadline fails the test and the alarm ends the holder.
     let holder = ProcessGuard::new(root.path().join("holder.pid"));
     fixture(
         r#"import select, sys
