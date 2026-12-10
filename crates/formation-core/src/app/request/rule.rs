@@ -400,8 +400,8 @@ pub(super) fn chief_of(seat: &str, roster: &[RosterSeat]) -> Option<String> {
     None
 }
 
-/// Seats that receive a settlement envelope for `request`, once each: the asker, the captain
-/// of every bound workspace and the chief of every bound division.
+/// Seats that a settlement envelope for `request` is addressed to, once each, before the join
+/// check: the asker, the captain of every bound workspace and the chief of every bound division.
 pub(super) fn settlement_recipients(request: &Request, roster: &[RosterSeat]) -> Vec<String> {
     let mut recipients = Vec::new();
     let mut push = |name: &str| {

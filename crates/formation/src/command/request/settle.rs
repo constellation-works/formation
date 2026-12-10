@@ -7,8 +7,8 @@ use std::process::ExitCode;
 
 use crate::output;
 
-/// Record a decision under your authority, or as the admiral from a terminal, and mail everyone
-/// it binds.
+/// Record a decision under your authority, or as the admiral from a terminal, and mail each
+/// joined seat it reaches once. Unjoined askers, captains and chiefs are skipped.
 #[derive(Args)]
 pub(super) struct Settle {
     /// Request identifier.

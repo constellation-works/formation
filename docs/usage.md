@@ -108,7 +108,7 @@ Settling a request requires a covering grant in every bound workspace, or `reque
 
 When a request binds workspaces across two divisions, no chief reaches both. The asker's chief holds it, asks each other bound chief to run `formation request advise`, and passes it to you with every chief's recommendation on the record.
 
-Settling mails the asker, the captain of every bound workspace and the chief of every bound division once each with the request ID on the envelope. No chief needs to relay a settlement by hand.
+Settling mails each joined seat among the asker, the captain of every bound workspace and the chief of every bound division, once each, with the request ID on the envelope. Unjoined seats are skipped, and no chief needs to relay a settlement by hand.
 
 - **Reading bindings:** `request show` prints a `binds` line when more than one workspace is bound or when the sole bound workspace differs from the target workspace. `--json` always includes `binds`.
 - **Multi-workspace authority records:** When a settlement covers several bound workspaces, `request show` prints an `authority <workspace>: grant <id>|catalog, limit …` line for each in workspace order.

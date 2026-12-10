@@ -75,7 +75,7 @@ The last column says whether a part is skill text or code, and whether it is bui
 to a model (§9). Stage 3 is built in the skill and in code: the division skill text (§3, §4, §7
 and §8), the chief's reach in grants, the `commands:` line on a chief's card, and the `CHIEF`
 column and `--chief` filter on the request list. Stage 4 is built: `request open --binds` and
-the cross-division path (§6.2), settlement mail to every bound unit (§6.3), `ruling_exists` and
+the cross-division path (§6.2), settlement mail to each joined recipient (§6.3), `ruling_exists` and
 `--after` on open (§6.4), and carry-over to the asker's division chief or the admiral (§6.5).
 The rest is not built, and the last column names it.
 
@@ -87,7 +87,7 @@ The rest is not built, and the last column names it.
 | Who the admiral hears from, and his one list | [2_design.md §4](2_design.md#4-who-the-admiral-hears-from) | Skill and code; built. The chief's presentation is in `role-chief.md`; the list's `CHIEF` column and `--chief` filter are in code |
 | The growth path past the span of chiefs | [2_design.md §4](2_design.md#past-the-span-of-chiefs) | Not built |
 | Grants and the house file per division | [2_design.md §5](2_design.md#5-grants-and-the-house-file) | Reach in `grant/rule.rs`: built. The day-grant rule in `role-chief.md`: built. Standing division names in the house file: not built |
-| Requests inside a division and across two | [2_design.md §6](2_design.md#6-requests) | `request/`. Built: inside a division (`chief_ambiguous`), `--binds` and covering grants across bound workspaces (§6.2), settlement mail to every bound unit (§6.3), `ruling_exists` and `--after` on open (§6.4), and carry-over to the asker's division chief or the admiral (§6.5) |
+| Requests inside a division and across two | [2_design.md §6](2_design.md#6-requests) | `request/`. Built: inside a division (`chief_ambiguous`), `--binds` and covering grants across bound workspaces (§6.2), settlement mail to each joined recipient (§6.3), `ruling_exists` and `--after` on open (§6.4), and carry-over to the asker's division chief or the admiral (§6.5) |
 | Room, roster, mail, watches, records | [2_design.md §7](2_design.md#7-one-room) | Skill: built in `mail.md`, `role-chief.md`, `start.md` and `close-out.md`. Chief-scoped roster apply in `roster/`: not built |
 | Start and close-out | [2_design.md §8](2_design.md#8-start-and-close-out) | Skill; built in `start.md` ("A divided start") and `close-out.md` ("A divided close") |
 | No role bound to a model | [2_design.md §9](2_design.md#9-no-role-is-bound-to-a-model) | Skill and docs; built |

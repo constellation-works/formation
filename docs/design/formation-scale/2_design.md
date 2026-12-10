@@ -23,7 +23,7 @@ skill and docs. Stage 3 is built: its division skill text (§3, §4, §7 and §8
 chief's reach in grants (§5), the `commands:` line on a chief's card (§5), and the `CHIEF`
 column and `--chief` filter on the request list (§4). Stage 4 is built: `request open --binds`,
 settle coverage in every bound workspace, the cross-division path in the skill (§6.2),
-settlement mail to every bound unit (§6.3), `ruling_exists` with `--after` on open (§6.4), and
+settlement mail to each joined recipient (§6.3), `ruling_exists` with `--after` on open (§6.4), and
 carry-over to the asker's division chief or the admiral (§6.5). Not built: the house file's
 standing division names (§5, the operator's file) and the chief-scoped roster apply (§7).
 The front door past the span of chiefs (§4) is not built either (see the
@@ -309,14 +309,14 @@ chiefs can complete between them on the record. It is not designed here.
 ### 6.3 A settlement reaches everyone it binds
 
 Today a settlement mails the asker. The chief then tells every other unit by hand, which is
-where the eight messages went. The change: `request settle` mails the asker, the captain of
-every bound workspace and the chief of every bound division, from the one record. The envelope
-carries the request id, so nobody retypes an id.
+where the eight messages went. The change: `request settle` mails each joined seat among the
+asker, the captain of every bound workspace and the chief of every bound division, from the one
+record. The envelope carries the request id, so nobody retypes an id.
 
-**Built.** `request settle` mails the asker, the captain of every bound workspace and the chief
-of every bound division once each (`settlement_recipients` in
-`crates/formation-core/src/app/request/rule.rs` and `joined_settlement_recipients` in
-`crates/formation-core/src/app/request/change.rs`).
+**Built.** `request settle` mails each joined seat among the asker, the captain of every bound
+workspace and the chief of every bound division once each; an unjoined seat is skipped
+(`settlement_recipients` in `crates/formation-core/src/app/request/rule.rs` and
+`joined_settlement_recipients` in `crates/formation-core/src/app/request/change.rs`).
 
 ### 6.4 Opening reads the rulings first
 
@@ -491,7 +491,7 @@ and not a binding of the role.
 | The admiral's queue as one command with a `CHIEF` column | He read one relay per event. With several chiefs the list is the only place the whole shift's asks meet | Whether the list is enough for him between asks; how many chiefs he can talk to in a day |
 | A chief settles inside its reach | None observed. Without it, a rank grant to `chief` gives every chief every workspace | Built and tested against a fixture roster; untried in a shift with two chiefs |
 | The opening chief keeps the room | The roster and the house catalog are each replaced whole, by one caller | Roster changes from another chief going through it |
-| A request names what it binds; a settlement mails every bound captain | One ruling, eight messages | Whether captains act on a settlement envelope as they do on a chief's message |
+| A request names what it binds; a settlement mails every joined bound captain | One ruling, eight messages | Whether captains act on a settlement envelope as they do on a chief's message |
 | A ruling across divisions is the admiral's | The one such ruling seen was his | How often it happens at fifty captains |
 | Opening reads the rulings first | One crossing | It catches only the same record. The crossing seen was on one record |
 | Carry-over to the asker's chief | None observed. With two chiefs the holder would depend on roster order | All of it |
@@ -512,7 +512,7 @@ Four stages. Each is usable alone.
 | 1 | Advisors by number and by role, and the round the chief judges, in the role files and unit definitions | Skill text | Built: `references/role-chief.md` (staffing and the round), `references/role-advisor.md`, `assets/units.yaml` (`0-advisor-{n}`) |
 | 2 | No role bound to a model: the table in §9, applied | Skill text and docs | Built: the role-keyed `line_up_example` in `assets/units.yaml`, and the provider references as an example line-up. The "Says today" column of §9 describes the code before this stage |
 | 3 | Divisions under peer chiefs: the order, names, the chief's role file, the opening chief's room duties, start and close-out; with a chief's reach, and the `CHIEF` column and filter on the request list | Skill text and code | Built in the skill (stage 3c): `references/units.md` (Divisions), `role-chief.md` (Divisions), `start.md` (A divided start), `close-out.md` (A divided close), `mail.md`, and the `commands:` line in `assets/seat-card.md`. Code built: the chief's reach (`grant/rule.rs`), the `commands:` card line (`card/show.rs`), and the request list's `CHIEF` column and `--chief` filter (`request/list.rs`). Not built: the house-file division names (the operator's file), and the chief-scoped roster apply (§7) |
-| 4 | Requests that bind several workspaces, settlement mail, `ruling_exists`, carry-over | `request/`, the routing table and its golden | Built: `request open --binds`, with the `unknown_workspace` refusal, settle coverage in every bound workspace, `binds` in `request show`/JSON and the skill text for §6.2 (stage 4a); settlement mail to every bound unit (§6.3, stage 4b); `ruling_exists` and `--after` on `request open` (§6.4, stage 4c); and carry-over to the asker's division chief or the admiral (§6.5, stage 4d) |
+| 4 | Requests that bind several workspaces, settlement mail, `ruling_exists`, carry-over | `request/`, the routing table and its golden | Built: `request open --binds`, with the `unknown_workspace` refusal, settle coverage in every bound workspace, `binds` in `request show`/JSON and the skill text for §6.2 (stage 4a); settlement mail to each joined recipient (§6.3, stage 4b); `ruling_exists` and `--after` on `request open` (§6.4, stage 4c); and carry-over to the asker's division chief or the admiral (§6.5, stage 4d) |
 
 Stage 3 is judged on the first shift with two divisions, from figures close-out takes:
 requests settled and passed per division, requests that bound more than one division,

@@ -111,7 +111,7 @@ The operator, 2026-11-27, approved the scope as drafted. The approval reached hi
 | The room defaults | With one active room, a terminal call with no `--room` uses it; with two, it is refused and names both |
 | Only the chief mails him | `mail send admiral` from a captain's seat is refused with `admiral_via_chief`; from the chief's seat it stores an envelope |
 | A passed request lands | After the chief passes a request, `mail inbox` from the terminal shows one envelope naming it, and `request list --waiting admiral` shows the request |
-| He answers in place | `request settle <request> --option a` from the terminal settles it with no grant and no `--source`, mails the asker, each bound workspace's captain and each bound division's chief once each, and clears the envelope from his inbox |
+| He answers in place | `request settle <request> --option a` from the terminal settles it with no grant and no `--source`, mails each joined seat among the asker, each bound workspace's captain and each bound division's chief once each (unjoined seats are skipped), and clears the envelope from his inbox |
 
 ## Concerns & Honest Limitations
 
