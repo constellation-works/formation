@@ -104,15 +104,17 @@ Here `--to` accepts a rank (such as `chief` or `captain`) or a specific seat nam
 
 A request's target workspace (`--workspace`) defaults to the asker's own workspace, or `all` when the asker has none. On `formation request open`, repeat `--binds <workspace>` for each workspace the decision binds; without `--binds`, it binds the target workspace.
 
-Settling a request requires a covering grant in every bound workspace, or `request settle` refuses with `not_authorized`.
+A delegated settlement (a seat's `request settle`) requires a covering grant in every bound workspace, or it refuses with `not_authorized`.
 
 When a request binds workspaces across two divisions, no chief reaches both. The asker's chief holds it, asks each other bound chief to run `formation request advise`, and passes it to you with every chief's recommendation on the record.
 
 Settling mails each joined seat among the asker, the captain of every bound workspace and the chief of every bound division, once each, with the request ID on the envelope. Unjoined seats are skipped, and no chief needs to relay a settlement by hand.
 
 - **Reading bindings:** `request show` prints a `binds` line when more than one workspace is bound or when the sole bound workspace differs from the target workspace. `--json` always includes `binds`.
-- **Multi-workspace authority records:** When a settlement covers several bound workspaces, `request show` prints an `authority <workspace>: grant <id>|catalog, limit …` line for each in workspace order.
-- **JSON authority fields:** Multi-workspace settlements carry `settlement.workspaces` as `[{workspace, grant_id, limit}]`, where `null` `grant_id` means a catalog default. The settlement's own `grant_id` is the lowest ID among them, and its `limit` joins distinct limits with `; `. Single-workspace and older settlements omit `workspaces`.
+- **Multi-workspace authority records:** When a delegated settlement covers several bound workspaces, `request show` prints an `authority <workspace>: grant <id>|catalog, limit …` line for each in workspace order.
+- **JSON authority fields:** A delegated settlement covering several bound workspaces carries `settlement.workspaces` as `[{workspace, grant_id, limit}]`, where `null` `grant_id` means a catalog default. The settlement's own `grant_id` is the lowest ID among them, and its `limit` joins distinct limits with `; `. Single-workspace, admiral and older settlements omit `workspaces`.
+- **Admiral settlements:** The admiral's decision is not delegated, so no grant is checked. A terminal `request settle` by the admiral, or `request settle --admiral --source <where>` from a joined seat's chat, records the admiral as the decider: `by admiral`, `(grant admiral)`, with `grant_id` and `limit` null.
+- **Admiral authority records:** Neither form prints `authority` lines or carries `settlement.workspaces`, even with several bound workspaces; `request show` still prints `binds`. A terminal settlement shows `(from a terminal)`. The chat form keeps its `--source` text and names the seat that entered it, which needs no grant.
 - **Room-wide binding (`all`):** A binding of `all` (explicit, defaulted or older) cannot be settled by a seat and refuses with `room_wide_binding`. Ask the admiral to settle it, or open a new request naming each concrete workspace. Existing requests stay readable for the admiral to settle.
 
 ### Follow-up requests on a record
