@@ -2375,3 +2375,288 @@ fn a_workspace_filter_keeps_a_room_wide_seat_grant_as_all_for_a_chief() {
         "{doc}"
     );
 }
+
+fn setup_literal_all_captain_room() -> (TempRoot, String) {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.path().join("room").to_str().unwrap().to_owned();
+    for seat in ["0-chief", "all-capt", "site-capt"] {
+        ok_json(&root, &["mail", "join", seat, "--room", &room], &[]);
+    }
+    apply_roster(
+        &root,
+        &room,
+        &json!({
+            "version": 2,
+            "seats": [
+                {"name": "0-chief", "role": "chief", "host": "claude-desktop"},
+                {
+                    "name": "all-capt",
+                    "role": "captain",
+                    "workspace": "all",
+                    "host": "codex-desktop",
+                    "reports_to": "0-chief"
+                },
+                {
+                    "name": "site-capt",
+                    "role": "captain",
+                    "workspace": "site",
+                    "host": "codex-desktop",
+                    "reports_to": "0-chief"
+                }
+            ],
+            "routes": []
+        }),
+    );
+    (root, room)
+}
+
+#[test]
+fn a_captain_assigned_literal_all_does_not_appear_as_room_wide_authority() {
+    let (root, room) = setup_literal_all_captain_room();
+    chief_grant(&root, &room, "add", "captain", "operator", "all");
+
+    // Defaults and rank grants for `all-capt` hold only in its literal workspace `all`.
+    for class in ["repair", "ship", "land", "operator"] {
+        assert_eq!(
+            err_code(
+                &root,
+                &[
+                    "grant",
+                    "check",
+                    "--room",
+                    &room,
+                    "--seat",
+                    "all-capt",
+                    "--class",
+                    class,
+                    "--workspace",
+                    "site",
+                ],
+                &[]
+            ),
+            "not_authorized",
+            "{class}"
+        );
+        ok_json(
+            &root,
+            &[
+                "grant",
+                "check",
+                "--room",
+                &room,
+                "--seat",
+                "all-capt",
+                "--class",
+                class,
+                "--workspace",
+                "all",
+            ],
+            &[],
+        );
+        ok_json(
+            &root,
+            &[
+                "grant",
+                "check",
+                "--room",
+                &room,
+                "--seat",
+                "site-capt",
+                "--class",
+                class,
+                "--workspace",
+                "site",
+            ],
+            &[],
+        );
+    }
+
+    // Filtered by another workspace (`site`), only `site-capt` appears for defaults and the rank
+    // grant, while `0-chief` keeps genuine room-wide `staffing` authority.
+    let site_view = authority(&root, &room, &["--by", "class", "--workspace", "site"]);
+    for class in ["repair", "ship", "land", "operator"] {
+        assert_eq!(
+            holders(group(&site_view, class)),
+            [(
+                "site-capt",
+                if class == "operator" { "all" } else { "site" },
+                "site"
+            )],
+            "{class}: {site_view}"
+        );
+    }
+    assert_eq!(
+        holders(group(&site_view, "staffing")),
+        [("0-chief", "all", "all")],
+        "{site_view}"
+    );
+    let all_capt_site = authority(
+        &root,
+        &room,
+        &["--seat", "all-capt", "--workspace", "site", "--by", "class"],
+    );
+    assert_eq!(all_capt_site["groups"], json!([]), "{all_capt_site}");
+
+    // Filtering by `all` itself or viewing unfiltered still shows `all-capt` in literal `all`.
+    let all_view = authority(&root, &room, &["--by", "class", "--workspace", "all"]);
+    for class in ["repair", "ship", "land", "operator"] {
+        assert_eq!(
+            holders(group(&all_view, class)),
+            [("all-capt", "all", "all")],
+            "{class}: {all_view}"
+        );
+    }
+    assert_eq!(
+        holders(group(&all_view, "staffing")),
+        [("0-chief", "all", "all")],
+        "{all_view}"
+    );
+
+    let unfiltered = authority(&root, &room, &["--class", "land"]);
+    assert_eq!(
+        holders(group(&unfiltered, "land")),
+        [("all-capt", "all", "all"), ("site-capt", "site", "site")],
+        "{unfiltered}"
+    );
+}
+
+#[test]
+fn a_literal_all_captain_keeps_seat_wildcard_grants_beside_room_wide_chief_rows() {
+    let (root, room) = setup_literal_all_captain_room();
+    chief_grant(&root, &room, "add", "0-chief", "direction", "all");
+    chief_grant(&root, &room, "add", "all-capt", "design", "all");
+    chief_grant(&root, &room, "add", "all-capt", "land", "all");
+
+    let check_dir = ok_json(
+        &root,
+        &[
+            "grant",
+            "check",
+            "--room",
+            &room,
+            "--seat",
+            "0-chief",
+            "--class",
+            "direction",
+            "--workspace",
+            "site",
+        ],
+        &[],
+    );
+    let check_design = ok_json(
+        &root,
+        &[
+            "grant",
+            "check",
+            "--room",
+            &room,
+            "--seat",
+            "all-capt",
+            "--class",
+            "design",
+            "--workspace",
+            "site",
+        ],
+        &[],
+    );
+    let check_land = ok_json(
+        &root,
+        &[
+            "grant",
+            "check",
+            "--room",
+            &room,
+            "--seat",
+            "all-capt",
+            "--class",
+            "land",
+            "--workspace",
+            "site",
+        ],
+        &[],
+    );
+    assert_eq!(check_dir["grant_id"], 1);
+    assert_eq!(check_design["grant_id"], 2);
+    assert_eq!(check_land["grant_id"], 3);
+
+    let site_view = authority(&root, &room, &["--by", "class", "--workspace", "site"]);
+    assert_eq!(
+        holders(group(&site_view, "direction")),
+        [("0-chief", "all", "all")],
+        "{site_view}"
+    );
+    assert_eq!(
+        group(&site_view, "direction")["entries"][0]["grant_id"],
+        check_dir["grant_id"]
+    );
+    assert_eq!(
+        holders(group(&site_view, "design")),
+        [("all-capt", "all", "site")],
+        "{site_view}"
+    );
+    assert_eq!(
+        group(&site_view, "design")["entries"][0]["grant_id"],
+        check_design["grant_id"]
+    );
+    assert_eq!(
+        holders(group(&site_view, "land")),
+        [("all-capt", "all", "site"), ("site-capt", "site", "site")],
+        "{site_view}"
+    );
+    assert_eq!(
+        group(&site_view, "land")["entries"][0]["grant_id"],
+        check_land["grant_id"]
+    );
+    // Classes with only catalog defaults stay absent for `all-capt` in `site`.
+    assert_eq!(
+        holders(group(&site_view, "ship")),
+        [("site-capt", "site", "site")],
+        "{site_view}"
+    );
+
+    // A workspace-specific seat withhold overrides the seat wildcard grant in `site` only.
+    chief_grant(&root, &room, "withhold", "all-capt", "design", "site");
+    assert_eq!(
+        err_code(
+            &root,
+            &[
+                "grant",
+                "check",
+                "--room",
+                &room,
+                "--seat",
+                "all-capt",
+                "--class",
+                "design",
+                "--workspace",
+                "site",
+            ],
+            &[]
+        ),
+        "not_authorized"
+    );
+    let site_design = authority(&root, &room, &["--class", "design", "--workspace", "site"]);
+    assert_eq!(
+        holders(group(&site_design, "design")),
+        [("all-capt", "site", "site")],
+        "{site_design}"
+    );
+    assert_eq!(
+        group(&site_design, "design")["entries"][0]["effect"],
+        "withhold"
+    );
+    let elsewhere_design = authority(
+        &root,
+        &room,
+        &["--class", "design", "--workspace", "elsewhere"],
+    );
+    assert_eq!(
+        holders(group(&elsewhere_design, "design")),
+        [("all-capt", "all", "elsewhere")],
+        "{elsewhere_design}"
+    );
+    assert_eq!(
+        group(&elsewhere_design, "design")["entries"][0]["effect"],
+        "grant"
+    );
+}
