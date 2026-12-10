@@ -17,14 +17,17 @@ related_artifacts: []
 
 # Formation — Scale design
 
-The operator approved this design on 2026-12-10. Parts of it are built: the chief's reach
-in grants (§5), the `commands:` line on a chief's card (§5), and the `CHIEF` column and
-filter on the request list (§4) are built, and everything else here is not (see the
-[overview's map](1_overview.md#3-at-a-glance)). It covers advisors beyond one, chiefs
-beyond one, what changes in the room when a shift has divisions, and the separation of
-role from model. It
-leaves the request commands, the grant catalog and the roster format as they are except where
-a section names a change. The terms are in the [overview](1_overview.md#2-core-concepts).
+The operator approved this design on 2026-12-10. Parts of it are built: stage 1, advisors by
+number and the design round (§1-§2), and stage 2, no role bound to a model (§9), are in the
+skill and docs. Stage 3's code is built too: the chief's reach in grants (§5), the `commands:`
+line on a chief's card (§5), and the `CHIEF` column and `--chief` filter on the request list
+(§4). The rest is not built: stage 3's skill text and the house file's division names, and
+stage 4, requests that bind several workspaces. The front door past the span of chiefs (§4) is
+not built either (see the [overview's map](1_overview.md#3-at-a-glance)). It covers advisors
+beyond one, chiefs beyond one, what changes in the room when a shift has divisions, and the
+separation of role from model. It leaves the request commands, the grant catalog and the roster
+format as they are except where a section names a change. The terms are in the
+[overview](1_overview.md#2-core-concepts).
 
 ## 1. Advisors
 
@@ -473,12 +476,12 @@ read; the native channels report nothing, and Formation mail reports delivery th
 
 Four stages. Each is usable alone.
 
-| # | Stage | Kind |
-|---|---|---|
-| 1 | Advisors by number and by role, and the round the chief judges, in the role files and unit definitions | Skill text |
-| 2 | No role bound to a model: the table in §9, applied | Skill text and docs |
-| 3 | Divisions under peer chiefs: the order, names, the chief's role file, the opening chief's room duties, start and close-out; with a chief's reach, and the `CHIEF` column and filter on the request list | Skill text. The chief's reach (`grant/rule.rs`), the `commands:` card line and the request list's `CHIEF` column and filter are built; the skill text and house-file division names remain |
-| 4 | Requests that bind several workspaces, settlement mail, `ruling_exists`, carry-over | `request/`, the routing table and its golden |
+| # | Stage | Kind | Status |
+|---|---|---|---|
+| 1 | Advisors by number and by role, and the round the chief judges, in the role files and unit definitions | Skill text | Built: `references/role-chief.md` (staffing and the round), `references/role-advisor.md`, `assets/units.yaml` (`0-advisor-{n}`) |
+| 2 | No role bound to a model: the table in §9, applied | Skill text and docs | Built: the role-keyed `line_up_example` in `assets/units.yaml`, and the provider references as an example line-up. The "Says today" column of §9 describes the code before this stage |
+| 3 | Divisions under peer chiefs: the order, names, the chief's role file, the opening chief's room duties, start and close-out; with a chief's reach, and the `CHIEF` column and filter on the request list | Skill text and code | Code built: the chief's reach (`grant/rule.rs`), the `commands:` card line (`card/show.rs`), and the request list's `CHIEF` column and `--chief` filter (`request/list.rs`). Not built: the skill text, and the house-file division names |
+| 4 | Requests that bind several workspaces, settlement mail, `ruling_exists`, carry-over | `request/`, the routing table and its golden | Not built |
 
 Stage 3 is judged on the first shift with two divisions, from figures close-out takes:
 requests settled and passed per division, requests that bound more than one division,
