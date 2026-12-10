@@ -80,6 +80,30 @@ formation mail show 42                      # one thread in full
 
 Only the chief mails you. Other seats reach you through a request, which comes up in your inbox and in `request list`.
 
+## Seat cards
+
+Read any seat's card before joining the room or after returning to a session.
+
+```sh
+formation card show orbit-capt --room g-15
+formation card show orbit-capt --json
+```
+
+The room comes from `--room`, the joined session, or the only active room for a terminal call. The card reads the current roster, grants and rule count. It also prints any lines filed for the seat. An older roster or an empty card produces a note on stderr. Apply a version 3 roster to supply the skill and house rules paths, crews and repository details. Routes are stored on apply for both versions 2 and 3. They describe intended recipients and grant no authority.
+
+File lines for a seat below you on the roster's reporting line. The terminal admiral can file for any seat.
+
+```sh
+formation card set orbit-capt --room g-15 <<'EOF'
+title: orbit-capt: Orbit delivery
+handoff: the review queue is clear
+order: watch the next drain
+EOF
+printf 'handoff:\n' | formation card set orbit-capt --room g-15
+```
+
+A label is at most 24 characters, with lowercase letters and single spaces between words. Supply one line per label. An empty value removes that line. Lines you omit keep their values. Room labels such as `record`, `crew` and `settles` are reserved. Each update applies as a whole, with up to 64 KiB on stdin and 8 KiB of filed text after the update. A change to a joined seat's card stores one notice with the changed labels. Use `card set --json` to see which lines changed and whether a notice was stored.
+
 ## Requests and authority
 
 A request is a decision someone needs: an ask, two to four options and a recommendation. Ones waiting on you:

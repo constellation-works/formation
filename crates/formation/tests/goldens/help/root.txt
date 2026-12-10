@@ -7,6 +7,7 @@ Commands:
   update   Install a Formation release, then refresh the skill and hooks
   status   Show a read-only overview of the room
   roster   Inspect a shift roster
+  card     File and read seat cards
   mail     Exchange messages in a private local room
   hook     Hand unread mail to a Claude Code, Codex or Antigravity session
   watch    Manage the room's watches and wait for probe results

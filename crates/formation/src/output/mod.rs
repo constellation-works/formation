@@ -9,6 +9,7 @@
     reason = "the one output layer owns stdout, stderr, terminal queries and the format variable"
 )]
 
+mod card;
 mod common;
 mod grant;
 mod hook;
@@ -21,6 +22,7 @@ mod status;
 mod update;
 mod watch;
 
+pub(crate) use card::result as card_result;
 pub(crate) use common::Mode;
 pub(crate) use common::attached_to_terminal;
 pub(crate) use common::error;

@@ -2,7 +2,7 @@
 type: architecture
 summary: Persistence contracts, SQLite driver and transactional repositories in formation-store.
 created_date: 2026-12-08
-updated_date: 2026-12-09
+updated_date: 2026-12-10
 ---
 
 # formation-store
@@ -31,8 +31,8 @@ repository/
 store.rs
 ```
 
-- `contract/`: Pure record shapes (`audit`, `grant`, `message`, `request`, `roster`, `rule`, `watch`) and identifier validators (`SessionId`, `ADMIRAL`).
-- `driver/`: SQLite connection setup and the ordered schema step list in `driver/sqlite/schema/mod.rs` with one module per record family (`room`, `seat`, `message`, `request`, `grant`, `rule`, `watch`, `audit`); a module can create several tables, such as `seat` for `seats`, `hook_waiter` and the roster tables.
+- `contract/`: Pure record shapes (`audit`, `card`, `grant`, `message`, `request`, `roster`, `rule`, `watch`) and identifier validators (`SessionId`, `ADMIRAL`).
+- `driver/`: SQLite connection setup and the ordered schema step list in `driver/sqlite/schema/mod.rs` with one module per record family (`room`, `seat`, `message`, `request`, `grant`, `rule`, `card`, `watch`, `audit`); a module can create several tables, such as `seat` for `seats`, `hook_waiter` and the original roster tables. The append-only `card` step adds roster metadata and filed card records.
 - `error.rs`: `Failure` enum mapping file, SQLite, lock, and scaffold errors to `cw_base::Error`.
 - `repository/`: Per-record readers and mutators (`Snapshot` and `Tx`), session pointer locks, private `seat_dir`, and `scaffold` for shared provider directories and binary replacement.
 - `store.rs`: The `Store` facade opening, creating, reading (`read` / `read_strict`), and committing atomic `write` closures.
@@ -47,6 +47,6 @@ store.rs
 ## Entry points
 
 - `Store` in `store.rs` (`Store::open`, `Store::create`, `Store::read`, `Store::read_strict`, `Store::write`, `Store::room_names`, `Store::session_room`, `Store::lock_session`, `Store::seat_dir`), re-exported from `lib.rs`.
-- `Snapshot` and `Tx` in `repository/mod.rs`, exposing typed accessors for rooms, seats, messages, rosters, grants, rules, requests, watches, hook waiters, and audit events.
+- `Snapshot` and `Tx` in `repository/mod.rs`, exposing typed accessors for rooms, seats, messages, rosters, cards, grants, rules, requests, watches, hook waiters, and audit events.
 - `contract` module and `contract::roster::decode` / `SessionId`, re-exported from `lib.rs`.
 - `repository::scaffold` in `repository/scaffold.rs`, re-exported as `scaffold` from `lib.rs` for `formation init` and `formation update`.

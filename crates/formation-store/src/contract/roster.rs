@@ -1,6 +1,7 @@
 //! Versioned wire types for proposed shift rosters.
 
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 /// The decoder preserves JSON diagnostics, including line and column.
 pub use serde_json::Error as DecodeError;
@@ -15,6 +16,25 @@ pub struct Roster {
     pub seats: Vec<Seat>,
     /// Proposed one-way communication routes.
     pub routes: Vec<Route>,
+    /// Absolute path to the Formation skill directory.
+    pub skill: Option<String>,
+    /// Absolute path to the house rules.
+    pub house_rules: Option<String>,
+    /// Repository context keyed by the roster's workspace names.
+    #[serde(default)]
+    pub workspaces: BTreeMap<String, Workspace>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+/// Optional repository context for a workspace.
+pub struct Workspace {
+    /// Host-qualified workspace selector.
+    pub selector: Option<String>,
+    /// Repository name.
+    pub repo: Option<String>,
+    /// Integration branch.
+    pub base: Option<String>,
 }
 
 /// A role and the host interface used by its operator.
@@ -37,6 +57,8 @@ pub struct Seat {
     pub record: Option<String>,
     /// Parent seat, or None for the admiral.
     pub reports_to: Option<String>,
+    /// Expected task crew.
+    pub crew: Option<String>,
 }
 
 /// Duties that a seat can hold.
@@ -125,5 +147,24 @@ pub struct Route {
 /// # Errors
 /// Returns the JSON decoder's diagnostic for malformed input or unknown fields.
 pub fn decode(bytes: &[u8]) -> Result<Roster, DecodeError> {
+    use serde::de::Error as _;
+    use serde_json::Value;
+
+    // Inspect key presence before decoding the new values. Older readers refused the
+    // keys themselves, so a null or incorrectly typed value must also be refused.
+    let document: Value = serde_json::from_slice(bytes)?;
+    if matches!(document["version"].as_u64(), Some(1 | 2)) {
+        for field in ["skill", "house_rules", "workspaces"] {
+            if document.get(field).is_some() {
+                return Err(DecodeError::custom(format!("unknown field `{field}`")));
+            }
+        }
+        if document["seats"]
+            .as_array()
+            .is_some_and(|seats| seats.iter().any(|seat| seat.get("crew").is_some()))
+        {
+            return Err(DecodeError::custom("unknown field `crew`"));
+        }
+    }
     serde_json::from_slice(bytes)
 }

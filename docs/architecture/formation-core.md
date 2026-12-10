@@ -2,7 +2,7 @@
 type: architecture
 summary: Application workflows, domain rules, composition and shared runtime in formation-core.
 created_date: 2026-12-08
-updated_date: 2026-12-08
+updated_date: 2026-12-10
 ---
 
 # formation-core
@@ -27,7 +27,7 @@ composition.rs
 runtime/
 ```
 
-- `app/`: Subject modules (`grant`, `hook`, `init`, `mail`, `request`, `roster`, `status`, `update`, `watch`) plus `wake.rs` for shared wake claims. Each app keeps its command and outcome types with its workflow; subjects with pure rules put them in `rule.rs`.
+- `app/`: Subject modules (`card`, `grant`, `hook`, `init`, `mail`, `request`, `roster`, `status`, `update`, `watch`) plus `wake.rs` for shared wake claims. Each app keeps its command and outcome types with its workflow; subjects with pure rules put them in `rule.rs`.
 - `composition.rs`: `Env` snapshot and per-invocation room, seat, session, home, and provider-directory resolution; the sole core module allowed to read process environment variables.
 - `runtime/`: `Ctx`, `exec`, `AuditAction`, `reserve_envelope_id`, and `presence::held` supplying uniform room opening, clocks, and audit recording.
 
@@ -41,4 +41,4 @@ runtime/
 ## Entry points
 
 - `Env::from_process` and `Env` builders in `composition.rs`, re-exported from `lib.rs` alongside `cw_base::Error`, `cw_base::Kind`, and `app::roster::Summary`.
-- Public `exec` functions per subject app in `app/`: `app::grant::exec`, `app::hook::exec`, `app::init::exec`, `app::mail::exec`, `app::request::exec`, `app::roster::exec`, `app::status::exec`, `app::update::exec`, and `app::watch::{exec, check::exec, reader::exec, set::exec}`, plus `app::init::installed_providers`.
+- Public `exec` functions per subject app in `app/`: `app::card::exec`, `app::grant::exec`, `app::hook::exec`, `app::init::exec`, `app::mail::exec`, `app::request::exec`, `app::roster::exec`, `app::status::exec`, `app::update::exec`, and `app::watch::{exec, check::exec, reader::exec, set::exec}`, plus `app::init::installed_providers`.

@@ -77,3 +77,7 @@ pub(crate) fn has_reply_mail(version: u32) -> bool {
 pub(crate) fn has_rule(version: u32) -> bool {
     version >= schema::RULE_SCHEMA_VERSION
 }
+
+pub(crate) fn has_card(version: u32) -> bool {
+    version >= schema::CARD_SCHEMA_VERSION
+}

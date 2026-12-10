@@ -2,7 +2,7 @@
 type: architecture
 summary: CLI argument parsing, command dispatch, host process ports and output rendering in formation.
 created_date: 2026-12-08
-updated_date: 2026-12-08
+updated_date: 2026-12-10
 ---
 
 # formation
@@ -28,8 +28,8 @@ output/
 ```
 
 - `cli.rs`: Root `Cli` parser declaration wrapping `command::Command`.
-- `command/`: The `Command` enum, `dispatch` routing to each handler, and subcommand argument structs and handlers (`grant`, `hook`, `house`, `init`, `mail`, `request`, `roster`, `rule`, `status`, `update`, `watch`) plus `common/` host adapters (`codex_wake.rs`, `probe.rs`, `stdin.rs`).
-- `output/`: Terminal/JSON mode resolution, logging subscriber setup, diagnostic mapping, and per-command table and payload renderers.
+- `command/`: The `Command` enum, `dispatch` routing to each handler, and subcommand argument structs and handlers (`card`, `grant`, `hook`, `house`, `init`, `mail`, `request`, `roster`, `rule`, `status`, `update`, `watch`) plus `common/` host adapters (`codex_wake.rs`, `probe.rs`, `stdin.rs`).
+- `output/`: Terminal/JSON mode resolution, logging subscriber setup, diagnostic mapping, and per-command table and payload renderers, including the seat card in `card.rs`.
 
 ## Dependencies
 

@@ -2,6 +2,7 @@
 //! driver, error, cw-base, cw-fs, cw-sqlite, serde, serde_json and time.
 
 mod audit;
+mod card;
 mod grant;
 mod hook_waiter;
 mod message;
@@ -61,6 +62,15 @@ impl Snapshot {
             conn: &self.reader,
             available: self.reader.version() >= 14,
             details: self.reader.version() >= 18,
+            card: sqlite::has_card(self.reader.version()),
+        }
+    }
+
+    /// Filed card lines visible at the snapshot.
+    pub fn cards(&self) -> card::CardRead<'_> {
+        card::CardRead {
+            conn: &self.reader,
+            available: sqlite::has_card(self.reader.version()),
         }
     }
 
@@ -151,6 +161,11 @@ impl Tx<'_> {
     /// Applied roster records in this transaction.
     pub fn roster(&self) -> RosterSeats<'_> {
         RosterSeats { conn: self.conn }
+    }
+
+    /// Filed cards inside this write transaction.
+    pub fn cards(&self) -> card::CardMut<'_> {
+        card::CardMut { conn: self.conn }
     }
 
     /// Room grant records in this transaction.

@@ -16,6 +16,17 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+const DROP_CARD_SCHEMA: &str = "
+    DROP TABLE seat_card_line;
+    DROP TABLE seat_card;
+    DROP TABLE roster_workspace;
+    DROP TABLE roster_route;
+    ALTER TABLE roster_application DROP COLUMN house_rules;
+    ALTER TABLE roster_application DROP COLUMN skill;
+    ALTER TABLE roster_application DROP COLUMN version;
+    ALTER TABLE roster_seat DROP COLUMN crew;
+";
+
 const CHIEF: &str = "chief-session";
 
 const CAPTAIN: &str = "captain-session";
@@ -916,6 +927,7 @@ fn mail_from_the_previous_schema_reads_as_singletons_and_can_receive_a_reply() {
         CHIEF,
         &["send", "captain", "--id", "old-second", "--body", "Two"],
     );
+    home.sql(DROP_CARD_SCHEMA);
     home.sql(
         "DROP TABLE room_rule;
          DROP TABLE room_house_subject;
@@ -951,6 +963,7 @@ fn mail_from_the_previous_schema_reads_as_singletons_and_can_receive_a_reply() {
 fn a_room_from_the_current_release_lists_the_admiral_once_opened() {
     let home = Home::new();
     // Undo the admiral steps, so the file is what release 19 wrote.
+    home.sql(DROP_CARD_SCHEMA);
     home.sql(
         "DROP TABLE room_rule;
          DROP TABLE room_house_subject;

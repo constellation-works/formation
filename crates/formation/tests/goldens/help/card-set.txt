@@ -1,0 +1,16 @@
+File or remove card lines from stdin (maximum 64 KiB input and 8 KiB of filed text)
+
+Usage: formation card set [OPTIONS] <SEAT>
+
+Arguments:
+  <SEAT>  Seat whose card to change
+
+Options:
+      --as <SEAT>         Act as this seat (defaults to the session seat or terminal admiral)
+      --room <NAME|PATH>  Room name or directory path (defaults to the joined room or the sole active terminal room)
+      --json              Print machine-readable JSON
+  -h, --help              Print help
+
+Examples:
+  printf 'order: Stand by\n' | formation card set orbit-capt --room g-15
+  printf 'order:\n' | formation card set orbit-capt --room g-15

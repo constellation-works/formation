@@ -4,6 +4,7 @@ use formation_store::contract;
 use formation_store::contract::roster::Role;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use thiserror::Error;
 
 /// Successful roster check. Counts describe a draft only.
@@ -38,9 +39,10 @@ pub enum Error {
 }
 
 pub(super) fn validate(roster: &formation_store::Roster) -> Result<Summary, Error> {
-    if !matches!(roster.version, 1 | 2) {
-        return Err(Error::Invalid("expected roster version 1 or 2"));
+    if !matches!(roster.version, 1..=3) {
+        return Err(Error::Invalid("expected roster version 1, 2 or 3"));
     }
+    validate_card_fields(roster)?;
     if roster.version == 1
         && roster
             .seats
@@ -114,4 +116,44 @@ pub(super) fn validate(roster: &formation_store::Roster) -> Result<Summary, Erro
         seats: seats.len(),
         routes: routes.len(),
     })
+}
+
+fn validate_card_fields(roster: &formation_store::Roster) -> Result<(), Error> {
+    for path in [roster.skill.as_deref(), roster.house_rules.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        if !Path::new(path).is_absolute() || !one_line(path) {
+            return Err(Error::Invalid(
+                "skill and house_rules must be absolute paths on one line",
+            ));
+        }
+    }
+    if roster
+        .seats
+        .iter()
+        .filter_map(|seat| seat.crew.as_deref())
+        .any(|crew| !one_line(crew))
+    {
+        return Err(Error::Invalid("crew must be one line"));
+    }
+    for (name, workspace) in &roster.workspaces {
+        if !contract::identifier(name) {
+            return Err(Error::Invalid("invalid workspaces map key"));
+        }
+        if [&workspace.selector, &workspace.repo, &workspace.base]
+            .into_iter()
+            .flatten()
+            .any(|value| !one_line(value))
+        {
+            return Err(Error::Invalid(
+                "workspace repository values must be one line",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn one_line(value: &str) -> bool {
+    !value.chars().any(char::is_control)
 }

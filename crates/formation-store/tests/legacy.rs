@@ -25,8 +25,23 @@ fn drop_hook_state(connection: &Connection) -> cw_sqlite::rusqlite::Result<()> {
     )
 }
 
+/// Undo the seat-card step, so the file matches release 26's schema.
+fn drop_cards(connection: &Connection) -> cw_sqlite::rusqlite::Result<()> {
+    connection.execute_batch(
+        "DROP TABLE seat_card_line;
+         DROP TABLE seat_card;
+         DROP TABLE roster_workspace;
+         DROP TABLE roster_route;
+         ALTER TABLE roster_application DROP COLUMN house_rules;
+         ALTER TABLE roster_application DROP COLUMN skill;
+         ALTER TABLE roster_application DROP COLUMN version;
+         ALTER TABLE roster_seat DROP COLUMN crew;",
+    )
+}
+
 /// Undo the rule-catalog step, so the file matches release 25's schema.
 fn drop_rules(connection: &Connection) -> cw_sqlite::rusqlite::Result<()> {
+    drop_cards(connection)?;
     connection.execute_batch(
         "DROP TABLE room_rule;
          DROP TABLE room_house_subject;",
@@ -896,5 +911,43 @@ fn a_release_twenty_five_room_upgrades_for_rules_and_keeps_grants()
             .map(|rule| rule.id),
         Some("admiral-starts-drains".to_owned())
     );
+    Ok(())
+}
+
+#[test]
+fn a_release_twenty_six_room_reads_without_migrating_card_tables()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let store = Store::create(root.path())?;
+    let roster = formation_store::decode(
+        br#"{
+        "version":2, "routes":[],
+        "seats":[{"name":"chief","role":"chief","host":"headless","model":"opus"}]
+    }"#,
+    )?;
+    store.write(|tx| tx.roster().apply(&roster, 500, Some("chief")))?;
+
+    let path = root.path().join("inbox.sqlite3");
+    let db = Connection::open(&path)?;
+    drop_cards(&db)?;
+    db.execute_batch("PRAGMA user_version = 26;")?;
+    drop(db);
+    let before = std::fs::read(&path)?;
+    let snapshot = store.read()?;
+    assert!(snapshot.cards().get("chief")?.is_none());
+    let seats = snapshot.roster().seats()?;
+    assert_eq!(seats[0].model.as_deref(), Some("opus"));
+    assert_eq!(snapshot.roster().card_context(&seats[0])?.version, None);
+    assert_eq!(
+        snapshot.roster().application()?,
+        Some((500, Some("chief".to_owned())))
+    );
+    drop(snapshot);
+    assert_eq!(std::fs::read(&path)?, before);
+
+    store.write(|_| Ok(()))?;
+    let snapshot = store.read()?;
+    assert_eq!(snapshot.roster().card_context(&seats[0])?.version, None);
+    assert!(snapshot.cards().get("chief")?.is_none());
     Ok(())
 }
