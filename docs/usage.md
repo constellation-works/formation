@@ -124,7 +124,7 @@ Settling mails each joined seat among the asker, the captain of every bound work
 To open a follow-up anyway, repeat `open` with `--after <request>`, naming the exact request ID the refusal printed. Any other `--after` value refuses with `ruling_exists`, and passing `--after` when no ruling stands refuses with `invalid_after`.
 
 - **Opening and settling together:** `--settle` does not bypass this check and requires `--after` too when a ruling stands.
-- **Exact text match:** The check compares the exact `--record` text only. Rulings under another record, or chat answers not yet recorded, are not matched.
+- **Record match:** Before matching, Formation trims leading and trailing whitespace from `--record` and compares the result with the stored record text. A different record text after trimming does not match; rulings under another record, or chat answers not yet recorded, are not matched.
 - **Audit log:** A successful open records the request ID `--after` named. A refused open records only that a value was supplied.
 
 ### Filtering and carrying requests
