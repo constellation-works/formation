@@ -1,6 +1,8 @@
 ---
 type: guide
 summary: How to run a first shift, from the setup it needs to the one line you type, what follows, and how to end it.
+reader: someone who has installed Formation and has never run a shift
+question: how do I run my first shift?
 created_date: 2026-12-10
 updated_date: 2026-12-10
 ---
@@ -25,10 +27,12 @@ A shift is a period of coordinated work. Several AI sessions, each with a named 
 
 You do not drive each session yourself. A shift gives you:
 
-- **Work that moves without you.** A session per workspace clears its backlog and unblocks stalled runs and pull requests.
-- **News as it happens.** Changes in CI and on the task board reach the sessions as mail.
-- **Only your decisions.** Releases, designs and other choices that are yours come to you with options and a recommendation.
-- **A handoff.** When you end the shift, each workspace is left with a counted board and a written note for the next shift.
+| What you get | What it means |
+| --- | --- |
+| **Work that moves without you** | A session per workspace clears its backlog and unblocks stalled runs and pull requests. |
+| **News as it happens** | Changes in CI and on the task board reach the sessions as mail. |
+| **Only your decisions** | Releases, designs and other choices that are yours come to you with options and a recommendation. |
+| **A handoff** | When you end the shift, each workspace is left with a counted board and a written note for the next shift. |
 
 ## Who the seats are
 
@@ -36,9 +40,11 @@ A **seat** is one named session in the shift. Every seat has a rank that sets it
 
 ### You, the chief and the captain
 
-- **You are the admiral.** You are a person, never a session. You give the order that opens a shift, and you hold the decisions no other seat may take.
-- **The chief** is the chat you open the shift in. It keeps the list of seats, starts the others, advises them and brings you what needs deciding. Its seat name is `0-chief`.
-- **A captain** commands one workspace. It owns that workspace's assignment, and its main job is unblocking a stalled run or a red pull request. Its seat name is `<workspace>-0-capt`. You can talk to a captain directly in its own chat.
+| Who | What it does |
+| --- | --- |
+| **You**, the admiral | You are a person, never a session. You give the order that opens a shift, and you hold the decisions no other seat may take. |
+| **The chief** | The chat you open the shift in. It keeps the list of seats, starts the others, advises them and brings you what needs deciding. Its seat name is `0-chief`. |
+| **A captain** | Commands one workspace. It owns that workspace's assignment, and its main job is unblocking a stalled run or a red pull request. Its seat name is `<workspace>-0-capt`. You can talk to a captain directly in its own chat. |
 
 ### The other seats
 
@@ -87,9 +93,11 @@ formation init
 
 The chief must be able to start the captains' chats.
 
-- **Claude:** use a Claude Desktop Code chat that exposes the session tools. A plugin install alone does not provide them, and a headless or terminal session may lack them.
-- **Codex:** the chief, aide and captains run in desktop chats you assign. A new chat is created only when you ask for one.
-- **Antigravity:** it can hold a seat, but it has no idle wake. A seat there sees mail at its next turn.
+| Client | What to know |
+| --- | --- |
+| **Claude** | Use a Claude Desktop Code chat that exposes the session tools. A plugin install alone does not provide them, and a headless or terminal session may lack them. |
+| **Codex** | The chief, aide and captains run in desktop chats you assign. A new chat is created only when you ask for one. |
+| **Antigravity** | It can hold a seat, but it cannot wake when idle. A seat there sees mail at its next turn. |
 
 The [Claude](../plugin/skills/formation/references/provider-claude.md), [Codex](../plugin/skills/formation/references/provider-codex.md) and [Antigravity](../plugin/skills/formation/references/provider-antigravity.md) references state each client's limits.
 
@@ -139,9 +147,11 @@ The chief prepares before any captain starts. It reads the last shift's handoff,
 
 ### What you see
 
-- **The chief's report.** It says who started, what carried over from the last shift and what awaits you.
-- **New chats.** Each seat has its own chat, titled with its seat name and duty, such as `orbit-0-capt: orbit captain`.
-- **Mail.** Hooks deliver messages between seats. You only receive mail from the chief.
+| What you see | What it means |
+| --- | --- |
+| **The chief's report** | It says who started, what carried over from the last shift and what awaits you. |
+| **New chats** | Each seat has its own chat, titled with its seat name and duty, such as `orbit-0-capt: orbit captain`. |
+| **Mail** | Hooks deliver messages between seats. You only receive mail from the chief. |
 
 ### How to check on it
 
