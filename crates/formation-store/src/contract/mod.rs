@@ -18,7 +18,9 @@ pub use grant::{
     RevokeStatus,
 };
 pub use message::{DeliveryState, LogMessage, Mailbox, Message, SentMessage, ThreadLink, rfc3339};
-pub use request::{Request, RequestAdvice, RequestOption, RequestSettlement, RequestState};
+pub use request::{
+    Request, RequestAdvice, RequestOption, RequestSettlement, RequestState, WorkspaceAuthority,
+};
 pub use rule::{HouseSubject, NewRule, RuleLifetime, RuleOrigin, RuleRecord};
 pub use watch::{
     NewWatch, WatchEntry, WatchHandover, WatchLeaseStatus, WatchParticipant, WatchRole, WatchState,

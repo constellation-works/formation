@@ -144,6 +144,12 @@ impl Room {
         parse(self.request(seat, &args))
     }
 
+    fn text(&self, seat: Option<&str>, args: &[&str]) -> String {
+        let out = self.request(seat, args);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    }
+
     fn refuse(&self, seat: Option<&str>, args: &[&str], code: &str) -> Value {
         let mut args = args.to_vec();
         args.push("--json");
@@ -1708,6 +1714,54 @@ fn settle_requires_covering_grant_in_every_bound_workspace() {
     assert_eq!(
         settled["settlement"]["limit"],
         "reversible settings; web limit"
+    );
+    let workspaces = settled["settlement"]["workspaces"].as_array().unwrap();
+    assert_eq!(workspaces.len(), 2, "{settled}");
+    assert_eq!(workspaces[0]["workspace"], "app");
+    assert_eq!(workspaces[0]["grant_id"], 1);
+    assert_eq!(workspaces[0]["limit"], "reversible settings");
+    assert_eq!(workspaces[1]["workspace"], "web");
+    assert_eq!(workspaces[1]["grant_id"], 2);
+    assert_eq!(workspaces[1]["limit"], "web limit");
+    assert_eq!(settled["settlement"]["grant_id"], 1);
+
+    let shown = room.text(None, &["show", id]);
+    assert!(shown.contains("grant app=1, web=2"), "{shown}");
+    assert!(
+        shown.contains("authority app: grant 1, limit reversible settings"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("authority web: grant 2, limit web limit"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn settlement_keeps_each_workspace_authority_whatever_order_they_were_bound() {
+    let room = Room::new(&[CHIEF, CAPTAIN, WEB_CAPTAIN, ADVISOR]);
+    room.apply(&two_workspace_roster());
+    room.grant_with_limit("add", CHIEF, "app", "app limit");
+    room.grant_with_limit("add", CHIEF, "web", "web limit");
+
+    let mut settled = Vec::new();
+    for binds in [["app", "web"], ["web", "app"]] {
+        let mut args = OPEN.to_vec();
+        args.extend(["--binds", binds[0], "--binds", binds[1]]);
+        let opened = room.json(Some(CAPTAIN), &args);
+        let id = opened["id"].as_str().unwrap();
+        let done = room.json(Some(CHIEF), &["settle", id, "--option", "a"]);
+        settled.push(done["settlement"].clone());
+    }
+    assert_eq!(settled[0]["workspaces"], settled[1]["workspaces"]);
+    assert_eq!(settled[0]["grant_id"], settled[1]["grant_id"]);
+    assert_eq!(settled[0]["limit"], settled[1]["limit"]);
+    assert_eq!(
+        settled[0]["workspaces"],
+        json!([
+            {"workspace": "app", "grant_id": 1, "limit": "app limit"},
+            {"workspace": "web", "grant_id": 2, "limit": "web limit"},
+        ])
     );
 }
 

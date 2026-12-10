@@ -1,7 +1,9 @@
 //! Commit each request change and its envelope together, then run the normal mail wake.
 
 use cw_base::Error;
-use formation_store::contract::{ADMIRAL, Request, RequestAdvice, RequestSettlement, RequestState};
+use formation_store::contract::{
+    ADMIRAL, Request, RequestAdvice, RequestSettlement, RequestState, WorkspaceAuthority,
+};
 use formation_store::{RosterSeat, Tx};
 use std::path::Path;
 use time::OffsetDateTime;
@@ -150,8 +152,7 @@ impl Mutation<'_> {
         } else {
             &request.binds
         };
-        let mut grant_id = None;
-        let mut limits: Vec<String> = Vec::new();
+        let mut covering: Vec<WorkspaceAuthority> = Vec::new();
         for workspace in bound {
             let entry = grant::check_authority(
                 self.actor,
@@ -161,22 +162,35 @@ impl Mutation<'_> {
                 &grants,
                 &house,
             )?;
-            if grant_id.is_none() {
-                grant_id = entry.grant_id;
-            }
-            if let Some(limit) = entry.limit
-                && !limits.contains(&limit)
-            {
+            covering.push(WorkspaceAuthority {
+                workspace: workspace.clone(),
+                grant_id: entry.grant_id,
+                limit: entry.limit,
+            });
+        }
+        rule::require_option(&request.options, &option)?;
+        // Workspace order, not binding order, so the same authority records the same way.
+        covering.sort_by(|left, right| left.workspace.cmp(&right.workspace));
+        covering.dedup_by(|later, earlier| later.workspace == earlier.workspace);
+        let grant_id = covering.iter().filter_map(|entry| entry.grant_id).min();
+        let mut limits: Vec<&str> = Vec::new();
+        for limit in covering.iter().filter_map(|entry| entry.limit.as_deref()) {
+            if !limits.contains(&limit) {
                 limits.push(limit);
             }
         }
-        rule::require_option(&request.options, &option)?;
         let limit = (!limits.is_empty()).then(|| limits.join("; "));
+        let workspaces = if covering.len() > 1 {
+            covering
+        } else {
+            Vec::new()
+        };
         request.state = RequestState::Settled(RequestSettlement {
             option,
             seat: self.actor.name.clone(),
             grant_id,
             limit,
+            workspaces,
             note: checked_note(note)?,
             source: None,
             entered_by: None,
@@ -447,6 +461,7 @@ fn admiral_change(
                     seat: ADMIRAL.to_owned(),
                     grant_id: None,
                     limit: None,
+                    workspaces: Vec::new(),
                     note: checked_note(note)?,
                     source,
                     entered_by,
