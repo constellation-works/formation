@@ -47,9 +47,11 @@ To see who settles a class, start from the class instead of the seat. Each line 
 - `formation grant list --class <class>` lists each seat that settles the class or has it withheld.
 - `--by class` does that for every class at once and lists a class nobody settles with its default holder.
 - `--by workspace`, `--by seat`, `--by rank` and `--by origin` group the same lines by another axis; `--workspace`, `--rank`, `--seat` and `--origin` narrow them. `--json` gives the same groups.
-- A grant entered for `all` shows as `all` on each seat it reaches; `applies_in` in the JSON names the workspace that seat settles it in. A chief serves the room, so its `applies_in` is `all` unless a row for one workspace wins.
+- A grant entered for `all` shows as `all` on each seat it reaches; `applies_in` in the JSON names the workspace that seat settles it in. A chief serves the room, so its `applies_in` is `all` unless an entry exists for that workspace; then it is the workspace the winning row was evaluated in.
 - With `--workspace`, each seat shows one winner per class, as `grant check` decides it: seat before rank, then workspace before `all`.
-- A staffed seat's grant for `all` shows in the filtered workspace with `applies_in` set to it, keeps `all` as its workspace, and still beats a rank withhold entered for that workspace. A chief's grant for `all` is a room-wide row: it stays with `applies_in` `all` under any `--workspace`, staffed or not, unless a row entered for that workspace wins. A rank grant for `all` reaches a captain only in its own workspace.
+- A staffed seat's grant for `all` shows in the filtered workspace with `applies_in` set to it, keeps `all` as its workspace, and still beats a rank withhold entered for that workspace. A rank grant for `all` reaches a captain only in its own workspace.
+- A chief's grant for `all` is a room-wide row: it stays with `applies_in` `all` under any `--workspace`, staffed or not, until something is entered for that workspace.
+- Once the chief has an entry for the workspace, the list shows the winner `grant check` selects there: that entry if it wins, otherwise the same wildcard grant, with `workspace` `all`, the same grant ID and `applies_in` set to the workspace. A seat-targeted `all` grant still beats a rank withhold for the workspace, so the withhold changes `applies_in` without removing the grant.
 - A `--workspace` no seat is staffed in is accepted: it lists a staffed seat's grant for `all` with `applies_in` set to that workspace, and a chief's as `all`.
 - `--origin` filters those winners.
 
