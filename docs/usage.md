@@ -14,6 +14,7 @@ You run a shift by talking to the chief. The chief staffs captains, and the capt
 | You want | Say to a new chat, or to the chief |
 | --- | --- |
 | Open a shift | `formation solo formation`, or `formation squad orbit, solo scribe` (a unit and its workspace, comma-separated) |
+| Take a seat | `formation seat <seat> <room>`, for example `formation seat 0-advisor-2 g-15` (the session prints its card from the room) |
 | See how it's going | "status", or run `formation status` yourself |
 | Add a workspace | `formation add duo canon` |
 | Resize a unit | `formation trio scribe` |

@@ -2,7 +2,7 @@
 title: Formation — Seat home design
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-08
+updated_date: 2026-12-10
 last_validated: 2026-12-08
 status: Accepted
 feature: seat-home
@@ -189,7 +189,7 @@ The states are disjoint, and each home has exactly one. A declared, applied home
 
 It also lists, per home, the entries in the host's local permission file. Those were added on the host outside the catalog. Each is a candidate for a permit or for removal, and the operator decides.
 
-**At start** the chief runs `home check --room` after `house load` and reads each home's state once, for the start report. Any Formation launch of a seat whose rank is one of a home's `ranks` and whose workspace is the home's (`all` matches every workspace) starts it with the home as its session folder when the home is `current`. That holds whether the chief or a captain launches the seat, as when a captain launches its sergeant. A start-time read can go stale within a shift, so the launching seat runs `home check` for that home just before the launch; `home check` is read-only and any seat may run it. An operator-opened seat, such as `0-chief`, starts in the home its seat card names, by the operator's own choice. Every other launch keeps the folder it has today: a seat whose home is `stale`, `drifted` or `missing`, and a seat with no home. For a seat whose home is not `current`, the chief reports once, with the apply command. The start report gives the time of the last apply from the receipt. The seat card gains a `home:` line with the path or `none`.
+**At start** the chief runs `home check --room` after `house load` and reads each home's state once, for the start report. Any Formation launch of a seat whose rank is one of a home's `ranks` and whose workspace is the home's (`all` matches every workspace) starts it with the home as its session folder when the home is `current`. That holds whether the chief or a captain launches the seat, as when a captain launches its sergeant. A start-time read can go stale within a shift, so the launching seat runs `home check` for that home just before the launch; `home check` is read-only and any seat may run it. An operator-opened seat, such as `0-chief`, starts in the home its seat card names, by the operator's own choice. Every other launch keeps the folder it has today: a seat whose home is `stale`, `drifted` or `missing`, and a seat with no home. For a seat whose home is not `current`, the chief reports once, with the apply command. The start report gives the time of the last apply from the receipt. The seat card gains a `home:` room line with the path or `none` when this design is built (`home` is already reserved in `card set`).
 
 **At close** nothing is removed. No file in a home came from the day. The chief lists the local entries `home check` found, with the day's grants and rules.
 
@@ -291,7 +291,7 @@ The house rule that records the earlier direction is replaced by one in these wo
 | Authority reference | A permit is named beside a grant and a rule: it lets a command run and decides nothing. A grant still changes no host permission; a permit is the record that does |
 | Start | After `house load`, the chief runs `home check --room` for the start report, reporting any non-`current` home once with the apply command. This report is informational, not a launch check. Before each launch, the launching seat checks that home's state again |
 | Provider references | Immediately before launching a seat, whichever seat launches it runs `home check` for that home. Use the home as the session folder only when the fresh result is `current`; for `stale`, `drifted` or `missing`, or no home, use the folder used today |
-| Seat card | A `home:` line. The `rules:` line keeps the list command and count, and from stage 2 also says the standing rules are in the instruction file |
+| Seat card | A `home:` room line (already reserved in `card set`). The `rules:` line keeps the list command and count, and from stage 2 also says the standing rules are in the instruction file |
 | Role files | The captain checks immediately before each unit launch, including sergeant, sentry and later lieutenant staffing, and uses the same current-home or fallback folder rule. No seat runs `home apply` or edits a file in a home. The first-turn and post-compaction `rule list` step stays until §6's prerequisites are verified |
 | Close-out | The chief lists the local entries `home check` found |
 

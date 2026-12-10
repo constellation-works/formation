@@ -150,7 +150,7 @@ A rule is of use only at the moment it applies. Formation can put a rule in fron
 
 | Moment | What the seat sees |
 | --- | --- |
-| Its first turn, and again after a compaction or a refresh | The role file's first-turn step runs `formation rule list --seat <seat>`. The seat card gains one line, `rules:`, holding that command and the count, not the rules |
+| Its first turn, and again after a compaction or a refresh | The role file's first-turn step runs `formation rule list --seat <seat>`. The seat card's `rules:` line reads that command and the live rule count at each `card show`, not the rules |
 | A rule changes | One envelope to each joined seat whose list changed: the id, the sentence and what it supersedes. The envelope is a notice to list again, as for a grant |
 | It checks whether it may settle something | `formation grant list --seat` and `grant check` print, under each class, the rules whose subject names that class. A seat about to use its `operator` entry reads the drain rule there |
 | It is about to act on a subject | `formation rule list --seat <seat> --about <subject>`, named in the role file beside the procedure the subject concerns |
@@ -159,7 +159,7 @@ A rule is of use only at the moment it applies. Formation can put a rule in fron
 - **The chief's log gains rules.** The turn that lists settlements under a grant also lists each rule entered or retired since the last one, so the admiral sees every day rule and can retire it.
 - **At close** the chief lists the day's rules with the day's grants and asks once which to keep. Keeping one is a change to the house catalog.
 
-**Passed over.** Printing every rule on the seat card: the card holds the day's values and is pasted once, so it would go stale at the first change. A host hook that matches a command and injects the rule: it needs a pattern per rule and a hook on every tool call. It is the right next step for a rule that keeps being missed, and `enforced_by` is where its result would be recorded. It is not proposed here.
+**Passed over.** Printing every rule on the seat card: a seat's rule list can reach several kilobytes, so keeping it off the card keeps the card short and within its size bound while `card show` reads the count at each print. A host hook that matches a command and injects the rule: it needs a pattern per rule and a hook on every tool call. It is the right next step for a rule that keeps being missed, and `enforced_by` is where its result would be recorded. It is not proposed here.
 
 ## 6. Supersession and the overlap check
 

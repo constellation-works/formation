@@ -13,13 +13,13 @@ Use this procedure in a Claude Desktop Code chat that exposes the session tools.
 
 A named Sonnet in a duo selects a sergeant who watches on its own wakes. Keep Haiku for a Claude sentry. Apply the admiral’s actual model and effort choices to other seats. Check `get_session` on self before staffing. A child cannot exceed its parent’s model or starting effort. Ask for the required parent capacity if unavailable. Confirm the child’s effective settings. Where supported, `set_session_effort` changes effort for its next turn.
 
-On a requested formation in Constellation, turn off the Claude Docs connector for formation sessions before spawning if the app offers `set_session_connector_enabled`. Inherit the permission mode. Use `start_session` with fresh context, name, model, effort and filled seat card, on the admiral’s own initiating turn. Shared-checkout seats use no worktree.
+On a requested formation in Constellation, turn off the Claude Docs connector for formation sessions before spawning if the app offers `set_session_connector_enabled`. Inherit the permission mode. Use `start_session` with fresh context, name, model, effort and the one-line seat message (`formation seat <seat> <room>`), on the admiral’s own initiating turn. Shared-checkout seats use no worktree.
 
 On its first turn, every Claude Desktop Code seat (including `0-chief` and any seat started in an existing chat or through `start_session`) calls `set_session_title` with the `title` on its seat card (`<seat>: <short role or scope>`). If the host exposes no `set_session_title` tool (such as a headless CLI session), leave the title untouched and note it once to your parent or the admiral.
 
 Implementation lieutenants use their own persistent worktrees. A peer-initiated turn may require proposing the start for the admiral or waiting for their typed turn.
 
-Send the roster before `detach_session`. Detach the aide, captains, advisor, specialists, sergeants and sentries after sending their seat card. Keep a lieutenant attached to its captain for turn-end results. Use native session messages by roster ID for same-host routes; an idle, detached Claude session starts a turn on a native peer message.
+Send the roster before `detach_session`. Detach the aide, captains, advisor, specialists, sergeants and sentries after sending their seat line (`formation seat <seat> <room>`). Keep a lieutenant attached to its captain for turn-end results. Use native session messages by roster ID for same-host routes; an idle, detached Claude session starts a turn on a native peer message.
 
 For shared watches and cross-provider routes, join Formation mail once (`formation mail join`). `UserPromptSubmit` adds unread mail to a typed turn, and `Stop` uses `asyncRewake` (3300s hold, 3600s host timeout, one live waiter per seat) to wake the session if mail arrives while waiting. After the hold expires, mail waits for the next hook or [manual wake](mail.md#wake-an-unheld-claude-seat).
 
@@ -29,7 +29,7 @@ Each attention-owning captain registers `attention` and `ci` with `formation wat
 
 A background `formation watch run` process lives only as long as that session’s background shell survives. If every reader exits without `formation watch stop`, the next hook delivers a one-time `watch: nothing has read...` notice to affected seats; restart `formation watch run` in a live seat’s background shell. Keep `formation watch wait` only for a standalone blocking wait (confirm background exit notification before relying on it).
 
-Inspect context with `get_usage` if available. The chief and any captain in active admiral conversation compact. For a run-output-heavy session with a confirmed handoff, `clear_session` with self is its last act. The parent sends the restart line identifying the handoff. Verify `formation watch list` and re-arm a reader if `none`, then re-establish the group seat before proceeding.
+Inspect context with `get_usage` if available. The chief and any captain in active admiral conversation compact. For a run-output-heavy session with a confirmed handoff, `clear_session` with self is its last act. The parent sends the restart line identifying the handoff (and the seat prints its card again with `formation card show <seat>`). Verify `formation watch list` and re-arm a reader if `none`, then re-establish the group seat before proceeding.
 
 If the app refuses the clear because of live work, queued input, pinning or permissions, honor that refusal. The admiral can type /clear or /scribe continue with the handoff ID where applicable.
 

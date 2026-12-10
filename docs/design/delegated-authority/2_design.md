@@ -130,7 +130,7 @@ No chief reaches a workspace nobody is staffed beneath it in, nor `all` itself; 
 - **Output mode.** All three forms of `grant list` resolve the mode once: `--json`, then `FORMATION_FORMAT`, then the terminal. `--json` or `FORMATION_FORMAT=json` selects JSON for success and writes application refusals after argument parsing as JSON to stderr. In automatic mode, a piped refusal is JSON on stderr too; a refusal on a terminal is plain text. `FORMATION_FORMAT=human` gives a plain refusal even through a pipe. A nonempty list prints a table in non-JSON mode, whether stdout is a terminal or a pipe. An empty non-JSON list succeeds with empty stdout and a diagnostic on stderr; JSON mode emits the empty result as JSON.
 - **Refusals.** An unknown class, rank or seat is refused. A workspace is checked by its spelling alone: anything other than `all` or 1 to 96 ASCII letters, digits, hyphens or underscores is refused as `invalid_workspace`. A well-formed workspace that no roster seat is staffed in is accepted, not refused; the view keeps the lines whose `applies_in` is that workspace or `all`: a staffed seat's seat-targeted grant for `all` with `applies_in` set to that workspace, and a room's only chief's room-wide rows with `applies_in` `all`. `--seat` with no other option is still the seat list.
 
-The seat card's line for what a seat settles is filled from this list, and each role file's "You settle" section names the command instead of repeating a row.
+The seat card's `settles` line is printed from this effective list at each `formation card show`, never copied from `grant list --seat` onto a card, and each role file's "You settle" section names the command instead of repeating a row.
 
 ### The roster in the room
 

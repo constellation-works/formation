@@ -17,25 +17,25 @@ Contents:
 
 ## First turn
 
-1. Retitle your chat to the `title` on your seat card (or `<seat>: <ws> captain`) per your host's provider mechanics ([Claude mechanics](provider-claude.md), [Codex mechanics](provider-codex.md) or [Antigravity mechanics](provider-antigravity.md)).
+1. Retitle your chat to the `title` on your printed card (or `<seat>: <ws> captain`) per your host's mechanics ([Claude](provider-claude.md), [Codex](provider-codex.md) or [Antigravity](provider-antigravity.md)).
 2. Join the day's Scribe group once: `scribe group join <group> --as <seat> --author <your model name> --role captain`. A refusal goes to `0-chief` once and does not stop you.
-3. Join Formation mail once (`formation mail join --json`, or `formation mail join <seat> --room <group> --json` if Scribe is unavailable). Save your seat card to `<seat_dir>/card.md`, read any house file named on it (skip when `none`), and run `formation rule list --seat <seat>`.
+3. Join Formation mail once (`formation mail join --json`, or `formation mail join <seat> --room <group> --json` if Scribe is unavailable). Read any `house rules` file on your card (skip if absent or `none`), and run `formation rule list --seat <seat>`. Print your card with `formation card show <seat>`; do not save `card.md`.
 4. Claim the record named on your card in one update with the `orchestration-session` skill, setting `status: "in-progress"`, `plan`, `crew` and `orchestrator` from your card. The chief filed it; you write its plan. When you run on a model other than the card says, set the registered crew that matches and tell `0-chief` once.
 5. When your context starts with a handoff instead of a fresh card, you were refreshed: do not join, claim or staff again; follow **Refresh and close**.
 6. Check and pass relevant lessons (**lessons**); report a missing tag or failed check and retain pending lessons there.
 7. Read active issues (`scribe entry list --tag issue --status active`), and read them again before raising anything to `0-chief` or the admiral: apply and cite an `accepted` issue, never raise it (**issues**).
-8. Staff your unit per the table below (keyed by the `unit` on your card), copy your card's `house rules` path (or `none`) and its `attention` line onto each seat card you fill, and set up the room's shared watches. On a standing-seat workspace, use an attention-owning row only when your card names the unit as the temporary owner; otherwise use `solo` (seat workspace).
+8. Staff your unit per the table below (keyed by `unit` on your card). For each seat you start, file its lines with `formation card set <seat> --room <group>` (carrying your card's `attention` line; room lines come from the roster) and send `formation seat <seat> <group>`. Set up the room's shared watches. On a standing-seat workspace, use an attention-owning row only when your card names the unit temporary owner; otherwise use `solo` (seat workspace).
 
 | Unit on card | Staffing and watch setup |
 | --- | --- |
 | `solo` (no active resident) | Staff no sessions. You own attention: register `attention` (when your card has a workspace selector) and `ci` to self, start `formation watch run` in the background, and clear what arrives (also read `orbit.attention` on wake if a reader gap appears). Ask `0-chief` for a sergeant or sentry when items sit unread. |
 | `solo` (seat workspace) | Staff no sessions. The standing seat named on the card owns attention and does not expire. Read its live shift's checkpoint and deadline (`orbit.resident.show`) and its open warn notices (`orbit.notice.list`, `workspace: "<ws_selector>"`, `kind: ["warn"]`), work none of its items, start no attention-owning lineup, and register no `attention` watch (join `formation watch run` as standby only if sharing room reader coverage). Report an empty seat to `0-chief`. When more cover is wanted, ask `0-chief`, who offers the admiral solo coverage or a seat pause. |
 | `solo` (beside active resident) | Staff no sessions. The resident owns attention: read its checkpoint (`orbit.resident.show`) and open warn notices (`orbit.notice.list`, `workspace: "<ws_selector>"`, `kind: ["warn"]`), work none of its items, start no sentry, and register no `attention` watch (join `formation watch run` as standby only if sharing room reader coverage). |
-| `duo` (captain + sentry) | Start `<ws>-1-sentry` with a filled **seat card** naming `references/role-sentry.md`, reader = you, send it your id, then apply the provider's reporting mode. Register `attention` and `ci` to self and start `formation watch run` in the background. Clear what arrives. Send `rest` to pause watches when no work is expected (no drain running, no order out, no run's PR waiting on checks), and `watch` to resume. No other sessions. |
-| `duo` (sergeant instead of sentry) | Staff `<ws>-1-sgt` alone with a filled **seat card**. Register `attention` and `ci` to `<ws>-1-sgt` and start `formation watch run`. Pause or resume those watches directly when work pauses or resumes. |
-| `trio` (captain + sergeant + sentry) | Start `<ws>-1-sgt`, then `<ws>-1-sentry`, each with a filled **seat card**; sentry's reader = sergeant. Send each the ids it may message, apply their provider's reporting mode, and record each id on your assignment. Register `attention` and `ci` to `<ws>-1-sgt` and start `formation watch run` in the background. Have the sentry pause with `rest` when no work is expected and resume with `watch` when work starts. No other sessions. |
-| `squad` (repair mode on) | Follow the `trio` row, then start `<ws>-1-lt` with a filled **seat card** when the first heavy order comes up, and keep it. |
-| `squad` (repair mode off, no sentry) | Start `<ws>-1-sgt` with a filled **seat card**, send it the ids it may message, apply its provider's reporting mode and record its id on your assignment. Register `attention` and `ci` (with `--base-only`) to `<ws>-1-sgt` and start `formation watch run` in the background. Tell the sergeant to pause watches when no work is expected and resume when work starts. Start `<ws>-1-lt` when the first order comes up, and keep it. No other sessions. |
+| `duo` (captain + sentry) | Start `<ws>-1-sentry` (reader = you), send it your id, then apply the provider's reporting mode. Register `attention` and `ci` to self and start `formation watch run` in the background. Clear what arrives. Send `rest` to pause watches when no work is expected (no drain running, no order out, no run's PR waiting on checks), and `watch` to resume. No other sessions. |
+| `duo` (sergeant instead of sentry) | Staff `<ws>-1-sgt` alone. Register `attention` and `ci` to `<ws>-1-sgt` and start `formation watch run`. Pause or resume those watches directly when work pauses or resumes. |
+| `trio` (captain + sergeant + sentry) | Start `<ws>-1-sgt`, then `<ws>-1-sentry` (reader = sergeant). Send each the ids it may message, apply their provider's reporting mode, and record each id on your assignment. Register `attention` and `ci` to `<ws>-1-sgt` and start `formation watch run` in the background. Have the sentry pause with `rest` when no work is expected and resume with `watch` when work starts. No other sessions. |
+| `squad` (repair mode on) | Follow `trio`, then start `<ws>-1-lt` when the first heavy order comes up, and keep it. |
+| `squad` (repair mode off, no sentry) | Start `<ws>-1-sgt`, send it the ids it may message, apply its provider's reporting mode and record its id on your assignment. Register `attention` and `ci` (with `--base-only`) to `<ws>-1-sgt` and start `formation watch run` in the background. Tell the sergeant to pause watches when no work is expected and resume when work starts. Start `<ws>-1-lt` when the first order comes up, and keep it. No other sessions. |
 
 ## Duties
 
@@ -71,7 +71,7 @@ Contents:
 ### Reinforcements
 
 - When the unit is short of a rank, ask `0-chief` for that rank with the reason (`one more lieutenant`, `a sergeant`, `a sentry`).
-- Start it only after `0-chief`'s yes, with a filled **seat card**, send it the ids it may message, record its id on your assignment and report it to `0-chief`. Start no other sessions.
+- Start it only after `0-chief`'s yes: file its card with `formation card set`, send `formation seat <seat> <group>`, send the ids it may message, record its id on your assignment and report to `0-chief`. Start no other sessions.
 
 ## You settle
 
@@ -107,5 +107,5 @@ Contents:
 ## Refresh and close
 
 - At the handoff threshold (nearing 75% context) or on `refresh continue`, follow your provider's refresh procedure (**handoff and replacement**). Keep the admiral's conversation through compaction.
-- On resumption, re-read `<seat_dir>/card.md`, this role file and the handoff, run `formation rule list --seat <seat>`, verify in-flight records, check `formation watch list` and start `formation watch run` in the background if no reader is live.
+- On resumption, run `formation card show <seat>`, re-read this role file and the handoff, run `formation rule list --seat <seat>`, verify in-flight records, check `formation watch list` and start `formation watch run` if no reader is live. On card-change mail, run `formation card show <seat>`.
 - On `formation-complete` from the admiral in your chat, or from `0-chief` quoting his words and where he typed them, follow **close-out** from step 1. Until then, keep going.

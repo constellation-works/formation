@@ -2,7 +2,7 @@
 title: Formation — Roster view design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-11-29
+updated_date: 2026-12-10
 status: Accepted
 feature: roster
 doc_role: design
@@ -66,8 +66,10 @@ not on the roster: <seat> (joined 20:12Z)
 | `model`, `effort` and `record` on a seat, all optional | The roster format, version 2 | They are in the chief's hand-written roster today and nowhere else |
 | When the roster was applied and by which seat | The room, written by `roster apply` | The first line of `show` and the `OPENED` column |
 | When the room was closed and by which seat | The room, written by `roster close` | The status |
+| `skill`, `house_rules`, `workspaces` map (`selector`, `repo`, `base`) and seat `crew`, all optional | The roster format, version 3 | Supplies the room lines printed by `card show` ([seat-card](../seat-card/2_design.md#2-the-roster-and-the-record)) |
+| `routes` stored on apply (for version 2 and version 3 alike) | The room, written by `roster apply` | Printed as `may message` on the card; grants no routes or authority |
 
-Version 2 is not in any release, so these fields join it without a third version.
+Version 2 added the first three fields without a third version before release; `skill`, `house_rules`, `workspaces` and `crew` make version 3. `roster show` is unchanged.
 
 ### Status and close
 
