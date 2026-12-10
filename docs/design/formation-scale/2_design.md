@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-12-10
 updated_date: 2026-12-10
 last_validated: 2026-12-10
-status: Draft
+status: Accepted
 feature: formation-scale
 doc_role: design
 type: design
@@ -17,7 +17,7 @@ related_artifacts: []
 
 # Formation — Scale design
 
-This is a proposal. None of it is built. It covers advisors beyond one, chiefs beyond one, what
+The operator approved this design on 2026-12-10. None of it is built. It covers advisors beyond one, chiefs beyond one, what
 changes in the room when a shift has divisions, and the separation of role from model. It
 leaves the request commands, the grant catalog and the roster format as they are except where
 a section names a change. The terms are in the [overview](1_overview.md#2-core-concepts).

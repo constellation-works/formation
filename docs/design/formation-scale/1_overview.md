@@ -4,11 +4,11 @@ owner: claude
 created_date: 2026-12-10
 updated_date: 2026-12-10
 last_validated: 2026-12-10
-status: Draft
+status: Accepted
 feature: formation-scale
 doc_role: overview
-stage: designing
-next: The operator reads the design; nothing is built before he approves it.
+stage: building
+next: Build stage 1: advisors by number and by role, and the design round, in the skill.
 type: design
 summary: A shift takes any number of advisors and chiefs. Captains are segmented into divisions, each under a chief; the chiefs are peers and each talks to the admiral; a design can go to several advisors as a round; and no role is tied to a model.
 tags: [formation-scale]

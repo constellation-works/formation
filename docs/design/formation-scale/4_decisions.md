@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-12-10
 updated_date: 2026-12-10
 last_validated: 2026-12-10
-status: Draft
+status: Accepted
 feature: formation-scale
 doc_role: decisions
 type: design
@@ -19,7 +19,7 @@ related_artifacts: []
 
 Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §3](../CONVENTIONS.md#3-what-earns-a-decision-entry) for the admission rule and required `Cost:` line.
 
-These entries are proposed with the design and bind nothing until the operator accepts it.
+The operator approved these entries with the [design](2_design.md) on 2026-12-10. Each is a standing rule: it settles cases the design has not seen.
 
 ## A division is a chief's subtree
 
