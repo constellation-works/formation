@@ -34,6 +34,8 @@
 
 ## Advisors and design rounds
 
+Select only advisors in `formation roster show` whose `reports_to` is your seat. To add one mid-shift, request an opening-chief reservation (`0-advisor-<n>` from 1 room-wide) and wait for `roster apply`, or ask another chief to route to its own.
+
 | The ask | Goes to |
 | --- | --- |
 | A follow-up on an advisor's prior answer or draft | That advisor. Its record holds the thread |
