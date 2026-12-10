@@ -35,7 +35,7 @@ The effective list applies the most specific matching entry: a seat entry before
 The three forms of `formation grant list` differ:
 
 - With no option, it lists the active grant and withhold entries, including who entered each and their source.
-- `formation grant list --seat <seat>` with no other option is the seat list: what that seat settles and what is withheld, with each grant under the workspace it was entered for. It is a briefing view and does not decide a workspace. Run it again after grant-change mail: the envelope is a notice to refresh, not authority itself; run `grant check` before acting.
+- `formation grant list --seat <seat>` with no other option is the seat list: what that seat settles and what is withheld, each line under the workspace the seat settles it in (a grant entered for `all` shows under the staffed workspace, such as `orbit` for `orbit-capt`, or `all` for a chief). It is a briefing view and does not decide a workspace. Run it again after grant-change mail: the envelope is a notice to refresh, not authority itself; run `grant check` before acting.
 - Any of `--by`, `--class`, `--workspace`, `--rank` or `--origin` gives the grouped view described below, with or without `--seat`; a `--seat` passed alongside them narrows that view to the one seat.
 
 To see who settles a class, start from the class instead of the seat. Each line below gives the seat, the grant, the workspace the grant was entered for, its limit and its origin:
