@@ -20,8 +20,9 @@ printed as file:line: rule: message, and any breach exits 1.
   (file-scope or in an inline module) from the member before and after it.
   Doc comments, comments and attributes belong to the item they precede, and
   a comment inside a use block does not split it. Consecutive out-of-line
-  modules (`mod x;`) form one block with no blank line inside it (STD-12@10);
-  an inline module is an item and ends the block.
+  modules (`mod x;`) form one block with no blank line inside it (STD-12@11);
+  a `#[cfg(test)]` module may follow that block after a blank line as an item.
+  An inline module is an item and ends the block.
 - R13: no line is longer than 100 characters, the width R11 and R13 fix;
   `rustfmt.toml` must not set `max_width` to anything else. A line that lies
   within one string literal (plain, byte, C or raw, maybe followed by the
@@ -87,6 +88,7 @@ FN_HEAD = re.compile(
 )
 IMPL_HEAD = re.compile(r"^((unsafe|default)\s+)*impl\b")
 MOD_HEAD = re.compile(r"^(pub(\([^)]*\))?\s+)?mod\s+(r#)?([A-Za-z_][A-Za-z0-9_]*)\s*([;{])")
+TEST_MODULE_CFG = re.compile(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]")
 USE_HEAD = re.compile(r"^(pub(\([^)]*\))?\s+)?use\b")
 
 
@@ -277,6 +279,15 @@ def is_comment_only(line):
     return not line.has_code and not line.is_blank()
 
 
+def is_test_module_declaration(lines, unit_start, head_row, head):
+    """Whether this out-of-line module declaration has a direct `cfg(test)`."""
+    match = MOD_HEAD.match(head)
+    if match is None or match.group(5) != ";":
+        return False
+    attributes = "\n".join(line.code_text for line in lines[unit_start : head_row + 1])
+    return TEST_MODULE_CFG.search(attributes) is not None
+
+
 def attribute_end(lines, row):
     """The last line of an attribute that opens at `row` and spans lines."""
     depth = lines[row].start_depth
@@ -364,6 +375,12 @@ def scan_units(path, lines, begin, end, depth, mode, report):
             kind = "method"
         else:
             kind = "item"
+        if kind == "mod_decl" and is_test_module_declaration(lines, unit_start, head_row, head):
+            if previous is not None:
+                gap = lines[previous[1] + 1 : unit_start]
+                separated = any(between.is_blank() for between in gap)
+                if previous[0] != "mod_decl" or separated:
+                    kind = "item"
         if previous is not None:
             gap = lines[previous[1] + 1 : unit_start]
             separated = any(between.is_blank() for between in gap)
