@@ -347,7 +347,7 @@ After any of these, open a new chat so the refreshed hooks load.
 | --- | --- |
 | `room_required` | Several rooms are active, none are active, or one is unreadable: pass `--room <name>` (see `formation roster list`) |
 | `seat_required` | The command needs a seat: run it from the seat's chat, or pass `--as <seat>` (for watch commands) |
-| `unknown_seat` from a grant command, such as `grant list --seat` or `grant check` | The seat is not in the applied roster. Check the exact seat name in `formation roster show` and rerun with it. A seat can be in the roster before it joins, so do not look for it in the joined seats |
+| `unknown_seat` from a grant command, such as `grant list --seat` or `grant check` | The seat is not in the applied roster. Check the exact seat name in `formation roster show` and rerun with it |
 | `unknown_recipient` | The recipient has not joined the room. Name the exact joined seat that the refusal lists, such as `0-chief` or `0-chief-<division>`, not `chief` |
 | `unknown_seat` from a mail, watch or request command | The seat has not joined the room. Run `formation mail join` first, then retry |
 | `seat_dir_unavailable` | The seat folder is too open: run the `chmod -- 700` command printed in the error |
@@ -355,10 +355,13 @@ After any of these, open a new chat so the refreshed hooks load.
 | `no_roster` | No roster has been applied to the room yet: ask the chief to apply one |
 | `room_closed` | The room is already closed; open a new room or inspect read-only with `show`/`list` |
 | `not_authorized` | The seat lacks the authority class; settle it yourself or grant it with `formation grant add` |
-| `room_wide_binding` | A seat cannot settle a binding of `all`. For `formation request settle <request>`, the existing request remains open and unchanged; ask the admiral to settle it. For a refused `formation request open --settle`, no request is stored; retry `formation request open` without `--settle` so it can follow normal routing to the admiral, or retry with `--binds <workspace>` for each concrete workspace in the intended scope |
+| `room_wide_binding` from `formation request settle <request>` | A seat cannot settle a binding of `all`. The existing request remains open and unchanged; ask the admiral to settle it |
+| `room_wide_binding` from `formation request open --settle` | A seat cannot settle a binding of `all`, so no request is stored. Retry `formation request open` without `--settle` to follow normal routing to the admiral, or retry with `--binds <workspace>` for each concrete workspace in the intended scope |
 | `ruling_exists` | Read the standing ruling printed, then pass `--after <request>` if opening a follow-up |
 | An `inbox.sqlite3` permission error in an old room | Run `chmod 600 <room>/inbox.sqlite3` |
 | A new hook does nothing | Open a new chat; in Codex, trust the changed hooks |
+
+When `unknown_seat` comes from a grant command, note that a seat can be in the roster before it joins, so do not look for it in the joined seats.
 
 ## Reference
 
