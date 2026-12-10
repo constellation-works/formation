@@ -17,13 +17,17 @@ related_artifacts: []
 
 # Formation — Scale design
 
-The operator approved this design on 2026-12-10. Parts of it are built: stage 1, advisors by
+The operator approved this design on 2026-12-10. Parts of it are built. Stage 1, advisors by
 number and the design round (§1-§2), and stage 2, no role bound to a model (§9), are in the
-skill and docs. Stage 3's code is built too: the chief's reach in grants (§5), the `commands:`
-line on a chief's card (§5), and the `CHIEF` column and `--chief` filter on the request list
-(§4). The rest is not built: stage 3's skill text and the house file's division names, and
-stage 4, requests that bind several workspaces. The front door past the span of chiefs (§4) is
-not built either (see the [overview's map](1_overview.md#3-at-a-glance)). It covers advisors
+skill and docs. Stage 3 is built: its division skill text (§3, §4, §7 and §8) and its code, the
+chief's reach in grants (§5), the `commands:` line on a chief's card (§5), and the `CHIEF`
+column and `--chief` filter on the request list (§4). Stage 4 is partly built (stage 4a):
+`request open --binds`, settle coverage in every bound workspace, and the cross-division path
+in the skill (§6.2). Not built: the house file's standing division names (§5, the operator's
+file), the chief-scoped roster apply (§7), and the rest of stage 4: settlement mail to every
+bound unit (§6.3), `ruling_exists` (§6.4) and carry-over to the asker's division chief (§6.5).
+The front door past the span of chiefs (§4) is not built either (see the
+[overview's map](1_overview.md#3-at-a-glance)). It covers advisors
 beyond one, chiefs beyond one, what changes in the room when a shift has divisions, and the
 separation of role from model. It leaves the request commands, the grant catalog and the roster
 format as they are except where a section names a change. The terms are in the
@@ -169,7 +173,8 @@ The list has eleven columns before width-based omissions; `ASK` and `LIMIT` can 
 to fit. `CHIEF` appears only when the roster has more than one chief. It needs no stored field:
 a request already names its asker, and the roster names the asker's chief. The column, the
 `--chief` filter and the blocking-first order are built (`crates/formation-core/src/app/request/list.rs`;
-[usage](../../usage.md)). The skill text for how a chief presents its part is not. Without
+[usage](../../usage.md)). The skill text for how a chief presents its part is built in
+`role-chief.md` (stage 3c). Without
 `--settled-by`, `--since` filters request activity at or after the time, including advice. Pair
 it with `--settled-by <seat>` to filter that seat's settlements from that time.
 
@@ -243,8 +248,9 @@ name. A day grant the admiral gives "the chief" there names a chief, or the rank
 `formation grant list --seat <chief>` shows the chief's reach where it shows `all` for a room's
 only chief. This is built: `effective_for_seat` enumerates `Reach::Division`.
 
-**Not built:** standing division names in the house file, and a day grant to "the chief" that
-the skill resolves to a chief or the rank. Both are skill and house-file work.
+**Not built:** standing division names in the house file. That is house-file work, and the
+house file is the operator's. The day-grant rule is skill text in `role-chief.md`: a day grant
+to "the chief" names a chief or the rank. The skill does not resolve "the chief" itself.
 
 **The house file.** One room has one house catalog, loaded once by the opening chief. Its
 format does not change. The house file records standing divisions the way it records aliases:
@@ -282,9 +288,10 @@ mail, and a message is a request and never an approval. Two chiefs each settling
 would be two settlements that can differ. Divisions are drawn by subject so that such rulings
 are rare, and the one seen this shift was the admiral's own.
 
-A request has one workspace today (`Request.workspace`,
-`crates/formation-store/src/contract/request.rs`). It gains the list of workspaces it binds:
-`--binds <workspace>`, repeated, defaulting to the asker's own. The path is then:
+A request has a workspace (`Request.workspace`,
+`crates/formation-store/src/contract/request.rs`) and the list of workspaces it binds
+(`Request.binds`, built in stage 4a): `--binds <workspace>`, repeated, defaulting to the asker's
+own. The path below is built, and `role-chief.md` gives it to the chiefs:
 
 1. The asker's chief holds the request. `request settle` needs a covering grant in every bound
    workspace, and the chief has none outside its reach, so its settle is refused as it is
@@ -306,6 +313,9 @@ where the eight messages went. The change: `request settle` mails the asker, the
 every bound workspace and the chief of every bound division, from the one record. The envelope
 carries the request id, so nobody retypes an id.
 
+**Not built.** Settlement still mails only the asker: the settled notice goes to `request.asker`
+in `update` (`crates/formation-core/src/app/request/change.rs`).
+
 ### 6.4 Opening reads the rulings first
 
 A captain raised a decision the admiral had already made, because the answer was queued behind
@@ -313,12 +323,17 @@ its own turn. The change: `request open` on a `--record` that already has a sett
 refused with `ruling_exists` and prints that settlement. `--after <request>` opens it anyway,
 as a follow-up to the ruling. This catches only a crossing on the same record.
 
+**Not built.** No `ruling_exists` check exists in the code.
+
 ### 6.5 Carry-over
 
 `formation request carry` gives a request whose holder is missing from the new roster to the
 first chief in roster order (`crates/formation-core/src/app/request/change.rs`). With several
 chiefs that is arbitrary. It becomes the chief of the asker's division in the new roster, and
 the admiral where the asker is gone too.
+
+**Not built.** `carry` still gives the holder the first chief in roster order. `start.md` says so
+in its carry step, which is accurate to the code.
 
 ## 7. One room
 
@@ -331,7 +346,8 @@ field: a seat's division is its chief. `formation roster show` draws the tree to
 `roster apply` replaces the whole roster, so it has one writer, the opening chief (§3). Another
 chief sends a line-up change to the opening chief, which applies it. That is one message per
 reinforcement, and it is the one place a chief still goes through another. If it binds, the
-change is an apply limited to the seats beneath the calling chief.
+change is an apply limited to the seats beneath the calling chief. That limited apply is not
+built, and `role-chief.md` routes line-up changes to the opening chief until it is.
 
 **Mail.** Who may message whom is a rule per role. A card states the rule for peers and does
 not list fifty names.
@@ -389,6 +405,10 @@ starts that captain, and it still reports to its own chief.
 The measures close-out already takes are taken per division: requests settled and passed, and
 how many passed to the admiral could have been settled lower. One is added: how many requests
 bound more than one division.
+
+**Built.** The skill carries these steps: `start.md` ("A divided start") and `close-out.md`
+("A divided close"). The added measure reads `binds` from `formation request list --json`
+(stage 4a).
 
 ## 9. No role is bound to a model
 
@@ -480,8 +500,8 @@ Four stages. Each is usable alone.
 |---|---|---|---|
 | 1 | Advisors by number and by role, and the round the chief judges, in the role files and unit definitions | Skill text | Built: `references/role-chief.md` (staffing and the round), `references/role-advisor.md`, `assets/units.yaml` (`0-advisor-{n}`) |
 | 2 | No role bound to a model: the table in §9, applied | Skill text and docs | Built: the role-keyed `line_up_example` in `assets/units.yaml`, and the provider references as an example line-up. The "Says today" column of §9 describes the code before this stage |
-| 3 | Divisions under peer chiefs: the order, names, the chief's role file, the opening chief's room duties, start and close-out; with a chief's reach, and the `CHIEF` column and filter on the request list | Skill text and code | Code built: the chief's reach (`grant/rule.rs`), the `commands:` card line (`card/show.rs`), and the request list's `CHIEF` column and `--chief` filter (`request/list.rs`). Not built: the skill text, and the house-file division names |
-| 4 | Requests that bind several workspaces, settlement mail, `ruling_exists`, carry-over | `request/`, the routing table and its golden | Not built |
+| 3 | Divisions under peer chiefs: the order, names, the chief's role file, the opening chief's room duties, start and close-out; with a chief's reach, and the `CHIEF` column and filter on the request list | Skill text and code | Built in the skill (stage 3c): `references/units.md` (Divisions), `role-chief.md` (Divisions), `start.md` (A divided start), `close-out.md` (A divided close), `mail.md`, and the `commands:` line in `assets/seat-card.md`. Code built: the chief's reach (`grant/rule.rs`), the `commands:` card line (`card/show.rs`), and the request list's `CHIEF` column and `--chief` filter (`request/list.rs`). Not built: the house-file division names (the operator's file), and the chief-scoped roster apply (§7) |
+| 4 | Requests that bind several workspaces, settlement mail, `ruling_exists`, carry-over | `request/`, the routing table and its golden | Partly built (stage 4a): `request open --binds`, with the `unknown_workspace` refusal; settle coverage in every bound workspace; the `binds` field in `request show` and JSON; and the skill text for §6.2. Not built: settlement mail to every bound unit (§6.3), `ruling_exists` (§6.4), carry-over to the asker's division chief (§6.5) |
 
 Stage 3 is judged on the first shift with two divisions, from figures close-out takes:
 requests settled and passed per division, requests that bound more than one division,
@@ -517,8 +537,8 @@ the admiral was brought something that needed nothing from him.
 - **A chief has no fixed model.** A weak chief can settle badly under a grant it holds.
 - **A round's independence rests on the seats following the rule.** The record that names the
   writer, the commit, is public.
-- **`ruling_exists` is narrow.** A ruling filed against another record, or made in a chat and
-  not yet recorded, is not seen.
+- **`ruling_exists`, once built, is narrow.** A ruling filed against another record, or made in
+  a chat and not yet recorded, would not be seen.
 - **Role-keyed orders are longer to type** than a list of models.
 
 Not checked:
@@ -537,8 +557,9 @@ Not checked:
   and has not run in a live shift.
 - The command line itself with a two-chief roster. The routing claims in §6.1 rest on the
   routing table and its golden test, which were read and not run.
-- Whether `request advise` accepts a chief that does not hold the request. §6.2 assumes it
-  does.
+- Whether `request advise` accepts a chief that does not hold the request. The code does not
+  check the holder (`advise` in `crates/formation-core/src/app/request/change.rs`), so §6.2
+  step 2 is accepted as written. Only a shift with two chiefs would show whether it works.
 
 ## Task References
 
