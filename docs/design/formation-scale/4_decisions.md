@@ -132,14 +132,38 @@ one disk, and a commit names its writer's model family.
 ### Decision
 
 A round's independence is a rule in the role files and nothing more. Formation adds no lock,
-no hidden branch and no claim of blindness. The chief presents drafts by letter, and the
-design says what a reader of the commits can still learn.
+no hidden branch and no claim of blindness. The chief judges the drafts, and the design says
+what a reader of the commits can still learn.
 
 ### Consequences
 
 - A seat that reads another draft is not stopped; it is a breach to report, as any broken
   order is.
-- Cost: the admiral cannot treat a pick between two models as blind.
+- Cost: the chief cannot prove a draft remained independent because every seat can
+  read every worktree.
+
+## The chief judges a round
+
+**Recorded:** 2026-12 · operator request
+**Principles:** `CP-1` and `CP-4`: retain fair final approval and model disclosure while reducing
+the admiral's review burden
+
+### Context
+
+The admiral could read every full draft and choose among them, but comparing several side by
+side asked too much of one person.
+
+### Decision
+
+The admiral orders a round; the chief reads every draft in full, chooses one and folds in the
+best of the others. The chief opens one `design` request for the admiral to approve that
+document or send it back, and names any writer who shares the chief's model.
+
+### Consequences
+
+- The admiral approves or returns one document.
+- Cost: the chief may judge a draft from a writer using the same model, so the request names
+  that overlap.
 
 ## Task References
 

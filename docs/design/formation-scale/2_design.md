@@ -42,7 +42,7 @@ With several advisors the chief picks:
 | A follow-up on something an advisor already answered or wrote | That advisor. Its record holds the thread |
 | A new ask | An advisor that has answered everything sent to it. If none has, the one with the fewest asks outstanding |
 | A second reading of a draft design | An advisor other than its writer |
-| A design the admiral wants to compare | A round (§2) |
+| A design the admiral wants several drafts of | A round (§2) |
 | An ask from a chief that has no advisor | It starts one, or asks another chief to route the ask to one of its own |
 
 A subject that several units keep asking about is a specialist's, as today. An advisor is not
@@ -50,9 +50,10 @@ tied to a subject.
 
 ## 2. A design round
 
-A round gives one design task to two or more advisors. Each writes alone and the admiral picks.
-The admiral orders a round; a chief does not start one on its own, because it costs the design
-once per advisor.
+A round gives one design task to two or more advisors. Each writes alone. The chief reads every
+draft in full, chooses one, and folds in the best of the others. The admiral approves or sends
+that document back. The admiral orders a round; a chief does not start one on its own, because
+it costs the design once per advisor.
 
 The round's rules go into the advisor's and the chief's role files once, under the name
 "round". The chief's order is then one line: the task, the word round and a letter.
@@ -63,19 +64,19 @@ The round's rules go into the advisor's and the chief's role files once, under t
 | A later addition | Goes to every advisor in the round at once, in the same words |
 | Where each writes | Its own worktree and its own branch, `design/<task>-<letter>`, as a draft pull request whose title and body name no seat and no model |
 | What each may read | The task, the code, and its own earlier work. Not another letter's branch, worktree or pull request, and not comments on the task about the round |
-| Where it reports | The pull request number goes to the chief by message. Nothing about the design is written on the task until the admiral has picked |
+| Where it reports | The pull request number goes to the chief by message. Nothing about the design is written on the task until the chief has picked a document |
 | When the chief compares | Once every letter answers the same questions. If an addition reached one letter late, the chief waits for it |
-| What the admiral sees | A sequence of requests of class `design`, each with two to four letter options, the chief's recommendation and how those drafts differ |
-| How the chief compares | The first request offers the first two to four letters. After the admiral chooses, the chief carries that letter forward provisionally and offers it with up to three letters not yet compared. The chief waits for each answer before opening the next request. Earlier choices are provisional; the answer to the last request is the round's pick. |
-| After the pick | The chosen draft goes to that repository's captain to land. Every other draft is closed with one line naming anything the admiral wants carried over. The advisors may then read each other's drafts |
+| What the admiral sees | One request of class `design`, with two options: approve the document chosen by the chief or send it back. The request says if the chief runs on the same model as any writer in the round |
+| How the chief compares | The chief reads every draft in full, chooses one, and folds in the best of the others. The chief opens one request for the admiral to approve that document or send it back, and discloses any shared model |
+| After the pick | The document the admiral approves goes to that repository's captain to land. Each other draft is closed with one line naming what the chief folded in from it. The advisors may then read each other's drafts |
 
-Requests accept two to four options. This does not limit how many advisors may write in a round: every draft is considered through the sequence before the admiral's final choice. For five drafts, the first request offers four letters; the next offers the provisional choice and the fifth letter. The chief includes the relevant rendered drafts by letter with each request, so the admiral can compare the complete proposals rather than summaries alone.
+The request always has the same two options, so a round has no limit on the number of drafts.
 
 **What keeps the drafts independent** is that advisors cannot message each other and the rules
 above. Nothing locks it. Every seat runs as the same user and can read every worktree on the
 disk. A commit trailer and the `owner` line of a design doc name the model family, so a round
-between two models is not blind to anyone who reads the commits. The chief presents the
-rendered documents by letter.
+between two models is not blind to anyone who reads the commits. The request says if the chief
+runs on the same model as any writer in the round.
 
 ## 3. Divisions
 
@@ -83,11 +84,13 @@ rendered documents by letter.
 another, and each reports to the admiral, as the one chief does today. There is no new rank and
 no new role in the roster: every chief has role `chief` and reads the chief's role file.
 
-**When.** A shift whose captains fit inside one chief's span has one chief and no divisions,
+**When.** A shift whose direct reports fit inside one chief's span has one chief and no divisions,
 and nothing in this section applies to it. The span is a house number. Where the house gives
-none it is eight direct reports, counting captains and advisors. The one shift measured ran
-five captains with errors that came from relay volume, and its chief put the limit nearer
-eight.
+none it is eight direct reports, counting captains and advisors. Passing the span leads to a
+proposal to split; it is not a limit on advisors or chiefs. Eight captains and one advisor make
+nine direct reports, so the chief proposes a split whether the advisor is planned at the start
+or added mid-shift. The one shift measured ran five captains with errors that came from relay
+volume, and its chief put the limit nearer eight.
 
 **By what.** By subject. Workspaces that send each other work, or that one ruling tends to
 bind together, share a division. The ruling that took eight messages bound four repositories
@@ -101,7 +104,7 @@ size do not decide a division.
 |---|---|
 | The order names divisions | The chief that received the order staffs them as named |
 | The order names none, and the house file records standing divisions | It applies the house's |
-| Neither, and the captains exceed the span | It proposes a segmentation in its first reply and staffs on the admiral's answer |
+| Neither, and the chief's direct reports exceed the span | It proposes a segmentation in its first reply and staffs on the admiral's answer |
 | Mid-shift, a chief's direct reports pass the span | It says so once, with a proposed split. Adding a chief is the admiral's: the `staffing` class covers a rank inside a unit, not a chief |
 
 **The order.** `formation core: squad orbit, solo scribe; web: duo site, solo docs` names two
@@ -450,7 +453,7 @@ Four stages. Each is usable alone.
 
 | # | Stage | Kind |
 |---|---|---|
-| 1 | Advisors by number and by role, and the round's four-option decision sequence, in the role files and unit definitions | Skill text |
+| 1 | Advisors by number and by role, and the round the chief judges, in the role files and unit definitions | Skill text |
 | 2 | No role bound to a model: the table in §9, applied | Skill text and docs |
 | 3 | Divisions under peer chiefs: the order, names, the chief's role file, the opening chief's room duties, start and close-out; with a chief's reach, and the `CHIEF` column and filter on the request list | Skill text, `grant/rule.rs`, the request list |
 | 4 | Requests that bind several workspaces, settlement mail, `ruling_exists`, carry-over | `request/`, the routing table and its golden |
