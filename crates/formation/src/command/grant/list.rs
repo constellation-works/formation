@@ -45,7 +45,7 @@ pub(super) struct List {
     /// Only lines from this layer.
     #[arg(long, value_enum, value_name = "ORIGIN")]
     origin: Option<Origin>,
-    /// Print a JSON document.
+    /// Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json).
     #[arg(long)]
     json: bool,
 }
@@ -102,8 +102,8 @@ pub(super) fn run(env: &Env, args: List) -> ExitCode {
         origin: args.origin.map(GrantOrigin::from),
     };
     grant::exec(env, grant::Command::List { query }, |result| match result {
-        Ok(grant::Outcome::RoomList(grants)) => output::grant_room_list(&grants, args.json),
-        Ok(grant::Outcome::SeatList(effective)) => output::grant_seat_list(&effective, args.json),
+        Ok(grant::Outcome::RoomList(grants)) => output::grant_room_list(&grants, mode),
+        Ok(grant::Outcome::SeatList(effective)) => output::grant_seat_list(&effective, mode),
         Ok(grant::Outcome::AuthorityList(list)) => output::grant_authority_list(&list, mode),
         Ok(out) => output::grant_write(&out),
         Err(error) => output::grant_refusal(&error, mode),

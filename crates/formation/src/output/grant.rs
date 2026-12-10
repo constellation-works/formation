@@ -129,11 +129,11 @@ pub(crate) fn input_failure(error: &dyn Display, mode: Mode) -> ExitCode {
     }))
 }
 
-pub(crate) fn room_list(grants: &[GrantView], json: bool) -> ExitCode {
+pub(crate) fn room_list(grants: &[GrantView], mode: Mode) -> ExitCode {
     if grants.is_empty() {
         let _ = writeln!(io::stderr().lock(), "No active grants in this room.");
     }
-    if json {
+    if mode == Mode::Json {
         return super::common::json::write_json(&room_list_payload(grants));
     }
     if grants.is_empty() {
@@ -144,7 +144,7 @@ pub(crate) fn room_list(grants: &[GrantView], json: bool) -> ExitCode {
     terminal::finish(sink, written)
 }
 
-pub(crate) fn seat_list(effective: &EffectiveSeat, json: bool) -> ExitCode {
+pub(crate) fn seat_list(effective: &EffectiveSeat, mode: Mode) -> ExitCode {
     if effective.settles.is_empty() && effective.withheld.is_empty() {
         let _ = writeln!(
             io::stderr().lock(),
@@ -152,7 +152,7 @@ pub(crate) fn seat_list(effective: &EffectiveSeat, json: bool) -> ExitCode {
             effective.seat
         );
     }
-    if json {
+    if mode == Mode::Json {
         return super::common::json::write_json(&seat_list_payload(effective));
     }
     if effective.settles.is_empty() && effective.withheld.is_empty() {

@@ -11,7 +11,7 @@ Options:
       --workspace <WORKSPACE>  Only lines that cover this workspace, including those entered for `all`
       --rank <RANK>            Only seats of this rank
       --origin <ORIGIN>        Only lines from this layer [possible values: catalog, room, house_file]
-      --json                   Print a JSON document
+      --json                   Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json)
   -h, --help                   Print help
 
 Without a view option, lists every active grant and withhold recorded in the room.
