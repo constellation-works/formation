@@ -2,8 +2,8 @@
 title: Formation — Setup design
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-07
-last_validated: 2026-12-05
+updated_date: 2026-12-10
+last_validated: 2026-12-10
 status: Draft
 feature: setup
 doc_role: design
@@ -40,13 +40,13 @@ Scripts under `scripts/` are written `0755`, other skill files `0644`, a new hoo
 `init` takes `init.lock` in the Formation home, reads `init.json`, and for each file:
 
 - missing: written, `created`;
-- identical to the payload: `unchanged` (a script missing its execute bits is re-moded, `updated`);
+- identical to the payload: `unchanged`; if the file is already owned and is a script missing its execute bits, it is re-moded and reported `updated`. A matching unowned file, including a script missing its execute bits, is left untouched and is not recorded in `init.json`;
 - matching the receipt digest: rewritten, `updated`;
 - anything else, a link or a non-file: `preserved`, with the reason.
 
 A file in the receipt that the payload no longer ships is removed when unedited (`removed`) and its directory with it when empty; otherwise `preserved`. Digests are 64-bit FNV-1a: they detect edits, not tampering.
 
-Hook documents are merged as JSON. Per event, Formation's previous groups are replaced in place by the payload's; groups already present are left; if the user removed or changed a previous group, the event is preserved and the file reported `preserved` with the events named. Every other key, event and group is kept. No trust state is written: Codex asks for review and trust of new or changed hooks, and the report's `next` steps say so.
+Hook documents are merged as JSON. Per event, Formation's previous groups are replaced in place by the payload's; groups already present are left in place, and matching groups not already recorded in `init.json` remain unowned. If the user removed or changed a previous group, the event is preserved and the file reported `preserved` with the events named. Every other key, event and group is kept. No trust state is written: Codex asks for review and trust of new or changed hooks, and the report's `next` steps say so.
 
 The Formation home gets `rooms/` and `sessions/` when missing. Existing rooms and seats are not read or changed.
 
