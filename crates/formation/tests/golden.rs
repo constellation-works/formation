@@ -1085,6 +1085,36 @@ fn grant_list_output() {
         .unwrap();
     goldens
         .check(
+            "output/grant-list-class.txt",
+            &in_room(
+                &root,
+                &cwd,
+                &["grant", "list", "--room", &room, "--class", "operator"],
+            ),
+        )
+        .unwrap();
+    goldens
+        .check(
+            "output/grant-list-class.json",
+            &in_room(
+                &root,
+                &cwd,
+                &[
+                    "grant",
+                    "list",
+                    "--room",
+                    &room,
+                    "--by",
+                    "workspace",
+                    "--class",
+                    "land",
+                    "--json",
+                ],
+            ),
+        )
+        .unwrap();
+    goldens
+        .check(
             "output/grant-list-seat.json",
             &in_room(
                 &root,

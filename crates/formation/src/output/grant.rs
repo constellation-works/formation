@@ -1,13 +1,107 @@
 //! Grant command output: wire shapes and human tables.
 
 use cw_cli::{Cell, Column, Sink, Table};
-use formation_core::app::grant::{EffectiveEntry, EffectiveSeat, GrantOrigin, GrantView, Outcome};
+use formation_core::app::grant::{
+    AuthorityGroup, AuthorityLine, AuthorityList, EffectiveEntry, EffectiveSeat, GrantEffect,
+    GrantOrigin, GrantView, GroupBy, Outcome,
+};
 use serde_json::{Value, json};
 use std::fmt::Display;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
 use super::common::{Mode, terminal};
+
+/// A column of the authority table; the grouping axis leads and the rest keep this order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Class,
+    Seat,
+    Rank,
+    Workspace,
+    From,
+    Origin,
+    Flags,
+    Limit,
+}
+
+impl Field {
+    const ALL: [Self; 8] = [
+        Self::Class,
+        Self::Seat,
+        Self::Rank,
+        Self::Workspace,
+        Self::From,
+        Self::Origin,
+        Self::Flags,
+        Self::Limit,
+    ];
+
+    fn axis(by: GroupBy) -> Self {
+        match by {
+            GroupBy::Class => Self::Class,
+            GroupBy::Workspace => Self::Workspace,
+            GroupBy::Seat => Self::Seat,
+            GroupBy::Rank => Self::Rank,
+            GroupBy::Origin => Self::Origin,
+        }
+    }
+
+    /// The axis column is fixed; the others drop `FLAGS`, then `ORIGIN`, then `RANK` first.
+    fn column(self, axis: Self) -> Column {
+        let (name, order) = match self {
+            Self::Class => ("CLASS", 0),
+            Self::Seat => ("SEAT", 0),
+            Self::Rank => ("RANK", 3),
+            Self::Workspace => ("WORKSPACE", 0),
+            Self::From => ("FROM", 0),
+            Self::Origin => ("ORIGIN", 2),
+            Self::Flags => ("FLAGS", 1),
+            Self::Limit => return Column::new("LIMIT").truncatable(),
+        };
+        if order == 0 || self == axis {
+            Column::new(name)
+        } else {
+            Column::new(name).optional(order)
+        }
+    }
+
+    fn cell(self, line: &AuthorityLine) -> Cell {
+        let entry = &line.entry;
+        match self {
+            Self::Class => Cell::new(entry.class.as_str()),
+            Self::Seat => Cell::new(line.seat.as_str()),
+            Self::Rank => Cell::new(line.rank.as_str()),
+            Self::Workspace => Cell::new(entry.scope.as_str()),
+            Self::From => Cell::new(match (entry.effect, entry.grant_id) {
+                (GrantEffect::Withhold, Some(id)) => format!("withhold {id}"),
+                (_, Some(id)) => format!("grant {id}"),
+                (_, None) => entry.from_kind().to_owned(),
+            }),
+            Self::Origin => Cell::new(origin_cell(entry.origin)),
+            Self::Flags => Cell::from(flags_cell(entry.self_entered)),
+            Self::Limit => Cell::from(entry.limit.clone()),
+        }
+    }
+
+    /// A class nobody settles still shows, with the holder its catalog names.
+    fn empty_cell(self, group: &AuthorityGroup) -> Cell {
+        match self {
+            Self::Class => Cell::new(group.key.as_str()),
+            Self::From => Cell::from(
+                group
+                    .default_holder
+                    .map(|holder| format!("default {holder}")),
+            ),
+            Self::Seat
+            | Self::Rank
+            | Self::Workspace
+            | Self::Origin
+            | Self::Flags
+            | Self::Limit => Cell::from(None::<String>),
+        }
+    }
+}
 
 pub(crate) fn write(out: &Outcome) -> ExitCode {
     if let Outcome::Loaded(loaded) = out {
@@ -84,6 +178,22 @@ pub(crate) fn seat_list(effective: &EffectiveSeat, json: bool) -> ExitCode {
     terminal::finish(sink, written)
 }
 
+/// Who settles which class, as a table in the grouping axis's order or as a JSON document.
+pub(crate) fn authority_list(list: &AuthorityList, json: bool) -> ExitCode {
+    if list.groups.is_empty() {
+        let _ = writeln!(io::stderr().lock(), "No authority entries match.");
+    }
+    if json {
+        return super::common::json::write_json(&authority_list_payload(list));
+    }
+    if list.groups.is_empty() {
+        return ExitCode::SUCCESS;
+    }
+    let mut sink = Sink::stdio(terminal::decide(Mode::Human));
+    let written = sink.emit(&(), |_| authority_table(list));
+    terminal::finish(sink, written)
+}
+
 fn payload(out: &Outcome) -> Value {
     match out {
         Outcome::Recorded { grant, notified } => {
@@ -109,6 +219,7 @@ fn payload(out: &Outcome) -> Value {
         Outcome::CheckedHouse(checked) => super::rule::checked_house_payload(checked),
         Outcome::RoomList(grants) => room_list_payload(grants),
         Outcome::SeatList(effective) => seat_list_payload(effective),
+        Outcome::AuthorityList(list) => authority_list_payload(list),
         Outcome::Checked { seat, role, entry } => json!({
             "allowed": true,
             "seat": seat,
@@ -161,6 +272,50 @@ fn seat_list_payload(effective: &EffectiveSeat) -> Value {
     })
 }
 
+fn authority_list_payload(list: &AuthorityList) -> Value {
+    let query = &list.query;
+    json!({
+        "by": list.by.as_str(),
+        "filters": {
+            "seat": query.seat,
+            "class": query.class,
+            "workspace": query.workspace,
+            "rank": query.rank,
+            "origin": query.origin.map(|origin| origin.as_str()),
+        },
+        "groups": list.groups.iter().map(authority_group_payload).collect::<Vec<_>>(),
+    })
+}
+
+fn authority_group_payload(group: &AuthorityGroup) -> Value {
+    let mut value = json!({
+        "key": group.key,
+        "entries": group.lines.iter().map(authority_line_payload).collect::<Vec<_>>(),
+    });
+    if let (Some(map), Some(holder)) = (value.as_object_mut(), group.default_holder) {
+        map.insert("default_holder".to_owned(), json!(holder));
+    }
+    value
+}
+
+fn authority_line_payload(line: &AuthorityLine) -> Value {
+    let entry = &line.entry;
+    json!({
+        "class": entry.class,
+        "seat": line.seat,
+        "rank": line.rank,
+        "seat_workspace": line.seat_workspace,
+        "workspace": entry.scope,
+        "applies_in": entry.workspace,
+        "effect": entry.effect.as_str(),
+        "from": entry.from_kind(),
+        "origin": entry.origin.as_str(),
+        "grant_id": entry.grant_id,
+        "limit": entry.limit,
+        "self_entered": entry.self_entered,
+    })
+}
+
 fn effective_payload(entry: &EffectiveEntry) -> Value {
     json!({
         "class": entry.class,
@@ -201,6 +356,23 @@ fn room_table(grants: &[GrantView]) -> Table {
             Cell::from(flags_cell(grant.self_entered)),
             Cell::from(grant.limit.clone()),
         ]);
+    }
+    table
+}
+
+/// Every line of the view, one row each, with the grouping axis as the first column.
+fn authority_table(list: &AuthorityList) -> Table {
+    let axis = Field::axis(list.by);
+    let mut fields = vec![axis];
+    fields.extend(Field::ALL.into_iter().filter(|field| *field != axis));
+    let mut table = Table::new(fields.iter().map(|field| field.column(axis)));
+    for group in &list.groups {
+        if group.lines.is_empty() {
+            table.push(fields.iter().map(|field| field.empty_cell(group)));
+        }
+        for line in &group.lines {
+            table.push(fields.iter().map(|field| field.cell(line)));
+        }
     }
     table
 }
