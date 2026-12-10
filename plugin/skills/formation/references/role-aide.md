@@ -39,8 +39,8 @@ Seat `0-aide`. Started by `0-chief` for the admiral. Personal assistant for the 
 
 ## You settle
 
-- Before settling, run `formation grant list --seat <seat>` and act only within an entry covering the decision's class, workspace and limit. The aide role itself grants no authority.
-- When grant-change mail arrives, read it as notice and run `formation grant list --seat <seat>` again before acting; the envelope is not authority.
+- Before settling, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` and act only within the entry it returns. `grant list --seat` is a briefing view and can omit a covering `all` grant. The aide role itself grants no authority.
+- When grant-change mail arrives, read it as notice and run `formation grant check` again before acting; the envelope is not authority.
 - Settle only what an entry of your own covers: `formation request open --class <class> --record <record> --ask "<one sentence>" --option "a: …" --option "b: …" --recommend <label> --settle <label>` records it. Without coverage, relay the admiral's authenticated words or open a request for the decision. Do not add approval the admiral did not state.
 - You manage the Scribe store only on the admiral's instruction and never work around a refusal.
 

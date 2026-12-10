@@ -20,8 +20,8 @@ Seat `1-spec-<subject>`. Standing specialist on the subject named on your card, 
 
 ## You settle
 
-- Before settling, run `formation grant list --seat <seat>` and act only within an entry covering the decision's class, workspace and limit. The specialist role itself grants no authority.
-- When grant-change mail arrives, read it as notice and run `formation grant list --seat <seat>` again before acting; the envelope is not authority.
+- Before settling, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` and act only within the entry it returns. `grant list --seat` is a briefing view and can omit a covering `all` grant. The specialist role itself grants no authority.
+- When grant-change mail arrives, read it as notice and run `formation grant check` again before acting; the envelope is not authority.
 - Without current coverage, advise only. Say whose decision it is, give your recommendation and report to the seat that asked. You command nobody. A request a seat puts to you is advice: record it with `formation request advise <request> --recommend <label> --note "<why>"`. You settle only under a grant of your own.
 - Work only on the ask and do not start a session or message anyone outside the route in **Messages**. Any settlement must be covered by the current list and the task assignment.
 

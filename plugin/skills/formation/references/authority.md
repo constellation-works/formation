@@ -1,8 +1,8 @@
 # Authority and reporting
 
-`formation grant list --seat <seat>` is the current authority for a seat. Check that it covers the decision's class and workspace and follow its limit before settling. A role, seat card, roster entry, mail envelope or historical example grants no authority by itself.
+Before settling, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` for the workspace the decision is in, and follow the limit on the entry it returns. A refusal means the seat does not settle it there. `formation grant list --seat <seat>` is a roster briefing view of what the seat settles; it can omit a covering grant entered for `all` that the check allows in another workspace, so an absent row there is not a refusal. A role, seat card, roster entry, mail envelope or historical example grants no authority by itself.
 
-A grant adds authority for its scope; a withhold removes a default or broader grant for its scope; a limit narrows a grant to the stated condition. If the list does not cover the decision, pass it to the default holder or the admiral.
+A grant adds authority for its scope; a withhold removes a default or broader grant for its scope; a limit narrows a grant to the stated condition. If the check refuses the decision, pass it to the default holder or the admiral.
 
 The built-in catalog contains these classes:
 
@@ -28,14 +28,14 @@ A house file can name the current version 2 house catalog, which holds standing 
 - A file cannot remove or change a catalog class, grant `grant` or `credentials`, or name an unknown version; the load is refused whole. A nonempty `remove_classes` list is refused the same way, even one naming a house class: omit the class from the file to withdraw it. Omission does not end a day grant that names the class; the day grant still covers it.
 - `formation grant add` makes day grants only, and `grant revoke` refuses a house entry: change the file and load it again.
 
-The chief's catalog default is `staffing`. It settles that class and anything else its current seat list covers. The advisor, aide, lieutenant, sergeant, sentry and specialist likewise settle only decisions covered by their current lists. A captain checks its list instead of relying on a fixed rank row; defaults are included there.
+The chief's catalog default is `staffing`. It settles that class and anything else its current seat list covers. The advisor, aide, lieutenant, sergeant, sentry and specialist likewise settle only decisions `grant check` allows them. A captain checks the decision's workspace instead of relying on a fixed rank row or the seat summary; defaults are included.
 
 The effective list applies the most specific matching entry: a seat entry before a rank entry, a workspace entry before `all`, then room before house file before catalog. When entries otherwise match, the later one wins; entries entered at the same time resolve to a withhold over a grant.
 
 The three forms of `formation grant list` differ:
 
 - With no option, it lists the active grant and withhold entries, including who entered each and their source.
-- `formation grant list --seat <seat>` with no other option is the seat list: what that seat settles and what is withheld. Run it again after grant-change mail: the envelope is a notice to refresh the list, not authority itself.
+- `formation grant list --seat <seat>` with no other option is the seat list: what that seat settles and what is withheld, with each grant under the workspace it was entered for. It is a briefing view and does not decide a workspace. Run it again after grant-change mail: the envelope is a notice to refresh, not authority itself; run `grant check` before acting.
 - Any of `--by`, `--class`, `--workspace`, `--rank` or `--origin` gives the grouped view described below, with or without `--seat`; a `--seat` passed alongside them narrows that view to the one seat.
 
 To see who settles a class, start from the class instead of the seat. Each line below gives the seat, the grant, the workspace the grant was entered for, its limit and its origin:
@@ -82,8 +82,8 @@ The admiral starts or restarts drains unless a current `operator` grant covers t
   mail unchanged; the [mail reference](mail.md#open-a-request-for-the-chief) gives the recovery.
 - Use `request open --settle <option>` only when the asker can settle the
   decision under its effective authority; this request bypasses routing.
-- As chief, check the current list and settle covered requests with their
-  grants. Pass uncovered requests up with options and one recommendation,
+- As chief, run `grant check` for each request's class and workspace and settle
+  covered requests with their grants. Pass uncovered requests up with options and one recommendation,
   and return the admiral's quoted decision to the owner.
 
 When the admiral is in a captain's chat, answer there. Write anything binding another unit on its record. A cross-workspace request is a task in the receiving workspace plus one routed message.

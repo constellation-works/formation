@@ -17,7 +17,7 @@ reports to:   <parent seat> (<session id>)
 may message:  <allowed seat names and ids>
 repair mode:  <on | off>
 attention:    <yours (no resident or seat) | standing seat <workspace>, shift <mandate id> | standing seat <workspace>, <between shifts | paused | stopped>, no shift | unit temporary owner (seat <workspace> paused, shift <mandate id> cannot act) | unit temporary owner (seat <workspace> paused, no shift) | resident <mandate id>>
-settles:      <effective classes, workspaces and limits from `formation grant list --seat <seat>`>
+settles:      <briefing: classes, workspaces and limits from `formation grant list --seat <seat>`; settle only after `formation grant check`>
 rules:        `formation rule list --seat <seat>` (<n> rules)
 handoff:      <two or three lines from the last group's summary>
 open items:   <attention counts by kind; what waits for the admiral>
