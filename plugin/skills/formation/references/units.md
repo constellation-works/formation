@@ -26,6 +26,6 @@ A role names a duty, not a model: nothing refuses a seat, renames it or changes 
 
 A lineup that registers an `attention` watch does not share that ownership with a resident or with a standing seat that still owns attention. A solo can sit beside either and registers no `attention` watch.
 
-The seat owns attention until the admiral has paused it and the live shift is paused, stopped or ended. Until then the workspace takes a solo captain or no unit, including when the asked lineup's sergeant would receive the watch. After that pause the authorized lineup is the temporary owner ([chief](role-chief.md#duties)). The captain registers the single `attention` watch and the sentry does not add a second one.
+The seat owns attention until the admiral has paused it and the live shift is paused, stopped or ended. Until then the workspace takes a solo captain or no unit, including when the asked lineup's sergeant would receive the watch. After that pause the authorized lineup is the temporary owner ([running the shift](run.md#standing-seats-and-attention-ownership)). The captain registers the single `attention` watch and the sentry does not add a second one.
 
 For older records, lead, orchestrator, implementer, resolver and watcher mean chief, captain, lieutenant, sergeant and sentry respectively.
