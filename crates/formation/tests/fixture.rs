@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use support::SpawnedChild;
 use support::process_guard::{ProcessGuard, ProcessState};
 
-/// A fixture process that stays up until the guard or the test stops it.
+/// A fixture process that stays up until the owning `SpawnedChild` stops it.
 fn sleeper() -> SpawnedChild {
     SpawnedChild::spawn(Command::new("sleep").arg("30"))
 }
