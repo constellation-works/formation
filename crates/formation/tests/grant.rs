@@ -2376,6 +2376,107 @@ fn a_workspace_filter_keeps_a_room_wide_seat_grant_as_all_for_a_chief() {
     );
 }
 
+#[test]
+fn a_chief_wildcard_grant_beating_a_workspace_rank_withhold_lists_the_evaluated_workspace() {
+    let (root, room) = setup_room();
+    chief_grant(&root, &room, "add", "0-chief", "operator", "all");
+    chief_grant(&root, &room, "withhold", "chief", "operator", "site");
+
+    // The seat-targeted grant beats the rank's `site` withhold, so `grant check` selects it in
+    // both a staffed workspace and one with no staffed seat.
+    for workspace in ["site", "elsewhere"] {
+        let checked = ok_json(&root, &check_args(&room, "0-chief", workspace), &[]);
+        assert_eq!(checked["allowed"], true, "{workspace}: {checked}");
+        assert_eq!(checked["grant_id"], 1, "{workspace}: {checked}");
+    }
+
+    // The rank withhold is a lower-precedence contender for `site`, so the list selects the row
+    // evaluated for `site`: the same grant, still entered for `all`, with `applies_in` `site`.
+    let doc = authority(
+        &root,
+        &room,
+        &[
+            "--class",
+            "operator",
+            "--workspace",
+            "site",
+            "--seat",
+            "0-chief",
+        ],
+    );
+    assert_eq!(
+        operator_lines(&doc),
+        [(
+            "0-chief".into(),
+            "all".into(),
+            "site".into(),
+            "grant".into()
+        )],
+        "{doc}"
+    );
+    assert_eq!(
+        group(&doc, "operator")["entries"][0]["grant_id"],
+        1,
+        "{doc}"
+    );
+
+    // With no contender entered for a workspace, the room-wide row stays `all`, staffed or not.
+    for workspace in ["elsewhere", "nowhere"] {
+        let doc = authority(
+            &root,
+            &room,
+            &[
+                "--class",
+                "operator",
+                "--workspace",
+                workspace,
+                "--seat",
+                "0-chief",
+            ],
+        );
+        assert_eq!(
+            operator_lines(&doc),
+            [("0-chief".into(), "all".into(), "all".into(), "grant".into())],
+            "{workspace}: {doc}"
+        );
+        assert_eq!(
+            group(&doc, "operator")["entries"][0]["grant_id"],
+            1,
+            "{doc}"
+        );
+    }
+
+    // A contender for a workspace no seat is staffed in selects that workspace's row too.
+    chief_grant(&root, &room, "withhold", "chief", "operator", "elsewhere");
+    let doc = authority(
+        &root,
+        &room,
+        &[
+            "--class",
+            "operator",
+            "--workspace",
+            "elsewhere",
+            "--seat",
+            "0-chief",
+        ],
+    );
+    assert_eq!(
+        operator_lines(&doc),
+        [(
+            "0-chief".into(),
+            "all".into(),
+            "elsewhere".into(),
+            "grant".into()
+        )],
+        "{doc}"
+    );
+    assert_eq!(
+        group(&doc, "operator")["entries"][0]["grant_id"],
+        1,
+        "{doc}"
+    );
+}
+
 fn setup_literal_all_captain_room() -> (TempRoot, String) {
     let root = TempRoot::new("FORMATION").unwrap();
     let room = root.path().join("room").to_str().unwrap().to_owned();
