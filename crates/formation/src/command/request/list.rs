@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use crate::output;
 
-/// List requests, newest first.
+/// List requests, blocking first, then newest first.
 #[derive(Args)]
 pub(super) struct List {
     /// Show open requests held by a seat or by the admiral (default: any state).
@@ -19,6 +19,9 @@ pub(super) struct List {
     /// Show activity at or after an RFC 3339 time, or settlements when using --settled-by.
     #[arg(long, value_name = "TIME")]
     since: Option<String>,
+    /// Show only requests whose asker's chief is this seat.
+    #[arg(long, value_name = "SEAT")]
+    chief: Option<String>,
 }
 
 pub(super) fn run(env: &Env, args: List, format: output::RequestFormat) -> ExitCode {
@@ -26,6 +29,7 @@ pub(super) fn run(env: &Env, args: List, format: output::RequestFormat) -> ExitC
         waiting: args.waiting,
         settled_by: args.settled_by,
         since: args.since,
+        chief: args.chief,
     });
     request::exec(env, cmd, |result| output::request(result, format))
 }

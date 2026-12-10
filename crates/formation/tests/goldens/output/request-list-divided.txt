@@ -1,0 +1,3 @@
+ID                                          STATE  HOLDER       CHIEF        CLASS   ASK                      OPTIONS         RECOMMEND
+<web request>  open   0-chief-web  0-chief-web  design  Break the public route?  a: Yes | b: No  a
+<app request>  open   0-chief-app  0-chief-app  design  Keep the shared client?  a: Yes | b: No  a

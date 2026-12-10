@@ -3158,3 +3158,86 @@ fn assert_table_width(text: &str, width: usize, lines: usize) {
         assert!(UnicodeWidthStr::width(line) <= width, "{line}");
     }
 }
+
+/// With two chiefs `request list` names each asker's chief and lists the blocking request first,
+/// though it was opened last.
+#[cfg(unix)]
+#[test]
+fn request_list_with_two_chiefs() {
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.path().join("trial");
+    let room = room.to_str().unwrap();
+    let roster = br#"{"version":2,"routes":[],"seats":[
+        {"name":"0-chief-app","role":"chief","host":"headless"},
+        {"name":"0-chief-web","role":"chief","host":"headless"},
+        {"name":"app-captain","role":"captain","host":"headless",
+         "workspace":"app","reports_to":"0-chief-app"},
+        {"name":"web-captain","role":"captain","host":"headless",
+         "workspace":"web","reports_to":"0-chief-web"}
+    ]}"#;
+    for seat in ["0-chief-app", "0-chief-web", "app-captain", "web-captain"] {
+        let out = run(&["mail", "join", seat, "--room", room], b"");
+        assert!(out.status.success(), "{out:?}");
+    }
+    let out = run(&["roster", "apply", "--room", room], roster);
+    assert!(out.status.success(), "{out:?}");
+    let mut ids = Vec::new();
+    for (seat, ask, blocking) in [
+        ("app-captain", "Keep the shared client?", false),
+        ("web-captain", "Break the public route?", true),
+    ] {
+        let mut args = vec![
+            "request",
+            "open",
+            "--room",
+            room,
+            "--as",
+            seat,
+            "--json",
+            "--class",
+            "design",
+            "--record",
+            "reviewed-change",
+            "--ask",
+            ask,
+            "--option",
+            "a: Yes",
+            "--option",
+            "b: No",
+            "--recommend",
+            "a",
+        ];
+        if blocking {
+            args.push("--blocking");
+        }
+        let out = run(&args, b"");
+        assert!(out.status.success(), "{out:?}");
+        let opened: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        ids.push(opened["id"].as_str().unwrap().to_owned());
+    }
+    let normalize = |text: &str| {
+        text.replace(&ids[0], "<app request>")
+            .replace(&ids[1], "<web request>")
+    };
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command
+        .args(["request", "list", "--room", room])
+        .env("NO_COLOR", "1");
+    let output = support::on_terminal_sized(command, 140);
+    assert!(output.status.success(), "{}", output.stderr);
+    goldens
+        .check(
+            "output/request-list-divided.txt",
+            &normalize(&output.stdout),
+        )
+        .unwrap();
+    let chief = run(
+        &["request", "list", "--room", room, "--chief", "0-chief-app"],
+        b"",
+    );
+    assert!(chief.status.success(), "{chief:?}");
+    let rows = String::from_utf8(chief.stdout).unwrap();
+    assert_eq!(rows.lines().count(), 1, "{rows}");
+    assert!(rows.contains(&ids[0]), "{rows}");
+}

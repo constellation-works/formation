@@ -76,6 +76,12 @@ formation request settle <request> --option b --note 'Keep them separate'
 
 You can also answer in chat. The chief then records your answer with its source.
 
+`request list` puts blocking requests first, newest first within each group. When the room has more than one chief, it adds a `CHIEF` column after `HOLDER`: the chief of the division the asker belongs to, read from the roster, so you know whose chat holds the context. `--chief <seat>` lists only the requests whose asker's chief is that seat, and combines with `--waiting`, `--settled-by` and `--since`. With one chief there is no `CHIEF` column, and `--chief` names that chief. An asker the roster no longer places under any chief shows `-`.
+
+```sh
+formation request list --waiting admiral --chief 0-chief-web
+```
+
 Authority comes from a built-in catalog: captains ship and land, the chief staffs, and design, breaking changes, direction, releases and operator actions stay yours. Credentials and grants are never delegated. A grant widens that for the day:
 
 ```sh

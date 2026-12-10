@@ -1,6 +1,7 @@
 //! Room-scoped requests, advice, delegated settlements and routing.
 
 mod change;
+mod list;
 mod rule;
 
 use cw_base::Error;
@@ -44,6 +45,8 @@ pub struct Filter {
     pub settled_by: Option<String>,
     /// Inclusive lower bound on activity time, in RFC 3339.
     pub since: Option<String>,
+    /// Chief whose division's requests to show: the asker's chief, from the roster.
+    pub chief: Option<String>,
 }
 
 /// One write to the room's request records.
@@ -112,8 +115,26 @@ pub enum Command<'a> {
 pub enum Outcome {
     /// A single stored request.
     Record(Box<Request>),
-    /// All requests matching a list query.
+    /// Requests carried from another room.
     List(Vec<Request>),
+    /// The requests matching a list query.
+    Listing(Listing),
+}
+
+/// The requests a list query matched, blocking ones first.
+pub struct Listing {
+    /// The matching requests.
+    pub rows: Vec<Listed>,
+    /// Whether the roster has more than one chief, so a request's chief is worth showing.
+    pub by_chief: bool,
+}
+
+/// A listed request with the chief of its asker's division.
+pub struct Listed {
+    /// The stored request.
+    pub request: Request,
+    /// Chief of the asker's division; none when the roster places the asker under no chief.
+    pub chief: Option<String>,
 }
 
 struct RequestApp<'a>(std::marker::PhantomData<&'a ()>);
@@ -146,14 +167,7 @@ impl<'a> App for RequestApp<'a> {
             Command::Carry(from) => change::carry(ctx, &from).map(Outcome::List),
             Command::List(filter) => {
                 let snapshot = read_snapshot(ctx)?;
-                let filter = rule::ListFilter::parse(filter)?;
-                let records = list_snapshot(&snapshot)?;
-                Ok(Outcome::List(
-                    records
-                        .into_iter()
-                        .filter(|request| filter.matches(request))
-                        .collect(),
-                ))
+                list::read(&snapshot, filter).map(Outcome::Listing)
             }
             Command::Show(id) => {
                 let snapshot = read_snapshot(ctx)?;
@@ -166,7 +180,7 @@ impl<'a> App for RequestApp<'a> {
     fn target(out: &Outcome) -> Option<String> {
         match out {
             Outcome::Record(request) => Some(request.id.clone()),
-            Outcome::List(_) => None,
+            Outcome::List(_) | Outcome::Listing(_) => None,
         }
     }
 }
