@@ -1598,7 +1598,7 @@ fn a_withdrawn_house_class_with_a_day_grant_has_no_default_holder_in_the_class_v
 
     let doc = authority(&root, &room, &["--by", "class"]);
     let wording = group(&doc, "wording");
-    assert_eq!(wording["default_holder"], Value::Null, "{doc}");
+    assert_eq!(wording.get("default_holder"), Some(&Value::Null), "{doc}");
     assert_eq!(wording["entries"].as_array().unwrap().len(), 1, "{doc}");
     assert_eq!(wording["entries"][0]["effect"], "grant", "{doc}");
     assert_eq!(wording["entries"][0]["origin"], "room", "{doc}");
