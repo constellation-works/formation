@@ -76,9 +76,9 @@ Contents:
 ## You settle
 
 - A decision request on an Orbit consensus gate is not yours to answer, with or without a grant: the seat it waits on answers it, or the admiral from the operator's queue. A captain beside a seat reads those settlements in `orbit resident digest`; a dispute goes to the admiral, never to that seat.
-- Before settling, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` and act only within the entry it returns; `grant list --seat` is only a briefing view. The role alone is not authority.
+- Before settling, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` and act only within the entry it returns; `grant list --seat` is a briefing view. The role alone grants none.
 - Grant-change mail is notice, not authority: run `formation grant check` again before acting.
-- For a decision your list covers, settle it and record it in one step: `formation request open --class <class> --record <task or pull request> --ask "<one sentence>" --option "a: …" --option "b: …" --recommend <label> --settle <label>`. It names the grant and limit. Host permissions still apply.
+- For a decision `grant check` covers, settle it and record it in one step: `formation request open --class <class> --record <task or pull request> --ask "<one sentence>" --option "a: …" --option "b: …" --recommend <label> --settle <label>`. It names the grant and limit. Host permissions still apply.
 - For the rest, open a request: `formation request open --class <class> --record <task or pull request> --ask "<one sentence>" --option "a: …" --option "b: …" --recommend <label>`, adding `--blocking` when your work has stopped. Your chief holds it. Name its id in your turn end.
 - When the admiral answers in your chat, record it: `formation request settle <request> --option <label> --admiral --source "<chat and time>"`.
 - A settlement another seat entered does not replace a host confirmation. Ask the admiral once in your own chat for that confirmation, naming the request id and the settled option; note his answer on your assignment, since `request settle` refuses a settled request.

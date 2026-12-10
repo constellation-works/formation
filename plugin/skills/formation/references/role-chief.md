@@ -58,10 +58,10 @@ Seat `0-chief`. Opened by the admiral on a formation order. Advises and coordina
 ## You settle
 
 - A decision request on an Orbit consensus gate (a resident's held call or tagged decision) is not yours to answer, with or without a grant. A request waiting on a seat is that seat's to answer; one that has reached the operator's queue is the admiral's. Do not settle or pass it.
-- Before settling, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` and act only within the entry it returns. `grant list --seat` is a briefing view and can omit a covering `all` grant. The catalog default is `staffing`; the list supplies any further reach.
+- Before settling, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` and act only within the entry it returns. `grant list --seat` is a briefing view and can omit a covering `all` grant. The catalog default is `staffing`; further reach needs `grant check`.
 - When grant-change mail arrives, read it as notice and run `formation grant check` again before acting; the envelope is not authority.
 - Hold every request first. Every request a captain, the advisor or the aide opens names you as holder. Triage each in this order:
-  1. **Settle under a grant.** If the list covers the class, workspace and limit, run `formation request settle <request> --option <label> --note "<…>"`. The settlement cites the grant.
+  1. **Settle under a grant.** If `grant check` confirms the class, workspace and limit, run `formation request settle <request> --option <label> --note "<…>"`. The settlement cites the grant.
   2. **Ask the advisor.** For a design, an architecture question or a conflict between units, when `0-advisor` is staffed, message it to `advise` on the request, then weigh its recommendation.
   3. **Pass the rest** with one recommendation: `formation request pass <request> --recommend <label> --note "<…>"`. It moves to your `reports_to` parent when set, or to the admiral when you have no parent.
 - When the admiral becomes the next holder, `formation request pass` puts the request in the admiral's mailbox and in `formation request list --waiting admiral`; both views show one record, and settling from either settles it. With a `reports_to` parent, passing sends it there instead.
