@@ -4,11 +4,11 @@ owner: claude
 created_date: 2026-12-10
 updated_date: 2026-12-10
 last_validated: 2026-12-10
-status: Draft
+status: Accepted
 feature: seat-card
 doc_role: overview
-stage: designing
-next: The operator reads the design and approves or changes it; nothing is built before that.
+stage: building
+next: Build stage 1: roster version 3, the card record, `card set` and `card show`.
 type: design
 summary: The chief files a seat's hand-written card lines to the room once, one command prints the whole card with the room's own values read live, and a session takes its seat from one typed line.
 tags: [seat-card]
@@ -19,7 +19,7 @@ related_artifacts: []
 
 # Formation — Seat card from the room
 
-This is a proposal. Nothing in it is built, and the operator has not approved it.
+The operator approved this design on 2026-12-10. Nothing here is built.
 
 A seat card is the first message of every seat: who it is, where it works, whom it reports to, what it may settle and what it is ordered to do. Today the chief fills it by hand and somebody pastes it. This design keeps the card's structure and moves it into the room. The chief files the lines only it knows, once. `formation card show <seat>` prints the whole card, taking every value the room already holds from the room at that moment. A session takes its seat from one typed line, `formation seat <seat> <room>`, on Claude, Codex or Antigravity.
 

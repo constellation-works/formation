@@ -4,7 +4,7 @@ owner: claude
 created_date: 2026-12-10
 updated_date: 2026-12-10
 last_validated: 2026-12-10
-status: Draft
+status: Accepted
 feature: seat-card
 doc_role: design
 type: design
@@ -19,7 +19,7 @@ related_artifacts: []
 
 [Overview](1_overview.md) · [Decisions](4_decisions.md)
 
-This is a proposal: it describes the mechanism as it would be built, and nothing here exists yet. It covers the card's lines, the roster fields a card reads, the record, two commands, write authority and how a session obtains its card. It leaves the grant and rule lists and mail delivery as they are.
+The operator approved this design on 2026-12-10. It describes the mechanism as it will be built, and nothing here exists yet. It covers the card's lines, the roster fields a card reads, the record, two commands, write authority and how a session obtains its card. It leaves the grant and rule lists and mail delivery as they are.
 
 The roster change in [§2](#2-the-roster-and-the-record) comes from the other draft written for this design, formation pull request 445. This draft first left five card values to be typed by hand, because the room held none of them. The other draft put them in the roster, and that part is folded in here.
 

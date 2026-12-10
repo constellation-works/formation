@@ -51,7 +51,7 @@ of its own, mapped here once. Stage and next step are on the
 | | [admiral-seat](../admiral-seat/1_overview.md) | The admiral as a member of every room, with a mailbox | 2026-11-27 |
 | | [role-reference](../role-reference/1_overview.md) | One skill in which each role reads one reference; the seat card | 2026-11-27 |
 | | [seat-folder](../seat-folder/1_overview.md) | A folder in the room for the files a seat keeps between turns | 2026-11-27 |
-| | [seat-card](../seat-card/1_overview.md) | A seat's card printed from the room: the chief's lines filed once, the room's values read live, one typed line to take a seat (proposal) | 2026-12-10 |
+| | [seat-card](../seat-card/1_overview.md) | A seat's card printed from the room: the chief's lines filed once, the room's values read live, one typed line to take a seat (approved, not built) | 2026-12-10 |
 | Who may decide | [delegated-authority](../delegated-authority/1_overview.md) | Authority as a record the admiral changes with one command, and the list of what no seat may settle | 2026-11-27 |
 | | [rule-catalog](../rule-catalog/1_overview.md) | The admiral's standing directions as typed rules beside grants; stage 1 shipped, stages 2 and 3 are future work | 2026-12-07 |
 | | [seat-home](../seat-home/1_overview.md) | A standing launch folder per rank and workspace, with permission, MCP and instruction files rendered from the house catalog (approved, not built) | 2026-12-08 |
