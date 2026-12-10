@@ -2,7 +2,9 @@
 
 Keep the chief, aide and captains in the existing user-owned desktop chats the admiral assigned. A headless captain or aide is possible when the admiral requests one. A collaboration subagent is a child of its spawning session. Record which type each seat actually is. Creating a new sidebar chat requires the admiral’s explicit request for a new chat. A missing desktop seat stays unstaffed until bound or explicitly created.
 
-Use these Codex defaults when staffing a seat or calling in reinforcement. An explicit assignment from the admiral takes precedence.
+Resolve each seat’s model and reasoning effort from the admiral’s order (keyed by role), then the house line-up, then the Codex example line-up below. Nothing refuses, renames or ranks a seat because of its model. If the host cannot give the named model or effort, or no model is resolved for the seat, report the gap before staffing the seat and substitute nothing.
+
+### Codex example line-up
 
 | Rank | Model | Reasoning effort |
 |---|---|---|
@@ -11,7 +13,7 @@ Use these Codex defaults when staffing a seat or calling in reinforcement. An ex
 | Lieutenant | Sol | Medium |
 | Sergeant | Terra | Medium for routine work, high for a difficult repair |
 
-For authorized headless work, resolve the rank to an available model ID and pass the model and effort explicitly to `spawn_agent`. Use `fork_turns="none"` when the host requires a fresh fork for overrides. This applies when the chief spawns a reinforcement on a captain’s behalf as well. If the requested model or effort is unavailable, report the gap before staffing the seat. Ranks without a listed default inherit the configured model and effort unless the admiral assigns them.
+For authorized headless work, resolve the model named for the seat to an available model ID and pass the model and effort explicitly to `spawn_agent`. Use `fork_turns="none"` when the host requires a fresh fork for overrides. This applies when the chief spawns a reinforcement on a captain’s behalf as well. If the requested model or effort is unavailable, or no model is named in the order, house line-up or example line-up, report the gap before staffing the seat and substitute nothing.
 
 - On its first turn, every Codex desktop seat retitles its own chat to the `title` on its seat card (`<seat>: <short role or scope>`) using the host's chat-title tool (such as the local `codex-app-tools` MCP server) when exposed. A subagent or headless session with no sidebar chat skips this; a desktop seat whose host exposes no rename tool leaves the title untouched and notes it once to its parent or the admiral.
 - Start with `spawn_agent`, giving each child a task name and the one-line seat message (`formation seat <seat> <room>`) as its first message (the seat prints its card with `formation card show <seat> --room <room>` to read its role, record, authority briefing, routes and reader). A fresh fork needs the seat line too.

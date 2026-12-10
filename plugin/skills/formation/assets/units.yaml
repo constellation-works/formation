@@ -1,19 +1,17 @@
-# Ranks fix a session's model and effort, not its duty. A unit is one workspace's line-up.
-# Claude-specific defaults are labeled. Codex rank defaults and admiral overrides: references/provider-codex.md.
+# A rank names a duty. A unit is one workspace's line-up.
+# Example line-ups (used when neither the order nor the house file names a model) live in line_up_example below and references/provider-*.md.
 talks_to_admiral: [chief, aide, captain]
 
 once:                        # staffed once, whatever the units
   chief:
     name: 0-chief            # the session the admiral opens
-    claude_model: its own           # Fable or Opus
-    claude_effort: high             # a child's effort is clamped to this
     role: references/role-chief.md
     record:
       title: "[orchestration]: formation <units> - <family>"
       tags: [orchestration, formation-day]
       crew: the chief's
       filed_by: chief
-  advisor:                   # optional, one or more, each started on first need; model is a house choice
+  advisor:                   # optional, one or more, each started on first need
     name: "0-advisor-{n}"      # n counts from 1; one advisor is 0-advisor-1
     started_by: chief        # or opened directly by the admiral
     claude_detach: true
@@ -27,8 +25,6 @@ once:                        # staffed once, whatever the units
       filed_by: whoever starts it; an advisor with no card files its own
   aide:
     name: 0-aide
-    claude_model: haiku
-    claude_effort: high
     started_by: chief
     claude_detach: true
     role: references/role-aide.md
@@ -36,8 +32,6 @@ once:                        # staffed once, whatever the units
     record: none             # agent notes under its own author name
   specialist:                # one per subject the admiral names; none by default
     name: "1-spec-{subject}"
-    claude_model: sonnet            # unless the admiral names another
-    claude_effort: medium
     started_by: chief
     claude_detach: true             # it reports to nobody; it answers the session that asked
     asked_by: [chief, captain, lieutenant]   # a lieutenant only when its captain passed it the id
@@ -47,8 +41,6 @@ once:                        # staffed once, whatever the units
 ranks:
   captain:
     name: "{ws}-0-capt"
-    claude_model: opus
-    claude_effort: high
     started_by: chief
     claude_detach: true             # the admiral drives it; without the detach every turn would wake the chief
     reports_to: chief        # questions, blockers and results; the admiral directly when the admiral is in its chat
@@ -63,8 +55,6 @@ ranks:
     scribe_on: no            # captains are not switched on; /scribe on is the admiral's, per session
   lieutenant:
     name: "{ws}-1-lt"        # a reinforcement is {ws}-1-lt2
-    claude_model: opus
-    claude_effort: medium
     started_by: captain
     claude_detach: false            # its turn end is the result the captain waits for
     reports_to: captain
@@ -77,8 +67,6 @@ ranks:
       crew: its own, set when it claims
   sergeant:
     name: "{ws}-1-sgt"
-    claude_model: sonnet
-    claude_effort: medium
     started_by: captain
     claude_detach: true
     reports_to: captain      # by message, only for a decision or input
@@ -89,8 +77,6 @@ ranks:
       crew: its own, set when it claims
   sentry:
     name: "{ws}-1-sentry"
-    claude_model: haiku             # always; Sonnet named in a duo means a sergeant
-    claude_effort: medium
     started_by: captain   # or the explicitly assigned Codex parent
     claude_detach: true
     reports_to: sergeant     # the captain in a duo; by message, only on a change
@@ -105,6 +91,16 @@ units:                       # each has exactly one captain
   trio: [captain, sergeant, sentry]             # steady traffic
   squad: [captain, lieutenant, sergeant, sentry]   # the most demanding work
   squad_repair_off: [captain, lieutenant, sergeant]   # a squad where a drain runs with --auto-fix: the sergeant receives the watches
+
+# Example Claude line-up (suggests when neither the order nor the house file names a model; binds no role):
+line_up_example:
+  chief: {model: its own, effort: high}       # Fable or Opus; a child's effort is clamped to its parent's
+  aide: {model: haiku, effort: high}
+  specialist: {model: sonnet, effort: medium}
+  captain: {model: opus, effort: high}
+  lieutenant: {model: opus, effort: medium}
+  sergeant: {model: sonnet, effort: medium}
+  sentry: {model: haiku, effort: medium}
 
 reinforcements:              # a captain asks the chief for a rank, never for a second unit
   chief_approves: the squad line-up plus one more lieutenant, per workspace
