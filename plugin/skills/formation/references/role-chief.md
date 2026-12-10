@@ -6,7 +6,6 @@ Contents:
 - [First turn](#first-turn)
 - [Duties](#duties)
 - [Advisors](#advisors)
-  - [Round](#round)
 - [You settle](#you-settle)
 - [Messages](#messages)
 - [Record](#record)
@@ -54,34 +53,8 @@ Contents:
 
 Your advisors are the `0-advisor-<n>` seats on the roster; `formation roster show` names them. Address one by the name the roster gives, never from memory.
 
-- **Staffing.** Start an advisor on first need, or the admiral opens one. Each has its own record, reports to you, and messages only you. There is no limit, and each needs a reason: an ask that would wait behind another, or a round. Name it `0-advisor-<n>`, counted from 1 (one advisor is `0-advisor-1`).
-- **Queue.** An advisor takes asks one at a time, and one marked `now` goes first.
-
-| The ask | Goes to |
-| --- | --- |
-| A follow-up on an advisor's prior answer or draft | That advisor. Its record holds the thread |
-| A new ask | An advisor that answered all asks sent to it, or else the one with the fewest open asks |
-| A second reading of a draft design | An advisor other than its writer |
-| A design the admiral wants several drafts of | A round (below) |
-
-A subject that several units keep asking about is a specialist's. An advisor is not tied to a subject.
-
-### Round
-
-A round gives one design task to two or more advisors, each writing alone. Read every draft in full, choose one and fold in the best of the others; the admiral approves or sends that document back. Only the admiral orders a round; never start one unasked, as it costs the design once per advisor. Order each advisor in one line: the task, `round` and its letter.
-
-| Step | Rule |
-| --- | --- |
-| The brief | The task's description and acceptance criteria are the whole brief. The order adds a letter and nothing else |
-| A later addition | Goes to every advisor in the round at once, in the same words |
-| Where each writes | Its own worktree and its own branch, `design/<task>-<letter>`, as a draft pull request whose title and body name no seat and no model |
-| What each may read | The task, the code and its own earlier work. Not another letter's branch, worktree or pull request, and not comments on the task about the round |
-| Where it reports | The pull request number comes to you by message. Nothing about the design is written on the task until you have picked a document |
-| When you compare | Once every letter answers the same questions. If an addition reached one letter late, wait for it |
-| What the admiral sees | One request of class `design` with two options: approve the document you chose, or send it back. Say in it if you run on the same model as any writer in the round |
-| After the pick | The approved document goes to that repository's captain to land. Close each other draft with one line naming what you folded in. Advisors may then read each other's drafts |
-
-Nothing locks a round's independence: every seat runs as one user and can read every worktree. A commit trailer and a design doc's `owner` line name the model family, so a round across models is not blind to anyone reading the commits.
+- **Staffing.** Start on first need or admiral order. Each has its own record, reports to you, and messages only you. No limit; give each a reason: an ask that would wait behind another or a round. Name `0-advisor-<n>`, counting from 1 (`0-advisor-1` is one advisor).
+- **Queue.** An advisor takes asks one at a time, and one marked `now` goes first. See [running the shift](run.md#advisors-and-design-rounds) for the routing table and design-round rules.
 
 ## You settle
 
