@@ -25,9 +25,10 @@ def violations(source):
 
 class SourceStyleCases(unittest.TestCase):
     def test_mod_block(self):
-        # STD-12@10 R12: a run of `mod x;` declarations takes no blank line.
+        # STD-12@11 R12: a run of `mod x;` declarations takes no blank line.
         self.assertEqual(violations("mod a;\nmod b;\nmod c;\n\nfn f() {}"), [])
         self.assertEqual(violations("mod a;\n/// B\n#[cfg(test)]\nmod b;\n\nfn f() {}"), [])
+        self.assertEqual(violations("mod a;\nmod b;\n\n#[cfg(test)]\nmod tests;"), [])
         self.assertEqual(violations("mod a;\n/* B\n\n/* nested */\n\n*/\nmod b;"), [])
         for source in ("mod a;\n\nmod b;", "mod a;\n\n\nmod b;", "mod a;\n\n/// B\nmod b;"):
             result = violations(source)
