@@ -15,6 +15,7 @@ use crate::composition::Caller;
 pub(crate) struct AuditAction {
     command: &'static str,
     inputs: BTreeMap<String, AuditInput>,
+    on_success: BTreeMap<String, AuditInput>,
 }
 
 impl AuditAction {
@@ -25,21 +26,33 @@ impl AuditAction {
         Self {
             command,
             inputs: BTreeMap::from_iter(inputs.map(|(name, value)| (name.to_owned(), value))),
+            on_success: BTreeMap::new(),
         }
+    }
+
+    /// Replace a recorded input once the command succeeds, for a value the command itself
+    /// confirmed. A failed command keeps the evidence it started with.
+    #[must_use]
+    pub(crate) fn confirmed_on_success(mut self, name: &'static str, value: AuditInput) -> Self {
+        self.on_success.insert(name.to_owned(), value);
+        self
     }
 }
 
 pub(super) struct AuditGuard<'a> {
     store: &'a Store,
     event: AuditEvent,
+    on_success: BTreeMap<String, AuditInput>,
     start: Instant,
 }
 
 impl<'a> AuditGuard<'a> {
-    pub(super) fn new(store: &'a Store, action: AuditAction, ctx: &Ctx<'_>) -> Self {
+    pub(super) fn new(store: &'a Store, mut action: AuditAction, ctx: &Ctx<'_>) -> Self {
+        let on_success = std::mem::take(&mut action.on_success);
         Self {
             store,
             event: event(ctx, action, (ctx.clock)()),
+            on_success,
             start: Instant::now(),
         }
     }
@@ -49,6 +62,9 @@ impl<'a> AuditGuard<'a> {
             Ok(target) => {
                 self.event.status = AuditStatus::Success;
                 self.event.target = target;
+                if let Some(inputs) = &mut self.event.inputs {
+                    inputs.append(&mut self.on_success);
+                }
             }
             Err(code) => self.event.error_code = Some(code.into()),
         }

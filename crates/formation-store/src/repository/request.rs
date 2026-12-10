@@ -91,6 +91,26 @@ impl RequestMut<'_> {
         .get(id)
     }
 
+    /// The requests on `record` whose settlement stands, newest settlement first.
+    ///
+    /// A reopened request is open again, so its withdrawn settlement is not among them.
+    pub fn standing_rulings(&self, record: &str) -> Result<Vec<Request>, Error> {
+        let query = format!(
+            "SELECT {} FROM room_request WHERE record = ? AND settlement IS NOT NULL",
+            COLUMNS
+        );
+        let mut statement = self.conn.prepare(&query).map_err(error::sql)?;
+        let mut rulings = statement
+            .query_map([record], decode)
+            .map_err(error::sql)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(error::sql)?;
+        rulings.sort_by(|left, right| {
+            (settled_at(right), &right.id).cmp(&(settled_at(left), &left.id))
+        });
+        Ok(rulings)
+    }
+
     /// Insert a new request. An existing request with the same identifier is never replaced.
     pub fn insert(&self, request: &Request) -> Result<(), Error> {
         let (holder, settlement) = state_parts(&request.state)?;
@@ -152,6 +172,13 @@ impl RequestMut<'_> {
             return Err(error::sql(SqlError::QueryReturnedNoRows));
         }
         Ok(())
+    }
+}
+
+fn settled_at(request: &Request) -> Option<OffsetDateTime> {
+    match &request.state {
+        RequestState::Settled(settlement) => Some(settlement.at),
+        RequestState::Open { .. } => None,
     }
 }
 

@@ -37,6 +37,10 @@ pub(super) struct Open {
     /// Open and settle with this option under your own authority.
     #[arg(long, value_name = "LABEL")]
     settle: Option<String>,
+    /// Open anyway, as a follow-up, when the record already has a ruling: name the request the
+    /// refusal prints.
+    #[arg(long, value_name = "REQUEST")]
+    after: Option<String>,
 }
 
 pub(super) fn run(
@@ -56,6 +60,7 @@ pub(super) fn run(
             workspace: args.workspace,
             binds: args.binds,
             settle: args.settle,
+            after: args.after,
         }),
         queue,
     };

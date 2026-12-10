@@ -49,6 +49,16 @@ pub(super) enum Failure {
         "room-wide binding `all` cannot be settled by a seat; ask the admiral or open a request naming each bound workspace"
     )]
     RoomWideBinding,
+    #[error(
+        "record {record:?} already has a ruling: {ruling}; open with `--after {id}` to follow it up"
+    )]
+    RulingExists {
+        record: String,
+        id: String,
+        ruling: String,
+    },
+    #[error("`--after` names a request to follow up, and this record has no standing ruling")]
+    NoRulingToFollow,
     #[error("`--note` on a pass requires `--recommend <option>`")]
     NoteRequiresRecommendation,
     #[error("invalid `--since` {0:?}; use an RFC 3339 timestamp with an offset")]
@@ -92,6 +102,8 @@ impl From<Failure> for Error {
             Failure::UnknownOption(..) => "unknown_option",
             Failure::UnknownWorkspace(..) => "unknown_workspace",
             Failure::RoomWideBinding => "room_wide_binding",
+            Failure::RulingExists { .. } => "ruling_exists",
+            Failure::NoRulingToFollow => "invalid_after",
             Failure::NoteRequiresRecommendation => "note_requires_recommendation",
             Failure::InvalidSince(_) => "invalid_since",
         };
@@ -265,6 +277,55 @@ fn check_workspace(known: &BTreeSet<&str>, requested: String) -> Result<String, 
         .map(|name| format!(", `{name}`"))
         .collect::<String>();
     Err(Failure::UnknownWorkspace(requested, names).into())
+}
+
+/// Refuse an open on a record that already has a standing ruling, unless `after` names the
+/// newest one. `rulings` is newest first.
+///
+/// Naming a request when nothing stands is invalid input, not a ruling that exists.
+pub(super) fn follow_rulings(
+    record: &str,
+    rulings: &[Request],
+    after: Option<&str>,
+) -> Result<(), Error> {
+    let Some(newest) = rulings.first() else {
+        return match after {
+            Some(_) => Err(Failure::NoRulingToFollow.into()),
+            None => Ok(()),
+        };
+    };
+    if after == Some(newest.id.as_str()) {
+        return Ok(());
+    }
+    Err(Failure::RulingExists {
+        record: record.to_owned(),
+        id: newest.id.clone(),
+        ruling: describe_ruling(newest),
+    }
+    .into())
+}
+
+fn describe_ruling(request: &Request) -> String {
+    let RequestState::Settled(settlement) = &request.state else {
+        return format!("request `{}`", request.id);
+    };
+    let text = request
+        .options
+        .iter()
+        .find(|option| option.label == settlement.option)
+        .map_or(String::new(), |option| format!(" ({})", option.text));
+    let at = settlement
+        .at
+        .format(&Rfc3339)
+        .unwrap_or_else(|_| settlement.at.unix_timestamp().to_string());
+    let mut line = format!(
+        "request `{}` settled by `{}` with option `{}`{text} at {at}",
+        request.id, settlement.seat, settlement.option,
+    );
+    if let Some(note) = &settlement.note {
+        line.push_str(&format!(", noting {note:?}"));
+    }
+    line
 }
 
 pub(super) fn require_request(id: &str, record: Option<Request>) -> Result<Request, Error> {

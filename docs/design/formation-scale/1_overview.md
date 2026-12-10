@@ -8,7 +8,7 @@ status: Accepted
 feature: formation-scale
 doc_role: overview
 stage: building
-next: "Build the rest of stage 4: settlement mail to every bound unit, ruling_exists on open, and carry-over to the asker's division chief. Then the chief-scoped roster apply; the house file's division names are the operator's."
+next: "Build the rest of stage 4: settlement mail to every bound unit and carry-over to the asker's division chief. Then the chief-scoped roster apply; the house file's division names are the operator's."
 type: design
 summary: A shift takes any number of advisors and chiefs. Captains are segmented into divisions, each under a chief; the chiefs are peers and each talks to the admiral; a design can go to several advisors as a round; and no role is tied to a model.
 tags: [formation-scale]
@@ -84,7 +84,7 @@ and the cross-division path (§6.2). The rest is not built, and the last column 
 | Who the admiral hears from, and his one list | [2_design.md §4](2_design.md#4-who-the-admiral-hears-from) | Skill and code; built. The chief's presentation is in `role-chief.md`; the list's `CHIEF` column and `--chief` filter are in code |
 | The growth path past the span of chiefs | [2_design.md §4](2_design.md#past-the-span-of-chiefs) | Not built |
 | Grants and the house file per division | [2_design.md §5](2_design.md#5-grants-and-the-house-file) | Reach in `grant/rule.rs`: built. The day-grant rule in `role-chief.md`: built. Standing division names in the house file: not built |
-| Requests inside a division and across two | [2_design.md §6](2_design.md#6-requests) | `request/`. Inside a division: built (the `chief_ambiguous` refusal). Across two: `--binds`, the covering grant in every bound workspace and the advise path are built. Not built: settlement mail to every bound unit (§6.3), `ruling_exists` (§6.4), carry-over to the asker's division chief (§6.5) |
+| Requests inside a division and across two | [2_design.md §6](2_design.md#6-requests) | `request/`. Inside a division: built (the `chief_ambiguous` refusal). Across two: `--binds`, the covering grant in every bound workspace and the advise path are built. `ruling_exists` and `--after` on open (§6.4) are built. Not built: settlement mail to every bound unit (§6.3), carry-over to the asker's division chief (§6.5) |
 | Room, roster, mail, watches, records | [2_design.md §7](2_design.md#7-one-room) | Skill: built in `mail.md`, `role-chief.md`, `start.md` and `close-out.md`. Chief-scoped roster apply in `roster/`: not built |
 | Start and close-out | [2_design.md §8](2_design.md#8-start-and-close-out) | Skill; built in `start.md` ("A divided start") and `close-out.md` ("A divided close") |
 | No role bound to a model | [2_design.md §9](2_design.md#9-no-role-is-bound-to-a-model) | Skill and docs; built |
