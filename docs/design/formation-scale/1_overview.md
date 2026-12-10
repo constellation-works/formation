@@ -50,8 +50,11 @@ fifty. What breaks first is the fan-out between captains through one seat.
 
 The code already allows several chiefs in one room. Any seat with role `chief` may mail the
 admiral, and a chief's request passes to him (`crates/formation-core/src/app/mail/send.rs`,
-`crates/formation-core/src/app/request/rule.rs`). Grants and the request carry-over still
-assume one chief.
+`crates/formation-core/src/app/request/rule.rs`). Grants already follow a chief's division:
+`reach` in `crates/formation-core/src/app/grant/rule.rs` derives a chief's reach from the
+reporting chain, and the grant views list it (see [2_design.md §5](2_design.md#5-grants-and-the-house-file)).
+The request carry-over (`carry` in `crates/formation-core/src/app/request/change.rs`) still
+assumes one chief.
 
 ## 2. Core Concepts
 
@@ -66,16 +69,18 @@ assume one chief.
 
 ## 3. At a Glance
 
-Nothing here is built. The last column says whether a part is skill text or code.
+The last column says whether a part is skill text or code. The chief's reach in grants, the
+`commands:` line on a chief's card and the `CHIEF` column and filter on the request list are
+built. Everything else here is not.
 
 | Concern | Section | Change |
 |---|---|---|
 | Naming, staffing and routing for advisors | [2_design.md §1](2_design.md#1-advisors) | Skill |
 | A round between advisors | [2_design.md §2](2_design.md#2-a-design-round) | Skill |
 | Divisions, peer chiefs, the opening chief, the order and seat names | [2_design.md §3](2_design.md#3-divisions) | Skill |
-| Who the admiral hears from, and his one list | [2_design.md §4](2_design.md#4-who-the-admiral-hears-from) | Skill and the request list |
+| Who the admiral hears from, and his one list | [2_design.md §4](2_design.md#4-who-the-admiral-hears-from) | Skill; the request list's `CHIEF` column and filter are built |
 | The growth path past the span of chiefs | [2_design.md §4](2_design.md#past-the-span-of-chiefs) | Not built |
-| Grants and the house file per division | [2_design.md §5](2_design.md#5-grants-and-the-house-file) | `grant/rule.rs` |
+| Grants and the house file per division | [2_design.md §5](2_design.md#5-grants-and-the-house-file) | Reach in `grant/rule.rs`: built. Standing division names in the house file: not built |
 | Requests inside a division and across two | [2_design.md §6](2_design.md#6-requests) | `request/` |
 | Room, roster, mail, watches, records | [2_design.md §7](2_design.md#7-one-room) | Skill and `roster/` |
 | Start and close-out | [2_design.md §8](2_design.md#8-start-and-close-out) | Skill |

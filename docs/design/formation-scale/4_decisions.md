@@ -76,13 +76,15 @@ over the others.
 ## A chief settles only inside its reach
 
 **Recorded:** 2026-12 · the formation-scale design proposal
-**Code anchors:** `crates/formation-core/src/app/grant/rule.rs::scope_workspace`
+**Code anchors:** `crates/formation-core/src/app/grant/rule.rs::reach`, `Reach::Division`, `effective_for_seat`, `evaluate_one`
 **Principles:** `CP-1` over `CP-9`: authority follows what a seat commands, so some rulings climb that a chief could have judged
 
 ### Context
 
-A grant to the rank `chief` covers the room today. With two chiefs that gives each of them the
-other's workspaces.
+Before this rule, a grant to the rank `chief` covered the room. With two chiefs that would give
+each of them the other's workspaces. The rule is built: `reach` derives a chief's reach from the
+reporting chain, and `crates/formation-core/src/app/grant/tests/grant.rs` covers it. What
+remains is skill text and house-file division names, not authority logic.
 
 ### Decision
 
