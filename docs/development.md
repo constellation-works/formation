@@ -4,7 +4,7 @@ summary: The one command to run before handoff, and what to run after a change t
 reader: a contributor who is about to hand off a change to Formation
 question: what must I run before handoff, and what else does my kind of change need?
 created_date: 2026-11-24
-updated_date: 2026-12-09
+updated_date: 2026-12-10
 last_validated: 2026-12-09
 ---
 
@@ -59,7 +59,9 @@ Install the two cargo tools with `cargo install cargo-nextest --locked` and `car
 | `test` | All unit and integration tests, including the CLI tests, and doctests |
 | `goldens` | Help and output match their stored copies |
 
-`make ci-fast` runs the first four rows with no compile, plus two self-tests of the standards checks. Use it to iterate on a docs-only change, since it needs no compile. It skips the `ci-lint`, `test` and `goldens` rows, so it does not satisfy the handoff rule: every change, docs-only included, needs `make ci` to pass before handoff. CI still runs `make ci` on Linux for a docs-only pull request; only the macOS job is skipped for it (see [What CI adds](#what-ci-adds)).
+`make ci-fast` runs the first four rows with no compile, plus two self-tests of the standards checks. Use it to iterate on a docs-only change, since it needs no compile. It skips the `ci-lint`, `test` and `goldens` rows, so it does not satisfy the handoff rule: every change, docs-only included, needs `make ci` to pass before handoff.
+
+CI still runs `make ci` on Linux for a docs-only pull request; only the macOS job is skipped for it (see [What CI adds](#what-ci-adds)).
 
 `structure` runs these checks:
 
