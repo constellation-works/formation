@@ -8,7 +8,7 @@ status: Accepted
 feature: formation-scale
 doc_role: overview
 stage: building
-next: "Build stage 1: advisors by number and by role, and the design round, in the skill."
+next: "Write stage 3's skill text and the house file's division names, then build stage 4: requests that bind several workspaces."
 type: design
 summary: A shift takes any number of advisors and chiefs. Captains are segmented into divisions, each under a chief; the chiefs are peers and each talks to the admiral; a design can go to several advisors as a round; and no role is tied to a model.
 tags: [formation-scale]
@@ -69,22 +69,24 @@ assumes one chief.
 
 ## 3. At a Glance
 
-The last column says whether a part is skill text or code. The chief's reach in grants, the
-`commands:` line on a chief's card and the `CHIEF` column and filter on the request list are
-built. Everything else here is not.
+The last column says whether a part is skill text or code, and whether it is built. Stages 1 and
+2 are built in the skill and docs: advisors by number and the round (§1-§2), and no role bound
+to a model (§9). Stage 3's code is built: the chief's reach in grants, the `commands:` line on a
+chief's card, and the `CHIEF` column and `--chief` filter on the request list. The rest is not
+built.
 
 | Concern | Section | Change |
 |---|---|---|
-| Naming, staffing and routing for advisors | [2_design.md §1](2_design.md#1-advisors) | Skill |
-| A round between advisors | [2_design.md §2](2_design.md#2-a-design-round) | Skill |
-| Divisions, peer chiefs, the opening chief, the order and seat names | [2_design.md §3](2_design.md#3-divisions) | Skill |
-| Who the admiral hears from, and his one list | [2_design.md §4](2_design.md#4-who-the-admiral-hears-from) | Skill; the request list's `CHIEF` column and filter are built |
+| Naming, staffing and routing for advisors | [2_design.md §1](2_design.md#1-advisors) | Skill; built |
+| A round between advisors | [2_design.md §2](2_design.md#2-a-design-round) | Skill; built |
+| Divisions, peer chiefs, the opening chief, the order and seat names | [2_design.md §3](2_design.md#3-divisions) | Skill; not built |
+| Who the admiral hears from, and his one list | [2_design.md §4](2_design.md#4-who-the-admiral-hears-from) | Skill; the request list's `CHIEF` column and `--chief` filter are built |
 | The growth path past the span of chiefs | [2_design.md §4](2_design.md#past-the-span-of-chiefs) | Not built |
 | Grants and the house file per division | [2_design.md §5](2_design.md#5-grants-and-the-house-file) | Reach in `grant/rule.rs`: built. Standing division names in the house file: not built |
-| Requests inside a division and across two | [2_design.md §6](2_design.md#6-requests) | `request/` |
-| Room, roster, mail, watches, records | [2_design.md §7](2_design.md#7-one-room) | Skill and `roster/` |
-| Start and close-out | [2_design.md §8](2_design.md#8-start-and-close-out) | Skill |
-| No role bound to a model | [2_design.md §9](2_design.md#9-no-role-is-bound-to-a-model) | Skill and docs |
+| Requests inside a division and across two | [2_design.md §6](2_design.md#6-requests) | `request/`. Inside a division: built (the `chief_ambiguous` refusal). Across two: not built |
+| Room, roster, mail, watches, records | [2_design.md §7](2_design.md#7-one-room) | Skill and `roster/`; not built |
+| Start and close-out | [2_design.md §8](2_design.md#8-start-and-close-out) | Skill; not built |
+| No role bound to a model | [2_design.md §9](2_design.md#9-no-role-is-bound-to-a-model) | Skill and docs; built |
 | The need behind each part, and what is untried | [2_design.md §10](2_design.md#10-the-need-behind-each-part) | — |
 
 ## Task References
