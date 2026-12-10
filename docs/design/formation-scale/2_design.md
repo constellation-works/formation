@@ -159,7 +159,9 @@ every request in the room that waits on him, from every division.
 | Order | As today | Blocking requests first |
 
 The column appears only when the roster has more than one chief. It needs no stored field: a
-request already names its asker, and the roster names the asker's chief.
+request already names its asker, and the roster names the asker's chief. The column, the
+`--chief` filter and the blocking-first order are built (`crates/formation-core/src/app/request/list.rs`;
+[usage](../../usage.md)). The skill text for how a chief presents its part is not.
 
 **What keeps his reading down** with several chiefs talking to him:
 
@@ -202,11 +204,18 @@ and his queue is a command, so a front door would read the list he reads.
 
 ## 5. Grants and the house file
 
-**A chief settles inside its reach.** Today a chief's rank grants cover every workspace in the
-room (`scope_workspace`, `crates/formation-core/src/app/grant/rule.rs`). With two chiefs, a
-grant to the rank `chief` would give each of them the other's workspaces. The change: in a
-room with more than one chief, a chief's reach is the set of workspaces staffed beneath it. A
-room's only chief reaches the room, as today.
+**A chief settles inside its reach. This is built.** Without it, a grant to the rank `chief`
+would give each of two chiefs the other's workspaces. `reach` in
+`crates/formation-core/src/app/grant/rule.rs` returns `Reach::Room` for a room's only chief,
+and for a chief in a room with several it returns `Reach::Division`: the workspaces of the
+seats whose `reports_to` chain leads to it (`reports_up_to` walks the chain and stops on a
+loop; a literal `all` workspace is never part of it). `effective_for_seat` builds a chief's
+rows from that set, and `evaluate_one`, which `grant check` and the filtered `grant list` use,
+returns nothing outside it. `holds_catalog_default` and `grant_matches` confine catalog
+defaults and rank grants to `Reach::covers`. The tests are in
+`crates/formation-core/src/app/grant/tests/grant.rs`, from
+`a_chief_in_a_divided_room_settles_only_inside_its_reach`, and
+[usage](../../usage.md) describes it to the admiral. The table below is the behavior, as built.
 
 | Grant | Reaches |
 |---|---|
@@ -221,7 +230,11 @@ No chief reaches a workspace nobody is staffed in. A decision there is the admir
 A grant made to the seat `0-chief` reaches nobody in a divided shift, because no seat has that
 name. A day grant the admiral gives "the chief" there names a chief, or the rank.
 
-`formation grant list --seat <chief>` shows the chief's reach where it shows `all` today.
+`formation grant list --seat <chief>` shows the chief's reach where it shows `all` for a room's
+only chief. This is built: `effective_for_seat` enumerates `Reach::Division`.
+
+**Not built:** standing division names in the house file, and a day grant to "the chief" that
+the skill resolves to a chief or the rank. Both are skill and house-file work.
 
 **The house file.** One room has one house catalog, loaded once by the opening chief. Its
 format does not change. The house file records standing divisions the way it records aliases:
@@ -230,8 +243,8 @@ a name and its workspaces. With standing division names, a standing grant can na
 
 **Day grants** are entered as today, on the admiral's words, by the seat he tells.
 
-**The card.** A chief's seat card gains one line, `commands:`, listing its division's
-workspaces.
+**The card.** A chief's seat card carries one line, `commands:`, listing its division's
+workspaces. This is built (`commands` in `crates/formation-core/src/app/card/show.rs`).
 
 ## 6. Requests
 
@@ -433,7 +446,7 @@ and not a binding of the role.
 | The round as a named procedure | Four rounds in one shift, rules retyped each time, one contradiction | A round of three or more |
 | Divisions under peer chiefs | The operator's direction; the chief's estimate of its own span; what broke first with five captains was every message between units going through one seat | Any shift with two chiefs. The estimate of eight comes from one shift of five |
 | The admiral's queue as one command with a `CHIEF` column | He read one relay per event. With several chiefs the list is the only place the whole shift's asks meet | Whether the list is enough for him between asks; how many chiefs he can talk to in a day |
-| A chief settles inside its reach | None observed. Without it, a rank grant to `chief` gives every chief every workspace | All of it |
+| A chief settles inside its reach | None observed. Without it, a rank grant to `chief` gives every chief every workspace | Built and tested against a fixture roster; untried in a shift with two chiefs |
 | The opening chief keeps the room | The roster and the house catalog are each replaced whole, by one caller | Roster changes from another chief going through it |
 | A request names what it binds; a settlement mails every bound captain | One ruling, eight messages | Whether captains act on a settlement envelope as they do on a chief's message |
 | A ruling across divisions is the admiral's | The one such ruling seen was his | How often it happens at fifty captains |
@@ -455,7 +468,7 @@ Four stages. Each is usable alone.
 |---|---|---|
 | 1 | Advisors by number and by role, and the round the chief judges, in the role files and unit definitions | Skill text |
 | 2 | No role bound to a model: the table in §9, applied | Skill text and docs |
-| 3 | Divisions under peer chiefs: the order, names, the chief's role file, the opening chief's room duties, start and close-out; with a chief's reach, and the `CHIEF` column and filter on the request list | Skill text, `grant/rule.rs`, the request list |
+| 3 | Divisions under peer chiefs: the order, names, the chief's role file, the opening chief's room duties, start and close-out; with a chief's reach, and the `CHIEF` column and filter on the request list | Skill text. The chief's reach (`grant/rule.rs`), the `commands:` card line and the request list's `CHIEF` column and filter are built; the skill text and house-file division names remain |
 | 4 | Requests that bind several workspaces, settlement mail, `ruling_exists`, carry-over | `request/`, the routing table and its golden |
 
 Stage 3 is judged on the first shift with two divisions, from figures close-out takes:
@@ -507,8 +520,9 @@ Not checked:
   behaves with a hundred probes. The reader runs each probe on its own thread
   (`crates/formation-core/src/app/watch/reader.rs`); nothing was measured.
 - A Scribe group with that many members.
-- Every caller of `scope_workspace`. The grant views that print `applies_in` would change with
-  it, and they were read only in the delegated-authority design.
+- Whether a shift with two chiefs reads the grant views as intended. The reach is tested
+  against a fixture roster (`divided_roster` in `crates/formation-core/src/app/grant/tests/grant.rs`)
+  and has not run in a live shift.
 - The command line itself with a two-chief roster. The routing claims in §6.1 rest on the
   routing table and its golden test, which were read and not run.
 - Whether `request advise` accepts a chief that does not hold the request. §6.2 assumes it
