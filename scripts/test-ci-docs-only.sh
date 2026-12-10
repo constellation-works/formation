@@ -3,14 +3,20 @@
 # workflow stops it, and a successful detector skips it only on docs_only=true. The condition is
 # read from .github/workflows/ci.yml and evaluated by a small model of the GitHub expression
 # rules, including the implicit success() that applies when a condition names no status function.
+# The detector is pinned too: the `detect` step's run block, extracted from the same workflow, runs
+# in Git repositories that hold pull requests, and a renamed file counts both of its paths.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 workflow="${1:-$root/.github/workflows/ci.yml}"
 
-python3 -I - "$workflow" <<'PY'
+python3 -I - "$workflow" "$root/.orbit/tmp" <<'PY'
+import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 
 STATUS_FUNCTIONS = ("success", "failure", "cancelled", "always")
 TOKEN = re.compile(r"\s*(\|\||&&|==|!=|!|\(|\)|'[^']*'|[A-Za-z_][\w.-]*)")
@@ -179,4 +185,124 @@ if failed:
     print(f"macos condition under test: {condition}", file=sys.stderr)
     sys.exit(1)
 print(f"ci docs-only condition: {len(cases)} cases passed")
+
+
+# The detector: the workflow's `detect` run block, run as written. Each case is a pull request:
+# origin/main holds the base commit, the checked-out head branch carries the change, and the
+# detector's docs_only output must select macOS exactly as the condition says.
+def indent(line):
+    return len(line) - len(line.lstrip(" "))
+
+
+def detect_step(text):
+    lines = text.splitlines()
+    step = next((i for i, line in enumerate(lines) if line.strip() == "- id: detect"), None)
+    run = None
+    if step is not None:
+        run = next((i for i in range(step + 1, len(lines)) if lines[i].strip() == "run: |"), None)
+    if run is None:
+        sys.exit("workflow has no detect step with a run block")
+    body = []
+    for line in lines[run + 1:]:
+        if line.strip() and indent(line) <= indent(lines[run]):
+            break
+        body.append(line)
+    width = min(indent(line) for line in body if line.strip())
+    return "\n".join(line[width:] for line in body) + "\n"
+
+
+GIT_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+GIT_ENV.update(
+    GIT_CONFIG_GLOBAL=os.devnull,
+    GIT_CONFIG_NOSYSTEM="1",
+    GIT_AUTHOR_NAME="fixture",
+    GIT_AUTHOR_EMAIL="fixture@example.invalid",
+    GIT_COMMITTER_NAME="fixture",
+    GIT_COMMITTER_EMAIL="fixture@example.invalid",
+)
+
+
+def git(cwd, *args):
+    done = subprocess.run(["git", *args], cwd=cwd, env=GIT_ENV, capture_output=True, text=True)
+    if done.returncode:
+        sys.exit(f"git {' '.join(args)} failed in {cwd}: {done.stderr.strip()}")
+    return done.stdout
+
+
+def write(repo, path, text):
+    full = os.path.join(repo, path)
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def commit_all(repo, message):
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", message)
+
+
+# (case, change on the head branch, docs_only the detector must print, whether macOS runs)
+DETECTOR_CASES = [
+    ("code moved into docs/ keeps macOS",
+     lambda r: git(r, "mv", "crates/lib.rs", "docs/retired.rs"), "false", True),
+    ("code moved to a root Markdown file keeps macOS",
+     lambda r: git(r, "mv", "crates/lib.rs", "RETIRED.md"), "false", True),
+    ("docs-only control: Markdown edited and added",
+     lambda r: (write(r, "docs/guide.md", "# Guide, revised\n"), write(r, "docs/new.md", "# New\n")),
+     "true", False),
+    ("docs-only rename stays docs-only",
+     lambda r: git(r, "mv", "docs/guide.md", "docs/manual.md"), "true", False),
+]
+
+
+def run_case(number, label, change, want_docs_only, want_macos, scratch, detect):
+    case_dir = os.path.join(scratch, f"case-{number}")
+    work = os.path.join(case_dir, "work")
+    os.makedirs(work)
+    git(case_dir, "init", "-q", "--bare", "origin.git")
+    git(work, "init", "-q", "-b", "main")
+    write(work, "crates/lib.rs", "pub fn lib() {}\n")
+    write(work, "docs/guide.md", "# Guide\n")
+    write(work, "README.md", "# Formation\n")
+    commit_all(work, "base")
+    git(work, "remote", "add", "origin", os.path.join(case_dir, "origin.git"))
+    git(work, "push", "-q", "origin", "main")
+    git(work, "checkout", "-q", "-b", "head")
+    change(work)
+    commit_all(work, "head")
+
+    output = os.path.join(case_dir, "github-output")
+    env = {**GIT_ENV, "GITHUB_EVENT_NAME": "pull_request", "BASE_REF": "main", "GITHUB_OUTPUT": output}
+    done = subprocess.run(["bash", "-c", detect], cwd=work, env=env, capture_output=True, text=True)
+    if done.returncode:
+        return [f"{label}: detect step exited {done.returncode}: {done.stderr.strip()}"]
+    pairs = []
+    if os.path.exists(output):
+        with open(output, encoding="utf-8") as f:
+            pairs = [line.split("=", 1) for line in f.read().splitlines() if "=" in line]
+    docs_only = dict(pairs).get("docs_only", "")
+    macos = macos_runs(condition, "success", docs_only, False)
+    failures = []
+    if docs_only != want_docs_only:
+        failures.append(f"{label}: expected docs_only={want_docs_only}, got {docs_only!r}")
+    if macos != want_macos:
+        failures.append(f"{label}: expected macOS runs={want_macos}, got runs={macos}")
+    return failures
+
+
+detect = detect_step(text)
+scratch_root = sys.argv[2]
+os.makedirs(scratch_root, exist_ok=True)
+scratch = tempfile.mkdtemp(prefix="ci-docs-only-", dir=scratch_root)
+failures = []
+try:
+    for number, (label, change, want_docs_only, want_macos) in enumerate(DETECTOR_CASES):
+        failures += run_case(number, label, change, want_docs_only, want_macos, scratch, detect)
+finally:
+    shutil.rmtree(scratch, ignore_errors=True)
+for failure in failures:
+    print(f"FAIL {failure}", file=sys.stderr)
+if failures:
+    sys.exit(1)
+print(f"ci docs-only detector: {len(DETECTOR_CASES)} repositories passed")
 PY
