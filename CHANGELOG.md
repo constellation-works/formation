@@ -2,14 +2,6 @@
 
 ## Unreleased
 
-### Breaking
-
-- `request open` on a `--record` that already has a standing ruling (a request settled now; a reopen withdraws its settlement) is refused with `ruling_exists`, prints that ruling and stores nothing, with `--settle` too -> read the ruling, and open a follow-up with `--after <request>`, naming the request the refusal printed.
-
-### Added
-
-- `request open --after <request>` opens a follow-up to the newest standing ruling on the record. Naming another request is refused with `ruling_exists`, and naming one where no ruling stands with `invalid_after`. The audit event of the open records the request it named.
-
 ## 0.3.0 - 2026-12-08
 
 Install and update from the command line, a version 2 house rule catalog, an advisor role and
