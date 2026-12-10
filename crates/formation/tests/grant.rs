@@ -2327,3 +2327,51 @@ fn the_authority_view_refuses_bad_names_and_accepts_a_well_formed_absent_workspa
     );
     assert_eq!(out.status.code(), Some(2));
 }
+
+#[test]
+fn a_workspace_filter_keeps_a_room_wide_seat_grant_as_all_for_a_chief() {
+    let (root, room) = setup_room();
+    chief_grant(&root, &room, "add", "0-chief", "operator", "all");
+
+    // `grant check` accepts the chief in any workspace.
+    let checked = ok_json(&root, &check_args(&room, "0-chief", "site"), &[]);
+    assert_eq!(checked["grant_id"], 1, "{checked}");
+
+    // The chief serves the room, so the row is retained as `all` rather than rewritten to the
+    // filtered workspace, with or without a staffed seat in it.
+    for workspace in ["site", "elsewhere"] {
+        let doc = authority(
+            &root,
+            &room,
+            &["--class", "operator", "--workspace", workspace],
+        );
+        assert_eq!(
+            operator_lines(&doc),
+            [("0-chief".into(), "all".into(), "all".into(), "grant".into())],
+            "{doc}"
+        );
+        let entry = &group(&doc, "operator")["entries"][0];
+        assert_eq!(entry["grant_id"], checked["grant_id"], "{doc}");
+    }
+
+    // A staffed captain's row for the same grant is evaluated in the filtered workspace.
+    chief_grant(&root, &room, "add", "site-capt", "operator", "all");
+    let doc = authority(
+        &root,
+        &room,
+        &["--class", "operator", "--workspace", "site"],
+    );
+    assert_eq!(
+        operator_lines(&doc),
+        [
+            ("0-chief".into(), "all".into(), "all".into(), "grant".into()),
+            (
+                "site-capt".into(),
+                "all".into(),
+                "site".into(),
+                "grant".into()
+            ),
+        ],
+        "{doc}"
+    );
+}
