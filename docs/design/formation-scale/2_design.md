@@ -17,8 +17,12 @@ related_artifacts: []
 
 # Formation — Scale design
 
-The operator approved this design on 2026-12-10. None of it is built. It covers advisors beyond one, chiefs beyond one, what
-changes in the room when a shift has divisions, and the separation of role from model. It
+The operator approved this design on 2026-12-10. Parts of it are built: the chief's reach
+in grants (§5), the `commands:` line on a chief's card (§5), and the `CHIEF` column and
+filter on the request list (§4) are built, and everything else here is not (see the
+[overview's map](1_overview.md#3-at-a-glance)). It covers advisors beyond one, chiefs
+beyond one, what changes in the room when a shift has divisions, and the separation of
+role from model. It
 leaves the request commands, the grant catalog and the roster format as they are except where
 a section names a change. The terms are in the [overview](1_overview.md#2-core-concepts).
 
