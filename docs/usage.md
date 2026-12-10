@@ -342,7 +342,9 @@ After any of these, open a new chat so the refreshed hooks load.
 | --- | --- |
 | `room_required` | Several rooms are active, none are active, or one is unreadable: pass `--room <name>` (see `formation roster list`) |
 | `seat_required` | The command needs a seat: run it from the seat's chat, or pass `--as <seat>` (for watch commands) |
-| `unknown_seat` or `unknown_recipient` | Name the exact joined seat, such as `0-chief` or `0-chief-<division>`, not `chief` |
+| `unknown_seat` from a grant command, such as `grant list --seat` or `grant check` | The seat is not in the applied roster. Check the exact seat name in `formation roster show` and rerun with it. A seat can be in the roster before it joins, so do not look for it in the joined seats |
+| `unknown_recipient` | The recipient has not joined the room. Name the exact joined seat that the refusal lists, such as `0-chief` or `0-chief-<division>`, not `chief` |
+| `unknown_seat` from a mail, watch or request command | The seat has not joined the room. Run `formation mail join` first, then retry |
 | `seat_dir_unavailable` | The seat folder is too open: run the `chmod -- 700` command printed in the error |
 | `admiral_via_chief` | Only a chief mails `admiral`. Other seats must open a request with `formation request open` |
 | `no_roster` | No roster has been applied to the room yet: ask the chief to apply one |
