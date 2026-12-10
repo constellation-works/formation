@@ -9,6 +9,7 @@ updated_date: 2026-12-10
 
 Find the Formation page you need by subject below.
 
+- [Run your first shift](first-shift.md): learn what a shift is, who the seats are and what to type.
 - [Install and update](usage.md#plugin-package): install the skill and hooks, or update an installation.
 - [Open a shift](usage.md#running-a-shift): start a period of coordinated work from a chat.
 - [See what is happening](usage.md#room-status): inspect the roster, inbox and requests.
@@ -24,4 +25,4 @@ Find the Formation page you need by subject below.
 - [Architecture](../ARCHITECTURE.md): understand the crate boundaries and data flow.
 - [Changelog](../CHANGELOG.md): read release history.
 - [Documentation index](INDEX.md): browse the generated catalogue of documents.
-- [Designs](design/FEATURES.md): browse the feature board and design records.
+- [Designs](design/FEATURES.md): browse the feature board and design records, including the [Formation overview](design/0-formation/1_overview.md).
