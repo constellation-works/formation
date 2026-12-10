@@ -35,7 +35,9 @@ jobs:
           if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" && -n "${BASE_REF:-}" ]]; then
             git fetch --no-tags origin "$BASE_REF" >/dev/null 2>&1 || true
             if git rev-parse --verify --quiet "origin/$BASE_REF" >/dev/null; then
-              files="$(git diff --name-only "origin/$BASE_REF...HEAD" -- 2>/dev/null || true)"
+              # --no-renames: a rename would list only its new path, hiding the removal
+              # of a code file moved into docs/. Both paths must be listed.
+              files="$(git diff --name-only --no-renames "origin/$BASE_REF...HEAD" -- 2>/dev/null || true)"
               if [[ -n "$files" ]]; then
                 docs_only=true
                 while IFS= read -r f; do
