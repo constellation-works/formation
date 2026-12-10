@@ -406,7 +406,8 @@ fn effective_table(entries: &[EffectiveEntry]) -> Table {
 fn origin_cell(origin: GrantOrigin) -> &'static str {
     match origin {
         GrantOrigin::HouseFile => "house file",
-        GrantOrigin::Catalog | GrantOrigin::Room => "room",
+        GrantOrigin::Catalog => "catalog",
+        GrantOrigin::Room => "room",
     }
 }
 

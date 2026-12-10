@@ -1948,6 +1948,51 @@ fn the_view_groups_by_workspace_seat_rank_and_origin() {
 }
 
 #[test]
+fn grouped_authority_tables_render_catalog_origin_as_catalog() {
+    let (root, room) = setup_room();
+    let human_env = [("FORMATION_FORMAT", "human")];
+
+    for flags in [
+        &["--by", "class"][..],
+        &["--by", "origin"][..],
+        &["--origin", "catalog"][..],
+        &["--class", "land"][..],
+    ] {
+        let human = list_with(&root, &room, flags, &human_env);
+        assert!(human.status.success(), "{flags:?}: {human:?}");
+        let table = String::from_utf8(human.stdout).unwrap();
+        let mut json_flags = flags.to_vec();
+        json_flags.push("--json");
+        let json = list_with(&root, &room, &json_flags, &[]);
+        assert!(json.status.success(), "{flags:?}: {json:?}");
+        let document: Value = serde_json::from_slice(&json.stdout).unwrap();
+        let expected_catalog_rows = document["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|group| group["entries"].as_array().unwrap())
+            .filter(|entry| entry["origin"] == "catalog")
+            .count();
+        assert!(expected_catalog_rows > 0, "{flags:?}: {document}");
+
+        let mut lines = table.lines();
+        let header = lines.next().unwrap();
+        let origin_column = header.find("ORIGIN").unwrap();
+        let actual_catalog_rows = lines
+            .filter(|line| {
+                line.get(origin_column..)
+                    .and_then(|rest| rest.split_whitespace().next())
+                    == Some("catalog")
+            })
+            .count();
+        assert_eq!(
+            actual_catalog_rows, expected_catalog_rows,
+            "{flags:?}: table={table:?}, json={document}"
+        );
+    }
+}
+
+#[test]
 fn the_authority_view_prints_one_table_row_per_line() {
     let (root, room) = setup_room();
     chief_grant(&root, &room, "add", "captain", "operator", "all");
