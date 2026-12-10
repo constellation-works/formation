@@ -154,14 +154,17 @@ every request in the room that waits on him, from every division.
 | | Today | With several chiefs |
 |---|---|---|
 | Rows | Every request whose holder is the admiral | The same, across all divisions |
-| Columns | `ID`, `STATE`, `HOLDER`, `CLASS`, `ASK` | Gains `CHIEF`: the chief of the asker's division, read from the roster. It tells him whose chat holds the context |
-| Filter | `--waiting`, `--settled-by`, `--since` | Gains `--chief <seat>`, so a chief presents its own part and nothing else |
+| Columns | `ID`, `STATE`, `HOLDER`, `CLASS`, `ASK`, `OPTIONS`, `RECOMMEND`, `SETTLED BY`, `CHOICE`, `GRANT`, `LIMIT` | Adds `CHIEF` after `HOLDER`: the chief of the asker's division, read from the roster. It tells him whose chat holds the context |
+| Filter | `--waiting <seat|admiral>`, `--settled-by <seat>`, `--since <RFC 3339 time>` | Adds `--chief <seat>`, so a chief presents its own part and nothing else |
 | Order | As today | Blocking requests first |
 
-The column appears only when the roster has more than one chief. It needs no stored field: a
-request already names its asker, and the roster names the asker's chief. The column, the
+The list has eleven columns before width-based omissions; `ASK` and `LIMIT` can be truncated
+to fit. `CHIEF` appears only when the roster has more than one chief. It needs no stored field:
+a request already names its asker, and the roster names the asker's chief. The column, the
 `--chief` filter and the blocking-first order are built (`crates/formation-core/src/app/request/list.rs`;
-[usage](../../usage.md)). The skill text for how a chief presents its part is not.
+[usage](../../usage.md)). The skill text for how a chief presents its part is not. Without
+`--settled-by`, `--since` filters request activity at or after the time, including advice. Pair
+it with `--settled-by <seat>` to filter that seat's settlements from that time.
 
 **What keeps his reading down** with several chiefs talking to him:
 
@@ -169,8 +172,8 @@ request already names its asker, and the roster names the asker's chief. The col
   chief's record.
 - Each chief presents its part of the queue at its wake and at the end of a turn he is in, and
   announces a blocking request once. Both are a chief's duties today.
-- Between asks, his view of the shift is the list above and the settlements made since he last
-  looked (`formation request list --since`).
+- Between asks, his view of the shift is the list above and the admiral's settlements since he
+  last looked (`formation request list --settled-by admiral --since <RFC 3339 time>`).
 
 The aide is unchanged: one seat, his, relaying his quoted words to the owning captain in any
 division.
@@ -280,7 +283,9 @@ A request has one workspace today (`Request.workspace`,
    workspace, and the chief has none outside its reach, so its settle is refused as it is
    today for an uncovered class.
 2. That chief asks the chief of each other bound division to `request advise` on it. The
-   command exists and changes nothing but the record.
+   command appends the recommendation to the record. While the request is open with a
+   non-admiral holder, Formation mails that holder; it leaves the request's state and holder
+   unchanged. No holder notice is sent for a settled or admiral-held request.
 3. It passes the request to the admiral. He sees one request with each chief's recommendation
    on it.
 
