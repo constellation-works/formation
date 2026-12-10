@@ -21,12 +21,11 @@ The operator approved this design on 2026-12-10. Parts of it are built. Stage 1,
 number and the design round (§1-§2), and stage 2, no role bound to a model (§9), are in the
 skill and docs. Stage 3 is built: its division skill text (§3, §4, §7 and §8) and its code, the
 chief's reach in grants (§5), the `commands:` line on a chief's card (§5), and the `CHIEF`
-column and `--chief` filter on the request list (§4). Stage 4 is partly built (stage 4a):
-`request open --binds`, settle coverage in every bound workspace, the cross-division path
-in the skill (§6.2), and `ruling_exists` with `--after` on open (§6.4). Not built: the house
-file's standing division names (§5, the operator's file), the chief-scoped roster apply (§7),
-and the rest of stage 4: settlement mail to every bound unit (§6.3) and carry-over to the
-asker's division chief (§6.5).
+column and `--chief` filter on the request list (§4). Stage 4 is built: `request open --binds`,
+settle coverage in every bound workspace, the cross-division path in the skill (§6.2),
+settlement mail to every bound unit (§6.3), `ruling_exists` with `--after` on open (§6.4), and
+carry-over to the asker's division chief or the admiral (§6.5). Not built: the house file's
+standing division names (§5, the operator's file) and the chief-scoped roster apply (§7).
 The front door past the span of chiefs (§4) is not built either (see the
 [overview's map](1_overview.md#3-at-a-glance)). It covers advisors
 beyond one, chiefs beyond one, what changes in the room when a shift has divisions, and the
@@ -314,8 +313,10 @@ where the eight messages went. The change: `request settle` mails the asker, the
 every bound workspace and the chief of every bound division, from the one record. The envelope
 carries the request id, so nobody retypes an id.
 
-**Not built.** Settlement still mails only the asker: the settled notice goes to `request.asker`
-in `update` (`crates/formation-core/src/app/request/change.rs`).
+**Built.** `request settle` mails the asker, the captain of every bound workspace and the chief
+of every bound division once each (`settlement_recipients` in
+`crates/formation-core/src/app/request/rule.rs` and `joined_settlement_recipients` in
+`crates/formation-core/src/app/request/change.rs`).
 
 ### 6.4 Opening reads the rulings first
 
@@ -339,8 +340,11 @@ first chief in roster order (`crates/formation-core/src/app/request/change.rs`).
 chiefs that is arbitrary. It becomes the chief of the asker's division in the new roster, and
 the admiral where the asker is gone too.
 
-**Not built.** `carry` still gives the holder the first chief in roster order. `start.md` says so
-in its carry step, which is accurate to the code.
+**Built.** `carry` in `crates/formation-core/src/app/request/change.rs` resolves an orphaned
+request's holder through `carried_holder`: if the asker is still on the new roster, it goes to
+`rule::chief_of` (walking `reports_to`, or the sole chief in a one-chief room); if the asker is
+gone or sits under no chief in the new roster, it goes to `admiral` and enters the admiral's
+inbox. `docs/usage.md` and `start.md` describe the behavior.
 
 ## 7. One room
 
@@ -508,7 +512,7 @@ Four stages. Each is usable alone.
 | 1 | Advisors by number and by role, and the round the chief judges, in the role files and unit definitions | Skill text | Built: `references/role-chief.md` (staffing and the round), `references/role-advisor.md`, `assets/units.yaml` (`0-advisor-{n}`) |
 | 2 | No role bound to a model: the table in §9, applied | Skill text and docs | Built: the role-keyed `line_up_example` in `assets/units.yaml`, and the provider references as an example line-up. The "Says today" column of §9 describes the code before this stage |
 | 3 | Divisions under peer chiefs: the order, names, the chief's role file, the opening chief's room duties, start and close-out; with a chief's reach, and the `CHIEF` column and filter on the request list | Skill text and code | Built in the skill (stage 3c): `references/units.md` (Divisions), `role-chief.md` (Divisions), `start.md` (A divided start), `close-out.md` (A divided close), `mail.md`, and the `commands:` line in `assets/seat-card.md`. Code built: the chief's reach (`grant/rule.rs`), the `commands:` card line (`card/show.rs`), and the request list's `CHIEF` column and `--chief` filter (`request/list.rs`). Not built: the house-file division names (the operator's file), and the chief-scoped roster apply (§7) |
-| 4 | Requests that bind several workspaces, settlement mail, `ruling_exists`, carry-over | `request/`, the routing table and its golden | Partly built (stage 4a): `request open --binds`, with the `unknown_workspace` refusal; settle coverage in every bound workspace; the `binds` field in `request show` and JSON; and the skill text for §6.2. Built (stage 4c): `ruling_exists` and `--after` on `request open` (§6.4). Not built: settlement mail to every bound unit (§6.3), carry-over to the asker's division chief (§6.5) |
+| 4 | Requests that bind several workspaces, settlement mail, `ruling_exists`, carry-over | `request/`, the routing table and its golden | Built: `request open --binds`, with the `unknown_workspace` refusal, settle coverage in every bound workspace, `binds` in `request show`/JSON and the skill text for §6.2 (stage 4a); settlement mail to every bound unit (§6.3, stage 4b); `ruling_exists` and `--after` on `request open` (§6.4, stage 4c); and carry-over to the asker's division chief or the admiral (§6.5, stage 4d) |
 
 Stage 3 is judged on the first shift with two divisions, from figures close-out takes:
 requests settled and passed per division, requests that bound more than one division,

@@ -533,10 +533,6 @@ pub(super) fn carry(ctx: &Ctx<'_>, from: &str) -> Result<Vec<Request>, Error> {
     let now = (ctx.clock)();
     room.store.write(|tx| {
         let roster = grant::require_roster_tx(tx)?;
-        let chief = roster
-            .iter()
-            .find(|seat| seat.role == "chief")
-            .ok_or(Failure::NoChief)?;
         let mut carried = Vec::new();
         for mut request in open {
             if tx.requests().get(&request.id)?.is_some() {
@@ -548,7 +544,7 @@ pub(super) fn carry(ctx: &Ctx<'_>, from: &str) -> Result<Vec<Request>, Error> {
                 && holder != ADMIRAL
                 && !roster.iter().any(|seat| seat.name == *holder)
             {
-                *holder = chief.name.clone();
+                *holder = carried_holder(&request.asker, &roster);
             }
             tx.requests().insert(&request)?;
             let held_by_admiral = matches!(
@@ -562,4 +558,16 @@ pub(super) fn carry(ctx: &Ctx<'_>, from: &str) -> Result<Vec<Request>, Error> {
         }
         Ok(carried)
     })
+}
+
+/// Choose who takes an orphaned request during carry-over.
+///
+/// An asker still on the new roster hands the request to the chief of its division (its
+/// `reports_to` chain, or the room's sole chief). When the asker left too, or sits under no
+/// chief in the new roster, the request goes to the admiral.
+fn carried_holder(asker: &str, roster: &[RosterSeat]) -> String {
+    if !roster.iter().any(|seat| seat.name == asker) {
+        return ADMIRAL.to_owned();
+    }
+    rule::chief_of(asker, roster).unwrap_or_else(|| ADMIRAL.to_owned())
 }
