@@ -1,6 +1,7 @@
 //! Owns Formation record shapes and may import only std, serde, serde_json and time.
 
 mod audit;
+mod card;
 mod grant;
 mod message;
 mod request;
@@ -11,6 +12,7 @@ mod watch;
 use std::fmt;
 
 pub use audit::{AuditEvent, AuditInput, AuditStatus};
+pub use card::{CardLine, FiledCard};
 pub use grant::{
     GrantEffect, GrantLifetime, GrantOrigin, GrantRecord, GrantTargetKind, HouseClass, NewGrant,
     RevokeStatus,

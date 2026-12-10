@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use super::input;
 use crate::output;
 
-/// Apply a version 2 JSON roster to an existing room.
+/// Apply a version 2 or 3 JSON roster to an existing room.
 #[derive(Args)]
 pub(super) struct Apply {
     /// Room name or directory path.

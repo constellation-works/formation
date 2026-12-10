@@ -81,6 +81,9 @@ fn help_and_roster_output() {
         ("help/mail-show.txt", vec!["mail", "show", "--help"]),
         ("help/mail-ack.txt", vec!["mail", "ack", "--help"]),
         ("help/hook.txt", vec!["hook", "--help"]),
+        ("help/card.txt", vec!["card", "--help"]),
+        ("help/card-set.txt", vec!["card", "set", "--help"]),
+        ("help/card-show.txt", vec!["card", "show", "--help"]),
         ("help/roster.txt", vec!["roster", "--help"]),
         ("help/roster-check.txt", vec!["roster", "check", "--help"]),
         ("help/roster-apply.txt", vec!["roster", "apply", "--help"]),
@@ -558,7 +561,7 @@ fn watch_reader_list_output() {
 fn invalid_drafts_fail_before_reporting_success() {
     let roster: serde_json::Value = serde_json::from_slice(EXAMPLE).unwrap();
     for (pointer, replacement, diagnostic) in [
-        ("/version", serde_json::json!(3), "version"),
+        ("/version", serde_json::json!(4), "version"),
         ("/seats/1/name", serde_json::json!("chief"), "unique"),
         ("/seats/2/workspace", serde_json::Value::Null, "workspace"),
         ("/routes/0/to", serde_json::json!("missing"), "unknown seat"),
@@ -3240,4 +3243,306 @@ fn request_list_with_two_chiefs() {
     let rows = String::from_utf8(chief.stdout).unwrap();
     assert_eq!(rows.lines().count(), 1, "{rows}");
     assert!(rows.contains(&ids[0]), "{rows}");
+}
+
+fn card_roster(version: u32) -> serde_json::Value {
+    serde_json::json!({
+        "version": version,
+        "seats": [
+            { "name": "chief", "role": "chief", "host": "headless" },
+            { "name": "orbit-capt", "role": "captain", "host": "headless",
+              "workspace": "orbit", "reports_to": "chief" },
+            { "name": "orbit-sgt", "role": "sergeant", "host": "headless",
+              "workspace": "orbit", "reports_to": "orbit-capt", "model": "first",
+              "effort": "high", "record": "assignment" },
+            { "name": "site-capt", "role": "captain", "host": "headless",
+              "workspace": "sites", "reports_to": "chief" }
+        ],
+        "routes": [{ "from": "orbit-sgt", "to": "orbit-capt" }]
+    })
+}
+
+fn card_command(root: &TempRoot, args: &[&str], input: &[u8]) -> Output {
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.env("FORMATION_HOME", root.path()).args(args);
+    support::output_with_input(&mut cmd, root.path(), input)
+}
+
+fn card_ok(result: Output) -> String {
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    String::from_utf8(result.stdout).unwrap()
+}
+
+fn card_json(result: Output) -> serde_json::Value {
+    serde_json::from_str(&card_ok(result)).unwrap()
+}
+
+fn assert_card_refusal(result: Output, code: &str) {
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert!(result.stdout.is_empty());
+    let error: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
+    assert_eq!(error["code"], code, "{error}");
+}
+
+#[test]
+fn card_output_and_partial_edits() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let invoke = |args: &[&str], input: &[u8]| card_command(&root, args, input);
+    card_ok(invoke(
+        &["mail", "join", "orbit-capt", "--room", "shift"],
+        b"",
+    ));
+    let mut roster = card_roster(3);
+    roster["skill"] = "/formations/skill".into();
+    roster["house_rules"] = "/formations/house.md".into();
+    roster["workspaces"] = serde_json::json!({
+        "orbit": { "repo": "example/orbit", "base": "agent-main", "selector": "host/orbit" }
+    });
+    roster["seats"][2]["crew"] = "astra".into();
+    let apply = |roster: &serde_json::Value| {
+        card_ok(invoke(
+            &["roster", "apply", "--room", "shift"],
+            &serde_json::to_vec(roster).unwrap(),
+        ))
+    };
+    apply(&roster);
+    let set = [
+        "card",
+        "set",
+        "orbit-sgt",
+        "--room",
+        "shift",
+        "--as",
+        "orbit-capt",
+        "--json",
+    ];
+    let show = ["card", "show", "orbit-sgt", "--room", "shift", "--json"];
+    let text = ["card", "show", "orbit-sgt", "--room", "shift"];
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    let written = card_ok(invoke(
+        &set,
+        concat!(
+            "sources: notebook\norder: stand by\nopen items: none\n",
+            "title: Orbit triage\nhandoff: clear\n",
+        )
+        .as_bytes(),
+    ));
+    goldens
+        .check("output/card-set.json", &redact_timestamps(&written))
+        .unwrap();
+
+    let db = root.path().join("rooms/shift/inbox.sqlite3");
+    let before = std::fs::read(&db).unwrap();
+    let shown = card_ok(invoke(&show, b""));
+    let rendered = card_ok(invoke(&text, b""));
+    assert_eq!(std::fs::read(&db).unwrap(), before);
+    let card: serde_json::Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(card["text"], rendered);
+    goldens
+        .check("output/card-show.json", &redact_timestamps(&shown))
+        .unwrap();
+    goldens.check("output/card-show.txt", &rendered).unwrap();
+
+    let patched = card_json(invoke(&set, b"order: review the queue\nopen items:\n"));
+    assert_eq!(patched["set"], serde_json::json!(["order"]));
+    assert_eq!(patched["removed"], serde_json::json!(["open items"]));
+    assert_eq!(patched["unchanged"], serde_json::json!([]));
+    assert_eq!(patched["lines"], 4);
+    let patched_card = card_json(invoke(&show, b""));
+    let filed: Vec<_> = patched_card["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|line| line["source"] == "filed")
+        .map(|line| {
+            (
+                line["label"].as_str().unwrap(),
+                line["text"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        filed,
+        [
+            ("title", "Orbit triage"),
+            ("handoff", "clear"),
+            ("sources", "notebook"),
+            ("order", "review the queue"),
+        ]
+    );
+
+    let unchanged = card_json(invoke(&set, b"order: review the queue\nopen items:\n"));
+    assert_eq!(
+        unchanged["unchanged"],
+        serde_json::json!(["order", "open items"])
+    );
+    assert_eq!(unchanged["filed_at"], patched["filed_at"]);
+    assert_eq!(unchanged["filed_by"], patched["filed_by"]);
+    assert_eq!(unchanged["notified"], false);
+    assert_card_refusal(
+        invoke(&set, b"title: other\ncrew: forged\n"),
+        "card_label_reserved",
+    );
+    assert_card_refusal(
+        invoke(&set, b"order: one\norder: two\n"),
+        "card_label_repeated",
+    );
+    assert_card_refusal(invoke(&set, b"bad  label: text\n"), "card_line_malformed");
+    let oversize = format!("order: {}", "a".repeat(8193));
+    assert_card_refusal(invoke(&set, oversize.as_bytes()), "card_too_large");
+    assert_eq!(card_json(invoke(&show, b"")), patched_card);
+    let other_unit = [
+        "card",
+        "set",
+        "site-capt",
+        "--room",
+        "shift",
+        "--as",
+        "orbit-capt",
+        "--json",
+    ];
+    assert_card_refusal(
+        invoke(&other_unit, b"order: other\n"),
+        "card_writer_not_on_line",
+    );
+
+    roster["seats"][2]["model"] = "second".into();
+    roster["seats"][2]["crew"] = "sol".into();
+    roster["routes"][0]["to"] = "chief".into();
+    apply(&roster);
+    card_ok(invoke(&["mail", "join", "chief", "--room", "shift"], b""));
+    card_ok(invoke(
+        &[
+            "grant",
+            "add",
+            "--room",
+            "shift",
+            "--as",
+            "chief",
+            "--to",
+            "orbit-sgt",
+            "--class",
+            "direction",
+            "--workspace",
+            "orbit",
+            "--limit",
+            "workspace settings",
+            "--for",
+            "day",
+            "--source",
+            "operator in chat",
+        ],
+        b"",
+    ));
+    let rendered = card_ok(invoke(&text, b""));
+    for line in [
+        "model:        second, high",
+        "crew:         `sol`",
+        "may message:  chief",
+        "direction (orbit): workspace settings",
+        "order:        review the queue",
+    ] {
+        assert!(rendered.contains(line), "{rendered}");
+    }
+
+    card_ok(invoke(
+        &["mail", "join", "orbit-sgt", "--room", "shift"],
+        b"",
+    ));
+    let before = card_ok(invoke(
+        &["mail", "inbox", "--room", "shift", "--as", "orbit-sgt"],
+        b"",
+    ));
+    assert!(!before.contains("Your seat card changed"), "{before}");
+    let change = card_json(invoke(&set, b"handoff:\norder: triage now\n"));
+    assert_eq!(change["notified"], true);
+    let inbox = card_ok(invoke(
+        &["mail", "inbox", "--room", "shift", "--as", "orbit-sgt"],
+        b"",
+    ));
+    assert_eq!(
+        inbox.matches("Your seat card changed").count(),
+        1,
+        "{inbox}"
+    );
+    assert!(inbox.contains("order, handoff"), "{inbox}");
+    assert!(inbox.contains("formation card show orbit-sgt"), "{inbox}");
+}
+
+#[test]
+fn card_warnings_follow_applied_roster_version() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let invoke = |args: &[&str], input: &[u8]| card_command(&root, args, input);
+    card_ok(invoke(
+        &["mail", "join", "orbit-capt", "--room", "shift"],
+        b"",
+    ));
+    let apply = ["roster", "apply", "--room", "shift"];
+    let show = ["card", "show", "orbit-sgt", "--room", "shift", "--json"];
+    assert_card_refusal(invoke(&show, b""), "no_roster");
+
+    let mut roster = card_roster(2);
+    card_ok(invoke(&apply, &serde_json::to_vec(&roster).unwrap()));
+    card_ok(invoke(
+        &[
+            "card",
+            "set",
+            "orbit-sgt",
+            "--room",
+            "shift",
+            "--as",
+            "orbit-capt",
+        ],
+        b"title: Orbit triage\n",
+    ));
+    let old = invoke(&show, b"");
+    let warning = std::str::from_utf8(&old.stderr).unwrap();
+    assert_eq!(warning.lines().count(), 1, "{warning}");
+    assert!(
+        warning.contains("skill, house rules, crew, repo"),
+        "{warning}"
+    );
+    assert!(!warning.contains("may message"), "{warning}");
+    let old = card_json(old);
+    let text = old["text"].as_str().unwrap();
+    assert!(text.contains("may message:  orbit-capt"), "{text}");
+    for label in ["skill:", "house rules:", "crew:", "repo:"] {
+        assert!(!text.contains(label), "{text}");
+    }
+
+    roster["seats"][2]["crew"] = serde_json::Value::Null;
+    let refused = invoke(
+        &["roster", "check", "--json"],
+        &serde_json::to_vec(&roster).unwrap(),
+    );
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("unknown field `crew`"));
+    assert_card_refusal(refused, "invalid_roster");
+    let rejected = invoke(&["roster", "apply", "--room", "shift", "--json"], EXAMPLE);
+    assert_card_refusal(rejected, "roster_version_required");
+    card_ok(invoke(&["roster", "check"], EXAMPLE));
+
+    card_ok(invoke(
+        &apply,
+        &serde_json::to_vec(&card_roster(3)).unwrap(),
+    ));
+    let new = invoke(&show, b"");
+    assert!(new.stderr.is_empty(), "{new:?}");
+    assert_eq!(card_json(new), old);
+
+    let mut newcomer = root.command(env!("CARGO_BIN_EXE_formation"));
+    newcomer
+        .env("FORMATION_HOME", root.path())
+        .env("CODEX_THREAD_ID", "unbound");
+    newcomer.args(show);
+    let db = root.path().join("rooms/shift/inbox.sqlite3");
+    let before = std::fs::read(&db).unwrap();
+    assert_eq!(
+        card_json(support::output_with_input(&mut newcomer, root.path(), b"")),
+        old
+    );
+    assert_eq!(std::fs::read(&db).unwrap(), before);
 }

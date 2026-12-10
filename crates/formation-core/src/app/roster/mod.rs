@@ -22,7 +22,7 @@ pub use rule::{Error, Summary};
 pub enum Command {
     /// Check a versioned roster.
     Check(Vec<u8>),
-    /// Apply a version 2 roster to an existing room.
+    /// Apply a version 2 or 3 roster to an existing room.
     Apply(Vec<u8>),
     /// Show a room without changing presence.
     Show,
@@ -147,17 +147,16 @@ fn apply(ctx: &Ctx<'_>, bytes: &[u8]) -> Result<Summary, cw_base::Error> {
             return Err(lifecycle::Failure::RoomClosed(mail.room.clone()).into());
         }
         let (roster, summary) = decoded?;
-        if roster.version != 2 {
+        if !matches!(roster.version, 2 | 3) {
             return Err(cw_base::Error::new(
                 Kind::Usage,
                 "roster_version_required",
-                std::io::Error::other("apply requires roster version 2"),
+                std::io::Error::other("apply requires roster version 2 or 3"),
             ));
         }
         let seat = caller_seat(tx, &mail.caller)?;
-        tx.roster().replace(&roster)?;
         tx.roster()
-            .stamp((ctx.clock)().unix_timestamp(), seat.as_deref())?;
+            .apply(&roster, (ctx.clock)().unix_timestamp(), seat.as_deref())?;
         Ok(summary)
     })
 }

@@ -89,6 +89,24 @@ pub(crate) fn record_delivery(
     tx.audit().append(&event)
 }
 
+/// Record a completed operation in the same transaction as its effects.
+pub(crate) fn record_transaction(
+    ctx: &Ctx<'_>,
+    tx: &Tx<'_>,
+    action: AuditAction,
+    caller: &str,
+    target: &str,
+    at: OffsetDateTime,
+    start: Instant,
+) -> Result<(), Error> {
+    let mut event = event(ctx, action, at);
+    event.caller = Some(caller.to_owned());
+    event.status = AuditStatus::Success;
+    event.target = Some(target.to_owned());
+    event.duration_ms = duration_ms(start);
+    tx.audit().append(&event)
+}
+
 fn event(ctx: &Ctx<'_>, action: AuditAction, at: OffsetDateTime) -> AuditEvent {
     let admiral = ctx
         .mail

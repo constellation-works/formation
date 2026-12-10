@@ -1,6 +1,7 @@
 //! Append-only schema steps. The first two adopt pre-versioned Formation rooms.
 
 mod audit;
+mod card;
 mod grant;
 mod message;
 mod request;
@@ -43,6 +44,8 @@ pub(crate) const REPLY_MAIL_SCHEMA_VERSION: u32 = 24;
 
 pub(crate) const RULE_SCHEMA_VERSION: u32 = 26;
 
+pub(crate) const CARD_SCHEMA_VERSION: u32 = 27;
+
 pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[
     seat::CREATE,
     message::CREATE,
@@ -70,4 +73,5 @@ pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[
     message::REPLY,
     seat::HOOK_PROVIDER,
     rule::CREATE,
+    card::CREATE,
 ];

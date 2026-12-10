@@ -1,6 +1,7 @@
 //! Owns translation of CLI arguments into Formation app commands and may import
 //! formation-core, output, clap, serde_json and (on Unix) libc.
 
+pub(crate) mod card;
 pub(crate) mod common;
 pub(crate) mod grant;
 pub(crate) mod hook;
@@ -30,6 +31,8 @@ pub(crate) enum Command {
     Status(status::Status),
     /// Inspect a shift roster.
     Roster(roster::Roster),
+    /// File and read seat cards.
+    Card(card::Card),
     /// Exchange messages in a private local room.
     Mail(mail::Mail),
     /// Hand unread mail to a Claude Code, Codex or Antigravity session.
@@ -61,6 +64,7 @@ pub(crate) fn dispatch(
         Command::Update(args) => update::run(&env, args, current_exe, update_env),
         Command::Status(args) => status::run(env, args),
         Command::Roster(args) => roster::run(&env, args),
+        Command::Card(args) => card::run(env, args),
         Command::Mail(args) => mail::run(env, args, queue),
         Command::Hook(args) => hook::run(&env, args),
         Command::Watch(args) => watch::run(env, args, queue),

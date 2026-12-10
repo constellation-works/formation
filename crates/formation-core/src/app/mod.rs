@@ -2,6 +2,7 @@
 //! formation-store, cw-base, time, tracing, serde, serde_json, sha2 and
 //! thiserror.
 
+pub mod card;
 pub mod grant;
 pub mod hook;
 pub mod init;

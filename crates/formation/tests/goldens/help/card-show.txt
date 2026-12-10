@@ -1,0 +1,15 @@
+Print a seat's current card without joining the room
+
+Usage: formation card show [OPTIONS] <SEAT>
+
+Arguments:
+  <SEAT>  Seat whose card to print
+
+Options:
+      --room <NAME|PATH>  Room name or directory path (defaults to the joined room or the sole active terminal room)
+      --json              Print machine-readable JSON
+  -h, --help              Print help
+
+Examples:
+  formation card show orbit-capt --room g-15
+  formation card show orbit-capt --json

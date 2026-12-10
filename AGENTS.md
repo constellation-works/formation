@@ -36,6 +36,7 @@ Keep the template architecture as Formation grows. The CLI maps arguments and ou
 | Update | `crates/formation-core/src/app/update/mod.rs`; `crates/formation/src/command/update.rs` | `docs/usage.md` | `docs/design/setup/2_design.md` | `—` |
 | Rule catalog | `crates/formation-core/src/app/grant/house.rs`; `crates/formation-core/src/app/grant/binding.rs`; `crates/formation-core/src/app/grant/rule.rs` | `docs/usage.md` | `docs/design/rule-catalog/2_design.md` | `plugin/skills/formation/references/start.md` |
 | Grant list | `crates/formation/src/command/grant/list.rs`; `crates/formation/src/output/grant.rs` | `docs/usage.md` | `docs/design/delegated-authority/2_design.md` | `plugin/skills/formation/references/authority.md` |
+| Seat card | `crates/formation-core/src/app/card/`; `crates/formation/src/command/card/`; `crates/formation/src/output/card.rs`; `crates/formation-store/src/driver/sqlite/schema/card.rs`; `crates/formation-store/src/contract/card.rs`; `crates/formation-store/src/contract/roster.rs`; `crates/formation-store/src/repository/card.rs`; `crates/formation-store/src/repository/roster.rs` | `docs/usage.md` | `docs/design/seat-card/2_design.md` | `plugin/skills/formation/assets/seat-card.md` |
 
 <!-- canon:begin -->
 <!-- Managed by canon sync; edits inside this block are overwritten. -->

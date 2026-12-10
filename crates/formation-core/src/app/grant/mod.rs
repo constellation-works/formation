@@ -546,9 +546,8 @@ fn list_grants(store: &Store, caller: &Caller, query: ListQuery) -> Result<Outco
     let snapshot = store.read()?;
     let roster = require_roster_snapshot(&snapshot)?;
     validate_caller_snapshot(&snapshot, caller, &roster)?;
-    let grants = snapshot.grants().active()?;
-
     if query.is_authority_view() {
+        let grants = snapshot.grants().active()?;
         let house = snapshot.grants().house_classes()?;
         let classes = catalog::with_house(&house);
         return authority::authority_list(&roster, &grants, &classes, query)
@@ -556,12 +555,15 @@ fn list_grants(store: &Store, caller: &Caller, query: ListQuery) -> Result<Outco
     }
     if let Some(seat_name) = query.seat.as_deref() {
         let roster_seat = find_roster_seat(&roster, seat_name)?;
-        let house = snapshot.grants().house_classes()?;
-        let classes = catalog::with_house(&house);
-        let effective = rule::effective_for_seat(roster_seat, &roster, &grants, &classes);
-        Ok(Outcome::SeatList(effective))
+        Ok(Outcome::SeatList(effective_seat(
+            &snapshot,
+            roster_seat,
+            &roster,
+        )?))
     } else {
-        let views = grants
+        let views = snapshot
+            .grants()
+            .active()?
             .into_iter()
             .map(|record| {
                 let self_entered = rule::is_self_entered(&record, &roster);
@@ -570,6 +572,24 @@ fn list_grants(store: &Store, caller: &Caller, query: ListQuery) -> Result<Outco
             .collect();
         Ok(Outcome::RoomList(views))
     }
+}
+
+pub(super) fn effective_seat(
+    snapshot: &Snapshot,
+    seat: &RosterSeat,
+    roster: &[RosterSeat],
+) -> Result<EffectiveSeat, Error> {
+    let grants = snapshot.grants().active()?;
+    let house = snapshot.grants().house_classes()?;
+    let classes = catalog::with_house(&house);
+    Ok(rule::effective_for_seat(seat, roster, &grants, &classes))
+}
+
+pub(super) fn active_rule_count(snapshot: &Snapshot, seat: &RosterSeat) -> Result<usize, Error> {
+    let records = snapshot.rules().active()?;
+    Ok(binding::seat_rules(seat, &records, None, None, false)
+        .all_rules()
+        .len())
 }
 
 fn check_grant(

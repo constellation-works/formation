@@ -38,6 +38,8 @@ pub enum AuditInput {
     Duration(Duration),
     /// The host provider for a hook delivery.
     Provider(HookProvider),
+    /// Validated field identifiers, without their values.
+    Labels(Vec<String>),
 }
 
 impl AuditInput {
@@ -61,7 +63,7 @@ pub struct AuditEvent {
     /// The OS user name that invoked the command, or `None` when unset.
     #[serde(default)]
     pub actor: Option<String>,
-    /// `admiral` when the caller is the admiral: a terminal call with no agent session.
+    /// Resolved seat when recorded, or `admiral` for a terminal call with no agent session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caller: Option<String>,
     /// Whether the call came from a terminal, which only an admiral call records.

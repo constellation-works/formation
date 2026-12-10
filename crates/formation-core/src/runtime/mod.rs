@@ -10,7 +10,7 @@ mod tests;
 
 use crate::composition::MailContext;
 
-pub(crate) use audit::{AuditAction, record_delivery};
+pub(crate) use audit::{AuditAction, record_delivery, record_transaction};
 pub(crate) use envelope::reserve_envelope_id;
 pub(crate) use exec::{App, RoomAccess, exec};
 pub(crate) use presence::held;
