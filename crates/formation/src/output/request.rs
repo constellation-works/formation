@@ -2,7 +2,7 @@
 
 use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::Error;
-use formation_core::app::request::{Outcome, Request, RequestAdvice, RequestOption};
+use formation_core::app::request::{Listed, Outcome, Request, RequestAdvice, RequestOption};
 use formation_core::app::request::{RequestSettlement, RequestState};
 use serde::Serialize;
 use std::io::{self, Write};
@@ -13,8 +13,9 @@ use time::format_description::well_known::Rfc3339;
 use super::common::time::{short_time, today};
 use super::common::{Mode, terminal};
 
-/// The columns of `request list`, in table order and in the order of its piped rows.
-const COLUMNS: usize = 11;
+/// Where `CHIEF` goes among the columns of `request list`: after `HOLDER`. A room with several
+/// chiefs gets the column; a room with one has none.
+const CHIEF_AT: usize = 3;
 
 #[derive(Serialize)]
 struct Payload<'a> {
@@ -23,6 +24,9 @@ struct Payload<'a> {
     holder: Option<&'a str>,
     holder_kind: Option<&'static str>,
     asker: &'a str,
+    /// The chief of the asker's division, listed only in a room with several chiefs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chief: Option<&'a str>,
     class: &'a str,
     workspace: &'a str,
     record: &'a str,
@@ -58,6 +62,7 @@ impl<'a> Payload<'a> {
             holder,
             holder_kind,
             asker: &record.asker,
+            chief: None,
             class: &record.class,
             workspace: &record.workspace,
             record: &record.record,
@@ -73,8 +78,15 @@ impl<'a> Payload<'a> {
         }
     }
 
-    /// One list row, `None` where the record has no value.
-    fn row(&self) -> [Option<String>; COLUMNS] {
+    fn listed(listed: &'a Listed, by_chief: bool) -> Self {
+        Self {
+            chief: listed.chief.as_deref().filter(|_| by_chief),
+            ..Self::new(&listed.request)
+        }
+    }
+
+    /// One list row, `None` where the record has no value. `by_chief` adds the `CHIEF` cell.
+    fn row(&self, by_chief: bool) -> Vec<Option<String>> {
         let options = self
             .options
             .iter()
@@ -96,7 +108,7 @@ impl<'a> Payload<'a> {
         } else {
             "overturned"
         };
-        [
+        let mut row = vec![
             Some(self.id.to_owned()),
             Some(state.to_owned()),
             self.holder.map(str::to_owned),
@@ -108,7 +120,11 @@ impl<'a> Payload<'a> {
             settlement.map(|settled| settled.option.clone()),
             settlement.map(grant),
             limit,
-        ]
+        ];
+        if by_chief {
+            row.insert(CHIEF_AT, self.chief.map(str::to_owned));
+        }
+        row
     }
 }
 
@@ -131,23 +147,15 @@ pub(crate) fn write(result: Result<Outcome, Error>, format: Format) -> ExitCode 
         }
         Ok(Outcome::List(records)) => {
             let payloads: Vec<_> = records.iter().map(Payload::new).collect();
-            if payloads.is_empty() {
-                let _ = writeln!(io::stderr().lock(), "No requests match in this room.");
-            }
-            if json {
-                return write_json(&payloads);
-            }
-
-            let (stdout, is_terminal) = super::common::stdout();
-            if !is_terminal {
-                return super::common::stdout_result(write_rows(&mut stdout.lock(), &payloads));
-            }
-            if payloads.is_empty() {
-                return ExitCode::SUCCESS;
-            }
-            let mut sink = Sink::stdio(terminal::decide(Mode::Human));
-            let written = sink.emit(&(), |_| request_table(&payloads));
-            terminal::finish(sink, written)
+            write_list(&payloads, false, json)
+        }
+        Ok(Outcome::Listing(listing)) => {
+            let payloads: Vec<_> = listing
+                .rows
+                .iter()
+                .map(|listed| Payload::listed(listed, listing.by_chief))
+                .collect();
+            write_list(&payloads, listing.by_chief, json)
         }
         Err(error) if json => super::error(&error),
         Err(error) => {
@@ -155,6 +163,26 @@ pub(crate) fn write(result: Result<Outcome, Error>, format: Format) -> ExitCode 
             ExitCode::FAILURE
         }
     }
+}
+
+fn write_list(payloads: &[Payload<'_>], by_chief: bool, json: bool) -> ExitCode {
+    if payloads.is_empty() {
+        let _ = writeln!(io::stderr().lock(), "No requests match in this room.");
+    }
+    if json {
+        return write_json(&payloads);
+    }
+
+    let (stdout, is_terminal) = super::common::stdout();
+    if !is_terminal {
+        return super::common::stdout_result(write_rows(&mut stdout.lock(), payloads, by_chief));
+    }
+    if payloads.is_empty() {
+        return ExitCode::SUCCESS;
+    }
+    let mut sink = Sink::stdio(terminal::decide(Mode::Human));
+    let written = sink.emit(&(), |_| request_table(payloads, by_chief));
+    terminal::finish(sink, written)
 }
 
 fn write_json(payload: &impl Serialize) -> ExitCode {
@@ -250,20 +278,23 @@ fn short_stamp(value: OffsetDateTime) -> io::Result<String> {
     Ok(short_time(Some(&stamp), today()).unwrap_or(stamp))
 }
 
-fn write_rows(out: &mut impl Write, records: &[Payload<'_>]) -> io::Result<()> {
+fn write_rows(out: &mut impl Write, records: &[Payload<'_>], by_chief: bool) -> io::Result<()> {
     for record in records {
-        let row = record
-            .row()
-            .map(|cell| cell.unwrap_or_else(|| "-".to_owned()));
+        let row: Vec<String> = record
+            .row(by_chief)
+            .into_iter()
+            .map(|cell| cell.unwrap_or_else(|| "-".to_owned()))
+            .collect();
         writeln!(out, "{}", row.join("\t"))?;
     }
     Ok(())
 }
 
-/// `ASK` and `LIMIT` are cut to fit. While prose would be too narrow to read, the kit leaves out
+/// `CHIEF`, when present, is never left out: it says whose chat holds the context. `ASK` and
+/// `LIMIT` are cut to fit. While prose would be too narrow to read, the kit leaves out
 /// `OPTIONS`, then `RECOMMEND`, then `GRANT`, then `LIMIT`; `request show` prints all of them.
-fn request_table(records: &[Payload<'_>]) -> Table {
-    let columns: [Column; COLUMNS] = [
+fn request_table(records: &[Payload<'_>], by_chief: bool) -> Table {
+    let mut columns: Vec<Column> = vec![
         Column::new("ID"),
         Column::new("STATE"),
         Column::new("HOLDER"),
@@ -276,9 +307,12 @@ fn request_table(records: &[Payload<'_>]) -> Table {
         Column::new("GRANT").right().optional(3),
         Column::new("LIMIT").truncatable().optional(4),
     ];
+    if by_chief {
+        columns.insert(CHIEF_AT, Column::new("CHIEF"));
+    }
     let mut table = Table::new(columns);
     for record in records {
-        table.push(record.row().map(Cell::from));
+        table.push(record.row(by_chief).into_iter().map(Cell::from));
     }
     table
 }

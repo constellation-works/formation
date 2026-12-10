@@ -1357,3 +1357,193 @@ fn automatic_list_stays_a_table_on_a_terminal_and_rows_in_a_pipe() {
         assert!(serde_json::from_str::<Value>(&terminal.stdout).is_err());
     }
 }
+
+fn two_chief_roster() -> Value {
+    json!({
+        "version": 2,
+        "seats": [
+            {"name": CHIEF, "role": "chief", "host": "claude-desktop"},
+            {"name": UPPER_CHIEF, "role": "chief", "host": "claude-desktop"},
+            {"name": CAPTAIN, "role": "captain", "host": "claude-desktop",
+             "workspace": "app", "reports_to": CHIEF},
+            {"name": WEB_CAPTAIN, "role": "captain", "host": "claude-desktop",
+             "workspace": "web", "reports_to": UPPER_CHIEF}
+        ],
+        "routes": []
+    })
+}
+
+fn ids(listed: &Value) -> Vec<&str> {
+    listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|request| request["id"].as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn list_shows_each_askers_chief_filters_by_it_and_puts_blocking_first() {
+    let room = Room::new(&[CHIEF, UPPER_CHIEF, CAPTAIN, WEB_CAPTAIN]);
+    room.apply(&two_chief_roster());
+    let calm: Vec<&str> = OPEN
+        .iter()
+        .copied()
+        .filter(|arg| *arg != "--blocking")
+        .collect();
+    let calm_app = room.json(Some(CAPTAIN), &calm)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let calm_web = room.json(Some(WEB_CAPTAIN), &calm)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let blocking_app = room.json(Some(CAPTAIN), OPEN)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // A chief is its own division's chief.
+    let blocking_chief = room.json(Some(UPPER_CHIEF), OPEN)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let listed = room.json(None, &["list"]);
+    let blocking: Vec<bool> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|request| request["blocking"].as_bool().unwrap())
+        .collect();
+    assert_eq!(blocking, [true, true, false, false], "{listed}");
+    let chief_of = |id: &str| {
+        let row = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id);
+        row.unwrap()["chief"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(chief_of(&calm_app), CHIEF);
+    assert_eq!(chief_of(&blocking_app), CHIEF);
+    assert_eq!(chief_of(&calm_web), UPPER_CHIEF);
+    assert_eq!(chief_of(&blocking_chief), UPPER_CHIEF);
+
+    // Rows from a pipe carry the chief after the holder.
+    let rows = success(room.request(None, &["list"]));
+    for line in rows.lines() {
+        let cells: Vec<&str> = line.split('\t').collect();
+        assert_eq!(cells.len(), 12, "{line}");
+        let expected = if cells[0] == calm_app || cells[0] == blocking_app {
+            CHIEF
+        } else {
+            UPPER_CHIEF
+        };
+        assert_eq!(cells[3], expected, "{line}");
+    }
+
+    // `--chief` keeps one division, blocking first, and combines with the other filters.
+    let mine = room.json(None, &["list", "--chief", CHIEF]);
+    assert_eq!(ids(&mine), [blocking_app.as_str(), calm_app.as_str()]);
+    let theirs = room.json(None, &["list", "--chief", UPPER_CHIEF]);
+    assert_eq!(ids(&theirs), [blocking_chief.as_str(), calm_web.as_str()]);
+    assert_eq!(room.json(None, &["list", "--chief", CAPTAIN]), json!([]));
+    let waiting = room.json(
+        None,
+        &["list", "--chief", UPPER_CHIEF, "--waiting", "admiral"],
+    );
+    assert_eq!(ids(&waiting), [blocking_chief.as_str()]);
+    let waiting = room.json(None, &["list", "--chief", CHIEF, "--waiting", "admiral"]);
+    assert_eq!(waiting, json!([]));
+    let since = room.json(
+        None,
+        &["list", "--chief", CHIEF, "--since", "2999-01-01T00:00:00Z"],
+    );
+    assert_eq!(since, json!([]));
+    let since = room.json(
+        None,
+        &["list", "--chief", CHIEF, "--since", "2000-01-01T00:00:00Z"],
+    );
+    assert_eq!(ids(&since).len(), 2);
+    room.json(
+        Some(UPPER_CHIEF),
+        &[
+            "settle",
+            &calm_web,
+            "--option",
+            "a",
+            "--admiral",
+            "--source",
+            "operator chat",
+        ],
+    );
+    let settled = room.json(
+        None,
+        &["list", "--chief", UPPER_CHIEF, "--settled-by", "admiral"],
+    );
+    assert_eq!(ids(&settled), [calm_web.as_str()]);
+    let none = room.json(None, &["list", "--chief", CHIEF, "--settled-by", "admiral"]);
+    assert_eq!(none, json!([]));
+
+    // An asker the roster no longer places under any chief has none, shown as `-`.
+    let mut thinner = two_chief_roster();
+    thinner["seats"].as_array_mut().unwrap().pop();
+    room.apply(&thinner);
+    let orphaned = room.json(None, &["list", "--chief", UPPER_CHIEF]);
+    assert_eq!(ids(&orphaned), [blocking_chief.as_str()]);
+    let rows = success(room.request(None, &["list"]));
+    let row = rows
+        .lines()
+        .find(|line| line.starts_with(&calm_web))
+        .unwrap();
+    assert_eq!(row.split('\t').nth(3), Some("-"), "{row}");
+
+    // The table names the column on a terminal.
+    let terminal = terminal_request(&room, None, Some("human"), &["list"]);
+    assert!(terminal.status.success(), "{}", terminal.stderr);
+    let header = terminal.stdout.lines().next().unwrap();
+    assert!(
+        header.contains("HOLDER") && header.contains("CHIEF"),
+        "{header}"
+    );
+    assert!(header.find("HOLDER") < header.find("CHIEF"), "{header}");
+}
+
+#[test]
+fn list_with_one_chief_has_no_chief_column_and_still_filters() {
+    let room = Room::new(&[CHIEF, CAPTAIN, ADVISOR]);
+    room.apply_roster();
+    let app = room.json(Some(CAPTAIN), OPEN)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let advisor = room.json(Some(ADVISOR), OPEN)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let listed = room.json(None, &["list"]);
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row.get("chief").is_none())
+    );
+    let terminal = terminal_request(&room, None, Some("human"), &["list"]);
+    assert!(terminal.status.success(), "{}", terminal.stderr);
+    assert!(!terminal.stdout.contains("CHIEF"), "{}", terminal.stdout);
+
+    // The room's only chief commands every seat.
+    let mine = room.json(None, &["list", "--chief", CHIEF]);
+    let mut got = ids(&mine);
+    got.sort_unstable();
+    let mut want = [app.as_str(), advisor.as_str()];
+    want.sort_unstable();
+    assert_eq!(got, want);
+    assert_eq!(
+        room.json(None, &["list", "--chief", UPPER_CHIEF]),
+        json!([])
+    );
+}

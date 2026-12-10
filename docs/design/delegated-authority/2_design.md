@@ -152,7 +152,7 @@ formation request settle <request> --option a [--note "<…>"]
 formation request pass <request> [--recommend a --note "<…>"]
 formation request settle <request> --option a --admiral --source "<chat and time>"
 formation request reopen <request>
-formation request list [--waiting <seat>|admiral] [--settled-by <seat>] [--since <time>] [--json]
+formation request list [--waiting <seat>|admiral] [--settled-by <seat>] [--since <time>] [--chief <seat>] [--json]
 formation request show <request>
 ```
 
@@ -216,7 +216,7 @@ The admiral may still decide anything in any chat, at any time.
 
 ### What the admiral reads
 
-- **One list.** `formation request list --waiting admiral` is everything that waits on him. The chief presents it at each wake and at the end of any turn he is in, each item with its options and one recommendation. The hand-kept lines on the chief's record go.
+- **One list.** `formation request list --waiting admiral` is everything that waits on him. The chief presents it at each wake and at the end of any turn he is in, each item with its options and one recommendation. The hand-kept lines on the chief's record go. Blocking requests come first. With several chiefs the list gains a `CHIEF` column, the chief of the asker's division from the roster, and `--chief <seat>` keeps one chief's part (see [formation-scale](../formation-scale/2_design.md)).
 - **One log.** The same turn lists what was settled under a grant since the last time: the request, the choice, the seat and the grant. He overturns one with `reopen`. Formation undoes nothing; what was already done is undone by a new order.
 - **Notice.** A `--blocking` request that reaches the admiral is announced at once through the host's notification where the chief's host has one. Everything else waits for the list.
 

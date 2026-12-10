@@ -9,7 +9,7 @@ Commands:
   reopen  Overturn a settlement and return it to the admiral
   carry   Copy open requests from an earlier room
   pass    Pass a request you hold to your parent, or to the admiral if you have no parent
-  list    List requests, newest first
+  list    List requests, blocking first, then newest first
   show    Show a request, its options, advice and any settlement
   help    Print this message or the help of the given subcommand(s)
 

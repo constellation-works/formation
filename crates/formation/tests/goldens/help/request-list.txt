@@ -1,4 +1,4 @@
-List requests, newest first
+List requests, blocking first, then newest first
 
 Usage: formation request list [OPTIONS]
 
@@ -9,4 +9,5 @@ Options:
       --settled-by <SEAT>       Show only decisions made by this seat
       --json                    Print machine-readable JSON
       --since <TIME>            Show activity at or after an RFC 3339 time, or settlements when using --settled-by
+      --chief <SEAT>            Show only requests whose asker's chief is this seat
   -h, --help                    Print help
