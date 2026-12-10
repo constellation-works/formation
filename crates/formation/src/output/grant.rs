@@ -288,14 +288,11 @@ fn authority_list_payload(list: &AuthorityList) -> Value {
 }
 
 fn authority_group_payload(group: &AuthorityGroup) -> Value {
-    let mut value = json!({
+    json!({
         "key": group.key,
+        "default_holder": group.default_holder,
         "entries": group.lines.iter().map(authority_line_payload).collect::<Vec<_>>(),
-    });
-    if let (Some(map), Some(holder)) = (value.as_object_mut(), group.default_holder) {
-        map.insert("default_holder".to_owned(), json!(holder));
-    }
-    value
+    })
 }
 
 fn authority_line_payload(line: &AuthorityLine) -> Value {
