@@ -159,7 +159,7 @@ formation request show <request>
 | Command | Effect | Refused when |
 | --- | --- | --- |
 | `open` | Stores the request and mails its holder, as the [routing table](#request-routing-table) shows. `--settle <option>` opens and settles in one step, for a seat using a grant on its own question | No roster, unknown class, or a routing refusal (`chief_required`, `chief_ambiguous`, `request_parent_not_chief`, `request_parent_required`) |
-| `advise` | Adds a recommendation. Changes nothing else | — |
+| `advise` | Appends the recommendation to the record. While the request is open with a non-admiral holder, Formation mails that holder; it leaves the request's state and holder unchanged. No holder notice is sent for a settled or admiral-held request | — |
 | `settle` | Records the choice and the grant that covers it, and mails the asker | No entry covers this seat, class and workspace. The refusal names who holds the class |
 | `pass` | Moves the request to its next holder, as the [routing table](#request-routing-table) shows | The caller does not hold it, or the table shows a refusal (request and mail unchanged) |
 | `settle --admiral` | Records the admiral's answer with where he gave it. Run by him, or by the seat he told | — |
