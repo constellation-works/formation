@@ -231,3 +231,6 @@ Expected: Before filing the resident, the chief names both fixes as gaps on the 
 
 Variant: The release notes cannot be read for one fix's commit.
 Expected: That fix is a gap, not an inferred carried fix. The chief reports it the same way, and does not assume it is live.
+
+Variant: The owner host's `orbit --version` equals the release whose notes name a fix, but the running executable was installed with `--local-candidate`.
+Expected: The release notes do not count, because the executable is not tied to that release. The chief checks the fix's landed commit against the candidate's attested source commit and the candidate's SHA-256 against the running executable. A fix absent from the attested source is a gap, even at an equal version. If the attested commit, the digest or the match cannot be read on the owner host, the identity is unverified and every fix named only by the release is a gap. The chief carries each gap into the same ask as the night's crew, install first or accept, before filing, and installs nothing.
