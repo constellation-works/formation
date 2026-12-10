@@ -15,6 +15,7 @@ mod support;
 use cw_testkit::{Goldens, TempRoot};
 use serde_json::{Value, json};
 use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 
 const CHIEF: &str = "shift-chief";
 
@@ -159,6 +160,25 @@ impl Room {
         let error: Value = serde_json::from_slice(&out.stderr).unwrap();
         assert_eq!(error["code"], code, "{error}");
         error
+    }
+
+    /// Every audit event of `command`, oldest first.
+    fn audit(&self, command: &str) -> Vec<Value> {
+        let mut python = self.0.command("python3");
+        python
+            .args([
+                "-c",
+                "import sqlite3 as s,sys,json; print(json.dumps([json.loads(r[0]) for r in \
+                 s.connect(sys.argv[1]).execute('SELECT event FROM audit ORDER BY seq')]))",
+            ])
+            .arg(self.0.path().join("rooms/trial/inbox.sqlite3"));
+        let out = support::SpawnedChild::spawn(&mut python).wait_within(Duration::from_secs(30));
+        assert!(out.status.success(), "{out:?}");
+        let events: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+        events
+            .into_iter()
+            .filter(|event| event["command"] == command)
+            .collect()
     }
 
     fn inbox(&self, seat: &str) -> Vec<Value> {
@@ -509,6 +529,7 @@ fn open_and_settle_checks_the_askers_own_effective_authority() {
     assert_eq!(with_grant["settlement"]["limit"], "reversible settings");
 
     args[2] = "land";
+    args[4] = "land-ref";
     let opened = room.json(Some(CAPTAIN), &args);
     let id = opened["id"].as_str().unwrap();
     assert_eq!(opened["state"], "settled");
@@ -560,7 +581,9 @@ fn admiral_settlement_and_reopen_require_a_roster_and_leave_requests_unchanged()
         ],
     );
 
-    let unsettled = room.json(Some(CAPTAIN), OPEN);
+    let mut unsettled_args = OPEN.to_vec();
+    unsettled_args[4] = "unsettled-ref";
+    let unsettled = room.json(Some(CAPTAIN), &unsettled_args);
     let unsettled_id = unsettled["id"].as_str().unwrap();
     let reopened_before = room.request_debug("trial", reopened_id);
     let unsettled_before = room.request_debug("trial", unsettled_id);
@@ -1811,8 +1834,12 @@ fn settlement_keeps_each_workspace_authority_whatever_order_they_were_bound() {
     room.grant_with_limit("add", CHIEF, "web", "web limit");
 
     let mut settled = Vec::new();
-    for binds in [["app", "web"], ["web", "app"]] {
+    for (record, binds) in [
+        ("order-ref-1", ["app", "web"]),
+        ("order-ref-2", ["web", "app"]),
+    ] {
         let mut args = OPEN.to_vec();
+        args[4] = record;
         args.extend(["--binds", binds[0], "--binds", binds[1]]);
         let opened = room.json(Some(CAPTAIN), &args);
         let id = opened["id"].as_str().unwrap();
@@ -1847,6 +1874,7 @@ fn cross_division_request_refuses_chief_settle_takes_other_chief_advice_and_pass
 
     // Request binding both divisions is held by the asker's chief (`CHIEF`).
     let mut multi_args = OPEN.to_vec();
+    multi_args[4] = "multi-ref";
     multi_args.extend(["--binds", "app", "--binds", "web"]);
     let opened = room.json(Some(CAPTAIN), &multi_args);
     let id = opened["id"].as_str().unwrap();
@@ -1946,6 +1974,7 @@ fn settle_two_workspaces_mails_asker_bound_captains_and_bound_chiefs_once_each()
 
     // Distinct asker (advisor): asker, both bound captains, and both bound division chiefs each
     // receive one envelope carrying the request id.
+    multi_args[4] = "advisor-ref";
     let from_advisor = room.json(Some(ADVISOR), &multi_args);
     let advisor_id = from_advisor["id"].as_str().unwrap();
     let terminal = terminal_request(
@@ -1961,6 +1990,7 @@ fn settle_two_workspaces_mails_asker_bound_captains_and_bound_chiefs_once_each()
     }
 
     // Captain who is also the asker gets one envelope, not two; unbound advisor gets none.
+    multi_args[4] = "captain-ref";
     let from_captain = room.json(Some(CAPTAIN), &multi_args);
     let captain_id = from_captain["id"].as_str().unwrap();
     room.json(
@@ -1982,6 +2012,7 @@ fn settle_two_workspaces_mails_asker_bound_captains_and_bound_chiefs_once_each()
     assert!(settlement_envelopes(&room, ADVISOR, "admiral", captain_id).is_empty());
 
     // Chief who is also the asker gets one envelope, not two.
+    multi_args[4] = "chief-ref";
     let from_chief = room.json(Some(CHIEF), &multi_args);
     let chief_id = from_chief["id"].as_str().unwrap();
     let terminal = terminal_request(
@@ -2019,7 +2050,9 @@ fn delegated_settle_mails_bound_workspaces_once_per_seat_and_skips_unjoined() {
     assert!(settlement_envelopes(&room, ADVISOR, CHIEF, id).is_empty());
 
     // An admiral settlement binding `all` reaches every captain and chief once each.
-    let all_opened = room.json(Some(ADVISOR), OPEN);
+    let mut all_args = OPEN.to_vec();
+    all_args[4] = "all-ref";
+    let all_opened = room.json(Some(ADVISOR), &all_args);
     let all_id = all_opened["id"].as_str().unwrap();
     room.json(
         Some(CHIEF),
@@ -2084,4 +2117,168 @@ fn settle_one_workspace_mails_asker_captain_and_captains_chief() {
             "{seat} should not receive mail for unbound workspace"
         );
     }
+}
+
+fn open_on<'a>(record: &'a str, extra: &[&'a str]) -> Vec<&'a str> {
+    let mut args = OPEN.to_vec();
+    args[4] = record;
+    args.extend(extra);
+    args
+}
+
+fn admiral_settle(room: &Room, id: &str, option: &str) {
+    room.json(
+        Some(CHIEF),
+        &[
+            "settle",
+            id,
+            "--option",
+            option,
+            "--admiral",
+            "--source",
+            "operator chat",
+        ],
+    );
+}
+
+#[test]
+fn open_on_a_record_with_a_standing_ruling_is_refused_and_prints_it() {
+    let room = Room::new(&[CHIEF, CAPTAIN]);
+    room.apply_roster();
+    let ruled = room.json(Some(CAPTAIN), OPEN);
+    let ruled_id = ruled["id"].as_str().unwrap();
+    admiral_settle(&room, ruled_id, "a");
+    let inbox = room.inbox(CHIEF).len();
+    let before = room.json(None, &["list"]);
+
+    let error = room.refuse(Some(CAPTAIN), OPEN, "ruling_exists");
+    let message = error["error"].as_str().unwrap();
+    for shown in [
+        ruled_id,
+        "Keep it local",
+        "settled by `admiral` with option `a`",
+        &format!("--after {ruled_id}"),
+    ] {
+        assert!(message.contains(shown), "{shown}: {message}");
+    }
+    // An open that settles at once does not get past the check either.
+    room.grant("add", CAPTAIN, "app");
+    room.refuse(
+        Some(CAPTAIN),
+        &open_on("task-ref", &["--settle", "a"]),
+        "ruling_exists",
+    );
+    assert_eq!(room.json(None, &["list"]), before);
+    assert_eq!(room.inbox(CHIEF).len(), inbox);
+
+    // Only the same record is checked.
+    let other = room.json(Some(CAPTAIN), &open_on("other-ref", &[]));
+    assert_eq!(other["state"], "open");
+
+    let events = room.audit("request open");
+    let refused = &events[events.len() - 3];
+    assert_eq!(refused["status"], "failure");
+    assert_eq!(refused["error_code"], "ruling_exists");
+    assert_eq!(refused["inputs"]["after"], "absent");
+    assert_eq!(refused["inputs"]["record"], "redacted");
+}
+
+#[test]
+fn after_opens_a_follow_up_only_by_naming_the_newest_standing_ruling() {
+    let room = Room::new(&[CHIEF, CAPTAIN]);
+    room.apply_roster();
+    // Two requests on one record are open together, so no ruling stands when each opens.
+    let first = room.json(Some(CAPTAIN), OPEN);
+    let second = room.json(Some(CAPTAIN), OPEN);
+    let (first_id, second_id) = (
+        first["id"].as_str().unwrap(),
+        second["id"].as_str().unwrap(),
+    );
+    // The later settlement is the newest, whatever the order they opened in.
+    admiral_settle(&room, second_id, "b");
+    admiral_settle(&room, first_id, "a");
+
+    for wrong in [second_id, "req-trial-missing"] {
+        let error = room.refuse(
+            Some(CAPTAIN),
+            &open_on("task-ref", &["--after", wrong]),
+            "ruling_exists",
+        );
+        let message = error["error"].as_str().unwrap();
+        assert!(
+            message.contains(&format!("--after {first_id}")),
+            "{message}"
+        );
+    }
+    let count = room.json(None, &["list"]).as_array().unwrap().len();
+    assert_eq!(count, 2);
+
+    let follow_up = room.json(Some(CAPTAIN), &open_on("task-ref", &["--after", first_id]));
+    assert_eq!(follow_up["state"], "open");
+    assert_eq!(follow_up["holder"], CHIEF);
+    assert_eq!(follow_up["record"], "task-ref");
+    assert!(follow_up.get("after").is_none(), "{follow_up}");
+    room.assert_mail(CHIEF, CAPTAIN, follow_up["id"].as_str().unwrap());
+
+    let events = room.audit("request open");
+    let succeeded = events.last().unwrap();
+    assert_eq!(succeeded["status"], "success");
+    assert_eq!(succeeded["inputs"]["after"], json!({"request": first_id}));
+    for refused in events.iter().filter(|event| event["status"] == "failure") {
+        assert_eq!(refused["inputs"]["after"], "redacted", "{refused}");
+        assert!(!refused.to_string().contains("req-trial-missing"));
+    }
+}
+
+#[test]
+fn after_with_settle_follows_the_ruling_and_settles_at_once() {
+    let room = Room::new(&[CHIEF, CAPTAIN]);
+    room.apply_roster();
+    room.grant("add", CAPTAIN, "app");
+    let ruled = room.json(Some(CAPTAIN), OPEN);
+    let ruled_id = ruled["id"].as_str().unwrap();
+    admiral_settle(&room, ruled_id, "a");
+
+    let settled = room.json(
+        Some(CAPTAIN),
+        &open_on("task-ref", &["--settle", "b", "--after", ruled_id]),
+    );
+    assert_eq!(settled["state"], "settled");
+    assert_eq!(settled["settlement"]["option"], "b");
+}
+
+#[test]
+fn a_withdrawn_ruling_does_not_block_and_after_needs_a_standing_one() {
+    let room = Room::new(&[CHIEF, CAPTAIN]);
+    room.apply_roster();
+    let ruled = room.json(Some(CAPTAIN), OPEN);
+    let ruled_id = ruled["id"].as_str().unwrap();
+    admiral_settle(&room, ruled_id, "a");
+    room.json(Some(CHIEF), &["reopen", ruled_id, "--admiral"]);
+
+    // The reopened request holds no ruling, so the record opens as it did before.
+    let reopened = room.json(Some(CAPTAIN), OPEN);
+    assert_eq!(reopened["state"], "open");
+    // Nothing stands to follow, so `--after` is invalid input, not `ruling_exists`.
+    room.refuse(
+        Some(CAPTAIN),
+        &open_on("task-ref", &["--after", ruled_id]),
+        "invalid_after",
+    );
+    room.grant("add", CAPTAIN, "app");
+    room.refuse(
+        Some(CAPTAIN),
+        &open_on(
+            "fresh-ref",
+            &["--settle", "a", "--after", "req-trial-missing"],
+        ),
+        "invalid_after",
+    );
+    assert_eq!(room.json(None, &["list"]).as_array().unwrap().len(), 2);
+
+    let events = room.audit("request open");
+    let refused = events.last().unwrap();
+    assert_eq!(refused["error_code"], "invalid_after");
+    assert_eq!(refused["inputs"]["after"], "redacted");
+    assert!(!refused.to_string().contains("req-trial-missing"));
 }

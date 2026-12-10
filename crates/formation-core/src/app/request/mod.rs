@@ -37,6 +37,8 @@ pub struct Open {
     pub binds: Vec<String>,
     /// Option to settle with the caller's own authority, when opening and settling at once.
     pub settle: Option<String>,
+    /// The request holding the newest standing ruling on the record, when opening a follow-up.
+    pub after: Option<String>,
 }
 
 /// Filters applied to room requests.
@@ -194,23 +196,33 @@ pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Outcome, 
 
 fn audit_change(change: &Change) -> AuditAction {
     match change {
-        Change::Open(open) => AuditAction::new(
-            "request open",
-            [
-                ("class", AuditInput::Redacted),
-                ("record", AuditInput::Redacted),
-                ("ask", AuditInput::Redacted),
-                ("options", AuditInput::Redacted),
-                ("recommendation", AuditInput::Redacted),
-                ("blocking", AuditInput::Flag(open.blocking)),
-                (
-                    "workspace",
-                    AuditInput::redacted_if(open.workspace.is_some()),
-                ),
-                ("binds", AuditInput::redacted_if(!open.binds.is_empty())),
-                ("settle", AuditInput::redacted_if(open.settle.is_some())),
-            ],
-        ),
+        Change::Open(open) => {
+            let action = AuditAction::new(
+                "request open",
+                [
+                    ("class", AuditInput::Redacted),
+                    ("record", AuditInput::Redacted),
+                    ("ask", AuditInput::Redacted),
+                    ("options", AuditInput::Redacted),
+                    ("recommendation", AuditInput::Redacted),
+                    ("blocking", AuditInput::Flag(open.blocking)),
+                    (
+                        "workspace",
+                        AuditInput::redacted_if(open.workspace.is_some()),
+                    ),
+                    ("binds", AuditInput::redacted_if(!open.binds.is_empty())),
+                    ("settle", AuditInput::redacted_if(open.settle.is_some())),
+                    ("after", AuditInput::redacted_if(open.after.is_some())),
+                ],
+            );
+            // A success means the value matched the newest standing ruling's request id.
+            match &open.after {
+                Some(after) => {
+                    action.confirmed_on_success("after", AuditInput::Request(after.clone()))
+                }
+                None => action,
+            }
+        }
         Change::Existing { action, .. } => match action {
             Action::Advise { .. } => AuditAction::new(
                 "request advise",

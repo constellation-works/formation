@@ -32,6 +32,9 @@ pub enum AuditInput {
     Absent,
     /// A numeric record identifier.
     Integer(i64),
+    /// The id of a request the command named, recorded only after the command matched it to a
+    /// stored request.
+    Request(String),
     /// A typed command flag.
     Flag(bool),
     /// A wait or interval.

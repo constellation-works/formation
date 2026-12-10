@@ -70,6 +70,9 @@ impl Mutation<'_> {
         let ask = rule::text("ask", &input.ask)?.to_owned();
         let options = rule::options(&input.options)?;
         rule::require_option(&options, &input.recommendation)?;
+        // Before routing, so a refused open reaches nobody.
+        let rulings = self.tx.requests().standing_rulings(&record)?;
+        rule::follow_rulings(&record, &rulings, input.after.as_deref())?;
 
         let workspace = rule::workspace(self.actor, self.roster, input.workspace)?;
         let binds = rule::binds(self.roster, &workspace, input.binds)?;

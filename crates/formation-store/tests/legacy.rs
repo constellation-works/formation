@@ -7,7 +7,9 @@
 )]
 
 use cw_sqlite::rusqlite::Connection;
-use formation_store::contract::{AuditEvent, AuditStatus, HookProvider, NewWatch, WatchHandover};
+use formation_store::contract::{
+    AuditEvent, AuditInput, AuditStatus, HookProvider, NewWatch, WatchHandover,
+};
 use formation_store::{SessionId, Store};
 use std::os::unix::fs::PermissionsExt;
 
@@ -1081,5 +1083,42 @@ fn a_settlement_stored_before_workspace_authority_still_decodes_and_encodes_the_
     };
     let again: RequestSettlement = serde_json::from_str(&serde_json::to_string(&multi)?)?;
     assert_eq!(again.workspaces, multi.workspaces);
+    Ok(())
+}
+
+#[test]
+fn an_audit_event_names_a_request_and_rows_without_one_still_read() -> Result<(), serde_json::Error>
+{
+    let earlier = r#"{
+        "at": "2026-12-01T12:00:00Z",
+        "command": "request open",
+        "inputs": {"record": "redacted", "blocking": {"flag": true}, "settle": "absent"},
+        "status": "success",
+        "target": "req-room-1",
+        "duration_ms": 3
+    }"#;
+    let event: AuditEvent = serde_json::from_str(earlier)?;
+    assert_eq!(event.inputs.map(|inputs| inputs.len()), Some(3));
+
+    let named = r#"{
+        "at": "2026-12-10T12:00:00Z",
+        "actor": null,
+        "command": "request open",
+        "inputs": {"after": {"request": "req-room-1"}},
+        "status": "success",
+        "target": "req-room-2",
+        "error_code": null,
+        "duration_ms": 3
+    }"#;
+    let event: AuditEvent = serde_json::from_str(named)?;
+    let inputs = event.inputs.clone().unwrap_or_default();
+    assert_eq!(
+        inputs.get("after"),
+        Some(&AuditInput::Request("req-room-1".into()))
+    );
+    assert_eq!(
+        serde_json::to_value(&event)?,
+        serde_json::from_str::<serde_json::Value>(named)?
+    );
     Ok(())
 }

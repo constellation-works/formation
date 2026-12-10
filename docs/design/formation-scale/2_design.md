@@ -22,10 +22,11 @@ number and the design round (§1-§2), and stage 2, no role bound to a model (§
 skill and docs. Stage 3 is built: its division skill text (§3, §4, §7 and §8) and its code, the
 chief's reach in grants (§5), the `commands:` line on a chief's card (§5), and the `CHIEF`
 column and `--chief` filter on the request list (§4). Stage 4 is partly built (stage 4a):
-`request open --binds`, settle coverage in every bound workspace, and the cross-division path
-in the skill (§6.2). Not built: the house file's standing division names (§5, the operator's
-file), the chief-scoped roster apply (§7), and the rest of stage 4: settlement mail to every
-bound unit (§6.3), `ruling_exists` (§6.4) and carry-over to the asker's division chief (§6.5).
+`request open --binds`, settle coverage in every bound workspace, the cross-division path
+in the skill (§6.2), and `ruling_exists` with `--after` on open (§6.4). Not built: the house
+file's standing division names (§5, the operator's file), the chief-scoped roster apply (§7),
+and the rest of stage 4: settlement mail to every bound unit (§6.3) and carry-over to the
+asker's division chief (§6.5).
 The front door past the span of chiefs (§4) is not built either (see the
 [overview's map](1_overview.md#3-at-a-glance)). It covers advisors
 beyond one, chiefs beyond one, what changes in the room when a shift has divisions, and the
@@ -323,7 +324,13 @@ its own turn. The change: `request open` on a `--record` that already has a sett
 refused with `ruling_exists` and prints that settlement. `--after <request>` opens it anyway,
 as a follow-up to the ruling. This catches only a crossing on the same record.
 
-**Not built.** No `ruling_exists` check exists in the code.
+**Built.** `request open` is refused with `ruling_exists` when a request on the same `--record`
+is settled now, and the refusal prints the newest such ruling by settlement time. A settlement a
+reopen withdrew does not count. `--after <request>` must name the newest standing ruling's
+request; another request is refused with `ruling_exists` again, and with no standing ruling
+`--after` is refused as `invalid_after`. `--settle` needs `--after` too. The check and the insert
+share one write transaction, and the open's audit event records the request `--after` named
+(`crates/formation-core/src/app/request/change.rs`).
 
 ### 6.5 Carry-over
 
@@ -501,7 +508,7 @@ Four stages. Each is usable alone.
 | 1 | Advisors by number and by role, and the round the chief judges, in the role files and unit definitions | Skill text | Built: `references/role-chief.md` (staffing and the round), `references/role-advisor.md`, `assets/units.yaml` (`0-advisor-{n}`) |
 | 2 | No role bound to a model: the table in §9, applied | Skill text and docs | Built: the role-keyed `line_up_example` in `assets/units.yaml`, and the provider references as an example line-up. The "Says today" column of §9 describes the code before this stage |
 | 3 | Divisions under peer chiefs: the order, names, the chief's role file, the opening chief's room duties, start and close-out; with a chief's reach, and the `CHIEF` column and filter on the request list | Skill text and code | Built in the skill (stage 3c): `references/units.md` (Divisions), `role-chief.md` (Divisions), `start.md` (A divided start), `close-out.md` (A divided close), `mail.md`, and the `commands:` line in `assets/seat-card.md`. Code built: the chief's reach (`grant/rule.rs`), the `commands:` card line (`card/show.rs`), and the request list's `CHIEF` column and `--chief` filter (`request/list.rs`). Not built: the house-file division names (the operator's file), and the chief-scoped roster apply (§7) |
-| 4 | Requests that bind several workspaces, settlement mail, `ruling_exists`, carry-over | `request/`, the routing table and its golden | Partly built (stage 4a): `request open --binds`, with the `unknown_workspace` refusal; settle coverage in every bound workspace; the `binds` field in `request show` and JSON; and the skill text for §6.2. Not built: settlement mail to every bound unit (§6.3), `ruling_exists` (§6.4), carry-over to the asker's division chief (§6.5) |
+| 4 | Requests that bind several workspaces, settlement mail, `ruling_exists`, carry-over | `request/`, the routing table and its golden | Partly built (stage 4a): `request open --binds`, with the `unknown_workspace` refusal; settle coverage in every bound workspace; the `binds` field in `request show` and JSON; and the skill text for §6.2. Built (stage 4c): `ruling_exists` and `--after` on `request open` (§6.4). Not built: settlement mail to every bound unit (§6.3), carry-over to the asker's division chief (§6.5) |
 
 Stage 3 is judged on the first shift with two divisions, from figures close-out takes:
 requests settled and passed per division, requests that bound more than one division,

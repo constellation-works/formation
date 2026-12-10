@@ -147,7 +147,7 @@ A request starts at a seat the admiral talks to: a captain, the advisor or the a
 ```sh
 formation request open --class design --record <task or pull request> \
     --ask "<one sentence>" --option "a: …" --option "b: …" --recommend a \
-    [--binds <workspace>]... [--blocking]
+    [--binds <workspace>]... [--blocking] [--after <request>]
 formation request advise <request> --recommend b --note "<why>"
 formation request settle <request> --option a [--note "<…>"]
 formation request pass <request> [--recommend a --note "<…>"]
@@ -159,7 +159,7 @@ formation request show <request>
 
 | Command | Effect | Refused when |
 | --- | --- | --- |
-| `open` | Stores the request (with every `--binds <workspace>`, defaulting to the target workspace) and mails its holder, as the [routing table](#request-routing-table) shows. `--settle <option>` opens and settles in one step, for a seat using a grant on its own question | No roster, unknown class, unknown workspace (`unknown_workspace`), or a routing refusal (`chief_required`, `chief_ambiguous`, `request_parent_not_chief`, `request_parent_required`) |
+| `open` | Stores the request (with every `--binds <workspace>`, defaulting to the target workspace) and mails its holder, as the [routing table](#request-routing-table) shows. `--settle <option>` opens and settles in one step, for a seat using a grant on its own question. `--after <request>` opens it as a follow-up to the ruling that stands on its record | No roster, unknown class, unknown workspace (`unknown_workspace`), a standing ruling on the record that `--after` does not name (`ruling_exists`), `--after` with no standing ruling (`invalid_after`), or a routing refusal (`chief_required`, `chief_ambiguous`, `request_parent_not_chief`, `request_parent_required`) |
 | `advise` | Appends the recommendation to the record. While the request is open with a non-admiral holder, Formation mails that holder; it leaves the request's state and holder unchanged. No holder notice is sent for a settled or admiral-held request | — |
 | `settle` | Records the choice and the grant that covers it (with several bound workspaces, the winning entry for each, sorted by workspace, as `settlement.workspaces`; a null `grant_id` is a catalog default, and the settlement's own `grant_id` is the lowest of them), and mails the asker, the captain of every bound workspace and the chief of every bound division once each (with the request id on the envelope) | No entry covers this seat, class and every bound workspace. The refusal names who holds the class. A binding of `all` is refused as `room_wide_binding` |
 | `pass` | Moves the request to its next holder, as the [routing table](#request-routing-table) shows | The caller does not hold it, or the table shows a refusal (request and mail unchanged) |
@@ -167,6 +167,8 @@ formation request show <request>
 | `reopen` | Marks a settlement overturned, returns the request to the admiral, and mails the asker and the admiral. It also mails the settling seat when that seat is neither the asker nor the admiral | The caller is a seat acting without `--admiral` |
 
 The `all` refusal also applies to defaulted and older stored bindings, including records without a binding list whose target is `all`. They remain readable and the admiral can settle them; alternatively open a new request with concrete bound workspaces. Existing settlements remain unchanged. This avoids treating a room-wide grant as proof that narrower workspace withholds or limits were checked.
+
+**Opening reads the rulings first.** In the same write transaction as the insert, `open` looks for requests on the same `--record` that are settled now. A settlement a `reopen` withdrew is not one, so that request does not block. The refusal comes before routing: it stores nothing, mails nobody and leaves the routing table unchanged. It prints the newest standing ruling, by settlement time, and `--after` must name that request; any other value is refused with `ruling_exists` again. With no standing ruling, `--after` has nothing to name and is refused as `invalid_after`. `--settle` does not skip the check. The stored request gains no field: the audit event of an open records the request `--after` named as a request id, set only once the check has matched it, and a refused open leaves the value redacted (STD-05 §R13). Audit rows from earlier builds read as before. The check matches the record text only, so a ruling filed under another record, or given in chat and not yet recorded, is not seen.
 
 ### Request routing table
 

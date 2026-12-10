@@ -1470,6 +1470,40 @@ fn request_output() {
     goldens
         .check("output/request-show.json", &normalize(out))
         .unwrap();
+    // The record has a ruling now: opening it again is refused, and the refusal prints it.
+    let again = run(
+        &[
+            "request",
+            "open",
+            "--room",
+            room,
+            "--as",
+            "app-captain",
+            "--json",
+            "--class",
+            "land",
+            "--record",
+            "reviewed-change",
+            "--ask",
+            "Land the reviewed change?",
+            "--option",
+            "a: Land",
+            "--option",
+            "b: Wait",
+            "--recommend",
+            "a",
+        ],
+        b"",
+    );
+    assert_eq!(again.status.code(), Some(1), "{again:?}");
+    assert!(again.stdout.is_empty(), "{again:?}");
+    let refusal = redact_timestamps(std::str::from_utf8(&again.stderr).unwrap());
+    goldens
+        .check(
+            "output/request-open-ruling-exists.json",
+            &refusal.replace(id, "<request>"),
+        )
+        .unwrap();
     #[cfg(unix)]
     {
         for (columns, gone) in [
@@ -1560,7 +1594,7 @@ fn request_list_drops_optional_columns_in_order(root: &TempRoot, room: &str) {
             "--class",
             "design",
             "--record",
-            "reviewed-change",
+            "second-change",
             "--ask",
             "Land the reviewed change?",
             "--option",
