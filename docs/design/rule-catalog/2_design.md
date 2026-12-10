@@ -2,7 +2,7 @@
 title: Formation — Rule catalog design
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-08
+updated_date: 2026-12-10
 last_validated: 2026-12-07
 status: Accepted
 feature: rule-catalog
@@ -137,6 +137,7 @@ A rule binds a seat in a workspace when its `to` names the seat, its rank or `al
 
 - **A seat in a unit** (a captain and the seats under it) lists the rules for its workspace and the rules for `all`.
 - **A seat that works across the room** is the chief, the advisor and any seat the roster gives no workspace. A rule for its rank that names workspaces binds it when it acts in one of them. Its list shows those rules under each workspace's name, and `--workspace <ws>` narrows the list to one.
+- **A chief's reach** narrows what it settles, not which rules bind it. In a room with more than one chief, a chief's grants and its `staffing` default apply only in the workspaces staffed beneath it ([delegated-authority design](../delegated-authority/2_design.md#effective-authority)); a room's only chief settles across the room. A rule for the rank `chief` still binds every chief as above.
 - **Nothing is hidden by specificity.** A rule for one seat and a rule for its rank both bind, and so do a rule for one workspace and a rule for `all`, because they may say different things about one subject. A rule stops binding a seat only when it is superseded or retired, or when a narrower rule names it in `instead_of` for that seat and workspace (§6).
 - **A day rule** that supersedes a house rule hides the house rule for that room.
 - **A workspace nobody is staffed for.** The catalog is standing and a day's roster is not, so a rule may name a workspace with no seat today. The load accepts it and names each such workspace in its result.
