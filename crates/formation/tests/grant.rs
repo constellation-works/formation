@@ -2117,6 +2117,30 @@ fn the_authority_view_prints_one_table_row_per_line() {
     assert!(String::from_utf8_lossy(&none.stderr).contains("No authority entries match"));
 }
 
+#[test]
+fn the_grouped_view_prints_its_table_when_piped() {
+    let (root, room) = setup_room();
+    chief_grant(&root, &room, "add", "captain", "operator", "all");
+    // Automatic piped output is the table; only `--json` or `FORMATION_FORMAT=json` asks for JSON.
+    let piped = list_with(&root, &room, &["--by", "class"], &[]);
+    assert!(piped.status.success(), "{piped:?}");
+    let text = String::from_utf8_lossy(&piped.stdout);
+    assert!(text.starts_with("CLASS"), "{text}");
+    assert!(
+        serde_json::from_slice::<Value>(&piped.stdout).is_err(),
+        "{text}"
+    );
+    let human = list_with(
+        &root,
+        &room,
+        &["--by", "class"],
+        &[("FORMATION_FORMAT", "human")],
+    );
+    assert_eq!(human.stdout, piped.stdout);
+    let json = list_with(&root, &room, &["--by", "class", "--json"], &[]);
+    serde_json::from_slice::<Value>(&json.stdout).unwrap();
+}
+
 /// `grant list` for `room` with `flags` and the environment `env`, through a pipe.
 fn list_with(root: &TempRoot, room: &str, flags: &[&str], env: &[(&str, &str)]) -> Output {
     let mut args = vec!["grant", "list", "--room", room];
