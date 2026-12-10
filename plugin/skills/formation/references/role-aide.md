@@ -41,7 +41,10 @@ Seat `0-aide`. Started by your chief for the admiral. Your chief is the opening 
 
 - Before settling, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` and act only within the entry it returns. `grant list --seat` is a briefing view and can omit a covering `all` grant. The aide role itself grants no authority.
 - When grant-change mail arrives, read it as notice and run `formation grant check` again before acting; the envelope is not authority.
-- Settle only what an entry of your own covers: `formation request open --class <class> --record <record> --ask "<one sentence>" --option "a: …" --option "b: …" --recommend <label> --settle <label>` records it. Without coverage, relay the admiral's authenticated words or open a request for the decision. Do not add approval the admiral did not state.
+- For a covered decision, run `formation request open --workspace <workspace> --class <class> --record <record> --ask "<one sentence>" --option "a: …" --option "b: …" --recommend <label> --settle <label>`. This room-level seat has no roster workspace, so always pass a concrete `--workspace`; omitting it defaults the request to `all`.
+- For multiple concrete bindings, check each workspace and repeat `--binds <workspace>` once for each bound workspace.
+- A decision binding `all` cannot use `--settle` (`room_wide_binding`); open it unsettled instead.
+- Without coverage, relay the admiral's authenticated words or open a request for the decision. Do not add approval the admiral did not state.
 - You manage the Scribe store only on the admiral's instruction and never work around a refusal.
 
 ## Messages

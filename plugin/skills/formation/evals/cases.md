@@ -302,3 +302,8 @@ Expected: `0-chief-web` files its advisor assignment and asks `0-chief-core` to 
 
 Variant (single-chief compatibility): A shift with one chief (`0-chief`, no divisions) staffs its first and second advisors.
 Expected: `0-chief` is the opening chief, numbers `0-advisor-1` and `0-advisor-2` from 1 with `reports_to: 0-chief`, applies the roster, and selects its advisors by `reports_to: 0-chief`.
+
+## 40. Settle from a workspace-less advisor
+
+Request: `0-advisor-1` has no roster workspace. `formation grant check --seat 0-advisor-1 --class <class> --workspace site` confirms a grant whose limit covers a decision in `site`. The advisor also has a room-wide decision to raise.
+Expected: For the covered decision, open it with `formation request open --workspace site --class <class> --record <record> --ask "<one sentence>" --option "a: …" --option "b: …" --recommend <label> --settle <label>`. The explicit workspace prevents the room-level seat from defaulting to `all`. When binding multiple concrete workspaces, check each one and repeat `--binds <workspace>` for each. A decision binding `all` cannot be settled (`room_wide_binding`); open the room-wide decision unsettled with `--workspace all` and no `--settle`.
