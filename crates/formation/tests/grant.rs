@@ -1683,6 +1683,204 @@ fn a_workspace_filter_shows_the_winner_grant_check_selects() {
     assert_eq!(scopes, [("grant", "all"), ("withhold", "site")], "{doc}");
 }
 
+fn check_args<'a>(room: &'a str, seat: &'a str, workspace: &'a str) -> Vec<&'a str> {
+    vec![
+        "grant",
+        "check",
+        "--room",
+        room,
+        "--seat",
+        seat,
+        "--class",
+        "operator",
+        "--workspace",
+        workspace,
+    ]
+}
+
+/// The entries of the `operator` group of a view, as `(seat, workspace, applies_in, effect)`.
+fn operator_lines(doc: &Value) -> Vec<(String, String, String, String)> {
+    group(doc, "operator")["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            let text = |key: &str| entry[key].as_str().unwrap().to_owned();
+            (
+                text("seat"),
+                text("workspace"),
+                text("applies_in"),
+                text("effect"),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_workspace_filter_lists_a_staffed_seats_wildcard_grant_in_another_workspace() {
+    let (root, room) = setup_room();
+    chief_grant(&root, &room, "add", "orbit-capt", "operator", "all");
+
+    // `grant check` accepts the seat in `site`, whatever workspace it is staffed in.
+    let checked = ok_json(&root, &check_args(&room, "orbit-capt", "site"), &[]);
+    assert_eq!(checked["grant_id"], 1, "{checked}");
+
+    let doc = authority(
+        &root,
+        &room,
+        &["--class", "operator", "--workspace", "site"],
+    );
+    assert_eq!(
+        operator_lines(&doc),
+        [(
+            "orbit-capt".into(),
+            "all".into(),
+            "site".into(),
+            "grant".into()
+        )],
+        "{doc}"
+    );
+    let entry = &group(&doc, "operator")["entries"][0];
+    assert_eq!(entry["grant_id"], checked["grant_id"], "{doc}");
+    assert_eq!(entry["seat_workspace"], "orbit");
+
+    // A workspace nobody is staffed in is covered the same way.
+    let doc = authority(
+        &root,
+        &room,
+        &["--class", "operator", "--workspace", "elsewhere"],
+    );
+    assert_eq!(
+        operator_lines(&doc),
+        [(
+            "orbit-capt".into(),
+            "all".into(),
+            "elsewhere".into(),
+            "grant".into()
+        )],
+        "{doc}"
+    );
+
+    // The seat's own workspace and the unfiltered view still read as before.
+    let doc = authority(
+        &root,
+        &room,
+        &["--class", "operator", "--workspace", "orbit"],
+    );
+    assert_eq!(
+        operator_lines(&doc),
+        [(
+            "orbit-capt".into(),
+            "all".into(),
+            "orbit".into(),
+            "grant".into()
+        )],
+        "{doc}"
+    );
+    let doc = authority(&root, &room, &["--class", "operator"]);
+    assert_eq!(
+        operator_lines(&doc),
+        [(
+            "orbit-capt".into(),
+            "all".into(),
+            "orbit".into(),
+            "grant".into()
+        )],
+        "{doc}"
+    );
+}
+
+#[test]
+fn a_rank_wildcard_grant_stays_in_the_seats_staffed_workspace() {
+    let (root, room) = setup_room();
+    chief_grant(&root, &room, "add", "captain", "operator", "all");
+    chief_grant(&root, &room, "add", "orbit-capt", "design", "all");
+
+    // The rank grant never reaches another workspace for a staffed captain.
+    let refused = err_code(&root, &check_args(&room, "orbit-capt", "site"), &[]);
+    assert_eq!(refused, "not_authorized");
+    ok_json(&root, &check_args(&room, "site-capt", "site"), &[]);
+
+    let doc = authority(
+        &root,
+        &room,
+        &["--class", "operator", "--workspace", "site"],
+    );
+    assert_eq!(
+        operator_lines(&doc),
+        [(
+            "site-capt".into(),
+            "all".into(),
+            "site".into(),
+            "grant".into()
+        )],
+        "{doc}"
+    );
+
+    // The seat-targeted grant for another class does reach `site`, beside it.
+    let doc = authority(&root, &room, &["--workspace", "site", "--by", "seat"]);
+    let design: Vec<_> = group(&doc, "orbit-capt")["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["class"] == "design")
+        .map(|entry| entry["applies_in"].as_str().unwrap())
+        .collect();
+    assert_eq!(design, ["site"], "{doc}");
+    assert!(
+        group(&doc, "orbit-capt")["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["class"] != "operator"),
+        "{doc}"
+    );
+}
+
+#[test]
+fn a_workspace_specific_row_overrides_the_wildcard_seat_grant_in_the_filtered_workspace() {
+    let (root, room) = setup_room();
+    chief_grant(&root, &room, "add", "orbit-capt", "operator", "all");
+    chief_grant(&root, &room, "withhold", "orbit-capt", "operator", "site");
+
+    let refused = err_code(&root, &check_args(&room, "orbit-capt", "site"), &[]);
+    assert_eq!(refused, "not_authorized");
+    ok_json(&root, &check_args(&room, "orbit-capt", "elsewhere"), &[]);
+
+    // The specific withhold wins in `site`; the `all` grant is not listed beside it.
+    let doc = authority(
+        &root,
+        &room,
+        &["--class", "operator", "--workspace", "site"],
+    );
+    assert_eq!(
+        operator_lines(&doc),
+        [(
+            "orbit-capt".into(),
+            "site".into(),
+            "site".into(),
+            "withhold".into()
+        )],
+        "{doc}"
+    );
+    // Another workspace still falls to the wildcard grant.
+    let doc = authority(
+        &root,
+        &room,
+        &["--class", "operator", "--workspace", "elsewhere"],
+    );
+    assert_eq!(
+        operator_lines(&doc),
+        [(
+            "orbit-capt".into(),
+            "all".into(),
+            "elsewhere".into(),
+            "grant".into()
+        )],
+        "{doc}"
+    );
+}
+
 #[test]
 fn the_view_groups_by_workspace_seat_rank_and_origin() {
     let (root, room) = setup_room();
