@@ -323,7 +323,18 @@ A rerun updates or retires unchanged files and hook groups that `init` wrote, an
 
 Run `formation update`, or `formation update --check` to preview changes without modifying anything.
 
-It upgrades through npm when installed via `@orbit-tools/formation`. Otherwise it downloads the release binary, verifies its SHA-256 checksum, swaps the executable in place, and runs `formation init` to refresh skills and hooks. It never replaces a local checkout build and never downgrades a newer build; when it refuses, it prints the command to run instead.
+It upgrades through npm when installed via `@orbit-tools/formation`. Otherwise it downloads the release binary, verifies its SHA-256 checksum, swaps the executable in place, and then runs the new binary's `formation init` for the providers that an earlier `init` recorded. It never replaces a local checkout build and never downgrades a newer build; when it refuses, it prints the command to run instead.
+
+A successful binary update does not always finish the skill and hook work. Only providers recorded by a previous `init` in the init receipt (`init.json` under `~/.formation`, or `$FORMATION_HOME`) are refreshed. Until that refresh succeeds, the installed skill and hook files stay as the previous `init` wrote them, even though the new binary is in place. The update report names the next step:
+
+| Update report | What to do |
+| --- | --- |
+| No `formation init` install is recorded | Run `formation init` to install the skill and hooks |
+| Skill and hook convergence is pending, because the init receipt cannot be read | Repair access to the receipt or restore a valid one, then rerun `formation update` |
+| `formation init did not run with the new binary` | Run `formation init`; the replaced binary stays installed |
+| `update_npm_verify` | The npm package was installed but its binary did not verify, so convergence is pending. Run the npm install command the report prints, check `formation --version`, then rerun `formation update --version <target>` |
+
+After any of these, open a new chat so the refreshed hooks load.
 
 ## When something refuses
 
