@@ -1,12 +1,12 @@
 //! The room's authority view: who settles each class, grouped by one axis.
 
 use cw_base::Error;
-use formation_store::contract::{GrantOrigin, GrantRecord};
+use formation_store::contract::{GrantEffect, GrantOrigin, GrantRecord};
 use formation_store::{Role, RosterSeat};
 use std::collections::BTreeSet;
 
 use super::catalog::ClassSpec;
-use super::rule::{self, ALL_WORKSPACES, EffectiveEntry};
+use super::rule::{self, ALL_WORKSPACES, EffectiveEntry, EffectiveSeat};
 
 /// The axis an authority view groups its lines by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,12 +174,9 @@ pub(super) fn authority_list(
             continue;
         }
         let effective = rule::effective_for_seat(seat, roster, grants, classes);
-        let entries: Vec<EffectiveEntry> = effective
-            .settles
-            .into_iter()
-            .chain(effective.withheld)
-            .collect();
-        for entry in resolve_in_workspace(&query, entries) {
+        let entries =
+            resolve_in_workspace(&query, seat, roster, grants, classes, &order, effective);
+        for entry in entries {
             if !matches(&query, &entry) {
                 continue;
             }
@@ -230,19 +227,67 @@ pub(super) fn authority_list(
 ///
 /// A seat's `all` row and its workspace-specific row are separate evaluations. Where the
 /// workspace has its own row it is the one `grant check` selects, so the `all` row for that class
-/// is dropped before any other filter can leave the overridden row standing. Without a workspace
-/// filter every row stays.
-fn resolve_in_workspace(query: &ListQuery, entries: Vec<EffectiveEntry>) -> Vec<EffectiveEntry> {
+/// is dropped before any other filter can leave the overridden row standing. A staffed seat is
+/// evaluated only in its own workspace and those its grants name, so a grant entered for `all`
+/// has no row in another workspace; for each class with no row there, the workspace is evaluated
+/// the way `grant check` does and its winner is added. Without a workspace filter every row stays.
+fn resolve_in_workspace(
+    query: &ListQuery,
+    seat: &RosterSeat,
+    roster: &[RosterSeat],
+    grants: &[GrantRecord],
+    classes: &[ClassSpec<'_>],
+    order: &[String],
+    effective: EffectiveSeat,
+) -> Vec<EffectiveEntry> {
     let Some(workspace) = query.workspace.as_deref() else {
-        return entries;
+        return effective
+            .settles
+            .into_iter()
+            .chain(effective.withheld)
+            .collect();
     };
-    let specific: BTreeSet<String> = entries
+    let (mut settles, mut withheld) = (effective.settles, effective.withheld);
+    let covered =
+        |entry: &EffectiveEntry| entry.workspace == workspace || entry.workspace == ALL_WORKSPACES;
+    let mut present: BTreeSet<String> = settles
         .iter()
+        .chain(&withheld)
+        .filter(|entry| covered(entry))
+        .map(|entry| entry.class.clone())
+        .collect();
+    if workspace != ALL_WORKSPACES {
+        for class in order {
+            if present.contains(class) {
+                continue;
+            }
+            if let Some(entry) = rule::evaluate_one(seat, class, workspace, roster, grants, classes)
+            {
+                present.insert(class.clone());
+                match entry.effect {
+                    GrantEffect::Grant => settles.push(entry),
+                    GrantEffect::Withhold => withheld.push(entry),
+                }
+            }
+        }
+        let position = |entry: &EffectiveEntry| {
+            order
+                .iter()
+                .position(|name| *name == entry.class)
+                .unwrap_or(usize::MAX)
+        };
+        settles.sort_by_key(position);
+        withheld.sort_by_key(position);
+    }
+    let specific: BTreeSet<String> = settles
+        .iter()
+        .chain(&withheld)
         .filter(|entry| entry.workspace == workspace)
         .map(|entry| entry.class.clone())
         .collect();
-    entries
+    settles
         .into_iter()
+        .chain(withheld)
         .filter(|entry| {
             entry.workspace == workspace
                 || (entry.workspace == ALL_WORKSPACES && !specific.contains(&entry.class))
