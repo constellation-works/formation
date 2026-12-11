@@ -8,7 +8,7 @@ status: Draft
 feature: shift-roi
 doc_role: overview
 stage: designing
-next: Re-review PR #537 and verify the fixture before the field pilot.
+next: Confirm two-reader agreement on the fixture and historical replay, then complete the Stage 1 entry record before field collection.
 type: design
 summary: Measure whether a staffed Formation shift lowers operator questions per verified shipped task against a matched seven-day solo-plus-residents baseline, using read-only Orbit and Scribe evidence without merging seat and resident protocols.
 tags: [shift-roi, telemetry]
