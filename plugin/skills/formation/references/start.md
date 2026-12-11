@@ -21,7 +21,7 @@
      - Set the record ID and crew on its roster entry (step 5) so it claims them from its card on first turn via `orbit.task.update` (`status: "in-progress"`, `plan`, `crew`, `orchestrator`).
    - If no registered crew matches a seat’s model, tell the admiral once, leave the field as filed and note it on the record; never pick a near match.
 
-   Use the installed `orchestration-session` and `orchestration-manager` procedures for those records.
+   Use `orchestration-session` for shift records. For chief duties, use `constellation-chief` in Constellation or your project's installed chief or manager procedure.
 4. Where Scribe is configured, open the shift group with the admiral’s typed line and join once under the seat’s name, author and rank; carry its ID as the room (`group / room` on cards). Group membership records member context under Scribe’s rules; session capture is a separate admiral opt-in. If a quote or join is refused, report once and continue staffing; retry opening on a valid typed turn and repair the seat only once its recorded identity is established.
 
 ```sh
