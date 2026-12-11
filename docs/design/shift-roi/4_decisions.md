@@ -1,6 +1,6 @@
 ---
 title: Formation — Shift ROI telemetry and baseline — Decisions
-owner: gemini
+owner: codex
 created_date: 2026-12-10
 updated_date: 2026-12-10
 last_validated: 2026-12-10
@@ -8,7 +8,7 @@ status: Draft
 feature: shift-roi
 doc_role: decisions
 type: design
-summary: Four standing rules governing Formation shift ROI telemetry: protocol separation from Orbit, episode-level deduplication of operator asks, diff-backed shipped denominators, and explicit missing/censored states in place of zero defaults.
+summary: Formation measures distinct operator asks against verified shipments and reports incomplete observations and censored durations explicitly.
 tags: [shift-roi, telemetry]
 paths: ["crates/formation-core/src/app/**", "crates/formation/src/command/**", "plugin/skills/formation/references/close-out.md"]
 related_features: [0-formation, roster, delegated-authority, mail-log, watch]
@@ -51,7 +51,9 @@ A single question waiting on the operator routinely crosses multiple records: an
 
 ### Decision
 
-Operator exposure counts distinct decision episodes reaching the operator in the measurement window (`exposure_key`), never raw envelope or ticket rows. Carrying an already-exposed open request into a new room adds zero new exposures; relaying an Orbit decision through Formation mail merges under the referenced `dr-*` or task ID; only reopening a settled choice on materially new facts mints a new exposure episode.
+Count a choice once at its first verified operator presentation, direct-ask receipt or attributable operator answer. A queue entry, seat relay or Scribe capture alone establishes only a candidate. Link each relay to an exact decision or episode. A task can contain several choices. A carry or same-fact retry preserves the episode. A material reopen after settlement needs its own exposure proof.
+
+Apply the same receipt and evidence requirements to every operator-facing session and resident channel in both cohorts. An independent retrospective reviewer uses the authority in force at exposure to grade both cohorts.
 
 ### Consequences
 
@@ -70,7 +72,7 @@ Every Formation shift opens chief, captain and advisor assignment tasks, and sup
 
 ### Decision
 
-The denominator `verified_shipped_tasks` admits only unique `(owner_workspace_selector, task_id)` records with a verified non-empty commit landed on the workspace's integration branch within the window. Coordination assignments, audits and `no-diff-expected` completions are reported in a separate `no_diff_completions` counter and never enter a productivity or ROI denominator.
+Join each landed diff to its owner delivery or documented manual task-to-merge link. A PR count alone cannot establish this join. The denominator `verified_shipped_tasks` admits only unique `(owner_workspace_selector, task_id)` records with a verified non-empty commit landed on the workspace's integration branch within the window. Coordination assignments, audits and `no-diff-expected` completions are reported in a separate `no_diff_completions` counter and never enter a productivity or ROI denominator.
 
 ### Consequences
 
@@ -89,7 +91,7 @@ Three telemetry inputs in a multi-provider shift are structurally incomplete: li
 
 ### Decision
 
-No Formation telemetry report may coerce missing, degraded or unverified observations to zero or to an exact point estimate. Degraded attention probes never clear open episodes; polled clearances wider than 300 seconds without a source event timestamp are segregated as `interval_censored` and excluded from exact medians; sessions without verified token or wake logs reduce `M/N` coverage and mark empty wakes `not_measured`; and any comparison lacking complete ask or delivery coverage settles as `insufficient_evidence`.
+Use exact opening and resolution events for the exact median. A poll inference requires two consecutive complete, untruncated reads with identical coverage omitting the subject. A delta or degraded read cannot establish absence. Report narrow midpoint estimates separately and retain bounds and censoring counts for all other cases. Missing session logs reduce coverage. Incomplete exposure or shipment evidence makes the comparison `insufficient_evidence`.
 
 ### Consequences
 
@@ -99,4 +101,4 @@ No Formation telemetry report may coerce missing, degraded or unverified observa
 
 ## Task References
 
-No public issue or pull request is cited yet.
+PR #537 defines the shift measures, fixture and matched comparison.

@@ -62,6 +62,7 @@ of its own, mapped here once. Stage and next step are on the
 | | [mail-log](../mail-log/1_overview.md) | Reading every envelope in a room, threads and one status screen | 2026-11-27 |
 | How it is shown and installed | [terminal-output](../terminal-output/1_overview.md) | One table writer for every read command | 2026-11-28 |
 | | [setup](../setup/1_overview.md) | `formation init` and `formation update` | 2026-12-05 |
+| How a shift is measured | [shift-roi](../shift-roi/1_overview.md) | Questions reaching the operator per verified task shipped over matched staffed and solo weeks | 2026-12-10 |
 
 ## Problem
 

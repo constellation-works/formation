@@ -1,6 +1,6 @@
 ---
 title: Formation — Shift ROI telemetry and baseline
-owner: gemini
+owner: codex
 created_date: 2026-12-10
 updated_date: 2026-12-10
 last_validated: 2026-12-10
@@ -8,7 +8,7 @@ status: Draft
 feature: shift-roi
 doc_role: overview
 stage: designing
-next: Review the metric contract, matched seven-day pilot plan and open choices before implementation.
+next: Re-review PR #537 and verify the fixture before the field pilot.
 type: design
 summary: Measure whether a staffed Formation shift lowers operator questions per verified shipped task against a matched seven-day solo-plus-residents baseline, using read-only Orbit and Scribe evidence without merging seat and resident protocols.
 tags: [shift-roi, telemetry]
@@ -36,10 +36,10 @@ The operator commissioned this design to turn close-out metrics into a falsifiab
 
 - **Shift ROI report.** The Formation-owned close-out record on the chief's assignment (with per-workspace and per-division slices) reporting the headline ratio, raw counts, secondary coordination metrics and evidence coverage for a bounded UTC window `[window_start, window_end)`.
 - **Evidence manifest.** The structured list of read-only inputs backing a report: owner workspace selectors, room ID, UTC bounds, source cursors or digests, and explicit coverage flags (`complete`, `partial`, `missing`, `degraded`).
-- **Decision exposure episode (`exposure_key`).** One distinct question or approval that reached the operator, deduplicated across Formation requests, room carries, same-fact reopens, Orbit decisions or act requests, Scribe open items and direct chat asks.
+- **Decision exposure episode (`exposure_key`).** One question with evidence of presentation to the operator or a verified operator answer, deduplicated across Formation requests, room carries, same-fact reopens, Orbit decisions or act requests, Scribe open items and direct chat asks.
 - **Verified shipped task.** A unique `(owner_workspace_selector, task_id)` whose change landed a verified commit on the workspace's integration branch within the window. Coordination assignments and `no-diff-expected` completions are reported separately and excluded from the denominator.
-- **Attention episode (`episode_key`).** One continuous stretch during which a concrete problem `(owner_workspace_selector, item_kind, subject_id)` required attention, held stable across severity or fingerprint mutations and never cleared by a degraded probe.
-- **Matched baseline cohort.** Two predeclared seven-day windows over the same owner workspaces — one staffed Formation cohort and one solo-plus-residents cohort — matched on active-hour coverage, intake and starting backlog, stakes mix, drain automation flags and material host incidents.
+- **Attention episode (`episode_key`).** One continuous stretch during which a concrete problem `(owner_workspace_selector, item_kind, subject_id)` required attention, held stable across severity or fingerprint mutations and cleared by a source event or two consecutive complete same-scope omissions.
+- **Matched baseline cohort.** Two predeclared seven-day windows over the same owner workspaces — one staffed Formation cohort and one solo-plus-residents cohort — matched on active hours, intake, backlog, stakes, drain policy, resident coverage and material incidents.
 
 ## 3. At a Glance
 
@@ -49,10 +49,10 @@ The operator commissioned this design to turn close-out metrics into a falsifiab
 | Authoritative sources, formulas, deduplication and missing/zero rules for all six close-out metrics | [2_design.md §2](2_design.md#2-close-out-metric-contract) |
 | Matched seven-day comparison against solo plus residents and verdict states | [2_design.md §3](2_design.md#3-matched-seven-day-baseline-comparison) |
 | End-to-end fixture replay covering carries, cross-channel relays, degraded probes, verified delivery and missing usage | [2_design.md §4](2_design.md#4-fixture-replay) |
-| Two-phase pilot plan, collection owners, retention and early-stop insufficiency criteria | [2_design.md §5](2_design.md#5-bounded-pilot-plan) |
-| Known sharp edges, censorship bounds and operator questions | [2_design.md §6](2_design.md#6-concerns--honest-limitations) |
+| Pilot stages, collection owners, retention and early-stop insufficiency criteria | [2_design.md §5](2_design.md#5-bounded-pilot-plan) |
+| Approved pilot choices and measurement limits | [2_design.md §6](2_design.md#6-approved-choices-and-limits) |
 | Four standing governance rules for telemetry and denominators | [4_decisions.md](4_decisions.md) |
 
 ## Task References
 
-No public issue or pull request is cited yet.
+PR #537 defines the shift measures, fixture and matched comparison.
