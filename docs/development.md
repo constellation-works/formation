@@ -4,8 +4,8 @@ summary: The one command to run before handoff, and what to run after a change t
 reader: a contributor who is about to hand off a change to Formation
 question: what must I run before handoff, and what else does my kind of change need?
 created_date: 2026-11-24
-updated_date: 2026-12-10
-last_validated: 2026-12-10
+updated_date: 2026-12-12
+last_validated: 2026-12-12
 ---
 
 # Development
@@ -54,7 +54,7 @@ Install the two cargo tools with `cargo install cargo-nextest --locked` and `car
 | `fmt-check` | Rust formatting |
 | `structure` | Crate layering, source style and test hygiene. See the list below |
 | `standards-check` | The vendored standards in `docs/standards/` are unmodified |
-| `docs-check` | The README, the shipped skill, the routing table, the feature board and the docs index |
+| `docs-check` | The README, the shipped skill, the routing table, the usage refusal table, the feature board and the docs index |
 | `ci-lint` | Clippy with warnings denied, then the dependency policy in cargo-deny |
 | `test` | All unit and integration tests, including the CLI tests, and doctests |
 | `goldens` | Help and output match their stored copies |
