@@ -156,6 +156,7 @@ docs-check:
 	python3 scripts/check-readme.py
 	python3 scripts/check-skill.py
 	python3 scripts/check-request-routing-docs.py
+	python3 scripts/check-usage-contracts.py
 	python3 scripts/generate-feature-board.py --check
 	python3 scripts/generate-docs-index.py --check
 
