@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the chief, 
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-10
+updated_date: 2026-12-12
 last_validated: 2026-12-10
 ---
 
@@ -363,7 +363,7 @@ After any of these, open a new chat so the refreshed hooks load.
 | `room_closed` | The room is already closed; open a new room or inspect read-only with `show`/`list` |
 | `not_authorized` | The seat lacks the authority class; settle it yourself or grant it with `formation grant add` |
 | `room_wide_binding` from `formation request settle <request>` | A seat cannot settle a binding of `all`. The existing request remains open and unchanged; ask the admiral to settle it |
-| `room_wide_binding` from `formation request open --settle` | A seat cannot settle a binding of `all`, so no request is stored. Retry `formation request open` without `--settle` to follow normal routing to the admiral, or retry with `--binds <workspace>` for each concrete workspace in the intended scope |
+| `room_wide_binding` from `formation request open --settle` | A seat cannot settle a binding of `all`, so the one-step open stores no request. Retry `formation request open` without `--settle` to create an open request under normal holder rules (a captain's chief may hold it); the admiral can settle it. For delegated settlement, retry with `--binds <workspace>` for each concrete workspace in the intended scope |
 | `ruling_exists` | Read the standing ruling printed, then pass `--after <request>` if opening a follow-up |
 | An `inbox.sqlite3` permission error in an old room | Run `chmod 600 <room>/inbox.sqlite3` |
 | A new hook does nothing | Open a new chat; in Codex, trust the changed hooks |
