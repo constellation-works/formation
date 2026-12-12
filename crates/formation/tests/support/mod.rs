@@ -9,6 +9,8 @@
     reason = "a test helper runs the built binary and a pty; production code may not"
 )]
 
+#[cfg(unix)]
+pub(crate) mod admiral;
 pub(crate) mod process_guard;
 
 use std::process::{Child, Command, ExitStatus, Output, Stdio};

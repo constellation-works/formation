@@ -4,7 +4,11 @@
 # accepted so the baseline can be ratcheted down. Raising a baseline needs an
 # edit here that records why the new call site is bounded. Files at zero are
 # omitted. `tests/support/mod.rs` is the owner and is not counted.
-admiral.rs 16
+# Existing admiral fixture calls moved with their tests; no new spawn sites.
+admiral.rs 2
+admiral_grant.rs 2
+admiral_mail.rs 3
+admiral_request.rs 2
 golden.rs 24
 grant.rs 4
 grant_load.rs 5
