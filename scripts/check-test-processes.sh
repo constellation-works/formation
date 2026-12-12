@@ -2,8 +2,11 @@
 # scripts/check-test-processes.sh — STD-03 R4/R14/R15/R17/R18/R20: a CLI test
 # fixture starts a child or waits on one only through a bounded, panic-safe
 # owner. Counts lines matching bare-spawn patterns in each top-level
-# `crates/formation/tests/*.rs` and fails when a file exceeds its committed
-# baseline in `scripts/test-processes-baseline.txt`.
+# `crates/formation/tests/*.rs` and in each non-owner helper under
+# `crates/formation/tests/support/`, and fails when a file exceeds its committed
+# baseline in `scripts/test-processes-baseline.txt`. A helper is keyed by its
+# path under `tests/` (`support/<name>.rs`), so it never shares a row with a
+# top-level file of the same name.
 # A new call site must start the child through `support::SpawnedChild` (reaped
 # on unwind, with a deadline and an output cap) or record why it is bounded by
 # raising the baseline in the baseline file. A count below its baseline is
@@ -99,9 +102,12 @@ decimal_gt() {
 validate_baseline
 
 fail=0
-for file in "$test_dir"/*.rs; do
+for file in "$test_dir"/*.rs "$test_dir"/support/*.rs; do
   [[ -f "$file" ]] || continue
-  name=$(basename "$file")
+  name="${file#"$test_dir"/}"
+  case "$name" in
+    support/mod.rs) continue ;;
+  esac
   if ! count=$(count_matches "$file"); then
     fail=1
     continue

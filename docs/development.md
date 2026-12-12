@@ -69,7 +69,7 @@ CI still runs `make ci` on Linux for a docs-only pull request; only the macOS jo
 - Crate dependencies follow the direction in [ARCHITECTURE.md](../ARCHITECTURE.md).
 - Every unit-test module is reachable.
 - The terminal guard confirms which code owns standard output.
-- The test-process guard counts bare child spawns in `crates/formation/tests/` against the per-file baseline in `scripts/test-processes-baseline.txt`.
+- The test-process guard counts bare child spawns in `crates/formation/tests/*.rs` and in the helpers under `crates/formation/tests/support/` (except the owner, `support/mod.rs`) against the per-file baseline in `scripts/test-processes-baseline.txt`.
 - The source-style checks cover what rustfmt cannot: line width, imports and singular module names.
 - No Orbit task ID, `ORB-` followed by digits, appears in a tracked file outside `docs/standards/`.
 
