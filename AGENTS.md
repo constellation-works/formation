@@ -28,6 +28,8 @@ Keep the template architecture as Formation grows. The CLI maps arguments and ou
 - Before implementing a task that changes a contract listed below, inspect the corresponding paths below as a review set. Add every file needing edits to the task's `context_files`; explain why any other listed companion is unaffected. Leave unaffected files untouched.
 - When the review set leads to editing a frontmatter-bearing doc, refresh its `updated_date` per STD-09 §R29.
 - Keep existing development gates and review requirements in force.
+- Declare the store barrel only with its list: a task that adds, removes or renames a name in the `pub use` list at `crates/formation-store/src/repository/mod.rs` also declares the companion `file:crates/formation-store/src/lib.rs` when that crate-root list changes, and leaves that barrel undeclared when the crate-root list is unchanged.
+- Declare the output barrel only with its list: a task that adds, removes or renames a `pub(crate) use` at `file:crates/formation/src/output/mod.rs` declares that companion barrel, and a child-module edit that leaves that re-export list unchanged leaves it undeclared.
 
 | Contract | Code | Usage | Design | Shipped skill |
 | --- | --- | --- | --- | --- |
