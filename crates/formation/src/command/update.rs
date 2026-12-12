@@ -76,10 +76,10 @@ pub(crate) const CHILD_ENV: &[&str] = &[
     "with a download that matches the target's; a local build is reported, not replaced. ",
     "Afterwards it runs `formation init` with the new binary for the providers an earlier ",
     "init installed. Rerunning finishes a partial run.\n\n",
-    "Examples:\n  formation update --check\n  formation update\n  formation update --version 0.3.0"
+    "Examples:\n  formation update --check\n  formation update\n  formation update --version X.Y.Z"
 ))]
 pub(crate) struct Update {
-    /// Install this exact release (for example 0.3.0) instead of the newest.
+    /// Install this exact release (for example X.Y.Z) instead of the newest.
     #[arg(long, value_name = "X.Y.Z")]
     version: Option<String>,
     /// Report what would change; reads release checksums, writes and replaces nothing.
