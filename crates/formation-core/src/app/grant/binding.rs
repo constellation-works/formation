@@ -134,26 +134,43 @@ struct ResolvedSeat<'a> {
     by_workspace: Vec<ResolvedGroup<'a>>,
 }
 
+/// Borrowed fields of one rule that the human list prints.
+struct RuleParts<'a> {
+    id: &'a str,
+    rule: &'a str,
+    about: &'a [String],
+    workspaces: &'a [String],
+    origin: &'a str,
+}
+
+/// One workspace section of the human list, over borrowed rules and suppressed ids.
+struct Group<'a, R, S> {
+    workspace: &'a str,
+    rules: &'a [R],
+    suppressed: &'a [S],
+}
+
+/// Byte-counting sink: measures what a `String` sink would hold without storing it.
+#[derive(Default)]
+struct ByteCount(usize);
+
+impl std::fmt::Write for ByteCount {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        self.0 += text.len();
+        Ok(())
+    }
+}
+
 /// Format one rule as a single line for `formation rule list`.
 ///
 /// The stored sentence may hold terminal control characters (line separators are refused at
 /// load, other controls are not); the human list escapes them so one rule stays one safe line
 /// with no raw control bytes. JSON payloads keep the exact stored sentence.
 pub fn format_rule_line(rule: &RuleView) -> String {
-    let about = rule.about.join(", ");
-    let text = escape_control(&rule.rule);
-    let is_all = rule.workspaces.len() == 1 && rule.workspaces[0] == ALL_WORKSPACES;
-    if is_all {
-        format!("{}  {}  [{about}]  {}", rule.id, text, rule.origin.as_str())
-    } else {
-        let workspaces = rule.workspaces.join(", ");
-        format!(
-            "{}  {}  [{about}]  ({workspaces})  {}",
-            rule.id,
-            text,
-            rule.origin.as_str()
-        )
-    }
+    let mut out = String::new();
+    // Writing to a String cannot fail.
+    let _ = write_rule_line(&mut out, view_parts(rule));
+    out
 }
 
 /// Render stored text with every control character as a visible escape, matching the surface
@@ -183,27 +200,94 @@ fn escape_control(value: &str) -> Cow<'_, str> {
 /// Format a seat's resolved rule list into the exact text printed by `rule list --seat`.
 pub fn format_seat_list(list: &SeatRuleList) -> String {
     let mut out = String::new();
-    for rule in &list.rules {
-        out.push_str(&format_rule_line(rule));
-        out.push('\n');
+    let groups = list.by_workspace.iter().map(|group| Group {
+        workspace: &group.workspace,
+        rules: &group.rules,
+        suppressed: &group.suppressed,
+    });
+    // Writing to a String cannot fail.
+    let _ = write_seat_list(&mut out, &list.rules, groups, view_parts);
+    out
+}
+
+fn view_parts(rule: &RuleView) -> RuleParts<'_> {
+    RuleParts {
+        id: &rule.id,
+        rule: &rule.rule,
+        about: &rule.about,
+        workspaces: &rule.workspaces,
+        origin: rule.origin.as_str(),
     }
-    for group in &list.by_workspace {
-        if !out.is_empty() {
-            out.push('\n');
+}
+
+fn record_parts<'a>(rule: &'a &RuleRecord) -> RuleParts<'a> {
+    RuleParts {
+        id: &rule.id,
+        rule: &rule.rule,
+        about: &rule.about,
+        workspaces: &rule.workspaces,
+        origin: rule.origin.as_str(),
+    }
+}
+
+fn write_joined<W: std::fmt::Write, T: AsRef<str>>(out: &mut W, items: &[T]) -> std::fmt::Result {
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 {
+            out.write_str(", ")?;
         }
-        out.push_str(&group.workspace);
-        out.push_str(":\n");
-        for rule in &group.rules {
-            out.push_str(&format_rule_line(rule));
-            out.push('\n');
+        out.write_str(item.as_ref())?;
+    }
+    Ok(())
+}
+
+/// The one grammar of a rule line, without its newline.
+fn write_rule_line<W: std::fmt::Write>(out: &mut W, parts: RuleParts<'_>) -> std::fmt::Result {
+    write!(out, "{}  {}  [", parts.id, escape_control(parts.rule))?;
+    write_joined(out, parts.about)?;
+    out.write_str("]  ")?;
+    if !(parts.workspaces.len() == 1 && parts.workspaces[0] == ALL_WORKSPACES) {
+        out.write_char('(')?;
+        write_joined(out, parts.workspaces)?;
+        out.write_str(")  ")?;
+    }
+    out.write_str(parts.origin)
+}
+
+/// The one grammar of a seat's rule list: seat-wide lines, then one section per workspace.
+fn write_seat_list<'a, W, R, S>(
+    out: &mut W,
+    rules: &[R],
+    groups: impl IntoIterator<Item = Group<'a, R, S>>,
+    parts: fn(&R) -> RuleParts<'_>,
+) -> std::fmt::Result
+where
+    W: std::fmt::Write,
+    R: 'a,
+    S: AsRef<str> + 'a,
+{
+    let mut wrote = false;
+    for rule in rules {
+        write_rule_line(out, parts(rule))?;
+        out.write_char('\n')?;
+        wrote = true;
+    }
+    for group in groups {
+        if wrote {
+            out.write_char('\n')?;
+        }
+        wrote = true;
+        writeln!(out, "{}:", group.workspace)?;
+        for rule in group.rules {
+            write_rule_line(out, parts(rule))?;
+            out.write_char('\n')?;
         }
         if !group.suppressed.is_empty() {
-            out.push_str("  not here: ");
-            out.push_str(&group.suppressed.join(", "));
-            out.push('\n');
+            out.write_str("  not here: ")?;
+            write_joined(out, group.suppressed)?;
+            out.write_char('\n')?;
         }
     }
-    out
+    Ok(())
 }
 
 pub(super) fn rule_view(record: RuleRecord) -> RuleView {
@@ -491,59 +575,21 @@ fn to_views(records: &[&RuleRecord]) -> Vec<RuleView> {
 }
 
 fn measure_resolved_seat(resolved: &ResolvedSeat<'_>) -> (usize, usize) {
-    let mut seen = HashSet::new();
-    let mut bytes = 0usize;
-    for rule in &resolved.rules {
-        seen.insert(rule.id.as_str());
-        bytes += rule_line_len(rule) + 1;
-    }
-    for group in &resolved.by_workspace {
-        if bytes > 0 {
-            bytes += 1;
-        }
-        bytes += group.workspace.len() + 2;
-        for rule in &group.rules {
-            seen.insert(rule.id.as_str());
-            bytes += rule_line_len(rule) + 1;
-        }
-        if !group.suppressed.is_empty() {
-            bytes += "  not here: ".len() + joined_len(group.suppressed.iter().copied(), 2) + 1;
-        }
-    }
-    (seen.len(), bytes)
-}
-
-fn rule_line_len(rule: &RuleRecord) -> usize {
-    let about_len = joined_len(rule.about.iter().map(String::as_str), 2);
-    let is_all = rule.workspaces.len() == 1 && rule.workspaces[0] == ALL_WORKSPACES;
-    let ws_len = if is_all {
-        0
-    } else {
-        4 + joined_len(rule.workspaces.iter().map(String::as_str), 2)
-    };
-    rule.id.len()
-        + 2
-        + escape_control(&rule.rule).len()
-        + 2
-        + 1
-        + about_len
-        + 1
-        + ws_len
-        + 2
-        + rule.origin.as_str().len()
-}
-
-fn joined_len<'a>(items: impl IntoIterator<Item = &'a str>, sep_len: usize) -> usize {
-    let mut total = 0usize;
-    let mut count = 0usize;
-    for item in items {
-        total += item.len();
-        count += 1;
-    }
-    if count > 1 {
-        total += (count - 1) * sep_len;
-    }
-    total
+    let mut bytes = ByteCount::default();
+    let groups = resolved.by_workspace.iter().map(|group| Group {
+        workspace: group.workspace,
+        rules: &group.rules,
+        suppressed: &group.suppressed,
+    });
+    // Counting cannot fail.
+    let _ = write_seat_list(&mut bytes, &resolved.rules, groups, record_parts);
+    let unique: HashSet<&str> = resolved
+        .rules
+        .iter()
+        .chain(resolved.by_workspace.iter().flat_map(|group| &group.rules))
+        .map(|rule| rule.id.as_str())
+        .collect();
+    (unique.len(), bytes.0)
 }
 
 fn target_matches(targets: &[String], seat: &RosterSeat) -> bool {
