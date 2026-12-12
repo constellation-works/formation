@@ -187,3 +187,78 @@ fn rule_list_escapes_control_characters_and_sizes_the_rendered_text() {
         assert_eq!(heavy_warnings[0].bytes, heavy_rendered.len());
     }
 }
+
+#[test]
+fn warning_counts_match_human_rendering_at_both_sides_of_each_limit() {
+    let seats = roster();
+    let chief = &seats[0];
+    // Multi-byte text, a rule repeated in two workspace groups, and a scoped suppression.
+    let build = |padding: usize| {
+        vec![
+            rule_record(
+                1,
+                "global-drain",
+                &["chief"],
+                &["all"],
+                &["drain"],
+                &format!("Démarrer les drains — 日本語 {}", "x".repeat(padding)),
+                &[],
+            ),
+            rule_record(
+                2,
+                "scoped-drain",
+                &["chief"],
+                &["orbit", "site"],
+                &["drain", "wake"],
+                "Coordonner les drains ✓.",
+                &["global-drain"],
+            ),
+        ]
+    };
+    let render =
+        |rules: &[RuleRecord]| format_seat_list(&seat_rules(chief, rules, None, None, false));
+
+    let base = render(&build(0));
+    assert!(base.contains("not here: global-drain\n"), "{base:?}");
+    assert_eq!(base.matches("scoped-drain").count(), 2, "{base:?}");
+    assert!(base.len() > base.chars().count());
+    let padding = MAX_SEAT_BYTES - base.len();
+
+    let at_limit = build(padding);
+    assert_eq!(render(&at_limit).len(), MAX_SEAT_BYTES);
+    assert!(seat_size_warnings(&seats, &at_limit).is_empty());
+
+    let over = build(padding + 1);
+    let over_rendered = render(&over);
+    assert_eq!(over_rendered.len(), MAX_SEAT_BYTES + 1);
+    let warnings = seat_size_warnings(&seats, &over);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].bytes, over_rendered.len());
+    // The scoped rule prints once per workspace copy but counts once as a rule.
+    assert_eq!(warnings[0].rules, 2);
+
+    // Rule threshold: distinct IDs, with the other limit well within bounds.
+    let many = |count: usize| -> Vec<RuleRecord> {
+        (1..=count)
+            .map(|index| {
+                rule_record(
+                    i64::try_from(index).expect("rule index fits i64"),
+                    &format!("rule-{index:02}"),
+                    &["chief"],
+                    &["orbit", "site", "docs"],
+                    &["drain"],
+                    "Ré.",
+                    &[],
+                )
+            })
+            .collect()
+    };
+    let at_rules = many(MAX_SEAT_RULES);
+    assert!(render(&at_rules).len() < MAX_SEAT_BYTES);
+    assert!(seat_size_warnings(&seats, &at_rules).is_empty());
+    let over_rules = many(MAX_SEAT_RULES + 1);
+    let rule_warnings = seat_size_warnings(&seats, &over_rules);
+    assert_eq!(rule_warnings.len(), 1);
+    assert_eq!(rule_warnings[0].rules, MAX_SEAT_RULES + 1);
+    assert_eq!(rule_warnings[0].bytes, render(&over_rules).len());
+}
