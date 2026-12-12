@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.4.0
+## 0.4.0 - 2026-12-12
 
 A shift can now split work across peer chiefs. Each chief sees the requests in
 their division, and a decision can bind several workspaces at once. Seat cards
@@ -16,25 +16,13 @@ role. The room schema advances from 25 to 28, including the rule catalog in
 step 26. Read the 0.3.0 breaking changes below before upgrading. Check chief grants
 scoped to `all`, validate the house file and select `--json` explicitly in scripts.
 
-### Compatibility changes since 0.3.0
+### Breaking
 
-- A seat can no longer settle a request that binds `all`. The admiral can settle
-  the existing request. For delegated settlement, name each concrete workspace
-  with a separate `--binds`. The seat needs authority in every one.
-- In a room with several chiefs, even a chief's `all` grant stops at the
-  workspaces staffed under that chief. Check the reporting lines with
-  `roster show` and the effective grants with `grant list --seat <chief>`.
-  A sole chief keeps room-wide reach.
-- Opening another request on a record with a standing ruling now returns
-  `ruling_exists`. Review the ruling and pass `--after <request>` with its ID
-  for an intentional follow-up. This also applies to `open --settle`.
-- `request show --json` includes `binds`. Delegated settlements that cover
-  several workspaces also include `settlement.workspaces`. Allow these fields
-  in strict decoders. In divided rooms, `request list` adds a CHIEF column.
-- Room database migrations 27 and 28 add seat cards and request bindings.
-  Back up the room before upgrading and update writers together. Keep the
-  backup for rollback. Version 2 rosters still apply. Use version 3 for full
-  card details. Version 1 rosters remain valid for offline checks only.
+- A seat can no longer settle a request that binds `all` -> leave the existing request for the admiral to settle, or pass a separate `--binds` for each concrete workspace where the seat holds authority.
+- In a room with several chiefs, a chief's `all` grant stops at the workspaces staffed under that chief (a sole chief keeps room-wide reach) -> check reporting lines with `roster show` and effective grants with `grant list --seat <chief>`.
+- Opening another request on a record with a standing ruling now returns `ruling_exists`, including `request open --settle` -> review the standing ruling and pass `--after <request>` with its ID for an intentional follow-up.
+- Successful request JSON outputs (`request show`, `request list`, `open`, `pass`, `settle` and other record payloads) now include `binds`, multi-workspace delegated settlements include `settlement.workspaces`, divided-room `request list --json` rows add optional `chief`, and divided-room `request list` human output inserts a `CHIEF` cell after `HOLDER` (shifting later piped tab-separated columns) -> allow `binds`, `settlement.workspaces` and optional `chief` in strict JSON decoders, and switch positional scripts from piped human output to `--json`.
+- Room database migrations 27 and 28 add seat cards and request bindings (version 2 rosters still apply, version 3 adds full card details, and version 1 stays offline-only) -> back up the room before upgrading, keep the backup for rollback, and upgrade all writers together.
 
 ### Added and fixed
 
@@ -44,11 +32,14 @@ scoped to `all`, validate the house file and select `--json` explicitly in scrip
 - Group `grant list` by class, workspace, seat, rank or origin. A workspace
   filter shows the winners used by `grant check`.
 - Filter requests by chief, carry open requests into another room with their
-  history, and notify joined askers, bound captains and chiefs on settlement.
-  Each receives one message. Formation skips seats that have yet to join.
-  If the holder is missing, the request goes to the asker's chief or the admiral.
-- The shift procedures keep independent holds in place after a decision
-  and count idle and unchanged resident wakes at close-out.
+  history, and on explicit `request settle` notify joined askers, bound captains
+  and bound chiefs once each (skipping seats that have not joined); `request open --settle`
+  notifies only the asker. If the holder is missing, the request goes to the
+  asker's chief or the admiral.
+- The shift procedures keep independent holds in place after a decision; the
+  shipped close-out skill continues to record wakes with no action (with no new
+  resident accounting), while the draft Shift ROI design distinguishes an idle
+  model wake from an unchanged checkpoint that starts no model turn.
 
 ## 0.3.0 - 2026-12-08
 
