@@ -349,6 +349,7 @@ After any of these, open a new chat so the refreshed hooks load.
 
 ## When something refuses
 
+<!-- usage-refusals:begin -->
 | Error or symptom | What to do |
 | --- | --- |
 | `room_required` | Several rooms are active, none are active, or one is unreadable: pass `--room <name>` (see `formation roster list`) |
@@ -366,6 +367,7 @@ After any of these, open a new chat so the refreshed hooks load.
 | `ruling_exists` | Read the standing ruling printed, then pass `--after <request>` if opening a follow-up |
 | An `inbox.sqlite3` permission error in an old room | Run `chmod 600 <room>/inbox.sqlite3` |
 | A new hook does nothing | Open a new chat; in Codex, trust the changed hooks |
+<!-- usage-refusals:end -->
 
 When `unknown_seat` comes from a grant command, note that a seat can be in the roster before it joins, so do not look for it in the joined seats.
 
