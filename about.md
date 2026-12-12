@@ -4,6 +4,7 @@ created_date: 2026-11-24
 updated_date: 2026-11-28
 codebase: formation
 owner: daniel
+tier: core
 summary: Standalone shift coordination plugin for Claude and Codex desktop sessions and headless workers.
 status: active
 stack: Rust
