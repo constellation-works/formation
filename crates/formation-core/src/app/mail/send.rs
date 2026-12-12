@@ -54,7 +54,7 @@ fn deliver(
     }
 
     let Some(seen) = tx.seats().seen(to)? else {
-        return Err(unknown_recipient(tx.seats().names(LISTED_SEATS + 1)?, to));
+        return Err(unknown_recipient(tx, to));
     };
     let held = runtime::held(seen, now);
 
@@ -119,8 +119,13 @@ fn only_the_chief(tx: &Tx<'_>, sender: &str) -> Result<(), Error> {
     ))
 }
 
-fn unknown_recipient(mut joined: Vec<String>, to: &str) -> Error {
+pub(in crate::app) fn unknown_recipient(tx: &Tx<'_>, to: &str) -> Error {
+    let joined = match tx.seats().names(LISTED_SEATS + 1) {
+        Ok(joined) => joined,
+        Err(error) => return error,
+    };
     let more = joined.len() > LISTED_SEATS;
+    let mut joined = joined;
     joined.truncate(LISTED_SEATS);
     let more = if more { " and more" } else { "" };
     refused(

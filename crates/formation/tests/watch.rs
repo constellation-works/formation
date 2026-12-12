@@ -102,11 +102,17 @@ impl Room {
     }
 
     fn set_refused(&self, seat: &str, args: &[&str]) -> String {
+        self.set_refused_body(seat, args)["code"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn set_refused_body(&self, seat: &str, args: &[&str]) -> Value {
         let out = self.set_run(seat, args);
         assert_eq!(out.status.code(), Some(1), "{args:?}");
         assert!(out.stdout.is_empty());
-        let body: Value = serde_json::from_slice(&out.stderr).unwrap();
-        body["code"].as_str().unwrap().to_owned()
+        serde_json::from_slice(&out.stderr).unwrap()
     }
 
     fn watches(&self, seat: &str) -> Vec<Value> {
@@ -689,6 +695,49 @@ fn watch_set_refuses_invalid_names_intervals_and_recipients() {
     assert_eq!(
         room.set_refused("alpha", &["remove", "missing", "--to", "ghost"]),
         "unknown_recipient"
+    );
+    // An explicitly supplied joined recipient is accepted.
+    room.set_ok("alpha", &["add", "explicit", "--to", "alpha", "--", "true"]);
+    room.set_ok("alpha", &["remove", "explicit"]);
+
+    let user: Vec<String> = (0..31).map(|index| format!("seat-{index:02}")).collect();
+    let mut listed = vec!["admiral".to_owned()];
+    listed.extend(user.clone());
+    let boundary = Room::new();
+    for seat in &user {
+        boundary.join(seat);
+    }
+    let body = boundary.set_refused_body(&user[0], &["add", "ci", "--to", "ghost", "--", "true"]);
+    assert_eq!(body["code"], "unknown_recipient");
+    assert_eq!(
+        body["error"].as_str().unwrap(),
+        format!(
+            "ghost has not joined this room; joined seats: {}",
+            listed.join(", ")
+        )
+    );
+    boundary.set_ok(
+        &user[0],
+        &["add", "ci", "--to", user[1].as_str(), "--", "true"],
+    );
+
+    let mut overflow_user = user.clone();
+    overflow_user.push("seat-31".to_owned());
+    let crowded = Room::new();
+    for seat in &overflow_user {
+        crowded.join(seat);
+    }
+    let body = crowded.set_refused_body(
+        &overflow_user[0],
+        &["add", "ci", "--to", "ghost", "--", "true"],
+    );
+    assert_eq!(body["code"], "unknown_recipient");
+    assert_eq!(
+        body["error"].as_str().unwrap(),
+        format!(
+            "ghost has not joined this room; joined seats: {} and more",
+            listed.join(", ")
+        )
     );
 
     for args in [
