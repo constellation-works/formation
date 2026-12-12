@@ -1,7 +1,7 @@
 ---
 type: about
 created_date: 2026-11-24
-updated_date: 2026-11-28
+updated_date: 2026-12-12
 codebase: formation
 owner: daniel
 tier: core
