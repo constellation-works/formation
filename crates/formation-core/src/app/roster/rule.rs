@@ -1,5 +1,6 @@
 //! Offline validation of a proposed Formation roster.
 
+use formation_store::RosterSeat;
 use formation_store::contract;
 use formation_store::contract::roster::Role;
 use serde::Serialize;
@@ -36,6 +37,23 @@ pub enum Error {
     /// Unsupported schema or inconsistent draft entries.
     #[error("{0}")]
     Invalid(&'static str),
+}
+
+/// Names up an applied seat's `reports_to` chain, nearest first, before each is looked up.
+///
+/// A name no seat holds ends the chain after being yielded. A loop yields names again until the
+/// roster's size, which every distinct link of a chain fits within.
+pub(in crate::app) fn chain<'a>(
+    roster: &'a [RosterSeat],
+    seat: &'a RosterSeat,
+) -> impl Iterator<Item = &'a str> {
+    std::iter::successors(seat.reports_to.as_deref(), move |name| {
+        roster
+            .iter()
+            .find(|entry| entry.name == *name)
+            .and_then(|entry| entry.reports_to.as_deref())
+    })
+    .take(roster.len())
 }
 
 pub(super) fn validate(roster: &formation_store::Roster) -> Result<Summary, Error> {

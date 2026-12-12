@@ -9,6 +9,7 @@ use time::format_description::well_known::Rfc3339;
 
 use super::Filter;
 use crate::app::grant::ALL_WORKSPACES;
+use crate::app::roster::chain;
 
 const MAX_TEXT_BYTES: usize = 4096;
 
@@ -385,19 +386,16 @@ pub(super) fn chief_of(seat: &str, roster: &[RosterSeat]) -> Option<String> {
     if let (Some(only), None) = (chiefs.next(), chiefs.next()) {
         return Some(only.name.clone());
     }
-    let mut visited = BTreeSet::new();
-    let mut name = Some(seat);
-    while let Some(current) = name {
-        if !visited.insert(current) {
-            return None;
-        }
-        let entry = roster.iter().find(|entry| entry.name == current)?;
-        if entry.role == CHIEF {
-            return Some(entry.name.clone());
-        }
-        name = entry.reports_to.as_deref();
+    let entry = roster.iter().find(|entry| entry.name == seat)?;
+    if entry.role == CHIEF {
+        return Some(entry.name.clone());
     }
-    None
+    chain(roster, entry).find_map(|name| {
+        roster
+            .iter()
+            .find(|entry| entry.name == name && entry.role == CHIEF)
+            .map(|chief| chief.name.clone())
+    })
 }
 
 /// Seats that a settlement envelope for `request` is addressed to, once each, before the join

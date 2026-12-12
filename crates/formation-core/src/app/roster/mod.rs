@@ -16,6 +16,7 @@ use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
 
 pub use lifecycle::{Close, Listing, Room, SeatCounts, Status, Unreadable};
+pub(super) use rule::chain;
 pub use rule::{Error, Summary};
 
 /// Roster commands.

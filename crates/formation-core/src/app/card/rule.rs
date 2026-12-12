@@ -5,6 +5,7 @@ use formation_store::contract::CardLine;
 use std::collections::{HashMap, HashSet};
 
 use super::Failure;
+use crate::app::roster::chain;
 
 const MAX_CARD_BYTES: usize = 8 * 1024;
 
@@ -124,21 +125,5 @@ pub(super) fn prepare(lines: &[CardLine], edits: &[Edit<'_>]) -> Result<Patch, F
 }
 
 pub(super) fn above(roster: &[RosterSeat], caller: &str, seat: &RosterSeat) -> bool {
-    if caller == seat.name {
-        return false;
-    }
-    let mut parent = seat.reports_to.as_deref();
-    for _ in roster {
-        let Some(name) = parent else {
-            return false;
-        };
-        if name == caller {
-            return true;
-        }
-        parent = roster
-            .iter()
-            .find(|entry| entry.name == name)
-            .and_then(|entry| entry.reports_to.as_deref());
-    }
-    false
+    caller != seat.name && chain(roster, seat).any(|name| name == caller)
 }
