@@ -850,4 +850,10 @@ fn a_reports_to_loop_ends_the_walk_without_reaching_the_chief() {
         settles_in(&roster[0], "staffing", &roster, &[]),
         ["orbit", "scribe"]
     );
+    roster[0].reports_to = Some("loop-a".to_owned());
+    roster[7].reports_to = Some("0-chief-core".to_owned());
+    assert_eq!(
+        settles_in(&roster[0], "staffing", &roster, &[]),
+        ["orbit", "scribe", "docs"]
+    );
 }

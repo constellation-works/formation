@@ -9,6 +9,7 @@ use formation_store::{Role, RosterSeat};
 use std::collections::BTreeSet;
 
 use super::catalog::{ClassSpec, DefaultHolder, names_list};
+use crate::app::roster::chain;
 
 /// Wildcard workspace matching every workspace in the room.
 pub const ALL_WORKSPACES: &str = "all";
@@ -279,30 +280,13 @@ pub(super) fn reach<'a>(seat: &'a RosterSeat, roster: &'a [RosterSeat]) -> Reach
     }
     let staffed = roster
         .iter()
-        .filter(|other| other.name != seat.name && reports_up_to(other, &seat.name, roster))
+        .filter(|other| {
+            other.name != seat.name && chain(roster, other).any(|name| name == seat.name)
+        })
         .filter_map(|other| other.workspace.as_deref())
         .filter(|workspace| *workspace != ALL_WORKSPACES)
         .collect();
     Reach::Division(staffed)
-}
-
-/// Whether `seat`'s `reports_to` chain reaches the seat named `chief`, stopping on a loop.
-fn reports_up_to(seat: &RosterSeat, chief: &str, roster: &[RosterSeat]) -> bool {
-    let mut visited = BTreeSet::new();
-    let mut parent = seat.reports_to.as_deref();
-    while let Some(name) = parent {
-        if name == chief {
-            return true;
-        }
-        if !visited.insert(name) {
-            return false;
-        }
-        parent = roster
-            .iter()
-            .find(|other| other.name == name)
-            .and_then(|other| other.reports_to.as_deref());
-    }
-    false
 }
 
 pub(super) fn effective_for_seat(

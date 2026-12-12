@@ -2,7 +2,7 @@
 title: Formation — Scale design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-12
 last_validated: 2026-12-10
 status: Accepted
 feature: formation-scale
@@ -223,7 +223,7 @@ and his queue is a command, so a front door would read the list he reads.
 would give each of two chiefs the other's workspaces. `reach` in
 `crates/formation-core/src/app/grant/rule.rs` returns `Reach::Room` for a room's only chief,
 and for a chief in a room with several it returns `Reach::Division`: the workspaces of the
-seats whose `reports_to` chain leads to it (`reports_up_to` walks the chain and stops on a
+seats whose `reports_to` chain leads to it (the shared roster `chain` walk stops on a
 loop; a literal `all` workspace is never part of it). `effective_for_seat` builds a chief's
 rows from that set, and `evaluate_one`, which `grant check` and the filtered `grant list` use,
 returns nothing outside it. `holds_catalog_default` and `grant_matches` confine catalog
