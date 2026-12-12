@@ -1,5 +1,7 @@
 # Per-file baseline for scripts/check-test-processes.sh: lines matching
-# bare-spawn patterns (`rg -c`) in each top-level `crates/formation/tests/*.rs`.
+# bare-spawn patterns (`rg -c`) in each top-level `crates/formation/tests/*.rs`
+# and in each non-owner helper under `crates/formation/tests/support/`, keyed as
+# `support/<name>.rs`.
 # A count above its baseline fails the `structure` gate; a count below it is
 # accepted so the baseline can be ratcheted down. Raising a baseline needs an
 # edit here that records why the new call site is bounded. Files at zero are
@@ -17,5 +19,9 @@ init.rs 3
 mail.rs 26
 request.rs 18
 script.rs 15
+# support/admiral.rs: the Home fixture's bare spawns, moved here from admiral.rs.
+support/admiral.rs 7
+# support/process_guard.rs: the non-Linux `ps` probe that reads a PID's start time.
+support/process_guard.rs 1
 update.rs 8
 watch.rs 12

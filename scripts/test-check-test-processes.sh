@@ -3,7 +3,9 @@
 # status fails the gate and names the file, while the same child started through
 # SpawnedChild passes, and a count below baseline is accepted with a note. A
 # scanner error, a missing scanner and an invalid baseline fail the gate, and a
-# valid zero-match result passes through the grep fallback too.
+# valid zero-match result passes through the grep fallback too. A bare spawn in a
+# tests/support/ helper fails under its support/ name, while support/mod.rs stays
+# exempt.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -239,4 +241,26 @@ printf '%s\n' 'let child = SpawnedChild::spawn(&mut cmd);' > "$scratch/short-row
 run_guard short-row "$PATH" "$scratch/short-row/tests" "$scratch/short-row/baseline.txt"
 expect_reject short-row 1 'is not <file> <count>'
 
-printf '%s\n' 'test-processes self-test: bare/status, owned, decimal ratchets, scanner-error and baseline cases passed'
+# An unbaselined bare spawn in a non-owner helper under tests/support/ fails and
+# names the helper by its support/ path, while support/mod.rs (the process-guard
+# owner) stays exempt even with a bare spawn of its own.
+mkdir -p "$scratch/support-reject/tests/support"
+printf 'admiral.rs 0\n' > "$scratch/support-reject/baseline.txt"
+printf '%s\n' 'Command::new("true").output().unwrap();' > "$scratch/support-reject/tests/support/admiral.rs"
+printf '%s\n' 'Command::new("true").spawn().unwrap();' > "$scratch/support-reject/tests/support/mod.rs"
+run_guard support-reject "$PATH" "$scratch/support-reject/tests" "$scratch/support-reject/baseline.txt"
+expect_reject support-reject 1 'support/admiral.rs' 'baseline 0'
+if grep -Fq 'support/mod.rs' "$scratch/support-reject.err"; then
+  printf 'support-reject: the owner support/mod.rs must stay exempt: %s\n' "$(cat "$scratch/support-reject.err")" >&2
+  exit 1
+fi
+
+# The same helper, baselined under its support/ key, passes: the key is the
+# path under tests/, not the bare file name.
+mkdir -p "$scratch/support-accept/tests/support"
+printf 'support/admiral.rs 1\n' > "$scratch/support-accept/baseline.txt"
+printf '%s\n' 'Command::new("true").output().unwrap();' > "$scratch/support-accept/tests/support/admiral.rs"
+run_guard support-accept "$PATH" "$scratch/support-accept/tests" "$scratch/support-accept/baseline.txt"
+expect_ok support-accept
+
+printf '%s\n' 'test-processes self-test: bare/status, support helper, owned, decimal ratchets, scanner-error and baseline cases passed'
