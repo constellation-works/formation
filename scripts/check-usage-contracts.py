@@ -27,7 +27,7 @@ def table_rows(text):
 
 def row_name(row):
     cells = [cell.strip() for cell in row.strip("|").split("|")]
-    return " / ".join(cells[:2]) if len(cells) > 1 else row
+    return cells[0] if cells else row
 
 
 def split_usage(text):
@@ -59,8 +59,6 @@ def compare(expected, found):
             errors.append(f"row {name}: not in the golden; found {row}")
     if not errors and expected != found:
         errors.append("rows are out of order or repeated")
-    if not errors and len(expected) != len(found):
-        errors.append(f"row count differs: expected {len(expected)} lines, found {len(found)} lines")
     return errors
 
 
