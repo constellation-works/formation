@@ -2,6 +2,54 @@
 
 ## Unreleased
 
+## 0.4.0
+
+A shift can now split work across peer chiefs. Each chief sees the requests in
+their division, and a decision can bind several workspaces at once. Seat cards
+give each session its brief, reporting line and routes.
+
+### Upgrading from 0.2.0
+
+The 0.3.0 release stayed in draft. This version includes its changes, including
+`formation init`, verified updates, the version 2 house catalog and the advisor
+role. The room schema advances from 25 to 28, including the rule catalog in
+step 26. Read the 0.3.0 breaking changes below before upgrading. Check chief grants
+scoped to `all`, validate the house file and select `--json` explicitly in scripts.
+
+### Compatibility changes since 0.3.0
+
+- A seat can no longer settle a request that binds `all`. The admiral can settle
+  the existing request. For delegated settlement, name each concrete workspace
+  with a separate `--binds`. The seat needs authority in every one.
+- In a room with several chiefs, even a chief's `all` grant stops at the
+  workspaces staffed under that chief. Check the reporting lines with
+  `roster show` and the effective grants with `grant list --seat <chief>`.
+  A sole chief keeps room-wide reach.
+- Opening another request on a record with a standing ruling now returns
+  `ruling_exists`. Review the ruling and pass `--after <request>` with its ID
+  for an intentional follow-up. This also applies to `open --settle`.
+- `request show --json` includes `binds`. Delegated settlements that cover
+  several workspaces also include `settlement.workspaces`. Allow these fields
+  in strict decoders. In divided rooms, `request list` adds a CHIEF column.
+- Room database migrations 27 and 28 add seat cards and request bindings.
+  Back up the room before upgrading and update writers together. Keep the
+  backup for rollback. Version 2 rosters still apply. Use version 3 for full
+  card details. Version 1 rosters remain valid for offline checks only.
+
+### Added and fixed
+
+- Staff multiple numbered advisors and organize captains under peer chiefs.
+  Use `card show` to read a seat's brief and `card set` to file instructions.
+  A route on a card grants no authority.
+- Group `grant list` by class, workspace, seat, rank or origin. A workspace
+  filter shows the winners used by `grant check`.
+- Filter requests by chief, carry open requests into another room with their
+  history, and notify joined askers, bound captains and chiefs on settlement.
+  Each receives one message. Formation skips seats that have yet to join.
+  If the holder is missing, the request goes to the asker's chief or the admiral.
+- The shift procedures keep independent holds in place after a decision
+  and count idle and unchanged resident wakes at close-out.
+
 ## 0.3.0 - 2026-12-08
 
 Install and update from the command line, a version 2 house rule catalog, an advisor role and

@@ -1,6 +1,6 @@
 {
   "name": "formation",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Exchange local inbox messages and check rosters for Claude and Codex sessions.",
   "author": {
     "name": "Constellation Works"
