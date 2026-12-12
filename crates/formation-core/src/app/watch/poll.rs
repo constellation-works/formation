@@ -10,8 +10,6 @@ use super::{
     Store, refused, rule, set,
 };
 
-pub(super) const LISTED_SEATS: usize = 32;
-
 const SLEEP_SLICE: Duration = Duration::from_millis(50);
 
 pub(super) enum ProbeVerdict {
@@ -322,17 +320,4 @@ fn reconcile_remembered(
         }
     }
     Ok(handed)
-}
-
-pub(super) fn unknown_recipient(mut joined: Vec<String>, to: &str) -> Error {
-    let more = joined.len() > LISTED_SEATS;
-    joined.truncate(LISTED_SEATS);
-    let more = if more { " and more" } else { "" };
-    refused(
-        "unknown_recipient",
-        format!(
-            "{to} has not joined this room; joined seats: {}{more}",
-            joined.join(", ")
-        ),
-    )
 }

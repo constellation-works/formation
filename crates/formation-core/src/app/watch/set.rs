@@ -6,9 +6,9 @@ use formation_store::contract::{
 use formation_store::{Snapshot, Store, Tx};
 use std::time::Duration;
 
-use super::poll::{LISTED_SEATS, unknown_recipient};
 use super::{Error, SeatRef, caller_ref, refused, rule};
 use crate::Env;
+use crate::app::mail::send::unknown_recipient;
 use crate::runtime;
 use crate::runtime::{App, AuditAction, Ctx, RoomAccess};
 
@@ -423,7 +423,7 @@ fn recipient_in(tx: &Tx<'_>, caller: &str, to: Option<String>) -> Result<String,
         return Ok(caller.to_owned());
     };
     if tx.seats().seen(&to)?.is_none() {
-        return Err(unknown_recipient(tx.seats().names(LISTED_SEATS + 1)?, &to));
+        return Err(unknown_recipient(tx, &to));
     }
     Ok(to)
 }
