@@ -54,7 +54,7 @@ Install the two cargo tools with `cargo install cargo-nextest --locked` and `car
 | `fmt-check` | Rust formatting |
 | `structure` | Crate layering, source style and test hygiene. See the list below |
 | `standards-check` | The vendored standards in `docs/standards/` are unmodified |
-| `docs-check` | The README, the shipped skill, the routing table, the usage refusal table, the feature board and the docs index |
+| `docs-check` | The README, the shipped skill, the routing table, the usage refusal table (`scripts/check-usage-contracts.py`), the feature board and the docs index |
 | `ci-lint` | Clippy with warnings denied, then the dependency policy in cargo-deny |
 | `test` | All unit and integration tests, including the CLI tests, and doctests |
 | `goldens` | Help and output match their stored copies |
@@ -82,6 +82,8 @@ make goldens UPDATE=1
 ```
 
 Then review every changed file with `git diff crates/formation/tests/goldens` before you commit. Without `UPDATE=1`, `make goldens` only compares and fails on a difference.
+
+The usage-refusals golden is maintained by hand. Edit `crates/formation/tests/goldens/output/usage-refusals.txt`, then run `python3 scripts/check-usage-contracts.py --write` to refresh its table in `docs/usage.md`.
 
 ## After a change to request routing
 
