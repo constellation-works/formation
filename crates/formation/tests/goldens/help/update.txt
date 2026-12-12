@@ -3,7 +3,7 @@ Install a Formation release, then refresh the skill and hooks
 Usage: formation update [OPTIONS]
 
 Options:
-      --version <X.Y.Z>  Install this exact release (for example 0.3.0) instead of the newest
+      --version <X.Y.Z>  Install this exact release (for example X.Y.Z) instead of the newest
       --check            Report what would change; reads release checksums, writes and replaces nothing
       --json             Print the result as JSON
   -h, --help             Print help
@@ -13,4 +13,4 @@ Without --version it installs the newest published release; it never moves a new
 Examples:
   formation update --check
   formation update
-  formation update --version 0.3.0
+  formation update --version X.Y.Z
