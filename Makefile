@@ -73,6 +73,7 @@ fmt-check:
 structure:
 	bash scripts/test-cleanup-branches.sh
 	bash scripts/test-ci-read.sh
+	bash scripts/test-nextest.sh
 	bash scripts/test-ci-docs-only.sh
 	bash scripts/test-release.sh
 	./scripts/check-architecture-map.sh
@@ -128,40 +129,46 @@ deny:
 # does neither, so the fallback says so. nextest does not run doctests, so
 # they are a second leg; the store crate carries at least one (STD-04 R14).
 # nextest is used only when it meets .config/nextest.toml's nextest-version
-# (`show-config version` checks that); a missing or stale nextest falls back
-# to plain `cargo test`, with a warning that names the required version.
+# (scripts/nextest-probe.sh classifies it); a missing or stale nextest falls
+# back to plain `cargo test`, with a warning that names the required version.
+# Any other probe failure, such as a config that does not parse, stops the
+# target (STD-02 R26) instead of running without the configured safeguards.
 test:
 	@set -e; \
 	required=$$(sed -n 's/^nextest-version *= *"\([^"]*\)".*/\1/p' .config/nextest.toml); \
-	if $(CARGO) nextest show-config version >/dev/null 2>&1; then \
-		$(CARGO) nextest run --workspace --all-targets $(LOCKED) --no-tests=fail; \
-	else \
-		if $(CARGO) nextest --version >/dev/null 2>&1; then \
-			installed=$$($(CARGO) nextest --version 2>/dev/null | head -n 1 | awk '{print $$2}'); \
-			$(call stale_nextest,per-test timeouts and the zero-test check); \
-		else \
-			$(call missing_tool,cargo-nextest,per-test timeouts and the zero-test check); \
-		fi; \
-		$(CARGO) test --workspace --all-targets $(LOCKED); \
-	fi
+	state=$$(CARGO="$(CARGO)" bash scripts/nextest-probe.sh); \
+	case "$$state" in \
+	ready) \
+		$(CARGO) nextest run --workspace --all-targets $(LOCKED) --no-tests=fail ;; \
+	stale\ *) \
+		installed=$${state#stale }; \
+		$(call stale_nextest,per-test timeouts and the zero-test check); \
+		$(CARGO) test --workspace --all-targets $(LOCKED) ;; \
+	*) \
+		$(call missing_tool,cargo-nextest,per-test timeouts and the zero-test check); \
+		$(CARGO) test --workspace --all-targets $(LOCKED) ;; \
+	esac
 	$(CARGO) test --workspace --doc $(LOCKED)
 
 # Goldens of the shipped surface (STD-01 R24): captured from the built binary.
 goldens:
 	@set -e; \
 	required=$$(sed -n 's/^nextest-version *= *"\([^"]*\)".*/\1/p' .config/nextest.toml); \
-	if $(CARGO) nextest show-config version >/dev/null 2>&1; then \
-		UPDATE_GOLDENS=$(if $(UPDATE),1,0) $(CARGO) nextest run -p $(BINARY) --test goldens --test request -E 'binary(goldens) | test(request_routing_golden)' $(LOCKED) --no-tests=fail; \
-	else \
-		if $(CARGO) nextest --version >/dev/null 2>&1; then \
-			installed=$$($(CARGO) nextest --version 2>/dev/null | head -n 1 | awk '{print $$2}'); \
-			$(call stale_nextest,the zero-test check); \
-		else \
-			$(call missing_tool,cargo-nextest,the zero-test check); \
-		fi; \
+	state=$$(CARGO="$(CARGO)" bash scripts/nextest-probe.sh); \
+	case "$$state" in \
+	ready) \
+		UPDATE_GOLDENS=$(if $(UPDATE),1,0) $(CARGO) nextest run -p $(BINARY) --test goldens --test request -E 'binary(goldens) | test(request_routing_golden)' $(LOCKED) --no-tests=fail ;; \
+	*) \
+		case "$$state" in \
+		stale\ *) \
+			installed=$${state#stale }; \
+			$(call stale_nextest,the zero-test check) ;; \
+		*) \
+			$(call missing_tool,cargo-nextest,the zero-test check) ;; \
+		esac; \
 		UPDATE_GOLDENS=$(if $(UPDATE),1,0) $(CARGO) test -p $(BINARY) --test goldens $(LOCKED); \
-		UPDATE_GOLDENS=$(if $(UPDATE),1,0) $(CARGO) test -p $(BINARY) --test request $(LOCKED) request_routing_golden; \
-	fi
+		UPDATE_GOLDENS=$(if $(UPDATE),1,0) $(CARGO) test -p $(BINARY) --test request $(LOCKED) request_routing_golden ;; \
+	esac
 
 # The standards this repo adopted are vendored under docs/standards/ by
 # `canon sync`, from the set declared in canon.toml. Until then this warns and
