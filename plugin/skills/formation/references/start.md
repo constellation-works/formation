@@ -55,7 +55,7 @@ env -u FORMATION_ROOM formation mail who
    - Apply with `formation roster apply --room "$group" --json < roster.json` so `card show` prints `skill`, `house rules`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to` and `may message`; a check alone neither applies it nor grants authority.
    - Formation Rule 1 still applies: the roster and stored routes grant no routes or authority. Antigravity wake and notification limits are in [Antigravity mechanics](provider-antigravity.md).
    - If a seat or unit is added later, edit this file and apply the full roster again.
-6. When the house file names a house catalog, load it after roster apply: `FORMATION_FORMAT=json formation house load --room "$group" < <house catalog>`. It also accepts version 1 grants files; `formation grant load` remains an alias for version 1 and 2 inputs.
+6. Load the house file's TOML or JSON catalog after roster apply: `FORMATION_FORMAT=json formation house load --room "$group" < <house catalog>`. It also accepts version 1 grants files; `formation grant load` remains an alias for version 1 and 2 inputs.
    - The load replaces the room's house classes, subjects, grants and rules together, leaves day grants alone, and changes nothing when the catalog is already loaded.
    - A standing grant or rule changes only through that catalog, which the admiral approves as a diff.
    - A catalog cannot grant `grant` or `credentials`, change a built-in catalog class, name an unknown version, or carry a malformed rule or undeclared subject. A nonempty `remove_classes` list is refused whole, even one naming a house class: omit the class to withdraw it. A refusal is JSON on stderr; report its `code` and continue without the catalog.

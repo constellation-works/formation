@@ -13,9 +13,9 @@ const MAX_BYTES: u64 = 256 * 1024;
 /// Load the house catalog from standard input (alias for `formation house load`).
 #[derive(Args)]
 #[command(after_help = "\
-Alias for `formation house load`. Reads a version 1 JSON grants file or a version 2 house catalog
-from standard input: standing grants and withholds, added classes, and (in version 2) declared
-subjects and standing rules. Loading replaces the room's earlier house entries, house classes,
+Alias for `formation house load`. Reads TOML or JSON from standard input: version 1 grants or
+a version 2 house catalog with standing grants, withholds, added classes, declared subjects and
+standing rules. Loading replaces the room's earlier house entries, house classes,
 subjects and rules together and leaves its day grants as they were; loading the same file again
 changes nothing. A file cannot grant `grant` or `credentials`, or change a built-in catalog
 class. A nonempty `remove_classes` list is refused whole, even one that names a house class.
@@ -26,7 +26,7 @@ still covers it, and `grant check` still passes for that seat.
 Every joined seat whose effective authority changes receives one mail envelope.
 
 Example:
-  formation grant load --room g-12 < grants.json")]
+  formation grant load --room g-12 < grants.toml")]
 pub(super) struct Load;
 
 pub(super) fn run(env: &Env, queue: &dyn Fn(&str) -> bool) -> ExitCode {

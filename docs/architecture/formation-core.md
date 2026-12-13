@@ -4,7 +4,7 @@ summary: Application workflows, domain rules, composition and shared runtime in 
 reader: a contributor adding or changing a subject workflow, domain rule, environment lookup or runtime check
 question: what does formation-core own, how are its apps and runtime structured, and what are its public entry points?
 created_date: 2026-12-08
-updated_date: 2026-12-10
+updated_date: 2026-12-12
 ---
 
 # formation-core
@@ -13,7 +13,7 @@ updated_date: 2026-12-10
 
 ## What it owns
 
-`formation-core` owns Formation apps and their shared runtime and may import `formation-store`, `cw-base`, `time`, `tracing`, `serde`, `serde_json`, `sha2` and `thiserror`.
+`formation-core` owns Formation apps and their shared runtime and may import `formation-store`, `cw-base`, `time`, `tracing`, `serde`, `serde_json`, `sha2`, `thiserror` and `toml`.
 
 It implements every command workflow, pure subject rule, environment lookup and the shared runtime guard that records audit outcomes. See the [Formation overview](../design/0-formation/1_overview.md), [roster](../design/roster/1_overview.md), [admiral-seat](../design/admiral-seat/1_overview.md), [delegated-authority](../design/delegated-authority/1_overview.md), [rule-catalog](../design/rule-catalog/1_overview.md), [seat-card](../design/seat-card/1_overview.md), [shift-messaging](../design/shift-messaging/1_overview.md), [watch](../design/watch/1_overview.md) and [setup](../design/setup/1_overview.md) designs for intent.
 
@@ -21,7 +21,7 @@ It implements every command workflow, pure subject rule, environment lookup and 
 
 | Unit | Ownership and allowed imports |
 | --- | --- |
-| `app/` | Owns Formation application entry points and may import `composition`, `runtime`, `formation-store`, `cw-base`, `time`, `tracing`, `serde`, `serde_json`, `sha2` and `thiserror`. |
+| `app/` | Owns Formation application entry points and may import `composition`, `runtime`, `formation-store`, `cw-base`, `time`, `tracing`, `serde`, `serde_json`, `sha2`, `thiserror` and `toml`. |
 | `composition.rs` | Owns the process environment captured once and composed per invocation and may import `formation-store`, `cw-base`, `thiserror`, `serde` and `serde_json`. |
 | `runtime/` | Owns the shared execution context for offline and room commands and may import `composition`, `formation-store`, `cw-base`, `time` and `tracing`. |
 
@@ -63,7 +63,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | --- | --- |
 | Workspace | `formation-store` (see [ARCHITECTURE.md](../../ARCHITECTURE.md)) |
 | Shared kit | `cw-base` (`cw-testkit` in dev-dependencies only) |
-| External | `time`, `tracing`, `serde`, `serde_json`, `sha2`, `thiserror` |
+| External | `time`, `tracing`, `serde`, `serde_json`, `sha2`, `thiserror`, `toml` |
 
 ### Internal boundaries
 

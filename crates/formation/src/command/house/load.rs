@@ -14,8 +14,9 @@ const MAX_BYTES: u64 = 256 * 1024;
 #[derive(Args)]
 #[command(after_help = "\
 Reads a version 1 grants file or a version 2 house catalog (classes, subjects, grants and rules)
-from standard input. Loading replaces the room's earlier house classes, subjects, grants and
-rules together and leaves its day grants alone; loading the same catalog again changes nothing.
+in TOML or JSON from standard input. Loading replaces the room's earlier house classes,
+subjects, grants and rules together and leaves its day grants alone; loading the same catalog
+again changes nothing.
 A malformed record is refused whole without changing the room.
 
 Warns when any seat's rule list passes 32 rules or 8 KB, and lists any workspace named by a rule
@@ -23,7 +24,7 @@ that no seat in the roster is staffed for. Every joined seat whose effective aut
 receives one mail envelope.
 
 Example:
-  formation house load --room g-12 < catalog.json")]
+  formation house load --room g-12 < catalog.toml")]
 pub(super) struct Load {
     /// Room name or directory path (default: $FORMATION_ROOM or session file).
     #[arg(long, value_name = "NAME|PATH")]
