@@ -230,10 +230,13 @@ fn install(roots: &InitRoots, cmd: &Command<'_>) -> Result<Report, Error> {
                     Ok(report) => reports.push(report),
                     Err(error) => {
                         receipt.version = cmd.version.to_owned();
-                        if let Ok(bytes) = receipt.encode() {
-                            let _ = scaffold::write(&receipt_path, &bytes, 0o600);
-                        }
-                        return Err(error);
+                        let saved = receipt
+                            .encode()
+                            .and_then(|bytes| scaffold::write(&receipt_path, &bytes, 0o600));
+                        return Err(match saved {
+                            Ok(()) => error,
+                            Err(save) => unsaved(&error, &receipt_path, &save),
+                        });
                     }
                 }
             }
@@ -347,6 +350,23 @@ fn select(roots: &InitRoots, named: &[HookProvider]) -> Result<Vec<Choice>, Erro
         return Ok(choices);
     }
     Err(unselected(choices))
+}
+
+/// The provider failure joined with the failure to record what was written before it. The
+/// provider's kind and code stay, so the cause is still what a caller matches; the message adds
+/// the receipt path, why it was not saved, and the recovery: files written before the failure are
+/// not owned, so a rerun preserves them until they are removed.
+fn unsaved(error: &Error, receipt_path: &Path, save: &Error) -> Error {
+    Error::new(
+        error.kind(),
+        error.code(),
+        std::io::Error::other(format!(
+            "{error}; the receipt {} could not be saved ({save}), so files written before this \
+             failure are not recorded as owned and a rerun preserves them; fix the receipt \
+             path, then remove those files and rerun formation init",
+            receipt_path.display()
+        )),
+    )
 }
 
 /// The error when no provider can install: the refusals, each path named, or `no_provider` when
