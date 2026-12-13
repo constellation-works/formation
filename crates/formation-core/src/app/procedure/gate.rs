@@ -29,6 +29,8 @@ pub struct HandoffItem {
     pub seat: String,
     /// Assigned workspace, or none for seat scope.
     pub workspace: Option<String>,
+    /// Whether this is an assigned-workspace duty without an assignment.
+    pub missing_assignment: bool,
     /// Stable step name.
     pub step_id: String,
     /// What the handoff owner does next.
@@ -39,24 +41,27 @@ impl HandoffItem {
     /// Parse `SEAT/STEP` or `SEAT/WORKSPACE/STEP`, the form status and refusals print.
     pub fn parse(text: &str, next_action: String) -> Result<Self, Error> {
         let parts = text.split('/').collect::<Vec<_>>();
-        let (seat, workspace, step) = match parts.as_slice() {
-            [seat, step] => (*seat, None, *step),
-            [seat, workspace, step] => (*seat, Some(*workspace), *step),
-            _ => ("", None, ""),
+        let (seat, workspace, step, missing_assignment) = match parts.as_slice() {
+            [seat, step] => (*seat, None, *step, false),
+            [seat, "@missing-workspace", step] => (*seat, None, *step, true),
+            [seat, workspace, step] => (*seat, Some(*workspace), *step, false),
+            _ => ("", None, "", false),
         };
         if !identifier(seat) || !identifier(step) || !workspace.is_none_or(identifier) {
             return Err(Error::new(
                 Kind::Usage,
                 "invalid_handoff_item",
                 std::io::Error::other(format!(
-                    "invalid --unresolved `{text}`: use SEAT/STEP or SEAT/WORKSPACE/STEP \
-                     as `formation procedure list --phase close` prints them"
+                    "invalid --unresolved `{text}`: use SEAT/STEP, SEAT/WORKSPACE/STEP or \
+                     SEAT/@missing-workspace/STEP as `formation procedure list \
+                     --phase close` prints them"
                 )),
             ));
         }
         Ok(Self {
             seat: seat.to_owned(),
             workspace: workspace.map(str::to_owned),
+            missing_assignment,
             step_id: step.to_owned(),
             next_action,
         })
@@ -81,6 +86,7 @@ impl Summary {
                     incarnation: self.incarnation,
                     phase: Phase::Close,
                     workspace: item.workspace.clone(),
+                    missing_assignment: item.missing_assignment,
                     step_id: item.step_id.clone(),
                     step_revision: Some(item.step_revision.clone()),
                     status: status.to_owned(),
@@ -96,6 +102,20 @@ pub fn item(seat: &str, workspace: Option<&str>, step_id: &str) -> String {
     match workspace {
         Some(workspace) => format!("{seat}/{workspace}/{step_id}"),
         None => format!("{seat}/{step_id}"),
+    }
+}
+
+/// Name an obligation, including the unassigned workspace scope.
+pub fn obligation_item(
+    seat: &str,
+    workspace: Option<&str>,
+    step_id: &str,
+    missing: bool,
+) -> String {
+    if missing {
+        format!("{seat}/@missing-workspace/{step_id}")
+    } else {
+        item(seat, workspace, step_id)
     }
 }
 
@@ -242,7 +262,12 @@ fn names(items: &[ProcedureHandoffItem]) -> String {
         .map(|row| {
             format!(
                 "{} ({})",
-                item(&row.seat, row.workspace.as_deref(), &row.step_id),
+                obligation_item(
+                    &row.seat,
+                    row.workspace.as_deref(),
+                    &row.step_id,
+                    row.missing_assignment
+                ),
                 row.status
             )
         })
@@ -283,13 +308,19 @@ fn matched(
     }
     let mut items = Vec::new();
     for named in &handoff.items {
-        let name = item(&named.seat, named.workspace.as_deref(), &named.step_id);
+        let name = obligation_item(
+            &named.seat,
+            named.workspace.as_deref(),
+            &named.step_id,
+            named.missing_assignment,
+        );
         if named.next_action.trim().is_empty() {
             return Err(mismatch(format!("--next-action for {name} is blank")));
         }
         let Some(index) = pending.iter().position(|row| {
             row.seat == named.seat
                 && row.workspace == named.workspace
+                && row.missing_assignment == named.missing_assignment
                 && row.step_id == named.step_id
         }) else {
             return Err(mismatch(format!(

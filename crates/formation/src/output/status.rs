@@ -1,6 +1,6 @@
 //! Status output in text and JSON.
 
-use formation_core::app::procedure::{Progress, Summary, item};
+use formation_core::app::procedure::{Progress, Summary, obligation_item};
 use formation_core::app::status::View;
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -179,7 +179,12 @@ fn procedures(out: &mut impl Write, view: &View) -> io::Result<()> {
         for row in &handoff.unresolved_items {
             let line = format!(
                 "          {} ({}), next: {}",
-                item(&row.seat, row.workspace.as_deref(), &row.step_id),
+                obligation_item(
+                    &row.seat,
+                    row.workspace.as_deref(),
+                    &row.step_id,
+                    row.missing_assignment
+                ),
                 row.status,
                 row.next_action
             );

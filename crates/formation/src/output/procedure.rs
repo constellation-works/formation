@@ -2,7 +2,7 @@
 
 use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::app::procedure::{
-    Attempt, Detail, Obligation, Outcome, Progress, Recorded, Row, item,
+    Attempt, Detail, Obligation, Outcome, Progress, Recorded, Row, item, obligation_item,
 };
 use formation_core::{Error, Kind};
 use std::io::{self, Write};
@@ -86,7 +86,11 @@ fn table(rows: &[Row]) -> Table {
         let mut cells = vec![
             Cell::new(&row.seat),
             Cell::new(row.phase.as_str()),
-            Cell::from(duty.workspace.clone()),
+            Cell::from(if duty.missing_assignment {
+                Some("@missing-workspace".to_owned())
+            } else {
+                duty.workspace.clone()
+            }),
             Cell::new(&duty.step_id),
             Cell::new(duty.evidence.as_str()),
             Cell::new(status(duty, row.incarnation.is_some())),
@@ -118,7 +122,14 @@ fn progress(
     let names = phase
         .obligations
         .iter()
-        .map(|duty| item(seat, duty.workspace.as_deref(), &duty.step_id))
+        .map(|duty| {
+            obligation_item(
+                seat,
+                duty.workspace.as_deref(),
+                &duty.step_id,
+                duty.missing_assignment,
+            )
+        })
         .collect::<Vec<_>>();
     let name_width = names.iter().map(String::len).max().unwrap_or(0);
     let evidence_width = phase

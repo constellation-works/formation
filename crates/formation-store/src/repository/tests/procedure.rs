@@ -452,6 +452,7 @@ fn incarnation_lifecycle_phase_pinning_attempts_and_handoffs_persist_atomically(
             incarnation: None,
             phase: ProcedurePhase::Close,
             workspace: Some("scribe".to_owned()),
+            missing_assignment: false,
             step_id: "handoff".to_owned(),
             step_revision: Some(handoff_step.revision()),
             status: "absent".to_owned(),
