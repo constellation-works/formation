@@ -64,7 +64,7 @@ A checkout host keeps working as before. **Cost:** detection reads each client's
 
 ### Decision
 
-`repository/scaffold.rs` carries the one module-level exemption from the file entries. It reads without following links, refuses anything writable by group or other users, writes through `cw_fs::write_atomic` and then sets the mode. The one read that does not refuse is `peek`, which detects a provider's plugin registry (`installed_plugins.json`, Codex's `config.toml`, the Antigravity plugin directory): `init` never writes those, and the provider creates them under its own umask.
+`repository/scaffold.rs` carries the one module-level exemption from the file entries. It reads without following links, refuses anything writable by group or other users, writes through `cw_fs::write_atomic` and then sets the mode. The one read that does not refuse on mode is `peek`, which detects a provider's plugin registry (`installed_plugins.json`, Codex's `config.toml`) or the presence of the Antigravity plugin directory. `init` never writes the two registries, so `peek` reads them whatever their mode; the mode a provider creates them with is the provider's, and no fixture here establishes it. `peek` still refuses a regular file over 4 MiB and does not follow a link. For Antigravity, `init` writes the same directory once it manages the provider, so the exemption covers only the unmanaged read.
 
 ### Consequences
 
