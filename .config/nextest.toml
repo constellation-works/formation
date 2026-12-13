@@ -1,8 +1,10 @@
 # cargo-nextest configuration (STD-03 R21, R22; STD-04 R9, R10).
 #
-# `make test` uses nextest when it is installed and falls back to `cargo test`
-# otherwise; CI always installs it. Under plain `cargo test` there is no
-# per-test timeout, and the CI job's `timeout-minutes` is the only bound.
+# `make test` uses nextest when it is installed and meets `nextest-version`
+# below, and falls back to `cargo test` otherwise (a stale nextest warns and
+# falls back the same way as a missing one); CI always installs it. Under
+# plain `cargo test` there is no per-test timeout, and the CI job's
+# `timeout-minutes` is the only bound.
 
 # Earlier versions can leak sibling tests' capture pipes on macOS when tests
 # spawn concurrently. See https://github.com/nextest-rs/nextest/pull/3553.

@@ -5,7 +5,7 @@ reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
 updated_date: 2026-12-13
-last_validated: 2026-12-10
+last_validated: 2026-12-13
 ---
 
 # Using Formation
@@ -338,7 +338,7 @@ Without `--provider`, `init` inspects every client whose directory exists (omitt
 | --- | --- |
 | Installed | The skill and hooks were written, or updated from an earlier `init` |
 | Skipped: plugin-managed | A Formation plugin is already installed (for example via `make update-plugins` or `agy plugin install`); the reason prints the uninstall command |
-| Skipped: refused | The directory is writable by group or other users; other clients still install, or `init` fails if none can |
+| Skipped: refused | The directory or a target file is writable by group or other users; other clients still install, or `init` fails if none can |
 
 Pass `--provider claude` (or `codex`, or `antigravity`) to target specific clients; the plugin skip still applies. With no `--provider` and no configuration directory found, `init` fails with `no_provider`.
 

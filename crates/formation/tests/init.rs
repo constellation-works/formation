@@ -13,8 +13,13 @@ use std::process::Output;
 const PLUGIN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugin");
 
 fn init(root: &TempRoot, args: &[&str]) -> Value {
+    init_at_home(root, &root.home(), args)
+}
+
+fn init_at_home(root: &TempRoot, home: &Path, args: &[&str]) -> Value {
     let output: Output = root
         .command(env!("CARGO_BIN_EXE_formation"))
+        .env("HOME", home)
         .arg("init")
         .args(args)
         .arg("--json")
@@ -55,6 +60,65 @@ fn statuses(report: &Value) -> Vec<String> {
         }
     }
     all
+}
+
+/// Equivalent HOME spellings retain all installed files and their receipt ownership.
+#[test]
+fn init_keeps_files_when_home_is_aliased() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    for dir in [".claude", ".codex", ".gemini"] {
+        make_dir(&home.join(dir), 0o755);
+    }
+    let alias = root.path().join("home-link");
+    std::os::unix::fs::symlink(&home, &alias).unwrap();
+    init(&root, &[]);
+    let dirs = [
+        home.join(".claude/skills/formation"),
+        home.join(".agents/skills/formation"),
+        home.join(".gemini/config/plugins/formation"),
+    ];
+    let snapshots: Vec<_> = dirs
+        .iter()
+        .map(|dir| {
+            files(dir)
+                .into_iter()
+                .map(|path| (path.clone(), std::fs::read(dir.join(path)).unwrap()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let hooks = [
+        home.join(".claude/settings.json"),
+        home.join(".codex/hooks.json"),
+    ];
+    let hook_bytes: Vec<_> = hooks
+        .iter()
+        .map(|path| std::fs::read(path).unwrap())
+        .collect();
+
+    for spelling in [&alias, &home, &alias] {
+        let report = init_at_home(&root, spelling, &[]);
+        assert_eq!(report["changed"], json!(false));
+        assert!(
+            statuses(&report).iter().all(|status| status != "removed"),
+            "{report}"
+        );
+        for (dir, snapshot) in dirs.iter().zip(&snapshots) {
+            assert_eq!(
+                files(dir),
+                snapshot
+                    .iter()
+                    .map(|(path, _)| path.clone())
+                    .collect::<Vec<_>>()
+            );
+            for (path, bytes) in snapshot {
+                assert_eq!(&std::fs::read(dir.join(path)).unwrap(), bytes);
+            }
+        }
+        for (path, bytes) in hooks.iter().zip(&hook_bytes) {
+            assert_eq!(&std::fs::read(path).unwrap(), bytes);
+        }
+    }
 }
 
 /// The binary alone installs the plugin's skill and hooks for every provider found, a rerun
@@ -202,6 +266,80 @@ fn init_reports_a_refused_provider_directory_beside_an_installed_one() {
     assert!(!home.join(".claude/skills").exists());
     assert!(!home.join(".claude/settings.json").exists());
     assert!(home.join(".codex/hooks.json").exists());
+}
+
+/// A group-writable hook file refuses only its provider: the provider beside it installs,
+/// the refused file is left alone, and fixing its mode lets a rerun install and own it.
+#[test]
+fn init_skips_provider_with_group_writable_hook_file() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    make_dir(&home.join(".claude"), 0o755);
+    make_dir(&home.join(".codex"), 0o755);
+    let hooks = home.join(".codex/hooks.json");
+    std::fs::write(&hooks, "{}").unwrap();
+    set_mode(&hooks, 0o664);
+
+    let report = init(&root, &[]);
+    let codex = provider(&report, "codex");
+    assert_eq!(codex["status"], "skipped", "{report}");
+    assert_eq!(
+        codex["reason"],
+        "refusing <home>/.codex/hooks.json: it is writable by group or other users"
+    );
+    assert_eq!(provider(&report, "claude")["status"], "installed");
+    assert!(home.join(".claude/skills/formation/SKILL.md").exists());
+    assert!(!home.join(".agents/skills").exists());
+    assert_eq!(std::fs::read_to_string(&hooks).unwrap(), "{}");
+    let receipt: Value =
+        serde_json::from_slice(&std::fs::read(home.join(".formation/init.json")).unwrap()).unwrap();
+    assert!(receipt["providers"]["claude"].is_object(), "{receipt}");
+    assert!(receipt["providers"].get("codex").is_none(), "{receipt}");
+
+    set_mode(&hooks, 0o600);
+    let second = init(&root, &[]);
+    assert_eq!(provider(&second, "codex")["status"], "installed");
+    assert!(home.join(".agents/skills/formation/SKILL.md").exists());
+    let receipt: Value =
+        serde_json::from_slice(&std::fs::read(home.join(".formation/init.json")).unwrap()).unwrap();
+    let files = receipt["providers"]["codex"]["files"].as_object().unwrap();
+    assert!(
+        files.keys().any(|key| key.ends_with("SKILL.md")),
+        "{receipt}"
+    );
+    let third = init(&root, &[]);
+    assert_eq!(third["changed"], json!(false));
+}
+
+/// When the only provider's hook file is group-writable, init fails naming it and writes
+/// nothing: no Formation home, no skill files and the hook file untouched.
+#[test]
+fn init_fails_without_writing_when_hook_file_is_group_writable() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    make_dir(&home.join(".codex"), 0o755);
+    let hooks = home.join(".codex/hooks.json");
+    std::fs::write(&hooks, "{}").unwrap();
+    set_mode(&hooks, 0o664);
+
+    let output = root
+        .command(env!("CARGO_BIN_EXE_formation"))
+        .env("HOME", &home)
+        .args(["init", "--json"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = std::str::from_utf8(&output.stderr).unwrap();
+    let error: Value =
+        serde_json::from_str(&stderr.trim_end().replace(home.to_str().unwrap(), "<home>")).unwrap();
+    assert_eq!(error["code"], "init_conflict");
+    assert_eq!(
+        error["error"],
+        "refusing <home>/.codex/hooks.json: it is writable by group or other users"
+    );
+    assert!(!home.join(".formation").exists());
+    assert!(!home.join(".agents/skills").exists());
+    assert_eq!(std::fs::read_to_string(&hooks).unwrap(), "{}");
 }
 
 /// A plugin-managed provider cannot mask a refusal or cause home creation.

@@ -61,6 +61,8 @@ fn replacing_keeps_fingerprints_and_removal_forgets_them() -> Result<(), Box<dyn
         tx.watch().mark_handed("alpha", "ci", "fp-2", 100)?;
         tx.watch().mark_handed("beta", "ci", "fp-1", 100)?;
         tx.watch().record_failure("alpha", "ci", "broke", 100)?;
+        tx.watch().record_failure("beta", "ci", "other", 100)?;
+        tx.watch().record_failure("alpha", "other", "other", 100)?;
         assert_eq!(
             tx.watch().set_state("alpha", "ci", WatchState::Paused)?,
             Some(true)
@@ -95,6 +97,12 @@ fn replacing_keeps_fingerprints_and_removal_forgets_them() -> Result<(), Box<dyn
     assert_eq!(watches[1].remembered, 1);
 
     store.write(|tx| {
+        assert!(
+            tx.watch()
+                .record_failure("alpha", "ci", "new failure", 200)?
+        );
+        assert!(!tx.watch().record_failure("beta", "ci", "new", 200)?);
+        assert!(!tx.watch().record_failure("alpha", "other", "new", 200)?);
         assert_eq!(tx.watch().remove("alpha", "ci")?, Some(2));
         assert_eq!(tx.watch().remove("alpha", "ci")?, None);
         assert!(tx.watch().remembered("alpha", "ci")?.is_empty());

@@ -15,7 +15,8 @@ golden.rs 24
 grant.rs 4
 grant_load.rs 5
 hook.rs 32
-init.rs 3
+# init.rs: the group-writable hook failure case runs the CLI to completion with captured output, the same bounded shape as the existing failure cases.
+init.rs 4
 mail.rs 26
 request.rs 18
 script.rs 15

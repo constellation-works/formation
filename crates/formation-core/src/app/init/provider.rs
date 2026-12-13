@@ -5,6 +5,7 @@ use cw_base::Error;
 use formation_store::contract::HookProvider;
 use formation_store::scaffold::{self, Entry};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::file::{self, FILE_MODE, SCRIPT_MODE};
@@ -32,6 +33,105 @@ struct Layout<'r> {
     hooks: Option<(&'r Path, PathBuf, Groups)>,
 }
 
+/// Whether any target `install` would inspect is refused, without writing anything.
+///
+/// A refused file is treated like a refused provider directory: the caller reports the
+/// provider as skipped beside the providers that install, or fails before any write when
+/// none can install. A plugin-managed provider is not refused. Internal payload errors
+/// are returned as the outer error, not as a refusal.
+pub(super) fn refusal(
+    roots: &InitRoots,
+    provider: HookProvider,
+    payload: &Payload<'_>,
+    receipt: &Receipt,
+) -> Result<Option<Error>, Error> {
+    let name = name(provider);
+    let previous = receipt.providers.get(name).cloned();
+    match plugin_installed(roots, provider, previous.is_some()) {
+        Ok(Some(_)) => return Ok(None),
+        Ok(None) => {}
+        Err(refusal) => return Ok(Some(refusal)),
+    }
+    let previous = previous.unwrap_or_default();
+    let layout = layout(roots, provider, payload)?;
+    for (relative, _) in payload.skill {
+        let path = layout.skill.join(relative);
+        if let Some(refusal) = target_refusal(layout.root, &path) {
+            return Ok(Some(refusal));
+        }
+    }
+    for (path, _) in &layout.extra {
+        if let Some(refusal) = target_refusal(layout.root, path) {
+            return Ok(Some(refusal));
+        }
+    }
+    let mut targets: Vec<PathBuf> = payload
+        .skill
+        .iter()
+        .map(|(relative, _)| layout.skill.join(relative))
+        .collect();
+    targets.extend(layout.extra.iter().map(|(path, _)| path.clone()));
+    for key in previous.files.keys() {
+        let path = Path::new(key);
+        let shipped = targets
+            .iter()
+            .any(|target| target == path || same_path(path, target));
+        if !shipped && let Err(refusal) = scaffold::inspect(path) {
+            return Ok(Some(refusal));
+        }
+    }
+    if let Some((root, path, _)) = &layout.hooks
+        && let Some(refusal) = target_refusal(root, path)
+    {
+        return Ok(Some(refusal));
+    }
+    Ok(None)
+}
+
+fn target_refusal(root: &Path, path: &Path) -> Option<Error> {
+    if let Some(parent) = path.parent()
+        && let Some(refusal) = dir_refusal(root, parent)
+    {
+        return Some(refusal);
+    }
+    scaffold::inspect(path).err()
+}
+
+fn dir_refusal(root: &Path, path: &Path) -> Option<Error> {
+    let relative = path.strip_prefix(root).ok()?;
+    let mut current = root.to_path_buf();
+    match scaffold::inspect(&current) {
+        Err(refusal) => return Some(refusal),
+        Ok(Entry::Missing) => return None,
+        Ok(Entry::Dir) => {}
+        Ok(Entry::Link) => return Some(refused_like(&current, "is a symbolic link")),
+        Ok(Entry::File { .. } | Entry::Other) => {
+            return Some(refused_like(&current, "is not a directory"));
+        }
+    }
+    for part in relative.components() {
+        current.push(part);
+        match scaffold::inspect(&current) {
+            Err(refusal) => return Some(refusal),
+            Ok(Entry::Missing) => return None,
+            Ok(Entry::Dir) => {}
+            Ok(Entry::Link) => return Some(refused_like(&current, "is a symbolic link")),
+            Ok(Entry::File { .. } | Entry::Other) => {
+                return Some(refused_like(&current, "is not a directory"));
+            }
+        }
+    }
+    None
+}
+
+fn refused_like(path: &Path, why: &str) -> Error {
+    Error::new(
+        cw_base::Kind::Refused,
+        "init_conflict",
+        std::io::Error::other(format!("refusing {}: it {why}", path.display())),
+    )
+}
+
 /// Reconcile one provider's skill and hooks, updating its receipt entry.
 pub(super) fn install(
     roots: &InitRoots,
@@ -54,6 +154,34 @@ pub(super) fn install(
     let layout = layout(roots, provider, payload)?;
     let mut after = Owned::default();
     let mut items = Vec::new();
+    let result = reconcile(&layout, payload, &previous, &mut after, &mut items);
+    if let Err(error) = result {
+        if !after.files.is_empty() || !after.hooks.is_empty() {
+            let mut merged = previous.clone();
+            merged.files.extend(after.files);
+            merged.hooks.extend(after.hooks);
+            receipt.providers.insert(name.to_owned(), merged);
+        }
+        return Err(error);
+    }
+    let skill = layout.skill.clone();
+    receipt.providers.insert(name.to_owned(), after);
+    Ok(ProviderReport {
+        provider,
+        status: ProviderStatus::Installed,
+        reason: None,
+        skill: Some(skill),
+        items,
+    })
+}
+
+fn reconcile(
+    layout: &Layout<'_>,
+    payload: &Payload<'_>,
+    previous: &Owned,
+    after: &mut Owned,
+    items: &mut Vec<Item>,
+) -> Result<(), Error> {
     let mut shipped = Vec::new();
     for (relative, bytes) in payload.skill {
         let path = layout.skill.join(relative);
@@ -63,30 +191,41 @@ pub(super) fn install(
             FILE_MODE
         };
         let key = file::key(&path);
+        let old_key = previous_key(&previous.files, &path, &key);
         items.push(file::place(
             layout.root,
             &path,
             bytes,
             mode,
-            previous.files.get(&key),
+            old_key.and_then(|old| previous.files.get(old)),
             &mut after.files,
         )?);
         shipped.push(key);
+        if let Some(old) = old_key {
+            shipped.push(old.clone());
+        }
     }
     for (path, bytes) in &layout.extra {
         let key = file::key(path);
+        let old_key = previous_key(&previous.files, path, &key);
         items.push(file::place(
             layout.root,
             path,
             bytes,
             FILE_MODE,
-            previous.files.get(&key),
+            old_key.and_then(|old| previous.files.get(old)),
             &mut after.files,
         )?);
         shipped.push(key);
+        if let Some(old) = old_key {
+            shipped.push(old.clone());
+        }
     }
     for (key, owned) in &previous.files {
         if !shipped.contains(key)
+            && !shipped
+                .iter()
+                .any(|current| same_path(Path::new(key), Path::new(current)))
             && let Some(item) = file::retire(Path::new(key), owned)?
         {
             items.push(item);
@@ -94,20 +233,38 @@ pub(super) fn install(
     }
     if let Some((root, path, wanted)) = &layout.hooks {
         let key = file::key(path);
-        let before = previous.hooks.get(&key).cloned().unwrap_or_default();
+        let before = previous_key(&previous.hooks, path, &key)
+            .and_then(|old| previous.hooks.get(old))
+            .cloned()
+            .unwrap_or_default();
         let (item, owned) = merge_hooks(root, path, wanted, &before)?;
         if !owned.is_empty() {
             after.hooks.insert(key, owned);
         }
         items.push(item);
     }
-    receipt.providers.insert(name.to_owned(), after);
-    Ok(ProviderReport {
-        provider,
-        status: ProviderStatus::Installed,
-        reason: None,
-        skill: Some(layout.skill.clone()),
-        items,
+    Ok(())
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    match (scaffold::canonical(left), scaffold::canonical(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+
+/// Match an existing receipt entry through alternate spellings of the same path.
+fn previous_key<'a, T>(
+    entries: &'a BTreeMap<String, T>,
+    path: &Path,
+    key: &str,
+) -> Option<&'a String> {
+    if let Some((old, _)) = entries.get_key_value(key) {
+        return Some(old);
+    }
+    let resolved = scaffold::canonical(path).ok()?;
+    entries.keys().find(|old| {
+        scaffold::canonical(Path::new(old)).is_ok_and(|candidate| candidate == resolved)
     })
 }
 
