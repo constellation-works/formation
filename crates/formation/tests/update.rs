@@ -1373,3 +1373,68 @@ fn update_signals_cancel_download_and_reap_its_group() {
         assert_eq!(entries, ["formation"]);
     }
 }
+
+/// Convergence refuses unsafe provider directories and resumes after permissions are repaired.
+#[test]
+fn update_convergence_refuses_writable_provider_directories_and_recovers() {
+    for (path, mode) in [(".claude", 0o775), (".claude/skills/formation", 0o777)] {
+        let (root, binary) = installed();
+        let initial = SpawnedChild::spawn(root.command(&binary).args([
+            "init",
+            "--provider",
+            "claude",
+            "--json",
+        ]))
+        .wait_within(Duration::from_secs(10));
+        assert!(initial.status.success(), "{initial:?}");
+        let skill = root.home().join(".claude/skills/formation/SKILL.md");
+        let original = std::fs::read(&skill).unwrap();
+        let old = b"old release skill content\n";
+        std::fs::write(&skill, old).unwrap();
+        let mut hash = 0xcbf29ce484222325u64;
+        for byte in old {
+            hash = (hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
+        }
+        let receipt = root.home().join(".formation/init.json");
+        let mut doc: Value = serde_json::from_slice(&std::fs::read(&receipt).unwrap()).unwrap();
+        let entries = doc["providers"]["claude"]["files"].as_object_mut().unwrap();
+        let key = entries
+            .keys()
+            .find(|key| key.ends_with("SKILL.md"))
+            .unwrap()
+            .clone();
+        entries.insert(key, Value::String(format!("fnv1a64:{hash:016x}")));
+        std::fs::write(&receipt, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+        let before = std::fs::read(&receipt).unwrap();
+        let unsafe_dir = root.home().join(path);
+        std::fs::set_permissions(&unsafe_dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        let output = update(
+            &root,
+            &binary,
+            &["--version", env!("CARGO_PKG_VERSION"), "--json"],
+        );
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(
+            report["next"]
+                .to_string()
+                .contains("formation init did not run with the new binary"),
+            "{report}"
+        );
+        assert_eq!(std::fs::read(&skill).unwrap(), old);
+        assert_eq!(std::fs::read(&receipt).unwrap(), before);
+        std::fs::set_permissions(&unsafe_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let output = update(
+            &root,
+            &binary,
+            &["--version", env!("CARGO_PKG_VERSION"), "--json"],
+        );
+        assert!(output.status.success(), "{output:?}");
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            report["init"]["providers"][0]["status"], "installed",
+            "{report}"
+        );
+        assert_eq!(std::fs::read(&skill).unwrap(), original);
+    }
+}
