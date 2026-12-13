@@ -26,7 +26,7 @@ npm install -g @orbit-tools/formation
 formation init
 ```
 
-1. `formation init` installs the skill and hooks for each client whose configuration directory exists, except a client whose Formation plugin is already installed or whose directory is writable by group or other users. Its report gives the reason for each skip ([plugin package](docs/usage.md#plugin-package)).
+1. `formation init` installs the skill and hooks for each client whose configuration directory exists, except a client whose Formation plugin is already installed or whose directory or a target file (for example `.codex/hooks.json`) is writable by group or other users. A refused client is reported as skipped while other clients still install, or `init` fails naming each refusal when no client can install. Its report gives the reason for each skip ([plugin package](docs/usage.md#plugin-package)).
 2. Open a new chat so the hooks load. In Codex, trust the hooks when asked.
 3. Say `formation solo <workspace>`. Your chat becomes the chief and starts a captain.
 4. Run `formation status` in a terminal to see the sessions, your inbox and open requests.
