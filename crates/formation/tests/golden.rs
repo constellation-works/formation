@@ -3402,6 +3402,96 @@ fn assert_card_refusal(result: Output, code: &str) {
 }
 
 #[test]
+fn legacy_procedures_card_line_can_be_recovered_and_removed() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let invoke = |args: &[&str], input: &[u8]| card_command(&root, args, input);
+    card_ok(invoke(&["mail", "join", "chief", "--room", "shift"], b""));
+    card_ok(invoke(
+        &["roster", "apply", "--room", "shift"],
+        &serde_json::to_vec(&card_roster(3)).unwrap(),
+    ));
+    // Seed the record through the store as an older binary could have filed it.
+    let store = formation_store::Store::open(&root.path().join("rooms/shift")).unwrap();
+    store
+        .write(|tx| {
+            tx.cards().stamp("orbit-sgt", 1, "chief")?;
+            tx.cards().set(
+                "orbit-sgt",
+                &formation_store::contract::CardLine {
+                    position: 1,
+                    label: "procedures".into(),
+                    text: "old instructions".into(),
+                },
+            )
+        })
+        .unwrap();
+    let catalog = serde_json::json!({"version": 3,
+        "procedure_steps": [{"id": "note", "instructions": "Write a note.",
+            "evidence": "self_report"}],
+        "procedures": [{"role": "sergeant", "phase": "start", "scope": "seat",
+            "steps": ["note"]}]});
+    card_ok(invoke(
+        &["house", "load", "--room", "shift", "--as", "chief"],
+        &serde_json::to_vec(&catalog).unwrap(),
+    ));
+    let show = ["card", "show", "orbit-sgt", "--room", "shift", "--json"];
+    let set = [
+        "card",
+        "set",
+        "orbit-sgt",
+        "--room",
+        "shift",
+        "--as",
+        "orbit-capt",
+        "--json",
+    ];
+    let card = card_json(invoke(&show, b""));
+    let lines = card["lines"].as_array().unwrap();
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| line["label"] == "procedures")
+            .count(),
+        1
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line["label"] == "procedures" && line["source"] == "room")
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line["label"] == "procedures (legacy filed)"
+                && line["source"] == "filed"
+                && line["text"] == "old instructions")
+    );
+    assert!(
+        card["text"]
+            .as_str()
+            .unwrap()
+            .contains("procedures (legacy filed): old instructions")
+    );
+    assert_card_refusal(invoke(&set, b"procedures: forged\n"), "card_label_reserved");
+    assert_eq!(card_json(invoke(&show, b"")), card);
+    let result = card_json(invoke(&set, b"order: old instructions\nprocedures:\n"));
+    assert_eq!(result["removed"], serde_json::json!(["procedures"]));
+    let card = card_json(invoke(&show, b""));
+    let lines = card["lines"].as_array().unwrap();
+    assert!(
+        lines
+            .iter()
+            .any(|line| line["label"] == "order" && line["text"] == "old instructions")
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line["label"] == "procedures (legacy filed)")
+    );
+    assert_card_refusal(invoke(&set, b"procedures: new\n"), "card_label_reserved");
+}
+
+#[test]
 fn card_output_and_partial_edits() {
     let root = TempRoot::new("FORMATION").unwrap();
     let invoke = |args: &[&str], input: &[u8]| card_command(&root, args, input);

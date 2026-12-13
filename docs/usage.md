@@ -307,6 +307,7 @@ printf 'handoff:\n' | formation card set orbit-0-capt --room g-15
 - **Partial updates:** Supplying an empty value removes that line; omitted lines keep their values.
 - **Limits:** Each update is atomic, accepting up to 64 KiB on stdin and 8 KiB of filed text after the update.
 - **Reserved labels:** Room labels (`skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `commands`, `settles`, `rules`, `procedures` and `home`) are read from the room and refused by `card set`.
+- **Older procedures text:** A previously filed `procedures` line appears as `procedures (legacy filed)`, distinct from the room summary. Copy its text to another filed label if needed, then remove it with `procedures:` in `card set`. A nonempty `procedures` value remains reserved.
 - **Change notice:** Updating a joined seat's card stores one mail notice naming the changed labels. Use `formation card set --json` to see which labels changed and whether a notice was stored.
 
 ## Watching

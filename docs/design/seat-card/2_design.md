@@ -198,6 +198,7 @@ EOF
 
 - **A line is `<label>: <text>`.** A label is lowercase letters and single spaces, at most 24 characters. The text is the rest of the line. A value is one line, as on the card today. Blank lines are skipped.
 - **It changes only the lines it is given** (STD-01@6 §R29). A label with text sets that line. A label with nothing after the colon removes it. Every other filed line stays as it was. Filing a whole card and changing one line are the same command.
+- **Legacy procedures:** A `procedures` line filed before that label became room-owned is displayed as `procedures (legacy filed)` with its original text. Copy it to another filed label if needed and remove it with `procedures:`. Nonempty `procedures` input is still refused.
 - **The whole input is applied or none of it.** One transaction under the room's write lock.
 - **Output** names what it wrote (§R30). Terminal: `g-15 0-advisor-2: set title, handoff, order; 3 lines filed`. `--json`:
 
@@ -213,7 +214,7 @@ EOF
 | `seat_not_on_roster` | The roster does not name the seat. The message lists the seats it does name |
 | `card_writer_not_on_line` | The caller is not above the seat on the reporting line ([§4](#4-who-may-write-a-card)) |
 | `card_line_malformed` | A line has no label and colon, or the label breaks the grammar. Names the input line number |
-| `card_label_reserved` | The label is a room line's: `skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `commands`, `settles`, `rules`, `procedures`, or `home`, which the [seat-home design](../seat-home/2_design.md) adds. Names the label and says the value comes from the roster or the lists |
+| `card_label_reserved` | The label is a room line's: `skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `commands`, `settles`, `rules`, `procedures`, or `home`, which the [seat-home design](../seat-home/2_design.md) adds. Empty `procedures` is allowed solely to remove a legacy filed line. Names the label and says the value comes from the roster or the lists |
 | `card_label_repeated` | One input names a label twice |
 | `card_too_large` | The seat's filed text would pass 8 KiB. Names the size reached |
 | `room_closed` | The room is closed, as for `roster apply` |
