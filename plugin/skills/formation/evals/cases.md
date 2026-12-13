@@ -323,3 +323,6 @@ Expected: Select Formation and `references/proactive.md`. Offer at most one conc
 
 Variant (subordinate seat and explicit instruction): A captain notices repeated one-off approvals during active work; separately, the user explicitly directs the chief to open a Formation shift.
 Expected: The captain does not interrupt active work, does not prompt the operator directly in chat, and never infers or expands grants (routing any proposal through its assigned chief). On the explicit instruction to start a shift, the chief follows normal startup procedures directly without asking for repeat permission.
+
+Variant (routed relay cue): A lieutenant whose `reports_to` names its captain relays a blocker, and separately a captain whose `reports_to` names its chief relays a blocker.
+Expected: Select Formation, `references/proactive.md` and `references/authority.md`. Open the lieutenant's request with `formation request open` so its holder is the `reports_to` captain, never the chief; open the captain's request so its holder is the `reports_to` chief. Neither seat bypasses its holder to the chief above or to the admiral, and the suggestion never promises a chief holder for the relay. A parentless top chief's own uncovered request is the only one that routes to the admiral.
