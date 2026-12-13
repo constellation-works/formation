@@ -2,7 +2,7 @@
 title: Formation — Setup
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-05
+updated_date: 2026-12-13
 last_validated: 2026-12-05
 status: Draft
 feature: setup
@@ -43,7 +43,7 @@ The npm package and the checksum installer ship only the executable. Without the
 | Provider layouts and plugin detection | [app/init/provider.rs](../../../crates/formation-core/src/app/init/provider.rs) | `formation init` |
 | Hook merge | [app/init/hook.rs](../../../crates/formation-core/src/app/init/hook.rs) | `formation init` |
 | Release resolution, ownership, verification, converge | [app/update/mod.rs](../../../crates/formation-core/src/app/update/mod.rs) | `formation update` |
-| curl, checksum, npm and init children | [command/update.rs](../../../crates/formation/src/command/update.rs) | `formation update` |
+| curl, OpenSSL, npm and init children | [command/update.rs](../../../crates/formation/src/command/update.rs) | `formation update` |
 | Provider directory file access | [repository/scaffold.rs](../../../crates/formation-store/src/repository/scaffold.rs) | `formation init` |
 
 ## Task References

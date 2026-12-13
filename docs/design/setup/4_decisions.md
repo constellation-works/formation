@@ -77,15 +77,15 @@ The private-data rules stay intact for rooms and sessions. **Cost:** a second fi
 
 ### Context
 
-`formation update` downloads release files, runs `npm` and starts the new binary. Scribe's settled design for its own update uses `curl` as a child rather than an HTTP client crate, behind a dedicated adapter. Formation already has one supervised-process adapter, `command/common/probe.rs`, which gives each child its own process group, a deadline, TERM then KILL and bounded output (`STD-03@2 §R11`–`§R15`, `§R22`).
+`formation update` downloads release files, verifies release signatures, runs `npm` and starts the new binary. Scribe's settled design for its own update uses `curl` as a child rather than an HTTP client crate, behind a dedicated adapter. Formation already has one supervised-process adapter, `command/common/probe.rs`, which gives each child its own process group, a deadline, TERM then KILL and bounded output (`STD-03@2 §R11`–`§R15`, `§R22`).
 
 ### Decision
 
-Every child goes through `probe.rs::run_process`: no fifth `#![expect]` module. Each has a fixed argument vector and no shell. `curl` adds `--proto =https`, a connect timeout and `--speed-limit`/`--speed-time`, so a stalled transfer ends before the deadline. Each child starts from a cleared environment plus one allowlist, `CHILD_ENV` (`STD-05@1 §R10`–`§R12`). `latest` resolves once to an exact tag (`STD-03@2 §R27`). SHA-256 is computed in process with the `sha2` crate rather than by `shasum` or `sha256sum`, which differ by platform. When `npm` is missing, the report gives the exact `npm install -g` command. When `curl` is missing, a default run is refused with `update_curl`, since no target exists to name a command for; an exact-version standalone run reports the verified install command, which needs `curl` itself, and leaves the owner unchecked.
+Every child goes through `probe.rs::run_process`: no fifth `#![expect]` module. Each has a fixed argument vector and no shell. `curl` adds `--proto =https`, a connect timeout and `--speed-limit`/`--speed-time`, so a stalled transfer ends before the deadline. Each child starts from a cleared environment plus one allowlist, `CHILD_ENV` (`STD-05@1 §R10`–`§R12`). `latest` resolves once to an exact tag (`STD-03@2 §R27`). The host runs `openssl` to verify the detached manifest signature. The core uses `sha2` to compute binary digests in process. When `npm` is missing, the report gives the exact `npm install -g` command. When `curl` is missing, a default run is refused with `update_curl`, since no target exists to name a command for; an exact-version standalone run reports the verified install command, which needs `curl` itself, and leaves the owner unchecked.
 
 ### Consequences
 
-One adapter still owns every child Formation starts. **Cost:** `curl` is a host requirement for default release resolution and for every standalone update; an exact-version npm update needs only `npm`. `formation-core` gains `sha2`.
+One adapter still owns every child Formation starts. **Cost:** `curl` and `openssl` are host requirements for a verified version change, including a version change through npm.
 
 ## Replace only a verified release binary
 
@@ -98,11 +98,11 @@ One adapter still owns every child Formation starts. **Cost:** `curl` is a host 
 
 ### Decision
 
-The executable is a release install only when its SHA-256 matches its own version's published `.sha256` file. A path through `node_modules/@orbit-tools/formation` is npm's and goes through `npm install -g`. Anything else is `unrecognized`: reported with the verified install command for the target, never replaced. The command downloads the asset and its `.sha256` with the updater's curl policy (`--disable`, HTTPS-only for the first request and redirects), compares them, and installs only on a match. It is not `curl … install.sh && sh install.sh`: that script's own checksum runs only after the script has started, so the launcher bytes would execute unverified (`STD-05@1 §R23`). The converge step starts the new binary only when its file name is `formation`, so a test harness never runs as the product (`STD-03@2 §R19`); tests publish a stand-in script as the fixture release and serve it through a fake `curl`.
+An executable is a standalone release install only when its SHA-256 matches its own version's signed checksum. A canonical path through `node_modules/@orbit-tools/formation` belongs to npm. The updater verifies the target manifest before invoking `npm install -g`. It reports an unrecognized standalone executable with the recovery command. That command fetches the signed manifest and binary under the same HTTPS-only curl policy, verifies them with the embedded key and installs the verified bytes. The recovery command executes only local tools (`STD-05@1 §R23`). The converge step starts the new binary only when its file name is `formation`, so a test harness never runs as the product (`STD-03@2 §R19`). Fixture tests serve a stand-in executable through a fake `curl` and sign the checksum manifest using an isolated key.
 
 ### Consequences
 
-A checkout build is never overwritten by surprise. **Cost:** every replace reads two `.sha256` files, and `--check` needs the network to name the owner.
+A checkout build stays in place. A standalone replacement reads the current and target signed manifests. The standalone `--check` uses the network to establish ownership and target availability.
 
 ## Hold back a refused provider directory
 

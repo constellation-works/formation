@@ -12,8 +12,10 @@ mod support;
 use cw_testkit::{Goldens, TempRoot};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::io::Write;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use support::SpawnedChild;
@@ -53,6 +55,20 @@ else
 fi
 "#;
 
+const MANIFEST: &str = "formation-checksums.txt";
+
+const PUBLIC_KEY: &[u8] = include_bytes!("../../../release-signing.pub");
+
+// Require the shipped trust anchor, then verify with the fixture key so tests
+// never need the release private key. No override exists in the product.
+const FAKE_OPENSSL: &str = r#"#!/bin/sh
+set -eu
+[ "$1 $2 $3" = "dgst -sha256 -verify" ]
+cmp "$4" "$HOME/production.pub"
+shift 4
+exec /usr/bin/openssl dgst -sha256 -verify "$HOME/fixture.pub" "$@"
+"#;
+
 /// The new release: a stand-in that answers the converging `init` without being Formation.
 const NEW_RELEASE: &str = "#!/bin/sh\nprintf '{\"changed\":false,\"next\":[]}\\n'\n";
 
@@ -69,11 +85,64 @@ fn executable(path: &Path, text: &[u8]) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+fn openssl(args: &[&std::ffi::OsStr]) -> Vec<u8> {
+    let mut cmd = std::process::Command::new("/usr/bin/openssl");
+    cmd.env_clear().args(args);
+    let output = SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10));
+    assert!(output.status.success(), "{output:?}");
+    output.stdout
+}
+
+fn fixture_key() -> &'static Vec<u8> {
+    static KEY: OnceLock<Vec<u8>> = OnceLock::new();
+    KEY.get_or_init(|| {
+        openssl(&[
+            "genpkey".as_ref(),
+            "-algorithm".as_ref(),
+            "RSA".as_ref(),
+            "-pkeyopt".as_ref(),
+            "rsa_keygen_bits:2048".as_ref(),
+        ])
+    })
+}
+
+fn release_fixture(root: &TempRoot) {
+    executable(&root.bin().join("curl"), FAKE_CURL.as_bytes());
+    executable(&root.bin().join("openssl"), FAKE_OPENSSL.as_bytes());
+    std::fs::write(root.home().join("production.pub"), PUBLIC_KEY).unwrap();
+    let mut key = tempfile::NamedTempFile::new().unwrap();
+    key.write_all(fixture_key()).unwrap();
+    let public = openssl(&[
+        "pkey".as_ref(),
+        "-in".as_ref(),
+        key.path().as_os_str(),
+        "-pubout".as_ref(),
+    ]);
+    std::fs::write(root.home().join("fixture.pub"), public).unwrap();
+}
+
+fn npm_release_fixture(root: &TempRoot) {
+    release_fixture(root);
+    let bytes = NEW_RELEASE.as_bytes();
+    release(&root.home(), "9.9.9", bytes, &sha256(bytes));
+}
+
 fn release(home: &Path, version: &str, asset: &[u8], digest: &str) {
     let dir = home.join("releases").join(format!("v{version}"));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(ASSET), asset).unwrap();
-    std::fs::write(dir.join(format!("{ASSET}.sha256")), format!("{digest}\n")).unwrap();
+    let manifest = dir.join(MANIFEST);
+    std::fs::write(&manifest, format!("{digest}  {ASSET}\n")).unwrap();
+    let mut key = tempfile::NamedTempFile::new().unwrap();
+    key.write_all(fixture_key()).unwrap();
+    let signature = openssl(&[
+        "dgst".as_ref(),
+        "-sha256".as_ref(),
+        "-sign".as_ref(),
+        key.path().as_os_str(),
+        manifest.as_os_str(),
+    ]);
+    std::fs::write(dir.join(format!("{MANIFEST}.sig")), signature).unwrap();
 }
 
 fn recovery_command(root: &TempRoot, binary: &Path, digest: &str) -> String {
@@ -95,7 +164,7 @@ fn recovery_command(root: &TempRoot, binary: &Path, digest: &str) -> String {
 
 /// The recovery command needs core utilities but deliberately has no checksum utility on PATH.
 fn recovery_path_without_checksum_tools(root: &TempRoot) -> PathBuf {
-    for name in ["cat", "cp", "install", "mktemp", "mv", "rm"] {
+    for name in ["awk", "cat", "cmp", "cp", "install", "mktemp", "mv", "rm"] {
         let source = ["/usr/bin", "/bin"]
             .into_iter()
             .map(|dir| Path::new(dir).join(name))
@@ -119,7 +188,7 @@ fn before_download(root: &TempRoot, version: &str, script: &str) {
 /// current release.
 fn installed() -> (TempRoot, PathBuf) {
     let root = TempRoot::new("FORMATION").unwrap();
-    executable(&root.bin().join("curl"), FAKE_CURL.as_bytes());
+    release_fixture(&root);
     let built = std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap();
     let binary = root.path().join("install").join("formation");
     executable(&binary, &built);
@@ -304,7 +373,7 @@ fn update_check_missing_or_unreachable_target_does_not_download() {
             "if [ -n \"$out\" ]; then",
             &format!(
                 "[ -n \"$out\" ] && : > \"$HOME/downloaded\"\n\
-                 case \"$file\" in */v9.9.9/*.sha256) {target_failure};; esac\n\
+                 case \"$file\" in */v9.9.9/formation-checksums.txt) {target_failure};; esac\n\
                  if [ -n \"$out\" ]; then"
             ),
         );
@@ -412,14 +481,51 @@ fn update_check_marks_missing_target_unverified_for_humans() {
     assert!(output.status.success(), "{output:?}");
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("target availability unverified"), "{text}");
-    assert!(
-        text.contains("has no published platform checksum"),
-        "{text}"
-    );
+    assert!(text.contains("has no signed platform checksum"), "{text}");
     assert!(
         !text.contains("would download, verify and replace"),
         "{text}"
     );
+}
+
+/// Missing or invalid signatures are rejected before installing by either route.
+#[test]
+fn update_refuses_an_unverified_release_signature() {
+    for (npm, missing) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (root, binary) = if npm {
+            let root = TempRoot::new("FORMATION").unwrap();
+            let binary = npm_package_at(&root, "binaries/formation");
+            (root, binary)
+        } else {
+            installed()
+        };
+        npm_release_fixture(&root);
+        let original = std::fs::read(&binary).unwrap();
+        let dir = root.home().join("releases/v9.9.9");
+        if missing {
+            std::fs::remove_file(dir.join(format!("{MANIFEST}.sig"))).unwrap();
+        } else {
+            let manifest = dir.join(MANIFEST);
+            let mut bytes = std::fs::read(&manifest).unwrap();
+            bytes.push(b'\n');
+            std::fs::write(manifest, bytes).unwrap();
+        }
+        before_download(&root, "9.9.9", "#!/bin/sh\ntouch \"$HOME/downloaded\"\n");
+        for check in [false, true] {
+            let mut args = vec!["--version", "9.9.9", "--json"];
+            if check {
+                args.push("--check");
+            }
+            let output = update(&root, &binary, &args);
+            assert!(!output.status.success(), "{output:?}");
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["code"], "update_signature");
+            assert!(output.stdout.is_empty());
+            assert!(!root.home().join("downloaded").exists());
+            assert!(!root.home().join("install-ran").exists());
+            assert_eq!(std::fs::read(&binary).unwrap(), original);
+        }
+    }
 }
 
 /// A verified release binary is replaced by the verified target, which then converges init.
@@ -672,9 +778,11 @@ fn assert_safe_recovery(command: &str) {
     assert!(!command.contains("install.sh"), "{command}");
     assert!(!command.contains("| sh "), "{command}");
     assert!(!command.contains("curl -fsSL"), "{command}");
+    assert!(command.contains(MANIFEST), "{command}");
+    assert!(command.contains(&format!("{MANIFEST}.sig")), "{command}");
     assert!(
-        command.contains(&format!("{ASSET}.sha256")),
-        "no published checksum: {command}"
+        command.contains("openssl dgst -sha256 -verify"),
+        "{command}"
     );
 }
 
@@ -767,6 +875,17 @@ fn update_recovery_command_installs_only_verified_bytes() {
         NEW_RELEASE.as_bytes(),
         &sha256(NEW_RELEASE.as_bytes()),
     );
+    let signature = root
+        .home()
+        .join("releases/v9.9.9")
+        .join(format!("{MANIFEST}.sig"));
+    let valid_signature = std::fs::read(&signature).unwrap();
+    std::fs::write(&signature, b"wrong signature").unwrap();
+    let refused = run();
+    assert!(!refused.status.success(), "{refused:?}");
+    assert_eq!(std::fs::read(&binary).unwrap(), built);
+    std::fs::write(signature, valid_signature).unwrap();
+
     let installed = run();
     assert!(installed.status.success(), "{installed:?}");
     assert_eq!(std::fs::read(&binary).unwrap(), NEW_RELEASE.as_bytes());
@@ -872,6 +991,7 @@ fn update_check_writes_nothing_beside_the_binary() {
 #[test]
 fn update_reports_an_npm_install_that_missed_this_binary() {
     let root = TempRoot::new("FORMATION").unwrap();
+    npm_release_fixture(&root);
     let package = root
         .path()
         .join("global/lib/node_modules/@orbit-tools/formation");
@@ -906,6 +1026,7 @@ fn update_reports_an_npm_install_that_missed_this_binary() {
 #[test]
 fn update_materializes_deferred_npm_binary_and_converges_providers() {
     let root = TempRoot::new("FORMATION").unwrap();
+    npm_release_fixture(&root);
     let global = root.path().join("global/lib/node_modules");
     let package = global.join("@orbit-tools/formation");
     let binary = package.join("binaries/formation");
@@ -1022,6 +1143,7 @@ fn update_refuses_an_npm_prefix_that_does_not_own_the_binary() {
 #[test]
 fn update_installs_and_verifies_the_qualified_npm_package() {
     let root = TempRoot::new("FORMATION").unwrap();
+    npm_release_fixture(&root);
     let prefix = root.path().join("global");
     let global = prefix.join("lib/node_modules");
     let package = global.join("@orbit-tools/formation");
@@ -1096,6 +1218,7 @@ fn npm_package_at(root: &TempRoot, rel: &str) -> PathBuf {
 #[test]
 fn update_check_predicts_an_npm_install_without_changing_anything() {
     let root = TempRoot::new("FORMATION").unwrap();
+    npm_release_fixture(&root);
     let binary = npm_package_at(&root, "binaries/formation");
     let package = binary.parent().unwrap().parent().unwrap().to_path_buf();
     let output = update(&root, &binary, &["--check", "--version", "9.9.9", "--json"]);
@@ -1163,6 +1286,7 @@ fn update_check_npm_root_query_with_missing_tmpdir_writes_nothing() {
 
 fn assert_npm_root_query_writes_nothing(create_tmp: bool) {
     let root = TempRoot::new("FORMATION").unwrap();
+    npm_release_fixture(&root);
     let prefix = root.path().join("global");
     let global = prefix.join("lib/node_modules");
     let package = global.join("@orbit-tools/formation");
@@ -1262,6 +1386,7 @@ fn update_check_and_update_agree_on_an_unsupported_npm_layout() {
 #[test]
 fn update_reports_pending_when_npm_binary_cannot_be_materialized() {
     let root = TempRoot::new("FORMATION").unwrap();
+    npm_release_fixture(&root);
     let global = root.path().join("global/lib/node_modules");
     let package = global.join("@orbit-tools/formation");
     let binary = package.join("binaries/formation");

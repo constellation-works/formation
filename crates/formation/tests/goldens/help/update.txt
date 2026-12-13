@@ -4,11 +4,11 @@ Usage: formation update [OPTIONS]
 
 Options:
       --version <X.Y.Z>  Install this exact release (for example X.Y.Z) instead of the newest
-      --check            Report what would change; reads release checksums, writes and replaces nothing
+      --check            Report what would change and leave the installation unchanged
       --json             Print the result as JSON
   -h, --help             Print help
 
-Without --version it installs the newest published release; it never moves a newer build back. An executable from the @orbit-tools/formation npm package is upgraded with `npm install -g`, or the command is printed when npm is not on PATH. Any other executable is replaced only when it matches its version's published SHA-256, and only with a download that matches the target's; a local build is reported, not replaced. Afterwards it runs `formation init` with the new binary for the providers an earlier init installed. Rerunning finishes a partial run.
+Without --version it installs the newest published release; it never moves a newer build back. An executable from the @orbit-tools/formation npm package is upgraded with `npm install -g`, or the command is printed when npm is not on PATH. Any other executable is replaced only when it matches its version's signed SHA-256. A version change verifies the target release checksum signature with openssl before installing. Afterwards it runs `formation init` with the new binary for the providers an earlier init installed. Rerunning finishes a partial run.
 
 Examples:
   formation update --check

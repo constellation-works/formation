@@ -14,7 +14,19 @@ esac
 fixture=$(mktemp -d "${TMPDIR:-/tmp}/formation-test-install.XXXXXX")
 trap 'rm -rf "$fixture"' EXIT
 mkdir "$fixture/bin" "$fixture/assets"
-cp "$artifact" "$artifact.sha256" "$fixture/assets/"
+cp "$artifact" "$fixture/assets/"
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$fixture/key.pem" 2>/dev/null
+openssl pkey -in "$fixture/key.pem" -pubout -out "$fixture/key.pub"
+
+# Only the test copy trusts the fixture key. The same OpenSSL verification runs.
+awk -v key="$fixture/key.pub" '
+    /^-----BEGIN PUBLIC KEY-----$/ { while ((getline line < key) > 0) print line; skipping = 1 }
+    /^-----END PUBLIC KEY-----$/ { skipping = 0; next }
+    !skipping
+' install.sh > "$fixture/install.sh"
+manifest="$fixture/assets/formation-checksums.txt"
+printf '%s  %s\n' "$(cat "$artifact.sha256")" "$asset" > "$manifest"
+openssl dgst -sha256 -sign "$fixture/key.pem" -out "$manifest.sig" "$manifest"
 
 cat > "$fixture/bin/curl" <<'FETCH'
 #!/bin/sh
@@ -24,7 +36,8 @@ output=$2
 url=$3
 case "$url" in
     https://github.com/constellation-works/formation/releases/download/"$EXPECTED_TAG"/"$EXPECTED_ASSET" | \
-    https://github.com/constellation-works/formation/releases/download/"$EXPECTED_TAG"/"$EXPECTED_ASSET".sha256)
+    https://github.com/constellation-works/formation/releases/download/"$EXPECTED_TAG"/formation-checksums.txt | \
+    https://github.com/constellation-works/formation/releases/download/"$EXPECTED_TAG"/formation-checksums.txt.sig)
         cp "$FIXTURE_ASSETS/${url##*/}" "$output"
         ;;
     *)
@@ -39,16 +52,41 @@ export PATH="$fixture/bin:$PATH"
 export EXPECTED_TAG="$version" EXPECTED_ASSET="$asset" FIXTURE_ASSETS="$fixture/assets"
 export FORMATION_INSTALL_DIR="$fixture/install"
 
-sh install.sh "$version"
+if sh install.sh "$version" > "$fixture/error" 2>&1; then
+    printf 'Installer trusted a different signing key\n' >&2
+    exit 1
+fi
+grep -F 'invalid release checksum signature' "$fixture/error"
+test ! -e "$FORMATION_INSTALL_DIR/formation"
+
+sh "$fixture/install.sh" "$version"
 installed="$FORMATION_INSTALL_DIR/formation"
 test "$("$installed" --version)" = "formation ${version#v}"
 cmp "$artifact" "$installed"
 
 # A bad download must fail before replacing the previously installed binary.
 printf 'damaged\n' >> "$fixture/assets/$asset"
-if sh install.sh "$version" > "$fixture/error" 2>&1; then
+if sh "$fixture/install.sh" "$version" > "$fixture/error" 2>&1; then
     printf 'Installer accepted an invalid checksum\n' >&2
     exit 1
 fi
 grep -F 'SHA-256 mismatch' "$fixture/error"
+cmp "$artifact" "$installed"
+
+# Invalid or absent signatures cannot authorize even the original binary.
+cp "$artifact" "$fixture/assets/$asset"
+printf '\n' >> "$manifest"
+if sh "$fixture/install.sh" "$version" > "$fixture/error" 2>&1; then
+    printf 'Installer accepted an invalid signature\n' >&2
+    exit 1
+fi
+grep -F 'invalid release checksum signature' "$fixture/error"
+cmp "$artifact" "$installed"
+
+mv "$manifest.sig" "$fixture/unused.sig"
+if sh "$fixture/install.sh" "$version" > "$fixture/error" 2>&1; then
+    printf 'Installer accepted a missing signature\n' >&2
+    exit 1
+fi
+grep -F 'could not download' "$fixture/error"
 cmp "$artifact" "$installed"

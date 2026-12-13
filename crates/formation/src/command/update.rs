@@ -5,6 +5,7 @@ use formation_core::Env;
 use formation_core::app::update::{self, Command, HookProvider, Host, RELEASES};
 use formation_core::app::watch::{ProbeLimits, ProbeOutput};
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, ExitCode};
 use std::time::{Duration, Instant};
@@ -72,8 +73,8 @@ pub(crate) const CHILD_ENV: &[&str] = &[
     "Without --version it installs the newest published release; it never moves a newer ",
     "build back. An executable from the @orbit-tools/formation npm package is upgraded with ",
     "`npm install -g`, or the command is printed when npm is not on PATH. Any other ",
-    "executable is replaced only when it matches its version's published SHA-256, and only ",
-    "with a download that matches the target's; a local build is reported, not replaced. ",
+    "executable is replaced only when it matches its version's signed SHA-256. A version ",
+    "change verifies the target release checksum signature with openssl before installing. ",
     "Afterwards it runs `formation init` with the new binary for the providers an earlier ",
     "init installed. Rerunning finishes a partial run.\n\n",
     "Examples:\n  formation update --check\n  formation update\n  formation update --version X.Y.Z"
@@ -82,7 +83,7 @@ pub(crate) struct Update {
     /// Install this exact release (for example X.Y.Z) instead of the newest.
     #[arg(long, value_name = "X.Y.Z")]
     version: Option<String>,
-    /// Report what would change; reads release checksums, writes and replaces nothing.
+    /// Report what would change and leave the installation unchanged.
     #[arg(long)]
     check: bool,
     /// Print the result as JSON.
@@ -90,8 +91,8 @@ pub(crate) struct Update {
     json: bool,
 }
 
-/// The host port: curl, npm and the new binary, each a supervised child with a fixed argument
-/// vector, no shell and only the allowlisted environment.
+/// Run curl, openssl, npm and the new binary as supervised children with fixed arguments
+/// and an allowlisted environment.
 struct Children<'e> {
     env: &'e [(&'static str, OsString)],
 }
@@ -158,6 +159,8 @@ impl Host for Children<'_> {
                 .args([
                     "--retry",
                     "0",
+                    "--max-filesize",
+                    "16384",
                     "--write-out",
                     "\n%{http_code} %header{retry-after}",
                 ])
@@ -212,6 +215,35 @@ impl Host for Children<'_> {
             }
         }
         unreachable!("the final attempt always returns")
+    }
+
+    fn verify(
+        &self,
+        openssl: &Path,
+        public_key: &str,
+        manifest: &[u8],
+        signature: &[u8],
+    ) -> Result<(), String> {
+        // OpenSSL expects paths. Use private temporary files away from the install directory,
+        // also during --check. Their handles remove them on return, including on failure.
+        let dir = existing_cache();
+        let temp = |bytes: &[u8]| -> Result<tempfile::NamedTempFile, String> {
+            let mut file =
+                tempfile::NamedTempFile::new_in(&dir).map_err(|error| error.to_string())?;
+            file.write_all(bytes).map_err(|error| error.to_string())?;
+            Ok(file)
+        };
+        let key = temp(public_key.as_bytes())?;
+        let manifest = temp(manifest)?;
+        let signature = temp(signature)?;
+        let mut process = self.process(openssl);
+        process
+            .args(["dgst", "-sha256", "-verify"])
+            .arg(key.path())
+            .arg("-signature")
+            .arg(signature.path())
+            .arg(manifest.path());
+        child(process, Duration::from_secs(10)).map(drop)
     }
 
     fn download(&self, curl: &Path, url: &str, dest: &Path) -> Result<(), String> {

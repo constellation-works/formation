@@ -1,5 +1,5 @@
 //! Owns translation of CLI arguments into Formation app commands and may import
-//! formation-core, output, clap, serde_json and (on Unix) libc.
+//! formation-core, output, clap, serde_json, tempfile and (on Unix) libc.
 
 pub(crate) mod card;
 pub(crate) mod common;

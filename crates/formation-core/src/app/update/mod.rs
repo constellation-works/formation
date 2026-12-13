@@ -1,13 +1,13 @@
 //! The `update` app: `formation update`, which installs a published release of the executable
 //! and then converges the installed skill and hooks through `formation init`.
 //!
-//! The app decides; the CLI's host port runs each child (`curl`, `npm`, the new binary) with a
-//! fixed argument vector under the supervised-process adapter. Ownership is established before
+//! The CLI's host port runs each child (`curl`, `openssl`, `npm`, the new binary) with a fixed
+//! argument vector under the supervised-process adapter. Ownership is established before
 //! anything is overwritten (STD-03 R29): an executable inside the `@orbit-tools/formation` npm
 //! package is upgraded through npm, never overwritten; any other executable is replaced only when
-//! its SHA-256 matches the published release of its own version, which shows it is an unchanged
+//! its SHA-256 matches its own version's signed checksum, which shows it is an unchanged
 //! release binary that can be downloaded again. A local build is reported, never replaced. The
-//! new release must match its own published SHA-256 before it is renamed over the old one.
+//! new release must match its own signed SHA-256 before it is renamed over the old one.
 //! Rerunning finishes a partial run: the binary step is skipped once the version matches, and
 //! init is idempotent.
 
@@ -34,6 +34,10 @@ pub const NPM_PACKAGE: &str = "@orbit-tools/formation";
 /// The largest executable `update` reads or accepts.
 const BINARY_CAP: u64 = 256 * 1024 * 1024;
 
+const MANIFEST: &str = "formation-checksums.txt";
+
+const PUBLIC_KEY: &str = include_str!("../../../../../release-signing.pub");
+
 /// Children `update` asks its host to run. Each takes the absolute program it resolved.
 pub trait Host {
     /// Follow `<RELEASES>/latest` with `curl` and return the final URL.
@@ -48,6 +52,18 @@ pub trait Host {
     /// # Errors
     /// Why the request failed, any other HTTP status included.
     fn fetch(&self, curl: &Path, url: &str) -> Result<Option<Vec<u8>>, String>;
+
+    /// Verify the exact manifest bytes with the pinned public key and detached signature.
+    ///
+    /// # Errors
+    /// Why verification failed.
+    fn verify(
+        &self,
+        openssl: &Path,
+        public_key: &str,
+        manifest: &[u8],
+        signature: &[u8],
+    ) -> Result<(), String>;
 
     /// Download `url` with `curl` into `dest`, an empty file this run created.
     ///
@@ -227,12 +243,9 @@ fn update(env: &Env, formation_home: &Path, cmd: &Command<'_>) -> Result<Report,
             )
         })?,
         None => {
-            let curl = curl.as_deref().ok_or_else(|| {
-                refused(
-                    "update_curl",
-                    "curl is not on PATH; install curl, or pass --version with an npm install",
-                )
-            })?;
+            let curl = curl
+                .as_deref()
+                .ok_or_else(|| refused("update_curl", "curl is not on PATH; install curl"))?;
             let url = cmd
                 .host
                 .latest_url(curl)
@@ -265,9 +278,17 @@ fn update(env: &Env, formation_home: &Path, cmd: &Command<'_>) -> Result<Report,
     };
     if target != current {
         if npm_owned {
-            npm(env, cmd, &binary, target, &mut report)?;
+            npm(env, cmd, curl.as_deref(), &binary, target, &mut report)?;
         } else {
-            replace(cmd, curl.as_deref(), &binary, current, target, &mut report)?;
+            replace(
+                env,
+                cmd,
+                curl.as_deref(),
+                &binary,
+                current,
+                target,
+                &mut report,
+            )?;
         }
     }
     report.changed |= matches!(report.action, Action::Replaced | Action::NpmInstalled);
@@ -281,6 +302,7 @@ fn update(env: &Env, formation_home: &Path, cmd: &Command<'_>) -> Result<Report,
 fn npm(
     env: &Env,
     cmd: &Command<'_>,
+    curl: Option<&Path>,
     binary: &Path,
     target: Version,
     report: &mut Report,
@@ -314,6 +336,15 @@ fn npm(
         ));
         return Ok(());
     }
+    let curl = curl.ok_or_else(|| {
+        refused(
+            "update_curl",
+            "curl is required to verify the target release",
+        )
+    })?;
+    let asset = platform_asset(cmd)?;
+    expected_digest(env, cmd.host, curl, target, asset)?
+        .ok_or_else(|| missing_asset(target, asset))?;
     if cmd.check {
         report.action = Action::WouldNpmInstall;
         return Ok(());
@@ -402,13 +433,12 @@ fn npm_installed(package_path: &Path, package: &Path) -> Result<String, String> 
         .ok_or_else(|| String::from("its package.json has no version"))
 }
 
-/// The fallback for an executable `update` cannot replace: fetch the target asset and its
-/// published SHA-256 with the updater's curl policy (no curl config, HTTPS only, also across
-/// redirects), compare them, and only then install. Nothing downloaded is ever executed.
+/// The fallback for an executable `update` cannot replace. Verify the signed manifest
+/// with the embedded key, then install the matching asset. Nothing downloaded is executed.
 fn installer_command(dir: &Path, target: Version, asset: &str) -> String {
     let quote = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
     let dir = dir.to_string_lossy();
-    let url = format!("{RELEASES}/download/v{target}/{asset}");
+    let base = format!("{RELEASES}/download/v{target}");
     let fetch = concat!(
         "curl --disable --fail --silent --show-error --location",
         " --proto '=https' --proto-redir '=https'"
@@ -418,11 +448,14 @@ fn installer_command(dir: &Path, target: Version, asset: &str) -> String {
             "(LC_ALL=C; export LC_ALL; d=$(mktemp -d) && s= ",
             "&& trap 'if [ -n \"$s\" ]; then rm -f \"$s\"; fi; rm -rf \"$d\"' EXIT ",
             "&& trap 'exit 1' HUP INT TERM ",
-            "&& {fetch} --output \"$d/sha256\" {sum} ",
+            "&& printf '%b' {key} > \"$d/key\" ",
+            "&& {fetch} --output \"$d/checksums\" {manifest} ",
+            "&& {fetch} --output \"$d/signature\" {signature} ",
+            "&& openssl dgst -sha256 -verify \"$d/key\" -signature \"$d/signature\" \"$d/checksums\" ",
+            "&& expected=$(awk -v asset={asset} '",
+            "substr($0, 65) == \"  \" asset {{ digest = substr($0, 1, 64); matches++ }} ",
+            "END {{ if (matches != 1 || digest !~ /^[0-9a-f]+$/) exit 1; print digest }}' \"$d/checksums\") ",
             "&& {fetch} --output \"$d/formation\" {bin} ",
-            "&& expected=$(cat \"$d/sha256\") ",
-            "&& {{ [ \"${{#expected}}\" -eq 64 ] || exit 1; ",
-            "case \"$expected\" in *[!0-9a-f]*) exit 1;; esac; }} ",
             "&& {{ if command -v sha256sum >/dev/null 2>&1 ",
             "&& actual=$(sha256sum < \"$d/formation\"); then :; ",
             "elif command -v shasum >/dev/null 2>&1 ",
@@ -433,16 +466,19 @@ fn installer_command(dir: &Path, target: Version, asset: &str) -> String {
             "&& mv -f \"$s\" {dest} && s=)",
         ),
         fetch = fetch,
-        sum = quote(&format!("{url}.sha256")),
-        bin = quote(&url),
+        key = quote(&PUBLIC_KEY.replace('\n', "\\n")),
+        manifest = quote(&format!("{base}/{MANIFEST}")),
+        signature = quote(&format!("{base}/{MANIFEST}.sig")),
+        asset = quote(asset),
+        bin = quote(&format!("{base}/{asset}")),
         stage = quote(&format!("{dir}/.formation.XXXXXX")),
         dest = quote(&format!("{dir}/formation")),
     )
 }
 
-/// Replace a release binary with the target release, both verified against their published
-/// SHA-256; report anything that is not a release binary.
+/// Replace a release binary with the target release after checking both signed digests.
 fn replace(
+    env: &Env,
     cmd: &Command<'_>,
     curl: Option<&Path>,
     binary: &Path,
@@ -450,12 +486,7 @@ fn replace(
     target: Version,
     report: &mut Report,
 ) -> Result<(), Error> {
-    let asset = cmd.asset.ok_or_else(|| {
-        refused(
-            "update_platform",
-            "no Formation release is built for this platform; build it with `make install`",
-        )
-    })?;
+    let asset = platform_asset(cmd)?;
     let dir = binary
         .parent()
         .ok_or_else(|| refused("update_binary", "the executable has no directory"))?;
@@ -468,9 +499,8 @@ fn replace(
         ));
         return Ok(());
     };
-    // Ownership needs this version's published digest; a fetch failure is an error, never a
-    // verdict. Nothing is written before `--check` returns.
-    let installed = expected_digest(cmd.host, curl, current, asset)?;
+    // Ownership needs this version's signed digest. Fetch errors abort the check.
+    let installed = expected_digest(env, cmd.host, curl, current, asset)?;
     let (bytes, destination) = scaffold::read_for_replace(binary, BINARY_CAP)?;
     let running = digest(&bytes);
     drop(bytes);
@@ -480,7 +510,7 @@ fn replace(
                 "it is not the published v{current} release (a local build, or changed since it was installed)"
             )
         } else {
-            format!("v{current} is not a published release")
+            format!("v{current} has no signed platform checksum")
         };
         report.owner = Owner::Unrecognized;
         report.action = Action::Report;
@@ -491,24 +521,19 @@ fn replace(
         return Ok(());
     }
     report.owner = Owner::Release;
-    let expected = expected_digest(cmd.host, curl, target, asset)?;
+    let expected = expected_digest(env, cmd.host, curl, target, asset)?;
     if cmd.check {
         if expected.is_some() {
             report.action = Action::WouldReplace;
         } else {
             report.action = Action::TargetUnverified;
             report.next.push(format!(
-                "v{target} has no published platform checksum; target availability is unverified and nothing was written."
+                "v{target} has no signed platform checksum; target availability is unverified and the installation is unchanged."
             ));
         }
         return Ok(());
     }
-    let expected = expected.ok_or_else(|| {
-        failed(
-            "update_resolve",
-            format!("v{target} has no published {asset}"),
-        )
-    })?;
+    let expected = expected.ok_or_else(|| missing_asset(target, asset))?;
     let staging = Staging::create(dir)?;
     let result = (|| {
         let url = format!("{RELEASES}/download/v{target}/{asset}");
@@ -583,34 +608,83 @@ fn converge(formation_home: &Path, cmd: &Command<'_>, binary: &Path, report: &mu
     report.init = Some(init);
 }
 
-/// The published SHA-256 of `asset` at `version`, fetched into memory; `None` when that
-/// release does not publish it.
+fn platform_asset<'a>(cmd: &Command<'a>) -> Result<&'a str, Error> {
+    cmd.asset.ok_or_else(|| {
+        refused(
+            "update_platform",
+            "no Formation release is built for this platform; build it with `make install`",
+        )
+    })
+}
+
+fn missing_asset(version: Version, asset: &str) -> Error {
+    failed(
+        "update_resolve",
+        format!("v{version} has no signed checksum for {asset}"),
+    )
+}
+
+/// Read the platform SHA-256 only after verifying the exact manifest bytes.
 fn expected_digest(
+    env: &Env,
     host: &dyn Host,
     curl: &Path,
     version: Version,
     asset: &str,
 ) -> Result<Option<String>, Error> {
-    let url = format!("{RELEASES}/download/v{version}/{asset}.sha256");
-    let Some(bytes) = host
+    let url = format!("{RELEASES}/download/v{version}/{MANIFEST}");
+    let Some(manifest) = host
         .fetch(curl, &url)
         .map_err(|why| failed("update_download", why))?
     else {
         return Ok(None);
     };
-    let text = String::from_utf8_lossy(&bytes);
-    let value = text
-        .split_whitespace()
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if value.len() != 64 || !value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(failed(
+    let openssl = composition::find_program(env, "openssl").ok_or_else(|| {
+        refused(
+            "update_signature",
+            "openssl is required to verify release checksums",
+        )
+    })?;
+    let signature = host
+        .fetch(curl, &format!("{url}.sig"))
+        .map_err(|why| failed("update_download", why))?
+        .ok_or_else(|| {
+            refused(
+                "update_signature",
+                format!("v{version} has no release checksum signature"),
+            )
+        })?;
+    host.verify(&openssl, PUBLIC_KEY, &manifest, &signature)
+        .map_err(|why| {
+            refused(
+                "update_signature",
+                format!("cannot verify release checksum signature for v{version} ({why})"),
+            )
+        })?;
+
+    let invalid = || {
+        failed(
             "update_checksum",
-            format!("invalid SHA-256 for {asset} v{version}"),
-        ));
+            format!("invalid signed SHA-256 for {asset} v{version}"),
+        )
+    };
+    let manifest = std::str::from_utf8(&manifest).map_err(|_| invalid())?;
+    let mut entries = manifest.lines().filter_map(|line| {
+        let (digest, name) = line.split_once("  ")?;
+        (name == asset).then_some(digest)
+    });
+    let Some(digest) = entries.next() else {
+        return Ok(None);
+    };
+    if digest.len() != 64
+        || !digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        || entries.next().is_some()
+    {
+        return Err(invalid());
     }
-    Ok(Some(value))
+    Ok(Some(digest.to_owned()))
 }
 
 /// Lowercase hex SHA-256.

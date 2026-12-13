@@ -1,13 +1,25 @@
 #!/bin/sh
 
-# Verify candidate release assets and publish a complete GitHub Release for a tag.
-# Enforces STD-16 R4-R7: verifies all 9 required assets and SHA-256 digests before
+# Sign candidate assets, or verify and publish a complete GitHub Release for a tag.
+# Enforces STD-16 R4-R7: verifies assets, digests and the signature before
 # visibility, extracts curated CHANGELOG.md notes, publishes automatically with no
 # manual draft step, and refuses to overwrite an existing public release on retry.
 set -eu
 
+sign=false
+if [ "${1:-}" = "--sign" ]; then
+	sign=true
+	signing_pem=${FORMATION_RELEASE_SIGNING_KEY_PEM:-}
+	unset FORMATION_RELEASE_SIGNING_KEY_PEM
+	if [ -z "$signing_pem" ]; then
+		printf 'error: FORMATION_RELEASE_SIGNING_KEY_PEM must match release-signing.pub\n' >&2
+		exit 1
+	fi
+	shift
+fi
+
 if [ "$#" -lt 2 ] || [ "$#" -gt 5 ]; then
-	printf 'usage: %s <tag> <dist-dir> [changelog] [installer] [repo]\n' "$0" >&2
+	printf 'usage: %s [--sign] <tag> <dist-dir> [changelog] [installer] [repo]\n' "$0" >&2
 	exit 2
 fi
 
@@ -16,8 +28,9 @@ dist_dir=$2
 changelog=${3:-CHANGELOG.md}
 installer=${4:-install.sh}
 repo=${5:-${GITHUB_REPOSITORY:-}}
+public_key="$(dirname "$0")/../release-signing.pub"
 
-if [ -z "$repo" ]; then
+if [ "$sign" = false ] && [ -z "$repo" ]; then
 	printf 'error: repository must be passed or set in GITHUB_REPOSITORY\n' >&2
 	exit 1
 fi
@@ -35,13 +48,18 @@ case "$version" in
 esac
 
 if command -v sha256sum >/dev/null 2>&1; then
-	sha256_file() { sha256sum < "$1" | awk '{print $1}'; }
+	sha256() { sha256sum; }
 elif command -v shasum >/dev/null 2>&1; then
-	sha256_file() { shasum -a 256 < "$1" | awk '{print $1}'; }
+	sha256() { shasum -a 256; }
 else
 	printf 'error: neither sha256sum nor shasum is available\n' >&2
 	exit 1
 fi
+
+sha256_file() {
+	result=$(sha256 < "$1") || return 1
+	printf '%s\n' "${result%% *}"
+}
 
 if ! command -v python3 >/dev/null 2>&1; then
 	printf 'error: python3 is required to parse release metadata and notes\n' >&2
@@ -82,15 +100,13 @@ with open(out_path, "w", encoding="utf-8") as fh:
     fh.write(content + "\n")
 PY
 
-if [ ! -f "$installer" ]; then
+if [ "${installer##*/}" != install.sh ] || [ ! -f "$installer" ]; then
 	printf 'error: missing required installer asset: %s\n' "$installer" >&2
 	exit 1
 fi
 
 targets="aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu"
-expected_names_file="$scratch/expected-assets.txt"
-: > "$expected_names_file"
-printf '%s\n' "$(basename "$installer")" >> "$expected_names_file"
+set -- "$installer"
 
 # Verify every target binary and checksum sidecar before any GitHub API call (STD-16 R4/R5).
 for target in $targets; do
@@ -114,10 +130,41 @@ for target in $targets; do
 		printf 'error: SHA-256 mismatch for %s (actual %s != sidecar %s)\n' "$binary" "$actual_digest" "$expected_digest" >&2
 		exit 1
 	fi
-	printf '%s\n%s\n' "formation-$target" "formation-$target.sha256" >> "$expected_names_file"
+	set -- "$@" "$binary" "$sidecar"
 done
 
-LC_ALL=C sort "$expected_names_file" > "$scratch/expected-assets.sorted"
+candidate="$scratch/formation-checksums.txt"
+for file do
+	digest=$(sha256_file "$file")
+	printf '%s  %s\n' "$digest" "${file##*/}"
+done > "$candidate"
+
+manifest="$dist_dir/formation-checksums.txt"
+signature="$manifest.sig"
+if [ "$sign" = true ]; then
+	key="$scratch/key.pem"
+	(umask 077; printf '%s\n' "$signing_pem" > "$key")
+	unset signing_pem
+	openssl dgst -sha256 -sign "$key" -passin pass: -out "$scratch/checksums.sig" "$candidate"
+	openssl dgst -sha256 -verify "$public_key" -signature "$scratch/checksums.sig" "$candidate"
+	cp "$candidate" "$manifest"
+	cp "$scratch/checksums.sig" "$signature"
+	exit 0
+fi
+
+if ! openssl dgst -sha256 -verify "$public_key" -signature "$signature" "$manifest"; then
+	printf 'error: invalid release checksum signature\n' >&2
+	exit 1
+fi
+if ! cmp -s "$candidate" "$manifest"; then
+	printf 'error: signed checksums do not match the candidate assets\n' >&2
+	exit 1
+fi
+
+set -- "$@" "$manifest" "$signature"
+for file do
+	printf '%s\n' "${file##*/}"
+done | LC_ALL=C sort > "$scratch/expected-assets.sorted"
 
 verify_asset_set() {
 	json_file=$1
@@ -155,23 +202,10 @@ if gh release view "$tag" --repo "$repo" --json isDraft,assets > "$view_json" 2>
 	mkdir "$dl_dir"
 	gh release download "$tag" --repo "$repo" --dir "$dl_dir"
 
-	installer_name=$(basename "$installer")
-	if ! cmp -s "$installer" "$dl_dir/$installer_name"; then
-		printf 'error: published %s on %s differs from candidate; refusing to overwrite public release\n' "$installer_name" "$tag" >&2
-		exit 1
-	fi
-
-	for target in $targets; do
-		binary_name="formation-$target"
-		sidecar_name="$binary_name.sha256"
-		pub_digest=$(sha256_file "$dl_dir/$binary_name")
-		pub_sidecar=$(tr -d ' \t\r\n' < "$dl_dir/$sidecar_name")
-		if [ "$pub_digest" != "$pub_sidecar" ]; then
-			printf 'error: published %s on %s fails its own checksum; refusing to overwrite public release\n' "$binary_name" "$tag" >&2
-			exit 1
-		fi
-		if ! cmp -s "$dist_dir/$binary_name" "$dl_dir/$binary_name" || ! cmp -s "$dist_dir/$sidecar_name" "$dl_dir/$sidecar_name"; then
-			printf 'error: published %s on %s differs from candidate; refusing to overwrite public release\n' "$binary_name" "$tag" >&2
+	for file do
+		name=${file##*/}
+		if ! cmp -s "$file" "$dl_dir/$name"; then
+			printf 'error: published %s on %s differs from candidate; refusing to overwrite public release\n' "$name" "$tag" >&2
 			exit 1
 		fi
 	done
@@ -186,13 +220,7 @@ if ! grep -qi 'release not found' "$view_err"; then
 	exit 1
 fi
 
-# Fresh release: stage as draft while uploading all 9 assets, verify attachment,
-# then publish automatically in the same run (STD-16 R4/R5/R6).
-set -- "$installer"
-for target in $targets; do
-	set -- "$@" "$dist_dir/formation-$target" "$dist_dir/formation-$target.sha256"
-done
-
+# Stage as draft while uploading, verify attachment, then publish (STD-16 R4-R6).
 if [ "$prerelease" = "true" ]; then
 	gh release create "$tag" "$@" \
 		--repo "$repo" \
@@ -223,4 +251,4 @@ else
 	gh release edit "$tag" --repo "$repo" --draft=false --latest
 fi
 
-printf 'Published Formation %s with all 9 verified assets and CHANGELOG notes.\n' "$tag"
+printf 'Published Formation %s with all 11 verified assets and CHANGELOG notes.\n' "$tag"
