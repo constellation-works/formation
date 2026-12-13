@@ -7,7 +7,7 @@ status: Draft
 feature: seat-procedures
 doc_role: design
 type: design
-summary: Proposed catalog, resolution, evidence, reload and close contracts for seat procedures.
+summary: Catalog, resolution, evidence, reload and close contracts for seat procedures; the core is built and the CLI is pending.
 tags: [seat-procedures]
 paths: []
 related_features: [roster, rule-catalog, delegated-authority]
@@ -16,11 +16,11 @@ related_artifacts: []
 
 # Seat procedures — Design
 
-This is a proposed contract, not a description of shipped behavior. It extends the [house catalog](../rule-catalog/2_design.md), [roster](../roster/1_overview.md), and existing authority and close flows; it does not implement them. The operator approved the high-level direction on 2026-12-13; the detailed document remains for review.
+This contract is partly built. It extends the [house catalog](../rule-catalog/2_design.md), [roster](../roster/1_overview.md), and existing authority and close flows. The core is built: catalog version 3 decodes and persists, plans resolve for every rostered seat, evidence is verified and recorded through the core API, reload keeps retired history, and startup readiness and clean close are gated. Not built: the CLI verbs for evidence and incomplete-close handoff, and any house-specific reader. The operator approved the high-level direction on 2026-12-13; this detailed document remains Draft for review.
 
 ## 1. Catalog and validation
 
-Version 3 extends the existing JSON house catalog without changing grants, withholds, subjects or rules. Versions 1 and 2 remain accepted with their existing semantics. Omitted `procedure_steps` and `procedures` mean no procedure obligations and preserve existing behavior. The following illustrates the proposed additions, not a built-in house policy:
+Version 3 extends the existing JSON house catalog without changing grants, withholds, subjects or rules. Versions 1 and 2 remain accepted with their existing semantics. Omitted `procedure_steps` and `procedures` mean no procedure obligations and preserve existing behavior. The following illustrates the version 3 additions, not a built-in house policy:
 
 ```json
 {
@@ -68,11 +68,11 @@ An incomplete `start` prevents readiness, not access to mail, recovery, reportin
 
 ## 6. External trials and verification
 
-`captain-workspace-health` and `chief-epic-handoff` are external house configuration trials, not embedded Formation policy or required built-in readers. The former can trial a captain's per-assigned-workspace health observations, including a missing secondary workspace; the latter can trial a chief's close handoff and independent review. Their source systems and access are house-specific. A future implementation must test catalog compatibility and atomic rejection, absent and paired seats, zero-step roles, replacement and retries, all trust outcomes, successful empty reads, reload and retired history, phase pinning, notices, readiness, controlled close and unchanged grants. Trial results should report inaccessible sources and observed limitations, not invent success.
+`captain-workspace-health` and `chief-epic-handoff` are external house configuration trials, not embedded Formation policy or required built-in readers. The former can trial a captain's per-assigned-workspace health observations, including a missing secondary workspace; the latter can trial a chief's close handoff and independent review. Their source systems and access are house-specific. The implementation must keep tests for catalog compatibility and atomic rejection, absent and paired seats, zero-step roles, replacement and retries, all trust outcomes, successful empty reads, reload and retired history, phase pinning, notices, readiness, controlled close and unchanged grants. Trial results should report inaccessible sources and observed limitations, not invent success.
 
 ## 7. Concerns & Honest Limitations
 
-- This contract is unimplemented; reader registration, precise command surfaces, storage migration and delivery mechanics require implementation design and tests.
+- The core is built, but the evidence and incomplete-close command surfaces are not, so those writes are reachable only through the core API. Each house must configure its own trusted readers or reviewers, which need their own design and tests.
 - A declared workspace list can itself be wrong; the system can preserve the denominator it is given but cannot discover omitted assignments.
 - Independent reads can become stale and reviewers can err. Freshness policy and external source availability limit what verification means.
 - A named handoff owner may be unavailable; the incomplete close preserves the obligation but cannot guarantee acceptance or execution.
