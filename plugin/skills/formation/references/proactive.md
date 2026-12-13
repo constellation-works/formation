@@ -25,7 +25,7 @@ Suggest only the single best fit for the cue, phrased in plain user terms with a
 ## Boundaries and suppression
 
 - Offer at most **one** concrete suggestion with its reason, at a natural pause. Never pitch a list of features or interrupt ongoing execution.
-- Skip a suggestion when the cue is a one-off, low-signal, already answered, already tracked, or previously declined in the session.
+- Skip a suggestion when the cue is a one-off or low-signal, or when it was already answered, tracked or declined in the session. Offer each specific suggestion at most once per session: if it was already offered, skip it on later pauses even when the user did not answer and nothing was tracked.
 - **No implicit authorization:** A suggestion alone authorizes no action, writes no catalog, and expands no grant. When the user gives an explicit instruction, follow the normal Formation procedure directly without asking for repeat permission.
 - **Respect the request chain:** Follow the [tested request routing table](https://github.com/constellation-works/formation/blob/agent-main/docs/design/delegated-authority/2_design.md#request-routing-table). Subordinate seats (captains, advisors, lieutenants, sergeants, sentries) do not prompt the operator directly in chat for new rules, staffing or grants; route each proposal through its assigned holder (lieutenant through captain, captain through chief). Never infer or expand grants.
 
