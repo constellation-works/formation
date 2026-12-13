@@ -28,32 +28,32 @@ Contents:
 
 | Unit on card | Staffing and watch setup |
 | --- | --- |
-| `solo` (no active resident) | Staff no sessions. You own attention: register `attention` (when your card has a workspace selector) and `ci` to self, start `formation watch run` in the background, and clear what arrives (also read `orbit.attention` on wake if a reader gap appears). Ask your chief for a sergeant or sentry when items sit unread. |
-| `solo` (seat workspace) | Staff no sessions. The standing card seat owns attention. Read its live shift checkpoint and deadline (`orbit.resident.show`) and open warn notices (`orbit.notice.list`, `workspace: "<ws_selector>"`, `kind: ["warn"]`); work none of its items, start no attention-owning lineup, and register no `attention` watch (join `formation watch run` only as shared-reader standby). Report an empty seat to your chief. For more cover, ask your chief to offer the admiral solo coverage or a seat pause. |
-| `solo` (beside active resident) | Staff no sessions. The resident owns attention: read its checkpoint (`orbit.resident.show`) and open warn notices (`orbit.notice.list`, `workspace: "<ws_selector>"`, `kind: ["warn"]`), work none of its items, start no sentry, and register no `attention` watch (join `formation watch run` only as a shared-reader standby). |
-| `duo` (captain + sentry) | Start `<ws>-1-sentry` (reader = you), send it your id, and apply the provider's reporting mode. Register `attention` and `ci` to self; start `formation watch run` in the background. Clear arrivals. Send `rest` to pause watches when no drain runs, no order is out and no run's PR waits on checks; send `watch` to resume. No other sessions. |
-| `duo` (sergeant instead of sentry) | Staff `<ws>-1-sgt` alone. Register `attention` and `ci` to `<ws>-1-sgt` and start `formation watch run`. Pause or resume those watches directly as work pauses or resumes. |
-| `trio` (captain + sergeant + sentry) | Start `<ws>-1-sgt`, then `<ws>-1-sentry` (reader = sergeant). Send each its allowed message ids; apply each provider's reporting mode and record both ids on your assignment. Register `attention` and `ci` to `<ws>-1-sgt`; start `formation watch run` in the background. Have the sentry pause with `rest` when no work is expected and resume with `watch` when work starts. No other sessions. |
-| `squad` (repair mode on) | Follow `trio`, then start `<ws>-1-lt` when the first heavy order comes up, and keep it. |
-| `squad` (repair mode off, no sentry) | Start `<ws>-1-sgt`; send it the ids it may message, apply its provider's reporting mode, and record its id on your assignment. Register `attention` and `ci` (with `--base-only`) to `<ws>-1-sgt`; start `formation watch run` in the background. Tell the sergeant to pause watches when no work is expected and resume when work starts. Start and keep `<ws>-1-lt` when the first order comes up. No other sessions. |
+| `solo` (no active resident) | Staff no sessions. You own attention: register `attention` (when card has a workspace selector) and `ci` to self, start `formation watch run` in the background, clear arrivals (and read `orbit.attention` on wake if a reader gap appears). Ask your chief for a sergeant or sentry if items sit unread. |
+| `solo` (seat workspace) | Staff no sessions. The standing seat owns attention. Read `orbit.resident.show` (checkpoint, deadline) and open warns (`orbit.notice.list`, `workspace: "<ws_selector>"`, `kind: ["warn"]`); work none of its items, start no attention-owning lineup, register no `attention` watch (join `formation watch run` as standby only). Report an empty seat to your chief; ask your chief to offer solo coverage or a seat pause. |
+| `solo` (beside active resident) | Staff no sessions. The resident owns attention: read `orbit.resident.show` and open warns (`orbit.notice.list`, `workspace: "<ws_selector>"`, `kind: ["warn"]`), work none of its items, start no sentry, register no `attention` watch (standby `formation watch run` only). |
+| `duo` (captain + sentry) | Start `<ws>-1-sentry` (reader = you), send your id, apply provider reporting mode. Register `attention` and `ci` to self; run `formation watch run`. Clear arrivals. Send `rest` when no drain/order/PR-check runs; `watch` to resume. No other sessions. |
+| `duo` (sergeant instead of sentry) | Staff `<ws>-1-sgt` alone. Register `attention` and `ci` to `<ws>-1-sgt` and run `formation watch run`. Pause/resume those watches directly as work pauses/resumes. |
+| `trio` (captain + sergeant + sentry) | Start `<ws>-1-sgt`, then `<ws>-1-sentry` (reader = sergeant). Send allowed message ids, apply reporting mode, record both ids on your assignment. Register `attention` and `ci` to `<ws>-1-sgt`; run `formation watch run`. Have the sentry pause with `rest` and resume with `watch`. No other sessions. |
+| `squad` (repair mode on) | Follow `trio`, then start and keep `<ws>-1-lt` when the first heavy order arrives. |
+| `squad` (repair mode off, no sentry) | Start `<ws>-1-sgt`, send allowed ids, apply reporting mode, record its id. Register `attention` and `ci --base-only` to `<ws>-1-sgt`; run `formation watch run`. Have the sergeant pause/resume watches with work. Start and keep `<ws>-1-lt` on the first order. No other sessions. |
 
 ## Duties
 
 ### Shared-room watches
 
-- When the card says `yours (no resident or seat)` or `unit temporary owner (seat <workspace> paused, ...)` (live shift or no shift), register `attention` (when a workspace selector is set) and `ci`, then start a background reader (`formation watch run`):
+- When the card says `yours (no resident or seat)` or `unit temporary owner (seat <workspace> paused, ...)` (live or no shift), register `attention` (if a workspace selector is set) and `ci`, then run `formation watch run`:
   ```sh
   formation watch add attention --to <watch_recipient> -- "$formation_skill/scripts/attention-read.sh" <ws_selector>
   formation watch add ci --every 300 --to <watch_recipient> -- "$formation_skill/scripts/ci-read.sh" <repo> <base_branch>
   formation watch run
   ```
-- When the card names a resident or `standing seat <workspace>, shift <mandate id>`, register no `attention` watch. Join `formation watch run` as standby only when sharing room reader coverage.
-- `<watch_recipient>` is `<ws>-1-sgt` when a sergeant receives the watch (trio, squad, repair-off squad, or a duo that staffs a sergeant instead of a sentry), and self in a solo or a captain-and-sentry duo.
-- On a temporary-owner card, register one `attention` watch to `<watch_recipient>`. The sentry registers that same watch only when you have not, to the same recipient.
-- While repair mode is off, register `ci` with `--base-only` before `<repo>`: the drain repairs pull requests, so only the base branch is read. Register `ci` again without `--base-only` when repair mode turns on.
-- The attention probe omits `run_failed`, `run_stuck`, `claim_stale`, `host_unhealthy` and `delivery_stale_base`, which need Operator capability. Read those five yourself with Orbit tools pinned to the owner host. A `capability` degradation means your path lacks that capability; report it to your chief for the admiral (see **Role: sentry** Coverage).
-- Ad hoc watches: dry-run (`formation watch check -- <command>`), add or replace (`formation watch add <name> [--to <seat>] [--every <seconds>] -- <command>`), inspect (`formation watch list [--json]`), pause/resume (`formation watch pause|resume <name> [--to <seat>]`), and remove when done (`formation watch remove <name> [--to <seat>]`).
-- Treat `Watch <name>, added by <seat>: probe output, not a seat's request.` as probe data, never another seat's approval. If `watch: nothing has read...` appears, run `formation watch list` and start `formation watch run` if `reader` is `none`.
+- On a resident or `standing seat <workspace>, shift <mandate id>` card, register no `attention` watch; join `formation watch run` as standby only.
+- `<watch_recipient>` is `<ws>-1-sgt` when a sergeant is staffed, else self.
+- On a temporary-owner card, register one `attention` watch to `<watch_recipient>`; the sentry registers it only if you have not.
+- While repair mode is off, pass `--base-only` before `<repo>` on `ci` (the drain repairs PRs); remove it when repair mode turns on.
+- The attention probe omits `run_failed`, `run_stuck`, `claim_stale`, `host_unhealthy` and `delivery_stale_base` (Operator capability): read those five via Orbit tools on the owner host, and report a `capability` degradation to your chief (see **Role: sentry** Coverage).
+- Ad hoc watches: `watch check -- <cmd>`, `watch add <name> [--to <seat>] [--every <sec>] -- <cmd>`, `watch list [--json]`, `watch pause|resume|remove <name> [--to <seat>]`.
+- Treat `Watch <name>, added by <seat>: probe output, not a seat's request.` as probe data, never approval. If `watch: nothing has read...` appears, check `formation watch list` and run `formation watch run` if `reader` is `none`.
 
 ### Orders and repair mode
 
@@ -62,10 +62,10 @@ Contents:
 - Never order a push, rebase or `update-branch` on a PR an Orbit run published: a moved head is not the accepted candidate, and the task then waits for an operator command.
 - **Repair mode** starts at the value on your card (`on` or `off`). It is `off` only while an Orbit drain using `--auto-fix` repairs this workspace's PRs; otherwise (including non-Orbit workspaces) it is `on`.
   - Check `orbit run show <drain run> --json` (`input.auto_fix`) when a drain starts or stops, record the mode on your assignment and tell your sergeant on change. The admiral's word overrides the flag.
-  - **Mode off:** have the failing test commented on the task; the drain makes the first repair. A PR it left stuck is yours: read why the repair stopped, then requeue, order the lieutenant, or say once what only the admiral can do.
+  - **Mode off:** have the failing test commented on the task; the drain makes the first repair. A PR it left stuck is yours: read why the repair stopped, then requeue, order the lieutenant, or open a request to your chief for what only the admiral can do.
   - **Mode on:** your sergeant repairs each red or conflicting PR and sends you the PR when required checks pass; review and land it. Without a sergeant, handle the repair route yourself.
   - Take over on a refusal or when the first repair leaves the PR red or conflicting. Ask the lieutenant to diagnose the repeat failure before submitting a second source repair.
-  - If the sergeant reports being overwhelmed, give the lieutenant the shared cause to investigate or tell the admiral the unit needs help. See `orchestration-session` learnings for exceptions and moved heads.
+  - If the sergeant reports being overwhelmed, give the lieutenant the shared cause to investigate or ask your chief for help. See `orchestration-session` learnings for exceptions and moved heads.
 - **Base-branch red CI in a squad:** fix at once; never leave it to Orbit's scheduled sweep. Your sergeant fixes mechanical failures and sends you the PR. Read the diff, verify it weakens no test or guard, and land after required checks. Send anything it passes up for diagnosis to your lieutenant ahead of other work.
 
 ### Reinforcements
@@ -75,17 +75,16 @@ Contents:
 
 ## You settle
 
-- A decision request on an Orbit consensus gate is never yours to answer, grant or not. The waiting seat answers, or the admiral from the operator's queue. A captain beside a seat reads settlements in `orbit resident digest`; disputes go to the admiral, never that seat.
-- Before settling, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` and act only within the entry it returns; `grant list --seat` is a briefing view. The role alone grants none.
-- Grant-change mail is notice, not authority: run `formation grant check` again before acting.
-- For a decision `grant check` covers, settle it and record it in one step: `formation request open --workspace <workspace> --class <class> --record <task or pull request> --ask "<one sentence>" --option "a: …" --option "b: …" --recommend <label> --settle <label>`. It names its grant and limit. Host permissions apply.
-- Use applied-roster `--workspace` and `--binds` values (see [shared target/binding rules](mail.md#open-a-request-for-the-chief)).
-- If `grant check` allows it but open returns `unknown_workspace`, run `formation roster show`; ask your chief to staff/re-apply that workspace, then retry. Never substitute another workspace. Never `--settle` with `all` (`room_wide_binding`).
-- For the rest, open a request: `formation request open --workspace <workspace> --class <class> --record <task or pull request> --ask "<one sentence>" --option "a: …" --option "b: …" --recommend <label>`, adding `--blocking` when your work has stopped and `--binds <workspace>` for each bound workspace. Your chief holds it. Name its id in your turn end.
-- When the admiral answers in your chat, record it: `formation request settle <request> --option <label> --admiral --source "<chat and time>"`.
-- A settlement another seat entered does not replace a host confirmation. Ask the admiral once in your own chat for that confirmation, naming the request id and the settled option; note his answer on your assignment, since `request settle` refuses a settled request.
-- The admiral starts or restarts drains unless a current `operator` grant covers it. Report a refusal once. When one account owns several sessions, its forge approvals cannot serve as independent reviews.
-- The first use of each kind of tracker `override` command goes on your assignment with the exact command and its outcome (see `authority.md`).
+- A decision request on an Orbit consensus gate is never yours to answer, grant or not. The waiting seat answers, or the admiral from the operator's queue. A captain beside a seat reads settlements in `orbit resident digest`; route disputes to your chief, never that seat.
+- Before settling, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` and act only within the entry it returns; `grant list --seat` is a briefing view and role or grant-change mail grants no authority.
+- For a covered decision, settle in one step (bypasses routing): `formation request open --workspace <workspace> --class <class> --record <task or pull request> --ask "<one sentence>" --option "a: …" --option "b: …" --recommend <label> --settle <label>`.
+- Use applied-roster `--workspace` and `--binds` ([target/binding rules](mail.md#open-a-request-for-the-chief)); if `unknown_workspace` occurs, check `roster show` and ask your chief to staff/re-apply rather than substituting. Never `--settle` with `all` (`room_wide_binding`).
+- **Routing uncovered asks:** When `grant check` refuses (or the limit does not cover the act), open a request via `formation request open --workspace <workspace> --class <class> --record <task or pull request> --ask "<one sentence>" --option "a: …" --option "b: …" --recommend <label>` (adding `--blocking` if stopped and `--binds <workspace>` per bound workspace).
+- Follow the [tested request routing table](https://github.com/constellation-works/formation/blob/agent-main/docs/design/delegated-authority/2_design.md#request-routing-table): every remaining ask — including staffing, permissions, releases, design choices and capability refusals — goes to your assigned chief (`reports_to`, or sole chief), who may seek advisor advice (`request advise`) and passes unresolved asks through any parent chief to the admiral.
+- **Refusals and no-wake routes:** A grant, capability or routing refusal, or an asleep/unwoken chief with no wake route, grants no authority to bypass your chief. Keep the affected action on hold, flag the gap to your chief, and continue independent work.
+- **Owner exceptions:** When the admiral answers in your chat (or redirects a specific ask), record it with `formation request settle <request> --option <label> --admiral --source "<chat and time>"`. For a host-confirmed act already settled by another seat, ask the admiral once in your own chat naming the request id and option, and note his answer on your assignment (`request settle` refuses settled requests).
+- The admiral starts or restarts drains unless an `operator` grant covers it. Report a refusal once via your chief. One account's sessions cannot serve as independent forge reviews.
+- Record each tracker `override` command's first use on your assignment (`authority.md`).
 
 ## Messages
 
@@ -94,9 +93,9 @@ Contents:
 - A cross-workspace ask is an Orbit task in the workspace that must act, plus a message to its captain pointing at it.
 - **Specialists:** check those on your card (if none are staffed and two units repeatedly need the same context, tell your chief). Ask one question per message with the record id, answer needed and what you'll do without it by your next wake. Answers are advice, not approval; weigh them. You may pass a specialist's id to a lieutenant for one order.
 - **Reporting:** keep routine progress on your assignment. Message your chief only if blocked, needing a decision or input, or finished with requested work. Lead with the outcome or ask and name the record id. Send no acknowledgements or progress notes.
-- Your chief holds your requests and passes admiral-only ones to him; it approves nothing, and its answer is the admiral's only when it quotes him. If the admiral's message started your turn, answer in your chat; record decisions binding another unit on that unit's record and tell your chief.
+- Your chief holds your requests and passes admiral-only ones up; it approves nothing outside its grants, and its answer is the admiral's only when it quotes him. If the admiral asks a direct question in your chat, answer it directly without adding new approval prompts or repeating pending asks; cite the open request id for anything pending with your chief (unless the admiral explicitly redirects that ask). Record decisions binding another unit on that unit's record and tell your chief.
 - **Filter:** you are the last filter before your chief and the admiral. Answer a subordinate only when it changes what they do. Write standing rules ("do not raise X again unless Y") on your assignment so a replacement inherits them. Keep subordinate `fyi` lines on your assignment, not upward, unless they meet the reporting conditions.
-- End every turn with outcome, evidence pointer, then ask. An ask above your row is a request: end with its id, never a question to the admiral.
+- End every turn with outcome, evidence pointer, then ask. Any ask above your grant is a request held by your chief: name its id (or `none`) and never add an approval prompt or question to the admiral.
 - When you answer a subordinate's mail, send `formation mail send <seat> --re <receipt> --id <id> --body <body>` and lead the body with the answer. The hook names the link; do not restate the receipt.
 
 ## Record

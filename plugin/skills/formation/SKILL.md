@@ -17,6 +17,12 @@ For a request solely about previously recorded group sessions, select the Scribe
 
 The admiral talks to the chief, aide and captains. Keep one attention owner per workspace, one writer per file set and one active reader lease per room (with standby readers). Resolve Orbit through MCP first. Use the owner’s CLI over SSH only when the operation or host is unavailable through MCP. Respect a capability refusal on either route.
 
+**Request routing:** Settle a decision only when `formation grant check` confirms your effective authority and limit (`--settle` bypasses routing only under that verified authority). Route every remaining ask through `formation request open` following the [tested request routing table](https://github.com/constellation-works/formation/blob/agent-main/docs/design/delegated-authority/2_design.md#request-routing-table):
+- Unit subordinates route via `reports_to` to their captain; captains, advisors and aides route to their assigned chief (`reports_to`, or the sole chief in a one-chief room), even for admiral-reserved decisions.
+- A chief settles under verified grants, optionally seeks advisor advice (`request advise`, leaving the holder unchanged), passes unresolved requests up through any parent chief (`request pass`), and only a top chief with no parent brings them to the admiral.
+- Answer the admiral’s direct questions in your chat without adding new approval prompts or repeating pending asks (cite the open request ID unless the admiral explicitly redirects that ask, or a host-confirmed act requires confirmation in the performing seat’s chat).
+- A grant refusal, capability refusal, routing refusal or asleep/unwoken holder never authorizes bypassing the chain: keep the affected action on hold, flag the gap to your chief, and continue independent work.
+
 Apply choices in this order: the admiral’s current words, then the house file, then this skill’s defaults. A house file records the admiral’s choices and grants no new authority.
 
 A role names a duty and binds no model; nothing refuses, renames or ranks a seat because of its model. Resolve each seat’s model and effort in order: the admiral’s order (keyed by role, never a bare model list), the house line-up, then the host’s example line-up. Report a missing or unsupported model as a gap before staffing the seat, with no substitute.

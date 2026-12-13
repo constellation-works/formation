@@ -4,7 +4,11 @@ Before settling, run `formation grant check --seat <seat> --class <class> --work
 
 `formation grant list --seat <seat>` is a roster briefing view of what the seat settles; it can omit a covering grant entered for `all` that the check allows in another workspace, so an absent row there is not a refusal. A role, seat card, roster entry, mail envelope or historical example grants no authority by itself.
 
-A grant adds authority for its scope; a withhold removes a default or broader grant for its scope; a limit narrows a grant to the stated condition. If the check refuses the decision, pass it to the default holder or the admiral.
+A grant adds authority for its scope; a withhold removes a default or broader grant for its scope; a limit narrows a grant to the stated condition.
+
+If `grant check` refuses (or its limit does not cover the act), do not settle and do not jump past your assigned chief to the admiral.
+
+Open or pass a request per the [tested request routing table](https://github.com/constellation-works/formation/blob/agent-main/docs/design/delegated-authority/2_design.md#request-routing-table): unit subordinates via `reports_to` to their captain; captain, advisor or aide to assigned chief; optional advisor `request advise`; parent chiefs via `request pass`; only a top chief with no parent to the admiral.
 
 The built-in catalog contains these classes:
 
@@ -60,41 +64,27 @@ One such call shows a class across the room; do not run `--seat` once per seat t
 
 The admiral remains the only default holder of `credentials` and `grant`; neither class can be granted. A grant never changes host permissions; neither does a settlement. It is Formation's record of who may decide, not a capability or a tracker permission.
 
-From a terminal, the admiral lists requests waiting on him with
-`formation request list --waiting admiral` and settles one directly with
-`formation request settle <request> --option <label>`; neither a grant nor
-`--source` is needed.
+From a terminal, the admiral lists requests waiting on him with `formation request list --waiting admiral` and settles one directly with `formation request settle <request> --option <label>`; neither a grant nor `--source` is needed.
 
-He can enter a day grant from the terminal with
-`formation grant add --to <rank|seat> --class <class> --workspace <workspace|all> [--limit <text>]`,
-then check it with `formation grant list`.
+He can enter a day grant from the terminal with `formation grant add --to <rank|seat> --class <class> --workspace <workspace|all> [--limit <text>]`, then check it with `formation grant list`.
 
-A joined seat uses
-`formation request settle <request> --option <label> --admiral --source "<chat and time>"`
-only to record an answer the admiral gave in a chat.
+A joined seat uses `formation request settle <request> --option <label> --admiral --source "<chat and time>"` only to record an answer the admiral gave in a chat.
 
-Formation cannot prove a terminal caller is the admiral: every session runs as
-the operator, and a session can clear its own session variables while holding a
-terminal. The audit entry names the caller `admiral` and labels the call as
-terminal-originated; it is evidence to compare with the operator's actions, not
-a lock against impersonation.
+Formation cannot prove a terminal caller is the admiral: every session runs as the operator, and a session can clear its own session variables while holding a terminal. The audit entry names the caller `admiral` and labels the call as terminal-originated; it is evidence to compare with the operator's actions, not a lock against impersonation.
 
-Use Orbit MCP and its returned workspace selector. If MCP lacks the operation or owner, use the owner's CLI over SSH in the workspace checkout with a login shell. Attribute tool calls with the actual model. Constellation's RB-17 covers host access. Contact the admiral on a capability refusal.
+Use Orbit MCP and its returned workspace selector. If MCP lacks the operation or owner, use the owner's CLI over SSH in the workspace checkout with a login shell. Attribute tool calls with the actual model. Constellation's RB-17 covers host access. Never work around a capability refusal: a top chief contacts the admiral, while captains and subordinates route the refusal through their assigned chief.
 
 Before using `override`, run `formation grant check --seat <seat> --class override --workspace <workspace>` and follow its limit. It applies only to one refused tracker command for an act already within the seat's authority; record each kind's first use. A sergeant without coverage does not use it.
 
 The admiral starts or restarts drains unless a current `operator` grant covers that action. A captain reports the needed command once and may deploy within its current `ship` authority. Report refusals once. When the same account owns several sessions, their forge approvals cannot serve as independent reviews.
 
-- Put routine updates on the assignment. A captain tells the chief when
+- Put routine updates on the assignment. A captain tells its assigned chief when
   blocked, when a decision is needed or when ordered work finishes.
-- Open a request with `request open` and pass one you hold with `request pass`.
-  Who holds it, and what a pass does, is in the [request routing table](https://github.com/constellation-works/formation/blob/agent-main/docs/design/delegated-authority/2_design.md#request-routing-table);
-  do not infer it from a rank. A refused open or pass leaves the request and
-  mail unchanged; the [mail reference](mail.md#open-a-request-for-the-chief) gives the recovery.
-- Use `request open --settle <option>` only when the asker can settle the
-  decision under its effective authority; this request bypasses routing.
-- As chief, run `grant check` for each request's class and workspace and settle
-  covered requests with their grants. Pass uncovered requests up with options and one recommendation,
-  and return the admiral's quoted decision to the owner.
-
-When the admiral is in a captain's chat, answer there. Write anything binding another unit on its record. A cross-workspace request is a task in the receiving workspace plus one routed message.
+- **Explicit request routing:** Open uncovered asks with `request open` (including decisions reserved for the admiral) and escalate held requests with `request pass`. Exact holders and refusals are defined in the [tested request routing table](https://github.com/constellation-works/formation/blob/agent-main/docs/design/delegated-authority/2_design.md#request-routing-table); do not infer a holder from a rank:
+  1. **Captain (and advisor or aide) -> assigned chief:** `request open` routes to the seat's `reports_to` chief (or the sole chief when `reports_to` is unset in a one-chief room). Subordinates (`lieutenant`, `sergeant`, `sentry`, `worker`, `specialist`) require `reports_to` (`request_parent_required` otherwise).
+  2. **Chief -> optional advisor advice -> parent chief -> admiral:** Run `grant check` for each bound workspace and limit and settle covered requests citing the grant. Ask an advisor to run `request advise` when advice helps (this appends advice without changing state or holder). Pass uncovered requests with `request pass` and one recommendation to the chief's `reports_to` parent chief if set, or to `admiral` only when the chief has no parent.
+  3. **Refusals and no-wake routes:** A `grant check` refusal, capability refusal, routing refusal (`chief_required`, `chief_ambiguous`, `request_parent_not_chief`, `request_parent_required` — which leave request and mail unchanged; see [mail recovery](mail.md#open-a-request-for-the-chief)) or an asleep/unwoken holder grants no authority to bypass a seat or ask the admiral directly. Hold the affected action, flag the refusal or wake gap to the chief, and continue independent work.
+- Use `request open --settle <option>` only when `grant check` confirms the asker's own effective authority across concrete workspace bindings (never `all`); `--settle` bypasses routing and needs no parent.
+- **Owner chat:** When the admiral asks a direct question in a captain's (or advisor's) chat, answer directly without adding new approval prompts or repeating pending asks; cite the open request ID for anything pending with the chief.
+- **Owner exceptions:** Only the top chief raises new decisions with the admiral unless the admiral explicitly redirects that ask, answers directly in chat (recorded via `request settle --admiral --source`), uses a terminal directly, or a host-confirmed act requires confirmation in the performing seat's chat.
+- Write anything binding another unit on its record. A cross-workspace request is a task in the receiving workspace plus one routed message.
