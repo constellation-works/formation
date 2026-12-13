@@ -33,7 +33,7 @@ runtime/
 
 ### Subject applications
 
-Each subject under `app/` keeps its command and outcome types beside its workflow. Subjects with pure validation or routing rules isolate them in `rule.rs`.
+Each subject under `app/` keeps its command and outcome types beside its workflow. Subjects with pure validation or routing rules isolate them in `rule.rs`. Operators supply organization-specific policy externally in TOML or JSON house catalogs; `app/grant/` validates and applies those catalogs generically.
 
 | Module | Owns |
 | --- | --- |
