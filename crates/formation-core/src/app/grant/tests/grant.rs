@@ -821,6 +821,115 @@ fn a_chief_in_a_divided_room_settles_only_inside_its_reach() {
     );
 }
 
+/// A seat assigned `workspaces` with `primary` as its `workspace`, when it has one.
+fn assigned(
+    name: &str,
+    role: &str,
+    primary: Option<&str>,
+    workspaces: &[&str],
+    reports_to: Option<&str>,
+) -> RosterSeat {
+    let mut seat = seat(name, role, primary, reports_to);
+    seat.workspaces = workspaces.iter().map(|ws| (*ws).to_owned()).collect();
+    seat
+}
+
+#[test]
+fn a_divided_chiefs_reach_includes_every_assigned_workspace_of_its_seats() {
+    let roster = vec![
+        seat("0-chief-core", "chief", Some("hq"), None),
+        seat("0-chief-web", "chief", Some("hq"), None),
+        assigned(
+            "orbit-capt",
+            "captain",
+            Some("orbit"),
+            &["scribe"],
+            Some("0-chief-core"),
+        ),
+        assigned(
+            "web-capt",
+            "captain",
+            None,
+            &["docs", "site"],
+            Some("0-chief-web"),
+        ),
+    ];
+    let (core, web) = (&roster[0], &roster[1]);
+    assert_eq!(
+        settles_in(core, "staffing", &roster, &[]),
+        ["orbit", "scribe"]
+    );
+    assert_eq!(settles_in(web, "staffing", &roster, &[]), ["site", "docs"]);
+    assert_eq!(listed(core, "staffing", &roster, &[]), ["orbit", "scribe"]);
+    assert_eq!(listed(web, "staffing", &roster, &[]), ["docs", "site"]);
+}
+
+#[test]
+fn a_multi_workspace_captain_reaches_each_assigned_workspace_and_no_other() {
+    let roster = vec![
+        seat("0-chief", "chief", None, None),
+        assigned(
+            "orbit-capt",
+            "captain",
+            Some("orbit"),
+            &["scribe"],
+            Some("0-chief"),
+        ),
+        assigned(
+            "web-capt",
+            "captain",
+            None,
+            &["docs", "site"],
+            Some("0-chief"),
+        ),
+    ];
+    let (paired, only) = (&roster[1], &roster[2]);
+    let rank = [operator_grant(
+        1,
+        GrantTargetKind::Rank,
+        "captain",
+        "scribe",
+    )];
+
+    assert_eq!(
+        settles_in(paired, "ship", &roster, &[]),
+        ["orbit", "scribe"]
+    );
+    assert_eq!(settles_in(only, "ship", &roster, &[]), ["site", "docs"]);
+    assert_eq!(listed(paired, "ship", &roster, &[]), ["orbit", "scribe"]);
+    assert_eq!(listed(only, "ship", &roster, &[]), ["docs", "site"]);
+
+    // A rank grant for one assigned workspace reaches the captain there and nowhere else.
+    assert_eq!(settles_in(paired, "operator", &roster, &rank), ["scribe"]);
+    assert!(settles_in(only, "operator", &roster, &rank).is_empty());
+}
+
+#[test]
+fn a_captain_holds_the_sergeant_default_in_each_assigned_workspace_without_one() {
+    let roster = vec![
+        seat("0-chief", "chief", None, None),
+        assigned(
+            "orbit-capt",
+            "captain",
+            Some("orbit"),
+            &["scribe"],
+            Some("0-chief"),
+        ),
+        seat("scribe-sgt", "sergeant", Some("scribe"), Some("0-chief")),
+    ];
+    let captain = &roster[1];
+    let holds = |roster: &[RosterSeat], workspace: &str| {
+        evaluate_one(captain, "repair", workspace, roster, &[], CATALOG)
+            .is_some_and(|entry| entry.effect == GrantEffect::Grant)
+    };
+    assert!(holds(&roster, "orbit"));
+    assert!(!holds(&roster, "scribe"));
+    // With no sergeant the captain holds the default in each assigned workspace.
+    assert!(holds(&roster[..2], "orbit"));
+    assert!(holds(&roster[..2], "scribe"));
+    assert!(!holds(&roster[..2], "site"));
+}
+
 #[test]
 fn a_chief_with_nobody_beneath_it_reaches_nothing() {
     let mut roster = divided_roster();

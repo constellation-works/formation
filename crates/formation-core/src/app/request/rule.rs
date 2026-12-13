@@ -230,10 +230,10 @@ pub(super) fn workspace(
 ) -> Result<String, Error> {
     let Some(requested) = requested else {
         return Ok(asker
-            .workspace
-            .as_deref()
-            .unwrap_or(ALL_WORKSPACES)
-            .to_owned());
+            .assigned_workspaces()
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| ALL_WORKSPACES.to_owned()));
     };
     let known = known_workspaces(roster);
     check_workspace(&known, requested)
@@ -265,7 +265,12 @@ pub(super) fn binds(
 fn known_workspaces(roster: &[RosterSeat]) -> BTreeSet<&str> {
     roster
         .iter()
-        .filter_map(|seat| seat.workspace.as_deref())
+        .flat_map(|seat| {
+            seat.workspace
+                .as_deref()
+                .into_iter()
+                .chain(seat.workspaces.iter().map(String::as_str))
+        })
         .collect()
 }
 
@@ -398,6 +403,11 @@ pub(super) fn chief_of(seat: &str, roster: &[RosterSeat]) -> Option<String> {
     })
 }
 
+/// Whether `workspace` is one of the workspaces `seat` is assigned (`workspace` or `workspaces`).
+fn assigned_to(seat: &RosterSeat, workspace: &str) -> bool {
+    seat.workspace.as_deref() == Some(workspace) || seat.workspaces.iter().any(|ws| ws == workspace)
+}
+
 /// Seats that a settlement envelope for `request` is addressed to, once each, before the join
 /// check: the asker, the captain of every bound workspace and the chief of every bound division.
 pub(super) fn settlement_recipients(request: &Request, roster: &[RosterSeat]) -> Vec<String> {
@@ -427,18 +437,20 @@ pub(super) fn settlement_recipients(request: &Request, roster: &[RosterSeat]) ->
             continue;
         }
 
-        for seat in roster.iter().filter(|seat| {
-            seat.role == CAPTAIN && seat.workspace.as_deref() == Some(workspace.as_str())
-        }) {
+        for seat in roster
+            .iter()
+            .filter(|seat| seat.role == CAPTAIN && assigned_to(seat, workspace))
+        {
             push(&seat.name);
         }
 
         // A chief's own workspace never places it in its own division: only
         // subordinate seats resolve to their division chief. A lone chief
         // reaches the whole room, so it is mailed for every bound workspace.
-        for seat in roster.iter().filter(|seat| {
-            seat.role != CHIEF && seat.workspace.as_deref() == Some(workspace.as_str())
-        }) {
+        for seat in roster
+            .iter()
+            .filter(|seat| seat.role != CHIEF && assigned_to(seat, workspace))
+        {
             if let Some(chief) = chief_of(&seat.name, roster) {
                 push(&chief);
             }

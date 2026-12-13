@@ -11,7 +11,8 @@ use formation_store::{Role, RosterSeat, Store};
 use serde_json::{Value, json};
 
 use crate::Env;
-use crate::app::grant::{Outcome, house, load};
+use crate::app::grant::house::RuleEntry;
+use crate::app::grant::{Outcome, binding, house, load};
 use crate::app::roster;
 use crate::composition::Caller;
 
@@ -613,4 +614,41 @@ fn roster_check_validates_multi_workspace_bindings() {
         |res| res,
     );
     assert_eq!(error_code(dup_err).as_deref(), Some("invalid_roster"));
+}
+
+#[test]
+fn unstaffed_workspaces_counts_every_assigned_workspace_as_staffed() {
+    let seat = |name: &str, workspace: Option<&str>, workspaces: &[&str]| RosterSeat {
+        name: name.to_owned(),
+        role: "captain".to_owned(),
+        workspace: workspace.map(str::to_owned),
+        workspaces: workspaces.iter().map(|ws| (*ws).to_owned()).collect(),
+        model: None,
+        effort: None,
+        record: None,
+        reports_to: None,
+    };
+    let roster = vec![
+        seat("paired-capt", Some("orbit"), &["scribe"]),
+        seat("list-capt", None, &["docs", "site"]),
+    ];
+    let rule = |workspaces: &[&str]| RuleEntry {
+        id: "rule".to_owned(),
+        rule: "Rule.".to_owned(),
+        to: vec!["captain".to_owned()],
+        workspaces: workspaces.iter().map(|ws| (*ws).to_owned()).collect(),
+        about: Vec::new(),
+        source: "unit test".to_owned(),
+        supersedes: Vec::new(),
+        instead_of: Vec::new(),
+        beside: Vec::new(),
+        enforced_by: None,
+    };
+    let staffed = rule(&["orbit", "scribe", "docs", "site", "all"]);
+    assert!(binding::unstaffed_workspaces(&roster, &[staffed]).is_empty());
+    let mixed = rule(&["scribe", "archived", "site"]);
+    assert_eq!(
+        binding::unstaffed_workspaces(&roster, &[mixed]),
+        ["archived"]
+    );
 }

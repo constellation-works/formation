@@ -1084,6 +1084,58 @@ fn a_chief_grant_for_all_settles_a_request_from_any_workspace() {
     assert_eq!(settled["settlement"]["seat"], CHIEF);
 }
 
+/// A captain with `workspace` and `workspaces`, and one with `workspaces` alone.
+fn multi_workspace_roster() -> Value {
+    json!({
+        "version": 3,
+        "seats": [
+            {"name": CHIEF, "role": "chief", "host": "claude-desktop"},
+            {"name": CAPTAIN, "role": "captain", "host": "claude-desktop",
+             "workspace": "app", "workspaces": ["docs"], "reports_to": CHIEF},
+            {"name": WEB_CAPTAIN, "role": "captain", "host": "claude-desktop",
+             "workspaces": ["web", "site"], "reports_to": CHIEF},
+            {"name": ADVISOR, "role": "advisor", "host": "claude-desktop",
+             "reports_to": CHIEF}
+        ],
+        "routes": []
+    })
+}
+
+#[test]
+fn open_and_settle_resolve_every_assigned_workspace_of_a_multi_workspace_seat() {
+    let room = Room::new(&[CHIEF, CAPTAIN, WEB_CAPTAIN, ADVISOR]);
+    room.apply(&multi_workspace_roster());
+
+    // A secondary and a `workspaces`-only workspace are known; a stranger still is not.
+    room.refuse(
+        Some(ADVISOR),
+        &with_workspace("missing", &[]),
+        "unknown_workspace",
+    );
+    // The default workspace of an asker with only `workspaces` is its first one.
+    assert_eq!(room.json(Some(WEB_CAPTAIN), OPEN)["workspace"], "web");
+
+    let secondary = room.json(Some(ADVISOR), &with_workspace("docs", &[]));
+    assert_eq!(secondary["workspace"], "docs");
+    let only = room.json(Some(ADVISOR), &with_workspace("site", &[]));
+    assert_eq!(only["workspace"], "site");
+    let secondary_id = secondary["id"].as_str().unwrap();
+    let only_id = only["id"].as_str().unwrap();
+
+    // Settling mails the captain assigned the workspace, whichever field assigns it.
+    room.grant("add", CHIEF, "docs");
+    room.json(Some(CHIEF), &["settle", secondary_id, "--option", "a"]);
+    room.assert_mail(CAPTAIN, CHIEF, secondary_id);
+    room.grant("add", CHIEF, "site");
+    room.json(Some(CHIEF), &["settle", only_id, "--option", "a"]);
+    room.assert_mail(WEB_CAPTAIN, CHIEF, only_id);
+    assert!(
+        room.inbox(CAPTAIN)
+            .iter()
+            .all(|message| !message["body"].as_str().unwrap().contains(only_id))
+    );
+}
+
 #[test]
 fn open_refuses_an_unknown_workspace_and_changes_nothing() {
     let room = Room::new(&[CHIEF, CAPTAIN, ADVISOR]);
