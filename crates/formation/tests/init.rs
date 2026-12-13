@@ -5,10 +5,15 @@
     reason = "a test sets up fixture files and runs the built binary; production code may not"
 )]
 
+mod support;
+
 use cw_testkit::{Goldens, TempRoot};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Output;
+use std::time::Duration;
+
+use support::SpawnedChild;
 
 const PLUGIN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugin");
 
@@ -415,4 +420,71 @@ fn init_fails_with_each_refusal_when_no_provider_can_install() {
          refusing <home>/.codex: it is writable by group or other users"
     );
     assert!(!home.join(".formation").exists());
+}
+
+/// Explicit selections refuse unsafe roots and skill ancestors before changing any provider.
+#[test]
+fn init_named_providers_refuse_writable_directories_without_writes() {
+    for (provider_name, unsafe_path) in [
+        ("claude", ".claude"),
+        ("claude", ".claude/skills"),
+        ("claude", ".claude/skills/formation"),
+        ("codex", ".codex"),
+        ("codex", ".agents/skills"),
+        ("codex", ".agents/skills/formation"),
+        ("antigravity", ".gemini"),
+        (
+            "antigravity",
+            ".gemini/config/plugins/formation/skills/formation",
+        ),
+    ] {
+        for mode in [0o775, 0o777] {
+            let root = TempRoot::new("FORMATION").unwrap();
+            let home = root.home();
+            init(
+                &root,
+                &["--provider", provider_name, "--provider", "claude"],
+            );
+            let before: Vec<_> = files(&home)
+                .into_iter()
+                .map(|path| {
+                    let bytes = std::fs::read(home.join(&path)).unwrap();
+                    (path, bytes)
+                })
+                .collect();
+            set_mode(&home.join(unsafe_path), mode);
+            let output = SpawnedChild::spawn(root.command(env!("CARGO_BIN_EXE_formation")).args([
+                "init",
+                "--provider",
+                provider_name,
+                "--provider",
+                "claude",
+                "--json",
+            ]))
+            .wait_within(Duration::from_secs(10));
+            assert!(
+                !output.status.success(),
+                "{unsafe_path} {mode:o}: {output:?}"
+            );
+            let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(error["code"], "init_conflict", "{error}");
+            assert!(
+                error["error"].as_str().unwrap().contains(unsafe_path),
+                "{error}"
+            );
+            let after: Vec<_> = files(&home)
+                .into_iter()
+                .map(|path| {
+                    let bytes = std::fs::read(home.join(&path)).unwrap();
+                    (path, bytes)
+                })
+                .collect();
+            assert_eq!(before, after, "{unsafe_path}");
+            set_mode(&home.join(unsafe_path), 0o755);
+            init(
+                &root,
+                &["--provider", provider_name, "--provider", "claude"],
+            );
+        }
+    }
 }

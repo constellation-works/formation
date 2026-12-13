@@ -186,6 +186,14 @@ fn install(roots: &InitRoots, cmd: &Command<'_>) -> Result<Report, Error> {
             held @ Choice::Held(..) => choices.push(held),
         }
     }
+    // Named providers must all pass preflight before any home or provider writes.
+    if !cmd.providers.is_empty()
+        && choices
+            .iter()
+            .any(|choice| matches!(choice, Choice::Held(..)))
+    {
+        return Err(unselected(choices));
+    }
     if choices
         .iter()
         .any(|choice| matches!(choice, Choice::Held(..)))
