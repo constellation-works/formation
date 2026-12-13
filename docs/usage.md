@@ -385,9 +385,13 @@ A rerun updates or retires unchanged files and hook groups that `init` wrote, an
 
 Run `formation update`, or `formation update --check` to preview changes without modifying anything.
 
-It upgrades through npm when installed via `@orbit-tools/formation`; otherwise it downloads the release binary, verifies its SHA-256 checksum, and swaps the executable in place. After either path installs the new binary, it runs the new binary's `formation init` for the providers that an earlier `init` recorded.
+A version change uses `curl` and `openssl` to verify the release checksum signature against the pinned Formation key. Standalone updates check both the running and target binaries against their signed SHA-256 values before replacing the executable. Updates of an `@orbit-tools/formation` install verify the target manifest before invoking npm, and the npm installer checks the downloaded binary against the signed digest.
 
-Without `--version`, it installs the newest release and never moves a newer build back. A build newer than the latest release exits `0` with `already at <current>` and prints no command. With `--version <X.Y.Z>`, it installs that exact release, even an older one, on an npm or release install. It never replaces a local checkout build.
+After either path installs the binary, it runs `formation init` for the providers an earlier `init` recorded.
+
+Without `--version`, it installs the newest release and never moves a newer build back. A build newer than the latest release exits `0` with `already at <current>` and prints no command. With `--version <X.Y.Z>`, it installs that exact signed release, even an older one. A local checkout build or a standalone binary from an unsigned release requires a separate install.
+
+If a release supplies a checksum manifest with a missing or invalid signature, `update` exits with `update_signature` before installing it. A standalone `--check` reports `target_unverified` if the release has no manifest or signed platform digest.
 
 A run that reports rather than replaces exits `0` and prints the command to run instead. That covers a binary that is not a published release, or whose owner cannot be verified, such as a local checkout build or an npm install when npm is not on PATH. Other errors exit nonzero on stderr and print no verified install command; the `update_npm_verify` error below prints a repair command.
 

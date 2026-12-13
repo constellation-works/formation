@@ -14,8 +14,6 @@ const BINARY_VERSION = `v${PKG.version}`;
 const PKG_ROOT = path.resolve(__dirname, '..');
 const BIN_DIR = path.join(PKG_ROOT, 'binaries');
 
-// Release assets are raw `formation-<target>` executables, each with a
-// `formation-<target>.sha256` sidecar holding the 64-hex digest.
 const TARGETS = Object.freeze({
   'darwin-arm64': 'aarch64-apple-darwin',
   'darwin-x64': 'x86_64-apple-darwin',
@@ -23,7 +21,21 @@ const TARGETS = Object.freeze({
   'linux-x64': 'x86_64-unknown-linux-gnu',
 });
 const MAX_BINARY_BYTES = 256 * 1024 * 1024;
-const MAX_CHECKSUM_BYTES = 1024;
+const MAX_CHECKSUM_BYTES = 16 * 1024;
+const MANIFEST = 'formation-checksums.txt';
+// Keep this trust anchor in sync with release-signing.pub.
+const RELEASE_KEY = `-----BEGIN PUBLIC KEY-----
+MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAsJLQ0v9H+bxoOkUweHnQ
+Ytrc6BwxUKEi2VtURhRPkJE1NV4vB0lFU3E21O9gyzDLIDGh7K3xQxZBzYQuyHAY
+ejIQJcUslyw36ijD9EgTGCH1BKh7ChI8EcPaZ+xdzzdeX5M+MmGviSBaX3Lb63jB
++IOP25aH4igo9oejPjPIUomKHjpImJhES9I2iABTs/TFqSJZYhLnoP5wUfQwqKRm
+IeyzXX4ddTay8EKR6Op50o6GvkfwsCBy9k8zlZaQKZa5VYj+VvmP4bddwI2qkZ7f
+WFv2DGzx0Mkh7HJhc6Oz5wP/KxbOhATbUcsHjhk4XXnWkiP5I0eLSF54I7IXrOWR
+LnI8p14fppLsztdiZGewSorVHYXh5KdJiINWHHo/kUsQig7IbRv7Pd8EO6ERxeiD
+PzJso+pj8W4mTRiK5U8K2NK9fOfXWDh7I6Q0Ek5C4KeZOhotDflj1pKNC2biZOMb
+Z2L0TXKCEmh3LnSMCW52Vp0bF5G22dbdKaad90GMmwylAgMBAAE=
+-----END PUBLIC KEY-----
+`;
 const RETRY_DELAYS_MS = [4000, 8000, 16000];
 const MAX_REDIRECTS = 5;
 const SOCKET_TIMEOUT_MS = 30000;
@@ -50,7 +62,12 @@ function resolveTarget(platform, arch) {
 function releaseUrls(repo, version, target) {
   const asset = `formation-${target}`;
   const base = `https://github.com/${repo}/releases/download/${version}`;
-  return { asset, binaryUrl: `${base}/${asset}`, checksumUrl: `${base}/${asset}.sha256` };
+  return {
+    asset,
+    binaryUrl: `${base}/${asset}`,
+    checksumUrl: `${base}/${MANIFEST}`,
+    signatureUrl: `${base}/${MANIFEST}.sig`,
+  };
 }
 
 function fetchAttempt(url, maxBytes, redirectsLeft = MAX_REDIRECTS) {
@@ -116,17 +133,16 @@ function sha256(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
-// The sidecar is the bare lowercase digest, as `install.sh` expects, and nothing else.
 function parseChecksum(text, asset) {
-  const digest = text.replace(/\n+$/, '');
-  if (!/^[0-9a-f]{64}$/.test(digest)) {
-    throw new Error(`invalid SHA-256 sidecar for ${asset}`);
+  const entries = text.split('\n').filter((line) => line.slice(64) === `  ${asset}`);
+  const digest = entries[0]?.slice(0, 64);
+  if (entries.length !== 1 || !/^[0-9a-f]{64}$/.test(digest)) {
+    throw new Error(`missing or invalid signed SHA-256 for ${asset}`);
   }
   return digest;
 }
 
-function verifyBinary(asset, binary, checksumText) {
-  const expected = parseChecksum(checksumText, asset);
+function verifyBinary(asset, binary, expected) {
   const actual = sha256(binary);
   if (actual !== expected) {
     throw new Error(`SHA-256 mismatch for ${asset}: expected ${expected}, got ${actual}`);
@@ -167,21 +183,31 @@ async function install({
   repo = BINARY_REPO,
   binDir = BIN_DIR,
   fetch = fetchBuffer,
+  publicKey = RELEASE_KEY,
 } = {}) {
   if (!/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
     throw new Error(`invalid release version: ${version}`);
   }
   const target = resolveTarget(platform, arch);
-  const { asset, binaryUrl, checksumUrl } = releaseUrls(repo, version, target);
+  const { asset, binaryUrl, checksumUrl, signatureUrl } = releaseUrls(repo, version, target);
   log(`installing formation ${version} for ${target}...`);
 
-  let checksumText;
-  try {
-    checksumText = (await fetch(checksumUrl, MAX_CHECKSUM_BYTES)).toString('utf8');
-  } catch (err) {
-    throw new Error(describeFetchError(err, checksumUrl, `${asset}.sha256`));
+  async function fetchMetadata(url, name) {
+    try {
+      return await fetch(url, MAX_CHECKSUM_BYTES);
+    } catch (err) {
+      throw new Error(describeFetchError(err, url, name));
+    }
   }
-  parseChecksum(checksumText, asset);
+
+  const manifest = await fetchMetadata(checksumUrl, MANIFEST);
+  const signature = await fetchMetadata(signatureUrl, `${MANIFEST}.sig`);
+  if (!crypto.verify('sha256', manifest, {
+    key: publicKey, padding: crypto.constants.RSA_PKCS1_PADDING,
+  }, signature)) {
+    throw new Error(`invalid release checksum signature for ${version}`);
+  }
+  const expected = parseChecksum(manifest.toString('utf8'), asset);
 
   let binary;
   try {
@@ -189,7 +215,7 @@ async function install({
   } catch (err) {
     throw new Error(describeFetchError(err, binaryUrl, asset));
   }
-  verifyBinary(asset, binary, checksumText);
+  verifyBinary(asset, binary, expected);
 
   fs.mkdirSync(binDir, { recursive: true });
   const destPath = path.join(binDir, 'formation');

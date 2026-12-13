@@ -43,7 +43,7 @@ sh install.sh vX.Y.Z  # the release tag you chose
 formation init
 ```
 
-The [installer](install.sh) verifies the binary's SHA-256 and installs it to `~/.local/bin`, or `FORMATION_INSTALL_DIR`.
+The installer uses `openssl` to verify the checksum manifest signature. It checks the binary against its signed SHA-256 before installing to `~/.local/bin` or `FORMATION_INSTALL_DIR`. [Installer source](install.sh)
 </details>
 
 <details>

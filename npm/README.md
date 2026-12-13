@@ -30,14 +30,13 @@ The package version always equals the Formation release it installs. For example
 
 On install, a postinstall script does these steps:
 
-1. It downloads the **sidecar**, the file `formation-<target>.sha256` that holds the binary's SHA-256 digest, from the GitHub Release whose tag is `v` plus this package's version. The target names your platform, such as `aarch64-apple-darwin`. It checks that the sidecar is a bare lowercase SHA-256 digest before it fetches the binary.
-2. It downloads `formation-<target>` from the same release.
-3. It checks the binary's SHA-256 digest against the sidecar.
-4. It installs the binary and exposes it as the `formation` command.
+1. It downloads `formation-checksums.txt` and its detached signature from the GitHub Release for the package version. It verifies the signature against the public key embedded in the package and reads the signed SHA-256 for the platform.
+2. It downloads `formation-<target>`, checks its SHA-256 against that digest, and installs it as `binaries/formation` inside the package.
+3. The `formation` wrapper forwards arguments and exit status to that binary.
 
 The script retries a failed download up to three more times. It retries network errors, HTTP 429 and HTTP 5xx.
 
-If any step fails, nothing is installed. That covers a missing asset, an invalid sidecar, a digest mismatch and an unsupported platform.
+If any step fails, nothing is installed. That covers a missing asset, an invalid signature, a digest mismatch and an unsupported platform.
 
 ## Running `formation`
 

@@ -1,8 +1,10 @@
 ---
 type: guide
 summary: Operator procedure for validating, publishing and promoting a Formation release from a reviewed commit.
+reader: The Formation release operator
+question: How do I sign, publish and promote a reviewed release?
 created_date: 2026-11-29
-updated_date: 2026-12-12
+updated_date: 2026-12-13
 last_validated: 2026-12-12
 ---
 
@@ -16,6 +18,7 @@ Publication and promotion are separate operations. Each step below names one act
 
 - [Branches](#branches)
 - [Before you start](#before-you-start)
+- [Release signing keys](#release-signing-keys)
 - [Prepare and validate the candidate](#prepare-and-validate-the-candidate)
 - [Tag and publish the GitHub release](#tag-and-publish-the-github-release)
 - [Publish to npm](#publish-to-npm)
@@ -37,6 +40,7 @@ Settle these before step 1:
 - Choose a version that no earlier release uses.
 - Land a preparation pull request into `agent-main` that updates the version files, `Cargo.lock` and [CHANGELOG.md](CHANGELOG.md), and confirm all required checks pass on its merged commit before tagging.
 - Confirm your npm publish access for `@orbit-tools` and GitHub permissions for tagging and merging into `main`.
+- Confirm that the Actions signing secret is set and matches the public key at the candidate commit.
 
 ### What this page cannot check
 
@@ -46,6 +50,38 @@ The repository confirms the local manifests, workflow gating and command behavio
 - Approval state of the release preparation PR.
 - Whether the target tag or GitHub release already exists.
 - Live write access to the npm registry.
+
+## Release signing keys
+
+The release workflow signs `formation-checksums.txt` with RSA PKCS#1 v1.5 and SHA-256. It verifies the detached signature against [release-signing.pub](release-signing.pub) before publishing. The current key is `formation-release-key-1` (RSA 3072-bit). The SHA-256 fingerprint of the DER public key is `ae30be8ba059e1c2975d8a2de5439c0e41850a0022193656060137bea084bd06`.
+
+### Set up the key and secret
+
+1. The operator generates a dedicated Formation key pair offline and keeps the private PEM in protected custody. Run these commands in a private directory outside the checkout.
+
+   ```sh
+   umask 077
+   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out formation-release-key.pem
+   openssl pkey -in formation-release-key.pem -pubout -out release-signing.pub
+   ```
+
+2. The operator sets `FORMATION_RELEASE_SIGNING_KEY_PEM` on `constellation-works/formation`. Keep the private PEM out of the checkout, task artifacts and logs.
+
+   ```sh
+   gh secret set FORMATION_RELEASE_SIGNING_KEY_PEM --repo constellation-works/formation < formation-release-key.pem
+   ```
+
+3. Commit only [release-signing.pub](release-signing.pub). Pin the same public PEM in [install.sh](install.sh) and [the npm installer](npm/scripts/install-binary.js). The CLI embeds the root PEM at build time. Give the public key to the constellation CLI maintainers for their trust set and check the fingerprint before release.
+
+   ```sh
+   openssl pkey -pubin -in release-signing.pub -outform DER | openssl dgst -sha256
+   ```
+
+### Rotate the key
+
+1. The operator generates a dedicated successor pair, assigns the next key ID and verifies the public fingerprint. Update the root PEM, both installer pins, this runbook and the constellation CLI trust set. Run the development gates and land the trust changes before tagging.
+2. The operator replaces `FORMATION_RELEASE_SIGNING_KEY_PEM` with the successor private PEM, then cuts a new release. Check that signing, verification and the published installer smoke jobs pass. Previously published tags keep their original signatures and assets.
+3. Existing Formation binaries pin one key. Announce the new fingerprint and direct users of the old key to install the new release with the installer from the reviewed successor-key checkout or through the newly published npm package. A constellation CLI build must already trust the successor before it can install the rotated release. If the old key is compromised, replace the secret and announce the required upgrade promptly. Previously shipped verifiers keep trusting their embedded key until upgraded.
 
 ## Prepare and validate the candidate
 
@@ -91,19 +127,20 @@ Work from the same clean checkout of the merged preparation commit. **Never move
 9. Wait for [release binaries](.github/workflows/release.yml) to turn green on the tag push. The workflow enforces every gate before making the release visible:
    - `build` compiles all four native targets (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu`), verifies that `formation --version` matches the tag, writes `.sha256` sidecars and runs `scripts/test-install.sh` offline on every target.
    - `publish` runs only on an authorized `v*` tag push in `constellation-works/formation` after all four builds succeed. Pull requests, branch pushes (including `main`) and manual `workflow_dispatch` runs never publish.
-   - `scripts/publish-release.sh` verifies all nine assets (`install.sh`, four binaries and four `.sha256` files), extracts `## X.Y.Z` from [CHANGELOG.md](CHANGELOG.md), stages and verifies all nine uploaded assets, then automatically publishes the GitHub Release (no manual draft step).
+   - `scripts/publish-release.sh --sign` checks the four binaries against their sidecars. It writes the `sha256sum`-format manifest for `install.sh`, the four binaries and the four sidecars and verifies the detached signature with the committed public key.
+   - The publish step verifies the signature and checks the manifest against those nine files before calling GitHub. It extracts the version notes from [CHANGELOG.md](CHANGELOG.md), stages all eleven assets, checks that they are attached and makes the GitHub Release public.
    - `smoke-published` installs `vX.Y.Z` anonymously via `install.sh` on macOS and Ubuntu and verifies `formation --version`.
-10. **Retry safety:** If a tag workflow is re-run after the public release exists, `scripts/publish-release.sh` makes no writes. It verifies all nine published assets against the candidate digests and exits 0 if identical, or exits non-zero refusing to overwrite on any mismatch. Fix defects forward in a new patch release.
+10. **Retry safety:** If a tag workflow is re-run after the public release exists, `scripts/publish-release.sh` makes no writes. It compares all eleven published assets with the verified candidate and exits 0 if identical. Any mismatch stops the retry. Fix defects forward in a new patch release.
 
 No Homebrew workflow or artifact exists in this checkout. Homebrew distribution remains deferred.
 
 ## Publish to npm
 
-The package `@orbit-tools/formation` is a proxy carrying no binary. Its postinstall downloads `formation-<target>` and `formation-<target>.sha256` from the public GitHub Release for `v<version>`, verifies the SHA-256 digest and aborts on any mismatch, missing asset or unsupported platform.
+The package `@orbit-tools/formation` downloads its platform binary from the public GitHub Release for `v<version>`. Its postinstall verifies the manifest signature with the pinned key and compares the binary with the signed SHA-256 before installing it. Sidecars remain available for older package versions.
 
 npm publication is a manual operator action. No CI job publishes to npm.
 
-11. Confirm the GitHub Release for `vX.Y.Z` is public (not draft) with all nine verified assets. **npm must never be ahead of its public GitHub Release.**
+11. Confirm the GitHub Release for `vX.Y.Z` is public with all eleven verified assets. **npm must never be ahead of its public GitHub Release.**
 12. From a clean checkout of the tagged commit, run the offline npm pre-publish checks and verify each passes:
 
     ```sh
@@ -174,7 +211,7 @@ See [usage](docs/usage.md#plugin-package) for provider requirements and limits.
 
 ### The CLI only, from the release
 
-Download `install.sh` from the release and run it with the release tag. It downloads the version-pinned binary for your platform and verifies its SHA-256.
+Download `install.sh` from the release and run it with the release tag. It uses `openssl` to verify the checksum manifest signature with the embedded key, then checks the version-pinned binary against its signed SHA-256.
 
 ```sh
 sh install.sh vX.Y.Z

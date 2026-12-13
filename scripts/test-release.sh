@@ -135,6 +135,21 @@ for ctx, expected, label in trigger_cases:
     if eval_simple_and_eq(smoke_cond, ctx) != expected:
         sys.exit(f"smoke-published condition mismatch for {label}")
 
+publish_job = "\n".join(job_block(workflow_text, "publish"))
+secret = "${{ secrets.FORMATION_RELEASE_SIGNING_KEY_PEM }}"
+assert publish_job.count(secret) == 1
+assert (
+    publish_job.index(secret)
+    < publish_job.index("scripts/publish-release.sh --sign ")
+    < publish_job.index("scripts/publish-release.sh \"$GITHUB_REF_NAME\"")
+)
+with open(os.path.join(repo_root, "release-signing.pub"), encoding="utf-8") as key_file:
+    trusted_key = key_file.read()
+for path in ("install.sh", "npm/scripts/install-binary.js"):
+    with open(os.path.join(repo_root, path), encoding="utf-8") as consumer:
+        keys = re.findall(r"-----BEGIN PUBLIC KEY-----\n.*?-----END PUBLIC KEY-----\n", consumer.read(), re.S)
+    assert keys == [trusted_key], f"{path} must pin release-signing.pub"
+
 print(f"release workflow triggers & guards: {len(trigger_cases)} cases passed")
 
 # ---------------------------------------------------------------------------
@@ -319,14 +334,19 @@ sys.exit(f"unsupported gh release subcommand: {sub}")
 """
 
 
-def run_publish(bin_dir, state_dir, tag, dist, changelog, installer):
+def run_release(bin_dir, state_dir, tag, dist, changelog, installer, *, sign=False, key=None):
     env = dict(os.environ)
     env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
     env["FAKE_GH_STATE"] = state_dir
+    env.pop("FORMATION_RELEASE_SIGNING_KEY_PEM", None)
+    if key is not None:
+        env["FORMATION_RELEASE_SIGNING_KEY_PEM"] = key
+    script = os.path.join(scratch, "scripts", "publish-release.sh")
     return subprocess.run(
         [
             "sh",
-            os.path.join(repo_root, "scripts", "publish-release.sh"),
+            script,
+            *(["--sign"] if sign else []),
             tag,
             dist,
             changelog,
@@ -337,6 +357,21 @@ def run_publish(bin_dir, state_dir, tag, dist, changelog, installer):
         capture_output=True,
         text=True,
     )
+
+
+def run_publish(bin_dir, state_dir, tag, dist, changelog, installer):
+    result = run_release(bin_dir, state_dir, tag, dist, changelog, installer, sign=True, key=signing_key)
+    if result.returncode:
+        return result
+    return run_release(bin_dir, state_dir, tag, dist, changelog, installer)
+
+
+def fixture_key():
+    result = subprocess.run(
+        ["openssl", "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048"],
+        capture_output=True, check=True,
+    )
+    return result.stdout
 
 
 def read_calls(state_dir):
@@ -357,7 +392,18 @@ try:
     write_file(gh_path, FAKE_GH)
     os.chmod(gh_path, os.stat(gh_path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
-    # Case 2a: Fresh stable tag publishes automatically with 9 assets and CHANGELOG notes (R4-R6).
+    # The fixture uses the real publication code with a throwaway public key.
+    fixture_scripts = os.path.join(scratch, "scripts")
+    os.makedirs(fixture_scripts)
+    shutil.copy2(os.path.join(repo_root, "scripts", "publish-release.sh"), fixture_scripts)
+    key_bytes = fixture_key()
+    signing_key = key_bytes.decode("ascii")
+    public_key = os.path.join(scratch, "release-signing.pub")
+    subprocess.run(["openssl", "pkey", "-pubout", "-out", public_key], input=key_bytes, check=True)
+    manifest_name = "formation-checksums.txt"
+    signature_name = f"{manifest_name}.sig"
+
+    # Case 2a: Fresh stable tag publishes automatically with 11 assets and CHANGELOG notes (R4-R6).
     c1 = os.path.join(scratch, "pub-fresh")
     s1 = os.path.join(c1, "gh-state")
     dist1, chg1, inst1 = make_candidate(c1, "0.5.0", "fresh")
@@ -371,7 +417,18 @@ try:
     assert meta["title"] == "Formation v0.5.0"
     assert "Automated release for 0.5.0." in meta["notes"]
     assert "Older notes." not in meta["notes"], "adjacent changelog section leaked into notes"
-    assert len(meta["assets"]) == 9, f"expected 9 assets, got {len(meta['assets'])}"
+    assert len(meta["assets"]) == 11, f"expected 11 assets, got {len(meta['assets'])}"
+    published = os.path.join(s1, "releases", "v0.5.0", "assets")
+    subprocess.run(
+        ["openssl", "dgst", "-sha256", "-verify", public_key, "-signature", signature_name, manifest_name],
+        cwd=published, check=True, capture_output=True,
+    )
+    with open(os.path.join(published, manifest_name), encoding="utf-8") as manifest:
+        entries = dict(line.rstrip("\n").split("  ")[::-1] for line in manifest)
+    assert set(entries) == set(meta["assets"]) - {manifest_name, signature_name}
+    for name, digest in entries.items():
+        with open(os.path.join(published, name), "rb") as asset:
+            assert digest == sha256_bytes(asset.read()), name
 
     # Case 2b: Retry against identical public release makes ZERO mutating calls and exits 0 (R7).
     before = len(read_calls(s1))
@@ -442,7 +499,28 @@ try:
     assert res_missing_bin.returncode != 0 and "missing required binary" in res_missing_bin.stderr
     assert read_calls(s_miss) == [], "missing binary must fail before gh calls"
 
-    print("publish-release.sh verification & retry safety: 9 cases passed")
+    c_sign = os.path.join(scratch, "pub-sign")
+    s_sign = os.path.join(c_sign, "gh-state")
+    dist_s, chg_s, inst_s = make_candidate(c_sign)
+    for key in (None, fixture_key().decode("ascii")):
+        res = run_release(bin_dir, s_sign, "v0.5.0", dist_s, chg_s, inst_s, sign=True, key=key)
+        assert res.returncode != 0, "missing or wrong signing key must fail"
+        assert not os.path.exists(os.path.join(dist_s, signature_name))
+        assert read_calls(s_sign) == [], "signing failures must precede GitHub calls"
+
+    res = run_release(bin_dir, s_sign, "v0.5.0", dist_s, chg_s, inst_s, sign=True, key=signing_key)
+    assert res.returncode == 0, res.stderr
+    with open(inst_s, "a", encoding="utf-8") as installer:
+        installer.write("# modified after signing\n")
+    res = run_release(bin_dir, s_sign, "v0.5.0", dist_s, chg_s, inst_s)
+    assert res.returncode != 0 and "do not match the candidate assets" in res.stderr
+    with open(os.path.join(dist_s, signature_name), "wb") as signature:
+        signature.write(b"broken signature")
+    res = run_release(bin_dir, s_sign, "v0.5.0", dist_s, chg_s, inst_s)
+    assert res.returncode != 0 and "invalid release checksum signature" in res.stderr
+    assert read_calls(s_sign) == [], "invalid signed assets must fail before GitHub calls"
+
+    print("publish-release.sh signing, asset verification & retry safety passed")
 
     # -----------------------------------------------------------------------
     # 3. check-promotion.sh tests on real isolated Git repos (STD-16 R8-R10)

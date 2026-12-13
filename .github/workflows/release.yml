@@ -9,6 +9,7 @@ on:
       - 'CHANGELOG.md'
       - 'crates/**'
       - 'install.sh'
+      - 'release-signing.pub'
       - 'scripts/test-install.sh'
       - 'scripts/publish-release.sh'
       - 'scripts/check-promotion.sh'
@@ -103,6 +104,13 @@ jobs:
           pattern: binary-*
           path: dist
           merge-multiple: true
+      - name: Sign and verify release checksums
+        shell: bash
+        env:
+          FORMATION_RELEASE_SIGNING_KEY_PEM: ${{ secrets.FORMATION_RELEASE_SIGNING_KEY_PEM }}
+        run: |
+          set -euo pipefail
+          sh scripts/publish-release.sh --sign "$GITHUB_REF_NAME" dist CHANGELOG.md install.sh
       - name: Verify and publish GitHub release
         shell: bash
         env:

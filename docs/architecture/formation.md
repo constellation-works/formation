@@ -13,7 +13,7 @@ updated_date: 2026-12-13
 
 ## What it owns
 
-`formation` owns CLI composition, dispatch and output and may import `formation-core`, `cw-app`, `cw-cli`, `clap`, `serde`, `serde_json`, `time`, `tracing-subscriber`, `unicode-width` and (on Unix) `libc`.
+`formation` owns CLI composition, dispatch and output and may import `formation-core`, `cw-app`, `cw-cli`, `clap`, `serde`, `serde_json`, `tempfile`, `time`, `tracing-subscriber`, `unicode-width` and (on Unix) `libc`.
 
 The crate defines the `clap` command grammar, adapts **host ports** (supervised subprocesses for watch probes, Codex wake queues, Scribe seat lookup and release updates), and owns stdout, stderr, terminal probing and human or JSON rendering. See the [Formation overview](../design/0-formation/1_overview.md), [terminal-output](../design/terminal-output/1_overview.md), [setup](../design/setup/1_overview.md) and [usage guide](../usage.md) for intent.
 
@@ -22,7 +22,7 @@ The crate defines the `clap` command grammar, adapts **host ports** (supervised 
 | Unit | Ownership and allowed imports |
 | --- | --- |
 | `cli.rs` | Owns the root command declaration and may import `command`, `clap` and `cw-cli`. |
-| `command/` | Owns translation of CLI arguments into Formation app commands and may import `formation-core`, `output`, `clap`, `serde_json` and (on Unix) `libc`. |
+| `command/` | Owns translation of CLI arguments into Formation app commands and may import `formation-core`, `output`, `clap`, `serde_json`, `tempfile` and (on Unix) `libc`. |
 | `output/` | Owns Formation stdout, stderr and diagnostic rendering and may import `formation-core`, `cw-app`, `cw-cli`, `clap`, `serde`, `serde_json`, `time`, `tracing-subscriber` and `unicode-width`. |
 
 ```
@@ -75,8 +75,8 @@ Per-command modules render tables and JSON payloads for each subject, including 
 | --- | --- |
 | Workspace (production) | `formation-core` (`formation-store` is a dev-dependency for tests only; see [ARCHITECTURE.md](../../ARCHITECTURE.md)) |
 | Shared kit | `cw-app`, `cw-cli` (`cw-testkit` in dev-dependencies only) |
-| External (production) | `clap`, `serde`, `serde_json`, `time`, `tracing-subscriber`, `unicode-width`, and on Unix `libc` |
-| External (dev-only) | `sha2`, `syn`, `proc-macro2`, `tempfile` |
+| External (production) | `clap`, `serde`, `serde_json`, `tempfile`, `time`, `tracing-subscriber`, `unicode-width`, and on Unix `libc` |
+| External (dev-only) | `sha2`, `syn`, `proc-macro2` |
 
 ### Internal boundaries
 

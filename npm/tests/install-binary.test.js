@@ -24,6 +24,12 @@ const {
 } = require('../scripts/install-binary.js');
 
 const REPO = 'constellation-works/formation';
+const MANIFEST = 'formation-checksums.txt';
+const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+
+function sign(checksums) {
+  return crypto.sign('sha256', checksums, privateKey);
+}
 const PLATFORMS = [
   ['darwin', 'arm64', 'aarch64-apple-darwin'],
   ['darwin', 'x64', 'x86_64-apple-darwin'],
@@ -37,12 +43,14 @@ function scratch(t, prefix = 'formation-npm-') {
   return root;
 }
 
-// A fetch stand-in serving one release: raw binary plus its bare-digest sidecar.
+// A fetch stand-in serving one release: raw binary plus its signed checksum manifest.
 function releaseAssets(target, contents = `binary for ${target}`) {
-  const { binaryUrl, checksumUrl } = releaseUrls(REPO, BINARY_VERSION, target);
+  const { asset, binaryUrl, checksumUrl, signatureUrl } = releaseUrls(REPO, BINARY_VERSION, target);
+  const checksums = Buffer.from(`${sha256(Buffer.from(contents))}  ${asset}\n`);
   const assets = new Map([
     [binaryUrl, Buffer.from(contents)],
-    [checksumUrl, Buffer.from(`${sha256(Buffer.from(contents))}\n`)],
+    [checksumUrl, checksums],
+    [signatureUrl, sign(checksums)],
   ]);
   const requested = [];
   const fetch = async (url) => {
@@ -50,7 +58,7 @@ function releaseAssets(target, contents = `binary for ${target}`) {
     if (!assets.has(url)) throw Object.assign(new Error(`HTTP 404 fetching ${url}`), { statusCode: 404 });
     return assets.get(url);
   };
-  return { assets, requested, fetch, binaryUrl, checksumUrl };
+  return { assets, requested, fetch, binaryUrl, checksumUrl, signatureUrl };
 }
 
 test('the package version is the release tag without its v', () => {
@@ -70,37 +78,38 @@ test('unsupported platforms and architectures are refused by name', () => {
   }
 });
 
-test('release URLs name the exact tag, raw binary and sidecar', () => {
+test('release URLs name the exact tag, raw binary, checksum manifest and signature', () => {
   assert.deepEqual(releaseUrls(REPO, 'v0.1.0', 'x86_64-unknown-linux-gnu'), {
     asset: 'formation-x86_64-unknown-linux-gnu',
     binaryUrl: `https://github.com/${REPO}/releases/download/v0.1.0/formation-x86_64-unknown-linux-gnu`,
-    checksumUrl: `https://github.com/${REPO}/releases/download/v0.1.0/formation-x86_64-unknown-linux-gnu.sha256`,
+    checksumUrl: `https://github.com/${REPO}/releases/download/v0.1.0/${MANIFEST}`,
+    signatureUrl: `https://github.com/${REPO}/releases/download/v0.1.0/${MANIFEST}.sig`,
   });
   assert.equal(pkg.config.formation.binaryRepo, REPO);
 });
 
-test('the sidecar must be one bare lowercase SHA-256', () => {
+test('the manifest must contain exactly one lowercase SHA-256 for the requested asset', () => {
   const digest = sha256(Buffer.from('x'));
-  assert.equal(parseChecksum(`${digest}\n`, 'a'), digest);
-  assert.equal(parseChecksum(digest, 'a'), digest);
-  for (const bad of ['', 'abc', digest.toUpperCase(), `${digest}  formation-a`, `${digest}x`, ` ${digest}`, `${digest}\n\nx`]) {
-    assert.throws(() => parseChecksum(bad, 'a'), /invalid SHA-256 sidecar for a/);
+  const entry = `${digest}  formation-a`;
+  assert.equal(parseChecksum(`${digest}  other\n${entry}\n`, 'formation-a'), digest);
+  for (const bad of ['', digest, `${digest.toUpperCase()}  formation-a`, `${entry}\n${entry}`]) {
+    assert.throws(() => parseChecksum(bad, 'formation-a'), /missing or invalid signed SHA-256 for formation-a/);
   }
 });
 
 test('damaged bytes fail the digest check', () => {
   const good = Buffer.from('complete');
-  const sidecar = `${sha256(good)}\n`;
-  verifyBinary('a', good, sidecar);
-  assert.throws(() => verifyBinary('a', Buffer.from('complete!'), sidecar), /SHA-256 mismatch for a/);
+  const digest = sha256(good);
+  verifyBinary('a', good, digest);
+  assert.throws(() => verifyBinary('a', Buffer.from('complete!'), digest), /SHA-256 mismatch for a/);
 });
 
 for (const [platform, arch, target] of PLATFORMS) {
   test(`install fetches the exact ${target} assets and installs an executable`, async (t) => {
     const binDir = path.join(scratch(t), 'binaries');
-    const { requested, fetch, binaryUrl, checksumUrl } = releaseAssets(target);
-    const dest = await install({ platform, arch, repo: REPO, binDir, fetch });
-    assert.deepEqual(requested, [checksumUrl, binaryUrl]);
+    const { requested, fetch, binaryUrl, checksumUrl, signatureUrl } = releaseAssets(target);
+    const dest = await install({ platform, arch, repo: REPO, binDir, fetch, publicKey });
+    assert.deepEqual(requested, [checksumUrl, signatureUrl, binaryUrl]);
     assert.equal(dest, path.join(binDir, 'formation'));
     assert.equal(fs.readFileSync(dest, 'utf8'), `binary for ${target}`);
     assert.equal(fs.statSync(dest).mode & 0o777, 0o755);
@@ -115,22 +124,22 @@ test('install refuses damaged bytes and keeps the previous binary', async (t) =>
   const { assets, fetch, binaryUrl } = releaseAssets('x86_64-unknown-linux-gnu');
   assets.set(binaryUrl, Buffer.from('damaged bytes'));
   await assert.rejects(
-    install({ platform: 'linux', arch: 'x64', repo: REPO, binDir, fetch }),
+    install({ platform: 'linux', arch: 'x64', repo: REPO, binDir, fetch, publicKey }),
     /SHA-256 mismatch for formation-x86_64-unknown-linux-gnu/
   );
   assert.equal(fs.readFileSync(path.join(binDir, 'formation'), 'utf8'), 'previous binary');
   assert.deepEqual(fs.readdirSync(binDir), ['formation']);
 });
 
-test('install refuses a malformed sidecar before downloading the binary', async (t) => {
+test('install refuses a modified manifest before downloading the binary', async (t) => {
   const binDir = path.join(scratch(t), 'binaries');
-  const { assets, requested, fetch, checksumUrl } = releaseAssets('aarch64-apple-darwin');
-  assets.set(checksumUrl, Buffer.from('not a digest\n'));
+  const { assets, requested, fetch, checksumUrl, signatureUrl } = releaseAssets('aarch64-apple-darwin');
+  assets.set(checksumUrl, Buffer.concat([assets.get(checksumUrl), Buffer.from('\n')]));
   await assert.rejects(
-    install({ platform: 'darwin', arch: 'arm64', repo: REPO, binDir, fetch }),
-    /invalid SHA-256 sidecar/
+    install({ platform: 'darwin', arch: 'arm64', repo: REPO, binDir, fetch, publicKey }),
+    /invalid release checksum signature/
   );
-  assert.deepEqual(requested, [checksumUrl]);
+  assert.deepEqual(requested, [checksumUrl, signatureUrl]);
   assert.equal(fs.existsSync(path.join(binDir, 'formation')), false);
 });
 
@@ -139,13 +148,13 @@ test('install reports a missing release asset with its URL', async (t) => {
   const { assets, fetch, binaryUrl, checksumUrl } = releaseAssets('x86_64-apple-darwin');
   assets.delete(binaryUrl);
   await assert.rejects(
-    install({ platform: 'darwin', arch: 'x64', repo: REPO, binDir, fetch }),
+    install({ platform: 'darwin', arch: 'x64', repo: REPO, binDir, fetch, publicKey }),
     new RegExp(`release asset formation-x86_64-apple-darwin was not found at ${binaryUrl}`)
   );
   assets.delete(checksumUrl);
   await assert.rejects(
-    install({ platform: 'darwin', arch: 'x64', repo: REPO, binDir, fetch }),
-    /release asset formation-x86_64-apple-darwin\.sha256 was not found/
+    install({ platform: 'darwin', arch: 'x64', repo: REPO, binDir, fetch, publicKey }),
+    /release asset formation-checksums\.txt was not found/
   );
   assert.equal(fs.existsSync(path.join(binDir, 'formation')), false);
 });
@@ -191,12 +200,16 @@ test('a failed write leaves the final path absent and the previous binary intact
 });
 
 // End to end: run the real postinstall entrypoint against a loopback server.
-// Only the transport (and, for retries, the backoff timers) is replaced, so the
-// production code carries no download or trust bypass.
+// Replace the pinned key on the fixture copy only. The entrypoint verifies
+// the signature using real crypto. Transport and backoff timers are isolated.
 async function postinstall(t, { platform, arch, handler }) {
   const root = scratch(t, 'formation-npm-postinstall-');
   fs.mkdirSync(path.join(root, 'scripts'));
-  fs.copyFileSync(path.resolve(__dirname, '../scripts/install-binary.js'), path.join(root, 'scripts/install-binary.js'));
+  const installer = fs.readFileSync(path.resolve(__dirname, '../scripts/install-binary.js'), 'utf8');
+  fs.writeFileSync(path.join(root, 'scripts/install-binary.js'), installer.replace(
+    /-----BEGIN PUBLIC KEY-----[\s\S]+?-----END PUBLIC KEY-----/,
+    publicKey.export({ type: 'spki', format: 'pem' }).trimEnd()
+  ));
   fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify(pkg));
   const requests = [];
   const server = http.createServer((req, res) => {
@@ -239,12 +252,14 @@ global.setTimeout = (fn, delay, ...args) =>
   return { root, requests, outcome, installed: path.join(root, 'binaries/formation') };
 }
 
-function serveRelease(target, contents, { sidecar, tamper, redirect } = {}) {
+function serveRelease(target, contents, { tamper, redirect } = {}) {
   const asset = `formation-${target}`;
   const prefix = `/github.com/${REPO}/releases/download/v${pkg.version}/`;
-  const digest = sha256(Buffer.from(contents));
+  const checksums = Buffer.from(`${sha256(Buffer.from(contents))}  ${asset}\n`);
+  const signature = sign(checksums);
   return (req, res) => {
-    if (req.url === `${prefix}${asset}.sha256`) return res.end(sidecar ?? `${digest}\n`);
+    if (req.url === `${prefix}${MANIFEST}`) return res.end(checksums);
+    if (req.url === `${prefix}${MANIFEST}.sig`) return res.end(signature);
     if (req.url === `${prefix}${asset}`) {
       if (redirect) {
         res.writeHead(302, { location: 'https://release-assets.githubusercontent.com/blob/1' });
@@ -268,8 +283,8 @@ for (const [platform, arch, target] of PLATFORMS) {
     assert.equal(outcome.code, undefined, outcome.stderr);
     assert.equal(fs.readFileSync(installed, 'utf8'), `binary for ${target}`);
     assert.equal(fs.statSync(installed).mode & 0o777, 0o755);
-    assert.equal(requests.length, 3);
-    assert.match(requests[0], new RegExp(`/v${pkg.version}/formation-${target}\\.sha256$`));
+    assert.equal(requests.length, 4);
+    assert.ok(requests[0].endsWith(`/v${pkg.version}/${MANIFEST}`));
   });
 }
 
@@ -296,7 +311,7 @@ test('postinstall reports a missing release asset', async (t) => {
     },
   });
   assert.equal(outcome.code, 1);
-  assert.match(outcome.stderr, /release asset formation-aarch64-apple-darwin\.sha256 was not found/);
+  assert.match(outcome.stderr, /release asset formation-checksums\.txt was not found/);
   assert.equal(requests.length, 1, 'a permanent 404 is not retried');
   assert.equal(fs.existsSync(installed), false);
 });
@@ -326,7 +341,7 @@ test('postinstall retries transient failures, then installs', async (t) => {
   });
   assert.equal(outcome.code, undefined, outcome.stderr);
   assert.equal(fs.readFileSync(installed, 'utf8'), 'binary');
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, 5);
 });
 
 test('postinstall honors the skip and local-binary overrides', async (t) => {

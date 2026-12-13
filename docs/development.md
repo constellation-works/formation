@@ -39,6 +39,7 @@ You need a Rust toolchain with Cargo, rustfmt and Clippy. `Cargo.toml` sets the 
 |---|---|---|
 | cargo-nextest 0.9.145 or later | `make test` and `make goldens` | Locally a warning, then plain `cargo test`. That has no per-test timeouts and does not fail when no test matches. An installed nextest older than 0.9.145 warns and falls back the same way. A nextest whose config does not parse, or whose version check fails any other way, stops the target with that error and never falls back. In CI the gate fails |
 | cargo-deny | `make deny`, the dependency policy | Locally a warning, and the check is skipped. In CI the gate fails |
+| OpenSSL | The offline release and updater tests sign and verify fixture manifests with `openssl`. The default Linux and macOS tool paths supply it. |
 | jq | The crate dependency check in `make structure` | The check stops with an error. It is never skipped |
 | Python 3 | The doc and source-style scripts | The gate fails |
 | Node.js | The npm package only; `make ci` does not use it | You cannot run the npm checks |
