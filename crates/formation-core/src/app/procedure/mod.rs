@@ -1,0 +1,38 @@
+//! Roster obligations, scoped evidence and room lifecycle checks.
+
+mod gate;
+mod plan;
+mod record;
+pub(super) mod reload;
+#[cfg(test)]
+mod tests;
+
+use cw_base::{Error, Kind};
+use formation_store::contract::ProcedureAttemptRecord;
+
+use crate::{Env, runtime};
+use record::Record;
+
+pub use gate::Handoff;
+pub(super) use gate::{close, join};
+pub(super) use plan::resolve;
+pub use plan::{Obligation, Progress, Summary};
+pub use record::{Evidence, Observation, ReadResult, ReaderRegistry, Submission, Target};
+
+fn refused(reason: &'static str) -> Error {
+    Error::new(
+        Kind::Refused,
+        "procedure_refused",
+        std::io::Error::other(reason),
+    )
+}
+
+/// Record one scoped attempt through the shared application boundary.
+pub fn exec<R>(
+    env: &Env,
+    submission: Submission,
+    registry: &dyn ReaderRegistry,
+    finish: impl FnOnce(Result<ProcedureAttemptRecord, Error>) -> R,
+) -> R {
+    runtime::exec::<Record<'_>, R>(env, (submission, registry), finish)
+}

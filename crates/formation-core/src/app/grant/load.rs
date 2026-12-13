@@ -15,6 +15,7 @@ use super::{
     Audience, Change, Notifier, Outcome, catalog, notify_changed, require_joined_caller_tx,
     require_roster_tx, snapshot_effective,
 };
+use crate::app::procedure::reload;
 use crate::composition::Caller;
 
 /// What a `house load` / `grant load` changed.
@@ -206,7 +207,9 @@ pub(super) fn load(
             tx.rules()
                 .replace_house_rules(&new_rules, Some(loaded_by.as_str()), now_sec)?;
         }
+        let mut notices = std::collections::HashMap::new();
         if !procedures_unchanged {
+            let plans = reload::plans(tx, &roster)?;
             tx.procedures().replace_catalog(&ProcedureCatalogUpdate {
                 catalog_version: file.version,
                 steps: &file.procedure_steps,
@@ -215,6 +218,7 @@ pub(super) fn load(
                 loaded_at: now_sec,
                 loaded_at_ns: now_ns,
             })?;
+            notices = reload::changes(tx, &plans, &roster, &loaded_by, now_sec)?;
         }
 
         let after_grants = tx.grants().active()?;
@@ -234,6 +238,7 @@ pub(super) fn load(
             &Change::Load {
                 entries: loaded.grants,
                 classes: loaded.classes,
+                notices: &notices,
             },
             Notifier {
                 seat: loaded_by.as_str(),

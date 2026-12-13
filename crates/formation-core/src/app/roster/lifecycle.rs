@@ -120,7 +120,10 @@ impl From<Failure> for Error {
     }
 }
 
-pub(super) fn close(ctx: &Ctx<'_>) -> Result<Close, Error> {
+pub(super) fn close(
+    ctx: &Ctx<'_>,
+    handoff: Option<&crate::app::procedure::Handoff>,
+) -> Result<Close, Error> {
     let mail = ctx.mail()?;
     // A prior close can be reported without opening a writer. The transaction
     // rechecks the stamp when a strict snapshot is unavailable or still active.
@@ -131,17 +134,20 @@ pub(super) fn close(ctx: &Ctx<'_>) -> Result<Close, Error> {
     } else {
         mail.store.write(|tx| {
             if let Some(stamp) = tx.closure()? {
-                return Ok(stamp);
+                return Ok(Ok(stamp));
             }
             let seat = caller_seat(tx, &mail.caller)?
                 .ok_or_else(|| Failure::SeatRequired(mail.room.clone()))?;
             if tx.seats().seen(&seat)?.is_none() {
                 return Err(Failure::SeatRequired(mail.room.clone()).into());
             }
-            let now = (ctx.clock)().unix_timestamp();
-            tx.close_room(now, &seat)?;
-            Ok((now, seat))
-        })?
+            let authenticated = matches!(mail.caller, composition::Caller::Session(_));
+            let now = (ctx.clock)();
+            Ok(
+                crate::app::procedure::close(tx, &seat, authenticated, now, handoff)?
+                    .map(|()| (now.unix_timestamp(), seat)),
+            )
+        })??
     };
     let closed_at = rfc3339(at).ok_or_else(|| Failure::InvalidCloseTime(mail.room.clone()))?;
     Ok(Close {

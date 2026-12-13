@@ -186,6 +186,8 @@ pub enum ProcedureAttemptStatus {
     Blocked,
     /// Explicit exception recorded with actor and reason, not completion.
     Waived,
+    /// The scoped check ran and failed.
+    Failed,
     /// Source could not be read or accessed.
     Unreadable,
     /// Prior observation is no longer fresh.
@@ -204,6 +206,7 @@ impl ProcedureAttemptStatus {
             "waived" => Some(Self::Waived),
             "unreadable" => Some(Self::Unreadable),
             "stale" => Some(Self::Stale),
+            "failed" => Some(Self::Failed),
             "partial" => Some(Self::Partial),
             _ => None,
         }
@@ -218,6 +221,7 @@ impl ProcedureAttemptStatus {
             Self::Waived => "waived",
             Self::Unreadable => "unreadable",
             Self::Stale => "stale",
+            Self::Failed => "failed",
             Self::Partial => "partial",
         }
     }

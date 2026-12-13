@@ -251,6 +251,8 @@ formation rule list --seat 0-chief
 
 ## Seat cards
 
+With a procedure catalog, status and cards show startup and closing progress. `not_ready` leaves mail and recovery available. A missing workspace stays in the total. When closing checks apply, the first close attempt from a bound session opens them. Unresolved checks refuse clean close. The core API accepts session evidence and an explicit incomplete handoff with an owner, reason and next action for every unresolved item. Those writes have no CLI command yet.
+
 A **seat card** prints a seat's current briefing from the room's applied roster, grants and rules, plus any lines filed for that seat. Read any seat's card before joining or returning to a session:
 
 ```sh
@@ -278,7 +280,7 @@ printf 'handoff:\n' | formation card set orbit-0-capt --room g-15
 - **Labels:** At most 24 characters, using lowercase ASCII letters and single spaces between words. Supply one `label: text` pair per line.
 - **Partial updates:** Supplying an empty value removes that line; omitted lines keep their values.
 - **Limits:** Each update is atomic, accepting up to 64 KiB on stdin and 8 KiB of filed text after the update.
-- **Reserved labels:** Room labels (`skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `commands`, `settles`, `rules` and `home`) are read from the room and refused by `card set`.
+- **Reserved labels:** Room labels (`skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `commands`, `settles`, `rules`, `procedures` and `home`) are read from the room and refused by `card set`.
 - **Change notice:** Updating a joined seat's card stores one mail notice naming the changed labels. Use `formation card set --json` to see which labels changed and whether a notice was stored.
 
 ## Watching

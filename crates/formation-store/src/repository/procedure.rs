@@ -835,7 +835,8 @@ impl ProcedureMut<'_> {
         })
     }
 
-    fn read(&self) -> ProcedureRead<'_> {
+    /// Read plans and history within the current write transaction.
+    pub fn read(&self) -> ProcedureRead<'_> {
         ProcedureRead {
             conn: self.conn,
             available: true,
