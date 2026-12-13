@@ -231,8 +231,9 @@ fn init_skips_a_provider_with_the_plugin_installed() {
 }
 
 /// A Formation plugin listed in a group-writable registry still skips its provider, and the
-/// provider beside it installs. Claude Code creates `installed_plugins.json` 0664 under a 002
-/// umask, and `init` only reads it, so the registry is left alone.
+/// provider beside it installs. The fixture sets `installed_plugins.json` to 0664 itself; the
+/// mode Claude Code creates it with is not established here. `init` only reads it, so the
+/// registry is left alone.
 #[test]
 fn init_skips_claude_plugin_listed_in_a_group_writable_registry() {
     let root = TempRoot::new("FORMATION").unwrap();

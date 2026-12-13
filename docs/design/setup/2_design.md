@@ -58,7 +58,9 @@ The Formation home gets `rooms/` and `sessions/` when missing. Existing rooms an
 - Codex when `config.toml` has a `[plugins."formation@…"]` table;
 - Antigravity when `~/.gemini/config/plugins/formation` exists and the receipt has no Antigravity entry (an `agy plugin install` copy).
 
-The skip names the uninstall command that hands the provider to `init`. These files are only read, never written, so a group- or other-writable one is read rather than refused. A registry that lists no `formation@…` plugin leaves its provider installable.
+The skip names the uninstall command that hands the provider to `init`. `init` never writes the Claude and Codex registries, so `peek` reads them whatever their mode: a group- or other-writable one is read rather than refused. `peek` keeps the 4 MiB cap, so a larger regular file is refused. A link or non-regular entry is not read, and a registry that lists no `formation@…` plugin, or whose Claude JSON does not parse, leaves its provider installable.
+
+The Antigravity plugin directory is read only as an existence marker: any entry at that path, a link included, skips Antigravity while the receipt has no Antigravity entry. Once `init` owns Antigravity, the same directory is the skill and hook write destination (§2), and a group- or other-writable one is refused.
 
 ## 5. Update
 
