@@ -13,6 +13,72 @@ use std::path::Path;
 use crate::app::init::{Command, HookProvider, Payload, install};
 use crate::composition::InitRoots;
 
+/// Disposable HOME with a second spelling of it, and installs of the codex provider.
+struct Alias {
+    _root: cw_testkit::TempRoot,
+    direct: InitRoots,
+    aliased: InitRoots,
+}
+
+impl Alias {
+    fn new() -> Self {
+        let root = cw_testkit::TempRoot::new("FORMATION").unwrap();
+        let base = root.path().to_path_buf();
+        let home = base.join("home");
+        let alias = base.join("home-link");
+        scaffold::ensure_dir(&base, &home).unwrap();
+        std::os::unix::fs::symlink(&home, &alias).unwrap();
+        let roots_at = |at: &Path| InitRoots {
+            formation: at.join("formation"),
+            claude: at.join("claude"),
+            codex: at.join("codex"),
+            agents_skills: at.join("skills"),
+            gemini: at.join("gemini"),
+        };
+        let (direct, aliased) = (roots_at(&home), roots_at(&alias));
+        scaffold::ensure_dir(&home, &direct.codex).unwrap();
+        Self {
+            _root: root,
+            direct,
+            aliased,
+        }
+    }
+
+    fn go(roots: &InitRoots, skill: &[(&str, &[u8])], command: &str) -> Result<(), cw_base::Error> {
+        let hooks = json!({"hooks":{"Stop":[{"hooks":[{"type":"command","command":command}]}]}})
+            .to_string();
+        let cmd = Command {
+            providers: vec![HookProvider::Codex],
+            payload: Payload {
+                skill,
+                claude_hooks: "{}",
+                codex_hooks: &hooks,
+                antigravity_hooks: b"{}",
+                antigravity_manifest: b"{}",
+            },
+            version: "test",
+        };
+        install(roots, &cmd).map(|_| ())
+    }
+
+    /// Make the codex hook write fail; false when a privileged user can still write it.
+    fn lock_hooks(&self) -> bool {
+        let permissions = |mode| std::os::unix::fs::PermissionsExt::from_mode(mode);
+        std::fs::set_permissions(&self.direct.codex, permissions(0o555)).unwrap();
+        let probe = self.direct.codex.join("probe");
+        if std::fs::write(&probe, b"").is_ok() {
+            std::fs::remove_file(&probe).unwrap();
+            return false;
+        }
+        true
+    }
+
+    fn unlock_hooks(&self) {
+        let permissions = |mode| std::os::unix::fs::PermissionsExt::from_mode(mode);
+        std::fs::set_permissions(&self.direct.codex, permissions(0o755)).unwrap();
+    }
+}
+
 fn run(roots: &InitRoots, skill: &[(&str, &[u8])], hooks: &str) {
     let cmd = Command {
         providers: vec![HookProvider::Claude],
@@ -112,62 +178,14 @@ fn matching_unowned_items_are_not_adopted_across_updates_and_retirement() {
 /// file, so a retry through the original spelling still updates it and keeps real edits.
 #[test]
 fn partial_failure_through_an_alias_keeps_the_new_digest_authoritative() {
-    let root = cw_testkit::TempRoot::new("FORMATION").unwrap();
-    let base = root.path();
-    let home = base.join("home");
-    let alias = base.join("home-link");
-    scaffold::ensure_dir(base, &home).unwrap();
-    std::os::unix::fs::symlink(&home, &alias).unwrap();
-    let roots_at = |at: &Path| InitRoots {
-        formation: at.join("formation"),
-        claude: at.join("claude"),
-        codex: at.join("codex"),
-        agents_skills: at.join("skills"),
-        gemini: at.join("gemini"),
-    };
-    let (direct, aliased) = (roots_at(&home), roots_at(&alias));
-    scaffold::ensure_dir(&home, &direct.codex).unwrap();
-    let hooks_for = |command: &str| {
-        json!({"hooks":{"Stop":[{"hooks":[{"type":"command","command":command}]}]}}).to_string()
-    };
-    let go = |roots: &InitRoots, skill: &[(&str, &[u8])], hooks: &str| {
-        let cmd = Command {
-            providers: vec![HookProvider::Codex],
-            payload: Payload {
-                skill,
-                claude_hooks: "{}",
-                codex_hooks: hooks,
-                antigravity_hooks: b"{}",
-                antigravity_manifest: b"{}",
-            },
-            version: "test",
-        };
-        install(roots, &cmd)
-    };
-    go(
-        &direct,
-        &[("a.md", b"v1"), ("b.md", b"v1")],
-        &hooks_for("one"),
-    )
-    .unwrap();
-
-    let permissions = |mode| std::os::unix::fs::PermissionsExt::from_mode(mode);
-    std::fs::set_permissions(&direct.codex, permissions(0o555)).unwrap();
-    let probe = direct.codex.join("probe");
-    if std::fs::write(&probe, b"").is_ok() {
-        // A privileged user can write the directory, so the failure cannot be staged.
-        std::fs::remove_file(&probe).unwrap();
+    let fixture = Alias::new();
+    let (direct, aliased) = (&fixture.direct, &fixture.aliased);
+    Alias::go(direct, &[("a.md", b"v1"), ("b.md", b"v1")], "one").unwrap();
+    if !fixture.lock_hooks() {
         return;
     }
-    assert!(
-        go(
-            &aliased,
-            &[("a.md", b"v2"), ("b.md", b"v2")],
-            &hooks_for("two")
-        )
-        .is_err()
-    );
-    std::fs::set_permissions(&direct.codex, permissions(0o755)).unwrap();
+    assert!(Alias::go(aliased, &[("a.md", b"v2"), ("b.md", b"v2")], "two").is_err());
+    fixture.unlock_hooks();
 
     let skill = direct.agents_skills.join("formation");
     assert_eq!(std::fs::read(skill.join("a.md")).unwrap(), b"v2");
@@ -181,19 +199,9 @@ fn partial_failure_through_an_alias_keeps_the_new_digest_authoritative() {
     }
     assert_eq!(owned["hooks"].as_object().unwrap().len(), 1, "{receipt}");
 
-    go(
-        &direct,
-        &[("a.md", b"v2"), ("b.md", b"v2")],
-        &hooks_for("two"),
-    )
-    .unwrap();
+    Alias::go(direct, &[("a.md", b"v2"), ("b.md", b"v2")], "two").unwrap();
     std::fs::write(skill.join("b.md"), b"mine").unwrap();
-    go(
-        &direct,
-        &[("a.md", b"v3"), ("b.md", b"v3")],
-        &hooks_for("two"),
-    )
-    .unwrap();
+    Alias::go(direct, &[("a.md", b"v3"), ("b.md", b"v3")], "two").unwrap();
     assert_eq!(std::fs::read(skill.join("a.md")).unwrap(), b"v3");
     assert_eq!(std::fs::read(skill.join("b.md")).unwrap(), b"mine");
 }
@@ -270,4 +278,36 @@ fn a_provider_failure_and_an_unsaved_receipt_are_reported_together() {
     let skill = roots.agents_skills.join("formation").join("a.md");
     assert_eq!(std::fs::read(&skill).unwrap(), b"v2");
     assert_eq!(std::fs::read(&receipt_path).unwrap(), receipt_before);
+}
+
+/// A distinct shipped path that a user replaced with a leaf symlink to another shipped file
+/// keeps its digest through a partial failure, so the retry upgrades it once restored.
+#[test]
+fn partial_failure_keeps_the_digest_of_a_leaf_symlinked_sibling() {
+    let fixture = Alias::new();
+    let (direct, aliased) = (&fixture.direct, &fixture.aliased);
+    Alias::go(direct, &[("a.md", b"a-v1"), ("b.md", b"b-v1")], "one").unwrap();
+    let skill = direct.agents_skills.join("formation");
+    let aside = skill.join("b.orig");
+    std::fs::rename(skill.join("b.md"), &aside).unwrap();
+    std::os::unix::fs::symlink(skill.join("a.md"), skill.join("b.md")).unwrap();
+    if !fixture.lock_hooks() {
+        return;
+    }
+    assert!(Alias::go(aliased, &[("a.md", b"a-v2"), ("b.md", b"b-v2")], "two").is_err());
+    fixture.unlock_hooks();
+    assert_eq!(std::fs::read(skill.join("a.md")).unwrap(), b"a-v2");
+
+    let receipt = read_json(&direct.formation.join("init.json"));
+    let files = receipt["providers"]["codex"]["files"].as_object().unwrap();
+    assert_eq!(files.len(), 2, "{receipt}");
+    let b_key = direct.agents_skills.join("formation/b.md");
+    let a_key = aliased.agents_skills.join("formation/a.md");
+    assert!(files.contains_key(b_key.to_str().unwrap()), "{receipt}");
+    assert!(files.contains_key(a_key.to_str().unwrap()), "{receipt}");
+
+    std::fs::remove_file(skill.join("b.md")).unwrap();
+    std::fs::rename(&aside, skill.join("b.md")).unwrap();
+    Alias::go(direct, &[("a.md", b"a-v2"), ("b.md", b"b-v2")], "two").unwrap();
+    assert_eq!(std::fs::read(skill.join("b.md")).unwrap(), b"b-v2");
 }
