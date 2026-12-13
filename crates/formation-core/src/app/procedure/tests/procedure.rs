@@ -130,6 +130,112 @@ fn attempt(
 }
 
 #[test]
+fn superseded_reader_cannot_append_its_older_observation() -> Test {
+    struct VersionedReader<'a> {
+        revision: &'a str,
+        receipt: &'a str,
+    }
+
+    impl ReaderRegistry for VersionedReader<'_> {
+        fn observe(&self, _: &str, _: &str, scope: &Target) -> Option<Observation> {
+            Some(Observation {
+                scope: scope.clone(),
+                target: scope.workspace.clone()?,
+                revision: Some(self.revision.into()),
+                evidence_ref: self.receipt.into(),
+                result: ReadResult::Complete,
+            })
+        }
+    }
+
+    struct InterleavedReader<'a>(&'a Env);
+
+    impl ReaderRegistry for InterleavedReader<'_> {
+        fn observe(&self, _: &str, _: &str, scope: &Target) -> Option<Observation> {
+            let newer = VersionedReader {
+                revision: "v3",
+                receipt: "newer receipt",
+            };
+            assert!(
+                exec(
+                    self.0,
+                    Submission {
+                        target: scope.clone(),
+                        evidence: Evidence::Read,
+                    },
+                    &newer,
+                    |row| row,
+                )
+                .is_ok()
+            );
+            Some(Observation {
+                scope: scope.clone(),
+                target: scope.workspace.clone()?,
+                revision: Some("v1".into()),
+                evidence_ref: "older receipt".into(),
+                result: ReadResult::Stale,
+            })
+        }
+    }
+
+    let (root, cap, chief) = fixture()?;
+    let mut file = catalog();
+    file["procedures"] = json!([
+        {"role":"captain","phase":"start","scope":"assigned_workspaces","steps":["board"]}
+    ]);
+    load(&chief, &file)?;
+    let initial = plan(&cap, "cap")?;
+    let key = target(&initial, Phase::Start, 0);
+    let other = target(&initial, Phase::Start, 1);
+    let first = VersionedReader {
+        revision: "v2",
+        receipt: "first receipt",
+    };
+    for target in [&key, &other] {
+        exec(
+            &cap,
+            Submission {
+                target: target.clone(),
+                evidence: Evidence::Read,
+            },
+            &first,
+            |row| row,
+        )?;
+    }
+    assert_eq!(plan(&cap, "cap")?.readiness, "ready");
+    assert!(
+        exec(
+            &cap,
+            Submission {
+                target: key.clone(),
+                evidence: Evidence::Read
+            },
+            &InterleavedReader(&cap),
+            |row| row,
+        )
+        .is_err()
+    );
+    assert_eq!(plan(&cap, "cap")?.readiness, "ready");
+    let snapshot = Store::open(&root.path().join("rooms/room"))?.read_strict()?;
+    let attempts = snapshot
+        .procedures()
+        .attempts("cap", key.incarnation, Phase::Start)?;
+    let history: Vec<_> = attempts
+        .iter()
+        .filter(|row| row.workspace == key.workspace)
+        .collect();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].status, Status::Verified);
+    assert_eq!(history[0].observed_revision.as_deref(), Some("v2"));
+    assert_eq!(history[0].evidence_ref.as_deref(), Some("first receipt"));
+    assert_eq!(history[1].status, Status::Verified);
+    assert_eq!(history[1].reason, history[0].reason);
+    assert_eq!(history[1].observed_revision.as_deref(), Some("v3"));
+    assert_eq!(history[1].evidence_ref.as_deref(), Some("newer receipt"));
+    Ok(())
+}
+
+#[test]
 fn scope_and_trust_survive_retries_and_replacement() -> Test {
     let (root, cap, chief) = fixture()?;
     assert_eq!(load(&chief, &catalog())?, ["cap"]);
