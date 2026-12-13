@@ -140,8 +140,12 @@ fn progress(
         None => (None, Vec::new()),
     };
     let pinned = run.as_ref().filter(|row| row.state != State::Open);
+    // A closed legacy room has no phase runs to pin. Its missing history is
+    // empty, not a view of catalogs loaded after the room closed.
+    let legacy_closed = run.is_none() && read.room_closed()?;
     let (revision, workspaces) = match pinned {
         Some(row) => (row.pinned_catalog_revision, row.pinned_workspaces.clone()),
+        None if legacy_closed => (None, Vec::new()),
         None => (
             read.latest_catalog()?.map(|row| row.revision),
             seat.assigned_workspaces(),
@@ -213,7 +217,7 @@ fn progress(
     Ok(Progress {
         revision,
         started: run.is_some(),
-        pinned: pinned.is_some(),
+        pinned: pinned.is_some() || legacy_closed,
         state,
         satisfied,
         total,

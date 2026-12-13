@@ -42,6 +42,14 @@ pub struct ProcedureRead<'a> {
 }
 
 impl ProcedureRead<'_> {
+    /// Whether the room has a recorded close, including before procedures existed.
+    pub fn room_closed(&self) -> Result<bool, Error> {
+        if !self.available {
+            return Ok(false);
+        }
+        Ok(super::room::closure(self.conn)?.is_some())
+    }
+
     /// Most recent loaded procedure catalog revision, if any.
     pub fn latest_catalog(&self) -> Result<Option<ProcedureCatalogRevision>, Error> {
         if !self.available {
