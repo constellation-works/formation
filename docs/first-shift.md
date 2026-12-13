@@ -4,7 +4,7 @@ summary: How to run a first shift, from the setup it needs to the one line you t
 reader: someone who has installed Formation and has never run a shift
 question: how do I run my first shift?
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-13
 ---
 
 # Your first shift
@@ -203,7 +203,9 @@ The skill fixes no path. The instruction file of the checkout the chief runs in 
 
 ### A first shift needs none
 
-If no house file is named, leave `house_rules` out of the roster. The chief then uses the skill's defaults, and `formation card show` omits the `house rules` line from every printed seat card. Add a house file when you want the same choices to apply to every shift.
+If no house file is named, leave `house_rules` out of the roster. The chief then uses the skill's defaults, and `formation card show` omits the `house rules` line from every printed seat card.
+
+Each seat runs the skill's example model and effort for its host, unless your order or a house file names another. On Codex the aide runs Sol at high, as a captain does, so the aide needs no house file to start. Add a house file when you want the same choices to apply to every shift.
 
 ### The house file is not the house catalog
 
