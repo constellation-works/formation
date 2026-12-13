@@ -204,7 +204,11 @@ pub(super) fn show(ctx: &Ctx<'_>, name: &str) -> Result<Shown, Error> {
         .filter(|card| !card.lines.is_empty());
     let (filed_at, filed_by) = if let Some(card) = card {
         lines.0.extend(card.lines.into_iter().map(|line| Line {
-            label: line.label,
+            label: if line.label == "procedures" {
+                "procedures (legacy filed)".to_owned()
+            } else {
+                line.label
+            },
             source: Source::Filed,
             text: line.text,
         }));

@@ -59,7 +59,9 @@ pub(super) fn parse(input: &[u8]) -> Result<Vec<Edit<'_>>, Failure> {
             continue;
         }
         let (label, text) = line.split_once(':').ok_or(Failure::Malformed(index + 1))?;
-        if RESERVED.contains(&label) {
+        let text = text.strip_prefix(' ').unwrap_or(text);
+        let text = if text.trim().is_empty() { "" } else { text };
+        if RESERVED.contains(&label) && !(label == "procedures" && text.is_empty()) {
             return Err(Failure::Reserved(label.to_owned()));
         }
         if label.len() > 24
@@ -72,8 +74,6 @@ pub(super) fn parse(input: &[u8]) -> Result<Vec<Edit<'_>>, Failure> {
         if !labels.insert(label) {
             return Err(Failure::Repeated(label.to_owned()));
         }
-        let text = text.strip_prefix(' ').unwrap_or(text);
-        let text = if text.trim().is_empty() { "" } else { text };
         edits.push(Edit { label, text });
     }
     Ok(edits)

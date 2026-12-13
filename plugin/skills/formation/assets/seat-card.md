@@ -73,3 +73,4 @@ EOF
 
 - Format: `<label>: <text>`, one line per label (lowercase ASCII letters and single spaces, at most 24 characters; blank lines skipped; max 64 KiB stdin, 8 KiB filed text).
 - Partial updates: only the supplied labels change; a label with nothing after `:` removes that line; omitted labels keep their stored values.
+- Older cards may show `procedures (legacy filed)` with text filed before `procedures` became room-owned. Copy the text to another filed label if needed, then remove the old line with `procedures:`. New nonempty `procedures` values are refused.
