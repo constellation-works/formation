@@ -6,8 +6,8 @@ updated_date: 2026-12-13
 status: Draft
 feature: seat-procedures
 doc_role: overview
-stage: designing
-next: Review the detailed contract and approve implementation.
+stage: building
+next: Add the evidence and incomplete-close CLI verbs; the operator reviews the detailed contract.
 type: design
 summary: Reloadable role procedures make startup and closing obligations visible for every rostered seat.
 tags: [seat-procedures]
@@ -18,7 +18,7 @@ related_artifacts: []
 
 # Seat procedures — Overview
 
-Seat procedures are a proposed, reloadable house catalog contract for startup and closing work. They make each rostered seat's obligations and evidence visible, including work a missing seat or a missing workspace has not completed. This design is not implemented yet.
+Seat procedures are a reloadable house catalog contract for startup and closing work. They make each rostered seat's obligations and evidence visible, including work a missing seat or a missing workspace has not completed. The core is built: catalog version 3 loads, plans resolve for every rostered seat, and startup readiness and clean close are gated on obligations. The core API records evidence and incomplete-close handoffs, but no CLI command does yet, and no house-specific reader is shipped.
 
 ## 1. Motivation
 
