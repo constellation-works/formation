@@ -9,6 +9,8 @@ mod request;
 mod room;
 mod rule;
 mod seat;
+#[cfg(test)]
+mod tests;
 mod watch;
 
 pub(crate) const SESSION_SCHEMA_VERSION: u32 = 4;
@@ -84,4 +86,5 @@ pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[
     request::BINDS,
     seat::ROSTER_WORKSPACES,
     procedure::CREATE,
+    procedure::FAILED,
 ];

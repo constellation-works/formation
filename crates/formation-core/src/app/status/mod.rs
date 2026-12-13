@@ -14,6 +14,10 @@ use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 pub struct View {
     /// Roster and room lifecycle.
     pub roster: super::roster::View,
+    /// Startup and shutdown for every planned seat, including absent occupants.
+    pub procedures: Vec<super::procedure::Summary>,
+    /// Durable exceptions to clean close.
+    pub handoff: Option<formation_store::contract::ProcedureHandoffRecord>,
     /// Calling seat.
     pub caller: String,
     /// Unacknowledged envelopes addressed to the caller.
@@ -89,6 +93,13 @@ impl App for Status {
         )?;
         Ok(View {
             roster,
+            procedures: snapshot
+                .roster()
+                .seats()?
+                .iter()
+                .map(|seat| super::procedure::resolve(&snapshot.procedures(), seat))
+                .collect::<Result<_, _>>()?,
+            handoff: snapshot.procedures().latest_handoff()?,
             caller,
             inbox,
             requests,

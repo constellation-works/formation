@@ -93,6 +93,29 @@ fn render(
             joined.join(", ")
         )?;
     }
+    for summary in &view.procedures {
+        if summary.start.revision.is_some() || summary.close.revision.is_some() {
+            writeln!(out, "{}     {}", summary.seat, summary.description())?;
+        }
+    }
+    if let Some(handoff) = &view.handoff {
+        writeln!(
+            out,
+            "incomplete close to {} ({})",
+            handoff.owner, handoff.reason
+        )?;
+        for item in &handoff.unresolved_items {
+            writeln!(
+                out,
+                "{} {} {} ({}), next {}",
+                item.seat,
+                item.workspace.as_deref().unwrap_or("seat"),
+                item.step_id,
+                item.status,
+                item.next_action
+            )?;
+        }
+    }
     writeln!(
         out,
         "inbox     {} waiting on {}",

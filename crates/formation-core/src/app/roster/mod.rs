@@ -8,6 +8,7 @@ use formation_store::Tx;
 use formation_store::contract::AuditInput;
 
 use crate::Env;
+use crate::app::procedure::reload;
 use crate::composition::Caller;
 use crate::runtime;
 use crate::runtime::App;
@@ -31,6 +32,8 @@ pub enum Command {
     List(Option<Status>),
     /// Mark an existing room closed.
     Close,
+    /// Close with a handoff covering all unresolved obligations.
+    CloseIncomplete(super::procedure::Handoff),
 }
 
 /// A successful roster command.
@@ -99,13 +102,19 @@ impl App for Roster {
     fn room_access(cmd: &Command) -> RoomAccess<'_> {
         match cmd {
             Command::Check(_) | Command::List(_) => RoomAccess::None,
-            Command::Apply(_) | Command::Show | Command::Close => RoomAccess::OptionalSeat,
+            Command::Apply(_) | Command::Show | Command::Close | Command::CloseIncomplete(_) => {
+                RoomAccess::OptionalSeat
+            }
         }
     }
 
     fn audit(cmd: &Command) -> Option<AuditAction> {
         match cmd {
-            Command::Check(_) | Command::Show | Command::List(_) | Command::Close => None,
+            Command::Check(_)
+            | Command::Show
+            | Command::List(_)
+            | Command::Close
+            | Command::CloseIncomplete(_) => None,
             Command::Apply(_) => Some(AuditAction::new(
                 "roster apply",
                 [("roster", AuditInput::Redacted)],
@@ -119,7 +128,10 @@ impl App for Roster {
             Command::Apply(bytes) => apply(ctx, &bytes).map(Outcome::Summary),
             Command::Show => show(ctx).map(Outcome::View),
             Command::List(status) => lifecycle::list(ctx, status).map(Outcome::Listed),
-            Command::Close => lifecycle::close(ctx).map(Outcome::Closed),
+            Command::Close => lifecycle::close(ctx, None).map(Outcome::Closed),
+            Command::CloseIncomplete(handoff) => {
+                lifecycle::close(ctx, Some(&handoff)).map(Outcome::Closed)
+            }
         }
     }
 }
@@ -156,8 +168,16 @@ fn apply(ctx: &Ctx<'_>, bytes: &[u8]) -> Result<Summary, cw_base::Error> {
             ));
         }
         let seat = caller_seat(tx, &mail.caller)?;
-        tx.roster()
-            .apply(&roster, (ctx.clock)().unix_timestamp(), seat.as_deref())?;
+        let now = (ctx.clock)().unix_timestamp();
+        let before = reload::plans(tx, &tx.roster().seats()?)?;
+        tx.roster().apply(&roster, now, seat.as_deref())?;
+        reload::changes(
+            tx,
+            &before,
+            &tx.roster().seats()?,
+            seat.as_deref().unwrap_or("roster"),
+            now,
+        )?;
         Ok(summary)
     })
 }

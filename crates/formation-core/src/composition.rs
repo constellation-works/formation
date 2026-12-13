@@ -62,6 +62,16 @@ pub struct Env {
 }
 
 impl Env {
+    #[cfg(test)]
+    pub(crate) fn test_session(home: &Path, session: &str) -> Self {
+        Self {
+            home: Some(home.into()),
+            room: Some("room".into()),
+            codex_session: Some(session.into()),
+            ..Self::default()
+        }
+    }
+
     /// Capture Formation's process inputs.
     pub fn from_process() -> Self {
         Self {

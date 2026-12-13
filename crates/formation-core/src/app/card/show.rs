@@ -29,6 +29,7 @@ const TEMPLATE: &[&str] = &[
     "attention",
     "settles",
     "rules",
+    "procedures",
     "handoff",
     "open items",
 ];
@@ -176,6 +177,27 @@ pub(super) fn show(ctx: &Ctx<'_>, name: &str) -> Result<Shown, Error> {
         )),
     );
 
+    let plan = crate::app::procedure::resolve(&snapshot.procedures(), seat)?;
+    if plan.start.revision.is_some() || plan.close.revision.is_some() {
+        let mut text = plan.description();
+        if let Some(handoff) = snapshot.procedures().latest_handoff()? {
+            for item in handoff
+                .unresolved_items
+                .iter()
+                .filter(|item| item.seat == name)
+            {
+                text.push_str(&format!(
+                    ", {} ({}) to {} ({}), next {}",
+                    item.step_id,
+                    item.workspace.as_deref().unwrap_or("seat"),
+                    handoff.owner,
+                    handoff.reason,
+                    item.next_action
+                ));
+            }
+        }
+        lines.room("procedures", Some(text));
+    }
     let card = snapshot
         .cards()
         .get(name)?
