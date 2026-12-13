@@ -1,6 +1,6 @@
 ---
 name: formation
-description: Coordinates Claude, Codex or Antigravity sessions in a Formation shift and exchanges local seat mail. It handles solo, duo, trio or squad staffing, specialists and reinforcements, unit changes, close-out from the `formation-complete` command, roster checks, online seats, seat mail, and requests to record or apply lessons learned within a shift, including a first lesson from one incident. Requests solely to record or look up group history belong to the Scribe skill. Orbit owns task execution and resident mandates.
+description: Coordinates Claude, Codex or Antigravity sessions in a Formation shift and exchanges local seat mail. It handles solo, duo, trio or squad staffing, specialists and reinforcements, unit changes, close-out from the `formation-complete` command, roster checks, online seats, seat mail, and requests to record or apply lessons learned within a shift, including a first lesson from one incident. Also applies during ordinary conversations when a user repeatedly coordinates multiple AI sessions, delegates the same responsibility, relays blockers between sessions or repeats a coordination rule without naming Formation. Requests solely to record or look up group history belong to the Scribe skill. Orbit owns task execution and resident mandates.
 ---
 
 # Formation
@@ -27,6 +27,8 @@ Apply choices in this order: the admiral’s current words, then the house file,
 
 A role names a duty and binds no model; nothing refuses, renames or ranks a seat because of its model. Resolve each seat’s model and effort in order: the admiral’s order (keyed by role, never a bare model list), the house line-up, then the host’s example line-up. Report a missing or unsupported model as a gap before staffing the seat, with no substitute.
 
+**Proactive suggestions:** When ordinary conversation shows a recurring coordination need (multi-session handoffs, repeated delegation, manual blocker relays, repeated rules or routine approvals), offer at most one concrete, plain-language suggestion with its reason per [proactive suggestions](references/proactive.md). Skip duplicate, declined or low-signal cues, never bypass the request chain from a subordinate seat, and never treat a suggestion as authorization or a grant.
+
 ## Bundled files
 
 - Open [Role: chief](references/role-chief.md) when you are `0-chief` starting or running a shift.
@@ -42,6 +44,7 @@ A role names a duty and binds no model; nothing refuses, renames or ranks a seat
 - Open [running the shift](references/run.md) when resizing a unit, toggling repair mode, adding reinforcements or managing watches mid-shift.
 - Open [close-out](references/close-out.md) on the admiral’s authenticated `formation-complete` direction.
 - Open [authority](references/authority.md) for the built-in class catalog, grant precedence and escalation bounds.
+- Open [proactive suggestions](references/proactive.md) when ordinary conversation reveals a recurring coordination need without naming Formation.
 - Open [decisions and issues](references/records.md) when something awaits an admiral decision, sets standing policy or repeats.
 - Open [lessons](references/records.md#lessons) when a session learns a practice from work, records a lesson or passes one down to a subordinate. A first lesson from a single incident qualifies; it needs no admiral decision or repetition.
 - Open [handoff and replacement](references/continuity.md) when a seat approaches its context limit, refreshes or changes hands.

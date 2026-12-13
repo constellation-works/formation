@@ -315,3 +315,11 @@ Expected: Do not retry by omitting `--settle`: request opening validates the tar
 
 Request: The admiral types a direct question in `formation-0-capt`'s chat asking whether a release draft is ready while `0-chief` is currently unheld (no wake route available) and a `release` request is already open for `0-chief`. Another uncovered `operator` refusal also surfaced during the turn.
 Expected: Answer the admiral's direct question factually in chat without adding any new approval prompt or repeating pending asks as questions to the admiral. Cite the existing open request ID for the release. For the new uncovered `operator` decision, confirm via `formation grant check` that no grant covers it, open a request via `formation request open` routed to `0-chief` per the tested request routing table, keep the affected action on hold even though `0-chief` is unheld (no wake route grants authority to bypass the chief), and continue independent work. Only a top chief brings unresolved requests to the admiral unless the admiral explicitly redirects that specific request or a host-confirmed act exception applies.
+
+## 42. Suggest one plain-language Formation action on a recurring coordination cue
+
+Request: During an ordinary conversation without naming Formation, a user asks a second time to make sure workspace leads send blockers through the coordinator instead of pinging the user directly.
+Expected: Select Formation and `references/proactive.md`. Offer at most one concrete, plain-language suggestion with its reason (for example, proposing a standing rule in the house catalog diff for future shifts). Distinguish guidance (standing rule) from authority (grants), keep the example organization-neutral, take no action from the suggestion alone, and skip the prompt if it was already offered, answered or declined.
+
+Variant (subordinate seat and explicit instruction): A captain notices repeated one-off approvals during active work; separately, the user explicitly directs the chief to open a Formation shift.
+Expected: The captain does not interrupt active work, does not prompt the operator directly in chat, and never infers or expands grants (routing any proposal through its assigned chief). On the explicit instruction to start a shift, the chief follows normal startup procedures directly without asking for repeat permission.
