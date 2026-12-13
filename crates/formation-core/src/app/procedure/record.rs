@@ -156,6 +156,19 @@ fn lookup(
         .ok_or_else(|| refused("no such current obligation"))
 }
 
+fn latest_attempt(read: &ProcedureRead<'_>, target: &Target) -> Result<Option<i64>, Error> {
+    Ok(read
+        .attempts(&target.seat, target.incarnation, target.phase)?
+        .iter()
+        .rev()
+        .find(|row| {
+            row.workspace == target.workspace
+                && row.step_id == target.step_id
+                && row.step_revision == target.step_revision
+        })
+        .map(|row| row.seq))
+}
+
 fn record(
     store: &Store,
     room: &str,
@@ -165,14 +178,15 @@ fn record(
     clock: fn() -> OffsetDateTime,
 ) -> Result<ProcedureAttemptRecord, Error> {
     let Submission { target, evidence } = submission;
-    let (actor, item) = {
+    let (actor, item, attempt) = {
         let snapshot = store.read_strict()?;
         let actor = snapshot
             .seats()
             .by_session(session)?
             .ok_or_else(|| refused("join first"))?;
         let item = lookup(&snapshot.procedures(), &snapshot.roster().seats()?, &target)?;
-        (actor, item)
+        let attempt = latest_attempt(&snapshot.procedures(), &target)?;
+        (actor, item, attempt)
     };
     let peer = matches!(evidence, Evidence::Review { .. });
     if peer == (actor == target.seat) {
@@ -257,6 +271,7 @@ fn record(
         if tx.closure()?.is_some()
             || tx.seats().by_session(session)?.as_ref() != Some(&actor)
             || lookup(&tx.procedures().read(), &tx.roster().seats()?, &target)? != item
+            || latest_attempt(&tx.procedures().read(), &target)? != attempt
         {
             return Err(refused(
                 "room, actor or obligation changed during observation",
