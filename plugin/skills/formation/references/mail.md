@@ -73,7 +73,10 @@ Every room already has the reserved `admiral` seat; no session joins it. It has 
 
 ## Open a request for the chief
 
-When a non-chief seat cannot settle an ask, open a request instead of sending mail to the admiral:
+When a non-chief seat cannot settle an ask after `formation grant check` (including decisions reserved for the admiral), open a request instead of sending mail to `admiral` or adding an approval prompt in operator chat. Exact holders and refusals are defined in the [tested request routing table](https://github.com/constellation-works/formation/blob/agent-main/docs/design/delegated-authority/2_design.md#request-routing-table):
+
+- **Captain, advisor or aide:** `request open` routes to the seat's `reports_to` chief (or the sole chief in a one-chief room). Subordinates (`lieutenant`, `sergeant`, `sentry`, `worker`, `specialist`) require `reports_to` (`request_parent_required` otherwise).
+- **Chief:** settles under verified grants, optionally asks an advisor for `request advise` (appends advice without changing state or holder), and uses `request pass` to escalate uncovered requests to its `reports_to` parent chief when set or to `admiral` only when the chief has no parent.
 
 ```sh
 formation request open --class <class> --record <task-or-pull-request> \
@@ -85,8 +88,7 @@ formation request open --class <class> --record <task-or-pull-request> \
 - A binding of `all`, including a default or an older stored binding, cannot be settled by a seat: `room_wide_binding` directs it to the admiral. Alternatively open a new request naming each concrete workspace. Existing requests remain readable and the admiral can settle them.
 - `request settle` mails each joined seat among the asker, the captain of every bound workspace and the chief of every bound division once each, carrying the request id on the envelope; unjoined seats are skipped, and a chief does not relay a settlement by hand.
 - `request reopen <request> --admiral` always mails the admiral. It also mails each joined seat among the asker and the settling seat, other than the admiral, once each.
-- Who holds the request, and what `request pass` does for a seat that holds one, is in the [request routing table](https://github.com/constellation-works/formation/blob/agent-main/docs/design/delegated-authority/2_design.md#request-routing-table). It comes from the CLI's behavior; do not infer a holder from a rank.
-- A routing refusal (`chief_required`, `chief_ambiguous`, `request_parent_not_chief` or `request_parent_required`) stores neither the request nor mail, and a refused `request pass` leaves the request and mail unchanged. For `request_parent_required`, set the seat's `"reports_to": "<parent-seat>"` in the version 2 roster, apply it with `formation roster apply --room <room> < roster.json`, then retry the refused command.
+- A routing refusal (`chief_required`, `chief_ambiguous`, `request_parent_not_chief` or `request_parent_required`) stores neither the request nor mail, and a refused `request pass` leaves the request and mail unchanged. For `request_parent_required`, set the seat's `"reports_to": "<parent-seat>"` in the roster (version 2 or 3), apply it with `formation roster apply --room <room> < roster.json`, then retry the refused command. A refusal never authorizes bypassing the chief.
 - Read the record's rulings first. A `--record` with a standing ruling (a request settled now; a reopen withdraws it) refuses the open with `ruling_exists`, stores nothing and prints the newest ruling. If the ask still stands, open a follow-up with `--after <request>`, naming the request the refusal printed.
 - Any other `--after` is refused as `ruling_exists`, and one on a record with no standing ruling as `invalid_after`. `--settle` needs `--after` too. The check sees only the same record text, not a ruling under another record or one given in chat and not yet recorded.
 - An authorized `--settle <option>` uses the asker's own effective authority, is not routed, and needs no parent.
@@ -109,4 +111,6 @@ Log defaults to the newest 50 envelopes or threads. Use `--seat`, `--with`, `--s
 
 Claude’s background `Stop` hook waits for 55 minutes (3,300 seconds) with one live waiter per seat. After it expires, stored mail waits for the seat’s next hook or inbox read.
 
-If a send to a Claude seat returns `"held": false`, use an authorized native Claude session message to the same open chat with the single line `Formation mail waiting`. If you are a Codex captain or a process, route the wake request to the chief or the seat’s captain, who can send that native message. For a closed or unloaded chat, ask the admiral to open it and start a turn.
+If a send to a Claude seat returns `"held": false`, use an authorized native Claude session message to the same open chat with the single line `Formation mail waiting`.
+
+If you are a Codex or Antigravity seat, or no native wake route exists, route the wake gap to your assigned chief (or the seat's captain inside your unit), keep the affected action on hold while the stored request or mail waits, and continue independent work without bypassing the chain. Only a top chief asks the admiral to open or wake a closed or unloaded chat.
