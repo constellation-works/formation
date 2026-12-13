@@ -340,6 +340,8 @@ Without `--provider`, `init` inspects every client whose directory exists (omitt
 | Skipped: plugin-managed | A Formation plugin is already installed (for example via `make update-plugins` or `agy plugin install`); the reason prints the uninstall command |
 | Skipped: refused | The directory or a target file is writable by group or other users; other clients still install, or `init` fails if none can |
 
+A plugin registry is read whatever its mode, because `init` never writes it: Claude Code's `plugins/installed_plugins.json`, Codex's `config.toml` and the Antigravity plugin directory. Claude Code creates `installed_plugins.json` 0664 under a 002 umask, so a group-writable registry still reports Formation as plugin-managed and is never a refusal.
+
 Pass `--provider claude` (or `codex`, or `antigravity`) to target specific clients; the plugin skip still applies. With no `--provider` and no configuration directory found, `init` fails with `no_provider`.
 
 A rerun updates or retires unchanged files and hook groups that `init` wrote, and leaves your own edits alone. Matching files and hook groups already present before `init` remain yours: they are not adopted, duplicated, updated, or removed on a later rerun. After `init`:
