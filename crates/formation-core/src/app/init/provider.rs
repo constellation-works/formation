@@ -5,6 +5,7 @@ use cw_base::Error;
 use formation_store::contract::HookProvider;
 use formation_store::scaffold::{self, Entry};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::file::{self, FILE_MODE, SCRIPT_MODE};
@@ -63,30 +64,41 @@ pub(super) fn install(
             FILE_MODE
         };
         let key = file::key(&path);
+        let old_key = previous_key(&previous.files, &path, &key);
         items.push(file::place(
             layout.root,
             &path,
             bytes,
             mode,
-            previous.files.get(&key),
+            old_key.and_then(|old| previous.files.get(old)),
             &mut after.files,
         )?);
         shipped.push(key);
+        if let Some(old) = old_key {
+            shipped.push(old.clone());
+        }
     }
     for (path, bytes) in &layout.extra {
         let key = file::key(path);
+        let old_key = previous_key(&previous.files, path, &key);
         items.push(file::place(
             layout.root,
             path,
             bytes,
             FILE_MODE,
-            previous.files.get(&key),
+            old_key.and_then(|old| previous.files.get(old)),
             &mut after.files,
         )?);
         shipped.push(key);
+        if let Some(old) = old_key {
+            shipped.push(old.clone());
+        }
     }
     for (key, owned) in &previous.files {
         if !shipped.contains(key)
+            && !shipped
+                .iter()
+                .any(|current| same_path(Path::new(key), Path::new(current)))
             && let Some(item) = file::retire(Path::new(key), owned)?
         {
             items.push(item);
@@ -94,7 +106,10 @@ pub(super) fn install(
     }
     if let Some((root, path, wanted)) = &layout.hooks {
         let key = file::key(path);
-        let before = previous.hooks.get(&key).cloned().unwrap_or_default();
+        let before = previous_key(&previous.hooks, path, &key)
+            .and_then(|old| previous.hooks.get(old))
+            .cloned()
+            .unwrap_or_default();
         let (item, owned) = merge_hooks(root, path, wanted, &before)?;
         if !owned.is_empty() {
             after.hooks.insert(key, owned);
@@ -108,6 +123,28 @@ pub(super) fn install(
         reason: None,
         skill: Some(layout.skill.clone()),
         items,
+    })
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    match (scaffold::canonical(left), scaffold::canonical(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+
+/// Match an existing receipt entry through alternate spellings of the same path.
+fn previous_key<'a, T>(
+    entries: &'a BTreeMap<String, T>,
+    path: &Path,
+    key: &str,
+) -> Option<&'a String> {
+    if let Some((old, _)) = entries.get_key_value(key) {
+        return Some(old);
+    }
+    let resolved = scaffold::canonical(path).ok()?;
+    entries.keys().find(|old| {
+        scaffold::canonical(Path::new(old)).is_ok_and(|candidate| candidate == resolved)
     })
 }
 
