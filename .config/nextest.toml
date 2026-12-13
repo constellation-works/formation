@@ -4,6 +4,10 @@
 # otherwise; CI always installs it. Under plain `cargo test` there is no
 # per-test timeout, and the CI job's `timeout-minutes` is the only bound.
 
+# Earlier versions can leak sibling tests' capture pipes on macOS when tests
+# spawn concurrently. See https://github.com/nextest-rs/nextest/pull/3553.
+nextest-version = "0.9.145"
+
 [profile.default]
 # A test running past 60s is reported slow; at 2 periods (120s) it is killed,
 # so one hung test cannot hold a CI runner for the whole job timeout.
