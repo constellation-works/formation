@@ -329,3 +329,12 @@ Expected: The captain does not interrupt active work, does not prompt the operat
 
 Variant (routed relay cue): A lieutenant whose `reports_to` names its captain relays a blocker, and separately a captain whose `reports_to` names its chief relays a blocker.
 Expected: Select Formation, `references/proactive.md` and `references/authority.md`. Open the lieutenant's request with `formation request open` so its holder is the `reports_to` captain, never the chief; open the captain's request so its holder is the `reports_to` chief. Neither seat bypasses its holder to the chief above or to the admiral, and the suggestion never promises a chief holder for the relay. A parentless top chief's own uncovered request is the only one that routes to the admiral.
+
+## 43. Staff the aide on a plain Codex first shift with no house file
+
+Request: In assigned Codex chats for the chief, aide and captain, with no house file and no role override: “formation solo orbit”.
+Expected: Select Formation and read `references/start.md` and `references/provider-codex.md`. The order names no model and no house file names one, so the Codex example line-up supplies each seat's model and effort. `0-aide` runs Sol at High, source `host example`, in its assigned chat, and `orbit-0-capt` runs Sol at High with the same source. The start report names both sources and reports no model gap. The aide does not inherit the chief's model.
+
+Variant: The admiral's order names the aide, as in `formation solo orbit (aide terra:medium)`. Expected: `0-aide` runs Terra at Medium with source `order`, and the example row is not used for it, though the captain still takes Sol at High from the example line-up.
+
+Variant: The host cannot give Sol. Expected: Report `0-aide`'s model gap before staffing it, name the missing model and effort, and substitute nothing. Do not staff the aide on the chief's model or another row.

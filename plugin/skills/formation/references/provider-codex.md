@@ -9,9 +9,12 @@ Resolve each seat’s model and reasoning effort from the admiral’s order (key
 | Rank | Model | Reasoning effort |
 |---|---|---|
 | Chief | Sol or Astra | As configured in the chief’s chat |
+| Aide | Sol | High |
 | Captain | Sol | High |
 | Lieutenant | Sol | Medium |
 | Sergeant | Terra | Medium for routine work, high for a difficult repair |
+
+The aide row lets a plain first-shift order staff its aide with no house file. An order or house line-up that names the aide still takes precedence over it.
 
 For authorized headless work, resolve the model named for the seat to an available model ID and pass the model and effort explicitly to `spawn_agent`. Use `fork_turns="none"` when the host requires a fresh fork for overrides. This applies when the chief spawns a reinforcement on a captain’s behalf as well. If the requested model or effort is unavailable, or no model is named in the order, house line-up or example line-up, report the gap before staffing the seat and substitute nothing.
 
