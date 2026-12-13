@@ -6,8 +6,9 @@
 //! `~/.claude`, `~/.codex` and `~/.agents/skills` are the user's shared configuration and
 //! commonly `0755`/`0644`, so this module reads, writes, re-modes and removes there under
 //! its own rules instead: a symbolic link is reported and never followed, and an entry
-//! writable by group or other is refused. Durable replacement still goes through
-//! `cw_fs::write_atomic`; new directories through `cw_fs::create_private_dir`.
+//! writable by group or other is refused, except a plugin registry read by [`peek`]. Durable
+//! replacement still goes through `cw_fs::write_atomic`; new directories through
+//! `cw_fs::create_private_dir`.
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_types,
@@ -68,6 +69,20 @@ pub struct ReplacementTarget<'a> {
 /// Refused when the file or directory is writable by group or other users, or larger than the
 /// cap; I/O when it cannot be inspected or read.
 pub fn inspect(path: &Path) -> Result<Entry, Error> {
+    inspect_entry(path, true)
+}
+
+/// Inspect `path` like [`inspect`], but without refusing an entry writable by group or other
+/// users. For a file `init` only reads to detect something and never writes, such as a
+/// provider's plugin registry, which the provider creates under its own umask.
+///
+/// # Errors
+/// Refused when a regular file is larger than 4 MiB; I/O when it cannot be inspected or read.
+pub fn peek(path: &Path) -> Result<Entry, Error> {
+    inspect_entry(path, false)
+}
+
+fn inspect_entry(path: &Path, refuse_shared: bool) -> Result<Entry, Error> {
     let meta = match std::fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(Entry::Missing),
@@ -81,7 +96,7 @@ pub fn inspect(path: &Path) -> Result<Entry, Error> {
         return Ok(Entry::Other);
     }
     let mode = mode_of(&meta);
-    if mode & 0o022 != 0 {
+    if refuse_shared && mode & 0o022 != 0 {
         return Err(refused(path, "is writable by group or other users"));
     }
     if kind.is_dir() {

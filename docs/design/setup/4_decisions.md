@@ -2,7 +2,7 @@
 title: Formation — Setup decisions
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-07
+updated_date: 2026-12-13
 last_validated: 2026-12-05
 status: Draft
 feature: setup
@@ -64,7 +64,7 @@ A checkout host keeps working as before. **Cost:** detection reads each client's
 
 ### Decision
 
-`repository/scaffold.rs` carries the one module-level exemption from the file entries. It reads without following links, refuses anything writable by group or other users, writes through `cw_fs::write_atomic` and then sets the mode.
+`repository/scaffold.rs` carries the one module-level exemption from the file entries. It reads without following links, refuses anything writable by group or other users, writes through `cw_fs::write_atomic` and then sets the mode. The one read that does not refuse is `peek`, which detects a provider's plugin registry (`installed_plugins.json`, Codex's `config.toml`, the Antigravity plugin directory): `init` never writes those, and the provider creates them under its own umask.
 
 ### Consequences
 

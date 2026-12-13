@@ -58,7 +58,7 @@ The Formation home gets `rooms/` and `sessions/` when missing. Existing rooms an
 - Codex when `config.toml` has a `[plugins."formation@…"]` table;
 - Antigravity when `~/.gemini/config/plugins/formation` exists and the receipt has no Antigravity entry (an `agy plugin install` copy).
 
-The skip names the uninstall command that hands the provider to `init`.
+The skip names the uninstall command that hands the provider to `init`. These files are only read, never written, so a group- or other-writable one is read rather than refused. A registry that lists no `formation@…` plugin leaves its provider installable.
 
 ## 5. Update
 

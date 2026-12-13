@@ -376,6 +376,9 @@ fn merge_hooks(
 }
 
 /// Why a provider's Formation plugin makes `init` skip it, if it does.
+///
+/// The registries are read with [`scaffold::peek`]: `init` never writes them, and the provider
+/// creates them under its own umask, so a group-writable one is still read rather than refused.
 pub(super) fn plugin_installed(
     roots: &InitRoots,
     provider: HookProvider,
@@ -384,7 +387,7 @@ pub(super) fn plugin_installed(
     match provider {
         HookProvider::Claude => {
             let path = roots.claude.join("plugins").join("installed_plugins.json");
-            let Entry::File { bytes, .. } = scaffold::inspect(&path)? else {
+            let Entry::File { bytes, .. } = scaffold::peek(&path)? else {
                 return Ok(None);
             };
             let id = serde_json::from_slice::<Value>(&bytes)
@@ -401,7 +404,7 @@ pub(super) fn plugin_installed(
         }
         HookProvider::Codex => {
             let path = roots.codex.join("config.toml");
-            let Entry::File { bytes, .. } = scaffold::inspect(&path)? else {
+            let Entry::File { bytes, .. } = scaffold::peek(&path)? else {
                 return Ok(None);
             };
             let text = String::from_utf8_lossy(&bytes);
@@ -413,7 +416,7 @@ pub(super) fn plugin_installed(
             Ok(id.map(|id| plugin_reason(&id, "codex plugin remove")))
         }
         HookProvider::Antigravity => {
-            if owned || scaffold::inspect(&antigravity_plugin(roots))? == Entry::Missing {
+            if owned || scaffold::peek(&antigravity_plugin(roots))? == Entry::Missing {
                 return Ok(None);
             }
             Ok(Some(String::from(

@@ -230,6 +230,108 @@ fn init_skips_a_provider_with_the_plugin_installed() {
     assert!(!home.join(".claude/skills").exists());
 }
 
+/// A Formation plugin listed in a group-writable registry still skips its provider, and the
+/// provider beside it installs. Claude Code creates `installed_plugins.json` 0664 under a 002
+/// umask, and `init` only reads it, so the registry is left alone.
+#[test]
+fn init_skips_claude_plugin_listed_in_a_group_writable_registry() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    make_dir(&home.join(".claude"), 0o755);
+    make_dir(&home.join(".claude/plugins"), 0o755);
+    let registry = home.join(".claude/plugins/installed_plugins.json");
+    let contents = r#"{"version":2,"plugins":{"formation@formation-local":[]}}"#;
+    std::fs::write(&registry, contents).unwrap();
+    set_mode(&registry, 0o664);
+    make_dir(&home.join(".codex"), 0o755);
+
+    let report = init(&root, &[]);
+    let claude = provider(&report, "claude");
+    assert_eq!(claude["status"], "skipped", "{report}");
+    assert_eq!(
+        claude["reason"],
+        "the formation@formation-local plugin supplies the skill and hooks; \
+         uninstall it (`claude plugin uninstall formation@formation-local`) \
+         to let formation init manage them"
+    );
+    assert_eq!(
+        provider(&report, "codex")["status"],
+        "installed",
+        "{report}"
+    );
+    assert!(home.join(".codex/hooks.json").exists());
+    assert!(!home.join(".claude/skills").exists());
+    assert!(!home.join(".claude/settings.json").exists());
+    assert_eq!(std::fs::read_to_string(&registry).unwrap(), contents);
+}
+
+/// A group-writable registry that does not list Formation skips nothing: it is read only to
+/// detect the plugin, so Claude installs beside it.
+#[test]
+fn init_installs_claude_beside_a_group_writable_registry_without_formation() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    make_dir(&home.join(".claude"), 0o755);
+    make_dir(&home.join(".claude/plugins"), 0o755);
+    let registry = home.join(".claude/plugins/installed_plugins.json");
+    let contents = r#"{"version":2,"plugins":{"other@marketplace":[]}}"#;
+    std::fs::write(&registry, contents).unwrap();
+    set_mode(&registry, 0o664);
+
+    let report = init(&root, &[]);
+    assert_eq!(
+        provider(&report, "claude")["status"],
+        "installed",
+        "{report}"
+    );
+    assert!(home.join(".claude/skills/formation/SKILL.md").exists());
+    assert_eq!(std::fs::read_to_string(&registry).unwrap(), contents);
+}
+
+/// Codex's `config.toml` and Antigravity's plugin directory are read the same way: a
+/// group-writable one that holds Formation skips its provider with the plugin reason, and Claude
+/// installs beside them.
+#[test]
+fn init_skips_codex_and_antigravity_plugins_in_group_writable_paths() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    make_dir(&home.join(".claude"), 0o755);
+    make_dir(&home.join(".codex"), 0o755);
+    let config = home.join(".codex/config.toml");
+    let contents = "[plugins.\"formation@local\"]\nenabled = true\n";
+    std::fs::write(&config, contents).unwrap();
+    set_mode(&config, 0o664);
+    make_dir(&home.join(".gemini"), 0o755);
+    make_dir(&home.join(".gemini/config/plugins"), 0o755);
+    make_dir(&home.join(".gemini/config/plugins/formation"), 0o775);
+
+    let report = init(&root, &[]);
+    let codex = provider(&report, "codex");
+    assert_eq!(codex["status"], "skipped", "{report}");
+    assert_eq!(
+        codex["reason"],
+        "the formation@local plugin supplies the skill and hooks; \
+         uninstall it (`codex plugin remove formation@local`) to let formation init manage them"
+    );
+    let antigravity = provider(&report, "antigravity");
+    assert_eq!(antigravity["status"], "skipped", "{report}");
+    assert!(
+        antigravity["reason"]
+            .as_str()
+            .unwrap()
+            .contains("`agy plugin uninstall formation`"),
+        "{report}"
+    );
+    assert_eq!(
+        provider(&report, "claude")["status"],
+        "installed",
+        "{report}"
+    );
+    assert!(home.join(".claude/skills/formation/SKILL.md").exists());
+    assert!(!home.join(".codex/hooks.json").exists());
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), contents);
+}
+
 /// Create the directory `path` with exactly `mode`, so a fixture does not depend on the umask.
 fn make_dir(path: &Path, mode: u32) {
     std::fs::create_dir_all(path).unwrap();
