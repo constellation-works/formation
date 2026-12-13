@@ -1,208 +1,173 @@
 ---
 type: guide
-summary: Operator procedure for validating and publishing a Formation release from a reviewed commit.
+summary: Operator procedure for validating, publishing and promoting a Formation release from a reviewed commit.
 created_date: 2026-11-29
-updated_date: 2026-12-10
-last_validated: 2026-12-10
+updated_date: 2026-12-12
+last_validated: 2026-12-12
 ---
 
 # Releasing Formation
 
-To publish a release, validate the reviewed commit, push a version tag, publish the GitHub draft the tag creates, then publish the npm package.
+To ship a Formation release, land a preparation pull request on `agent-main`, push a version tag on its merged commit so CI verifies and automatically publishes the GitHub Release, publish the npm package, then promote the exact tagged commit to `main` through a merge-commit pull request.
 
-Each step below has one action and says what to check before you go on. The release steps are numbered 1 to 25 across three parts.
+Publication and promotion are separate operations. Each step below names one action and what to check before moving on.
 
 ## Contents
 
+- [Branches](#branches)
 - [Before you start](#before-you-start)
-- [Validate the candidate](#validate-the-candidate), steps 1 to 9
-- [Publish after confirmation](#publish-after-confirmation), steps 10 to 17
-- [Publish to npm](#publish-to-npm), steps 18 to 25
-- [Install](#install), for someone installing a release
+- [Prepare and validate the candidate](#prepare-and-validate-the-candidate)
+- [Tag and publish the GitHub release](#tag-and-publish-the-github-release)
+- [Publish to npm](#publish-to-npm)
+- [Promote to main](#promote-to-main)
+- [Install](#install)
+
+## Branches
+
+- `agent-main` is the development branch. Normal releases are prepared and tagged here.
+- `main` is the production branch. It receives only promotion merge commits from verified release tags (and documented hotfixes).
+- If `origin/main` does not exist yet on a repository that has shipped only from `agent-main`, a repository admin must bootstrap `origin/main` at the last released tag before the first promotion PR.
 
 ## Before you start
 
-Publication is an operator action. Preparing a release does not create a tag or a GitHub release.
+Tagging, npm publication and promotion merges are operator actions. Preparing a release PR does not create a tag, publish a release or modify `main`.
 
 Settle these before step 1:
 
 - Choose a version that no earlier release uses.
-- Identify the final reviewed commit on `agent-main` in the release handoff. Use that exact commit.
-- Confirm that commit and its CI before you tag it.
+- Land a preparation pull request into `agent-main` that updates the version files, `Cargo.lock` and [CHANGELOG.md](CHANGELOG.md), and confirm all required checks pass on its merged commit before tagging.
+- Confirm your npm publish access for `@orbit-tools` and GitHub permissions for tagging and merging into `main`.
 
 ### What this page cannot check
 
-The repository confirms the local manifests, the workflow wiring and the command behavior below. It cannot confirm four things, so check them at release time and record the result:
+The repository confirms the local manifests, workflow gating and command behavior below. Check four live facts at release time and record each result:
 
-- A commit's live CI result.
-- A commit's approval state.
-- Whether a release is already published.
-- Your access to the npm registry.
+- Live Linux and macOS CI on the merged preparation commit.
+- Approval state of the release preparation PR.
+- Whether the target tag or GitHub release already exists.
+- Live write access to the npm registry.
 
-## Validate the candidate
+## Prepare and validate the candidate
 
-1. Fetch `agent-main` and check out the exact reviewed commit. Check that `git status --short` prints nothing and that `git rev-parse HEAD` matches the approved SHA.
-2. Confirm that hosted CI is green on Linux and macOS for that SHA.
-3. Check that the proposed version appears in every file below. Resolve any discrepancy before you release.
+1. Open and merge the release preparation PR into `agent-main`. Confirm every version file below matches the release version and [CHANGELOG.md](CHANGELOG.md) contains a non-empty `## X.Y.Z - YYYY-MM-DD` section:
    - `Cargo.toml`
    - all three Formation entries in `Cargo.lock`: `formation`, `formation-core` and `formation-store`
    - `plugin/.claude-plugin/plugin.json`
    - `plugin/.codex-plugin/plugin.json`
    - `plugin/plugin.json`
    - `npm/package.json`
-4. Run the full gate. `CI=true` makes a missing tool fail instead of warn, and `STANDARDS_STRICT=1` makes missing vendored standards fail. Check that it exits 0.
+2. Confirm hosted CI is green on Linux and macOS for the merged preparation commit on `origin/agent-main`.
+3. Check out that exact merged commit cleanly (`git status --short` prints nothing; `git rev-parse HEAD` matches the merged PR commit).
+4. Run the full strict gate and check that it exits 0:
 
    ```sh
    CI=true STANDARDS_STRICT=1 make ci
    ```
 
-5. Build the release binary. Check that the build succeeds.
+5. Build the release binary and run isolated smoke checks (`--version`, `--help`, roster and mail) under a temporary `FORMATION_HOME`:
 
    ```sh
    cargo build --locked --release --bin formation
    ```
 
-6. Run `target/release/formation` in an isolated home and room, so it never touches your own. `FORMATION_HOME` sets the base directory, which defaults to `~/.formation`. Check four things: the binary version, the help output, the roster and mail.
-7. Verify the plugin manifests and check which provider hosts are available. Record every live check that you did not run.
-8. Verify the terminal behavior described in [terminal output](docs/design/terminal-output/4_decisions.md). It has five parts to check:
-   - the 80-column table
-   - stderr behavior
-   - both approved fixed-column exceptions
-   - omission notices
-   - complete JSON values
-9. Review the changelog and the compatibility disposition with the admiral. The changelog is [CHANGELOG.md](CHANGELOG.md).
+6. Verify the plugin manifests and terminal output contracts in [terminal output](docs/design/terminal-output/4_decisions.md) (80-column table, stderr behavior, approved fixed-column exceptions, omission notices and complete JSON values). Record any live host check not run.
+7. Review [CHANGELOG.md](CHANGELOG.md) and compatibility notes with the operator before tagging.
 
-## Publish after confirmation
+## Tag and publish the GitHub release
 
-Work from the same clean checkout, with the approved version and SHA.
+Work from the same clean checkout of the merged preparation commit. **Never move an existing tag, overwrite a published asset or republish an existing release.**
 
-**Never move an existing tag.** If the tag already exists, stop and resolve the collision with the admiral.
+8. Capture the merged preparation PR commit, confirm it is on `origin/agent-main`, create an annotated tag and push it:
 
-10. Create the tag, replacing `X.Y.Z` with the version. Check that it exists locally.
+   ```sh
+   release=$(gh pr view "<PR number>" --json state,mergeCommit --jq 'select(.state == "MERGED") | .mergeCommit.oid') &&
+   test -n "$release" &&
+   git fetch origin &&
+   git merge-base --is-ancestor "$release" origin/agent-main &&
+   git tag -a vX.Y.Z "$release" -m 'Formation vX.Y.Z' &&
+   git push origin vX.Y.Z
+   ```
 
-    ```sh
-    git tag -a vX.Y.Z -m 'Formation vX.Y.Z'
-    ```
+9. Wait for [release binaries](.github/workflows/release.yml) to turn green on the tag push. The workflow enforces every gate before making the release visible:
+   - `build` compiles all four native targets (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu`), verifies that `formation --version` matches the tag, writes `.sha256` sidecars and runs `scripts/test-install.sh` offline on every target.
+   - `publish` runs only on an authorized `v*` tag push in `constellation-works/formation` after all four builds succeed. Pull requests, branch pushes (including `main`) and manual `workflow_dispatch` runs never publish.
+   - `scripts/publish-release.sh` verifies all nine assets (`install.sh`, four binaries and four `.sha256` files), extracts `## X.Y.Z` from [CHANGELOG.md](CHANGELOG.md), stages and verifies all nine uploaded assets, then automatically publishes the GitHub Release (no manual draft step).
+   - `smoke-published` installs `vX.Y.Z` anonymously via `install.sh` on macOS and Ubuntu and verifies `formation --version`.
+10. **Retry safety:** If a tag workflow is re-run after the public release exists, `scripts/publish-release.sh` makes no writes. It verifies all nine published assets against the candidate digests and exits 0 if identical, or exits non-zero refusing to overwrite on any mismatch. Fix defects forward in a new patch release.
 
-11. Push the tag. This starts the [release workflow](.github/workflows/release.yml).
-
-    ```sh
-    git push origin vX.Y.Z
-    ```
-
-12. Wait for the workflow to build and smoke-test the installer on all four native targets. Check that all four are green:
-    - `aarch64-apple-darwin`
-    - `x86_64-apple-darwin`
-    - `aarch64-unknown-linux-gnu`
-    - `x86_64-unknown-linux-gnu`
-13. Open the GitHub draft the workflow created. Check that it holds `install.sh` and, for each target, one `formation-<target>` binary and one matching `.sha256` file. That is nine assets, eight of them binaries and checksums.
-14. Confirm that the tag resolves to the approved SHA. The command must print that SHA.
-
-    ```sh
-    git rev-parse 'vX.Y.Z^{commit}'
-    ```
-
-15. Download each binary and verify its SHA-256 against its `.sha256` file. The sidecar holds only the digest. The command prints `ok` for a matching pair.
-
-    ```sh
-    test "$(shasum -a 256 < formation-<target> | cut -d ' ' -f 1)" = "$(cat formation-<target>.sha256)" && echo ok
-    ```
-
-16. Replace the draft's generated notes with the version's section of [CHANGELOG.md](CHANGELOG.md). Review the draft, then publish it.
-17. Smoke-test `install.sh` from the published release, using a disposable install directory. Check that the installed binary reports the release version.
-
-    ```sh
-    FORMATION_INSTALL_DIR="$(mktemp -d)" sh install.sh vX.Y.Z
-    ```
-
-No Homebrew workflow or artifact exists in this checkout. This guide keeps Homebrew distribution deferred.
-
-npm follows the published release. Go on to [Publish to npm](#publish-to-npm).
+No Homebrew workflow or artifact exists in this checkout. Homebrew distribution remains deferred.
 
 ## Publish to npm
 
-The package `@orbit-tools/formation` is a proxy and carries no binary. Its postinstall downloads `formation-<target>` and `formation-<target>.sha256` from the GitHub Release whose tag is `v` plus the package version. It checks the digest and installs nothing on a mismatch, a missing asset or an unsupported platform.
+The package `@orbit-tools/formation` is a proxy carrying no binary. Its postinstall downloads `formation-<target>` and `formation-<target>.sha256` from the public GitHub Release for `v<version>`, verifies the SHA-256 digest and aborts on any mismatch, missing asset or unsupported platform.
 
-The package version is therefore the release tag, and a package version never installs any other release. Keep each npm version aligned with its published GitHub release.
+npm publication is a manual operator action. No CI job publishes to npm.
 
-### Before you publish
-
-npm publication is an operator action. No CI job publishes.
-
-- You need write access to the `@orbit-tools` scope. Be ready for any 2FA challenge the account sets.
-- The manifest sets `publishConfig.access` to `public` for the scoped package.
-- This checkout cannot verify account permissions or current npm 2FA requirements. Confirm them with the registry first.
-- Whether npm versions are immutable is registry policy, and this checkout cannot verify it. Confirm the current policy first.
-
-Do the steps in order, each after the previous one.
-
-### Check, then publish
-
-18. Confirm that the GitHub Release for the version is published, not a draft, and lists all eight binary and checksum assets. See [Publish after confirmation](#publish-after-confirmation). **npm must never be ahead of its release.**
-19. Work from a clean checkout of the reviewed commit. Confirm that `npm/package.json`, `Cargo.toml` and the tag agree.
-
-Steps 20 to 23 are the pre-publish checks. None of them publishes the package. Check that each one passes before you go on to step 24.
-
-20. Run the npm fixture tests.
+11. Confirm the GitHub Release for `vX.Y.Z` is public (not draft) with all nine verified assets. **npm must never be ahead of its public GitHub Release.**
+12. From a clean checkout of the tagged commit, run the offline npm pre-publish checks and verify each passes:
 
     ```sh
     npm test --prefix npm
-    ```
-
-21. Pack the candidate and drive it with a fixture binary.
-
-    ```sh
     scripts/smoke-npm-install.sh --local-package-check
-    ```
-
-22. Build the release binary, then drive it through the packed candidate.
-
-    ```sh
     cargo build --locked --release --bin formation
     scripts/smoke-npm-install.sh --local-binary-check target/release/formation
-    ```
-
-23. Rehearse the publish. Check that it lists the package files and publishes nothing.
-
-    ```sh
     (cd npm && npm publish --dry-run)
     ```
 
-24. **Live write: this is the first step that publishes to the npm registry.** Run it only after steps 20 to 23 pass. Publish from `npm/` as an authorized publisher. Complete any registry 2FA challenge if prompted.
+13. **Live write:** Publish from `npm/` as an authorized `@orbit-tools` publisher and complete any 2FA challenge:
 
     ```sh
     (cd npm && npm publish)
     ```
 
-### Smoke the published package
+14. In GitHub Actions, run **smoke npm install** (`workflow_dispatch`) with `version` set to `X.Y.Z`. Confirm all four platform jobs (macOS and Linux, arm64 and x86_64) pass. If the smoke is red, deprecate the broken version with `npm deprecate` and fix forward in a new patch release.
 
-25. In GitHub, open Actions, then `smoke npm install`, then **Run workflow**. Enter the version in `version`, as `MAJOR.MINOR.PATCH`, for example `0.1.0`. Check that every job is green.
+## Promote to main
 
-The job installs the published package on four runners: macOS and Linux, arm64 and x86_64. On each it checks three things:
+After the release workflow is green, promote the exact tagged commit to `main` via a pull request merged with a merge commit. Never promote the moving `agent-main` tip and never push directly to `main`.
 
-- the binary version
-- the binary's SHA-256 against the release sidecar
-- a roster check
+15. Run the pre-promotion gate against `origin` and push the exact tagged commit to `promote/vX.Y.Z`:
 
-This first live smoke must be green.
+    ```sh
+    git fetch origin &&
+    tag=vX.Y.Z &&
+    scripts/check-promotion.sh pre "$tag" &&
+    release=$(git rev-parse --verify "refs/tags/${tag}^{commit}") &&
+    git push origin "${release}:refs/heads/promote/${tag}"
+    ```
 
-Run it only after you publish. An earlier run cannot find the package version. Tags and schedules never trigger it. Pull requests run a separate local fixture job instead.
+    The gate checks that the tag is an ancestor of `origin/agent-main`, that merging `origin/main` with the tag has zero conflicts, and that the resulting merge tree equals the tagged tree byte for byte. If it fails, stop: inspect any conflict or unreconciled change on `origin/main` before pushing.
 
-### If the smoke is red
+16. Open the promotion PR and have an operator merge it using **Create a merge commit** (never squash or rebase, which drop the tagged commit as second parent):
 
-If the registry will not replace a published version, fix forward with a patch release. Use `npm deprecate` for a broken version.
+    ```sh
+    gh pr create --base main --head "promote/${tag}" \
+      --title "Promote ${tag} to main" \
+      --body "Promote verified release tag ${tag} to main via merge commit."
+    ```
 
-Pull-request changes under `npm/` already run the fixture tests and the local package check.
+17. Immediately after the PR merges, verify `origin/main` in the same session:
+
+    ```sh
+    git fetch origin &&
+    scripts/check-promotion.sh post "$tag"
+    ```
+
+    This confirms that `origin/main^2` is the exact tagged commit, that it is an ancestor of `origin/agent-main`, and that `origin/main`'s tree matches the tag with zero diff.
+
+### Promoting the first release after a hotfix
+
+When a prior hotfix landed on `main`, `git merge-tree` can conflict on version files, `Cargo.lock` or `CHANGELOG.md` even after back-porting the hotfix to `agent-main`. Confirm with `git merge-tree --write-tree --name-only origin/main "$release"` and `git diff --no-renames --name-only "$release" "$tree"` that only version files, lockfiles and `CHANGELOG.md` differ and the tag already includes the hotfix notes. Build `promote/${tag}` from the tag using `git merge -s ours origin/main`, confirm `git diff --quiet "$release" HEAD`, open the merge-commit PR, and verify afterwards with `scripts/check-promotion.sh post "$tag" --after-hotfix` (checking `origin/main^2^1`). Stop and back-port first if any other file differs.
 
 ## Install
 
-This part is for someone installing a release, not for the operator publishing it. There are three routes.
+This part is for someone installing a release, not for the operator publishing it.
 
 ### From a checkout, with the plugins
 
 1. Clone the repository and check out the release tag, such as `vX.Y.Z`.
 2. Have Rust 1.89 or newer, Git, Make, jq, Codex and Claude Code available.
-3. Run `make update-plugins`. It builds the locked release CLI and installs the Claude and Codex plugins. It also installs the Antigravity plugin when `agy` is on `PATH`.
+3. Run `make update-plugins`. It builds the locked release CLI and installs the Claude and Codex plugins (and Antigravity when `agy` is on `PATH`).
 4. Keep the checkout in place, and open new client chats to load the hooks.
 
 See [usage](docs/usage.md#plugin-package) for provider requirements and limits.
