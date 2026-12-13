@@ -6,9 +6,13 @@ on:
       - '.github/workflows/release.yml'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'CHANGELOG.md'
       - 'crates/**'
       - 'install.sh'
       - 'scripts/test-install.sh'
+      - 'scripts/publish-release.sh'
+      - 'scripts/check-promotion.sh'
+      - 'scripts/test-release.sh'
   workflow_dispatch:
   push:
     tags:
@@ -22,7 +26,7 @@ concurrency:
   # older one, queued or in progress. Every other run (a tag push, a
   # manual run) gets its own group from the run id, so a release run is
   # never cancelled and never waits on another run because of this group.
-  # (The draft job keeps its own group below.)
+  # (The publish job keeps its own tag-scoped group below.)
   group: ${{ github.event_name == 'pull_request' &&
     format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) ||
     format('{0}-run-{1}', github.workflow, github.run_id) }}
@@ -60,9 +64,15 @@ jobs:
           cargo build --locked --release --bin formation --target "$RELEASE_TARGET"
           binary="target/$RELEASE_TARGET/release/formation"
           version=$("$binary" --version)
-          if [[ "$GITHUB_REF_TYPE" == tag && "v${version#formation }" != "$GITHUB_REF_NAME" ]]; then
-            echo "Tag $GITHUB_REF_NAME does not match $version" >&2
-            exit 1
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+              echo "Tag $GITHUB_REF_NAME is not a valid release tag" >&2
+              exit 1
+            fi
+            if [[ "v${version#formation }" != "$GITHUB_REF_NAME" ]]; then
+              echo "Tag $GITHUB_REF_NAME does not match $version" >&2
+              exit 1
+            fi
           fi
           mkdir dist
           asset="formation-$RELEASE_TARGET"
@@ -75,8 +85,8 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  draft:
-    name: Draft GitHub release
+  publish:
+    name: Publish GitHub release
     if: github.ref_type == 'tag' && github.event_name == 'push' && github.repository == 'constellation-works/formation'
     needs: build
     runs-on: ubuntu-22.04
@@ -93,18 +103,37 @@ jobs:
           pattern: binary-*
           path: dist
           merge-multiple: true
-      - name: Attach the installer and verified binaries
+      - name: Verify and publish GitHub release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          assets=(install.sh)
-          for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
-            binary="dist/formation-$target"
-            digest=$(sha256sum < "$binary" | cut -d ' ' -f 1)
-            test "$digest" = "$(cat "$binary.sha256")"
-            assets+=("$binary" "$binary.sha256")
-          done
-          gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag --draft \
-            --title "Formation $GITHUB_REF_NAME" --generate-notes
+          sh scripts/publish-release.sh "$GITHUB_REF_NAME" dist CHANGELOG.md install.sh "$GITHUB_REPOSITORY"
+
+  smoke-published:
+    name: Smoke published installer (${{ matrix.runner }})
+    if: github.ref_type == 'tag' && github.event_name == 'push' && github.repository == 'constellation-works/formation'
+    needs: publish
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        runner:
+          - macos-15
+          - ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install from published GitHub release
+        shell: bash
+        run: |
+          set -euo pipefail
+          install_dir="$RUNNER_TEMP/formation-smoke/bin"
+          FORMATION_INSTALL_DIR="$install_dir" sh install.sh "$GITHUB_REF_NAME"
+          installed_version=$("$install_dir/formation" --version)
+          test "$installed_version" = "formation ${GITHUB_REF_NAME#v}"

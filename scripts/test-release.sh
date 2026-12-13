@@ -1,0 +1,598 @@
+#!/usr/bin/env bash
+# Offline verification of Formation's release workflow, publication retry safety,
+# and post-release main promotion checks (STD-16 R1-R10). Makes no network calls
+# and performs no live GitHub Release, tag, npm or main mutations.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+workflow="${1:-$root/.github/workflows/release.yml}"
+
+python3 -I - "$workflow" "$root" <<'PY'
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+workflow_path = sys.argv[1]
+repo_root = sys.argv[2]
+workflow_text = open(workflow_path, encoding="utf-8").read()
+
+EXPECTED_TARGETS = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-gnu",
+]
+
+
+def top_section(text, name):
+    lines = text.splitlines()
+    start = next((i for i, l in enumerate(lines) if l == f"{name}:"), None)
+    if start is None:
+        sys.exit(f"workflow has no top-level {name}: section")
+    out = []
+    for line in lines[start + 1:]:
+        if line and not line[0].isspace() and not line.startswith("#"):
+            break
+        out.append(line)
+    return out
+
+
+def job_block(text, job):
+    lines = text.splitlines()
+    start = next((i for i, l in enumerate(lines) if l == f"  {job}:"), None)
+    if start is None:
+        sys.exit(f"workflow has no job {job!r}")
+    block = []
+    for line in lines[start + 1:]:
+        if re.match(r"  \S", line):
+            break
+        block.append(line)
+    return block
+
+
+def job_condition(block, job_name):
+    for line in block:
+        m = re.match(r"    if:\s*(.*)$", line)
+        if m:
+            value = m.group(1).strip()
+            m2 = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", value)
+            return m2.group(1) if m2 else value
+    sys.exit(f"{job_name} job has no if: condition")
+
+
+def eval_simple_and_eq(expr, ctx):
+    parts = [p.strip() for p in expr.split("&&")]
+    for part in parts:
+        m = re.fullmatch(r"([A-Za-z_][\w.-]*)\s*==\s*'([^']*)'", part)
+        if not m:
+            sys.exit(f"unexpected publish condition term: {part!r}")
+        key, expected = m.group(1), m.group(2)
+        if ctx.get(key) != expected:
+            return False
+    return True
+
+
+# ---------------------------------------------------------------------------
+# 1. Workflow triggers, targets, permissions, and publish guard (STD-16 R2-R6)
+# ---------------------------------------------------------------------------
+on_block = "\n".join(top_section(workflow_text, "on"))
+if re.search(r"^\s+branches:", on_block, re.M):
+    sys.exit("release.yml must never trigger push on branches (including main)")
+if not re.search(r"^\s+tags:\s*\n\s+-\s+'v\*'", on_block, re.M):
+    sys.exit("release.yml must trigger push on v* tags")
+
+perms_block = "\n".join(top_section(workflow_text, "permissions"))
+if not re.search(r"^\s+contents:\s*read\b", perms_block, re.M):
+    sys.exit("release.yml top-level permissions must stay contents: read")
+
+build_block = "\n".join(job_block(workflow_text, "build"))
+for target in EXPECTED_TARGETS:
+    if f"target: {target}" not in build_block:
+        sys.exit(f"build job missing required target {target}")
+if "scripts/test-install.sh" not in build_block:
+    sys.exit("build job must run offline installer smoke test scripts/test-install.sh")
+if 'if [[ "v${version#formation }" != "$GITHUB_REF_NAME" ]]; then' not in build_block:
+    sys.exit("build job must verify packaged binary version matches pushed tag")
+
+if re.search(r"^  draft:", workflow_text, re.M):
+    sys.exit("release.yml must not keep a manual draft-only job (STD-16 R6)")
+
+publish_lines = job_block(workflow_text, "publish")
+publish_block = "\n".join(publish_lines)
+if not any(re.fullmatch(r"\s*needs:\s*build\s*", l) for l in publish_lines):
+    sys.exit("publish job must require needs: build")
+if "scripts/publish-release.sh" not in publish_block:
+    sys.exit("publish job must invoke scripts/publish-release.sh")
+if not re.search(r"^\s+contents:\s*write\b", publish_block, re.M):
+    sys.exit("publish job must request contents: write")
+
+publish_cond = job_condition(publish_lines, "publish")
+trigger_cases = [
+    ({"github.ref_type": "tag", "github.event_name": "push", "github.repository": "constellation-works/formation"}, True, "authorized v* tag push"),
+    ({"github.ref_type": "branch", "github.event_name": "push", "github.repository": "constellation-works/formation"}, False, "branch push (main or agent-main)"),
+    ({"github.ref_type": "branch", "github.event_name": "pull_request", "github.repository": "constellation-works/formation"}, False, "pull request"),
+    ({"github.ref_type": "tag", "github.event_name": "pull_request", "github.repository": "constellation-works/formation"}, False, "pull request even with tag ref_type"),
+    ({"github.ref_type": "branch", "github.event_name": "workflow_dispatch", "github.repository": "constellation-works/formation"}, False, "manual workflow_dispatch on branch"),
+    ({"github.ref_type": "tag", "github.event_name": "workflow_dispatch", "github.repository": "constellation-works/formation"}, False, "manual workflow_dispatch on tag"),
+    ({"github.ref_type": "tag", "github.event_name": "push", "github.repository": "fork-owner/formation"}, False, "tag push on a fork"),
+]
+for ctx, expected, label in trigger_cases:
+    actual = eval_simple_and_eq(publish_cond, ctx)
+    if actual != expected:
+        sys.exit(f"publish condition mismatch for {label}: expected {expected}, got {actual}")
+
+smoke_lines = job_block(workflow_text, "smoke-published")
+if not any(re.fullmatch(r"\s*needs:\s*publish\s*", l) for l in smoke_lines):
+    sys.exit("smoke-published job must require needs: publish")
+smoke_cond = job_condition(smoke_lines, "smoke-published")
+for ctx, expected, label in trigger_cases:
+    if eval_simple_and_eq(smoke_cond, ctx) != expected:
+        sys.exit(f"smoke-published condition mismatch for {label}")
+
+print(f"release workflow triggers & guards: {len(trigger_cases)} cases passed")
+
+# ---------------------------------------------------------------------------
+# 2. publish-release.sh offline verification with fake gh CLI (STD-16 R4-R7)
+# ---------------------------------------------------------------------------
+scratch_root = os.path.join(repo_root, ".orbit", "tmp")
+os.makedirs(scratch_root, exist_ok=True)
+scratch = tempfile.mkdtemp(prefix="release-test-", dir=scratch_root)
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def write_file(path, content, binary=False):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    mode = "wb" if binary else "w"
+    with open(path, mode, encoding=None if binary else "utf-8") as fh:
+        fh.write(content)
+
+
+def make_candidate(base_dir, version="0.5.0", seed="v1"):
+    dist = os.path.join(base_dir, "dist")
+    os.makedirs(dist, exist_ok=True)
+    installer = os.path.join(base_dir, "install.sh")
+    write_file(installer, f"#!/bin/sh\necho installer {version} {seed}\n")
+    for target in EXPECTED_TARGETS:
+        payload = f"binary:{target}:{version}:{seed}\n".encode("utf-8")
+        bin_path = os.path.join(dist, f"formation-{target}")
+        write_file(bin_path, payload, binary=True)
+        write_file(f"{bin_path}.sha256", sha256_bytes(payload) + "\n")
+    changelog = os.path.join(base_dir, "CHANGELOG.md")
+    write_file(
+        changelog,
+        "# Changelog\n\n"
+        "## Unreleased\n\n"
+        f"## {version} - 2026-12-12\n\n"
+        "### Added\n\n"
+        f"- Automated release for {version}.\n\n"
+        "## 0.4.0 - 2026-12-12\n\n"
+        "- Older notes.\n",
+    )
+    return dist, changelog, installer
+
+
+FAKE_GH = r"""#!/usr/bin/env python3
+import json
+import os
+import shutil
+import sys
+
+state_dir = os.environ["FAKE_GH_STATE"]
+log_path = os.path.join(state_dir, "calls.log")
+os.makedirs(state_dir, exist_ok=True)
+with open(log_path, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps(sys.argv[1:]) + "\n")
+
+args = sys.argv[1:]
+if len(args) < 3 or args[0] != "release":
+    sys.exit(f"unexpected gh invocation: {args}")
+
+sub = args[1]
+tag = args[2]
+rel_dir = os.path.join(state_dir, "releases", tag)
+meta_path = os.path.join(rel_dir, "meta.json")
+assets_dir = os.path.join(rel_dir, "assets")
+
+
+def fail_not_found():
+    print("release not found", file=sys.stderr)
+    sys.exit(1)
+
+
+if sub == "view":
+    if not os.path.exists(meta_path):
+        fail_not_found()
+    meta = json.load(open(meta_path, encoding="utf-8"))
+    print(json.dumps({"isDraft": meta["isDraft"], "assets": [{"name": n} for n in sorted(meta["assets"])]}))
+    sys.exit(0)
+
+if sub == "download":
+    if not os.path.exists(meta_path):
+        fail_not_found()
+    out_dir = "."
+    i = 3
+    while i < len(args):
+        if args[i] == "--dir":
+            out_dir = args[i + 1]
+            i += 2
+        elif args[i] == "--repo":
+            i += 2
+        else:
+            i += 1
+    os.makedirs(out_dir, exist_ok=True)
+    for name in os.listdir(assets_dir):
+        shutil.copy2(os.path.join(assets_dir, name), os.path.join(out_dir, name))
+    sys.exit(0)
+
+if sub == "create":
+    if os.path.exists(meta_path):
+        print("release already exists", file=sys.stderr)
+        sys.exit(1)
+    is_draft = False
+    is_prerelease = False
+    title = ""
+    notes = ""
+    verify_tag = False
+    files = []
+    i = 3
+    while i < len(args):
+        a = args[i]
+        if a == "--draft":
+            is_draft = True
+            i += 1
+        elif a == "--prerelease":
+            is_prerelease = True
+            i += 1
+        elif a == "--verify-tag":
+            verify_tag = True
+            i += 1
+        elif a in ("--repo", "--title", "--notes-file"):
+            val = args[i + 1]
+            if a == "--title":
+                title = val
+            elif a == "--notes-file":
+                notes = open(val, encoding="utf-8").read()
+            i += 2
+        else:
+            files.append(a)
+            i += 1
+    if not verify_tag:
+        print("missing --verify-tag", file=sys.stderr)
+        sys.exit(1)
+    os.makedirs(assets_dir, exist_ok=True)
+    names = []
+    for f in files:
+        name = os.path.basename(f)
+        shutil.copy2(f, os.path.join(assets_dir, name))
+        names.append(name)
+    meta = {
+        "tag": tag,
+        "title": title,
+        "notes": notes,
+        "isDraft": is_draft,
+        "isPrerelease": is_prerelease,
+        "isLatest": None,
+        "assets": sorted(names),
+    }
+    json.dump(meta, open(meta_path, "w", encoding="utf-8"))
+    sys.exit(0)
+
+if sub == "edit":
+    if not os.path.exists(meta_path):
+        fail_not_found()
+    meta = json.load(open(meta_path, encoding="utf-8"))
+    i = 3
+    while i < len(args):
+        a = args[i]
+        if a == "--draft=false":
+            meta["isDraft"] = False
+            i += 1
+        elif a == "--draft=true" or a == "--draft":
+            meta["isDraft"] = True
+            i += 1
+        elif a == "--latest":
+            meta["isLatest"] = True
+            i += 1
+        elif a == "--latest=false":
+            meta["isLatest"] = False
+            i += 1
+        elif a == "--prerelease":
+            meta["isPrerelease"] = True
+            i += 1
+        elif a == "--repo":
+            i += 2
+        else:
+            sys.exit(f"unexpected edit flag: {a}")
+    json.dump(meta, open(meta_path, "w", encoding="utf-8"))
+    sys.exit(0)
+
+sys.exit(f"unsupported gh release subcommand: {sub}")
+"""
+
+
+def run_publish(bin_dir, state_dir, tag, dist, changelog, installer):
+    env = dict(os.environ)
+    env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+    env["FAKE_GH_STATE"] = state_dir
+    return subprocess.run(
+        [
+            "sh",
+            os.path.join(repo_root, "scripts", "publish-release.sh"),
+            tag,
+            dist,
+            changelog,
+            installer,
+            "constellation-works/formation",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+
+def read_calls(state_dir):
+    log_path = os.path.join(state_dir, "calls.log")
+    if not os.path.exists(log_path):
+        return []
+    return [json.loads(line) for line in open(log_path, encoding="utf-8") if line.strip()]
+
+
+def mutating_calls(calls):
+    return [c for c in calls if len(c) >= 2 and c[0] == "release" and c[1] not in ("view", "download")]
+
+
+try:
+    bin_dir = os.path.join(scratch, "bin")
+    os.makedirs(bin_dir)
+    gh_path = os.path.join(bin_dir, "gh")
+    write_file(gh_path, FAKE_GH)
+    os.chmod(gh_path, os.stat(gh_path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    # Case 2a: Fresh stable tag publishes automatically with 9 assets and CHANGELOG notes (R4-R6).
+    c1 = os.path.join(scratch, "pub-fresh")
+    s1 = os.path.join(c1, "gh-state")
+    dist1, chg1, inst1 = make_candidate(c1, "0.5.0", "fresh")
+    res = run_publish(bin_dir, s1, "v0.5.0", dist1, chg1, inst1)
+    if res.returncode != 0:
+        sys.exit(f"fresh publish failed: {res.stderr}")
+    meta = json.load(open(os.path.join(s1, "releases", "v0.5.0", "meta.json"), encoding="utf-8"))
+    assert meta["isDraft"] is False, "release must be published automatically (not left draft)"
+    assert meta["isLatest"] is True, "stable release must be marked latest"
+    assert meta["isPrerelease"] is False
+    assert meta["title"] == "Formation v0.5.0"
+    assert "Automated release for 0.5.0." in meta["notes"]
+    assert "Older notes." not in meta["notes"], "adjacent changelog section leaked into notes"
+    assert len(meta["assets"]) == 9, f"expected 9 assets, got {len(meta['assets'])}"
+
+    # Case 2b: Retry against identical public release makes ZERO mutating calls and exits 0 (R7).
+    before = len(read_calls(s1))
+    res_retry = run_publish(bin_dir, s1, "v0.5.0", dist1, chg1, inst1)
+    if res_retry.returncode != 0:
+        sys.exit(f"identical retry failed: {res_retry.stderr}")
+    retry_calls = read_calls(s1)[before:]
+    assert not mutating_calls(retry_calls), f"identical retry must not mutate release: {retry_calls}"
+
+    # Case 2c: Retry against public release with different bytes makes ZERO writes and exits non-zero (R7).
+    c1_diff = os.path.join(scratch, "pub-diff")
+    dist_diff, chg_diff, inst_diff = make_candidate(c1_diff, "0.5.0", "different-build")
+    before = len(read_calls(s1))
+    res_diff = run_publish(bin_dir, s1, "v0.5.0", dist_diff, chg_diff, inst_diff)
+    assert res_diff.returncode != 0, "retry with differing bytes must fail"
+    assert "refusing to overwrite" in res_diff.stderr
+    assert not mutating_calls(read_calls(s1)[before:]), "differing retry must never write"
+
+    # Case 2d: Retry against public release with missing asset makes ZERO writes and exits non-zero (R7).
+    meta_missing = json.load(open(os.path.join(s1, "releases", "v0.5.0", "meta.json"), encoding="utf-8"))
+    meta_missing["assets"].remove("install.sh")
+    json.dump(meta_missing, open(os.path.join(s1, "releases", "v0.5.0", "meta.json"), "w", encoding="utf-8"))
+    before = len(read_calls(s1))
+    res_missing_pub = run_publish(bin_dir, s1, "v0.5.0", dist1, chg1, inst1)
+    assert res_missing_pub.returncode != 0, "incomplete public release retry must fail"
+    assert not mutating_calls(read_calls(s1)[before:]), "incomplete public retry must never write"
+
+    # Case 2e: Existing draft release is refused without overwriting.
+    c_draft = os.path.join(scratch, "pub-draft")
+    s_draft = os.path.join(c_draft, "gh-state")
+    dist_d, chg_d, inst_d = make_candidate(c_draft, "0.5.1", "d")
+    os.makedirs(os.path.join(s_draft, "releases", "v0.5.1", "assets"))
+    json.dump(
+        {"isDraft": True, "assets": []},
+        open(os.path.join(s_draft, "releases", "v0.5.1", "meta.json"), "w", encoding="utf-8"),
+    )
+    res_draft = run_publish(bin_dir, s_draft, "v0.5.1", dist_d, chg_d, inst_d)
+    assert res_draft.returncode != 0 and "draft release already exists" in res_draft.stderr
+    assert not mutating_calls(read_calls(s_draft)), "existing draft must not be mutated"
+
+    # Case 2f: Prerelease publishes with --prerelease and --latest=false.
+    c_pre = os.path.join(scratch, "pub-pre")
+    s_pre = os.path.join(c_pre, "gh-state")
+    dist_p, chg_p, inst_p = make_candidate(c_pre, "0.6.0-rc.1", "pre")
+    res_pre = run_publish(bin_dir, s_pre, "v0.6.0-rc.1", dist_p, chg_p, inst_p)
+    assert res_pre.returncode == 0, f"prerelease publish failed: {res_pre.stderr}"
+    meta_pre = json.load(open(os.path.join(s_pre, "releases", "v0.6.0-rc.1", "meta.json"), encoding="utf-8"))
+    assert meta_pre["isDraft"] is False and meta_pre["isPrerelease"] is True and meta_pre["isLatest"] is False
+
+    # Case 2g: Missing CHANGELOG section or checksum mismatch fails before any gh call.
+    c_bad = os.path.join(scratch, "pub-bad")
+    s_bad = os.path.join(c_bad, "gh-state")
+    dist_b, chg_b, inst_b = make_candidate(c_bad, "0.5.0", "bad")
+    res_no_notes = run_publish(bin_dir, s_bad, "v0.9.9", dist_b, chg_b, inst_b)
+    assert res_no_notes.returncode != 0 and "no section for version 0.9.9" in res_no_notes.stderr
+    assert read_calls(s_bad) == [], "missing changelog must fail before gh calls"
+
+    write_file(os.path.join(dist_b, "formation-aarch64-apple-darwin.sha256"), "0" * 64 + "\n")
+    res_bad_sha = run_publish(bin_dir, s_bad, "v0.5.0", dist_b, chg_b, inst_b)
+    assert res_bad_sha.returncode != 0 and "SHA-256 mismatch" in res_bad_sha.stderr
+    assert read_calls(s_bad) == [], "checksum mismatch must fail before gh calls"
+
+    c_miss = os.path.join(scratch, "pub-miss")
+    s_miss = os.path.join(c_miss, "gh-state")
+    dist_m, chg_m, inst_m = make_candidate(c_miss, "0.5.0", "miss")
+    os.remove(os.path.join(dist_m, "formation-x86_64-unknown-linux-gnu"))
+    res_missing_bin = run_publish(bin_dir, s_miss, "v0.5.0", dist_m, chg_m, inst_m)
+    assert res_missing_bin.returncode != 0 and "missing required binary" in res_missing_bin.stderr
+    assert read_calls(s_miss) == [], "missing binary must fail before gh calls"
+
+    print("publish-release.sh verification & retry safety: 9 cases passed")
+
+    # -----------------------------------------------------------------------
+    # 3. check-promotion.sh tests on real isolated Git repos (STD-16 R8-R10)
+    # -----------------------------------------------------------------------
+    GIT_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    GIT_ENV.update(
+        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_AUTHOR_NAME="fixture",
+        GIT_AUTHOR_EMAIL="fixture@example.invalid",
+        GIT_COMMITTER_NAME="fixture",
+        GIT_COMMITTER_EMAIL="fixture@example.invalid",
+    )
+
+    def git(cwd, *args):
+        done = subprocess.run(["git", *args], cwd=cwd, env=GIT_ENV, capture_output=True, text=True)
+        if done.returncode:
+            sys.exit(f"git {' '.join(args)} failed in {cwd}: {done.stderr.strip()}")
+        return done.stdout.strip()
+
+    def run_promo(cwd, *args):
+        return subprocess.run(
+            ["sh", os.path.join(repo_root, "scripts", "check-promotion.sh"), *args],
+            cwd=cwd,
+            env=GIT_ENV,
+            capture_output=True,
+            text=True,
+        )
+
+    def setup_repo(name, with_main=True):
+        base = os.path.join(scratch, f"git-{name}")
+        work = os.path.join(base, "work")
+        os.makedirs(work)
+        git(base, "init", "-q", "--bare", "origin.git")
+        git(work, "init", "-q", "-b", "agent-main")
+        write_file(os.path.join(work, "version.txt"), "0.4.0\n")
+        write_file(os.path.join(work, "app.txt"), "v1\n")
+        git(work, "add", "-A")
+        git(work, "commit", "-q", "-m", "v0.4.0")
+        git(work, "remote", "add", "origin", os.path.join(base, "origin.git"))
+        git(work, "push", "-q", "origin", "agent-main")
+        if with_main:
+            git(work, "push", "-q", "origin", "agent-main:refs/heads/main")
+            git(work, "fetch", "-q", "origin")
+        return work
+
+    # Case 3a: Happy path with extra unshipped commit on agent-main after tag (R8-R10).
+    w_ok = setup_repo("ok")
+    write_file(os.path.join(w_ok, "version.txt"), "0.5.0\n")
+    git(w_ok, "add", "-A")
+    git(w_ok, "commit", "-q", "-m", "prepare v0.5.0")
+    tag_sha = git(w_ok, "rev-parse", "HEAD")
+    git(w_ok, "tag", "-a", "v0.5.0", tag_sha, "-m", "Formation v0.5.0")
+    # Advance agent-main past the tag; promotion must still promote exact tag_sha.
+    write_file(os.path.join(w_ok, "wip.txt"), "unshipped\n")
+    git(w_ok, "add", "-A")
+    git(w_ok, "commit", "-q", "-m", "post-release wip")
+    git(w_ok, "push", "-q", "origin", "agent-main")
+    git(w_ok, "fetch", "-q", "origin")
+
+    r_pre = run_promo(w_ok, "pre", "v0.5.0")
+    assert r_pre.returncode == 0, f"happy-path pre failed: {r_pre.stderr}"
+    # Simulate merge-commit PR of promote/v0.5.0 into main.
+    git(w_ok, "checkout", "-q", "-b", "main-sim", "origin/main")
+    git(w_ok, "merge", "-q", "--no-ff", tag_sha, "-m", "Merge pull request: promote v0.5.0")
+    git(w_ok, "push", "-q", "origin", "HEAD:refs/heads/main")
+    git(w_ok, "fetch", "-q", "origin")
+    r_post = run_promo(w_ok, "post", "v0.5.0")
+    assert r_post.returncode == 0 and f"promoted {tag_sha}" in r_post.stdout, f"happy-path post failed: {r_post.stderr}"
+
+    # Case 3b: Squash merge into main is rejected by post check (R10).
+    w_sq = setup_repo("squash")
+    write_file(os.path.join(w_sq, "version.txt"), "0.5.0\n")
+    git(w_sq, "add", "-A")
+    git(w_sq, "commit", "-q", "-m", "prepare v0.5.0")
+    sq_tag = git(w_sq, "rev-parse", "HEAD")
+    git(w_sq, "tag", "-a", "v0.5.0", sq_tag, "-m", "Formation v0.5.0")
+    git(w_sq, "push", "-q", "origin", "agent-main")
+    git(w_sq, "checkout", "-q", "-b", "main-sq", "origin/main")
+    git(w_sq, "merge", "-q", "--squash", sq_tag)
+    git(w_sq, "commit", "-q", "-m", "squashed promotion")
+    git(w_sq, "push", "-q", "origin", "HEAD:refs/heads/main")
+    git(w_sq, "fetch", "-q", "origin")
+    r_sq = run_promo(w_sq, "post", "v0.5.0")
+    assert r_sq.returncode != 0 and "not a promotion merge commit" in r_sq.stderr
+
+    # Case 3c: Tag not on agent-main is rejected by pre check (R8).
+    w_off = setup_repo("off-branch")
+    git(w_off, "checkout", "-q", "-b", "side")
+    write_file(os.path.join(w_off, "side.txt"), "off agent-main\n")
+    git(w_off, "add", "-A")
+    git(w_off, "commit", "-q", "-m", "side commit")
+    git(w_off, "tag", "-a", "v0.5.0", "HEAD", "-m", "side tag")
+    r_off = run_promo(w_off, "pre", "v0.5.0")
+    assert r_off.returncode != 0 and "not an ancestor of origin/agent-main" in r_off.stderr
+
+    # Case 3d: Unreconciled clean hotfix on main causes tree mismatch and is rejected (R9).
+    w_drift = setup_repo("main-drift")
+    git(w_drift, "checkout", "-q", "-b", "hotfix-main", "origin/main")
+    write_file(os.path.join(w_drift, "hotfix-only.txt"), "unbackported\n")
+    git(w_drift, "add", "-A")
+    git(w_drift, "commit", "-q", "-m", "hotfix on main only")
+    git(w_drift, "push", "-q", "origin", "HEAD:refs/heads/main")
+    git(w_drift, "checkout", "-q", "agent-main")
+    write_file(os.path.join(w_drift, "version.txt"), "0.5.0\n")
+    git(w_drift, "add", "-A")
+    git(w_drift, "commit", "-q", "-m", "prepare v0.5.0")
+    git(w_drift, "tag", "-a", "v0.5.0", "HEAD", "-m", "Formation v0.5.0")
+    git(w_drift, "push", "-q", "origin", "agent-main")
+    git(w_drift, "fetch", "-q", "origin")
+    r_drift = run_promo(w_drift, "pre", "v0.5.0")
+    assert r_drift.returncode != 0 and "differs from v0.5.0 tree" in r_drift.stderr
+
+    # Case 3e: Conflicting change on main is rejected by pre check (R9).
+    w_conf = setup_repo("main-conflict")
+    git(w_conf, "checkout", "-q", "-b", "hotfix-conf", "origin/main")
+    write_file(os.path.join(w_conf, "version.txt"), "0.4.1\n")
+    git(w_conf, "add", "-A")
+    git(w_conf, "commit", "-q", "-m", "hotfix 0.4.1")
+    git(w_conf, "push", "-q", "origin", "HEAD:refs/heads/main")
+    git(w_conf, "checkout", "-q", "agent-main")
+    write_file(os.path.join(w_conf, "version.txt"), "0.5.0\n")
+    git(w_conf, "add", "-A")
+    git(w_conf, "commit", "-q", "-m", "prepare v0.5.0")
+    conf_tag = git(w_conf, "rev-parse", "HEAD")
+    git(w_conf, "tag", "-a", "v0.5.0", conf_tag, "-m", "Formation v0.5.0")
+    git(w_conf, "push", "-q", "origin", "agent-main")
+    git(w_conf, "fetch", "-q", "origin")
+    r_conf = run_promo(w_conf, "pre", "v0.5.0")
+    assert r_conf.returncode != 0 and "failed or conflicted" in r_conf.stderr
+
+    # Case 3f: First promotion after hotfix using ours-merge verified with --after-hotfix.
+    git(w_conf, "checkout", "-q", "-b", "promote/v0.5.0", conf_tag)
+    git(w_conf, "merge", "-q", "-s", "ours", "origin/main", "-m", "Merge main into promote/v0.5.0, keeping v0.5.0 tree")
+    ours_head = git(w_conf, "rev-parse", "HEAD")
+    git(w_conf, "checkout", "-q", "-b", "main-after-hotfix", "origin/main")
+    git(w_conf, "merge", "-q", "--no-ff", ours_head, "-m", "Merge promote/v0.5.0 into main")
+    git(w_conf, "push", "-q", "origin", "HEAD:refs/heads/main")
+    git(w_conf, "fetch", "-q", "origin")
+    r_hotfix_post = run_promo(w_conf, "post", "v0.5.0", "--after-hotfix")
+    assert r_hotfix_post.returncode == 0 and f"promoted {conf_tag}" in r_hotfix_post.stdout
+
+    # Case 3g: Missing origin/main fails with explicit bootstrap guidance.
+    w_nomain = setup_repo("no-main", with_main=False)
+    git(w_nomain, "tag", "-a", "v0.4.0", "HEAD", "-m", "Formation v0.4.0")
+    git(w_nomain, "fetch", "-q", "origin")
+    r_nomain = run_promo(w_nomain, "pre", "v0.4.0")
+    assert r_nomain.returncode != 0 and "bootstrap origin/main" in r_nomain.stderr
+
+    print("check-promotion.sh ancestry, tree equality & merge-commit checks: 7 cases passed")
+finally:
+    shutil.rmtree(scratch, ignore_errors=True)
+PY
