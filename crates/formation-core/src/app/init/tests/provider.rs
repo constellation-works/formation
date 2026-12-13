@@ -5,6 +5,7 @@
     reason = "tests set up and inspect disposable configuration"
 )]
 
+use cw_testkit::TempRoot;
 use formation_store::scaffold;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -195,4 +196,78 @@ fn partial_failure_through_an_alias_keeps_the_new_digest_authoritative() {
     .unwrap();
     assert_eq!(std::fs::read(skill.join("a.md")).unwrap(), b"v3");
     assert_eq!(std::fs::read(skill.join("b.md")).unwrap(), b"mine");
+}
+
+#[test]
+fn a_provider_failure_and_an_unsaved_receipt_are_reported_together() {
+    let temp = TempRoot::new("FORMATION").unwrap();
+    let home = temp.home();
+    let roots = InitRoots {
+        formation: home.join("formation"),
+        claude: home.join("claude"),
+        codex: home.join("codex"),
+        agents_skills: home.join("skills"),
+        gemini: home.join("gemini"),
+    };
+    scaffold::ensure_dir(&home, &roots.codex).unwrap();
+    let hooks_for = |command: &str| {
+        json!({"hooks":{"Stop":[{"hooks":[{"type":"command","command":command}]}]}}).to_string()
+    };
+    let go = |skill: &[(&str, &[u8])], hooks: &str| {
+        let cmd = Command {
+            providers: vec![HookProvider::Codex],
+            payload: Payload {
+                skill,
+                claude_hooks: "{}",
+                codex_hooks: hooks,
+                antigravity_hooks: b"{}",
+                antigravity_manifest: b"{}",
+            },
+            version: "test",
+        };
+        install(&roots, &cmd)
+    };
+    go(&[("a.md", b"v1")], &hooks_for("one")).unwrap();
+    let receipt_before = std::fs::read(roots.formation.join("init.json")).unwrap();
+
+    // The skill still writes; the hook document and the receipt cannot.
+    let permissions = |mode| std::os::unix::fs::PermissionsExt::from_mode(mode);
+    std::fs::set_permissions(&roots.codex, permissions(0o555)).unwrap();
+    std::fs::set_permissions(&roots.formation, permissions(0o555)).unwrap();
+    let probe = roots.formation.join("probe");
+    if std::fs::write(&probe, b"").is_ok() {
+        // A privileged user can write the directories, so the failure cannot be staged.
+        std::fs::remove_file(&probe).unwrap();
+        return;
+    }
+    let failed = go(&[("a.md", b"v2")], &hooks_for("two"));
+    std::fs::set_permissions(&roots.codex, permissions(0o755)).unwrap();
+    std::fs::set_permissions(&roots.formation, permissions(0o755)).unwrap();
+
+    let error = failed.unwrap_err();
+    let message = error.to_string();
+    let receipt_path = roots.formation.join("init.json");
+    assert_eq!(error.code(), "init_file", "{message}");
+    assert!(
+        message.contains(&format!(
+            "cannot create a temporary file in {}",
+            roots.codex.display()
+        )),
+        "the provider cause is missing: {message}"
+    );
+    assert!(
+        message.contains(&format!(
+            "the receipt {} could not be saved",
+            receipt_path.display()
+        )),
+        "the receipt path and failure are missing: {message}"
+    );
+    assert!(
+        message.contains("remove those files and rerun formation init"),
+        "the recovery guidance is missing: {message}"
+    );
+    // The skill file was rewritten but the receipt still holds the old digest.
+    let skill = roots.agents_skills.join("formation").join("a.md");
+    assert_eq!(std::fs::read(&skill).unwrap(), b"v2");
+    assert_eq!(std::fs::read(&receipt_path).unwrap(), receipt_before);
 }
