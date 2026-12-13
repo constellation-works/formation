@@ -429,12 +429,12 @@ fn init_fails_without_writing_when_hook_file_is_group_writable() {
     std::fs::write(&hooks, "{}").unwrap();
     set_mode(&hooks, 0o664);
 
-    let output = root
-        .command(env!("CARGO_BIN_EXE_formation"))
-        .env("HOME", &home)
-        .args(["init", "--json"])
-        .output()
-        .unwrap();
+    let output = SpawnedChild::spawn(
+        root.command(env!("CARGO_BIN_EXE_formation"))
+            .env("HOME", &home)
+            .args(["init", "--json"]),
+    )
+    .wait_within(Duration::from_secs(10));
     assert!(!output.status.success(), "{output:?}");
     let stderr = std::str::from_utf8(&output.stderr).unwrap();
     let error: Value =
