@@ -2,8 +2,8 @@
 title: Formation — Setup design
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-10
-last_validated: 2026-12-10
+updated_date: 2026-12-13
+last_validated: 2026-12-13
 status: Draft
 feature: setup
 doc_role: design
@@ -25,7 +25,7 @@ The CLI handler embeds `plugin/skills/formation/**`, `plugin/hooks/claude.json`,
 
 ## 2. Providers and targets
 
-Without `--provider`, `init` installs for each provider whose directory exists (`~/.claude`, `~/.codex`, `~/.gemini`). Only a missing directory is absent. A directory that exists but is refused (writable by group or other users, see [4_decisions.md](4_decisions.md)) is held back: it is reported as `skipped` with the refusal beside the providers that install, and when none can install the command fails with the refusal (`init_conflict`). With no directory found it refuses with `no_provider`. Targets are user scope, matching the plugins:
+Without `--provider`, `init` installs for each provider whose directory exists (`~/.claude`, `~/.codex`, `~/.gemini`). Only a missing directory is absent. A directory that exists but is refused (writable by group or other users, see [4_decisions.md](4_decisions.md)) is held back: it is reported as `skipped` with the refusal beside the providers that install, and when none can install the command fails with the refusal (`init_conflict`). The same holds for a refused target file (a provider's hook document, a skill or extra file, or a file an earlier `init` would retire): every target is inspected before any file is written, so a refused provider writes nothing and the others still install; when none can install the command fails with every refusal named and writes nothing. Any file written before a later error is recorded in the receipt before the error returns, so a rerun after fixing the cause updates rather than preserves it. With no directory found it refuses with `no_provider`. Targets are user scope, matching the plugins:
 
 | Provider | Skill | Hooks |
 | --- | --- | --- |
