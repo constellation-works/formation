@@ -33,6 +33,105 @@ struct Layout<'r> {
     hooks: Option<(&'r Path, PathBuf, Groups)>,
 }
 
+/// Whether any target `install` would inspect is refused, without writing anything.
+///
+/// A refused file is treated like a refused provider directory: the caller reports the
+/// provider as skipped beside the providers that install, or fails before any write when
+/// none can install. A plugin-managed provider is not refused. Internal payload errors
+/// are returned as the outer error, not as a refusal.
+pub(super) fn refusal(
+    roots: &InitRoots,
+    provider: HookProvider,
+    payload: &Payload<'_>,
+    receipt: &Receipt,
+) -> Result<Option<Error>, Error> {
+    let name = name(provider);
+    let previous = receipt.providers.get(name).cloned();
+    match plugin_installed(roots, provider, previous.is_some()) {
+        Ok(Some(_)) => return Ok(None),
+        Ok(None) => {}
+        Err(refusal) => return Ok(Some(refusal)),
+    }
+    let previous = previous.unwrap_or_default();
+    let layout = layout(roots, provider, payload)?;
+    for (relative, _) in payload.skill {
+        let path = layout.skill.join(relative);
+        if let Some(refusal) = target_refusal(layout.root, &path) {
+            return Ok(Some(refusal));
+        }
+    }
+    for (path, _) in &layout.extra {
+        if let Some(refusal) = target_refusal(layout.root, path) {
+            return Ok(Some(refusal));
+        }
+    }
+    let mut targets: Vec<PathBuf> = payload
+        .skill
+        .iter()
+        .map(|(relative, _)| layout.skill.join(relative))
+        .collect();
+    targets.extend(layout.extra.iter().map(|(path, _)| path.clone()));
+    for key in previous.files.keys() {
+        let path = Path::new(key);
+        let shipped = targets
+            .iter()
+            .any(|target| target == path || same_path(path, target));
+        if !shipped && let Err(refusal) = scaffold::inspect(path) {
+            return Ok(Some(refusal));
+        }
+    }
+    if let Some((root, path, _)) = &layout.hooks
+        && let Some(refusal) = target_refusal(root, path)
+    {
+        return Ok(Some(refusal));
+    }
+    Ok(None)
+}
+
+fn target_refusal(root: &Path, path: &Path) -> Option<Error> {
+    if let Some(parent) = path.parent()
+        && let Some(refusal) = dir_refusal(root, parent)
+    {
+        return Some(refusal);
+    }
+    scaffold::inspect(path).err()
+}
+
+fn dir_refusal(root: &Path, path: &Path) -> Option<Error> {
+    let relative = path.strip_prefix(root).ok()?;
+    let mut current = root.to_path_buf();
+    match scaffold::inspect(&current) {
+        Err(refusal) => return Some(refusal),
+        Ok(Entry::Missing) => return None,
+        Ok(Entry::Dir) => {}
+        Ok(Entry::Link) => return Some(refused_like(&current, "is a symbolic link")),
+        Ok(Entry::File { .. } | Entry::Other) => {
+            return Some(refused_like(&current, "is not a directory"));
+        }
+    }
+    for part in relative.components() {
+        current.push(part);
+        match scaffold::inspect(&current) {
+            Err(refusal) => return Some(refusal),
+            Ok(Entry::Missing) => return None,
+            Ok(Entry::Dir) => {}
+            Ok(Entry::Link) => return Some(refused_like(&current, "is a symbolic link")),
+            Ok(Entry::File { .. } | Entry::Other) => {
+                return Some(refused_like(&current, "is not a directory"));
+            }
+        }
+    }
+    None
+}
+
+fn refused_like(path: &Path, why: &str) -> Error {
+    Error::new(
+        cw_base::Kind::Refused,
+        "init_conflict",
+        std::io::Error::other(format!("refusing {}: it {why}", path.display())),
+    )
+}
+
 /// Reconcile one provider's skill and hooks, updating its receipt entry.
 pub(super) fn install(
     roots: &InitRoots,
@@ -55,6 +154,34 @@ pub(super) fn install(
     let layout = layout(roots, provider, payload)?;
     let mut after = Owned::default();
     let mut items = Vec::new();
+    let result = reconcile(&layout, payload, &previous, &mut after, &mut items);
+    if let Err(error) = result {
+        if !after.files.is_empty() || !after.hooks.is_empty() {
+            let mut merged = previous.clone();
+            merged.files.extend(after.files);
+            merged.hooks.extend(after.hooks);
+            receipt.providers.insert(name.to_owned(), merged);
+        }
+        return Err(error);
+    }
+    let skill = layout.skill.clone();
+    receipt.providers.insert(name.to_owned(), after);
+    Ok(ProviderReport {
+        provider,
+        status: ProviderStatus::Installed,
+        reason: None,
+        skill: Some(skill),
+        items,
+    })
+}
+
+fn reconcile(
+    layout: &Layout<'_>,
+    payload: &Payload<'_>,
+    previous: &Owned,
+    after: &mut Owned,
+    items: &mut Vec<Item>,
+) -> Result<(), Error> {
     let mut shipped = Vec::new();
     for (relative, bytes) in payload.skill {
         let path = layout.skill.join(relative);
@@ -116,14 +243,7 @@ pub(super) fn install(
         }
         items.push(item);
     }
-    receipt.providers.insert(name.to_owned(), after);
-    Ok(ProviderReport {
-        provider,
-        status: ProviderStatus::Installed,
-        reason: None,
-        skill: Some(layout.skill.clone()),
-        items,
-    })
+    Ok(())
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {

@@ -171,24 +171,64 @@ pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Report, E
 }
 
 fn install(roots: &InitRoots, cmd: &Command<'_>) -> Result<Report, Error> {
-    let choices = select(roots, &cmd.providers)?;
+    let selected = select(roots, &cmd.providers)?;
+    let receipt_path = roots.formation.join("init.json");
+    let (preflight_receipt, _) = Receipt::load(&receipt_path)?;
+    let mut choices = Vec::new();
+    for choice in selected {
+        match choice {
+            Choice::Install(provider) => {
+                match provider::refusal(roots, provider, &cmd.payload, &preflight_receipt)? {
+                    Some(refusal) => choices.push(Choice::Held(provider, refusal)),
+                    None => choices.push(Choice::Install(provider)),
+                }
+            }
+            held @ Choice::Held(..) => choices.push(held),
+        }
+    }
+    if choices
+        .iter()
+        .any(|choice| matches!(choice, Choice::Held(..)))
+    {
+        let mut can_install = false;
+        for choice in &choices {
+            if let Choice::Install(provider) = choice {
+                let owned = *provider == HookProvider::Antigravity
+                    && preflight_receipt
+                        .providers
+                        .contains_key(provider::name(*provider));
+                if provider::plugin_installed(roots, *provider, owned)?.is_none() {
+                    can_install = true;
+                    break;
+                }
+            }
+        }
+        if !can_install {
+            return Err(unselected(choices));
+        }
+    }
     let mut home = Vec::new();
     home.push(directory(&roots.formation, &roots.formation)?);
     for name in ["rooms", "sessions"] {
         home.push(directory(&roots.formation, &roots.formation.join(name))?);
     }
     let _lock = scaffold::lock(&roots.formation.join("init.lock"))?;
-    let receipt_path = roots.formation.join("init.json");
     let (mut receipt, receipt_before) = Receipt::load(&receipt_path)?;
     let mut reports = Vec::new();
     for choice in choices {
         match choice {
-            Choice::Install(provider) => reports.push(provider::install(
-                roots,
-                provider,
-                &cmd.payload,
-                &mut receipt,
-            )?),
+            Choice::Install(provider) => {
+                match provider::install(roots, provider, &cmd.payload, &mut receipt) {
+                    Ok(report) => reports.push(report),
+                    Err(error) => {
+                        receipt.version = cmd.version.to_owned();
+                        if let Ok(bytes) = receipt.encode() {
+                            let _ = scaffold::write(&receipt_path, &bytes, 0o600);
+                        }
+                        return Err(error);
+                    }
+                }
+            }
             Choice::Held(provider, refusal) => reports.push(ProviderReport {
                 provider,
                 status: ProviderStatus::Skipped,

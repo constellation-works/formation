@@ -268,6 +268,80 @@ fn init_reports_a_refused_provider_directory_beside_an_installed_one() {
     assert!(home.join(".codex/hooks.json").exists());
 }
 
+/// A group-writable hook file refuses only its provider: the provider beside it installs,
+/// the refused file is left alone, and fixing its mode lets a rerun install and own it.
+#[test]
+fn init_skips_provider_with_group_writable_hook_file() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    make_dir(&home.join(".claude"), 0o755);
+    make_dir(&home.join(".codex"), 0o755);
+    let hooks = home.join(".codex/hooks.json");
+    std::fs::write(&hooks, "{}").unwrap();
+    set_mode(&hooks, 0o664);
+
+    let report = init(&root, &[]);
+    let codex = provider(&report, "codex");
+    assert_eq!(codex["status"], "skipped", "{report}");
+    assert_eq!(
+        codex["reason"],
+        "refusing <home>/.codex/hooks.json: it is writable by group or other users"
+    );
+    assert_eq!(provider(&report, "claude")["status"], "installed");
+    assert!(home.join(".claude/skills/formation/SKILL.md").exists());
+    assert!(!home.join(".agents/skills").exists());
+    assert_eq!(std::fs::read_to_string(&hooks).unwrap(), "{}");
+    let receipt: Value =
+        serde_json::from_slice(&std::fs::read(home.join(".formation/init.json")).unwrap()).unwrap();
+    assert!(receipt["providers"]["claude"].is_object(), "{receipt}");
+    assert!(receipt["providers"].get("codex").is_none(), "{receipt}");
+
+    set_mode(&hooks, 0o600);
+    let second = init(&root, &[]);
+    assert_eq!(provider(&second, "codex")["status"], "installed");
+    assert!(home.join(".agents/skills/formation/SKILL.md").exists());
+    let receipt: Value =
+        serde_json::from_slice(&std::fs::read(home.join(".formation/init.json")).unwrap()).unwrap();
+    let files = receipt["providers"]["codex"]["files"].as_object().unwrap();
+    assert!(
+        files.keys().any(|key| key.ends_with("SKILL.md")),
+        "{receipt}"
+    );
+    let third = init(&root, &[]);
+    assert_eq!(third["changed"], json!(false));
+}
+
+/// When the only provider's hook file is group-writable, init fails naming it and writes
+/// nothing: no Formation home, no skill files and the hook file untouched.
+#[test]
+fn init_fails_without_writing_when_hook_file_is_group_writable() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    make_dir(&home.join(".codex"), 0o755);
+    let hooks = home.join(".codex/hooks.json");
+    std::fs::write(&hooks, "{}").unwrap();
+    set_mode(&hooks, 0o664);
+
+    let output = root
+        .command(env!("CARGO_BIN_EXE_formation"))
+        .env("HOME", &home)
+        .args(["init", "--json"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = std::str::from_utf8(&output.stderr).unwrap();
+    let error: Value =
+        serde_json::from_str(&stderr.trim_end().replace(home.to_str().unwrap(), "<home>")).unwrap();
+    assert_eq!(error["code"], "init_conflict");
+    assert_eq!(
+        error["error"],
+        "refusing <home>/.codex/hooks.json: it is writable by group or other users"
+    );
+    assert!(!home.join(".formation").exists());
+    assert!(!home.join(".agents/skills").exists());
+    assert_eq!(std::fs::read_to_string(&hooks).unwrap(), "{}");
+}
+
 /// A plugin-managed provider cannot mask a refusal or cause home creation.
 #[test]
 fn init_refuses_when_other_providers_are_plugin_managed() {
