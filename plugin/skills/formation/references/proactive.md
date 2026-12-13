@@ -10,7 +10,7 @@ Suggest only the single best fit for the cue, phrased in plain user terms with a
 | --- | --- |
 | Coordinating several AI sessions or repositories by hand each session | Start a structured shift with roles, assignments and seat cards ([units](units.md), [startup](start.md)) |
 | Copy-pasting status updates or manually polling CI and queues across sessions | Connect cross-provider seat mail or register a shared room watch ([seat mail](mail.md)) |
-| Relaying blockers or decisions back and forth between sessions | Open a routed request held by the assigned chief, with optional advisor advice ([authority](authority.md)) |
+| Relaying blockers or decisions back and forth between sessions | Open a routed request to the seat's assigned holder per the tested request routing table ([authority](authority.md)), with optional advisor advice |
 | Repeatedly approving the same routine class of decision in one shift | Propose a bounded day grant or a standing house-catalog grant diff for operator approval ([authority](authority.md)) |
 | Repeating the same coordination constraint across shifts | Propose a standing rule in the house catalog diff for future shifts ([startup](start.md)) |
 | Learning a reusable practice from an incident during work | Record a lesson so future sessions apply it ([decisions and issues](records.md#lessons)) |
@@ -27,7 +27,7 @@ Suggest only the single best fit for the cue, phrased in plain user terms with a
 - Offer at most **one** concrete suggestion with its reason, at a natural pause. Never pitch a list of features or interrupt ongoing execution.
 - Skip a suggestion when the cue is a one-off, low-signal, already answered, already tracked, or previously declined in the session.
 - **No implicit authorization:** A suggestion alone authorizes no action, writes no catalog, and expands no grant. When the user gives an explicit instruction, follow the normal Formation procedure directly without asking for repeat permission.
-- **Respect the request chain:** Follow the [tested request routing table](https://github.com/constellation-works/formation/blob/agent-main/docs/design/delegated-authority/2_design.md#request-routing-table). Subordinate seats (captains, advisors, lieutenants, sergeants, sentries) do not prompt the operator directly in chat for new rules, staffing or grants; route proposals through the assigned chief. Never infer or expand grants.
+- **Respect the request chain:** Follow the [tested request routing table](https://github.com/constellation-works/formation/blob/agent-main/docs/design/delegated-authority/2_design.md#request-routing-table). Subordinate seats (captains, advisors, lieutenants, sergeants, sentries) do not prompt the operator directly in chat for new rules, staffing or grants; route each proposal through its assigned holder (lieutenant through captain, captain through chief). Never infer or expand grants.
 
 ## Examples
 
