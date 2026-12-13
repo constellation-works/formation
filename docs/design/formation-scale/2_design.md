@@ -2,7 +2,7 @@
 title: Formation — Scale design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-12
+updated_date: 2026-12-13
 last_validated: 2026-12-10
 status: Accepted
 feature: formation-scale
@@ -290,8 +290,8 @@ are rare, and the one seen this shift was the admiral's own.
 
 A request has a workspace (`Request.workspace`,
 `crates/formation-store/src/contract/request.rs`) and the list of workspaces it binds
-(`Request.binds`, built in stage 4a): `--binds <workspace>`, repeated, defaulting to the asker's
-own. The path below is built, and `role-chief.md` gives it to the chiefs:
+(`Request.binds`, built in stage 4a): `--binds <workspace>`, repeated, defaulting to the
+request's target workspace. The path below is built, and `role-chief.md` gives it to the chiefs:
 
 1. The asker's chief holds the request. `request settle` needs a covering grant in every bound
    workspace, and the chief has none outside its reach, so its settle is refused as it is
