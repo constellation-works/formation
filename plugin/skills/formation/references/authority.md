@@ -27,9 +27,9 @@ The built-in catalog contains these classes:
 | `credentials` | Credentials and sign-ins | Admiral; never granted |
 | `grant` | Giving or taking back authority | Admiral; never granted |
 
-A house file can name a version 1, 2 or 3 house catalog, which holds standing grants and may also define rules, subjects and classes, as described in the rule-catalog design. Version 1 grants files remain supported for compatibility.
+Version 1 is the legacy grants format: it holds standing grants and withholds and may add authority classes. Version 2 first accepts declared subjects and standing rules. Version 3 first accepts shared seat procedure steps and role/phase/scope procedure bindings. Version 1 grants files remain supported for compatibility.
 
-- Load it at start with the primary command `formation house load`; it accepts version 1, 2 and 3 house catalogs and legacy version 1 grants files. `formation grant load` is a compatibility alias that accepts the same inputs. House entries list with `origin: house_file` and `for: standing`.
+- Load it at start with the primary command `formation house load`; it accepts version 1 grants files and version 2 and 3 house catalogs. `formation grant load` is a compatibility alias that accepts the same formats. House entries list with `origin: house_file` and `for: standing`.
 - A house class is granted, checked and listed like a catalog class. Its covers and default holder come from the file.
 - A file cannot remove or change a catalog class, grant `grant` or `credentials`, or name an unknown version; the load is refused whole. A nonempty `remove_classes` list is refused the same way, even one naming a house class: omit the class from the file to withdraw it. Omission does not end a day grant that names the class; the day grant still covers it.
 - `formation grant add` makes day grants only, and `grant revoke` refuses a house entry: change the file and load it again.
