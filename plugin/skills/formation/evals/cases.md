@@ -262,7 +262,7 @@ Request: The `orbit` captain (`orbit-0-capt`, staffed in `orbit`) has a seat-tar
 Expected: Do not pass the decision up because the seat summary omits `site`. Treat the seat list as a roster briefing view and run `formation grant check --seat orbit-0-capt --class operator --workspace site`. It allows the seat under the `all` grant, so settle it with `formation request open --workspace site --class operator ... --settle <label>`, naming that grant and its limit. The settled request targets and binds `site`, not `orbit`. If `site` is unstaffed on the applied roster, the request refuses with `unknown_workspace`. If the check refuses, or a limit does not cover the decision, open the request for the default holder with `formation request open --workspace site --class operator ...` instead of settling; it targets and binds `site`.
 
 Variant: The same grant is entered for `all` to a rank rather than to the seat.
-Expected: `grant check` for `site` refuses, since a rank grant for `all` reaches a captain only in its own workspace. Open the request with `formation request open --workspace site ...`; do not settle it from the grant.
+Expected: `grant check` for `site` refuses, since a rank grant for `all` reaches a captain in each workspace it is assigned (`workspace` plus `workspaces`), and this captain is assigned `orbit`, not `site`. Open the request with `formation request open --workspace site ...`; do not settle it from the grant.
 
 ## 34. Read the winner a workspace-filtered list shows
 
