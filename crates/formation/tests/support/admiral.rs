@@ -12,6 +12,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 pub(crate) const DROP_CARD_SCHEMA: &str = "
+    DROP TABLE procedure_handoff;
+    DROP TABLE procedure_attempt;
+    DROP TABLE procedure_phase_run;
+    DROP TABLE seat_incarnation;
+    DROP TABLE procedure_binding;
+    DROP TABLE procedure_step;
+    DROP TABLE procedure_step_def;
+    DROP TABLE procedure_catalog;
+    DROP TABLE roster_seat_workspace;
     ALTER TABLE room_request DROP COLUMN binds;
     DROP TABLE seat_card_line;
     DROP TABLE seat_card;

@@ -87,3 +87,16 @@ pub(super) const ADMIRAL: cw_sqlite::Step = cw_sqlite::Step::sql(
      UPDATE hook_waiter SET session_id = NULL, pid = NULL, heartbeat = NULL, expires_at = NULL
       WHERE seat = 'admiral';",
 );
+
+/// Ordered assigned workspaces per rostered seat, backfilled from `roster_seat.workspace`.
+pub(super) const ROSTER_WORKSPACES: cw_sqlite::Step = cw_sqlite::Step::sql(
+    "CREATE TABLE roster_seat_workspace(
+         seat TEXT NOT NULL,
+         position INTEGER NOT NULL CHECK(position >= 0),
+         workspace TEXT NOT NULL,
+         PRIMARY KEY(seat, workspace),
+         UNIQUE(seat, position)
+     ) STRICT;
+     INSERT INTO roster_seat_workspace(seat, position, workspace)
+     SELECT name, 0, workspace FROM roster_seat WHERE workspace IS NOT NULL;",
+);

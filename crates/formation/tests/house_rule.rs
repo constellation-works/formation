@@ -465,7 +465,7 @@ fn house_check_and_load_share_structural_refusals() {
         .map(|index| format!("ws-{index:02}"))
         .collect();
     let refused = [
-        (json!({"version": 3}), "unknown_grants_version"),
+        (json!({"version": 4}), "unknown_grants_version"),
         (json!({"version": 1, "rules": []}), "invalid_grants_file"),
         (
             json!({"version": 2, "subjects": [{"name": "bad name", "covers": "x"}]}),
@@ -1340,7 +1340,7 @@ fn toml_and_json_catalogs_share_check_load_and_refusal_semantics() {
     let oversized = vec![b' '; 256 * 1024 + 1];
     for input in [
         b"version = [".as_slice(),
-        b"version = 3".as_slice(),
+        b"version = 4".as_slice(),
         b"version = 2\nversion = 2".as_slice(),
         concat!(
             "version = 2\n[[subjects]]\nname = 'x'\ncovers = 'x'\n",
@@ -1366,4 +1366,106 @@ fn toml_and_json_catalogs_share_check_load_and_refusal_semantics() {
             );
         }
     }
+}
+
+#[test]
+fn house_check_and_load_accept_version_three_toml_and_json() {
+    let (root, room) = setup_room();
+    let toml_v3 = concat!(
+        "version = 3\n",
+        "[[procedure_steps]]\n",
+        "id = \"inspect-workspace\"\n",
+        "instructions = \"Inspect the assigned workspace.\"\n",
+        "evidence = \"independent_reader\"\n",
+        "reader = \"workspace-health\"\n",
+        "[[procedure_steps]]\n",
+        "id = \"handoff\"\n",
+        "instructions = \"Record remaining work.\"\n",
+        "evidence = \"self_report\"\n",
+        "[[procedures]]\n",
+        "role = \"captain\"\n",
+        "phase = \"start\"\n",
+        "scope = \"assigned_workspaces\"\n",
+        "steps = [\"inspect-workspace\"]\n",
+        "[[procedures]]\n",
+        "role = \"chief\"\n",
+        "phase = \"close\"\n",
+        "scope = \"seat\"\n",
+        "steps = [\"handoff\"]\n",
+    );
+
+    let check_human = run(&root, &["house", "check"], Some(toml_v3.as_bytes()));
+    assert!(check_human.status.success());
+    assert_eq!(
+        String::from_utf8(check_human.stdout).unwrap(),
+        "version 3: 0 classes, 0 subjects, 0 grants, 0 rules, 2 procedure steps, 2 procedures\n"
+    );
+
+    let check_json = run(
+        &root,
+        &["house", "check", "--json"],
+        Some(toml_v3.as_bytes()),
+    );
+    assert!(check_json.status.success());
+    let checked: Value = serde_json::from_slice(&check_json.stdout).unwrap();
+    assert_eq!(
+        checked,
+        json!({
+            "version": 3,
+            "classes": 0,
+            "subjects": 0,
+            "grants": 0,
+            "rules": 0,
+            "procedure_steps": 2,
+            "procedures": 2
+        })
+    );
+
+    let loaded_out = run(
+        &root,
+        &["house", "load", "--room", &room, "--as", "0-chief"],
+        Some(toml_v3.as_bytes()),
+    );
+    assert!(loaded_out.status.success());
+    let loaded: Value = serde_json::from_slice(&loaded_out.stdout).unwrap();
+    assert_eq!(loaded["version"], 3);
+    assert_eq!(loaded["procedure_steps"], 2);
+    assert_eq!(loaded["procedures"], 2);
+    assert_eq!(loaded["unchanged"], false);
+
+    // Reloading identical JSON catalog is unchanged.
+    let json_v3 = json!({
+        "version": 3,
+        "procedure_steps": [
+            {
+                "id": "inspect-workspace",
+                "instructions": "Inspect the assigned workspace.",
+                "evidence": "independent_reader",
+                "reader": "workspace-health"
+            },
+            {
+                "id": "handoff",
+                "instructions": "Record remaining work.",
+                "evidence": "self_report"
+            }
+        ],
+        "procedures": [
+            {
+                "role": "captain",
+                "phase": "start",
+                "scope": "assigned_workspaces",
+                "steps": ["inspect-workspace"]
+            },
+            {
+                "role": "chief",
+                "phase": "close",
+                "scope": "seat",
+                "steps": ["handoff"]
+            }
+        ]
+    });
+    let reload = house_load(&root, &room, &json_v3);
+    assert!(reload.status.success());
+    let reloaded: Value = serde_json::from_slice(&reload.stdout).unwrap();
+    assert_eq!(reloaded["unchanged"], true);
 }

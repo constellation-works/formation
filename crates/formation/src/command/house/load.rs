@@ -13,10 +13,10 @@ const MAX_BYTES: u64 = 256 * 1024;
 /// Load the house catalog from standard input, replacing the room's house entries together.
 #[derive(Args)]
 #[command(after_help = "\
-Reads a version 1 grants file or a version 2 house catalog (classes, subjects, grants and rules)
-in TOML or JSON from standard input. Loading replaces the room's earlier house classes,
-subjects, grants and rules together and leaves its day grants alone; loading the same catalog
-again changes nothing.
+Reads a version 1 grants file or a version 2 or 3 house catalog (classes, subjects, grants,
+rules and procedures) in TOML or JSON from standard input. Loading replaces the room's earlier
+house classes, subjects, grants, rules and procedures together and leaves its day grants alone;
+loading the same catalog again changes nothing.
 A malformed record is refused whole without changing the room.
 
 Warns when any seat's rule list passes 32 rules or 8 KB, and lists any workspace named by a rule

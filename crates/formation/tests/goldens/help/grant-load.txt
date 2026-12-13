@@ -8,11 +8,12 @@ Options:
   -h, --help              Print help
 
 Alias for `formation house load`. Reads TOML or JSON from standard input: version 1 grants or
-a version 2 house catalog with standing grants, withholds, added classes, declared subjects and
-standing rules. Loading replaces the room's earlier house entries, house classes,
-subjects and rules together and leaves its day grants as they were; loading the same file again
-changes nothing. A file cannot grant `grant` or `credentials`, or change a built-in catalog
-class. A nonempty `remove_classes` list is refused whole, even one that names a house class.
+a version 2 or 3 house catalog with standing grants, withholds, added classes, declared subjects,
+standing rules and seat procedures. Loading replaces the room's earlier house entries, house
+classes, subjects, rules and procedures together and leaves its day grants as they were; loading
+the same file again changes nothing. A file cannot grant `grant` or `credentials`, or change a
+built-in catalog class. A nonempty `remove_classes` list is refused whole, even one that names a
+house class.
 House classes are not fixed: a class the file omits leaves the catalog, and one it lists again
 takes its new definition. Omission does not end a day grant: a day grant that names the class
 still covers it, and `grant check` still passes for that seat.

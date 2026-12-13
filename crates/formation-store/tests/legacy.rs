@@ -27,8 +27,24 @@ fn drop_hook_state(connection: &Connection) -> cw_sqlite::rusqlite::Result<()> {
     )
 }
 
+/// Undo the procedure and roster-seat-workspace steps, so the file matches release 28's schema.
+fn drop_procedures(connection: &Connection) -> cw_sqlite::rusqlite::Result<()> {
+    connection.execute_batch(
+        "DROP TABLE procedure_handoff;
+         DROP TABLE procedure_attempt;
+         DROP TABLE procedure_phase_run;
+         DROP TABLE seat_incarnation;
+         DROP TABLE procedure_binding;
+         DROP TABLE procedure_step;
+         DROP TABLE procedure_step_def;
+         DROP TABLE procedure_catalog;
+         DROP TABLE roster_seat_workspace;",
+    )
+}
+
 /// Undo the request-binds step, so the file matches release 27's schema.
 fn drop_request_binds(connection: &Connection) -> cw_sqlite::rusqlite::Result<()> {
+    drop_procedures(connection)?;
     connection.execute_batch("ALTER TABLE room_request DROP COLUMN binds;")
 }
 
@@ -1120,5 +1136,52 @@ fn an_audit_event_names_a_request_and_rows_without_one_still_read() -> Result<()
         serde_json::to_value(&event)?,
         serde_json::from_str::<serde_json::Value>(named)?
     );
+    Ok(())
+}
+
+#[test]
+fn a_release_twenty_eight_room_reads_without_migrating_and_backfills_seat_workspaces()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let store = Store::create(root.path())?;
+    let roster = formation_store::decode(
+        br#"{
+            "version": 3,
+            "seats": [
+                {"name": "chief", "role": "chief", "host": "headless"},
+                {"name": "orbit-capt", "role": "captain", "host": "headless", "workspace": "orbit"}
+            ],
+            "routes": []
+        }"#,
+    )?;
+    store.write(|tx| tx.roster().apply(&roster, 500, Some("chief")))?;
+
+    let path = root.path().join("inbox.sqlite3");
+    let db = Connection::open(&path)?;
+    drop_procedures(&db)?;
+    db.execute_batch("PRAGMA user_version = 28;")?;
+    drop(db);
+
+    // Read-only access at version 28 does not migrate, returns empty procedures and preserves
+    // the single-workspace roster view.
+    let before = std::fs::read(&path)?;
+    let snapshot = store.read()?;
+    assert!(snapshot.procedures().latest_catalog()?.is_none());
+    assert!(snapshot.procedures().active_steps()?.is_empty());
+    assert!(snapshot.procedures().active_bindings()?.is_empty());
+    assert!(snapshot.procedures().handoffs()?.is_empty());
+    let seats = snapshot.roster().seats()?;
+    assert_eq!(seats.len(), 2);
+    assert_eq!(seats[1].name, "orbit-capt");
+    assert_eq!(seats[1].workspaces, ["orbit"]);
+    drop(snapshot);
+    assert_eq!(std::fs::read(&path)?, before);
+
+    // Next write upgrades to version 30 and backfills `roster_seat_workspace` from `roster_seat`.
+    store.write(|_| Ok(()))?;
+    let upgraded = store.read()?;
+    let seats_after = upgraded.roster().seats()?;
+    assert_eq!(seats_after[1].workspaces, ["orbit"]);
+    assert!(upgraded.procedures().active_steps()?.is_empty());
     Ok(())
 }

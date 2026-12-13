@@ -86,17 +86,30 @@ pub(super) fn validate(roster: &formation_store::Roster) -> Result<Summary, Erro
         if seat
             .workspace
             .as_deref()
-            .is_some_and(|workspace| !contract::identifier(workspace))
+            .is_some_and(|workspace| !contract::bounded_identifier(workspace))
         {
             return Err(Error::Invalid("invalid workspace identifier"));
         }
+        if let Some(extra) = seat.workspaces.as_deref() {
+            if extra.is_empty() {
+                return Err(Error::Invalid("seat workspaces list cannot be empty"));
+            }
+            if extra
+                .iter()
+                .any(|workspace| !contract::bounded_identifier(workspace))
+            {
+                return Err(Error::Invalid("invalid workspace identifier"));
+            }
+        }
         if seat.role == Role::Captain {
-            let workspace = seat
-                .workspace
-                .as_deref()
-                .ok_or(Error::Invalid("a captain needs a workspace"))?;
-            if !captains.insert(workspace) {
-                return Err(Error::Invalid("a workspace has more than one captain"));
+            let assigned = seat.assigned_workspaces();
+            if assigned.is_empty() {
+                return Err(Error::Invalid("a captain needs a workspace"));
+            }
+            for workspace in assigned {
+                if !captains.insert(workspace) {
+                    return Err(Error::Invalid("a workspace has more than one captain"));
+                }
             }
         }
     }

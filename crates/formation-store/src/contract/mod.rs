@@ -4,6 +4,7 @@ mod audit;
 mod card;
 mod grant;
 mod message;
+mod procedure;
 mod request;
 pub mod roster;
 mod rule;
@@ -18,6 +19,14 @@ pub use grant::{
     RevokeStatus,
 };
 pub use message::{DeliveryState, LogMessage, Mailbox, Message, SentMessage, ThreadLink, rfc3339};
+pub use procedure::{
+    CloseProcedurePhase, NewProcedureAttempt, NewProcedureHandoff, ProcedureAttemptRecord,
+    ProcedureAttemptStatus, ProcedureBindingInput, ProcedureBindingRecord,
+    ProcedureCatalogReplaceResult, ProcedureCatalogRevision, ProcedureCatalogUpdate,
+    ProcedureEvidenceMode, ProcedureHandoffItem, ProcedureHandoffRecord, ProcedurePhase,
+    ProcedurePhaseRun, ProcedurePhaseState, ProcedureScope, ProcedureStepDef, ProcedureStepInput,
+    ProcedureStepRecord, ProcedureStepRef, SeatIncarnation, catalog_content_hash, step_revision,
+};
 pub use request::{
     Request, RequestAdvice, RequestOption, RequestSettlement, RequestState, WorkspaceAuthority,
 };
