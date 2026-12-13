@@ -44,6 +44,12 @@ pub struct Close {
     pub closed_at: String,
     /// Closing seat.
     pub closed_by: String,
+    /// `clean`, or `incomplete` when the close recorded a handoff.
+    pub outcome: &'static str,
+    /// Owner of the incomplete close's unresolved duties.
+    pub handoff_owner: Option<String>,
+    /// Duties handed off by an incomplete close.
+    pub unresolved: usize,
 }
 
 /// Counts for the list's seats column.
@@ -150,10 +156,20 @@ pub(super) fn close(
         })??
     };
     let closed_at = rfc3339(at).ok_or_else(|| Failure::InvalidCloseTime(mail.room.clone()))?;
+    // A handoff is only ever recorded together with the room's close.
+    let handoff = mail.store.read()?.procedures().latest_handoff()?;
+    let unresolved = handoff.as_ref().map_or(0, |row| row.unresolved_items.len());
     Ok(Close {
         room: mail.room.clone(),
         closed_at,
         closed_by,
+        outcome: if handoff.is_some() {
+            "incomplete"
+        } else {
+            "clean"
+        },
+        handoff_owner: handoff.map(|row| row.owner),
+        unresolved,
     })
 }
 

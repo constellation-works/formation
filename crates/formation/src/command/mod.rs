@@ -8,6 +8,7 @@ pub(crate) mod hook;
 pub(crate) mod house;
 pub(crate) mod init;
 pub(crate) mod mail;
+pub(crate) mod procedure;
 pub(crate) mod request;
 pub(crate) mod roster;
 pub(crate) mod rule;
@@ -45,6 +46,8 @@ pub(crate) enum Command {
     House(house::House),
     /// List and inspect standing rules in the room.
     Rule(rule::Rule),
+    /// Inspect and record seats' startup and closing procedure duties.
+    Procedure(procedure::Procedure),
     /// File, route and decide requests under delegated authority.
     Request(request::Request),
 }
@@ -71,6 +74,7 @@ pub(crate) fn dispatch(
         Command::Grant(args) => grant::run(env, args, queue),
         Command::House(args) => house::run(env, args, queue),
         Command::Rule(args) => rule::run(env, args),
+        Command::Procedure(args) => procedure::run(env, args),
         Command::Request(args) => request::run(env, args, queue),
     }
 }

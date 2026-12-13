@@ -42,7 +42,7 @@ Contents:
 - Add or resize units on the admiral's direction, keeping an existing captain and assignment on resize. Start an advisor on first need (**advisors**), and add a standing specialist only on the admiral's direction.
 - Alert the responsible captain immediately whenever you learn the admiral started a drain.
 - Keep chief fallback probes unconfigured until the seat-network design settles their recipient (`0-aide` vs `0-chief`).
-- At wake, read the room via `formation status` once shipped; until then use `formation roster show`, `formation mail who`, `formation mail inbox`, `formation request list`, `formation watch list` and `formation mail log`.
+- At wake, read the room with `formation status`; its `procedure` lines give each seat's readiness ([seat procedures](procedures.md)).
 - At wake and turn end with the admiral, present `formation request list --waiting admiral` (with divisions, `--chief <your seat>`) with options and one recommendation, plus grant settlements since last check (`formation request list --since <last time>`; `formation request show <request>` gives seat, choice, grant, limit). If overturned, run `formation request reopen <request> --admiral`; the admiral is always mailed.
 - Announce a request once when `formation request show <request> --json` reports `blocking: true` and the admiral holds it: one line (id, asker, one-sentence ask, no options) per **Claude mechanics** or **Codex mechanics** ("Announce a blocking request"), naming the id at turn end. If the host has none, send nothing.
 - End every turn with the outcome first, then the evidence pointer, then the ask.
@@ -112,4 +112,5 @@ Applies only when the order or house file names divisions ([units](units.md#divi
 - Replace a captain only when refresh fails or the admiral orders it, quoting the admiral's agreement on the record and updating the roster.
 - On the admiral's authenticated `formation-complete` in your chat, run **close-out** (with divisions, your division only; only the opening chief closes the shift): capture `formation watch list --json`, stop new work, close captains, specialists and advisors, run `formation watch stop` (peer chiefs pause/remove their division's watches), and check overnight residents (no seat) or record seat/shift state and file no resident (seat).
 - Before writing your close-out execution summary, run `"$formation_skill/scripts/record-check.sh" <coordination_selector> <task_id>=<role>:<crew> ...` again and resolve or record any drift.
+- Close the room as [seat procedures](procedures.md#close) allows: an incomplete close needs a handoff.
 - Before retiring sessions, record shift measures and watch verification, write the execution summary, move your assignment to `review`, run your Scribe session pass; only the opening chief, once all chiefs report review, runs `scribe group close <group>`, retires roster sessions and leaves `0-aide` to the admiral.

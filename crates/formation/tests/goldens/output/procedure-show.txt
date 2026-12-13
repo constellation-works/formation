@@ -1,0 +1,9 @@
+seat        cap, occupant 1, not_ready
+workspaces  app, web
+start       open, 2 of 4 satisfied
+            cap/app/board  independent_reader  pending
+            cap/web/board  independent_reader  blocked (board unreachable)
+            cap/note       self_report         reported
+            cap/review     peer_review         verified (empty scope observed)
+close       open, 0 of 1 satisfied
+            cap/note  self_report  pending

@@ -1,0 +1,7 @@
+room shift, active, roster applied <timestamp>
+seats     0 of 3 held; not joined: away
+procedure away   absent     start open 0/3      close open 0/1  workspaces api
+          cap    not_ready  start open 2/4      close open 0/1  workspaces app, web
+          chief  ready      start no_steps 0/0  close no_steps 0/0
+inbox     0 waiting on chief
+watches   reader not live, 0 on

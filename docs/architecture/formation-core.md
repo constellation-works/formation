@@ -45,6 +45,14 @@ House load combines procedure changes with existing grant notices in one transac
 Retired evidence stays readable. Reintroducing an old key records a stale result.
 Startup readiness can change until room close. A refused close leaves shutdown open.
 A successful close pins both phases and saves any incomplete handoff with the room stamp.
+The handoff names each pending duty by seat, workspace and step; the close transaction
+fills its occupant, revision and status from the plan and refuses an omitted, unknown or
+repeated item.
+
+`app::procedure::run` serves the CLI: `List` and `Show` read a strict snapshot and never
+write. `Submit` resolves a named step to the one open duty of the current occupant, then
+records through the same exact-target checks. This build supplies no registered reader, so
+a reader request is refused; `run_with` takes an explicit registry.
 
 ### Subject applications
 
@@ -112,7 +120,7 @@ Public `exec` entry points per subject app:
 | `hook` | `app::hook::exec` |
 | `init` | `app::init::exec` |
 | `mail` | `app::mail::exec` |
-| `procedure` | `app::procedure::exec` |
+| `procedure` | `app::procedure::exec`, `app::procedure::run`, `app::procedure::run_with` |
 | `request` | `app::request::exec` |
 | `roster` | `app::roster::exec` |
 | `status` | `app::status::exec` |

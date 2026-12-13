@@ -13,6 +13,9 @@ use super::{Obligation, refused, resolve};
 use crate::composition::Caller;
 use crate::runtime::{App, AuditAction, Ctx, RoomAccess};
 
+/// Note recorded on a review that observed an empty scope.
+pub const EMPTY_SCOPE: &str = "empty scope observed";
+
 /// Identity supplied from the plan. The room comes from the authenticated context.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
@@ -78,6 +81,8 @@ pub enum Evidence {
         revision: String,
         /// Review receipt.
         evidence_ref: String,
+        /// The complete scoped review observed an empty set.
+        empty: bool,
     },
     /// Invoke the configured reader.
     Read,
@@ -91,6 +96,15 @@ pub struct Submission {
     pub target: Target,
     /// Evidence operation.
     pub evidence: Evidence,
+}
+
+/// The registry this build supplies: no independent reader is registered, so a read is refused.
+pub(super) struct Unregistered;
+
+impl ReaderRegistry for Unregistered {
+    fn observe(&self, _: &str, _: &str, _: &Target) -> Option<Observation> {
+        None
+    }
 }
 
 pub(super) struct Record<'a>(std::marker::PhantomData<&'a ()>);
@@ -169,7 +183,7 @@ fn latest_attempt(read: &ProcedureRead<'_>, target: &Target) -> Result<Option<i6
         .map(|row| row.seq))
 }
 
-fn record(
+pub(super) fn record(
     store: &Store,
     room: &str,
     session: &SessionId,
@@ -191,7 +205,8 @@ fn record(
     let peer = matches!(evidence, Evidence::Review { .. });
     if peer == (actor == target.seat) {
         return Err(refused(
-            "only a different joined reviewer may review, only the claimant may report",
+            "only a different joined seat may verify by review; only the claimant may \
+             report, block, waive or ask a reader for its own duty",
         ));
     }
     let mut entry = NewProcedureAttempt {
@@ -221,6 +236,7 @@ fn record(
             target: source,
             revision,
             evidence_ref,
+            empty,
         } => {
             if item.evidence != Mode::PeerReview {
                 return Err(refused("step does not accept peer review"));
@@ -230,6 +246,8 @@ fn record(
             entry.observed_target = Some(required(source)?);
             entry.observed_revision = Some(required(revision)?);
             entry.evidence_ref = Some(required(evidence_ref)?);
+            // A complete scoped review of an empty set may verify emptiness (design §3).
+            entry.reason = empty.then_some(EMPTY_SCOPE);
         }
         Evidence::Read => {
             let reader = item
@@ -237,9 +255,9 @@ fn record(
                 .as_deref()
                 .filter(|_| item.evidence == Mode::IndependentReader)
                 .ok_or_else(|| refused("step requires no reader"))?;
-            observed = registry
-                .observe(room, reader, &target)
-                .ok_or_else(|| refused("unknown or unauthorized procedure reader"))?;
+            observed = registry.observe(room, reader, &target).ok_or_else(|| {
+                refused("no registered reader may observe this step; verify by peer review")
+            })?;
             if observed.scope != target {
                 return Err(refused("invalid reader scope or result"));
             }

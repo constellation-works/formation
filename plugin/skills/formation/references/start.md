@@ -21,7 +21,7 @@
      - Set the record ID and crew on its roster entry (step 5) so it claims them from its card on first turn via `orbit.task.update` (`status: "in-progress"`, `plan`, `crew`, `orchestrator`).
    - If no registered crew matches a seat’s model, tell the admiral once, leave the field as filed and note it on the record; never pick a near match.
 
-   Use `orchestration-session` for shift records. For chief duties, use `constellation-chief` in Constellation or your project's installed chief or manager procedure.
+   Use `orchestration-session` for shift records. For chief duties, use your project's installed chief or manager procedure.
 4. Where Scribe is configured, open the shift group with the admiral’s typed line and join once under the seat’s name, author and rank; carry its ID as the room (`group / room` on cards). Group membership records member context under Scribe’s rules; session capture is a separate admiral opt-in. If a quote or join is refused, report once and continue staffing; retry opening on a valid typed turn and repair the seat only once its recorded identity is established.
 
 ```sh
@@ -61,6 +61,7 @@ env -u FORMATION_ROOM formation mail who
    - A catalog cannot grant `grant` or `credentials`, change a built-in catalog class, name an unknown version, or carry a malformed rule or undeclared subject. A nonempty `remove_classes` list is refused whole, even one naming a house class: omit the class to withdraw it. A refusal is JSON on stderr; report its `code` and continue without the catalog.
    - House classes are not fixed: a class the catalog omits leaves the catalog on that load, and one it lists again takes its new definition, so its holder can change. Omission does not end a day grant: a day grant that names the class still covers it.
    - Check the load output for any `unstaffed_workspaces` and any `warnings` (a seat's rule list passing 32 rules or 8 KB).
+   - Report startup duties per [seat procedures](procedures.md#start).
 7. Carry open requests from the previous formation: `formation request carry --from <previous group id>`. It copies open requests with id and history, skips settled ones, and keeps any holder still on the new roster. A missing holder goes to the chief of the asker's division (`reports_to` chain, or the sole chief in a one-chief room), or `admiral` when the asker is gone or has no chief. Then `formation request list --waiting admiral` gives the queue to report in step 10.
 8. Run `formation grant list` and record each active grant or withhold (`class`, `effect`, `target`, `workspace`, `limit`, `entered_by`, `source`) and loaded rule count on the shift assignment.
    - `entered_by` says who entered it; `source` says where and when the admiral gave it.
