@@ -6,6 +6,7 @@ mod card;
 mod grant;
 mod hook_waiter;
 mod message;
+mod procedure;
 mod request;
 mod room;
 mod roster;
@@ -26,6 +27,7 @@ pub use grant::{GrantMut, GrantRead};
 pub use hook_waiter::{HookWaiter, HookWaiterRead};
 pub use message::{LogQuery, PriorDelivery};
 pub(crate) use message::{Messages, MessagesMut};
+pub use procedure::{ProcedureMut, ProcedureRead};
 pub use request::{RequestMut, RequestRead};
 pub use roster::{RosterRead, RosterSeat, RosterSeats};
 pub use rule::{RuleMut, RuleRead};
@@ -63,6 +65,7 @@ impl Snapshot {
             available: self.reader.version() >= 14,
             details: self.reader.version() >= 18,
             card: sqlite::has_card(self.reader.version()),
+            seat_workspaces: sqlite::has_roster_seat_workspace(self.reader.version()),
         }
     }
 
@@ -88,6 +91,14 @@ impl Snapshot {
         RuleRead {
             conn: &self.reader,
             available: sqlite::has_rule(self.reader.version()),
+        }
+    }
+
+    /// Seat procedure definitions, incarnations, phase runs, attempts and handoffs.
+    pub fn procedures(&self) -> ProcedureRead<'_> {
+        ProcedureRead {
+            conn: &self.reader,
+            available: sqlite::has_procedure(self.reader.version()),
         }
     }
 
@@ -177,6 +188,11 @@ impl Tx<'_> {
     /// House subject and room rule records in this transaction.
     pub fn rules(&self) -> RuleMut<'_> {
         RuleMut { conn: self.conn }
+    }
+
+    /// Seat procedure catalog, incarnation, phase run, attempt and handoff records.
+    pub fn procedures(&self) -> ProcedureMut<'_> {
+        ProcedureMut { conn: self.conn }
     }
 
     /// Room request records in this transaction.

@@ -215,7 +215,7 @@ A grant's **recorded** workspace is the one it was entered for (a catalog defaul
 
 ### Standing grants and house rules
 
-Standing grants and standing rules live in a TOML or JSON **house catalog**, which your [house file](first-shift.md#the-house-file) (your prose preferences document) may point to. You approve changes to either as a diff; the chief never adds standing entries by command. Rules describe how a seat works and grant no authority.
+Standing grants, standing rules and optional seat procedures live in a TOML or JSON **house catalog** (versions 1, 2 or 3), which your [house file](first-shift.md#the-house-file) (your prose preferences document) may point to. You approve changes to either as a diff; the chief never adds standing entries by command. Rules and procedures describe how a seat works and grant no authority. Version 3 adds `procedure_steps` (shared human-readable step definitions with `self_report`, `independent_reader` or `peer_review` evidence; never executable commands) and `procedures` (role, `start`/`close` phase, `seat`/`assigned_workspaces` scope and ordered step IDs); versions 1 and 2 remain unchanged.
 
 A small version 2 TOML catalog looks like this:
 
@@ -260,7 +260,7 @@ formation card show orbit-0-capt --json
 
 The room comes from `--room`, the joined session, or the sole active room for a terminal call. An older roster or an empty card prints a note on stderr.
 
-Apply a version 3 roster so cards include the skill and house rules paths, crews and repository details. Routes are stored on apply for both versions 2 and 3; they describe intended recipients and grant no authority.
+Apply a version 3 roster so cards include the skill and house rules paths, crews and repository details. A seat may also declare an optional non-empty `workspaces` list alongside `workspace` (the ordered, deduplicated union with `workspace` first) when one seat covers multiple workspaces. Routes are stored on apply for both versions 2 and 3; they describe intended recipients and grant no authority.
 
 ### Filing lines on a card
 

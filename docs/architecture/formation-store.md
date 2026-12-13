@@ -4,7 +4,7 @@ summary: Persistence contracts, SQLite driver and transactional repositories in 
 reader: a contributor adding a record type, SQLite migration, repository query or filesystem adapter
 question: what does formation-store own, how are records and storage separated, and how do callers reach stored state?
 created_date: 2026-12-08
-updated_date: 2026-12-10
+updated_date: 2026-12-13
 ---
 
 # formation-store
@@ -17,7 +17,7 @@ updated_date: 2026-12-10
 
 It persists private local **rooms** (SQLite-backed mailboxes and rosters), **session pointers** (files mapping a provider session id to its room), private per-**seat** (per-participant) folders and provider skill or hook scaffolds. Every storage handle stays behind `Store`, `Snapshot` and `Tx`.
 
-See the [Formation overview](../design/0-formation/1_overview.md), [shift-messaging](../design/shift-messaging/2_design.md), [mail-log](../design/mail-log/2_design.md), [seat-folder](../design/seat-folder/2_design.md), [seat-card](../design/seat-card/2_design.md) and [setup](../design/setup/2_design.md) designs for intent.
+See the [Formation overview](../design/0-formation/1_overview.md), [shift-messaging](../design/shift-messaging/2_design.md), [mail-log](../design/mail-log/2_design.md), [seat-folder](../design/seat-folder/2_design.md), [seat-card](../design/seat-card/2_design.md), [seat-procedures](../design/seat-procedures/2_design.md) and [setup](../design/setup/2_design.md) designs for intent.
 
 ## Main modules
 
@@ -41,17 +41,17 @@ store.rs
 
 | Unit | Contents |
 | --- | --- |
-| `contract/` | Pure record shapes (`audit`, `card`, `grant`, `message`, `request`, `roster`, `rule`, `watch`), `HookProvider`, `ADMIRAL` and identifier validators (`SessionId`, `identifier`, `bounded_identifier`, `session_id`) |
+| `contract/` | Pure record shapes (`audit`, `card`, `grant`, `message`, `procedure`, `request`, `roster`, `rule`, `watch`), `HookProvider`, `ADMIRAL` and identifier validators (`SessionId`, `identifier`, `bounded_identifier`, `session_id`) |
 | `driver/` | SQLite opening (`driver/sqlite/mod.rs`) with a 5-second write lock wait, schema version checks and ordered migrations under `driver/sqlite/schema/` |
-| `error.rs` | `Failure` enum mapping file, SQLite, missing-room, seat-folder, session-file, JSON-encoding, request-timestamp and scaffold errors to `cw_base::Error` |
+| `error.rs` | `Failure` enum mapping file, SQLite, missing-room, seat-folder, session-file, JSON-encoding, procedure-state, request-timestamp and scaffold errors to `cw_base::Error` |
 | `repository/` | Per-record SQLite readers and writers behind `Snapshot` and `Tx`, session pointer locking, private `seat_dir` setup and `scaffold` file operations |
 | `store.rs` | The `Store` facade for opening, creating and discovering rooms, locking session pointers, ensuring seat folders and running `read`, `read_strict` and `write` closures |
 
 ### Schema migrations
 
-`driver/sqlite/schema/mod.rs` holds the single append-only migration step list, drawing named steps from nine record-family modules: `room`, `seat`, `message`, `request`, `grant`, `rule`, `card`, `watch` and `audit`.
+`driver/sqlite/schema/mod.rs` holds the single append-only migration step list, drawing named steps from ten record-family modules: `room`, `seat`, `message`, `request`, `grant`, `rule`, `card`, `watch`, `audit` and `procedure`.
 
-One module can create several tables. For example, `seat` creates `seats`, `hook_waiter` and the original roster tables (`roster_seat`, `roster_application`), while the append-only `card` step adds roster metadata columns plus `roster_route`, `roster_workspace`, `seat_card` and `seat_card_line`.
+One module can create several tables. For example, `seat` creates `seats`, `hook_waiter`, the original roster tables (`roster_seat`, `roster_application`) and `roster_seat_workspace`; the append-only `card` step adds roster metadata columns plus `roster_route`, `roster_workspace`, `seat_card` and `seat_card_line`; and `procedure` creates `procedure_catalog`, `procedure_step_def`, `procedure_step`, `procedure_binding`, `seat_incarnation`, `procedure_phase_run`, `procedure_attempt` and `procedure_handoff`.
 
 ### Provider scaffolding
 
@@ -83,7 +83,7 @@ One module can create several tables. For example, `seat` creates `seats`, `hook
 | Entry point | Location | Purpose |
 | --- | --- | --- |
 | `Store` | `store.rs` (re-exported in `lib.rs`) | `open`, `create`, `read`, `read_strict`, `write`, `room_names`, `session_room`, `lock_session` and `seat_dir` |
-| `Snapshot` | `repository/mod.rs` (re-exported in `lib.rs`) | Read-only accessors for `closure`, `first_join`, `roster`, `cards`, `grants`, `rules`, `requests`, `seats`, `watch`, `hook_waiter` and `messages` |
-| `Tx` | `repository/mod.rs` (re-exported in `lib.rs`) | Transactional accessors for `closure`, `close_room`, `roster`, `cards`, `grants`, `rules`, `requests`, `seats`, `hook_waiter`, `messages`, `watch_reader`, `audit` and `watch` |
+| `Snapshot` | `repository/mod.rs` (re-exported in `lib.rs`) | Read-only accessors for `closure`, `first_join`, `roster`, `cards`, `grants`, `rules`, `procedures`, `requests`, `seats`, `watch`, `hook_waiter` and `messages` |
+| `Tx` | `repository/mod.rs` (re-exported in `lib.rs`) | Transactional accessors for `closure`, `close_room`, `roster`, `cards`, `grants`, `rules`, `procedures`, `requests`, `seats`, `hook_waiter`, `messages`, `watch_reader`, `audit` and `watch` |
 | `contract` and roster/session exports | `contract/mod.rs` (re-exported in `lib.rs`) | Record shapes plus `DecodeError`, `Role`, `Roster`, `decode`, `InvalidSessionId` and `SessionId` |
 | `scaffold` | `repository/scaffold.rs` (re-exported in `lib.rs`) | Safe provider-directory file ops, `init` lock and durable executable replacement for `formation init` and `formation update` |

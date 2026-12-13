@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+if [ -z "${BASH_VERSION:-}" ]; then
+    exec bash "$0" "$@"
+fi
 # scripts/check-dependency-direction.sh — STD-02 R1–R6, R16, R17 for this workspace.
 #
 # Two layers of checks, neither of which compiles, so the gate runs in

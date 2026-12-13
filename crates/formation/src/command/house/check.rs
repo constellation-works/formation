@@ -10,7 +10,7 @@ use crate::output;
 
 const MAX_BYTES: u64 = 256 * 1024;
 
-/// Validate a version 1 or 2 house catalog on stdin offline (maximum 256 KiB).
+/// Validate a version 1, 2 or 3 house catalog on stdin offline (maximum 256 KiB).
 #[derive(Args)]
 #[command(after_help = "\
 Reads TOML or JSON. Validates catalog structure offline without opening a room or roster.

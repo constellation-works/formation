@@ -19,6 +19,7 @@ fn seat(name: &str, role: &str, workspace: Option<&str>) -> RosterSeat {
         name: name.to_owned(),
         role: role.to_owned(),
         workspace: workspace.map(str::to_owned),
+        workspaces: workspace.into_iter().map(str::to_owned).collect(),
         model: None,
         effort: None,
         record: None,

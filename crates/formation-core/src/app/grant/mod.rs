@@ -68,7 +68,7 @@ pub enum Command<'a> {
     },
     /// Load the house catalog from its bytes, replacing the earlier house entries together.
     Load {
-        /// The house catalog (version 1 or 2), a JSON document.
+        /// The house catalog (version 1, 2 or 3), a TOML or JSON document.
         bytes: Vec<u8>,
         /// Whether invoked as `house load` (true) or the `grant load` alias (false).
         house: bool,
@@ -77,7 +77,7 @@ pub enum Command<'a> {
     },
     /// Validate a house catalog offline without opening a room.
     CheckHouse {
-        /// The house catalog (version 1 or 2), a JSON document.
+        /// The house catalog (version 1, 2 or 3), a TOML or JSON document.
         bytes: Vec<u8>,
     },
     /// List active room grants, one seat's effective authority, or who settles what.

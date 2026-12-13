@@ -3,8 +3,9 @@
 use cw_base::Error;
 use formation_store::Store;
 use formation_store::contract::{
-    GrantLifetime, GrantOrigin, GrantRecord, NewGrant, NewRule, RuleLifetime, RuleOrigin,
-    RuleRecord,
+    GrantLifetime, GrantOrigin, GrantRecord, NewGrant, NewRule, ProcedureBindingInput,
+    ProcedureBindingRecord, ProcedureCatalogUpdate, ProcedureStepInput, ProcedureStepRecord,
+    RuleLifetime, RuleOrigin, RuleRecord,
 };
 use std::collections::HashSet;
 
@@ -19,7 +20,7 @@ use crate::composition::Caller;
 /// What a `house load` / `grant load` changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Loaded {
-    /// The catalog version that was read (1 or 2).
+    /// The catalog version that was read (1, 2 or 3).
     pub version: u32,
     /// Classes the catalog adds to the authority catalog.
     pub classes: usize,
@@ -29,10 +30,18 @@ pub struct Loaded {
     pub grants: usize,
     /// Standing rules the catalog holds.
     pub rules: usize,
+    /// Shared procedure steps the catalog holds (version 3).
+    pub procedure_steps: usize,
+    /// Role/phase/scope procedure bindings the catalog holds (version 3).
+    pub procedures: usize,
     /// Earlier house grant entries this load replaced.
     pub replaced: usize,
     /// Earlier house rules this load replaced.
     pub rules_replaced: usize,
+    /// Earlier procedure steps this load replaced.
+    pub procedure_steps_replaced: usize,
+    /// Earlier procedure bindings this load replaced.
+    pub procedures_replaced: usize,
     /// Whether the catalog matched what the room already held, so nothing changed.
     pub unchanged: bool,
     /// Joined seats mailed because their effective authority list changed.
@@ -83,6 +92,8 @@ pub(super) fn load(
         let before_grants = tx.grants().active()?;
         let before_subjects = tx.rules().subjects()?;
         let before_rules = tx.rules().active()?;
+        let before_steps = tx.procedures().active_steps()?;
+        let before_bindings = tx.procedures().active_bindings()?;
         let held_grants = before_grants
             .iter()
             .filter(|grant| grant.origin == GrantOrigin::HouseFile)
@@ -91,6 +102,8 @@ pub(super) fn load(
             .iter()
             .filter(|rule| rule.origin == RuleOrigin::House)
             .count();
+        let held_steps = before_steps.len();
+        let held_procedures = before_bindings.len();
         let unstaffed = binding::unstaffed_workspaces(&roster, &file.rules);
         let mut loaded = Loaded {
             version: file.version,
@@ -98,8 +111,12 @@ pub(super) fn load(
             subjects: file.subjects.len(),
             grants: file.entries.len(),
             rules: file.rules.len(),
+            procedure_steps: file.procedure_steps.len(),
+            procedures: file.procedures.len(),
             replaced: held_grants,
             rules_replaced: held_rules,
+            procedure_steps_replaced: held_steps,
+            procedures_replaced: held_procedures,
             unchanged: false,
             notified: Vec::new(),
             unstaffed_workspaces: unstaffed,
@@ -107,14 +124,25 @@ pub(super) fn load(
         };
         let grants_unchanged = unchanged_grants(&file.entries, &before_grants);
         let rules_unchanged = unchanged_rules(&file.rules, &before_rules);
+        let procedures_unchanged = unchanged_procedures(
+            &file.procedure_steps,
+            &file.procedures,
+            &before_steps,
+            &before_bindings,
+        );
         if grants_unchanged {
             loaded.replaced = 0;
         }
         if rules_unchanged {
             loaded.rules_replaced = 0;
         }
+        if procedures_unchanged {
+            loaded.procedure_steps_replaced = 0;
+            loaded.procedures_replaced = 0;
+        }
         if grants_unchanged
             && rules_unchanged
+            && procedures_unchanged
             && file.classes == before_house
             && file.subjects == before_subjects
         {
@@ -178,6 +206,16 @@ pub(super) fn load(
             tx.rules()
                 .replace_house_rules(&new_rules, Some(loaded_by.as_str()), now_sec)?;
         }
+        if !procedures_unchanged {
+            tx.procedures().replace_catalog(&ProcedureCatalogUpdate {
+                catalog_version: file.version,
+                steps: &file.procedure_steps,
+                bindings: &file.procedures,
+                loaded_by: Some(loaded_by.as_str()),
+                loaded_at: now_sec,
+                loaded_at_ns: now_ns,
+            })?;
+        }
 
         let after_grants = tx.grants().active()?;
         let after_rules = tx.rules().active()?;
@@ -230,6 +268,38 @@ fn unchanged_rules(rules: &[RuleEntry], active_rules: &[RuleRecord]) -> bool {
         .collect();
     let wanted_rules: Vec<_> = rules.iter().map(rule_entry_key).collect();
     held_rules == wanted_rules
+}
+
+/// Whether the active procedure steps and bindings match the requested entries in catalog order.
+fn unchanged_procedures(
+    steps: &[ProcedureStepInput],
+    bindings: &[ProcedureBindingInput],
+    active_steps: &[ProcedureStepRecord],
+    active_bindings: &[ProcedureBindingRecord],
+) -> bool {
+    if steps.len() != active_steps.len() || bindings.len() != active_bindings.len() {
+        return false;
+    }
+    let steps_match = steps.iter().zip(active_steps).all(|(wanted, held)| {
+        wanted.id == held.id
+            && wanted.instructions == held.instructions
+            && wanted.evidence == held.evidence
+            && wanted.reader == held.reader
+    });
+    if !steps_match {
+        return false;
+    }
+    bindings.iter().zip(active_bindings).all(|(wanted, held)| {
+        wanted.role == held.role
+            && wanted.phase == held.phase
+            && wanted.scope == held.scope
+            && wanted.steps.len() == held.steps.len()
+            && wanted
+                .steps
+                .iter()
+                .zip(&held.steps)
+                .all(|(step_id, step_ref)| step_id == &step_ref.step_id)
+    })
 }
 
 fn grant_record_key(grant: &GrantRecord) -> GrantKey<'_> {

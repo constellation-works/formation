@@ -1,6 +1,6 @@
 //! Versioned wire types for proposed shift rosters.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// The decoder preserves JSON diagnostics, including line and column.
@@ -49,6 +49,9 @@ pub struct Seat {
     pub host: Host,
     /// Workspace whose work this seat covers.
     pub workspace: Option<String>,
+    /// Additional assigned workspaces in roster order.
+    #[serde(default)]
+    pub workspaces: Option<Vec<String>>,
     /// Expected model.
     pub model: Option<String>,
     /// Expected effort.
@@ -61,8 +64,15 @@ pub struct Seat {
     pub crew: Option<String>,
 }
 
+impl Seat {
+    /// Ordered, deduplicated assigned workspaces, with `workspace` first when both occur.
+    pub fn assigned_workspaces(&self) -> Vec<String> {
+        merge_workspaces(self.workspace.as_deref(), self.workspaces.as_deref())
+    }
+}
+
 /// Duties that a seat can hold.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "kebab-case")]
 pub enum Role {
     /// Coordinates the shift.
@@ -167,4 +177,20 @@ pub fn decode(bytes: &[u8]) -> Result<Roster, DecodeError> {
         }
     }
     serde_json::from_slice(bytes)
+}
+
+/// Ordered, deduplicated union of `workspace` and `workspaces`, with `workspace` first.
+pub fn merge_workspaces(primary: Option<&str>, extra: Option<&[String]>) -> Vec<String> {
+    let mut assigned = Vec::new();
+    if let Some(first) = primary {
+        assigned.push(first.to_owned());
+    }
+    if let Some(list) = extra {
+        for workspace in list {
+            if !assigned.iter().any(|existing| existing == workspace) {
+                assigned.push(workspace.clone());
+            }
+        }
+    }
+    assigned
 }

@@ -1,11 +1,13 @@
-//! The house catalog file: wire format (versions 1 and 2), version check and validation.
+//! The house catalog file: wire format (versions 1, 2 and 3), version check and validation.
 //!
 //! Version 1 holds standing grants and withholds plus added authority classes. Version 2 extends
 //! the same document into the house catalog by adding declared subjects and standing rules.
+//! Version 3 adds shared seat procedure steps and role/phase/scope procedure bindings.
 
 use cw_base::{Error, Kind};
 use formation_store::contract::{
-    ADMIRAL, GrantEffect, GrantTargetKind, HouseClass, HouseSubject, bounded_identifier,
+    ADMIRAL, GrantEffect, GrantTargetKind, HouseClass, HouseSubject, ProcedureBindingInput,
+    ProcedureEvidenceMode, ProcedurePhase, ProcedureScope, ProcedureStepInput, bounded_identifier,
 };
 use formation_store::{Role, RosterSeat};
 use serde::Deserialize;
@@ -18,6 +20,8 @@ const VERSION_ONE: u32 = 1;
 
 const VERSION_TWO: u32 = 2;
 
+const VERSION_THREE: u32 = 3;
+
 const MAX_CLASSES: usize = 64;
 
 const MAX_ENTRIES: usize = 256;
@@ -25,6 +29,12 @@ const MAX_ENTRIES: usize = 256;
 const MAX_SUBJECTS: usize = 64;
 
 const MAX_RULES: usize = 256;
+
+const MAX_PROCEDURE_STEPS: usize = 128;
+
+const MAX_PROCEDURES: usize = 128;
+
+const MAX_PROCEDURE_STEP_REFS: usize = 64;
 
 const MAX_TEXT_LEN: usize = 4096;
 
@@ -68,6 +78,45 @@ struct WireV2 {
     rules: Vec<WireRule>,
     #[serde(rename = "version")]
     _version: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireV3 {
+    #[serde(default)]
+    classes: Vec<WireClass>,
+    #[serde(default)]
+    remove_classes: Vec<String>,
+    #[serde(default)]
+    subjects: Vec<WireSubject>,
+    #[serde(default)]
+    grants: Vec<WireGrant>,
+    #[serde(default)]
+    rules: Vec<WireRule>,
+    #[serde(default)]
+    procedure_steps: Vec<WireProcedureStep>,
+    #[serde(default)]
+    procedures: Vec<WireProcedure>,
+    #[serde(rename = "version")]
+    _version: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireProcedureStep {
+    id: String,
+    instructions: String,
+    evidence: String,
+    reader: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireProcedure {
+    role: String,
+    phase: String,
+    scope: String,
+    steps: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -136,6 +185,8 @@ struct WireDoc {
     subjects: Vec<WireSubject>,
     grants: Vec<WireGrant>,
     rules: Vec<WireRule>,
+    procedure_steps: Vec<WireProcedureStep>,
+    procedures: Vec<WireProcedure>,
 }
 
 /// Summary of an offline `house check` pass.
@@ -151,6 +202,10 @@ pub struct CheckedHouse {
     pub grants: usize,
     /// Standing rules the catalog holds.
     pub rules: usize,
+    /// Shared procedure steps the catalog defines (version 3).
+    pub procedure_steps: usize,
+    /// Role/phase/scope procedure bindings the catalog holds (version 3).
+    pub procedures: usize,
 }
 
 /// One validated standing grant or withhold, ready to store.
@@ -188,6 +243,8 @@ pub(super) struct HouseFile {
     pub(super) subjects: Vec<HouseSubject>,
     pub(super) entries: Vec<Entry>,
     pub(super) rules: Vec<RuleEntry>,
+    pub(super) procedure_steps: Vec<ProcedureStepInput>,
+    pub(super) procedures: Vec<ProcedureBindingInput>,
 }
 
 /// A decoded but not yet validated house catalog.
@@ -216,12 +273,15 @@ impl Decoded {
             || wire.grants.len() > MAX_ENTRIES
             || wire.subjects.len() > MAX_SUBJECTS
             || wire.rules.len() > MAX_RULES
+            || wire.procedure_steps.len() > MAX_PROCEDURE_STEPS
+            || wire.procedures.len() > MAX_PROCEDURES
         {
             return Err(rule::refused(
                 "grants_file_too_large",
                 format!(
                     "a house catalog holds at most {MAX_CLASSES} classes, \
-                     {MAX_SUBJECTS} subjects, {MAX_ENTRIES} grants and {MAX_RULES} rules"
+                     {MAX_SUBJECTS} subjects, {MAX_ENTRIES} grants, {MAX_RULES} rules, \
+                     {MAX_PROCEDURE_STEPS} procedure steps and {MAX_PROCEDURES} procedures"
                 ),
             ));
         }
@@ -230,12 +290,16 @@ impl Decoded {
         let known_classes = catalog::with_house(&classes);
         let entries = entries(wire.grants, &known_classes, roster)?;
         let rules = rules(wire.rules, &subjects, roster)?;
+        let procedure_steps = procedure_steps(wire.procedure_steps)?;
+        let procedures = procedures(wire.procedures, &procedure_steps)?;
         Ok(HouseFile {
             version: wire.version,
             classes,
             subjects,
             entries,
             rules,
+            procedure_steps,
+            procedures,
         })
     }
 }
@@ -249,6 +313,8 @@ pub(super) fn check(bytes: &[u8]) -> Result<CheckedHouse, Error> {
         subjects: file.subjects.len(),
         grants: file.entries.len(),
         rules: file.rules.len(),
+        procedure_steps: file.procedure_steps.len(),
+        procedures: file.procedures.len(),
     })
 }
 
@@ -265,6 +331,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Decoded, Error> {
     let version = match probe.version.as_ref().and_then(serde_json::Value::as_u64) {
         Some(1) => VERSION_ONE,
         Some(2) => VERSION_TWO,
+        Some(3) => VERSION_THREE,
         _ => {
             let seen = probe
                 .version
@@ -282,6 +349,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Decoded, Error> {
                 subjects: Vec::new(),
                 grants: wire.grants,
                 rules: Vec::new(),
+                procedure_steps: Vec::new(),
+                procedures: Vec::new(),
             }
         }
         VERSION_TWO => {
@@ -293,6 +362,21 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Decoded, Error> {
                 subjects: wire.subjects,
                 grants: wire.grants,
                 rules: wire.rules,
+                procedure_steps: Vec::new(),
+                procedures: Vec::new(),
+            }
+        }
+        VERSION_THREE => {
+            let wire: WireV3 = parse(bytes, json)?;
+            WireDoc {
+                version,
+                classes: wire.classes,
+                remove_classes: wire.remove_classes,
+                subjects: wire.subjects,
+                grants: wire.grants,
+                rules: wire.rules,
+                procedure_steps: wire.procedure_steps,
+                procedures: wire.procedures,
             }
         }
         _ => unreachable!(),
@@ -713,12 +797,174 @@ fn parse<T: serde::de::DeserializeOwned>(bytes: &[u8], json: bool) -> Result<T, 
     }
 }
 
+fn procedure_steps(wire: Vec<WireProcedureStep>) -> Result<Vec<ProcedureStepInput>, Error> {
+    let mut seen = HashSet::with_capacity(wire.len());
+    let mut steps = Vec::with_capacity(wire.len());
+    for item in wire {
+        if !bounded_identifier(&item.id) {
+            return Err(rule::refused(
+                "invalid_procedure_step",
+                "invalid procedure step id (use 1-96 ASCII letters, digits, hyphens or underscores)",
+            ));
+        }
+        if !seen.insert(item.id.clone()) {
+            return Err(rule::refused(
+                "procedure_step_exists",
+                format!("procedure step `{}` is declared more than once", item.id),
+            ));
+        }
+        let instructions = text(
+            &item.instructions,
+            "`instructions`",
+            "invalid_procedure_step",
+        )?;
+        let evidence = ProcedureEvidenceMode::from_wire(&item.evidence).ok_or_else(|| {
+            rule::refused(
+                "invalid_procedure_step",
+                format!(
+                    "procedure step `{}` has unknown evidence mode `{}`; \
+                     use `self_report`, `independent_reader` or `peer_review`",
+                    item.id, item.evidence
+                ),
+            )
+        })?;
+        let reader = match (evidence, item.reader) {
+            (ProcedureEvidenceMode::IndependentReader, Some(reader)) => {
+                if !bounded_identifier(&reader) {
+                    return Err(rule::refused(
+                        "invalid_procedure_step",
+                        format!(
+                            "procedure step `{}` names invalid reader id `{reader}` \
+                             (use 1-96 ASCII letters, digits, hyphens or underscores)",
+                            item.id
+                        ),
+                    ));
+                }
+                Some(reader)
+            }
+            (ProcedureEvidenceMode::IndependentReader, None) => {
+                return Err(rule::refused(
+                    "invalid_procedure_step",
+                    format!(
+                        "procedure step `{}` requires a `reader` identifier for \
+                         `independent_reader` evidence",
+                        item.id
+                    ),
+                ));
+            }
+            (ProcedureEvidenceMode::SelfReport | ProcedureEvidenceMode::PeerReview, Some(_)) => {
+                return Err(rule::refused(
+                    "invalid_procedure_step",
+                    format!(
+                        "procedure step `{}` may only set `reader` when `evidence` is \
+                         `independent_reader`",
+                        item.id
+                    ),
+                ));
+            }
+            (ProcedureEvidenceMode::SelfReport | ProcedureEvidenceMode::PeerReview, None) => None,
+        };
+        steps.push(ProcedureStepInput {
+            id: item.id,
+            instructions,
+            evidence,
+            reader,
+        });
+    }
+    Ok(steps)
+}
+
+fn procedures(
+    wire: Vec<WireProcedure>,
+    declared_steps: &[ProcedureStepInput],
+) -> Result<Vec<ProcedureBindingInput>, Error> {
+    let step_ids: HashSet<&str> = declared_steps.iter().map(|step| step.id.as_str()).collect();
+    let mut seen_obligations: HashSet<(Role, ProcedurePhase, ProcedureScope, String)> =
+        HashSet::new();
+    let mut bindings = Vec::with_capacity(wire.len());
+    for item in wire {
+        let role = Role::from_wire(&item.role).ok_or_else(|| {
+            rule::refused(
+                "invalid_procedure",
+                format!(
+                    "procedure names unknown role `{}`; use a known roster role \
+                     (chief, aide, captain, lieutenant, sergeant, sentry, specialist, \
+                     advisor, worker)",
+                    item.role
+                ),
+            )
+        })?;
+        let phase = ProcedurePhase::from_wire(&item.phase).ok_or_else(|| {
+            rule::refused(
+                "invalid_procedure",
+                format!(
+                    "procedure for role `{}` names unknown phase `{}`; use `start` or `close`",
+                    role.as_str(),
+                    item.phase
+                ),
+            )
+        })?;
+        let scope = ProcedureScope::from_wire(&item.scope).ok_or_else(|| {
+            rule::refused(
+                "invalid_procedure",
+                format!(
+                    "procedure for role `{}` phase `{}` names unknown scope `{}`; \
+                     use `seat` or `assigned_workspaces`",
+                    role.as_str(),
+                    phase.as_str(),
+                    item.scope
+                ),
+            )
+        })?;
+        if item.steps.is_empty() || item.steps.len() > MAX_PROCEDURE_STEP_REFS {
+            return Err(rule::refused(
+                "invalid_procedure",
+                format!(
+                    "procedure for role `{}` phase `{}` must name 1 to {MAX_PROCEDURE_STEP_REFS} steps",
+                    role.as_str(),
+                    phase.as_str()
+                ),
+            ));
+        }
+        for step_id in &item.steps {
+            if !step_ids.contains(step_id.as_str()) {
+                return Err(rule::refused(
+                    "unknown_procedure_step",
+                    format!(
+                        "procedure for role `{}` phase `{}` references undeclared step `{step_id}`",
+                        role.as_str(),
+                        phase.as_str()
+                    ),
+                ));
+            }
+            if !seen_obligations.insert((role, phase, scope, step_id.clone())) {
+                return Err(rule::refused(
+                    "duplicate_procedure_obligation",
+                    format!(
+                        "procedure for role `{}` phase `{}` scope `{}` duplicates step `{step_id}`",
+                        role.as_str(),
+                        phase.as_str(),
+                        scope.as_str()
+                    ),
+                ));
+            }
+        }
+        bindings.push(ProcedureBindingInput {
+            role,
+            phase,
+            scope,
+            steps: item.steps,
+        });
+    }
+    Ok(bindings)
+}
+
 fn unknown_version(seen: &str) -> Error {
     rule::refused(
         "unknown_grants_version",
         format!(
             "house catalog version {seen} is not supported; \
-             this build reads version {VERSION_ONE} or {VERSION_TWO}"
+             this build reads version {VERSION_ONE}, {VERSION_TWO} or {VERSION_THREE}"
         ),
     )
 }

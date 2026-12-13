@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+if [ -z "${BASH_VERSION:-}" ]; then
+    exec bash "$0" "$@"
+fi
 # scripts/check-architecture-map.sh — STD-02 R43 & STD-09 R21/R23: the architecture docs map every unit.
 #
 # Reads ARCHITECTURE.md as the workspace overview (which must link each crate's

@@ -32,6 +32,7 @@ fn seat(name: &str, role: &str, workspace: Option<&str>, reports_to: Option<&str
         name: name.to_owned(),
         role: role.to_owned(),
         workspace: workspace.map(str::to_owned),
+        workspaces: workspace.into_iter().map(str::to_owned).collect(),
         model: None,
         effort: None,
         record: None,
@@ -557,9 +558,9 @@ fn validated(document: &str) -> Result<house::HouseFile, &'static str> {
 }
 
 #[test]
-fn a_house_file_names_version_one_or_two_and_nothing_else() {
+fn a_house_file_names_version_one_two_or_three_and_nothing_else() {
     for document in [
-        r#"{"version":3}"#,
+        r#"{"version":4}"#,
         r#"{"version":0}"#,
         r#"{"version":"1"}"#,
         "{}",
@@ -573,13 +574,18 @@ fn a_house_file_names_version_one_or_two_and_nothing_else() {
         r#"{"version":1,"extra":1}"#,
         r#"{"version":1,"rules":[]}"#,
         r#"{"version":1,"subjects":[]}"#,
+        r#"{"version":1,"procedures":[]}"#,
         r#"{"version":2,"extra":1}"#,
+        r#"{"version":2,"procedures":[]}"#,
+        r#"{"version":2,"procedure_steps":[]}"#,
+        r#"{"version":3,"extra":1}"#,
         r#"{"version":1,"grants":[{}]}"#,
     ] {
         assert_eq!(validated(document).err(), Some("invalid_grants_file"));
     }
     assert!(validated(r#"{"version":1}"#).is_ok());
     assert!(validated(r#"{"version":2}"#).is_ok());
+    assert!(validated(r#"{"version":3}"#).is_ok());
 }
 
 #[test]
