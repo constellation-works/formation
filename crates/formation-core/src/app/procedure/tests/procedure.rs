@@ -112,6 +112,46 @@ fn target(plan: &Summary, phase: Phase, index: usize) -> Target {
     }
 }
 
+#[test]
+fn closed_legacy_room_does_not_gain_duties_from_later_catalogs() -> Test {
+    let root = TempRoot::new("FORMATION")?;
+    let chief = Env::test_session(root.path(), "chief-session");
+    join(&chief, "chief")?;
+    let seats = json!({"version":2,"routes":[],"seats":[
+        {"name":"chief","role":"chief","host":"claude-desktop"},
+        {"name":"cap","role":"captain","host":"codex-desktop","workspace":"alpha"},
+        {"name":"away","role":"captain","host":"codex-desktop","workspace":"beta"}
+    ]});
+    roster::exec(
+        &chief,
+        roster::Command::Apply(serde_json::to_vec(&seats)?),
+        |row| row,
+    )?;
+    // Missing phase histories match the result of the pre-engine migration.
+    let store = Store::open(&root.path().join("rooms/room"))?;
+    store.write(|tx| tx.close_room(123, "chief"))?;
+    let before = plan(&chief, "cap")?;
+    assert_eq!(before.start.total, 0);
+    load(&chief, &catalog())?;
+    for name in ["cap", "away"] {
+        let summary = plan(&chief, name)?;
+        for phase in [&summary.start, &summary.close] {
+            assert!(phase.pinned);
+            assert_eq!(phase.state, State::NoSteps);
+            assert_eq!(phase.total, 0);
+            assert_eq!(phase.revision, None);
+        }
+    }
+    let mut replacement = catalog();
+    replacement["procedure_steps"][0]["instructions"] = json!("Changed later");
+    load(&chief, &replacement)?;
+    assert_eq!(plan(&chief, "cap")?.start.total, 0);
+    let snapshot = Store::open(&root.path().join("rooms/room"))?.read_strict()?;
+    assert_eq!(snapshot.closure()?, Some((123, "chief".into())));
+    assert!(snapshot.procedures().catalog(1)?.is_some());
+    Ok(())
+}
+
 fn attempt(
     env: &Env,
     key: &Target,
