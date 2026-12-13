@@ -27,7 +27,7 @@ Apply choices in this order: the admiral’s current words, then the house file,
 
 A role names a duty and binds no model; nothing refuses, renames or ranks a seat because of its model. Resolve each seat’s model and effort in order: the admiral’s order (keyed by role, never a bare model list), the house line-up, then the host’s example line-up. Report a missing or unsupported model as a gap before staffing the seat, with no substitute.
 
-**Proactive suggestions:** When ordinary conversation shows a recurring coordination need (multi-session handoffs, repeated delegation, manual blocker relays, repeated rules or routine approvals), offer at most one concrete, plain-language suggestion with its reason per [proactive suggestions](references/proactive.md). Skip duplicate, declined or low-signal cues, never bypass the request chain from a subordinate seat, and never treat a suggestion as authorization or a grant.
+**Proactive suggestions:** When ordinary conversation shows a recurring coordination need (multi-session handoffs, repeated delegation, manual blocker relays, repeated rules or routine approvals), open [proactive suggestions](references/proactive.md) before making any offer, and follow its offer limits, suppression and consent rules.
 
 ## Bundled files
 
