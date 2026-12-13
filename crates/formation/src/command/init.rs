@@ -25,6 +25,7 @@ const SKILL: &[(&str, &[u8])] = skill_files![
     "references/close-out.md",
     "references/continuity.md",
     "references/mail.md",
+    "references/proactive.md",
     "references/provider-antigravity.md",
     "references/provider-claude.md",
     "references/provider-codex.md",
