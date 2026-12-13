@@ -158,8 +158,8 @@ pub(super) fn install(
     if let Err(error) = result {
         if !after.files.is_empty() || !after.hooks.is_empty() {
             let mut merged = previous.clone();
-            merged.files.extend(after.files);
-            merged.hooks.extend(after.hooks);
+            absorb(&mut merged.files, after.files);
+            absorb(&mut merged.hooks, after.hooks);
             receipt.providers.insert(name.to_owned(), merged);
         }
         return Err(error);
@@ -244,6 +244,22 @@ fn reconcile(
         items.push(item);
     }
     Ok(())
+}
+
+/// Record `fresh` entries over `entries`, replacing any entry for the same file under another
+/// spelling, so one file keeps one authoritative record.
+fn absorb<T>(entries: &mut BTreeMap<String, T>, fresh: BTreeMap<String, T>) {
+    for (key, value) in fresh {
+        let stale: Vec<String> = entries
+            .keys()
+            .filter(|old| **old != key && same_path(Path::new(old), Path::new(&key)))
+            .cloned()
+            .collect();
+        for old in stale {
+            entries.remove(&old);
+        }
+        entries.insert(key, value);
+    }
 }
 
 fn same_path(left: &Path, right: &Path) -> bool {
