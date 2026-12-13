@@ -123,22 +123,25 @@ impl Room {
     /// Make the room's next receipt `i64::MAX` by writing the row just below it, as the room's SQL
     /// fixtures do in the other CLI tests.
     fn seed_last_receipt(&self) {
-        let out = self
-            .0
-            .command("python3")
-            .args([
-                "-c",
-                "import sqlite3 as s,sys; s.connect(sys.argv[1]).executescript(sys.argv[2])",
-            ])
-            .arg(self.path().join("inbox.sqlite3"))
-            .arg(format!(
+        let out = self.sql_fixture(
+            "import sqlite3 as s,sys; s.connect(sys.argv[1]).executescript(sys.argv[2])",
+            &format!(
                 "INSERT INTO messages (receipt, sender, recipient, id, body, ack, sent) \
                  VALUES ({}, 'seed', 'seed', 'seed', 'seed', 1, 0);",
                 i64::MAX - 1
-            ))
-            .output()
-            .unwrap();
+            ),
+        );
         assert!(out.status.success(), "{out:?}");
+    }
+
+    fn sql_fixture(&self, script: &str, sql: &str) -> Output {
+        self.0
+            .command("python3")
+            .args(["-c", script])
+            .arg(self.path().join("inbox.sqlite3"))
+            .arg(sql)
+            .output()
+            .unwrap()
     }
 
     fn script(&self, name: &str, body: &str) -> PathBuf {
@@ -852,6 +855,51 @@ fn replacing_a_watch_keeps_fingerprints_and_removing_it_forgets_them() {
     assert_eq!(room.watches("sentry")[0]["sent"], 0);
     let third = room.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(third["items"].as_array().unwrap().len(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_a_failed_watch_mails_the_new_failure_once() {
+    let room = Room::new();
+    room.join("alpha");
+    let first = room.script("first.sh", "#!/bin/sh\necho 'first failure' >&2\nexit 1\n");
+    let second = room.script(
+        "second.sh",
+        "#!/bin/sh\necho 'second failure' >&2\nexit 2\n",
+    );
+    room.set_ok(
+        "alpha",
+        &["add", "ci", "--every", "10", "--", first.to_str().unwrap()],
+    );
+    let mut reader = room.start_reader("alpha");
+    reader.until(Duration::from_secs(10), || {
+        (room.inbox("alpha")["messages"].as_array().unwrap().len() == 1).then_some(())
+    });
+    room.set_ok(
+        "alpha",
+        &["add", "ci", "--every", "10", "--", second.to_str().unwrap()],
+    );
+    reader.until(Duration::from_secs(10), || {
+        (room.inbox("alpha")["messages"].as_array().unwrap().len() == 2).then_some(())
+    });
+    let first_read = room.watches("alpha")[0]["last_read"].clone();
+    reader.until(Duration::from_secs(15), || {
+        (room.watches("alpha")[0]["last_read"] != first_read).then_some(())
+    });
+    room.set_ok("alpha", &["stop"]);
+    assert!(reader.wait_within(Duration::from_secs(5)).status.success());
+
+    let inbox = room.inbox("alpha");
+    let messages = inbox["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0]["body"], "ci | read failed: first failure");
+    assert_eq!(messages[1]["body"], "ci | read failed: second failure");
+    let row = room.sql_fixture(
+        "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute(sys.argv[2]).fetchone()[0])",
+        "SELECT error FROM watch_failure WHERE seat='alpha' AND probe='ci'",
+    );
+    assert!(row.status.success(), "{row:?}");
+    assert_eq!(String::from_utf8(row.stdout).unwrap(), "second failure\n");
 }
 
 #[test]
