@@ -81,7 +81,8 @@ impl Watch<'_> {
     /// Set a watch, replacing one with the same recipient and name in place.
     ///
     /// A replacement is switched on and its last read is forgotten, because that read ran the
-    /// old command. Remembered fingerprints are kept. Returns `true` when a watch was replaced.
+    /// old command, as did any active failure. Remembered fingerprints are kept. Returns `true`
+    /// when a watch was replaced.
     pub fn put(&self, watch: &NewWatch<'_>) -> Result<bool, Error> {
         let replaced = self
             .conn
@@ -121,6 +122,9 @@ impl Watch<'_> {
                 ],
             )
             .map_err(error::sql)?;
+        if replaced {
+            self.clear_failure(watch.recipient, watch.name)?;
+        }
         Ok(replaced)
     }
 
