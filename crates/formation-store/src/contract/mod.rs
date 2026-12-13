@@ -8,6 +8,8 @@ mod procedure;
 mod request;
 pub mod roster;
 mod rule;
+#[cfg(test)]
+mod tests;
 mod watch;
 
 use std::fmt;

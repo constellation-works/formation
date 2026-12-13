@@ -107,6 +107,8 @@ pub(super) const CREATE: cw_sqlite::Step = cw_sqlite::Step::sql(
         recorded_at_ns INTEGER NOT NULL DEFAULT 0
             CHECK(recorded_at_ns >= 0 AND recorded_at_ns < 1000000000),
         FOREIGN KEY(seat, incarnation) REFERENCES seat_incarnation(seat, incarnation),
+        FOREIGN KEY(seat, incarnation, phase)
+            REFERENCES procedure_phase_run(seat, incarnation, phase),
         FOREIGN KEY(step_id, step_revision) REFERENCES procedure_step_def(id, revision)
     ) STRICT;
     CREATE UNIQUE INDEX procedure_attempt_key

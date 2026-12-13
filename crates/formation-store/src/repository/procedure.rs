@@ -612,7 +612,7 @@ impl ProcedureMut<'_> {
         })
     }
 
-    /// Open a phase run for `(seat, incarnation, phase)` or return the existing run unchanged.
+    /// Open a phase run for the current `(seat, incarnation, phase)` or return it unchanged.
     pub fn open_phase_run(
         &self,
         seat: &str,
@@ -621,6 +621,7 @@ impl ProcedureMut<'_> {
         actor: Option<&str>,
         now: i64,
     ) -> Result<ProcedurePhaseRun, Error> {
+        ensure_current_incarnation(self.conn, seat, incarnation)?;
         if let Some(existing) = self.phase_run(seat, incarnation, phase)? {
             return Ok(existing);
         }
@@ -646,7 +647,7 @@ impl ProcedureMut<'_> {
         })
     }
 
-    /// Close and pin a phase run to its terminal outcome and historical catalog revision.
+    /// Close and pin an open phase run for the current incarnation to its terminal outcome.
     ///
     /// Once closed, a phase run stays immutable so subsequent catalog or roster reloads never
     /// rewrite historical closed phases.
@@ -659,72 +660,44 @@ impl ProcedureMut<'_> {
                 "cannot close a procedure phase run with state `open`",
             ));
         }
+        ensure_current_incarnation(self.conn, close.seat, close.incarnation)?;
         let encoded_workspaces =
             serde_json::to_string(close.pinned_workspaces).map_err(error::procedure_encode)?;
-        if let Some(existing) = self.phase_run(close.seat, close.incarnation, close.phase)? {
-            if existing.state != ProcedurePhaseState::Open {
-                return Err(error::procedure_state(
-                    "procedure phase run is already closed and pinned",
-                ));
-            }
-            self.conn
-                .execute(
-                    "UPDATE procedure_phase_run \
-                     SET state = ?1, closed_at = ?2, closed_by = ?3, \
-                         pinned_catalog_revision = ?4, pinned_workspaces = ?5 \
-                     WHERE seat = ?6 AND incarnation = ?7 AND phase = ?8",
-                    params![
-                        close.state.as_str(),
-                        close.closed_at,
-                        close.closed_by,
-                        close.pinned_catalog_revision,
-                        encoded_workspaces,
-                        close.seat,
-                        close.incarnation,
-                        close.phase.as_str(),
-                    ],
-                )
-                .map_err(error::sql)?;
-            return Ok(ProcedurePhaseRun {
-                seat: existing.seat,
-                incarnation: existing.incarnation,
-                phase: existing.phase,
-                state: close.state,
-                opened_at: existing.opened_at,
-                opened_by: existing.opened_by,
-                closed_at: Some(close.closed_at),
-                closed_by: close.closed_by.map(str::to_owned),
-                pinned_catalog_revision: close.pinned_catalog_revision,
-                pinned_workspaces: close.pinned_workspaces.to_vec(),
-            });
+        let Some(existing) = self.phase_run(close.seat, close.incarnation, close.phase)? else {
+            return Err(error::procedure_state(
+                "procedure phase run must be opened before it can be closed",
+            ));
+        };
+        if existing.state != ProcedurePhaseState::Open {
+            return Err(error::procedure_state(
+                "procedure phase run is already closed and pinned",
+            ));
         }
         self.conn
             .execute(
-                "INSERT INTO procedure_phase_run \
-                 (seat, incarnation, phase, state, opened_at, opened_by, closed_at, closed_by, \
-                  pinned_catalog_revision, pinned_workspaces) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                "UPDATE procedure_phase_run \
+                 SET state = ?1, closed_at = ?2, closed_by = ?3, \
+                     pinned_catalog_revision = ?4, pinned_workspaces = ?5 \
+                 WHERE seat = ?6 AND incarnation = ?7 AND phase = ?8",
                 params![
-                    close.seat,
-                    close.incarnation,
-                    close.phase.as_str(),
                     close.state.as_str(),
-                    close.closed_at,
-                    close.closed_by,
                     close.closed_at,
                     close.closed_by,
                     close.pinned_catalog_revision,
                     encoded_workspaces,
+                    close.seat,
+                    close.incarnation,
+                    close.phase.as_str(),
                 ],
             )
             .map_err(error::sql)?;
         Ok(ProcedurePhaseRun {
-            seat: close.seat.to_owned(),
-            incarnation: close.incarnation,
-            phase: close.phase,
+            seat: existing.seat,
+            incarnation: existing.incarnation,
+            phase: existing.phase,
             state: close.state,
-            opened_at: close.closed_at,
-            opened_by: close.closed_by.map(str::to_owned),
+            opened_at: existing.opened_at,
+            opened_by: existing.opened_by,
             closed_at: Some(close.closed_at),
             closed_by: close.closed_by.map(str::to_owned),
             pinned_catalog_revision: close.pinned_catalog_revision,
@@ -732,11 +705,22 @@ impl ProcedureMut<'_> {
         })
     }
 
-    /// Append one immutable evidence attempt and assign its next 1-based retry counter.
+    /// Append one attempt to an open phase run and assign its next 1-based retry counter.
     pub fn append_attempt(
         &self,
         entry: &NewProcedureAttempt<'_>,
     ) -> Result<ProcedureAttemptRecord, Error> {
+        ensure_current_incarnation(self.conn, entry.seat, entry.incarnation)?;
+        let Some(phase_run) = self.phase_run(entry.seat, entry.incarnation, entry.phase)? else {
+            return Err(error::procedure_state(
+                "evidence attempts require an open procedure phase run",
+            ));
+        };
+        if phase_run.state != ProcedurePhaseState::Open {
+            return Err(error::procedure_state(
+                "evidence attempts cannot be appended to a closed procedure phase run",
+            ));
+        }
         let workspace_key = entry.workspace.unwrap_or("");
         let attempt: i64 = self
             .conn
@@ -857,6 +841,29 @@ impl ProcedureMut<'_> {
             available: true,
         }
     }
+}
+
+fn ensure_current_incarnation(
+    conn: &Connection,
+    seat: &str,
+    incarnation: i64,
+) -> Result<(), Error> {
+    let current: bool = conn
+        .query_row(
+            "SELECT EXISTS(
+                 SELECT 1 FROM seat_incarnation
+                  WHERE seat = ?1 AND incarnation = ?2 AND replaced_at IS NULL
+             )",
+            params![seat, incarnation],
+            |row| row.get(0),
+        )
+        .map_err(error::sql)?;
+    if !current {
+        return Err(error::procedure_state(
+            "procedure operation requires the current seat incarnation",
+        ));
+    }
+    Ok(())
 }
 
 fn select_steps(conn: &Connection, sql: &str) -> Result<Vec<ProcedureStepRecord>, Error> {

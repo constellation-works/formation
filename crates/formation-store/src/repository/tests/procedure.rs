@@ -332,14 +332,15 @@ fn incarnation_lifecycle_phase_pinning_attempts_and_handoffs_persist_atomically(
         assert_eq!(inc1.incarnation, 1);
         assert_eq!(resumed.incarnation, 1);
 
-        // Append two attempts (retry) with null workspace sentinel and distinct named workspace.
-        let first_attempt = tx.procedures().append_attempt(&NewProcedureAttempt {
+        // Attempts and close require an open run for the current incarnation.
+        let handoff_revision = handoff_step.revision();
+        let first_entry = NewProcedureAttempt {
             seat: "0-chief",
             incarnation: inc1.incarnation,
             phase: ProcedurePhase::Close,
             workspace: None,
             step_id: "handoff",
-            step_revision: &handoff_step.revision(),
+            step_revision: &handoff_revision,
             status: ProcedureAttemptStatus::Partial,
             actor: "0-chief",
             reader: None,
@@ -350,14 +351,39 @@ fn incarnation_lifecycle_phase_pinning_attempts_and_handoffs_persist_atomically(
             reason: Some("missing second workspace"),
             recorded_at: 103,
             recorded_at_ns: 0,
-        })?;
+        };
+        assert!(tx.procedures().append_attempt(&first_entry).is_err());
+        assert!(
+            tx.procedures()
+                .close_phase_run(&CloseProcedurePhase {
+                    seat: "0-chief",
+                    incarnation: inc1.incarnation,
+                    phase: ProcedurePhase::Close,
+                    state: ProcedurePhaseState::Incomplete,
+                    pinned_catalog_revision: Some(rev.catalog_revision),
+                    pinned_workspaces: &[],
+                    closed_by: Some("0-chief"),
+                    closed_at: 103,
+                })
+                .is_err()
+        );
+        tx.procedures().open_phase_run(
+            "0-chief",
+            inc1.incarnation,
+            ProcedurePhase::Close,
+            Some("0-chief"),
+            102,
+        )?;
+
+        // Append two attempts (retry) with null workspace sentinel and distinct named workspace.
+        let first_attempt = tx.procedures().append_attempt(&first_entry)?;
         let retry_attempt = tx.procedures().append_attempt(&NewProcedureAttempt {
             seat: "0-chief",
             incarnation: inc1.incarnation,
             phase: ProcedurePhase::Close,
             workspace: None,
             step_id: "handoff",
-            step_revision: &handoff_step.revision(),
+            step_revision: &handoff_revision,
             status: ProcedureAttemptStatus::Reported,
             actor: "0-chief",
             reader: None,
@@ -385,6 +411,7 @@ fn incarnation_lifecycle_phase_pinning_attempts_and_handoffs_persist_atomically(
         })?;
         assert_eq!(pinned.state, ProcedurePhaseState::Complete);
         assert_eq!(pinned.pinned_catalog_revision, Some(1));
+        assert!(tx.procedures().append_attempt(&first_entry).is_err());
 
         // Already-closed phase refuses re-close.
         assert!(
@@ -407,6 +434,17 @@ fn incarnation_lifecycle_phase_pinning_attempts_and_handoffs_persist_atomically(
             tx.procedures()
                 .open_incarnation("0-chief", Some("sess-b"), Some("admiral"), 110)?;
         assert_eq!(inc2.incarnation, 2);
+        assert!(
+            tx.procedures()
+                .open_phase_run(
+                    "0-chief",
+                    inc1.incarnation,
+                    ProcedurePhase::Start,
+                    Some("0-chief"),
+                    111,
+                )
+                .is_err()
+        );
 
         // Record incomplete-close handoff atomically alongside room close.
         let item = ProcedureHandoffItem {
