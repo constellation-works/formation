@@ -71,6 +71,8 @@ pub struct Summary {
     pub seat: String,
     /// Absent seats have no claimant.
     pub incarnation: Option<i64>,
+    /// Declared assignments in roster order; each one is in assigned-workspace denominators.
+    pub workspaces: Vec<String>,
     /// Startup progress.
     pub start: Progress,
     /// Closing progress.
@@ -117,6 +119,7 @@ pub(crate) fn resolve(read: &ProcedureRead<'_>, seat: &RosterSeat) -> Result<Sum
     Ok(Summary {
         seat: seat.name.clone(),
         incarnation,
+        workspaces: seat.assigned_workspaces(),
         start,
         close,
         readiness,

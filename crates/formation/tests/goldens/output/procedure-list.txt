@@ -1,0 +1,10 @@
+SEAT  PHASE  WORKSPACE  STEP    EVIDENCE            STATUS   NOTE
+away  start  api        board   independent_reader  absent   -
+away  start  -          note    self_report         absent   -
+away  start  -          review  peer_review         absent   -
+away  close  -          note    self_report         absent   -
+cap   start  app        board   independent_reader  pending  -
+cap   start  web        board   independent_reader  pending  -
+cap   start  -          note    self_report         pending  -
+cap   start  -          review  peer_review         pending  -
+cap   close  -          note    self_report         pending  -

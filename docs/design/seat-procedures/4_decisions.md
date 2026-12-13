@@ -70,6 +70,26 @@ Keep procedure definitions in house configuration and use registered readers or 
 - Other houses can select different obligations while existing grants remain authoritative.
 - Cost: each house must configure its own procedures and provide suitable trusted readers or reviewers.
 
+## Name duties on the command line and keep handoff atomic with close
+
+**Recorded:** 2026-12 · CLI surface
+**Principles:** CP-1 over CP-4: a typed step name is convenient, but the recorded attempt stays bound to the exact plan.
+
+### Context
+
+The core binds evidence to seat, occupant, phase, workspace, step and step revision, which a person cannot type. A separate handoff record would let a room carry a handoff without closing, and a reader result supplied on the command line would let a claimant assert verification.
+
+### Decision
+
+- `formation procedure report`, `verify`, `block` and `waive` take a step name plus optional `--seat`, `--phase` and `--workspace`; the app resolves the one open duty of the current occupant and refuses an ambiguous name with `ambiguous_duty`.
+- An incomplete close names items as `SEAT/STEP` or `SEAT/WORKSPACE/STEP` with one next action each; the close transaction fills occupant, revision and status from the plan. `formation procedure handoff` is the same close as `formation roster close` with the handoff flags.
+- `verify --reader` asks the runtime's reader registry; this build registers none, so it is refused. A review's `--empty` is stored as the attempt's reason.
+
+### Consequences
+
+- Printed items round-trip into the handoff flags, and a close outcome reads `clean` or `incomplete`.
+- Cost: an `independent_reader` duty cannot be satisfied from the CLI until a runtime registers a reader.
+
 ## Task References
 
 No public issue or pull request is cited.

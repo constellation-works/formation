@@ -1,5 +1,6 @@
 //! Roster obligations, scoped evidence and room lifecycle checks.
 
+mod command;
 mod gate;
 mod plan;
 mod record;
@@ -13,11 +14,17 @@ use formation_store::contract::ProcedureAttemptRecord;
 use crate::{Env, runtime};
 use record::Record;
 
-pub use gate::Handoff;
+pub use command::{
+    Attempt, Command, Detail, Outcome, Query, Recorded, Request, Row, Selector, run, run_with,
+};
+pub use formation_store::contract::ProcedurePhase as Phase;
+pub use gate::{Handoff, HandoffItem, item};
 pub(super) use gate::{close, join};
 pub(super) use plan::resolve;
 pub use plan::{Obligation, Progress, Summary};
-pub use record::{Evidence, Observation, ReadResult, ReaderRegistry, Submission, Target};
+pub use record::{
+    EMPTY_SCOPE, Evidence, Observation, ReadResult, ReaderRegistry, Submission, Target,
+};
 
 fn refused(reason: &'static str) -> Error {
     Error::new(

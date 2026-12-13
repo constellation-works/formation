@@ -1,0 +1,1 @@
+error: closing duties remain: away/note (absent), cap/note (pending); record evidence with `formation procedure report` or `verify`, or close incomplete with --handoff-owner, --handoff-reason and one --unresolved ITEM --next-action TEXT pair per item

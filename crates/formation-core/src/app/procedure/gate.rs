@@ -1,6 +1,7 @@
 //! Join and close share the caller's room transaction.
 
-use cw_base::Error;
+use cw_base::{Error, Kind};
+use formation_store::contract::identifier;
 use formation_store::contract::{
     CloseProcedurePhase, NewProcedureHandoff, ProcedureHandoffItem, ProcedurePhase as Phase,
     ProcedurePhaseState as State,
@@ -17,7 +18,49 @@ pub struct Handoff {
     /// Reason for incomplete close.
     pub reason: String,
     /// Exact pending identities and a next action for each.
-    pub items: Vec<ProcedureHandoffItem>,
+    pub items: Vec<HandoffItem>,
+}
+
+/// One unresolved closing duty named by the closer. Identity, status and revision come
+/// from the plan inside the close transaction, never from the caller.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandoffItem {
+    /// Seat owning the duty.
+    pub seat: String,
+    /// Assigned workspace, or none for seat scope.
+    pub workspace: Option<String>,
+    /// Stable step name.
+    pub step_id: String,
+    /// What the handoff owner does next.
+    pub next_action: String,
+}
+
+impl HandoffItem {
+    /// Parse `SEAT/STEP` or `SEAT/WORKSPACE/STEP`, the form status and refusals print.
+    pub fn parse(text: &str, next_action: String) -> Result<Self, Error> {
+        let parts = text.split('/').collect::<Vec<_>>();
+        let (seat, workspace, step) = match parts.as_slice() {
+            [seat, step] => (*seat, None, *step),
+            [seat, workspace, step] => (*seat, Some(*workspace), *step),
+            _ => ("", None, ""),
+        };
+        if !identifier(seat) || !identifier(step) || !workspace.is_none_or(identifier) {
+            return Err(Error::new(
+                Kind::Usage,
+                "invalid_handoff_item",
+                std::io::Error::other(format!(
+                    "invalid --unresolved `{text}`: use SEAT/STEP or SEAT/WORKSPACE/STEP \
+                     as `formation procedure list --phase close` prints them"
+                )),
+            ));
+        }
+        Ok(Self {
+            seat: seat.to_owned(),
+            workspace: workspace.map(str::to_owned),
+            step_id: step.to_owned(),
+            next_action,
+        })
+    }
 }
 
 impl Summary {
@@ -45,6 +88,14 @@ impl Summary {
                 }
             })
             .collect()
+    }
+}
+
+/// The `SEAT/STEP` or `SEAT/WORKSPACE/STEP` name of one obligation.
+pub fn item(seat: &str, workspace: Option<&str>, step_id: &str) -> String {
+    match workspace {
+        Some(workspace) => format!("{seat}/{workspace}/{step_id}"),
+        None => format!("{seat}/{step_id}"),
     }
 }
 
@@ -120,27 +171,34 @@ pub(crate) fn close(
         plans.push(plan);
     }
     if !pending.is_empty() {
-        let Some(handoff) = handoff.filter(|value| covers(value, pending)) else {
-            return Ok(Err(refused(
-                "closing duties remain: supply evidence or a complete handoff",
-            )));
+        let Some(handoff) = handoff else {
+            return Ok(Err(pending_refusal(&pending)));
         };
-        let actions = handoff
-            .items
+        let items = match matched(handoff, pending) {
+            Ok(items) => items,
+            Err(error) => return Ok(Err(error)),
+        };
+        let actions = items
             .iter()
             .map(|item| item.next_action.clone())
             .collect::<Vec<_>>();
         procedures.record_handoff(&NewProcedureHandoff {
-            owner: &handoff.owner,
-            reason: &handoff.reason,
-            unresolved_items: &handoff.items,
+            owner: handoff.owner.trim(),
+            reason: handoff.reason.trim(),
+            unresolved_items: &items,
             next_actions: &actions,
             recorded_by: actor,
             recorded_at: at,
             recorded_at_ns: i64::from(now.nanosecond()),
         })?;
     } else if handoff.is_some() {
-        return Ok(Err(refused("no unresolved closing duties to hand off")));
+        return Ok(Err(Error::new(
+            Kind::Refused,
+            "handoff_mismatch",
+            std::io::Error::other(
+                "no unresolved closing duties to hand off: close without the handoff flags",
+            ),
+        )));
     }
     for (seat, plan) in roster.iter().zip(plans) {
         // An unclaimed history row pins absent seats without manufacturing a join.
@@ -178,23 +236,76 @@ pub(crate) fn close(
     Ok(Ok(()))
 }
 
-fn covers(handoff: &Handoff, mut pending: Vec<ProcedureHandoffItem>) -> bool {
-    if handoff.owner.trim().is_empty()
-        || handoff.reason.trim().is_empty()
-        || handoff.items.len() != pending.len()
-    {
-        return false;
+fn names(items: &[ProcedureHandoffItem]) -> String {
+    items
+        .iter()
+        .map(|row| {
+            format!(
+                "{} ({})",
+                item(&row.seat, row.workspace.as_deref(), &row.step_id),
+                row.status
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn pending_refusal(pending: &[ProcedureHandoffItem]) -> Error {
+    Error::new(
+        Kind::Refused,
+        "closing_duties_pending",
+        std::io::Error::other(format!(
+            "closing duties remain: {}; record evidence with `formation procedure report` \
+             or `verify`, or close incomplete with --handoff-owner, --handoff-reason and one \
+             --unresolved ITEM --next-action TEXT pair per item",
+            names(pending)
+        )),
+    )
+}
+
+fn mismatch(message: String) -> Error {
+    Error::new(
+        Kind::Refused,
+        "handoff_mismatch",
+        std::io::Error::other(message),
+    )
+}
+
+/// Fill each named item from the plan. Every pending duty must appear exactly once.
+fn matched(
+    handoff: &Handoff,
+    mut pending: Vec<ProcedureHandoffItem>,
+) -> Result<Vec<ProcedureHandoffItem>, Error> {
+    if handoff.owner.trim().is_empty() || handoff.reason.trim().is_empty() {
+        return Err(mismatch(
+            "an incomplete close needs a nonblank --handoff-owner and --handoff-reason".to_owned(),
+        ));
     }
-    for item in &handoff.items {
-        if item.next_action.trim().is_empty() {
-            return false;
+    let mut items = Vec::new();
+    for named in &handoff.items {
+        let name = item(&named.seat, named.workspace.as_deref(), &named.step_id);
+        if named.next_action.trim().is_empty() {
+            return Err(mismatch(format!("--next-action for {name} is blank")));
         }
-        let mut key = item.clone();
-        key.next_action.clear();
-        let Some(index) = pending.iter().position(|row| row == &key) else {
-            return false;
+        let Some(index) = pending.iter().position(|row| {
+            row.seat == named.seat
+                && row.workspace == named.workspace
+                && row.step_id == named.step_id
+        }) else {
+            return Err(mismatch(format!(
+                "{name} is not an unresolved closing duty (or is named twice); \
+                 see `formation procedure list --phase close`"
+            )));
         };
-        pending.swap_remove(index);
+        let mut row = pending.remove(index);
+        row.next_action = named.next_action.trim().to_owned();
+        items.push(row);
     }
-    true
+    if !pending.is_empty() {
+        return Err(mismatch(format!(
+            "the handoff omits unresolved closing duties: {}",
+            names(&pending)
+        )));
+    }
+    Ok(items)
 }

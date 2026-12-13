@@ -116,6 +116,35 @@ fn help_and_roster_output() {
         ("help/rule.txt", vec!["rule", "--help"]),
         ("help/rule-list.txt", vec!["rule", "list", "--help"]),
         ("help/rule-show.txt", vec!["rule", "show", "--help"]),
+        ("help/procedure.txt", vec!["procedure", "--help"]),
+        (
+            "help/procedure-list.txt",
+            vec!["procedure", "list", "--help"],
+        ),
+        (
+            "help/procedure-show.txt",
+            vec!["procedure", "show", "--help"],
+        ),
+        (
+            "help/procedure-report.txt",
+            vec!["procedure", "report", "--help"],
+        ),
+        (
+            "help/procedure-verify.txt",
+            vec!["procedure", "verify", "--help"],
+        ),
+        (
+            "help/procedure-block.txt",
+            vec!["procedure", "block", "--help"],
+        ),
+        (
+            "help/procedure-waive.txt",
+            vec!["procedure", "waive", "--help"],
+        ),
+        (
+            "help/procedure-handoff.txt",
+            vec!["procedure", "handoff", "--help"],
+        ),
         ("help/request.txt", vec!["request", "--help"]),
         ("help/request-open.txt", vec!["request", "open", "--help"]),
         (
@@ -3687,4 +3716,292 @@ fn chief_card_commands_follow_the_roster() {
     let before = show("chief");
     assert_card_refusal(invoke(&set, b"commands: orbit\n"), "card_label_reserved");
     assert_eq!(show("chief"), before);
+}
+
+/// Run in the room from a bound session and return stdout, failing on a refusal.
+fn as_session(root: &TempRoot, cwd: &std::path::Path, session: &str, args: &[&str]) -> String {
+    let result = in_room_env(root, cwd, &[("CLAUDE_CODE_SESSION_ID", session)], args);
+    assert!(
+        result.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    String::from_utf8(result.stdout).unwrap()
+}
+
+#[test]
+fn procedure_commands_status_and_controlled_close_output() {
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    let root = TempRoot::new("FORMATION").unwrap();
+    let cwd = root.home();
+    let room = "shift";
+    as_session(
+        &root,
+        &cwd,
+        "chief-s",
+        &["mail", "join", "chief", "--room", room],
+    );
+    as_session(
+        &root,
+        &cwd,
+        "cap-s",
+        &["mail", "join", "cap", "--room", room],
+    );
+    let roster = br#"{"version":2,"routes":[],"seats":[
+        {"name":"chief","role":"chief","host":"headless"},
+        {"name":"cap","role":"captain","host":"headless","workspace":"app",
+            "workspaces":["web"]},
+        {"name":"away","role":"captain","host":"headless","workspace":"api"}]}"#;
+    let mut apply = root.command(env!("CARGO_BIN_EXE_formation"));
+    apply
+        .args(["roster", "apply", "--room", room])
+        .current_dir(&cwd);
+    assert!(
+        support::output_with_input(&mut apply, root.path(), roster)
+            .status
+            .success()
+    );
+    let catalog = serde_json::json!({"version": 3,
+        "procedure_steps": [
+            {"id": "board", "instructions": "Read the workspace board.",
+             "evidence": "independent_reader", "reader": "board-health"},
+            {"id": "note", "instructions": "Write the shift note.", "evidence": "self_report"},
+            {"id": "review", "instructions": "Review the shift note.", "evidence": "peer_review"}],
+        "procedures": [
+            {"role": "captain", "phase": "start", "scope": "assigned_workspaces",
+             "steps": ["board"]},
+            {"role": "captain", "phase": "start", "scope": "seat", "steps": ["note", "review"]},
+            {"role": "captain", "phase": "close", "scope": "seat", "steps": ["note"]}]});
+    let mut load = root.command(env!("CARGO_BIN_EXE_formation"));
+    load.args(["house", "load", "--room", room, "--as", "chief"])
+        .current_dir(&cwd);
+    let loaded = support::output_with_input(
+        &mut load,
+        root.path(),
+        &serde_json::to_vec(&catalog).unwrap(),
+    );
+    assert!(loaded.status.success(), "{loaded:?}");
+
+    let list = ["procedure", "list", "--room", room];
+    goldens
+        .check("output/procedure-list.txt", &in_room(&root, &cwd, &list))
+        .unwrap();
+    let report = as_session(
+        &root,
+        &cwd,
+        "cap-s",
+        &[
+            "procedure",
+            "report",
+            "note",
+            "--room",
+            room,
+            "--evidence-ref",
+            "notes/shift.md",
+        ],
+    );
+    goldens
+        .check("output/procedure-report.txt", &report)
+        .unwrap();
+    let review = as_session(
+        &root,
+        &cwd,
+        "chief-s",
+        &[
+            "procedure",
+            "verify",
+            "review",
+            "--room",
+            room,
+            "--seat",
+            "cap",
+            "--target",
+            "notes/shift.md",
+            "--revision",
+            "r1",
+            "--evidence-ref",
+            "review-1",
+            "--empty",
+            "--json",
+        ],
+    );
+    goldens
+        .check("output/procedure-verify.json", &redact_timestamps(&review))
+        .unwrap();
+    as_session(
+        &root,
+        &cwd,
+        "cap-s",
+        &[
+            "procedure",
+            "block",
+            "board",
+            "--room",
+            room,
+            "--workspace",
+            "web",
+            "--reason",
+            "board unreachable",
+        ],
+    );
+    let ambiguous = in_room_env(
+        &root,
+        &cwd,
+        &[("CLAUDE_CODE_SESSION_ID", "cap-s")],
+        &[
+            "procedure",
+            "waive",
+            "board",
+            "--room",
+            room,
+            "--reason",
+            "skip",
+        ],
+    );
+    assert_eq!(ambiguous.status.code(), Some(2), "{ambiguous:?}");
+    assert!(String::from_utf8_lossy(&ambiguous.stderr).contains("pass --phase or --workspace"));
+    let reader = in_room_env(
+        &root,
+        &cwd,
+        &[("CLAUDE_CODE_SESSION_ID", "cap-s")],
+        &[
+            "procedure",
+            "verify",
+            "board",
+            "--room",
+            room,
+            "--workspace",
+            "app",
+            "--reader",
+        ],
+    );
+    assert_eq!(reader.status.code(), Some(1), "{reader:?}");
+    goldens
+        .check(
+            "output/procedure-show.txt",
+            &in_room(&root, &cwd, &["procedure", "show", "cap", "--room", room]),
+        )
+        .unwrap();
+    let history = in_room(
+        &root,
+        &cwd,
+        &[
+            "procedure",
+            "list",
+            "--room",
+            room,
+            "--seat",
+            "cap",
+            "--phase",
+            "start",
+            "--history",
+            "--json",
+        ],
+    );
+    goldens
+        .check("output/procedure-list.json", &redact_timestamps(&history))
+        .unwrap();
+    let status = ["status", "--room", room, "--as", "chief", "--recent", "0"];
+    goldens
+        .check(
+            "output/status-procedures.txt",
+            &redact_timestamps(&in_room(&root, &cwd, &status)),
+        )
+        .unwrap();
+
+    let refused = in_room_env(
+        &root,
+        &cwd,
+        &[
+            ("CLAUDE_CODE_SESSION_ID", "chief-s"),
+            ("FORMATION_FORMAT", "human"),
+        ],
+        &["roster", "close", "--room", room],
+    );
+    assert_eq!(refused.status.code(), Some(1));
+    goldens
+        .check(
+            "output/roster-close-refused.txt",
+            &String::from_utf8(refused.stderr).unwrap(),
+        )
+        .unwrap();
+    let partial = in_room_env(
+        &root,
+        &cwd,
+        &[("CLAUDE_CODE_SESSION_ID", "chief-s")],
+        &[
+            "roster",
+            "close",
+            "--room",
+            room,
+            "--handoff-owner",
+            "next-chief",
+            "--handoff-reason",
+            "board outage",
+            "--unresolved",
+            "cap/note",
+            "--next-action",
+            "write the note",
+        ],
+    );
+    assert_eq!(partial.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&partial.stderr).contains("handoff_mismatch"));
+    let close = as_session(
+        &root,
+        &cwd,
+        "chief-s",
+        &[
+            "roster",
+            "close",
+            "--room",
+            room,
+            "--json",
+            "--handoff-owner",
+            "next-chief",
+            "--handoff-reason",
+            "board outage",
+            "--unresolved",
+            "cap/note",
+            "--next-action",
+            "write the note",
+            "--unresolved",
+            "away/note",
+            "--next-action",
+            "staff the seat",
+        ],
+    );
+    goldens
+        .check(
+            "output/roster-close-handoff.json",
+            &redact_timestamps(&close),
+        )
+        .unwrap();
+    goldens
+        .check(
+            "output/status-handoff.txt",
+            &redact_timestamps(&in_room(&root, &cwd, &status)),
+        )
+        .unwrap();
+    let json = in_room(
+        &root,
+        &cwd,
+        &[
+            "status", "--room", room, "--as", "chief", "--recent", "0", "--json",
+        ],
+    );
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let away = &value["procedures"][0];
+    assert_eq!(away["seat"], "away");
+    assert_eq!(away["readiness"], "absent");
+    assert_eq!(away["workspaces"], serde_json::json!(["api"]));
+    assert_eq!(value["procedures"][1]["start"]["total"], 4);
+    assert_eq!(value["procedures"][2]["start"]["state"], "no_steps");
+    assert_eq!(value["handoff"]["owner"], "next-chief");
+    assert_eq!(
+        value["handoff"]["unresolved_items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
 }

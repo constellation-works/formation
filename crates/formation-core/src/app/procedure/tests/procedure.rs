@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 
 use crate::Env;
 use crate::app::procedure::{
-    Evidence, Handoff, Observation, ReadResult, ReaderRegistry, Submission, Summary, Target, exec,
+    self, Command, EMPTY_SCOPE, Evidence, Handoff, HandoffItem, Observation, Outcome, Query,
+    ReadResult, ReaderRegistry, Recorded, Request, Row, Selector, Submission, Summary, Target,
+    exec,
 };
 use crate::app::{card, grant, mail, roster, status};
 
@@ -314,6 +316,7 @@ fn scope_and_trust_survive_retries_and_replacement() -> Test {
         target: "note".into(),
         revision: "1".into(),
         evidence_ref: "ok".into(),
+        empty: false,
     };
     assert!(attempt(&cap, &review, approve(), None).is_err());
     assert!(attempt(&chief, &note, approve(), None).is_err());
@@ -357,10 +360,18 @@ fn close_refusal_opens_phase_and_only_exact_handoff_pins_history() -> Test {
     assert_eq!(load(&chief, &file)?, ["cap"]);
     let updated = plan(&cap, "cap")?;
     assert_eq!((updated.close.satisfied, updated.close.total), (1, 4));
-    let mut items = updated.pending();
-    for item in &mut items {
-        item.next_action = "retry".into();
-    }
+    let named = |plan: &Summary| {
+        plan.pending()
+            .into_iter()
+            .map(|row| HandoffItem {
+                seat: row.seat,
+                workspace: row.workspace,
+                step_id: row.step_id,
+                next_action: "retry".into(),
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut items = named(&updated);
     let handoff = |items| {
         roster::Command::CloseIncomplete(Handoff {
             owner: "next".into(),
@@ -370,10 +381,7 @@ fn close_refusal_opens_phase_and_only_exact_handoff_pins_history() -> Test {
     };
     assert!(roster::exec(&chief, handoff(items.clone()), |row| row).is_err());
     let away = plan(&cap, "away")?;
-    items.extend(away.pending());
-    for item in &mut items {
-        item.next_action = "retry".into();
-    }
+    items.extend(named(&away));
     roster::exec(&chief, handoff(items), |row| row)?;
     let view = status::exec(&chief, 10, |row| row)?;
     assert_eq!(view.roster.status, roster::Status::Closed);
@@ -461,5 +469,170 @@ fn wrong_scope_and_missing_assignments_fail_closed() -> Test {
     assert_eq!(current.close.total, 1);
     assert!(current.close.obligations[0].missing_assignment);
     assert_eq!(current.close.obligations[0].status, Some(Status::Blocked));
+    Ok(())
+}
+
+fn duties(env: &Env, query: Query) -> Result<Vec<Row>, Error> {
+    let Outcome::Listed(rows) = procedure::run(env, Command::List(query), |row| row)? else {
+        panic!("list")
+    };
+    Ok(rows)
+}
+
+fn submit(
+    env: &Env,
+    step: &str,
+    workspace: Option<&str>,
+    request: Request,
+) -> Result<Recorded, Error> {
+    let selector = Selector {
+        seat: None,
+        phase: None,
+        workspace: workspace.map(str::to_owned),
+        step_id: step.into(),
+    };
+    let Outcome::Recorded(row) =
+        procedure::run(env, Command::Submit(selector, request), |row| row)?
+    else {
+        panic!("record")
+    };
+    Ok(*row)
+}
+
+#[test]
+fn named_duties_resolve_filter_and_record_through_the_command() -> Test {
+    let (_root, cap, chief) = fixture()?;
+    load(&chief, &catalog())?;
+    let all = duties(&chief, Query::default())?;
+    assert_eq!(all.len(), 4 + 2 + 3 + 1);
+    assert!(all.iter().all(|row| row.attempts.is_none()));
+    let away = duties(
+        &chief,
+        Query {
+            seat: Some("away".into()),
+            phase: Some(Phase::Start),
+            workspace: Some("gamma".into()),
+            history: true,
+        },
+    )?;
+    assert_eq!(away.len(), 1);
+    assert_eq!(away[0].item, "away/gamma/board");
+    assert_eq!(away[0].readiness, "absent");
+    assert_eq!(away[0].attempts.as_deref().map(<[_]>::len), Some(0));
+    let unknown = duties(
+        &chief,
+        Query {
+            seat: Some("ghost".into()),
+            ..Query::default()
+        },
+    );
+    assert_eq!(
+        unknown.err().map(|error| error.code()),
+        Some("unknown_seat")
+    );
+
+    let ambiguous = submit(&cap, "board", None, Request::Block("down".into()));
+    assert_eq!(
+        ambiguous.err().map(|error| error.code()),
+        Some("ambiguous_duty")
+    );
+    let blocked = submit(&cap, "board", Some("beta"), Request::Block("down".into()))?;
+    assert_eq!(
+        (blocked.item.as_str(), blocked.satisfied),
+        ("cap/beta/board", false)
+    );
+    assert_eq!(blocked.attempt.status, Status::Blocked);
+    let read = submit(&cap, "board", Some("alpha"), Request::Read);
+    assert_eq!(
+        read.err().map(|error| error.code()),
+        Some("procedure_refused")
+    );
+    let waived = submit(&cap, "note", None, Request::Waive("quiet".into()))?;
+    assert!(!waived.satisfied);
+    let reported = submit(&cap, "note", None, Request::Report("memo".into()))?;
+    assert!(reported.satisfied);
+    assert_eq!(reported.attempt.attempt, 2);
+    assert!(reported.attempt.recorded_at.is_some());
+    let review = || Request::Review {
+        target: "memo".into(),
+        revision: "1".into(),
+        evidence_ref: "rv".into(),
+        empty: true,
+    };
+    assert!(submit(&cap, "review", None, review()).is_err());
+    let selector = Selector {
+        seat: Some("cap".into()),
+        phase: Some(Phase::Start),
+        workspace: None,
+        step_id: "review".into(),
+    };
+    let Outcome::Recorded(verified) =
+        procedure::run(&chief, Command::Submit(selector, review()), |row| row)?
+    else {
+        panic!("review")
+    };
+    assert!(verified.satisfied);
+    assert_eq!(verified.attempt.reviewer.as_deref(), Some("chief"));
+    assert_eq!(verified.attempt.reason.as_deref(), Some(EMPTY_SCOPE));
+
+    let show = Command::Show {
+        seat: "cap".into(),
+        history: true,
+    };
+    let Outcome::Shown(detail) = procedure::run(&chief, show, |row| row)? else {
+        panic!("show")
+    };
+    assert_eq!(detail.summary.workspaces, ["alpha", "beta"]);
+    assert_eq!(detail.summary.start.satisfied, 2);
+    assert_eq!(detail.attempts.as_deref().map(<[_]>::len), Some(4));
+    Ok(())
+}
+
+#[test]
+fn incomplete_close_names_every_pending_duty_once() -> Test {
+    let (_root, _cap, chief) = fixture()?;
+    load(&chief, &catalog())?;
+    let refusal = roster::exec(&chief, roster::Command::Close, |row| row.err());
+    let refusal = refusal.ok_or("close should refuse")?;
+    assert_eq!(refusal.code(), "closing_duties_pending");
+    let message = refusal.to_string();
+    for name in [
+        "cap/alpha/board",
+        "cap/beta/board",
+        "away/gamma/board (absent)",
+    ] {
+        assert!(message.contains(name), "{message}");
+    }
+    let item = |text: &str| HandoffItem::parse(text, "rerun".into());
+    assert_eq!(
+        item("cap/a/b/c").err().map(|error| error.code()),
+        Some("invalid_handoff_item")
+    );
+    let close = |items: Vec<HandoffItem>| {
+        roster::exec(
+            &chief,
+            roster::Command::CloseIncomplete(Handoff {
+                owner: "next".into(),
+                reason: "outage".into(),
+                items,
+            }),
+            |row| row.err().map(|error| error.code()),
+        )
+    };
+    let names = ["cap/alpha/board", "cap/beta/board", "away/gamma/board"];
+    let mut items = names
+        .iter()
+        .map(|name| item(name))
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(close(items[..2].to_vec()), Some("handoff_mismatch"));
+    let mut twice = items.clone();
+    twice.push(item("cap/alpha/board")?);
+    assert_eq!(close(twice), Some("handoff_mismatch"));
+    items[0].next_action = " ".into();
+    assert_eq!(close(items.clone()), Some("handoff_mismatch"));
+    items[0].next_action = "rerun".into();
+    assert_eq!(close(items), None);
+    let late = submit(&chief, "note", None, Request::Report("late".into()));
+    assert_eq!(late.err().map(|error| error.code()), Some("room_closed"));
     Ok(())
 }

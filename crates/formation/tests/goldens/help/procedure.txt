@@ -1,0 +1,18 @@
+Inspect and record seats' startup and closing procedure duties
+
+Usage: formation procedure [OPTIONS] <COMMAND>
+
+Commands:
+  list     List every rostered seat's startup and closing duties, one row per duty
+  show     Show one seat's readiness, startup and closing duties
+  report   Report your own self-report duty as done. A report never counts as verified
+  verify   Verify a duty: review another seat's duty, or ask the step's registered reader
+  block    Mark your own duty blocked with a reason. A block never satisfies the duty
+  waive    Waive your own duty with a reason. A waiver is an exception, never counted as verified
+  handoff  Close the room incomplete, handing every unresolved closing duty to a named owner
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --room <NAME|PATH>  Room name or directory path (defaults to the joined room or the sole active terminal room)
+      --json              Print machine-readable JSON
+  -h, --help              Print help
