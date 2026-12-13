@@ -102,7 +102,7 @@ Here `--to` accepts a rank (such as `chief` or `captain`) or a specific seat nam
 
 ### Multi-workspace and cross-division requests
 
-A request's target workspace (`--workspace`) defaults to the asker's own workspace, or `all` when the asker has none. On `formation request open`, repeat `--binds <workspace>` for each workspace the decision binds; without `--binds`, it binds the target workspace.
+A request's target workspace (`--workspace`) defaults to the asker's own workspace (its first assigned one when it has several), or `all` when the asker has none. Any workspace a seat is assigned, through `workspace` or `workspaces`, is a known workspace. On `formation request open`, repeat `--binds <workspace>` for each workspace the decision binds; without `--binds`, it binds the target workspace.
 
 A delegated settlement (a seat's `request settle`) requires a covering grant in every bound workspace, or it refuses with `not_authorized`.
 
@@ -148,7 +148,7 @@ formation request list --waiting admiral --chief 0-chief-web
 
 ### Multi-chief reach
 
-A room's sole chief settles its grants in every workspace. When a room has more than one chief, each chief settles only inside its **reach**: the workspaces of the seats whose `reports_to` chain leads to it.
+A room's sole chief settles its grants in every workspace. When a room has more than one chief, each chief settles only inside its **reach**: every workspace assigned (`workspace` or `workspaces`) to the seats whose `reports_to` chain leads to it.
 
 This limit applies to grants to the `chief` rank (`all` or one workspace), grants to one chief's seat, and the `staffing` catalog default. No chief settles in a workspace where nobody is staffed beneath it; that decision stays yours.
 
@@ -260,7 +260,7 @@ formation card show orbit-0-capt --json
 
 The room comes from `--room`, the joined session, or the sole active room for a terminal call. An older roster or an empty card prints a note on stderr.
 
-Apply a version 3 roster so cards include the skill and house rules paths, crews and repository details. A seat may also declare an optional non-empty `workspaces` list alongside `workspace` (the ordered, deduplicated union with `workspace` first) when one seat covers multiple workspaces. Routes are stored on apply for both versions 2 and 3; they describe intended recipients and grant no authority.
+Apply a version 3 roster so cards include the skill and house rules paths, crews and repository details. A seat may also declare an optional non-empty `workspaces` list alongside `workspace` (the ordered, deduplicated union with `workspace` first) when one seat covers multiple workspaces; house rules, grant reach, rule lists and request routing all treat each of them as that seat's workspace. Routes are stored on apply for both versions 2 and 3; they describe intended recipients and grant no authority.
 
 ### Filing lines on a card
 

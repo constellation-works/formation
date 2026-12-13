@@ -605,9 +605,10 @@ fn check_grant(
     let grants = snapshot.grants().active()?;
 
     let roster_seat = find_roster_seat(&roster, seat)?;
+    let assigned = roster_seat.assigned_workspaces();
     let workspace = match workspace {
         Some(value) => rule::validate_workspace(value)?,
-        None => roster_seat.workspace.as_deref().unwrap_or(ALL_WORKSPACES),
+        None => assigned.first().map_or(ALL_WORKSPACES, String::as_str),
     };
     let house = snapshot.grants().house_classes()?;
     let entry = check_authority(roster_seat, class, workspace, &roster, &grants, &house)?;

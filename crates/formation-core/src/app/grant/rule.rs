@@ -84,8 +84,8 @@ struct Precedence {
 pub(super) enum Reach<'a> {
     /// Every workspace in the room: a room's only chief, or a seat with no workspace.
     Room,
-    /// The one workspace a staffed seat below chief sits in.
-    Workspace(&'a str),
+    /// The workspaces a staffed seat below chief is assigned (`workspace` plus `workspaces`).
+    Workspaces(BTreeSet<&'a str>),
     /// The workspaces staffed beneath a chief in a room with more than one chief. Seat grants
     /// to the chief are confined here too, and an empty set reaches nothing.
     Division(BTreeSet<&'a str>),
@@ -96,7 +96,7 @@ impl Reach<'_> {
     fn covers(&self, workspace: &str) -> bool {
         match self {
             Self::Room => true,
-            Self::Workspace(own) => *own == workspace,
+            Self::Workspaces(own) => own.contains(workspace),
             Self::Division(staffed) => staffed.contains(workspace),
         }
     }
@@ -266,10 +266,12 @@ pub(super) fn is_self_entered(grant: &GrantRecord, roster: &[RosterSeat]) -> boo
 /// seats whose `reports_to` chain leads to it; a literal `all` workspace is never part of it.
 pub(super) fn reach<'a>(seat: &'a RosterSeat, roster: &'a [RosterSeat]) -> Reach<'a> {
     if seat.role != Role::Chief.as_str() {
-        return seat
-            .workspace
-            .as_deref()
-            .map_or(Reach::Room, Reach::Workspace);
+        let assigned = assigned_workspaces(seat);
+        return if assigned.is_empty() {
+            Reach::Room
+        } else {
+            Reach::Workspaces(assigned)
+        };
     }
     let chiefs = roster
         .iter()
@@ -283,10 +285,20 @@ pub(super) fn reach<'a>(seat: &'a RosterSeat, roster: &'a [RosterSeat]) -> Reach
         .filter(|other| {
             other.name != seat.name && chain(roster, other).any(|name| name == seat.name)
         })
-        .filter_map(|other| other.workspace.as_deref())
+        .flat_map(assigned_workspaces)
         .filter(|workspace| *workspace != ALL_WORKSPACES)
         .collect();
     Reach::Division(staffed)
+}
+
+/// The workspaces `seat` is assigned, borrowed: the set `RosterSeat::assigned_workspaces`
+/// lists, in name order.
+fn assigned_workspaces(seat: &RosterSeat) -> BTreeSet<&str> {
+    seat.workspace
+        .as_deref()
+        .into_iter()
+        .chain(seat.workspaces.iter().map(String::as_str))
+        .collect()
 }
 
 pub(super) fn effective_for_seat(
@@ -298,7 +310,7 @@ pub(super) fn effective_for_seat(
     let reach = reach(seat, roster);
     let base_workspaces: Vec<&str> = match &reach {
         Reach::Room => vec![ALL_WORKSPACES],
-        Reach::Workspace(own) => vec![own],
+        Reach::Workspaces(own) => own.iter().copied().collect(),
         Reach::Division(staffed) => staffed.iter().copied().collect(),
     };
     let mut class_names: Vec<&str> = catalog.iter().map(|spec| spec.name).collect();
@@ -328,7 +340,7 @@ pub(super) fn effective_for_seat(
             let applies_extra = match grant.target_kind {
                 GrantTargetKind::Seat => grant.target == seat.name,
                 GrantTargetKind::Rank => {
-                    !matches!(reach, Reach::Workspace(_)) && grant.target == seat.role
+                    !matches!(reach, Reach::Workspaces(_)) && grant.target == seat.role
                 }
             };
             if applies_extra {
@@ -554,15 +566,12 @@ fn holds_catalog_default(
             if seat.role == Role::Sergeant.as_str() {
                 reach.covers(query_workspace)
             } else if seat.role == Role::Captain.as_str() {
-                let Some(captain_ws) = seat.workspace.as_deref() else {
-                    return false;
-                };
-                if query_workspace != captain_ws {
+                if !assigned_workspaces(seat).contains(query_workspace) {
                     return false;
                 }
                 let has_sergeant = roster.iter().any(|other| {
                     other.role == Role::Sergeant.as_str()
-                        && (other.workspace.as_deref() == Some(captain_ws)
+                        && (assigned_workspaces(other).contains(query_workspace)
                             || other.reports_to.as_deref() == Some(seat.name.as_str()))
                 });
                 !has_sergeant

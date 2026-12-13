@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-10
+updated_date: 2026-12-13
 status: Accepted
 feature: delegated-authority
 doc_role: design
@@ -105,7 +105,7 @@ The original version 1 grants file is a JSON document, read from standard input.
 | Room, house file, catalog | The room, then the house file, then the catalog |
 | Same on all three | The later one; a `withhold` over a grant entered at the same time |
 
-A rank grant reaches the workspace its holder is staffed in, so a captain's `all` row covers that captain's own workspace. A room's only chief serves the room: its rank row for `all` covers every workspace, whatever workspace its roster entry names, and `grant list --seat <chief>` shows it as `all`. That row is settlement authority: a request that reaches a chief under the roster-based routing rules can be settled under it whatever unit workspace the request targets. The routing table below decides who holds a request, so not every unit-workspace request lands with the chief — one opened by a lieutenant reporting to its captain is held by the captain.
+A rank grant reaches the workspaces its holder is assigned (`workspace` plus any `workspaces`), so a captain's `all` row covers each of that captain's own workspaces. A room's only chief serves the room: its rank row for `all` covers every workspace, whatever workspace its roster entry names, and `grant list --seat <chief>` shows it as `all`. That row is settlement authority: a request that reaches a chief under the roster-based routing rules can be settled under it whatever unit workspace the request targets. The routing table below decides who holds a request, so not every unit-workspace request lands with the chief — one opened by a lieutenant reporting to its captain is held by the captain.
 
 **A chief's reach.** In a room with more than one chief, a chief settles only inside its reach: the workspaces of the seats whose `reports_to` chain leads to it (formation-scale design, §5). A room's only chief reaches the whole room, as above.
 

@@ -359,10 +359,8 @@ pub(super) fn seat_rules(
 }
 
 pub(super) fn unstaffed_workspaces(roster: &[RosterSeat], rules: &[RuleEntry]) -> Vec<String> {
-    let staffed: HashSet<&str> = roster
-        .iter()
-        .filter_map(|seat| seat.workspace.as_deref())
-        .collect();
+    let assigned: Vec<Vec<String>> = roster.iter().map(RosterSeat::assigned_workspaces).collect();
+    let staffed: HashSet<&str> = assigned.iter().flatten().map(String::as_str).collect();
     let mut missing = BTreeSet::new();
     for rule in rules {
         for ws in &rule.workspaces {
@@ -400,8 +398,9 @@ fn resolve_seat<'a>(
     about: Option<&str>,
     retired: bool,
 ) -> ResolvedSeat<'a> {
-    if let Some(seat_ws) = seat.workspace.as_deref() {
-        let candidates = unit_seat_candidates(seat, seat_ws, records, workspace);
+    let seat_workspaces = seat.assigned_workspaces();
+    if !seat_workspaces.is_empty() {
+        let candidates = unit_seat_candidates(seat, &seat_workspaces, records, workspace);
         let resolved = resolve(candidates, retired);
         return ResolvedSeat {
             rules: filter_about(&resolved, about),
@@ -437,16 +436,19 @@ fn resolve_seat<'a>(
 
 fn unit_seat_candidates<'a>(
     seat: &RosterSeat,
-    seat_ws: &str,
+    seat_workspaces: &[String],
     records: &'a [RuleRecord],
     workspace: Option<&str>,
 ) -> Vec<&'a RuleRecord> {
+    let covers_seat = |record: &RuleRecord| {
+        seat_workspaces
+            .iter()
+            .any(|seat_ws| workspace_matches(&record.workspaces, seat_ws))
+    };
     match workspace {
         None => records
             .iter()
-            .filter(|record| {
-                target_matches(&record.to, seat) && workspace_matches(&record.workspaces, seat_ws)
-            })
+            .filter(|record| target_matches(&record.to, seat) && covers_seat(record))
             .collect(),
         Some(ALL_WORKSPACES) => records
             .iter()
@@ -455,10 +457,10 @@ fn unit_seat_candidates<'a>(
                     && record.workspaces.iter().any(|ws| ws == ALL_WORKSPACES)
             })
             .collect(),
-        Some(ws) if ws == seat_ws => records
+        Some(ws) if seat_workspaces.iter().any(|seat_ws| seat_ws == ws) => records
             .iter()
             .filter(|record| {
-                target_matches(&record.to, seat) && workspace_matches(&record.workspaces, seat_ws)
+                target_matches(&record.to, seat) && workspace_matches(&record.workspaces, ws)
             })
             .collect(),
         Some(ws) => records

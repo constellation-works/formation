@@ -9,7 +9,7 @@ use formation_store::RosterSeat;
 use formation_store::contract::{RuleLifetime, RuleOrigin, RuleRecord};
 
 use crate::app::grant::binding::{
-    MAX_SEAT_BYTES, MAX_SEAT_RULES, format_rule_line, format_seat_list, seat_rules,
+    MAX_SEAT_BYTES, MAX_SEAT_RULES, SeatRuleList, format_rule_line, format_seat_list, seat_rules,
     seat_size_warnings,
 };
 use crate::app::grant::house::MAX_RULE_WORKSPACES;
@@ -65,6 +65,101 @@ fn rule_record(
         retired_at: None,
         retired_by: None,
     }
+}
+
+fn assigned_seat(name: &str, primary: Option<&str>, workspaces: &[&str]) -> RosterSeat {
+    let mut seat = seat(name, "captain", primary);
+    seat.workspaces = workspaces.iter().map(|ws| (*ws).to_owned()).collect();
+    seat
+}
+
+fn rule_ids(list: &SeatRuleList) -> Vec<&str> {
+    list.rules.iter().map(|rule| rule.id.as_str()).collect()
+}
+
+#[test]
+fn rule_list_resolves_a_seat_against_every_assigned_workspace() {
+    let paired = assigned_seat("orbit-capt", Some("orbit"), &["scribe"]);
+    let only = assigned_seat("web-capt", None, &["docs", "site"]);
+    let rules = vec![
+        rule_record(
+            1,
+            "r-orbit",
+            &["captain"],
+            &["orbit"],
+            &["drain"],
+            "Orbit.",
+            &[],
+        ),
+        rule_record(
+            2,
+            "r-scribe",
+            &["captain"],
+            &["scribe"],
+            &["drain"],
+            "Scribe.",
+            &[],
+        ),
+        rule_record(
+            3,
+            "r-docs",
+            &["captain"],
+            &["docs"],
+            &["drain"],
+            "Docs.",
+            &[],
+        ),
+        rule_record(
+            4,
+            "r-site",
+            &["captain"],
+            &["site"],
+            &["drain"],
+            "Site.",
+            &[],
+        ),
+        rule_record(5, "r-all", &["captain"], &["all"], &["drain"], "All.", &[]),
+    ];
+
+    // Unfiltered, a seat sees the rules of all its workspaces in one flat list, never grouped.
+    let list = seat_rules(&paired, &rules, None, None, false);
+    assert_eq!(rule_ids(&list), ["r-orbit", "r-scribe", "r-all"]);
+    assert!(list.by_workspace.is_empty());
+    let list = seat_rules(&only, &rules, None, None, false);
+    assert_eq!(rule_ids(&list), ["r-docs", "r-site", "r-all"]);
+    assert!(list.by_workspace.is_empty());
+
+    // Filtering by an assigned workspace keeps that workspace's rules.
+    let list = seat_rules(&paired, &rules, Some("scribe"), None, false);
+    assert_eq!(rule_ids(&list), ["r-scribe", "r-all"]);
+    let list = seat_rules(&only, &rules, Some("site"), None, false);
+    assert_eq!(rule_ids(&list), ["r-site", "r-all"]);
+
+    // A workspace the seat is not assigned only shows rules that name the seat itself.
+    let list = seat_rules(&only, &rules, Some("orbit"), None, false);
+    assert!(list.rules.is_empty());
+}
+
+#[test]
+fn size_warnings_count_the_rules_of_every_assigned_workspace() {
+    let paired = assigned_seat("orbit-capt", Some("orbit"), &["scribe"]);
+    let rules: Vec<RuleRecord> = (0..=MAX_SEAT_RULES)
+        .map(|index| {
+            let workspace = if index % 2 == 0 { "orbit" } else { "scribe" };
+            rule_record(
+                i64::try_from(index).expect("small index"),
+                &format!("rule-{index}"),
+                &["captain"],
+                &[workspace],
+                &["drain"],
+                "Short.",
+                &[],
+            )
+        })
+        .collect();
+    let warnings = seat_size_warnings(&[paired], &rules);
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].rules, MAX_SEAT_RULES + 1);
 }
 
 #[test]
