@@ -29,6 +29,7 @@ Workspace invariants:
 - **No network sockets:** no crate opens a network socket (`std::net`).
 - **Test and surface isolation:** `cw-testkit` is dev-only; `formation-store` and `formation-core` never depend on surface, terminal or process-management crates.
 - **Placement:** new code goes in the lowest unit whose STD-02 §R43 sentence covers it without adding an upward import.
+- **Policy ownership boundary:** operators supply organization-specific policy externally in TOML or JSON house catalogs; Formation validates and applies those catalogs generically with no organization-specific policy in the core.
 
 To add a command, add CLI arguments and output mapping in `formation`, a command, outcome and flow under the owning `formation-core` app, and record operations in `formation-store`; see [Development](docs/development.md).
 
