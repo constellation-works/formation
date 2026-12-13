@@ -26,6 +26,18 @@ define missing_tool
 	echo "         install: cargo install $(1) --locked" >&2
 endef
 
+# $(call stale_nextest,<what it provides>): the installed nextest is older
+# than .config/nextest.toml's nextest-version (the `required`/`installed`
+# shell variables must be set first). Fail under CI, else warn and let the
+# caller fall back to plain `cargo test` (see docs/development.md).
+define stale_nextest
+	if [ "$(CI)" = "true" ]; then \
+		echo "error: cargo-nextest $${installed} is older than the required $${required} (.config/nextest.toml); CI requires it for $(1)." >&2; exit 1; \
+	fi; \
+	echo "warning: cargo-nextest $${installed} is older than the required $${required} (.config/nextest.toml); falling back to plain cargo test for $(1)." >&2; \
+	echo "         update with: cargo nextest self update" >&2
+endef
+
 help:
 	@echo "formation make targets"
 	@echo ""
@@ -115,21 +127,38 @@ deny:
 # and fails a selection that matches no test (STD-04 R10); plain cargo test
 # does neither, so the fallback says so. nextest does not run doctests, so
 # they are a second leg; the store crate carries at least one (STD-04 R14).
+# nextest is used only when it meets .config/nextest.toml's nextest-version
+# (`show-config version` checks that); a missing or stale nextest falls back
+# to plain `cargo test`, with a warning that names the required version.
 test:
-	@if $(CARGO) nextest --version >/dev/null 2>&1; then \
+	@set -e; \
+	required=$$(sed -n 's/^nextest-version *= *"\([^"]*\)".*/\1/p' .config/nextest.toml); \
+	if $(CARGO) nextest show-config version >/dev/null 2>&1; then \
 		$(CARGO) nextest run --workspace --all-targets $(LOCKED) --no-tests=fail; \
 	else \
-		$(call missing_tool,cargo-nextest,per-test timeouts and the zero-test check); \
+		if $(CARGO) nextest --version >/dev/null 2>&1; then \
+			installed=$$($(CARGO) nextest --version 2>/dev/null | head -n 1 | awk '{print $$2}'); \
+			$(call stale_nextest,per-test timeouts and the zero-test check); \
+		else \
+			$(call missing_tool,cargo-nextest,per-test timeouts and the zero-test check); \
+		fi; \
 		$(CARGO) test --workspace --all-targets $(LOCKED); \
 	fi
 	$(CARGO) test --workspace --doc $(LOCKED)
 
 # Goldens of the shipped surface (STD-01 R24): captured from the built binary.
 goldens:
-	@if $(CARGO) nextest --version >/dev/null 2>&1; then \
+	@set -e; \
+	required=$$(sed -n 's/^nextest-version *= *"\([^"]*\)".*/\1/p' .config/nextest.toml); \
+	if $(CARGO) nextest show-config version >/dev/null 2>&1; then \
 		UPDATE_GOLDENS=$(if $(UPDATE),1,0) $(CARGO) nextest run -p $(BINARY) --test goldens --test request -E 'binary(goldens) | test(request_routing_golden)' $(LOCKED) --no-tests=fail; \
 	else \
-		$(call missing_tool,cargo-nextest,the zero-test check); \
+		if $(CARGO) nextest --version >/dev/null 2>&1; then \
+			installed=$$($(CARGO) nextest --version 2>/dev/null | head -n 1 | awk '{print $$2}'); \
+			$(call stale_nextest,the zero-test check); \
+		else \
+			$(call missing_tool,cargo-nextest,the zero-test check); \
+		fi; \
 		UPDATE_GOLDENS=$(if $(UPDATE),1,0) $(CARGO) test -p $(BINARY) --test goldens $(LOCKED); \
 		UPDATE_GOLDENS=$(if $(UPDATE),1,0) $(CARGO) test -p $(BINARY) --test request $(LOCKED) request_routing_golden; \
 	fi

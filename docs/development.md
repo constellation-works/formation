@@ -4,7 +4,7 @@ summary: The one command to run before handoff, and what to run after a change t
 reader: a contributor who is about to hand off a change to Formation
 question: what must I run before handoff, and what else does my kind of change need?
 created_date: 2026-11-24
-updated_date: 2026-12-12
+updated_date: 2026-12-13
 last_validated: 2026-12-12
 ---
 
@@ -37,13 +37,13 @@ You need a Rust toolchain with Cargo, rustfmt and Clippy. `Cargo.toml` sets the 
 
 | Tool | Used for | If it is missing |
 |---|---|---|
-| cargo-nextest | `make test` and `make goldens` | Locally a warning, then plain `cargo test`. That has no per-test timeouts and does not fail when no test matches. In CI the gate fails |
+| cargo-nextest 0.9.145 or later | `make test` and `make goldens` | Locally a warning, then plain `cargo test`. That has no per-test timeouts and does not fail when no test matches. An installed nextest older than 0.9.145 warns and falls back the same way. In CI the gate fails |
 | cargo-deny | `make deny`, the dependency policy | Locally a warning, and the check is skipped. In CI the gate fails |
 | jq | The crate dependency check in `make structure` | The check stops with an error. It is never skipped |
 | Python 3 | The doc and source-style scripts | The gate fails |
 | Node.js | The npm package only; `make ci` does not use it | You cannot run the npm checks |
 
-Install the two cargo tools with `cargo install cargo-nextest --locked` and `cargo install cargo-deny --locked`. GitHub Actions sets `CI=true`. Set it yourself to make a missing tool fail locally, as it does there.
+Install the two cargo tools with `cargo install cargo-nextest --locked` and `cargo install cargo-deny --locked`. `make test` and `make goldens` need cargo-nextest 0.9.145 or later (the `nextest-version` in `.config/nextest.toml`); an older install warns and falls back to plain `cargo test`, so update it with `cargo nextest self update`. GitHub Actions sets `CI=true`. Set it yourself to make a missing tool fail locally, as it does there.
 
 ## What `make ci` runs
 
