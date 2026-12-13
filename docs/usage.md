@@ -216,7 +216,7 @@ A grant's **recorded** workspace is the one it was entered for (a catalog defaul
 
 ### Standing grants and house rules
 
-Standing grants, standing rules and optional seat procedures live in a TOML or JSON **house catalog** (versions 1, 2 or 3), which your [house file](first-shift.md#the-house-file) (your prose preferences document) may point to. You approve changes to either as a diff; the chief never adds standing entries by command. Rules and procedures describe how a seat works and grant no authority. Version 3 adds `procedure_steps` (shared human-readable step definitions with `self_report`, `independent_reader` or `peer_review` evidence; never executable commands) and `procedures` (role, `start`/`close` phase, `seat`/`assigned_workspaces` scope and ordered step IDs); versions 1 and 2 remain unchanged.
+House files use TOML or JSON. Version 1 is the legacy grants format: it holds standing grants and withholds and may add authority classes. Version 2 first accepts declared subjects and standing rules. Version 3 first accepts optional seat procedures: `procedure_steps` (shared human-readable step definitions with `self_report`, `independent_reader` or `peer_review` evidence; never executable commands) and `procedures` (role, `start`/`close` phase, `seat`/`assigned_workspaces` scope and ordered step IDs). Your [house file](first-shift.md#the-house-file) (your prose preferences document) may point to the catalog. You approve changes to it as a diff; the chief never adds standing entries by command. Rules and procedures describe how a seat works and grant no authority.
 
 A small version 2 TOML catalog looks like this:
 
