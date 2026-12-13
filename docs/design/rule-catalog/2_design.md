@@ -2,7 +2,7 @@
 title: Formation — Rule catalog design
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-10
+updated_date: 2026-12-12
 last_validated: 2026-12-07
 status: Accepted
 feature: rule-catalog
@@ -74,7 +74,7 @@ A direction lives in one record. Which one is decided by what the direction bind
 
 **Recommendation: one file, two kinds of record, one load.** Grants and rules are the same subject, the admiral's standing directions, with the same provenance: a source, a lifetime, a room or house origin, mail when they change. They differ in what reads them. `request settle` reads a grant. A seat reads a rule.
 
-The grants file becomes the house catalog at version 2. A version 1 file still loads.
+The grants file becomes the house catalog at version 2. Version 1 and 2 catalogs accept TOML or JSON with the same validation and application semantics. The core uses the Serde-compatible `toml` crate for TOML parsing rather than maintaining a parser; Cargo.lock pins it and the dependency policy checks its licenses, sources and advisories.
 
 ```json
 {

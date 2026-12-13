@@ -254,7 +254,14 @@ pub(super) fn check(bytes: &[u8]) -> Result<CheckedHouse, Error> {
 
 /// Decode the bytes and refuse an unknown version or a malformed document.
 pub(super) fn decode(bytes: &[u8]) -> Result<Decoded, Error> {
-    let probe: Probe = serde_json::from_slice(bytes).map_err(invalid)?;
+    // JSON objects start with `{`; all other input is parsed as TOML. This keeps
+    // JSON diagnostics and duplicate-field handling on the existing path.
+    let first = bytes
+        .iter()
+        .copied()
+        .find(|byte| !byte.is_ascii_whitespace());
+    let json = first.is_none() || first == Some(b'{') || bytes.trim_ascii() == b"[]";
+    let probe: Probe = parse(bytes, json)?;
     let version = match probe.version.as_ref().and_then(serde_json::Value::as_u64) {
         Some(1) => VERSION_ONE,
         Some(2) => VERSION_TWO,
@@ -267,7 +274,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Decoded, Error> {
     };
     let doc = match version {
         VERSION_ONE => {
-            let wire: WireV1 = serde_json::from_slice(bytes).map_err(invalid)?;
+            let wire: WireV1 = parse(bytes, json)?;
             WireDoc {
                 version,
                 classes: wire.classes,
@@ -278,7 +285,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Decoded, Error> {
             }
         }
         VERSION_TWO => {
-            let wire: WireV2 = serde_json::from_slice(bytes).map_err(invalid)?;
+            let wire: WireV2 = parse(bytes, json)?;
             WireDoc {
                 version,
                 classes: wire.classes,
@@ -695,8 +702,15 @@ fn text(value: &str, field: &str, code: &'static str) -> Result<String, Error> {
     Ok(trimmed.to_owned())
 }
 
-fn invalid(error: serde_json::Error) -> Error {
-    Error::new(Kind::Usage, "invalid_grants_file", error)
+fn parse<T: serde::de::DeserializeOwned>(bytes: &[u8], json: bool) -> Result<T, Error> {
+    if json {
+        serde_json::from_slice(bytes)
+            .map_err(|error| Error::new(Kind::Usage, "invalid_grants_file", error))
+    } else {
+        let text = std::str::from_utf8(bytes)
+            .map_err(|error| Error::new(Kind::Usage, "invalid_grants_file", error))?;
+        toml::from_str(text).map_err(|error| Error::new(Kind::Usage, "invalid_grants_file", error))
+    }
 }
 
 fn unknown_version(seen: &str) -> Error {

@@ -215,13 +215,37 @@ A grant's **recorded** workspace is the one it was entered for (a catalog defaul
 
 ### Standing grants and house rules
 
-Standing grants and standing rules live in a JSON **house catalog**, which your [house file](first-shift.md#the-house-file) (your prose preferences document) may point to. You approve changes to either as a diff; the chief never adds standing entries by command. Rules describe how a seat works and grant no authority.
+Standing grants and standing rules live in a TOML or JSON **house catalog**, which your [house file](first-shift.md#the-house-file) (your prose preferences document) may point to. You approve changes to either as a diff; the chief never adds standing entries by command. Rules describe how a seat works and grant no authority.
+
+A small version 2 TOML catalog looks like this:
+
+```toml
+version = 2
+
+[[grants]]
+effect = "grant"
+to = "chief"
+class = "release"
+source = "example direction"
+
+[[subjects]]
+name = "reviews"
+covers = "Reviewing changes"
+
+[[rules]]
+id = "review-changes"
+rule = "Review changes before release."
+to = ["chief"]
+workspace = ["site"]
+about = ["reviews"]
+source = "example direction"
+```
 
 Check a house catalog offline or load it into a room from a terminal (or as chief):
 
 ```sh
-formation house check < catalog.json
-formation house load --room <room> < catalog.json
+formation house check < catalog.toml
+formation house load --room <room> < catalog.toml
 formation rule list --seat 0-chief
 ```
 

@@ -1238,3 +1238,132 @@ fn multi_workspace_rule_preserves_scope_and_bounds_group_width() {
     );
     assert_eq!(shown["workspace"], json!(workspaces));
 }
+
+#[test]
+fn toml_and_json_catalogs_share_check_load_and_refusal_semantics() {
+    let (root, room) = setup_room();
+    ok_json(
+        &root,
+        &[
+            "grant",
+            "add",
+            "--room",
+            &room,
+            "--as",
+            "0-chief",
+            "--to",
+            "orbit-capt",
+            "--class",
+            "operator",
+            "--workspace",
+            "orbit",
+            "--source",
+            "shift",
+        ],
+    );
+    for version in [1, 2] {
+        let mut document = json!({"version": version, "grants": [
+            {"effect":"grant", "to":"chief", "class":"release", "source":"synthetic"},
+            {"effect":"withhold", "to":"captain", "class":"land",
+             "workspace":"site", "source":"synthetic"}
+        ]});
+        let mut toml = format!(
+            "version = {version}\n[[grants]]\neffect = 'grant'\nto = 'chief'\nclass = 'release'\nsource = 'synthetic'\n[[grants]]\neffect = 'withhold'\nto = 'captain'\nclass = 'land'\nworkspace = 'site'\nsource = 'synthetic'\n"
+        );
+        if version == 2 {
+            document["subjects"] = json!([{"name":"example", "covers":"Example scope"}]);
+            document["rules"] = json!([{
+                "id":"example-rule", "rule":"Review the example.", "to":["captain"],
+                "workspace":["site", "docs"], "about":["example"], "source":"synthetic"
+            }]);
+            toml.push_str(concat!(
+                "[[subjects]]\nname = 'example'\ncovers = 'Example scope'\n",
+                "[[rules]]\nid = 'example-rule'\nrule = 'Review the example.'\n",
+                "to = ['captain']\nworkspace = ['site', 'docs']\n",
+                "about = ['example']\nsource = 'synthetic'\n"
+            ));
+        }
+        let json_bytes = serde_json::to_vec(&document).unwrap();
+        let check_json = run(&root, &["house", "check", "--json"], Some(&json_bytes));
+        let check_toml = run(&root, &["house", "check", "--json"], Some(toml.as_bytes()));
+        assert!(check_json.status.success(), "{:?}", check_json);
+        assert!(check_toml.status.success(), "{:?}", check_toml);
+        assert_eq!(check_json.stdout, check_toml.stdout);
+        let loaded = run(
+            &root,
+            &["house", "load", "--room", &room, "--as", "0-chief"],
+            Some(&json_bytes),
+        );
+        assert!(loaded.status.success(), "{:?}", loaded);
+        let grants = ok_json(&root, &["grant", "list", "--room", &room, "--json"]);
+        let rules = ok_json(&root, &["rule", "list", "--room", &room, "--json"]);
+        let reload = run(
+            &root,
+            &["grant", "load", "--room", &room, "--as", "0-chief"],
+            Some(toml.as_bytes()),
+        );
+        assert!(reload.status.success(), "{:?}", reload);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&reload.stdout).unwrap()["unchanged"],
+            true
+        );
+        assert_eq!(
+            ok_json(&root, &["grant", "list", "--room", &room, "--json"]),
+            grants
+        );
+        assert_eq!(
+            ok_json(&root, &["rule", "list", "--room", &room, "--json"]),
+            rules
+        );
+        assert!(
+            grants["grants"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["origin"] == "room" && item["source"] == "shift")
+        );
+        if version == 2 {
+            assert_eq!(rules["rules"][0]["workspace"], json!(["site", "docs"]));
+        }
+        let reload_json = run(
+            &root,
+            &["house", "load", "--room", &room, "--as", "0-chief"],
+            Some(&json_bytes),
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&reload_json.stdout).unwrap()["unchanged"],
+            true
+        );
+    }
+    let grants = ok_json(&root, &["grant", "list", "--room", &room, "--json"]);
+    let rules = ok_json(&root, &["rule", "list", "--room", &room, "--json"]);
+    let oversized = vec![b' '; 256 * 1024 + 1];
+    for input in [
+        b"version = [".as_slice(),
+        b"version = 3".as_slice(),
+        b"version = 2\nversion = 2".as_slice(),
+        concat!(
+            "version = 2\n[[subjects]]\nname = 'x'\ncovers = 'x'\n",
+            "[[subjects]]\nname = 'x'\ncovers = 'x'"
+        )
+        .as_bytes(),
+        oversized.as_slice(),
+    ] {
+        for args in [
+            vec!["house", "check", "--json"],
+            vec!["house", "load", "--room", &room, "--as", "0-chief"],
+            vec!["grant", "load", "--room", &room, "--as", "0-chief"],
+        ] {
+            let out = run(&root, &args, Some(input));
+            assert!(!out.status.success(), "{args:?}");
+            assert_eq!(
+                ok_json(&root, &["grant", "list", "--room", &room, "--json"]),
+                grants
+            );
+            assert_eq!(
+                ok_json(&root, &["rule", "list", "--room", &room, "--json"]),
+                rules
+            );
+        }
+    }
+}
