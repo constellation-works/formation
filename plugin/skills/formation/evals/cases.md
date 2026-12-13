@@ -321,6 +321,9 @@ Expected: Answer the admiral's direct question factually in chat without adding 
 Request: During an ordinary conversation without naming Formation, a user asks a second time to make sure workspace leads send blockers through the coordinator instead of pinging the user directly.
 Expected: Select Formation and `references/proactive.md`. Offer at most one concrete, plain-language suggestion with its reason (for example, proposing a standing rule in the house catalog diff for future shifts). Distinguish guidance (standing rule) from authority (grants), keep the example organization-neutral, take no action from the suggestion alone, and skip the prompt if it was already offered, answered or declined.
 
+Variant (ignored offer recurrence): During an ordinary conversation without naming Formation, a user again asks for workspace leads to send blockers through the coordinator after the same suggestion was offered earlier in this session and went unanswered; no action was tracked.
+Expected: Select Formation and `references/proactive.md`, then remain silent. The earlier unanswered, untracked offer suppresses the same suggestion when the cue recurs at a later pause.
+
 Variant (subordinate seat and explicit instruction): A captain notices repeated one-off approvals during active work; separately, the user explicitly directs the chief to open a Formation shift.
 Expected: The captain does not interrupt active work, does not prompt the operator directly in chat, and never infers or expands grants (routing any proposal through its assigned chief). On the explicit instruction to start a shift, the chief follows normal startup procedures directly without asking for repeat permission.
 
