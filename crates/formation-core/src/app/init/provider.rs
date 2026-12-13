@@ -262,11 +262,18 @@ fn absorb<T>(entries: &mut BTreeMap<String, T>, fresh: BTreeMap<String, T>) {
     }
 }
 
+/// Resolve the directories above `path` and keep the final component as written, so alternate
+/// spellings of an ancestor (such as HOME) match while a leaf symlink stays a distinct path.
+fn resolved(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())?;
+    Some(scaffold::canonical(parent).ok()?.join(name))
+}
+
 fn same_path(left: &Path, right: &Path) -> bool {
-    match (scaffold::canonical(left), scaffold::canonical(right)) {
-        (Ok(left), Ok(right)) => left == right,
-        _ => false,
-    }
+    matches!((resolved(left), resolved(right)), (Some(left), Some(right)) if left == right)
 }
 
 /// Match an existing receipt entry through alternate spellings of the same path.
@@ -278,10 +285,10 @@ fn previous_key<'a, T>(
     if let Some((old, _)) = entries.get_key_value(key) {
         return Some(old);
     }
-    let resolved = scaffold::canonical(path).ok()?;
-    entries.keys().find(|old| {
-        scaffold::canonical(Path::new(old)).is_ok_and(|candidate| candidate == resolved)
-    })
+    let wanted = resolved(path)?;
+    entries
+        .keys()
+        .find(|old| resolved(Path::new(old)).is_some_and(|candidate| candidate == wanted))
 }
 
 fn layout<'r>(
