@@ -72,6 +72,10 @@ exec /usr/bin/openssl dgst -sha256 -verify "$HOME/fixture.pub" "$@"
 /// The new release: a stand-in that answers the converging `init` without being Formation.
 const NEW_RELEASE: &str = "#!/bin/sh\nprintf '{\"changed\":false,\"next\":[]}\\n'\n";
 
+/// A target release that records when it runs and answers the converging `init`.
+const RECORDING_RELEASE: &str =
+    "#!/bin/sh\necho target >> \"$HOME/ran\"\nprintf '{\"changed\":false,\"next\":[]}\\n'\n";
+
 fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -133,6 +137,12 @@ fn release(home: &Path, version: &str, asset: &[u8], digest: &str) {
     std::fs::write(dir.join(ASSET), asset).unwrap();
     let manifest = dir.join(MANIFEST);
     std::fs::write(&manifest, format!("{digest}  {ASSET}\n")).unwrap();
+    sign(&dir);
+}
+
+/// Sign the manifest in a release directory with the fixture key.
+fn sign(dir: &Path) {
+    let manifest = dir.join(MANIFEST);
     let mut key = tempfile::NamedTempFile::new().unwrap();
     key.write_all(fixture_key()).unwrap();
     let signature = openssl(&[
@@ -488,19 +498,27 @@ fn update_check_marks_missing_target_unverified_for_humans() {
     );
 }
 
-/// Missing or invalid signatures are rejected before installing by either route.
+/// A target manifest without a signature, or one the signature does not match, is refused before
+/// anything downloads, for a release install and for the binary inside an npm install; the install
+/// is unchanged and no npm or package code runs.
 #[test]
 fn update_refuses_an_unverified_release_signature() {
     for (npm, missing) in [(false, false), (false, true), (true, false), (true, true)] {
         let (root, binary) = if npm {
             let root = TempRoot::new("FORMATION").unwrap();
-            let binary = npm_package_at(&root, "binaries/formation");
+            let (_, binary) = npm_installed(&root);
             (root, binary)
         } else {
             installed()
         };
         npm_release_fixture(&root);
         let original = std::fs::read(&binary).unwrap();
+        let install = if npm {
+            binary.parent().unwrap().parent().unwrap().to_owned()
+        } else {
+            binary.parent().unwrap().to_owned()
+        };
+        let before = tree(&install);
         let dir = root.home().join("releases/v9.9.9");
         if missing {
             std::fs::remove_file(dir.join(format!("{MANIFEST}.sig"))).unwrap();
@@ -522,7 +540,8 @@ fn update_refuses_an_unverified_release_signature() {
             assert_eq!(error["code"], "update_signature");
             assert!(output.stdout.is_empty());
             assert!(!root.home().join("downloaded").exists());
-            assert!(!root.home().join("install-ran").exists());
+            assert_eq!(ran(&root), "");
+            assert_eq!(tree(&install), before);
             assert_eq!(std::fs::read(&binary).unwrap(), original);
         }
     }
@@ -987,252 +1006,6 @@ fn update_check_writes_nothing_beside_the_binary() {
     assert_eq!(entries, ["formation"]);
 }
 
-/// A successful npm command that leaves the qualified package unchanged is reported.
-#[test]
-fn update_reports_an_npm_install_that_missed_this_binary() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    npm_release_fixture(&root);
-    let package = root
-        .path()
-        .join("global/lib/node_modules/@orbit-tools/formation");
-    let binary = package.join("binaries/formation");
-    executable(
-        &binary,
-        &std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap(),
-    );
-    std::fs::write(
-        package.join("package.json"),
-        format!("{{\"version\":\"{}\"}}", env!("CARGO_PKG_VERSION")),
-    )
-    .unwrap();
-    let npm = format!(
-        "#!/bin/sh\n[ \"$1\" = root ] && echo '{}'\nexit 0\n",
-        root.path().join("global/lib/node_modules").display()
-    );
-    executable(&root.bin().join("npm"), npm.as_bytes());
-    let output = update(&root, &binary, &["--version", "9.9.9", "--json"]);
-    assert!(output.status.success(), "{output:?}");
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["owner"], "npm");
-    assert_eq!(report["action"], "report");
-    assert_eq!(report["changed"], false);
-    assert_eq!(
-        report["command"],
-        "npm install -g @orbit-tools/formation@9.9.9"
-    );
-}
-
-/// A scripts-disabled npm replacement is materialized through the package wrapper before init.
-#[test]
-fn update_materializes_deferred_npm_binary_and_converges_providers() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    npm_release_fixture(&root);
-    let global = root.path().join("global/lib/node_modules");
-    let package = global.join("@orbit-tools/formation");
-    let binary = package.join("binaries/formation");
-    let built = std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap();
-    executable(&binary, &built);
-    std::fs::write(package.join("package.json"), b"{\"version\":\"1.0.0\"}").unwrap();
-    let init = root
-        .command(&binary)
-        .args([
-            "init",
-            "--provider",
-            "claude",
-            "--provider",
-            "codex",
-            "--json",
-        ])
-        .output()
-        .unwrap();
-    assert!(init.status.success(), "{init:?}");
-    let target = root.home().join("target-formation");
-    executable(
-        &target,
-        format!(
-            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'formation 9.9.9'; else exec '{}' \"$@\"; fi\n",
-            env!("CARGO_BIN_EXE_formation")
-        )
-        .as_bytes(),
-    );
-    // POSIX-sh stand-ins for the package wrapper and its installer: the real ones need Node.js,
-    // which the general Rust gate does not provision. The real wrapper's lazy install is checked
-    // by `npm test --prefix npm` in the `smoke npm install` workflow.
-    executable(
-        &package.join("bin/formation.js"),
-        concat!(
-            "#!/bin/sh\n",
-            "here=${0%/*}\n",
-            "[ -x \"$here/../binaries/formation\" ] || \"$here/../scripts/install-binary.sh\" || exit 1\n",
-            "exec \"$here/../binaries/formation\" \"$@\"\n"
-        )
-        .as_bytes(),
-    );
-    executable(
-        &package.join("scripts/install-binary.sh"),
-        concat!(
-            "#!/bin/sh\n",
-            "here=${0%/*}\n",
-            "cp \"$HOME/target-formation\" \"$here/../binaries/formation\"\n",
-            "chmod 755 \"$here/../binaries/formation\"\n"
-        )
-        .as_bytes(),
-    );
-    let npm = format!(
-        "#!/bin/sh\nif [ \"$1\" = root ]; then echo '{}'; else printf '%s' '{{\"version\":\"9.9.9\"}}' > '{}/package.json'; /bin/unlink '{}/binaries/formation'; fi\n",
-        global.display(),
-        package.display(),
-        package.display()
-    );
-    executable(&root.bin().join("npm"), npm.as_bytes());
-    let output = root
-        .command(&binary)
-        .args(["update", "--version", "9.9.9", "--json"])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["action"], "npm_installed", "{report}");
-    assert!(binary.exists());
-    let providers = report["init"]["providers"].as_array().unwrap();
-    let names: Vec<_> = providers
-        .iter()
-        .filter_map(|provider| provider["provider"].as_str())
-        .collect();
-    assert!(
-        names.contains(&"claude") && names.contains(&"codex"),
-        "{report}"
-    );
-}
-
-/// A different global prefix, including an npx cache, must never be modified.
-#[test]
-fn update_refuses_an_npm_prefix_that_does_not_own_the_binary() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    let package = root
-        .path()
-        .join("cache/_npx/123/node_modules/@orbit-tools/formation");
-    let binary = package.join("binaries/formation");
-    let built = std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap();
-    executable(&binary, &built);
-    let other = root
-        .path()
-        .join("global/lib/node_modules/@orbit-tools/formation");
-    std::fs::create_dir_all(&other).unwrap();
-    std::fs::write(other.join("package.json"), b"other prefix").unwrap();
-    let npm = format!(
-        "#!/bin/sh\nif [ \"$1\" = root ]; then echo '{}'; else echo invoked > \"$HOME/install-ran\"; fi\n",
-        root.path().join("global/lib/node_modules").display()
-    );
-    executable(&root.bin().join("npm"), npm.as_bytes());
-    let output = update(&root, &binary, &["--version", "9.9.9", "--json"]);
-    assert!(output.status.success(), "{output:?}");
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["action"], "report");
-    assert_eq!(report["changed"], false);
-    assert!(report["next"].to_string().contains("nothing was installed"));
-    assert!(!root.home().join("install-ran").exists());
-    assert_eq!(std::fs::read(&binary).unwrap(), built);
-    assert_eq!(
-        std::fs::read(other.join("package.json")).unwrap(),
-        b"other prefix"
-    );
-}
-
-/// A matching prefix may be installed and its original package is checked afterward.
-#[test]
-fn update_installs_and_verifies_the_qualified_npm_package() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    npm_release_fixture(&root);
-    let prefix = root.path().join("global");
-    let global = prefix.join("lib/node_modules");
-    let package = global.join("@orbit-tools/formation");
-    let binary = package.join("binaries/formation");
-    executable(
-        &binary,
-        &std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap(),
-    );
-    std::fs::write(package.join("package.json"), b"{\"version\":\"1.0.0\"}").unwrap();
-    executable(
-        &package.join("bin/formation.js"),
-        b"#!/bin/sh\necho 'formation 9.9.9'\n",
-    );
-    let (user_config, logs_dir) = npm_user_config(&root);
-    let npm = format!(
-        concat!(
-            "#!/bin/sh\n",
-            "if [ \"$1\" = root ]; then echo \"$NPM_CONFIG_PREFIX/lib/node_modules\"; else\n",
-            "    config=${{NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}}\n",
-            "    timing=$(sed -n 's/^timing=//p' \"$config\")\n",
-            "    logs_dir=$(sed -n 's/^logs-dir=//p' \"$config\")\n",
-            "    if [ \"$timing\" = true ]; then echo timing > \"$logs_dir/install.timing.json\"; fi\n",
-            "    printf '%s' '{{\"version\":\"9.9.9\"}}' > '{}/package.json'\n",
-            "    echo invoked > \"$HOME/install-ran\"\n",
-            "fi\n"
-        ),
-        package.display()
-    );
-    executable(&root.bin().join("npm"), npm.as_bytes());
-    let output = root
-        .command(&binary)
-        .env("NPM_CONFIG_PREFIX", &prefix)
-        .env("NPM_CONFIG_USERCONFIG", &user_config)
-        .args(["update", "--version", "9.9.9", "--json"])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["action"], "npm_installed");
-    assert_eq!(report["changed"], true);
-    assert!(root.home().join("install-ran").exists());
-    assert_eq!(
-        std::fs::read(logs_dir.join("install.timing.json")).unwrap(),
-        b"timing\n"
-    );
-}
-
-/// An npm package fixture whose binary sits at `rel` inside the qualified package.
-fn npm_package_at(root: &TempRoot, rel: &str) -> PathBuf {
-    let global = root.path().join("global/lib/node_modules");
-    let package = global.join("@orbit-tools/formation");
-    let binary = package.join(rel);
-    executable(
-        &binary,
-        &std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap(),
-    );
-    std::fs::write(package.join("package.json"), b"{\"version\":\"1.0.0\"}").unwrap();
-    executable(
-        &package.join("bin/formation.js"),
-        b"#!/bin/sh\necho 'formation 9.9.9'\n",
-    );
-    let npm = format!(
-        "#!/bin/sh\nif [ \"$1\" = root ]; then echo '{}'; else printf '%s' '{{\"version\":\"9.9.9\"}}' > '{}/package.json'; echo invoked > \"$HOME/install-ran\"; fi\n",
-        global.display(),
-        package.display()
-    );
-    executable(&root.bin().join("npm"), npm.as_bytes());
-    binary
-}
-
-/// `--check` predicts an install for a supported npm layout and changes nothing.
-#[test]
-fn update_check_predicts_an_npm_install_without_changing_anything() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    npm_release_fixture(&root);
-    let binary = npm_package_at(&root, "binaries/formation");
-    let package = binary.parent().unwrap().parent().unwrap().to_path_buf();
-    let output = update(&root, &binary, &["--check", "--version", "9.9.9", "--json"]);
-    assert!(output.status.success(), "{output:?}");
-    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["action"], "would_npm_install", "{report}");
-    assert_eq!(report["changed"], false);
-    assert!(!root.home().join("install-ran").exists());
-    assert_eq!(
-        std::fs::read(package.join("package.json")).unwrap(),
-        b"{\"version\":\"1.0.0\"}"
-    );
-}
-
 /// Every path and file digest under `dir`, sorted, so a run can be shown to have changed nothing.
 fn tree(dir: &Path) -> Vec<(PathBuf, Option<String>)> {
     let mut paths = Vec::new();
@@ -1258,164 +1031,223 @@ fn tree(dir: &Path) -> Vec<(PathBuf, Option<String>)> {
         .collect()
 }
 
-fn npm_user_config(root: &TempRoot) -> (PathBuf, PathBuf) {
-    let logs_dir = root.path().join("npm-logs");
-    std::fs::create_dir_all(&logs_dir).unwrap();
-    let user_config = root.path().join("npmrc");
+/// An npm install of the current release: the package files, the binary its postinstall would
+/// fetch, stand-ins for npm, the package wrapper and its installer script that record any run,
+/// and the current release published with a signed manifest. Returns the package directory and
+/// its binary.
+fn npm_installed(root: &TempRoot) -> (PathBuf, PathBuf) {
+    release_fixture(root);
+    let package = root
+        .path()
+        .join("global/lib/node_modules/@orbit-tools/formation");
+    let binary = package.join("binaries/formation");
+    let built = std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap();
+    executable(&binary, &built);
+    release(
+        &root.home(),
+        env!("CARGO_PKG_VERSION"),
+        &built,
+        &sha256(&built),
+    );
     std::fs::write(
-        &user_config,
-        format!("timing=true\nlogs-dir={}\n", logs_dir.display()),
+        package.join("package.json"),
+        format!(
+            "{{\"version\":\"{}\",\"scripts\":{{\"postinstall\":\"node scripts/install-binary.js\"}}}}",
+            env!("CARGO_PKG_VERSION")
+        ),
     )
     .unwrap();
-    (user_config, logs_dir)
-}
-
-/// `--check` qualifies an npm package with `npm root -g`. That query must write no npm debug or
-/// timing log, cache, update-notifier or Node compile-cache file, and it must install nothing.
-#[test]
-fn update_check_npm_root_query_writes_no_npm_log_or_cache() {
-    assert_npm_root_query_writes_nothing(true);
-}
-
-/// The same query with `TMPDIR` naming a missing directory. The query must not create that
-/// directory.
-#[test]
-fn update_check_npm_root_query_with_missing_tmpdir_writes_nothing() {
-    assert_npm_root_query_writes_nothing(false);
-}
-
-fn assert_npm_root_query_writes_nothing(create_tmp: bool) {
-    let root = TempRoot::new("FORMATION").unwrap();
-    npm_release_fixture(&root);
-    let prefix = root.path().join("global");
-    let global = prefix.join("lib/node_modules");
-    let package = global.join("@orbit-tools/formation");
-    let binary = package.join("binaries/formation");
     executable(
-        &binary,
-        &std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap(),
+        &package.join("bin/formation.js"),
+        b"#!/bin/sh\necho wrapper >> \"$HOME/ran\"\n",
     );
-    std::fs::write(package.join("package.json"), b"{\"version\":\"1.0.0\"}").unwrap();
-    let (user_config, _logs_dir) = npm_user_config(&root);
-    // A stand-in for npm 7 or later, which writes on every run. It reads timing from the user
-    // config unless the invocation overrides it; the other write switches model npm's log,
-    // cache, notifier and Node compile-cache behavior.
-    let npm = concat!(
-        "#!/bin/sh\n",
-        "if [ \"$1\" != root ]; then echo invoked > \"$HOME/install-ran\"; exit 0; fi\n",
-        "config=${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}\n",
-        "timing=$(sed -n 's/^timing=//p' \"$config\")\n",
-        "logs_dir=$(sed -n 's/^logs-dir=//p' \"$config\")\n",
-        "if [ -n \"${npm_config_timing+x}\" ]; then timing=$npm_config_timing; fi\n",
-        "cache=${npm_config_cache:-$HOME/.npm}\n",
-        "mkdir -p \"$cache\" || exit 1\n",
-        "if [ \"${npm_config_logs_max:-10}\" != 0 ]; then\n",
-        "    mkdir -p \"$cache/_logs\" && echo debug > \"$cache/_logs/0-debug-0.log\"\n",
-        "fi\n",
-        "if [ \"${npm_config_update_notifier:-true}\" != false ]; then\n",
-        "    echo checked > \"$cache/../_update-notifier-last-checked\"\n",
-        "fi\n",
-        "if [ -z \"${NODE_DISABLE_COMPILE_CACHE:-}\" ]; then\n",
-        "    mkdir -p \"$TMPDIR/node-compile-cache\" && echo compiled > \"$TMPDIR/node-compile-cache/entry\"\n",
-        "fi\n",
-        "if [ \"$timing\" = true ]; then mkdir -p \"$logs_dir\" && echo timing > \"$logs_dir/0-timing.json\"; fi\n",
-        "echo \"$NPM_CONFIG_PREFIX/lib/node_modules\"\n"
+    executable(
+        &package.join("scripts/install-binary.js"),
+        b"#!/bin/sh\necho installer >> \"$HOME/ran\"\n",
     );
-    executable(&root.bin().join("npm"), npm.as_bytes());
-    // npm's default cache sits under HOME. TMPDIR is a path inside the temp root instead, so a
-    // stray write from a regression stays under the root, where the snapshot below sees it.
-    let tmp = root.path().join("tmp");
-    if create_tmp {
-        std::fs::create_dir_all(&tmp).unwrap();
-    }
-    let before = tree(root.path());
-    let output = root
+    executable(
+        &root.bin().join("npm"),
+        b"#!/bin/sh\necho npm >> \"$HOME/ran\"\n",
+    );
+    (package, binary)
+}
+
+/// What the recording stand-ins wrote, in run order.
+fn ran(root: &TempRoot) -> String {
+    std::fs::read_to_string(root.home().join("ran")).unwrap_or_default()
+}
+
+/// The binary inside an npm install is replaced in place by the target release only after both
+/// signed digests match; `--check` first predicts it and writes nothing. npm, the package wrapper
+/// and its installer never run, and the target first runs for the converging `init`.
+#[test]
+fn update_replaces_a_verified_npm_binary_without_running_package_code() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let (package, binary) = npm_installed(&root);
+    let claude = root.home().join(".claude");
+    std::fs::create_dir(&claude).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let init = root
         .command(&binary)
-        .env("TMPDIR", &tmp)
-        .env("NPM_CONFIG_PREFIX", &prefix)
-        .env("NPM_CONFIG_USERCONFIG", &user_config)
-        .args(["update", "--check", "--version", "9.9.9", "--json"])
+        .args(["init", "--provider", "claude", "--json"])
         .output()
         .unwrap();
+    assert!(init.status.success(), "{init:?}");
+    release(
+        &root.home(),
+        "9.9.9",
+        RECORDING_RELEASE.as_bytes(),
+        &sha256(RECORDING_RELEASE.as_bytes()),
+    );
+    let before = tree(&package);
+    let output = update(&root, &binary, &["--check", "--version", "9.9.9", "--json"]);
     assert!(output.status.success(), "{output:?}");
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["action"], "would_npm_install", "{report}");
+    assert_eq!(report["action"], "would_replace", "{report}");
     assert_eq!(report["owner"], "npm", "{report}");
     assert_eq!(report["changed"], false);
-    assert_eq!(
-        tree(root.path()),
-        before,
-        "--check wrote under the temp root"
-    );
-    assert!(!root.home().join("install-ran").exists());
-    assert_eq!(
-        std::fs::read(package.join("package.json")).unwrap(),
-        b"{\"version\":\"1.0.0\"}"
-    );
-}
+    assert!(report.get("command").is_none(), "{report}");
+    assert_eq!(ran(&root), "");
+    assert_eq!(tree(&package), before);
 
-/// An unsupported layout inside the qualified package is ineligible for `--check` and for a
-/// real update alike.
-#[test]
-fn update_check_and_update_agree_on_an_unsupported_npm_layout() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    let binary = npm_package_at(&root, "dist/formation");
-    let mut reports = Vec::new();
-    for args in [
-        &["--check", "--version", "9.9.9", "--json"][..],
-        &["--version", "9.9.9", "--json"][..],
+    let output = update(&root, &binary, &["--version", "9.9.9", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["action"], "replaced", "{report}");
+    assert_eq!(report["owner"], "npm", "{report}");
+    assert_eq!(report["changed"], true);
+    assert!(report.get("command").is_none(), "{report}");
+    assert_eq!(report["init"]["changed"], false, "{report}");
+    assert_eq!(
+        std::fs::read(&binary).unwrap(),
+        RECORDING_RELEASE.as_bytes()
+    );
+    assert_eq!(ran(&root), "target\n");
+    for file in [
+        "package.json",
+        "bin/formation.js",
+        "scripts/install-binary.js",
     ] {
-        let output = update(&root, &binary, args);
-        assert!(output.status.success(), "{output:?}");
-        reports.push(serde_json::from_slice::<Value>(&output.stdout).unwrap());
-    }
-    for report in &reports {
-        assert_eq!(report["action"], "report", "{report}");
-        assert_eq!(report["changed"], false);
-        assert!(
-            report["next"]
-                .to_string()
-                .contains("not at the supported path")
+        let path = package.join(file);
+        let unchanged = before.iter().find(|(entry, _)| *entry == path).unwrap();
+        assert_eq!(
+            unchanged.1,
+            Some(sha256(&std::fs::read(&path).unwrap())),
+            "{file}"
         );
     }
-    assert_eq!(reports[0]["next"], reports[1]["next"]);
-    assert!(!root.home().join("install-ran").exists());
 }
 
-/// A wrapper failure leaves an explicit pending package and hook state.
+/// An npm install that is not its version's signed release binary, or a target whose signed
+/// manifest does not vouch for the download, is never replaced: the run reports or refuses with
+/// the package byte-unchanged, and no npm, package or downloaded code runs. A report carries the
+/// signed manual install command for the package's `binaries/formation`, and that command installs
+/// the verified target there without touching the package's other files.
 #[test]
-fn update_reports_pending_when_npm_binary_cannot_be_materialized() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    npm_release_fixture(&root);
-    let global = root.path().join("global/lib/node_modules");
-    let package = global.join("@orbit-tools/formation");
-    let binary = package.join("binaries/formation");
-    executable(
-        &binary,
-        &std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap(),
-    );
-    std::fs::write(package.join("package.json"), b"{\"version\":\"1.0.0\"}").unwrap();
-    executable(&package.join("bin/formation.js"), b"#!/bin/sh\nexit 1\n");
-    let npm = format!(
-        "#!/bin/sh\nif [ \"$1\" = root ]; then echo '{}'; else printf '%s' '{{\"version\":\"9.9.9\"}}' > '{}/package.json'; /bin/unlink '{}/binaries/formation'; fi\n",
-        global.display(),
-        package.display(),
-        package.display()
-    );
-    executable(&root.bin().join("npm"), npm.as_bytes());
-    let output = update(&root, &binary, &["--version", "9.9.9", "--json"]);
-    assert!(!output.status.success(), "{output:?}");
-    assert!(output.stdout.is_empty());
-    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(error["code"], "update_npm_verify");
-    let message = error["error"].as_str().unwrap();
-    assert!(message.contains("npm installed package @orbit-tools/formation@9.9.9"));
-    assert!(message.contains("binary verification failed"));
-    assert!(message.contains("skill and hook convergence is pending"));
-    assert!(message.contains("npm install -g @orbit-tools/formation@9.9.9"));
-    assert!(message.contains("formation --version"));
-    assert!(message.contains("formation update --version 9.9.9"));
-    assert!(!binary.exists());
+fn update_keeps_an_npm_install_it_cannot_verify() {
+    // (case, result under --check, result without it): an action, or an error code.
+    for (case, check, run) in [
+        ("legacy", "report", "report"),
+        ("modified", "report", "report"),
+        ("mismatched", "would_replace", "update_checksum"),
+        ("malformed", "update_checksum", "update_checksum"),
+        ("unlisted", "target_unverified", "update_resolve"),
+    ] {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let (package, binary) = npm_installed(&root);
+        let digest = if case == "mismatched" {
+            "0".repeat(64)
+        } else {
+            sha256(RECORDING_RELEASE.as_bytes())
+        };
+        release(&root.home(), "9.9.9", RECORDING_RELEASE.as_bytes(), &digest);
+        let current = root
+            .home()
+            .join("releases")
+            .join(format!("v{}", env!("CARGO_PKG_VERSION")));
+        let target = root.home().join("releases/v9.9.9");
+        match case {
+            "legacy" => {
+                std::fs::remove_file(current.join(MANIFEST)).unwrap();
+                std::fs::remove_file(current.join(format!("{MANIFEST}.sig"))).unwrap();
+            }
+            "modified" => {
+                let mut bytes = std::fs::read(&binary).unwrap();
+                bytes.push(b'\n');
+                std::fs::write(&binary, bytes).unwrap();
+            }
+            "malformed" => {
+                std::fs::write(target.join(MANIFEST), format!("not-a-digest  {ASSET}\n")).unwrap();
+                sign(&target);
+            }
+            "unlisted" => {
+                std::fs::write(
+                    target.join(MANIFEST),
+                    format!("{digest}  formation-other-platform\n"),
+                )
+                .unwrap();
+                sign(&target);
+            }
+            _ => {}
+        }
+        let installed = std::fs::read(&binary).unwrap();
+        let before = tree(&package);
+        let dir = binary.canonicalize().unwrap().parent().unwrap().to_owned();
+        let mut command = None;
+        for (mode, expected) in [("check", check), ("run", run)] {
+            let mut args = vec!["--version", "9.9.9", "--json"];
+            if mode == "check" {
+                args.push("--check");
+            }
+            let output = update(&root, &binary, &args);
+            if expected.starts_with("update_") {
+                assert!(!output.status.success(), "{case} {mode}: {output:?}");
+                assert!(output.stdout.is_empty(), "{case} {mode}");
+                let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+                assert_eq!(error["code"], expected, "{case} {mode}: {error}");
+            } else {
+                assert!(output.status.success(), "{case} {mode}: {output:?}");
+                let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+                assert_eq!(report["action"], expected, "{case} {mode}: {report}");
+                assert_eq!(report["changed"], false, "{case} {mode}");
+                if expected == "report" {
+                    assert_eq!(report["owner"], "unrecognized", "{case} {mode}");
+                    let text = report["command"].as_str().unwrap().to_owned();
+                    assert_safe_recovery(&text);
+                    assert!(!text.contains("npm"), "{case} {mode}: {text}");
+                    assert!(
+                        text.contains(&format!("'{}/formation'", dir.display())),
+                        "{case} {mode}: {text}"
+                    );
+                    command = Some(text);
+                } else {
+                    assert_eq!(report["owner"], "npm", "{case} {mode}");
+                    assert!(report.get("command").is_none(), "{case} {mode}");
+                }
+            }
+            assert_eq!(ran(&root), "", "{case} {mode}");
+            assert_eq!(tree(&package), before, "{case} {mode}");
+            assert_eq!(std::fs::read(&binary).unwrap(), installed, "{case} {mode}");
+            let mode_bits = std::fs::metadata(&binary).unwrap().permissions().mode();
+            assert_eq!(mode_bits & 0o777, 0o755, "{case} {mode}");
+        }
+        if case == "legacy" {
+            let mut cmd = root.command("sh");
+            cmd.args(["-c", &command.unwrap()]);
+            let output = SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10));
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(
+                std::fs::read(&binary).unwrap(),
+                RECORDING_RELEASE.as_bytes()
+            );
+            assert_eq!(ran(&root), "");
+            for (path, digest) in before {
+                if path != binary && path.is_file() {
+                    assert_eq!(Some(sha256(&std::fs::read(&path).unwrap())), digest);
+                }
+            }
+        }
+    }
 }
 
 /// Both parent signals cancel an in-flight download and sweep its process group.

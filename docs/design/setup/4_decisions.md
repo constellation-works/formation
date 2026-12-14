@@ -73,6 +73,7 @@ The private-data rules stay intact for rooms and sessions. **Cost:** a second fi
 ## Update through curl and the existing process adapter
 
 **Recorded:** 2026-12 · `formation update`
+**Superseded by:** [Update an npm install from the release, not the registry](#update-an-npm-install-from-the-release-not-the-registry), for running `npm` and the missing-`npm` report: `update` no longer runs npm
 **Code anchors:** `crates/formation/src/command/update.rs`, `crates/formation/src/command/common/probe.rs`, `crates/formation-core/src/app/update/mod.rs`
 
 ### Context
@@ -90,6 +91,7 @@ One adapter still owns every child Formation starts. **Cost:** `curl` and `opens
 ## Replace only a verified release binary
 
 **Recorded:** 2026-12 · `formation update`
+**Superseded by:** [Update an npm install from the release, not the registry](#update-an-npm-install-from-the-release-not-the-registry), for an npm install: the npm preflight before `npm install -g` is gone, and the binary inside the package goes through the same signed check and replace
 **Code anchors:** `crates/formation-core/src/app/update/mod.rs`
 
 ### Context
@@ -103,6 +105,25 @@ An executable is a standalone release install only when its SHA-256 matches its 
 ### Consequences
 
 A checkout build stays in place. A standalone replacement reads the current and target signed manifests. The standalone `--check` uses the network to establish ownership and target availability.
+
+## Update an npm install from the release, not the registry
+
+**Recorded:** 2026-12 · `formation update`
+**Code anchors:** `crates/formation-core/src/app/update/mod.rs::replace`, `crates/formation/src/command/update.rs`
+
+### Context
+
+`npm install -g` runs the package's lifecycle scripts, and the package's wrapper and installer script run on the next invocation. The npm registry alone vouches for those files; the signed release manifest (`formation-checksums.txt` and its `.sig`) covers the release binaries, the installer script and their sidecars, not the npm package. Checking the target manifest before `npm install -g` authenticates a digest, not the package npm then fetches and runs. A version string the installed wrapper prints does not authenticate any bytes.
+
+### Decision
+
+`update` never runs `npm`, any other package-registry code, the package wrapper or its installer. The binary inside an npm install (`node_modules/@orbit-tools/formation/binaries/formation`) is a release binary the installer fetched, so it goes through the same path as any release install: the manifest's signature must verify with the pinned key before any digest in it is trusted, the binary's SHA-256 must match its own version's signed digest, and it is replaced in place only by a target download that matches the target's signed digest. A missing or unverifiable target signature fails with `update_signature`, a target manifest without the platform asset with `update_resolve`, and a malformed entry or a different download with `update_checksum`, each before anything downloaded runs and with the installed binary left in place. A binary from an unsigned legacy release, or one changed since it was installed, is reported with the signed manual install command for its own directory, `binaries/`, and not replaced. This applies to any future channel: code from a source other than the release runs during `update` only after the signed release manifest authenticates it (`STD-05@1 §R23`).
+
+### Consequences
+
+During `update`, the only bytes that run are `curl`, `openssl` and the verified target binary, for the converge. The JSON report changes: an npm install reports `would_replace` or `replaced` with `owner: "npm"`; the actions `would_npm_install` and `npm_installed` and the error codes `update_npm` and `update_npm_verify` no longer occur, and `command` is never an `npm install` line. **Cost:** an updated npm install keeps the wrapper, installer and `package.json` of the version npm installed, so `npm ls -g` reports that version until the operator runs `npm install -g @orbit-tools/formation@<version>` themselves, and `curl` and `openssl` are needed for an npm update. A signed digest of the npm package in the release manifest would let `update` install the package's files as well.
+
+**Principles:** CP-1 over CP-3: an npm install no longer upgrades its package metadata the way npm would, rather than run code nothing independent authenticated.
 
 ## Hold back a refused provider directory
 

@@ -29,15 +29,12 @@ const ASSET: Option<&str> = if cfg!(all(target_os = "macos", target_arch = "aarc
 /// How long one download may take in all.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// How long `npm install -g` may take.
-const NPM_TIMEOUT: Duration = Duration::from_secs(600);
-
 /// How long the converging `formation init` may take.
 const INIT_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Variables a child may see; everything else, session credentials included, is cleared
-/// (STD-05 R10-R12). Proxies and CA bundles reach curl and npm; the provider and Formation roots
-/// reach the converging `init`.
+/// (STD-05 R10-R12). Proxies and CA bundles reach curl; the provider and Formation roots reach the
+/// converging `init`.
 pub(crate) const CHILD_ENV: &[&str] = &[
     "PATH",
     "HOME",
@@ -55,13 +52,6 @@ pub(crate) const CHILD_ENV: &[&str] = &[
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
     "CURL_CA_BUNDLE",
-    "NODE_EXTRA_CA_CERTS",
-    "NPM_CONFIG_PREFIX",
-    "npm_config_prefix",
-    "NPM_CONFIG_REGISTRY",
-    "npm_config_registry",
-    "NPM_CONFIG_USERCONFIG",
-    "npm_config_userconfig",
     "FORMATION_HOME",
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
@@ -71,10 +61,11 @@ pub(crate) const CHILD_ENV: &[&str] = &[
 #[derive(Args)]
 #[command(after_help = concat!(
     "Without --version it installs the newest published release; it never moves a newer ",
-    "build back. An executable from the @orbit-tools/formation npm package is upgraded with ",
-    "`npm install -g`, or the command is printed when npm is not on PATH. Any other ",
-    "executable is replaced only when it matches its version's signed SHA-256. A version ",
-    "change verifies the target release checksum signature with openssl before installing. ",
+    "build back. An executable is replaced only when it matches its version's signed SHA-256, ",
+    "and only with a download that matches the target's; openssl verifies the release checksum ",
+    "signature first, and a local build is reported, not replaced. For the ",
+    "@orbit-tools/formation npm package that is the binary inside the package: npm is not run, ",
+    "and the package's other files stay as installed. ",
     "Afterwards it runs `formation init` with the new binary for the providers an earlier ",
     "init installed. Rerunning finishes a partial run.\n\n",
     "Examples:\n  formation update --check\n  formation update\n  formation update --version X.Y.Z"
@@ -91,8 +82,8 @@ pub(crate) struct Update {
     json: bool,
 }
 
-/// Run curl, openssl, npm and the new binary as supervised children with fixed arguments
-/// and an allowlisted environment.
+/// Run curl, openssl and the new binary as supervised children with fixed arguments and an
+/// allowlisted environment.
 struct Children<'e> {
     env: &'e [(&'static str, OsString)],
 }
@@ -226,7 +217,7 @@ impl Host for Children<'_> {
     ) -> Result<(), String> {
         // OpenSSL expects paths. Use private temporary files away from the install directory,
         // also during --check. Their handles remove them on return, including on failure.
-        let dir = existing_cache();
+        let dir = existing_temp_dir();
         let temp = |bytes: &[u8]| -> Result<tempfile::NamedTempFile, String> {
             let mut file =
                 tempfile::NamedTempFile::new_in(&dir).map_err(|error| error.to_string())?;
@@ -254,44 +245,9 @@ impl Host for Children<'_> {
             .map_err(|why| format!("could not download {url}: {why}"))
     }
 
-    fn npm_install(&self, npm: &Path, spec: &str) -> Result<(), String> {
-        let mut process = self.process(npm);
-        process.args(["install", "-g", spec]);
-        child(process, NPM_TIMEOUT).map(drop)
-    }
-
-    fn npm_root(&self, npm: &Path) -> Result<PathBuf, String> {
-        let mut process = self.process(npm);
-        process.args(["root", "-g"]);
-        // `npm root -g` only reads, so none of npm's per-run writes are wanted: the debug and
-        // timing logs, update-notifier file beside the cache, cache directory under HOME and Node's
-        // compile cache under TMPDIR. npm creates a missing cache directory before it runs, so the
-        // cache must name one that already exists (`existing_cache`). None of these settings
-        // changes the prefix npm reports.
-        process
-            .env("npm_config_logs_max", "0")
-            .env("npm_config_timing", "false")
-            .env("npm_config_update_notifier", "false")
-            .env("npm_config_cache", existing_cache())
-            .env("NODE_DISABLE_COMPILE_CACHE", "1");
-        let out = child(process, NPM_TIMEOUT)?;
-        let root = String::from_utf8_lossy(&out).trim().to_owned();
-        if root.is_empty() {
-            return Err(String::from("`npm root -g` printed nothing"));
-        }
-        Ok(PathBuf::from(root))
-    }
-
-    fn npm_version(&self, wrapper: &Path) -> Result<String, String> {
-        let mut process = self.process(wrapper);
-        process.arg("--version");
-        let out = child(process, NPM_TIMEOUT)?;
-        String::from_utf8(out).map_err(|error| format!("unreadable version output: {error}"))
-    }
-
     fn init(&self, exe: &Path, providers: &[HookProvider]) -> Result<serde_json::Value, String> {
         // A test harness never re-executes itself as the product (STD-03 R19): only an
-        // executable named `formation`, as a release or npm installs it, is run.
+        // executable named `formation`, as a release or the npm package installs it, is run.
         if exe.file_name().is_none_or(|name| name != "formation") {
             return Err(format!(
                 "refusing to run {}: not a formation executable",
@@ -316,10 +272,9 @@ impl Host for Children<'_> {
     }
 }
 
-/// The npm cache for a read-only query: the temp directory, or its nearest existing ancestor when
-/// `TMPDIR` names a removed directory, so npm's mkdir never creates the temp path. A relative
-/// `TMPDIR` that names nothing falls back to `.`.
-fn existing_cache() -> PathBuf {
+/// The temporary directory for openssl's input files, or its nearest existing ancestor when
+/// `TMPDIR` names a removed directory. A relative `TMPDIR` that names nothing falls back to `.`.
+fn existing_temp_dir() -> PathBuf {
     std::env::temp_dir()
         .ancestors()
         .find(|dir| dir.is_dir())

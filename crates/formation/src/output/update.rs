@@ -43,18 +43,8 @@ fn human(report: &Report) -> ExitCode {
             "{} -> {}: target availability unverified",
             report.current, report.target
         ),
-        Action::WouldNpmInstall => format!(
-            "{} -> {}: would run `{}`",
-            report.current,
-            report.target,
-            report.command.as_deref().unwrap_or_default()
-        ),
         Action::Replaced => format!(
             "{} -> {}: replaced with the verified release",
-            report.current, report.target
-        ),
-        Action::NpmInstalled => format!(
-            "{} -> {}: installed through npm",
             report.current, report.target
         ),
         Action::Report => format!(

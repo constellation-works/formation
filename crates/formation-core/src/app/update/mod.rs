@@ -1,13 +1,14 @@
 //! The `update` app: `formation update`, which installs a published release of the executable
 //! and then converges the installed skill and hooks through `formation init`.
 //!
-//! The CLI's host port runs each child (`curl`, `openssl`, `npm`, the new binary) with a fixed
-//! argument vector under the supervised-process adapter. Ownership is established before
-//! anything is overwritten (STD-03 R29): an executable inside the `@orbit-tools/formation` npm
-//! package is upgraded through npm, never overwritten; any other executable is replaced only when
-//! its SHA-256 matches its own version's signed checksum, which shows it is an unchanged
-//! release binary that can be downloaded again. A local build is reported, never replaced. The
-//! new release must match its own signed SHA-256 before it is renamed over the old one.
+//! The app decides; the CLI's host port runs each child (`curl`, `openssl`, the new binary) with
+//! a fixed argument vector under the supervised-process adapter. Ownership is established before
+//! anything is overwritten (STD-03 R29): an executable is replaced only when its SHA-256 matches
+//! its own version's signed checksum, which shows it is an unchanged release binary that can be
+//! downloaded again. A local build is reported, never replaced. The new release must match its
+//! own signed SHA-256 before it is renamed over the old one, and nothing it downloads runs before
+//! that. The binary inside the `@orbit-tools/formation` npm package is updated the same way, in
+//! place: `update` never runs npm, so no code from the package registry runs (STD-05 R23).
 //! Rerunning finishes a partial run: the binary step is skipped once the version matches, and
 //! init is idempotent.
 
@@ -27,9 +28,6 @@ pub use super::init::HookProvider;
 
 /// The repository that publishes Formation releases.
 pub const RELEASES: &str = "https://github.com/constellation-works/formation/releases";
-
-/// The npm package that owns an npm install.
-pub const NPM_PACKAGE: &str = "@orbit-tools/formation";
 
 /// The largest executable `update` reads or accepts.
 const BINARY_CAP: u64 = 256 * 1024 * 1024;
@@ -71,24 +69,6 @@ pub trait Host {
     /// Why the download failed.
     fn download(&self, curl: &Path, url: &str, dest: &Path) -> Result<(), String>;
 
-    /// Run `npm root -g` and return the global package directory it prints.
-    ///
-    /// # Errors
-    /// Why npm failed.
-    fn npm_root(&self, npm: &Path) -> Result<PathBuf, String>;
-
-    /// Run `npm install -g <spec>`.
-    ///
-    /// # Errors
-    /// Why npm failed.
-    fn npm_install(&self, npm: &Path, spec: &str) -> Result<(), String>;
-
-    /// Run the package wrapper to materialize the binary and return its version output.
-    ///
-    /// # Errors
-    /// Why the wrapper failed.
-    fn npm_version(&self, wrapper: &Path) -> Result<String, String>;
-
     /// Run `<exe> init --provider … --json`, returning its JSON report.
     ///
     /// # Errors
@@ -116,9 +96,10 @@ pub struct Command<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Owner {
-    /// The `@orbit-tools/formation` npm package.
+    /// The `@orbit-tools/formation` npm package; its binary is an unchanged release binary when
+    /// the update verified it.
     Npm,
-    /// An unchanged release binary: its SHA-256 matches its version's published one.
+    /// An unchanged release binary: its SHA-256 matches its version's signed one.
     Release,
     /// Not a published release: a local build, or a binary changed since it was installed.
     Unrecognized,
@@ -136,12 +117,8 @@ pub enum Action {
     WouldReplace,
     /// `--check`: the target platform checksum is absent, so availability is unverified.
     TargetUnverified,
-    /// `--check`: npm would install the target.
-    WouldNpmInstall,
     /// Replaced by the verified release asset.
     Replaced,
-    /// Upgraded through npm.
-    NpmInstalled,
     /// Left to the operator: `command` says what to run, `next` why.
     Report,
 }
@@ -277,160 +254,22 @@ fn update(env: &Env, formation_home: &Path, cmd: &Command<'_>) -> Result<Report,
         next: Vec::new(),
     };
     if target != current {
-        if npm_owned {
-            npm(env, cmd, curl.as_deref(), &binary, target, &mut report)?;
-        } else {
-            replace(
-                env,
-                cmd,
-                curl.as_deref(),
-                &binary,
-                current,
-                target,
-                &mut report,
-            )?;
-        }
+        replace(
+            env,
+            cmd,
+            curl.as_deref(),
+            &binary,
+            current,
+            target,
+            &mut report,
+        )?;
     }
-    report.changed |= matches!(report.action, Action::Replaced | Action::NpmInstalled);
+    report.changed |= report.action == Action::Replaced;
     if cmd.check || report.action == Action::Report {
         return Ok(report);
     }
     converge(formation_home, cmd, &binary, &mut report);
     Ok(report)
-}
-
-fn npm(
-    env: &Env,
-    cmd: &Command<'_>,
-    curl: Option<&Path>,
-    binary: &Path,
-    target: Version,
-    report: &mut Report,
-) -> Result<(), Error> {
-    let spec = format!("{NPM_PACKAGE}@{target}");
-    let command = format!("npm install -g {spec}");
-    report.command = Some(command.clone());
-    let Some(npm) = composition::find_program(env, "npm") else {
-        report.action = Action::Report;
-        report.next.push(format!(
-            "npm is not on PATH: run `{command}`, then `formation update`."
-        ));
-        return Ok(());
-    };
-    let (package_path, package) = match npm_package(cmd, &npm, binary) {
-        Ok(package) => package,
-        Err(why) => {
-            report.action = Action::Report;
-            report.next.push(format!(
-                "npm cannot verify the package this binary runs from ({why}); nothing was installed. Run `{command}` with the npm that owns {}.",
-                binary.display()
-            ));
-            return Ok(());
-        }
-    };
-    if binary != package.join("binaries/formation") {
-        report.action = Action::Report;
-        report.next.push(format!(
-            "npm package binary is not at the supported path; nothing was installed. Run `{command}` with the npm that owns {}.",
-            binary.display()
-        ));
-        return Ok(());
-    }
-    let curl = curl.ok_or_else(|| {
-        refused(
-            "update_curl",
-            "curl is required to verify the target release",
-        )
-    })?;
-    let asset = platform_asset(cmd)?;
-    expected_digest(env, cmd.host, curl, target, asset)?
-        .ok_or_else(|| missing_asset(target, asset))?;
-    if cmd.check {
-        report.action = Action::WouldNpmInstall;
-        return Ok(());
-    }
-    cmd.host
-        .npm_install(&npm, &spec)
-        .map_err(|why| failed("update_npm", format!("`{command}` failed: {why}")))?;
-    match npm_installed(&package_path, &package) {
-        Ok(found) if found == target.to_string() => {
-            report.changed = true;
-            let wrapper = package.join("bin/formation.js");
-            let verified = cmd.host.npm_version(&wrapper).and_then(|output| {
-                let version = output
-                    .trim()
-                    .strip_prefix("formation ")
-                    .unwrap_or(output.trim());
-                if version == target.to_string() {
-                    Ok(())
-                } else {
-                    Err(format!(
-                        "binary reports version {version}, expected {target}"
-                    ))
-                }
-            });
-            match verified {
-                Ok(()) => report.action = Action::NpmInstalled,
-                Err(why) => {
-                    return Err(failed(
-                        "update_npm_verify",
-                        format!(
-                            "npm installed package {spec}, but binary verification failed ({why}); skill and hook convergence is pending. Repair the package with `{command}`, verify `formation --version`, then rerun `formation update --version {target}`."
-                        ),
-                    ));
-                }
-            }
-        }
-        Ok(found) => {
-            report.action = Action::Report;
-            report.next.push(format!(
-                "npm finished, but the package this binary runs from is still at {found}. Run `{command}` with the npm that owns {}.",
-                binary.display()
-            ));
-        }
-        Err(why) => {
-            report.action = Action::Report;
-            report.next.push(format!(
-                "npm finished, but the upgrade could not be confirmed ({why}). Run `{command}` with the npm that owns {}.",
-                binary.display()
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Resolve the selected global package and prove it contains the running binary.
-fn npm_package(cmd: &Command<'_>, npm: &Path, binary: &Path) -> Result<(PathBuf, PathBuf), String> {
-    let root = cmd.host.npm_root(npm)?;
-    let package_path = root.join(NPM_PACKAGE);
-    let package = scaffold::canonical(&package_path)
-        .map_err(|_| format!("{NPM_PACKAGE} is not under {}", root.display()))?;
-    if !binary.starts_with(&package) {
-        return Err(format!(
-            "this binary is not under `npm root -g` ({})",
-            root.display()
-        ));
-    }
-    Ok((package_path, package))
-}
-
-/// Read the version from the same package that was qualified before installation.
-fn npm_installed(package_path: &Path, package: &Path) -> Result<String, String> {
-    let installed = scaffold::canonical(package_path).map_err(|error| error.to_string())?;
-    if installed != package {
-        return Err(String::from(
-            "the global package path changed during installation",
-        ));
-    }
-    let manifest = scaffold::read(&package.join("package.json"), 1 << 20)
-        .map_err(|error| error.to_string())?;
-    let manifest: serde_json::Value =
-        serde_json::from_slice(&manifest).map_err(|error| error.to_string())?;
-    manifest
-        .get("version")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .ok_or_else(|| String::from("its package.json has no version"))
 }
 
 /// The fallback for an executable `update` cannot replace. Verify the signed manifest
@@ -476,7 +315,9 @@ fn installer_command(dir: &Path, target: Version, asset: &str) -> String {
     )
 }
 
-/// Replace a release binary with the target release after checking both signed digests.
+/// Replace a release binary with the target release after checking both signed digests;
+/// report anything that is not a release binary. The binary of an npm install is replaced in
+/// place at `binaries/formation`, and the package's other files are left as they are.
 fn replace(
     env: &Env,
     cmd: &Command<'_>,
@@ -520,7 +361,11 @@ fn replace(
         ));
         return Ok(());
     }
-    report.owner = Owner::Release;
+    report.owner = if is_npm(binary) {
+        Owner::Npm
+    } else {
+        Owner::Release
+    };
     let expected = expected_digest(env, cmd.host, curl, target, asset)?;
     if cmd.check {
         if expected.is_some() {

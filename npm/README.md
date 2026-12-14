@@ -44,17 +44,13 @@ The `formation` command passes everything through to the native binary: all argu
 
 ## Update
 
-Run `formation update` to upgrade. For an npm install, it runs `npm install -g @orbit-tools/formation@<version>`. Then it checks that the package reports the target binary version. Last, it refreshes the skill and the recorded hooks.
+Run `formation update` to upgrade. It never runs npm. It needs `curl` and `openssl` on `PATH`. It verifies the signed checksum list of the running version and of the target, checks that `binaries/formation` matches its own version's signed SHA-256, downloads the target binary, checks it against the target's signed SHA-256 and renames it over `binaries/formation`. Last, it refreshes the skill and the recorded hooks.
 
 To see what would change without changing anything, run `formation update --check`.
 
-### If the update stops partway
+After the update, `formation --version` shows the new release, but this package's `package.json`, wrapper and installer stay at the installed package version, so `npm ls -g` still shows that version. To move the package too, run `npm install -g @orbit-tools/formation@<version>` yourself. Until you do, `npm rebuild` or a reinstall of the same package version fetches that version's binary again.
 
-When the binary check fails after the install, `formation update` exits nonzero and reports that convergence is pending. The skill and hooks are not yet refreshed. Recover in three steps:
-
-1. Run the npm install command that `update` reported, to repair the package.
-2. Run `formation --version` and check it prints the target version.
-3. Run `formation update --version <target>`, with the target `update` reported, to refresh the skill and hooks.
+If `binaries/formation` is not its version's signed release binary, for example a binary from a release without a signed checksum list, `formation update` changes nothing and prints a command that verifies the signed checksum list with `openssl` and installs the target into `binaries/`.
 
 ## If the postinstall does not run
 

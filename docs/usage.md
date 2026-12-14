@@ -386,15 +386,27 @@ A rerun updates or retires unchanged files and hook groups that `init` wrote, an
 
 Run `formation update`, or `formation update --check` to preview changes without modifying anything.
 
-A version change uses `curl` and `openssl` to verify the release checksum signature against the pinned Formation key. Standalone updates check both the running and target binaries against their signed SHA-256 values before replacing the executable. Updates of an `@orbit-tools/formation` install verify the target manifest before invoking npm, and the npm installer checks the downloaded binary against the signed digest.
+A version change downloads the release binary and swaps the executable in place. It uses `curl` and `openssl`: before trusting any checksum, it verifies the release's signed checksum list (`formation-checksums.txt` and its `.sig`) against the Formation key built into the binary. The running binary must match its own version's signed SHA-256, and the download must match the target's, before the rename; nothing downloaded runs before it verifies. After the new binary is in place, it runs the new binary's `formation init` for the providers that an earlier `init` recorded.
 
-After either path installs the binary, it runs `formation init` for the providers an earlier `init` recorded.
+An install from `@orbit-tools/formation` is updated the same way, and `update` never runs npm or any other package-registry code. It replaces only the package's `binaries/formation`, so an npm install needs `curl` and `openssl` too. The package's `package.json`, wrapper and installer script stay at the installed package version, so `npm ls -g` still shows that version after `formation update`, while `formation --version` shows the new one. To move the package itself, run `npm install -g @orbit-tools/formation@<version>` yourself.
 
-Without `--version`, it installs the newest release and never moves a newer build back. A build newer than the latest release exits `0` with `already at <current>` and prints no command. With `--version <X.Y.Z>`, it installs that exact signed release, even an older one. A local checkout build or a standalone binary from an unsigned release requires a separate install.
+Without `--version`, it installs the newest release and never moves a newer build back. A build newer than the latest release exits `0` with `already at <current>` and prints no command. With `--version <X.Y.Z>`, it installs that exact signed release, even an older one, on an npm or release install. It never replaces a local checkout build.
 
-If a release supplies a checksum manifest with a missing or invalid signature, `update` exits with `update_signature` before installing it. A standalone `--check` reports `target_unverified` if the release has no manifest or signed platform digest.
+A run that reports rather than replaces exits `0` and prints the command to run instead. That covers a binary that is not its version's signed release, or whose owner cannot be checked: a local checkout build, a binary changed since it was installed, a binary from a release with no signed checksum list, or an exact-version run without `curl`. The printed command verifies the signed checksum list with `openssl` before it installs the target into the binary's own directory, which for an npm install is the package's `binaries` directory. Other errors exit nonzero on stderr, print no install command and leave the installed binary in place:
 
-A run that reports rather than replaces exits `0` and prints the command to run instead. That covers a binary that is not a published release, or whose owner cannot be verified, such as a local checkout build or an npm install when npm is not on PATH. Other errors exit nonzero on stderr and print no verified install command; the `update_npm_verify` error below prints a repair command.
+| Code | Cause |
+| --- | --- |
+| `update_signature` | A release supplies a checksum list whose signature is missing or does not verify, or `openssl` is not on `PATH` |
+| `update_checksum` | The signed list has a malformed entry for this platform, or the download does not match the signed SHA-256 |
+| `update_resolve` | The target release has no signed checksum for this platform, or no release could be resolved |
+| `update_download` | A release file could not be fetched |
+| `update_conflict` | The executable changed during the update; it is left as found |
+| `update_curl` | `curl` is not on `PATH` and no `--version` names the target |
+| `update_platform` | No Formation release is built for this platform |
+
+`--check` reports `would_replace` once both signed checksums verify, or `target_unverified` if the target has no signed checksum for this platform; it leaves the installation unchanged.
+
+In the `--json` report, `owner` is `npm` for a binary inside `@orbit-tools/formation`, `release` for another release binary, `unrecognized` for one that does not match its signed release, and `unchecked` when nothing was checked. `action` is `current`, `would_replace`, `target_unverified`, `replaced` or `report`. An npm install reports `would_replace` or `replaced` with `owner: "npm"`; earlier versions reported `would_npm_install` or `npm_installed`, which no longer occur. `command` is never an `npm install` line, and the error codes `update_npm` and `update_npm_verify` no longer occur.
 
 A successful update does not always finish the skill and hook work. Only providers recorded by a previous `init` in the init receipt (`init.json` under `~/.formation`, or `$FORMATION_HOME`) are refreshed. Until that refresh succeeds, the installed skill and hook files stay as the previous `init` wrote them, even though the new binary is in place. The update report names the next step:
 
@@ -403,8 +415,6 @@ A successful update does not always finish the skill and hook work. Only provide
 | No `formation init` install is recorded | Run `formation init` to install the skill and hooks |
 | Skill and hook convergence is pending, because the init receipt cannot be read | Repair access to the receipt or restore a valid one, then rerun `formation update` |
 | `formation init did not run with the new binary` | Run `formation init`; the new binary stays installed |
-
-`update_npm_verify` is not one of those reports. It is a nonzero stderr failure before binary verification succeeds: the npm install finished but the new binary did not verify, so convergence never ran and stdout carries no update report. Terminal stderr prints the recovery command in the `error:` message without the JSON code; rerun the printed npm install command, check `formation --version`, then rerun `formation update --version <target>`.
 
 After any of these, open a new chat so the refreshed hooks load.
 

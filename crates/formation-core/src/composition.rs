@@ -40,7 +40,7 @@ const ENV_CLAUDE_CONFIG_DIR: &str = "CLAUDE_CONFIG_DIR";
 /// Codex's home directory (default: `~/.codex`), used by `formation init`.
 const ENV_CODEX_HOME: &str = "CODEX_HOME";
 
-/// The search path `formation update` resolves `curl` and `npm` on.
+/// The search path `formation update` resolves `curl` and `openssl` on.
 const ENV_PATH: &str = "PATH";
 
 /// Host inputs for one invocation.

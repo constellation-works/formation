@@ -43,7 +43,7 @@ The npm package and the checksum installer ship only the executable. Without the
 | Provider layouts and plugin detection | [app/init/provider.rs](../../../crates/formation-core/src/app/init/provider.rs) | `formation init` |
 | Hook merge | [app/init/hook.rs](../../../crates/formation-core/src/app/init/hook.rs) | `formation init` |
 | Release resolution, ownership, verification, converge | [app/update/mod.rs](../../../crates/formation-core/src/app/update/mod.rs) | `formation update` |
-| curl, OpenSSL, npm and init children | [command/update.rs](../../../crates/formation/src/command/update.rs) | `formation update` |
+| curl, OpenSSL and init children | [command/update.rs](../../../crates/formation/src/command/update.rs) | `formation update` |
 | Provider directory file access | [repository/scaffold.rs](../../../crates/formation-store/src/repository/scaffold.rs) | `formation init` |
 
 ## Task References

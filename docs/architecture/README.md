@@ -2,7 +2,7 @@
 type: architecture
 summary: End-to-end data flow across Formation's crates and links to each component architecture page.
 created_date: 2026-12-08
-updated_date: 2026-12-10
+updated_date: 2026-12-13
 ---
 
 # Formation architecture overview
@@ -81,4 +81,4 @@ Provider directories are shared user configuration that `cw-fs` refuses as not p
 
 The [update app](../../crates/formation-core/src/app/update/mod.rs) selects the target release, verifies executable ownership and computes SHA-256 digests in process with `sha2`.
 
-Its host port in the [CLI handler](../../crates/formation/src/command/update.rs) runs `curl`, `npm` and the new binary's `init` through the supervised-process adapter (`command/common/probe.rs`) using a cleared environment with an explicit allowlist. The scaffold repository then renames the verified binary over the executable.
+Its host port in the [CLI handler](../../crates/formation/src/command/update.rs) runs `curl`, `openssl` (to verify the signed release checksum list) and the new binary's `init` through the supervised-process adapter (`command/common/probe.rs`) using a cleared environment with an explicit allowlist. It never runs `npm`. The scaffold repository then renames the verified binary over the executable, the binary inside an npm package included.
