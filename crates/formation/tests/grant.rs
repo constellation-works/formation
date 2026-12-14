@@ -2201,11 +2201,11 @@ fn the_format_variable_selects_the_grouped_json_document_as_the_json_flag_does()
     let json_env = [("FORMATION_FORMAT", "json")];
     // Grouped views, a filtered view, and a grouped view with no lines: each prints the same
     // document whether `--json` or the variable asks for it.
-    for flags in [
-        &["--by", "class"][..],
-        &["--class", "operator"][..],
-        &["--by", "workspace", "--workspace", "site"][..],
-        &["--by", "workspace", "--class", "design"][..],
+    for (flags, expect_empty) in [
+        (&["--by", "class"][..], false),
+        (&["--class", "operator"][..], false),
+        (&["--by", "workspace", "--workspace", "site"][..], false),
+        (&["--by", "workspace", "--class", "design"][..], true),
     ] {
         let mut with_flag = flags.to_vec();
         with_flag.push("--json");
@@ -2213,27 +2213,14 @@ fn the_format_variable_selects_the_grouped_json_document_as_the_json_flag_does()
         let by_env = list_with(&root, &room, flags, &json_env);
         assert!(by_flag.status.success(), "{flags:?}: {by_flag:?}");
         assert!(by_env.status.success(), "{flags:?}: {by_env:?}");
-        assert_eq!(
-            String::from_utf8_lossy(&by_env.stdout),
-            String::from_utf8_lossy(&by_flag.stdout),
-            "{flags:?}"
-        );
-        assert_eq!(
-            String::from_utf8_lossy(&by_env.stderr),
-            String::from_utf8_lossy(&by_flag.stderr),
-            "{flags:?}"
-        );
-        serde_json::from_slice::<Value>(&by_env.stdout).unwrap();
+        assert_eq!(by_env.stdout, by_flag.stdout, "{flags:?}");
+        assert_eq!(by_env.stderr, by_flag.stderr, "{flags:?}");
+        let doc: Value = serde_json::from_slice(&by_env.stdout).unwrap();
+        if expect_empty {
+            assert_eq!(doc["groups"], json!([]), "{doc}");
+            assert!(String::from_utf8_lossy(&by_env.stderr).contains("No authority entries match"));
+        }
     }
-    let empty = list_with(
-        &root,
-        &room,
-        &["--by", "workspace", "--class", "design"],
-        &json_env,
-    );
-    let doc: Value = serde_json::from_slice(&empty.stdout).unwrap();
-    assert_eq!(doc["groups"], json!([]), "{doc}");
-    assert!(String::from_utf8_lossy(&empty.stderr).contains("No authority entries match"));
 }
 
 #[test]
