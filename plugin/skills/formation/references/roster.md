@@ -6,7 +6,7 @@
 | `formation roster apply --room <room>` | Store the full version 3 (or version 2) roster in an existing room when the lineup is ready or has changed. |
 | `formation roster show [<room>]` | See who is staffed in one room, their reporting lines and live presence. |
 | `formation roster list [--status active|closed]` | Find open or closed formations under the home. |
-| `formation roster close [--room <room>]` | Mark a formation ended during close-out. Refused with `procedure_refused` while a close check is unsatisfied. |
+| `formation roster close [--room <room>]` | Mark a formation ended during close-out. A pending close duty returns `closing_duties_pending`; satisfy it with `formation procedure report` or `verify`, or close incomplete with the handoff flags below. |
 
 ## Check a roster
 
@@ -66,7 +66,10 @@ their watches. `roster apply` refuses with `room_closed`.
 If the procedure catalog gives a roster seat a close check that is not yet
 satisfied, a close attempt writes no stamp. It first opens the close checks of
 each joined seat, which stay open for the next attempt, then refuses with
-`procedure_refused` ("closing duties remain"). The room stays `active`, and its
-mail and watches are unchanged. This build's CLI has no command that records
-check evidence or a handoff, so an open check holds the close until the house
-catalog changes.
+`closing_duties_pending` and lists the unresolved items. The room stays
+`active`, and its mail and watches are unchanged.
+
+Use `formation procedure report` or `formation procedure verify` to record
+evidence. When the duties cannot be completed this shift, close incomplete with `--handoff-owner`,
+`--handoff-reason`, and one `--unresolved <item> --next-action <text>` pair for
+each listed item; Formation records the handoff with the incomplete close.

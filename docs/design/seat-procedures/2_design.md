@@ -7,7 +7,7 @@ status: Draft
 feature: seat-procedures
 doc_role: design
 type: design
-summary: Catalog, resolution, evidence, reload and close contracts for seat procedures; the core is built and the CLI is pending.
+summary: Catalog, resolution, evidence, reload and close contracts for seat procedures; the core and CLI are built, with house-specific readers remaining external.
 tags: [seat-procedures]
 paths: []
 related_features: [roster, rule-catalog, delegated-authority]
@@ -16,7 +16,7 @@ related_artifacts: []
 
 # Seat procedures — Design
 
-This contract is partly built. It extends the [house catalog](../rule-catalog/2_design.md), [roster](../roster/1_overview.md), and existing authority and close flows. The core is built: catalog version 3 decodes and persists, plans resolve for every rostered seat, evidence is verified and recorded through the core API, reload keeps retired history, and startup readiness and clean close are gated. Not built: the CLI verbs for evidence and incomplete-close handoff, and any house-specific reader. The operator approved the high-level direction on 2026-12-13; this detailed document remains Draft for review.
+The core and CLI are built. This contract extends the [house catalog](../rule-catalog/2_design.md), [roster](../roster/1_overview.md), and existing authority and close flows. Catalog version 3 decodes and persists, plans resolve for every rostered seat, evidence is verified and recorded through the core and `formation procedure report`/`verify` commands, reload keeps retired history, and startup readiness and clean close are gated. `formation roster close` records an incomplete-close handoff with its `--handoff-owner`, `--handoff-reason`, `--unresolved`, and `--next-action` flags. House-specific readers remain external. The operator approved the high-level direction on 2026-12-13; this detailed document remains Draft for review.
 
 ## 1. Catalog and validation
 
@@ -72,7 +72,7 @@ An incomplete `start` prevents readiness, not access to mail, recovery, reportin
 
 ## 7. Concerns & Honest Limitations
 
-- The core is built, but the evidence and incomplete-close command surfaces are not, so those writes are reachable only through the core API. Each house must configure its own trusted readers or reviewers, which need their own design and tests.
+- The evidence and incomplete-close command surfaces are built. Each house must configure its own trusted readers or reviewers, which need their own design and tests.
 - A declared workspace list can itself be wrong; the system can preserve the denominator it is given but cannot discover omitted assignments.
 - Independent reads can become stale and reviewers can err. Freshness policy and external source availability limit what verification means.
 - A named handoff owner may be unavailable; the incomplete close preserves the obligation but cannot guarantee acceptance or execution.
