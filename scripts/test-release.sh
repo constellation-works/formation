@@ -128,6 +128,98 @@ def path_filter_matches(pattern, path):
     return re.fullmatch(regex, path) is not None
 
 
+def parse_yaml_scalar(token):
+    # Read one YAML scalar the way the workflow's paths filter writes them:
+    # single-quoted, double-quoted, or plain, each with an optional comment.
+    text = token.strip()
+    if not text or text.startswith("#"):
+        return None
+    if text.startswith("'"):
+        out = []
+        i = 1
+        while i < len(text):
+            char = text[i]
+            if char == "'":
+                if i + 1 < len(text) and text[i + 1] == "'":
+                    out.append("'")
+                    i += 2
+                    continue
+                rest = text[i + 1:].strip()
+                if rest and not rest.startswith("#"):
+                    sys.exit(f"unexpected content after single-quoted path: {token!r}")
+                return "".join(out)
+            out.append(char)
+            i += 1
+        sys.exit(f"unterminated single-quoted path: {token!r}")
+    if text.startswith('"'):
+        simple_escapes = {
+            "0": "\0", "a": "\a", "b": "\b", "t": "\t", "n": "\n",
+            "v": "\v", "f": "\f", "r": "\r", "e": "\x1b",
+            '"': '"', "\\": "\\", "/": "/", " ": " ",
+            "N": "\x85", "_": "\xa0", "L": "\u2028", "P": "\u2029",
+        }
+        out = []
+        i = 1
+        while i < len(text):
+            char = text[i]
+            if char == "\\":
+                nxt = text[i + 1] if i + 1 < len(text) else ""
+                if nxt in simple_escapes:
+                    out.append(simple_escapes[nxt])
+                    i += 2
+                    continue
+                hex_digits = {"x": 2, "u": 4, "U": 8}.get(nxt)
+                if hex_digits is not None:
+                    digits = text[i + 2:i + 2 + hex_digits]
+                    if len(digits) != hex_digits or not re.fullmatch(r"[0-9A-Fa-f]+", digits):
+                        sys.exit(f"bad escape in double-quoted path: {token!r}")
+                    out.append(chr(int(digits, 16)))
+                    i += 2 + hex_digits
+                    continue
+                sys.exit(f"bad escape in double-quoted path: {token!r}")
+            if char == '"':
+                rest = text[i + 1:].strip()
+                if rest and not rest.startswith("#"):
+                    sys.exit(f"unexpected content after double-quoted path: {token!r}")
+                return "".join(out)
+            out.append(char)
+            i += 1
+        sys.exit(f"unterminated double-quoted path: {token!r}")
+    comment = re.search(r"\s+#", text)
+    if comment is not None:
+        text = text[:comment.start()].rstrip()
+    return text
+
+
+def extract_pr_paths(pr_lines):
+    paths = []
+    for line in pr_lines:
+        item = re.match(r"^\s*-\s+(.*)$", line)
+        if item is None:
+            continue
+        scalar = parse_yaml_scalar(item.group(1))
+        if scalar is None:
+            continue
+        paths.append(scalar)
+    return paths
+
+
+def pr_paths_error(pr_paths):
+    if len(pr_paths) != len(RELEASE_PR_PATHS) or set(pr_paths) != RELEASE_PR_PATHS:
+        return f"on.pull_request.paths must list exactly the release-pipeline files, got {pr_paths}"
+    for path in ORDINARY_PR_FILES:
+        if any(path_filter_matches(p, path) for p in pr_paths):
+            return f"release.yml must not trigger on pull_request for ordinary change {path}"
+    for path in sorted(RELEASE_PR_PATHS):
+        if not any(path_filter_matches(p, path) for p in pr_paths):
+            return f"on.pull_request.paths does not match release-pipeline file {path}"
+    return None
+
+
+def pr_lines_for(items):
+    return ["    paths:"] + [f"      - {item}" for item in items]
+
+
 on_lines = on_block.splitlines()
 pr_start = next((i for i, l in enumerate(on_lines) if l == "  pull_request:"), None)
 if pr_start is None:
@@ -137,16 +229,42 @@ for line in on_lines[pr_start + 1:]:
     if re.match(r"  \S", line):
         break
     pr_lines.append(line)
-pr_paths = re.findall(r"^      - '([^']+)'\s*$", "\n".join(pr_lines), re.M)
-if len(pr_paths) != len(RELEASE_PR_PATHS) or set(pr_paths) != RELEASE_PR_PATHS:
-    sys.exit(f"on.pull_request.paths must list exactly the release-pipeline files, got {pr_paths}")
-for path in ORDINARY_PR_FILES:
-    if any(path_filter_matches(p, path) for p in pr_paths):
-        sys.exit(f"release.yml must not trigger on pull_request for ordinary change {path}")
-for path in sorted(RELEASE_PR_PATHS):
-    if not any(path_filter_matches(p, path) for p in pr_paths):
-        sys.exit(f"on.pull_request.paths does not match release-pipeline file {path}")
+pr_paths = extract_pr_paths(pr_lines)
+pr_error = pr_paths_error(pr_paths)
+if pr_error is not None:
+    sys.exit(pr_error)
 print(f"release pull_request paths: {len(RELEASE_PR_PATHS)} release files, {len(ORDINARY_PR_FILES)} ordinary files excluded")
+
+# The filter above once read only single-quoted list items, so a valid YAML
+# entry such as - "Cargo.toml" widened the workflow without failing the
+# guard. These regression cases keep the guard quoting-aware.
+quoted = sorted(f"'{p}'" for p in RELEASE_PR_PATHS)
+double_quoted = sorted(f'"{p}"' for p in RELEASE_PR_PATHS)
+plain = sorted(RELEASE_PR_PATHS)
+mixed = [f"'{p}'" if i % 3 == 0 else (f'"{p}"' if i % 3 == 1 else p) for i, p in enumerate(sorted(RELEASE_PR_PATHS))]
+for label, items in (("single-quoted", quoted), ("double-quoted", double_quoted), ("plain", plain), ("mixed", mixed)):
+    error = pr_paths_error(extract_pr_paths(pr_lines_for(items)))
+    if error is not None:
+        sys.exit(f"release paths regression ({label}) wrongly rejected: {error}")
+for label, extra in (("double-quoted", '"Cargo.toml"'), ("plain", "Cargo.toml"), ("single-quoted", "'Cargo.toml'")):
+    error = pr_paths_error(extract_pr_paths(pr_lines_for(quoted + [extra])))
+    if error is None:
+        sys.exit(f"release paths regression ({label} extra path) wrongly accepted")
+    if "Cargo.toml" not in error:
+        sys.exit(f"release paths regression ({label} extra path) reported the wrong error: {error}")
+try:
+    import yaml as _yaml
+
+    for label, items in (("double-quoted", double_quoted), ("plain", plain), ("mixed", mixed)):
+        loaded = _yaml.safe_load("\n".join(pr_lines_for(items)))["paths"]
+        if loaded != extract_pr_paths(pr_lines_for(items)):
+            sys.exit(f"release paths regression ({label}) disagrees with YAML parsing")
+    loaded = _yaml.safe_load("\n".join(pr_lines_for(quoted + ['"Cargo.toml"'])))["paths"]
+    if len(loaded) != len(RELEASE_PR_PATHS) + 1 or "Cargo.toml" not in loaded:
+        sys.exit("release paths regression (YAML fixture) did not read the extra path")
+except ImportError:
+    pass
+print("release pull_request paths quoting: 4 accepted variants, 3 rejected extras")
 
 perms_block = "\n".join(top_section(workflow_text, "permissions"))
 if not re.search(r"^\s+contents:\s*read\b", perms_block, re.M):
