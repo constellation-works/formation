@@ -15,13 +15,13 @@ license = "MIT"
 repository = "https://github.com/constellation-works/formation"
 
 [workspace.dependencies]
-# Shared infrastructure pinned together at one revision. cw-testkit is dev-only.
-cw-app = { git = "https://github.com/constellation-works/satellites", rev = "e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d" }
-cw-base = { git = "https://github.com/constellation-works/satellites", rev = "e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d" }
-cw-cli = { git = "https://github.com/constellation-works/satellites", rev = "e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d" }
-cw-fs = { git = "https://github.com/constellation-works/satellites", rev = "e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d" }
-cw-sqlite = { git = "https://github.com/constellation-works/satellites", rev = "e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d" }
-cw-testkit = { git = "https://github.com/constellation-works/satellites", rev = "e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d" }
+# Shared infrastructure pinned together at one crates.io release. cw-testkit is dev-only.
+cw-app = "=0.1.0"
+cw-base = "=0.1.0"
+cw-cli = "=0.1.0"
+cw-fs = "=0.1.0"
+cw-sqlite = "=0.1.0"
+cw-testkit = "=0.1.0"
 time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "env-filter"] }
