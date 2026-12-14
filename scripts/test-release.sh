@@ -87,6 +87,67 @@ if re.search(r"^\s+branches:", on_block, re.M):
 if not re.search(r"^\s+tags:\s*\n\s+-\s+'v\*'", on_block, re.M):
     sys.exit("release.yml must trigger push on v* tags")
 
+# Pull requests build release binaries only for release-pipeline changes. The
+# filter must list exactly these paths, so ordinary code, manifest and changelog
+# PRs never start the release matrix (ci.yml covers them).
+RELEASE_PR_PATHS = {
+    ".github/workflows/release.yml",
+    "install.sh",
+    "release-signing.pub",
+    "scripts/test-install.sh",
+    "scripts/publish-release.sh",
+    "scripts/check-promotion.sh",
+    "scripts/test-release.sh",
+}
+ORDINARY_PR_FILES = [
+    "Cargo.toml",
+    "Cargo.lock",
+    "CHANGELOG.md",
+    "crates/formation/src/main.rs",
+    "crates/formation-core/src/app/card/mod.rs",
+]
+
+
+def path_filter_matches(pattern, path):
+    # GitHub path filters: ** crosses directories, * and ? do not.
+    regex = ""
+    i = 0
+    while i < len(pattern):
+        if pattern.startswith("**", i):
+            regex += ".*"
+            i += 2
+        elif pattern[i] == "*":
+            regex += "[^/]*"
+            i += 1
+        elif pattern[i] == "?":
+            regex += "[^/]"
+            i += 1
+        else:
+            regex += re.escape(pattern[i])
+            i += 1
+    return re.fullmatch(regex, path) is not None
+
+
+on_lines = on_block.splitlines()
+pr_start = next((i for i, l in enumerate(on_lines) if l == "  pull_request:"), None)
+if pr_start is None:
+    sys.exit("release.yml must declare on.pull_request with a paths filter")
+pr_lines = []
+for line in on_lines[pr_start + 1:]:
+    if re.match(r"  \S", line):
+        break
+    pr_lines.append(line)
+pr_paths = re.findall(r"^      - '([^']+)'\s*$", "\n".join(pr_lines), re.M)
+if len(pr_paths) != len(RELEASE_PR_PATHS) or set(pr_paths) != RELEASE_PR_PATHS:
+    sys.exit(f"on.pull_request.paths must list exactly the release-pipeline files, got {pr_paths}")
+for path in ORDINARY_PR_FILES:
+    if any(path_filter_matches(p, path) for p in pr_paths):
+        sys.exit(f"release.yml must not trigger on pull_request for ordinary change {path}")
+for path in sorted(RELEASE_PR_PATHS):
+    if not any(path_filter_matches(p, path) for p in pr_paths):
+        sys.exit(f"on.pull_request.paths does not match release-pipeline file {path}")
+print(f"release pull_request paths: {len(RELEASE_PR_PATHS)} release files, {len(ORDINARY_PR_FILES)} ordinary files excluded")
+
 perms_block = "\n".join(top_section(workflow_text, "permissions"))
 if not re.search(r"^\s+contents:\s*read\b", perms_block, re.M):
     sys.exit("release.yml top-level permissions must stay contents: read")

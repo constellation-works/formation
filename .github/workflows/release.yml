@@ -2,12 +2,11 @@ name: release binaries
 
 on:
   pull_request:
+    # Release-pipeline files only. Code and manifest changes are verified by
+    # ci.yml; building release binaries on every pull request adds macOS runner
+    # load without a required gate. Keep this list to the release pipeline.
     paths:
       - '.github/workflows/release.yml'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'CHANGELOG.md'
-      - 'crates/**'
       - 'install.sh'
       - 'release-signing.pub'
       - 'scripts/test-install.sh'
