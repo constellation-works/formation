@@ -2,65 +2,70 @@ name: ci
 on:
   push: { branches: [main, agent-main] }
   pull_request:
+    types: [opened, synchronize, reopened, closed]
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  # One group per pull request, so a newer pull request run cancels the
-  # older one, queued or in progress. Every other run (a branch push, a
-  # tag, a manual run) gets its own group from the run id, so it is never
-  # cancelled and never waits on another run because of this group.
-  group: ${{ github.event_name == 'pull_request' &&
-    format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) ||
-    format('{0}-run-{1}', github.workflow, github.run_id) }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  # Inspect both sides of the merge diff. Any uncertainty keeps native CI.
   changes:
-    # Decides from git whether a pull request is docs-only. A push always
-    # runs both jobs, so this only ever reports true for a pull request.
-    # No third-party action: the file list comes from git, which needs
-    # only contents: read.
+    if: github.event_name == 'pull_request' && github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      docs_only: ${{ steps.detect.outputs.docs_only }}
+      portable: ${{ steps.detect.outputs.portable }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0 }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0, persist-credentials: false }
       - id: detect
         env:
-          BASE_REF: ${{ github.base_ref }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          set -uo pipefail
-          docs_only=false
-          if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" && -n "${BASE_REF:-}" ]]; then
-            git fetch --no-tags origin "$BASE_REF" >/dev/null 2>&1 || true
-            if git rev-parse --verify --quiet "origin/$BASE_REF" >/dev/null; then
-              # --no-renames: a rename would list only its new path, hiding the removal
-              # of a code file moved into docs/. Both paths must be listed.
-              files="$(git diff --name-only --no-renames "origin/$BASE_REF...HEAD" -- 2>/dev/null || true)"
-              if [[ -n "$files" ]]; then
-                docs_only=true
-                while IFS= read -r f; do
-                  [[ -z "$f" ]] && continue
-                  # docs/ is always docs-only; anywhere else only Markdown
-                  # counts, at the repository root or under npm/.
-                  # plugin/ counts as code: the binary embeds it.
-                  if [[ "$f" == docs/* ]]; then
-                    continue
-                  fi
-                  # Not ${f,,}: the macOS job tests this step, and its Bash is 3.2.
-                  lower="$(printf '%s' "$f" | tr '[:upper:]' '[:lower:]')"
-                  if [[ "$lower" == *.md || "$lower" == *.markdown ]] && [[ "$f" != */* || "$f" == npm/* ]]; then
-                    continue
-                  fi
-                  docs_only=false
-                  break
-                done <<< "$files"
-              fi
-            fi
-          fi
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          python3 -I - <<'PY'
+          import os
+          import re
+          import subprocess
+
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+
+          # Only ordinary text, pure core modules and tests qualify. In particular,
+          # inspect removed lines and both sides of moves, without interpreting filenames.
+          def portable(header, filename):
+              old_mode, new_mode, old, new, status = header[1:].split()
+              if status not in (b"A", b"M", b"D") or {old_mode, new_mode} - {b"100644", b"000000"}:
+                  return False
+              path = filename.decode()
+              if re.fullmatch(r"(?:docs/|npm/)?[^/\n]+\.md|docs/.+\.md", path):
+                  return True
+              if not re.fullmatch(r"crates/(?:[\w-]+-core/src/(?:app|format)/|cw-base/src/|[\w-]+/(?:src/)?tests/)[\w./-]+\.rs", path):
+                  return False
+              risk = re.compile(r"macos|darwin|apple|unix|windows|linux|cfg(?:!|\s*\((?!test\)))|target_|unsafe|libc|nix::|osstr|objc|mach_|spawn|exec|temp|daemon|pty|tty|waitpid|unicode_normalization|extern|process|command|shell|signal|socket|thread|timeout|path|file|dir|lock|permission|symlink|sqlite|sandbox|std::os|\b(?:fs|env|io)\b|include_|#\[link", re.I)
+              if risk.search(path):
+                  return False
+              for oid in (old, new):
+                  if oid.strip(b"0"):
+                      source = git("cat-file", "blob", oid).decode()
+                      if "\0" in source or risk.search(source):
+                          return False
+              return True
+
+          base = os.environ["BASE"]
+          if not re.fullmatch(r"[0-9a-f]{40}", base):
+              raise ValueError("missing PR base")
+          raw = git("diff", "--raw", "-z", "--no-abbrev", "--no-renames", base, "HEAD", "--")
+          items = raw.split(b"\0")[:-1]
+          skip = bool(items) and len(items) % 2 == 0 and all(
+              portable(h, p) for h, p in zip(items[::2], items[1::2])
+          )
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("portable=" + str(skip).lower(), file=output)
+          PY
   linux:
+    if: github.event.action != 'closed'
     name: ci (ubuntu-latest)
     runs-on: ubuntu-latest
     # A hard wall-clock bound outside the process (STD-03 R22); nextest's
@@ -83,17 +88,14 @@ jobs:
         with: { tool: "cargo-nextest@0.9.148,cargo-deny@0.19.9" }
       - run: bash .github/test-cost.sh
   macos:
+    # Native file handling and process behavior differ from Linux.
     name: ci (macos-latest)
-    # A docs-only pull request needs no macOS runner: this job is skipped,
-    # never passed (STD-04 §R15: a skipped step is not a pass). Anything
-    # else runs, including a pull request whose files cannot be determined
-    # and every push; a failed detection also runs, rather than skipping.
-    # !cancelled() is the status check that matters: without a status
-    # function GitHub adds an implicit success(), which skips this job when
-    # `changes` fails. Cancelling the workflow still stops it.
-    # scripts/test-ci-docs-only.sh pins this condition.
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.portable != 'true') && github.event.action != 'closed' }}
+    # Coalesce only branch pushes. Keep Linux per commit and isolate release runs.
+    concurrency:
+      group: native-ci-${{ github.event_name == 'push' && github.ref_type == 'branch' && github.ref || github.run_id }}
+      cancel-in-progress: false
     runs-on: macos-latest
     # A hard wall-clock bound outside the process (STD-03 R22); nextest's
     # per-test timeouts are the inner bound.
