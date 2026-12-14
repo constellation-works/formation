@@ -60,10 +60,7 @@ Your advisors are the `0-advisor-<n>` seats in `formation roster show` whose `re
 Applies only when the order or house file names divisions ([units](units.md#divisions)); otherwise you are `0-chief`. Every chief has role `chief`, reads this file and talks to the admiral. Non-opening chiefs start per [a divided start](start.md#a-divided-start).
 
 - **What you command** is your division and nothing else: all this file says, inside your reach (`commands:` on your card lists its workspaces). Chiefs are peers: none reports to another and nothing passes through two chiefs.
-- **Across two divisions.** A request opened with `--binds <workspace>` across divisions is the admiral's:
-  1. The asker's chief holds it (`request settle` needs a grant in every bound workspace, so it is refused outside your reach).
-  2. Ask each other bound chief to `request advise` on it (appends advice and mails the holder, leaving state and holder unchanged).
-  3. Pass it to the admiral; he sees one request with each chief's recommendation.
+- **Across two divisions.** A request opened with `--binds <workspace>` across divisions is the admiral's. It opens to the asker's roster holder and passes up its `reports_to` chain, as [mail](mail.md#open-a-request-for-the-chief) sets out. Before it reaches him, ask each other bound chief to `request advise` on it, which appends advice and mails the holder, leaving state and holder unchanged.
 - **The opening chief** is the session the admiral typed the order in. It alone does the room's work, and has no say over the others and holds none of their requests:
   - Receives the order, settles segmentation, files each peer chief's orchestration record before initial `roster apply`, and starts the other chiefs.
   - Opens the Scribe group and room, serves as sole full-roster writer (`roster apply`, reserving room-wide `0-advisor-<n>` names from 1 and serializing peer-filed IDs before peers brief seats), loads the house catalog and carries open requests (`house load` single writer).
