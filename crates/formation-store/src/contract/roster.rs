@@ -179,17 +179,26 @@ pub fn decode(bytes: &[u8]) -> Result<Roster, DecodeError> {
     serde_json::from_slice(bytes)
 }
 
+/// Borrowed, primary-first traversal of the workspaces a seat names: `primary`, then `extra` in
+/// list order. The iterator yields a name again when the list repeats it or the primary; callers
+/// that need each name once deduplicate (see [`merge_workspaces`]) or collect into a set.
+pub(crate) fn workspace_names<'a>(
+    primary: Option<&'a str>,
+    extra: Option<&'a [String]>,
+) -> impl Iterator<Item = &'a str> {
+    primary
+        .into_iter()
+        .chain(extra.unwrap_or_default().iter().map(String::as_str))
+}
+
 /// Ordered, deduplicated union of `workspace` and `workspaces`, with `workspace` first.
+///
+/// Deduplication keeps the first occurrence of each name.
 pub fn merge_workspaces(primary: Option<&str>, extra: Option<&[String]>) -> Vec<String> {
-    let mut assigned = Vec::new();
-    if let Some(first) = primary {
-        assigned.push(first.to_owned());
-    }
-    if let Some(list) = extra {
-        for workspace in list {
-            if !assigned.iter().any(|existing| existing == workspace) {
-                assigned.push(workspace.clone());
-            }
+    let mut assigned: Vec<String> = Vec::new();
+    for workspace in workspace_names(primary, extra) {
+        if !assigned.iter().any(|existing| existing == workspace) {
+            assigned.push(workspace.to_owned());
         }
     }
     assigned

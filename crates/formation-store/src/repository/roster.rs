@@ -4,7 +4,7 @@ use cw_base::Error;
 use cw_sqlite::rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
 
-use crate::contract::roster::{Workspace, merge_workspaces};
+use crate::contract::roster::{Workspace, merge_workspaces, workspace_names};
 use crate::error;
 
 /// One applied seat.
@@ -32,6 +32,15 @@ impl RosterSeat {
     /// Ordered, deduplicated assigned workspaces, with `workspace` first when both occur.
     pub fn assigned_workspaces(&self) -> Vec<String> {
         merge_workspaces(self.workspace.as_deref(), Some(self.workspaces.as_slice()))
+    }
+
+    /// Borrowed view of the assigned workspaces: `workspace` first, then `workspaces` in order.
+    ///
+    /// Unlike [`Self::assigned_workspaces`] this does not deduplicate, so a name appears again
+    /// when `workspaces` repeats it or the primary. Collect into a set, or test membership, when
+    /// each name must count once.
+    pub fn assigned_workspace_names(&self) -> impl Iterator<Item = &str> {
+        workspace_names(self.workspace.as_deref(), Some(self.workspaces.as_slice()))
     }
 }
 

@@ -294,11 +294,7 @@ pub(super) fn reach<'a>(seat: &'a RosterSeat, roster: &'a [RosterSeat]) -> Reach
 /// The workspaces `seat` is assigned, borrowed: the set `RosterSeat::assigned_workspaces`
 /// lists, in name order.
 fn assigned_workspaces(seat: &RosterSeat) -> BTreeSet<&str> {
-    seat.workspace
-        .as_deref()
-        .into_iter()
-        .chain(seat.workspaces.iter().map(String::as_str))
-        .collect()
+    seat.assigned_workspace_names().collect()
 }
 
 pub(super) fn effective_for_seat(
