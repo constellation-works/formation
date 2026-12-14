@@ -46,7 +46,7 @@ Settle these before step 1:
 
 The repository confirms the local manifests, workflow gating and command behavior below. Check four live facts at release time and record each result:
 
-- Live Linux and macOS CI on the merged preparation commit.
+- Live Linux and macOS CI on the merged preparation commit, through `scripts/verify-release-ci.sh` (step 2).
 - Approval state of the release preparation PR.
 - Whether the target tag or GitHub release already exists.
 - Live write access to the npm registry.
@@ -92,7 +92,29 @@ The release workflow signs `formation-checksums.txt` with RSA PKCS#1 v1.5 and SH
    - `plugin/.codex-plugin/plugin.json`
    - `plugin/plugin.json`
    - `npm/package.json`
-2. Confirm hosted CI is green on Linux and macOS for the merged preparation commit on `origin/agent-main`.
+2. Confirm hosted CI is green on Linux and macOS for the merged preparation commit on `origin/agent-main`. Take the full commit ID from the merged PR and run the verifier. It accepts only a completed push or manual run whose head SHA is that commit and whose Linux and macOS jobs both succeeded:
+
+   ```sh
+   release=$(gh pr view "<PR number>" --json state,mergeCommit --jq 'select(.state == "MERGED") | .mergeCommit.oid') &&
+   test -n "$release" &&
+   scripts/verify-release-ci.sh "$release"
+   ```
+
+   If it exits 0, go to step 3. A green macOS job on a later `agent-main` head does not count. Branch pushes share one macOS queue, so a newer push can replace the preparation commit's pending macOS job while an earlier one runs. When the verifier fails, wait for any run still in progress on the commit, then rerun it. If a job was cancelled or never started and the branch has moved, run CI on the exact commit through a temporary branch. A manual run has its own queue, so a push cannot supersede it, and it never tags or publishes:
+
+   ```sh
+   ci_branch="ci/release-vX.Y.Z" &&
+   git fetch origin &&
+   git merge-base --is-ancestor "$release" origin/agent-main &&
+   git push origin "${release}:refs/heads/${ci_branch}" &&
+   gh workflow run ci.yml --ref "$ci_branch"
+   ```
+
+   When that run finishes, rerun `scripts/verify-release-ci.sh "$release"`; it checks the run's head SHA and both jobs. If the run started on some other commit, because someone pushed to `ci_branch` first, the verifier rejects it: delete the branch and start again. Delete the temporary branch afterwards, then continue. Do not tag before the verifier exits 0, and never substitute a newer SHA for the preparation commit.
+
+   ```sh
+   git push origin --delete "$ci_branch"
+   ```
 3. Check out that exact merged commit cleanly (`git status --short` prints nothing; `git rev-parse HEAD` matches the merged PR commit).
 4. Run the full strict gate and check that it exits 0:
 

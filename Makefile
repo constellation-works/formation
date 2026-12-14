@@ -75,6 +75,7 @@ structure:
 	bash scripts/test-ci-read.sh
 	bash scripts/test-nextest.sh
 	bash scripts/test-ci-docs-only.sh
+	bash scripts/test-verify-release-ci.sh
 	bash scripts/test-release.sh
 	./scripts/check-architecture-map.sh
 	./scripts/check-dependency-direction.sh
