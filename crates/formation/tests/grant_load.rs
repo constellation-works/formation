@@ -165,7 +165,7 @@ fn file() -> Value {
         "version": 1,
         "grants": [
             {
-                "effect": "grant",
+                "effect": "withhold",
                 "to": "chief",
                 "class": "direction",
                 "workspace": "all",
@@ -216,9 +216,18 @@ fn load_stores_house_entries_listed_below_a_day_entry_and_above_the_catalog() {
         )
         .contains("house withhold")
     );
-    let direction = seat_entry(&root, &room, "0-chief", "direction", "settles").unwrap();
+    let direction = seat_entry(&root, &room, "0-chief", "direction", "withheld").unwrap();
     assert_eq!(direction["origin"], "house_file");
     assert_eq!(direction["limit"], "a setting a later change can undo");
+
+    // A rejected reload must not disturb existing restrictions.
+    for version in [1, 2, 3] {
+        let mut invalid = file();
+        invalid["version"] = json!(version);
+        invalid["grants"][1]["effect"] = json!("grant");
+        assert_eq!(load_code(&root, &room, &invalid), "standing_grant_removed");
+        assert_eq!(grants(&root, &room), listed);
+    }
 
     // A day entry for the same seat, class and workspace beats the house entry.
     ok_json(
@@ -285,7 +294,7 @@ fn loading_the_same_file_twice_leaves_one_copy_and_a_changed_file_replaces_house
     let changed = json!({
         "version": 1,
         "grants": [{
-            "effect": "grant",
+            "effect": "withhold",
             "to": "chief",
             "class": "staffing",
             "workspace": "all",
@@ -326,7 +335,7 @@ fn a_file_the_rules_refuse_changes_nothing() {
     let entry = |class: &str| {
         json!({
             "version": 1,
-            "grants": [{"effect": "grant", "to": "chief", "class": class, "source": "chat"}]
+            "grants": [{"effect": "withhold", "to": "chief", "class": class, "source": "chat"}]
         })
     };
     let refused = [
@@ -358,13 +367,13 @@ fn a_file_the_rules_refuse_changes_nothing() {
         (json!({"grants": []}), "unknown_grants_version"),
         (
             json!({"version": 1, "grants": [
-                {"effect": "grant", "to": "nobody-here", "class": "ship", "source": "chat"}
+                {"effect": "withhold", "to": "nobody-here", "class": "ship", "source": "chat"}
             ]}),
             "unknown_holder",
         ),
         (
             json!({"version": 1, "grants": [
-                {"effect": "grant", "to": "chief", "class": "ship"}
+                {"effect": "withhold", "to": "chief", "class": "ship"}
             ]}),
             "invalid_grants_file",
         ),
@@ -444,11 +453,11 @@ fn a_class_the_file_adds_is_granted_checked_listed_and_settled_like_a_catalog_cl
         "classes": [{
             "name": "wording",
             "covers": "A wording fix to documents several repositories share",
-            "holder": "chief",
+            "holder": "nobody",
             "note": "changes no version"
         }],
         "grants": [{
-            "effect": "grant",
+            "effect": "withhold",
             "to": "captain",
             "class": "wording",
             "workspace": "orbit",
@@ -458,16 +467,11 @@ fn a_class_the_file_adds_is_granted_checked_listed_and_settled_like_a_catalog_cl
     let loaded = load_ok(&root, &room, &classes);
     assert_eq!(loaded["classes"], 1);
 
-    // The default holder and the file's own grant.
-    let chief = check("0-chief");
-    assert!(chief.status.success());
-    let chief: Value = serde_json::from_slice(&chief.stdout).unwrap();
-    assert_eq!(chief["from"], "catalog");
-    let captain = check("orbit-capt");
-    let captain: Value = serde_json::from_slice(&captain.stdout).unwrap();
-    assert_eq!(captain["origin"], "house_file");
-    assert_eq!(check("site-capt").status.code(), Some(1));
-    assert!(seat_entry(&root, &room, "0-chief", "wording", "settles").is_some());
+    // The catalog cannot delegate the new class to any seat.
+    for name in ["0-chief", "orbit-capt", "site-capt"] {
+        assert_eq!(check(name).status.code(), Some(1));
+    }
+    assert!(seat_entry(&root, &room, "0-chief", "wording", "settles").is_none());
 
     // A day grant for the class works, then a request in the class is opened and settled.
     ok_json(
@@ -490,6 +494,23 @@ fn a_class_the_file_adds_is_granted_checked_listed_and_settled_like_a_catalog_cl
         ],
     );
     assert!(check("site-capt").status.success());
+    ok_json(
+        &root,
+        &[
+            "grant",
+            "add",
+            "--room",
+            &room,
+            "--as",
+            "0-chief",
+            "--to",
+            "chief",
+            "--class",
+            "wording",
+            "--source",
+            "approved for this shift",
+        ],
+    );
     let opened = ok_json(
         &root,
         &[
@@ -525,7 +546,7 @@ fn a_class_the_file_adds_is_granted_checked_listed_and_settled_like_a_catalog_cl
 
     // Withdrawing the class from the file takes it from the catalog; the day grant stays.
     load_ok(&root, &room, &json!({"version": 1}));
-    assert_eq!(check("0-chief").status.code(), Some(1));
+    assert!(check("0-chief").status.success());
     assert!(check("site-capt").status.success());
 }
 
@@ -552,8 +573,12 @@ fn reloading_a_house_class_replaces_its_definition_and_omitting_it_withdraws_it(
         })
     };
 
-    load_ok(&root, &room, &with_holder("chief"));
-    assert!(check("0-chief").status.success());
+    assert_eq!(
+        load_code(&root, &room, &with_holder("chief")),
+        "standing_grant_removed"
+    );
+    load_ok(&root, &room, &with_holder("admiral"));
+    assert_eq!(check("0-chief").status.code(), Some(1));
 
     // Listing the class again replaces its definition: nobody holds it now.
     let redefined = load_ok(&root, &room, &with_holder("nobody"));
@@ -601,10 +626,10 @@ fn an_explicit_removal_naming_a_house_class_is_refused_and_changes_nothing() {
             "classes": [{
                 "name": "wording",
                 "covers": "A wording fix to documents several repositories share",
-                "holder": "chief"
+                "holder": "nobody"
             }],
             "grants": [{
-                "effect": "grant",
+                "effect": "withhold",
                 "to": "captain",
                 "class": "wording",
                 "workspace": "orbit",
@@ -642,7 +667,7 @@ fn an_explicit_removal_naming_a_house_class_is_refused_and_changes_nothing() {
     assert_eq!(grants(&root, &room), grants_before);
     assert_eq!(seat_list("0-chief"), chief_before);
     assert_eq!(seat_list("site-capt"), captain_before);
-    assert!(check("0-chief").status.success());
+    assert_eq!(check("0-chief").status.code(), Some(1));
     assert!(check("site-capt").status.success());
 }
 
@@ -697,7 +722,7 @@ fn invalid_holder_controls_are_safe_in_human_and_preserved_in_json() {
         human.stderr,
         concat!(
             "error: class `wording` names holder `bad\\u{7}\\t\\u{1b}\\u{7f}  name`; ",
-            "use `admiral`, `nobody` or a rank\n"
+            "use `admiral` or `nobody`\n"
         )
         .as_bytes()
     );

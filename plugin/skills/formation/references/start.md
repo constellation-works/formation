@@ -56,9 +56,9 @@ env -u FORMATION_ROOM formation mail who
    - Formation Rule 1 still applies: the roster and stored routes grant no routes or authority. Antigravity wake and notification limits are in [Antigravity mechanics](provider-antigravity.md).
    - If a seat or unit is added later, edit this file and apply the full roster again.
 6. Load the house file's TOML or JSON catalog after roster apply: `FORMATION_FORMAT=json formation house load --room "$group" < <house catalog>` (versions 1–3; alias `grant load`). Operators supply house policy; Formation validates and applies it generically.
-   - Loading replaces house classes, subjects, grants, rules and procedures together, leaves day grants alone, and is a no-op when already loaded.
-   - A standing grant or rule changes only through that catalog, which the admiral approves as a diff.
-   - A catalog cannot grant `grant` or `credentials`, change a built-in catalog class, name an unknown version, or carry a malformed rule or undeclared subject. A nonempty `remove_classes` list is refused whole, even one naming a house class: omit the class to withdraw it. A refusal is JSON on stderr; report its `code` and continue without the catalog.
+   - A reload replaces classes, subjects, withholds, rules and procedures together. Day grants survive.
+   - A standing withhold or rule changes only through that catalog, which the admiral approves as a diff.
+   - Reject grants, rank holders, changes to built-ins, unknown versions, malformed rules and undeclared subjects. A nonempty `remove_classes` list is refused whole, even one naming a house class: omit the class to withdraw it. A refusal is JSON on stderr; report its `code` and continue without the catalog.
    - House classes are not fixed: a class the catalog omits leaves the catalog on that load, and one it lists again takes its new definition, so its holder can change. Omission does not end a day grant: a day grant that names the class still covers it.
    - Check the load output for any `unstaffed_workspaces` and any `warnings` (a seat's rule list passing 32 rules or 8 KB).
    - Report startup duties per [seat procedures](procedures.md#start).

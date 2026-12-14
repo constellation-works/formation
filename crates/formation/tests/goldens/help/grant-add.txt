@@ -9,7 +9,7 @@ Options:
       --class <CLASS>              Authority class from the catalog
       --workspace <WORKSPACE|all>  Workspace identifier, or `all` for every workspace in the room [default: all]
       --limit <TEXT>               Optional condition in words narrowing this grant
-      --for <LIFETIME>             Lifetime of the grant (`day`; standing grants come from a grants file) [default: day]
+      --for <LIFETIME>             Lifetime of the grant (`day` only) [default: day]
       --source <TEXT>              Where the admiral gave this direction (required from a seat; optional from a terminal)
   -h, --help                       Print help
 

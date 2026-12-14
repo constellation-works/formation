@@ -14,10 +14,10 @@ const MAX_BYTES: u64 = 256 * 1024;
 #[derive(Args)]
 #[command(after_help = "\
 Alias for `formation house load`. Reads TOML or JSON from standard input: version 1 grants or
-a version 2 or 3 house catalog with standing grants, withholds, added classes, declared subjects,
+a version 2 or 3 house catalog with standing withholds, added classes, declared subjects,
 standing rules and seat procedures. Loading replaces the room's earlier house entries, house
 classes, subjects, rules and procedures together and leaves its day grants as they were; loading
-the same file again changes nothing. A file cannot grant `grant` or `credentials`, or change a
+the same file again changes nothing. A file cannot grant authority or change a
 built-in catalog class. A nonempty `remove_classes` list is refused whole, even one that names a
 house class.
 House classes are not fixed: a class the file omits leaves the catalog, and one it lists again

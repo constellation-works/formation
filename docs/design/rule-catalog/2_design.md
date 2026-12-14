@@ -2,7 +2,7 @@
 title: Formation — Rule catalog design
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-12
+updated_date: 2026-12-13
 last_validated: 2026-12-07
 status: Accepted
 feature: rule-catalog
@@ -51,15 +51,15 @@ A direction lives in one record. Which one is decided by what the direction bind
 | `id` | A short slug, unique in the catalog: `admiral-starts-drains` | A relay cites the id instead of restating the rule |
 | `rule` | One sentence in the imperative, at most 240 characters, in the catalog's own words | It is what a seat reads. A sentence keeps a seat's list short |
 | `to` | One or more ranks or seats, or `all` | A seat is shown only what binds it |
-| `workspace` | One to 32 workspaces, or `all` (the default) | The operator may want different rules in different workspaces. The names are the roster's, as for a grant |
+| `workspace` | One to 32 workspaces, or `all` (the default) | The operator may want different rules in different workspaces. The names are the roster's, for rules |
 | `about` | One to three subjects from the catalog's list | The overlap check compares rules by subject (§6), and a subject can attach its rules to a class (§5) |
 | `source` | Where and when the admiral gave it | The same field a grant has. In the house catalog it may point at a decision entry that holds his words |
 | `supersedes` | Ids of the rules this one replaces | Makes the replacement a recorded fact |
 | `instead_of` | Ids of wider rules this one replaces in its own scope only | A workspace's exception to a wider rule. The wider rule stays in force everywhere else |
 | `beside` | Ids of same-subject rules that stay in force | Records that the overlap was looked at |
 | `enforced_by` | Optional: the gate that already enforces it, in words | Tells a seat that a refusal elsewhere is this rule at work, and marks rules that have become structure |
-| `for` | `day` or `standing`, as for a grant | A direction given mid-shift applies at once; it becomes standing only through the catalog |
-| `entered_by`, `entered_at` | The seat or terminal that recorded it, and when | Audit, as for a grant |
+| `for` | `day` or `standing`, for rules | A direction given mid-shift applies at once; it becomes standing only through the catalog |
+| `entered_by`, `entered_at` | The seat or terminal that recorded it, and when | Audit, for rules |
 
 **Left out, and why.**
 
@@ -72,7 +72,7 @@ A direction lives in one record. Which one is decided by what the direction bind
 
 ## 3. One house catalog
 
-**Recommendation: one file, two kinds of record, one load.** Grants and rules are the same subject, the admiral's standing directions, with the same provenance: a source, a lifetime, a room or house origin, mail when they change. They differ in what reads them. `request settle` reads a grant. A seat reads a rule.
+**Recommendation: one file, two kinds of record, one load.** Withholds and rules are the same subject, the admiral's standing directions, with the same provenance: a source, a lifetime, a room or house origin, mail when they change. They differ in what reads them. `request settle` applies a withhold. Positive grants are day-only. A seat reads a rule.
 
 The grants file becomes the house catalog at version 2. Version 1 and 2 catalogs accept TOML or JSON with the same validation and application semantics. The core uses the Serde-compatible `toml` crate for TOML parsing rather than maintaining a parser; Cargo.lock pins it and the dependency policy checks its licenses, sources and advisories.
 
@@ -151,7 +151,7 @@ A rule is of use only at the moment it applies. Formation can put a rule in fron
 | Moment | What the seat sees |
 | --- | --- |
 | Its first turn, and again after a compaction or a refresh | The role file's first-turn step runs `formation rule list --seat <seat>`. The seat card's `rules:` line reads that command and the live rule count at each `card show`, not the rules |
-| A rule changes | One envelope to each joined seat whose list changed: the id, the sentence and what it supersedes. The envelope is a notice to list again, as for a grant |
+| A rule changes | One envelope to each joined seat whose list changed: the id, the sentence and what it supersedes. The envelope is a notice to list again, for rules |
 | It checks whether it may settle something | `formation grant list --seat` and `grant check` print, under each class, the rules whose subject names that class. A seat about to use its `operator` entry reads the drain rule there |
 | It is about to act on a subject | `formation rule list --seat <seat> --about <subject>`, named in the role file beside the procedure the subject concerns |
 
@@ -197,7 +197,7 @@ A rule records the admiral's words, so recording one is an act on his behalf.
 - **From what.** `--source` is required: the chat and the time. Where a notes store is configured, the seat also records the decision entry with his words, and `source` names it. Formation checks neither. It carries the same trust his relayed words carry today.
 - **Only his words.** A seat's own idea of a better practice is a lesson, or a request to him. It becomes a rule when he answers.
 - **A rule never permits.** `request settle` and `grant check` read grants and withholds only. A sentence that says a rank may decide something has no effect as a rule, and the skill says to record it as a grant. A rule may narrow how a granted class is used. It cannot widen a limit.
-- **Standing rules are the admiral's diff.** A day rule applies at once and ends with the room. It becomes standing only by a change to the house catalog, which he approves, as for a grant.
+- **Standing rules are the admiral's diff.** A day rule applies at once and ends with the room. It becomes standing only by a change to the house catalog, which he approves, for rules.
 - **The tracker's records are the tracker's.** A rule about a tracker act, such as who starts a drain, instructs seats. What a session may do in the tracker is the tracker's own authority record and settings, and Formation writes neither.
 
 **Passed over.** Rules the chief makes on its own authority: the chief already directs its units through orders on their records, and a second author would make every rule's standing a question. Marking a rule `self-entered` as grants are: most rules bind the seat that hears them, so the mark would be on nearly every one. The chief's log lists every day rule instead.
@@ -262,7 +262,7 @@ Stage 1 has shipped. Stages 2 and 3 are future work; each stage is usable before
 
 - **A seat can still not look.** The list is shorter and is put in front of the seat at four moments. Nothing makes a seat read it before an act Formation does not see, such as a sentence it writes to the operator.
 - **The overlap check sees subjects, not meaning.** Two contradicting rules filed under different subjects pass. A subject list that is too fine hides conflicts, and one that is too coarse asks for `beside` on every add.
-- **A misspelt workspace hides a rule.** A subject is declared in the catalog, so a typo is refused. A workspace is not, as for a grant: the load can only report the names no seat is staffed for, and someone has to read that line.
+- **A misspelt workspace hides a rule.** A subject is declared in the catalog, so a typo is refused. A workspace is not, for rules: the load can only report the names no seat is staffed for, and someone has to read that line.
 - **A seat that works across the room must know where it is acting.** The chief's list labels a workspace's rules. Formation does not see which workspace an act concerns.
 - **`beside` can be a rubber stamp.** It records that someone was shown the overlap, not that they weighed it.
 - **Formation cannot prove the admiral said it.** Every session runs as the operator. The source, the `entered_by` field and the chief's log are an audit trail, as for grants.

@@ -164,7 +164,7 @@ pub(super) fn validate_lifetime(lifetime: &str) -> Result<GrantLifetime, Error> 
         "day" => Ok(GrantLifetime::Day),
         "standing" => Err(refused(
             "invalid_lifetime",
-            "standing grants are loaded from a grants file, not added by command; use `--for day`",
+            "only day grants are supported; use `--for day`",
         )),
         _ => Err(refused(
             "invalid_lifetime",

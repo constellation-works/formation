@@ -87,4 +87,5 @@ pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[
     seat::ROSTER_WORKSPACES,
     procedure::CREATE,
     procedure::FAILED,
+    grant::RETIRE_STANDING,
 ];

@@ -35,10 +35,16 @@ impl GrantRead<'_> {
         } else {
             SELECT_COLUMNS_ROOM_ONLY
         };
+        // Old rooms can be read before the first write migrates them.
+        let eligible = if self.house {
+            "effect = 'withhold' OR (lifetime = 'day' AND origin = 'room')"
+        } else {
+            "effect = 'withhold' OR lifetime = 'day'"
+        };
         let mut stmt = self
             .conn
             .prepare(&format!(
-                "SELECT {columns} FROM room_grant WHERE revoked_at IS NULL ORDER BY id ASC"
+                "SELECT {columns} FROM room_grant WHERE revoked_at IS NULL AND ({eligible}) ORDER BY id ASC"
             ))
             .map_err(error::sql)?;
         stmt.query_map([], map_row)
@@ -187,7 +193,10 @@ impl GrantMut<'_> {
 
 fn house_classes(conn: &Connection) -> Result<Vec<HouseClass>, Error> {
     let mut stmt = conn
-        .prepare("SELECT name, covers, holder, note FROM room_house_catalog ORDER BY name ASC")
+        .prepare(
+            "SELECT name, covers, CASE WHEN holder = 'admiral' THEN holder ELSE 'nobody' END,
+                  note FROM room_house_catalog ORDER BY name ASC",
+        )
         .map_err(error::sql)?;
     stmt.query_map([], |row| {
         Ok(HouseClass {
