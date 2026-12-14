@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pin when the macOS CI job runs: a failed or timed-out change detector selects it, a cancelled
-# workflow stops it, and a successful detector skips it only on docs_only=true. The condition is
+# workflow stops it, and a successful detector skips it only on portable=true. The condition is
 # read from .github/workflows/ci.yml and evaluated by a small model of the GitHub expression
 # rules, including the implicit success() that applies when a condition names no status function.
 # The detector is pinned too: the `detect` step's run block, extracted from the same workflow, runs
@@ -132,7 +132,7 @@ def evaluate(expr, ctx):
     return truthy(value)
 
 
-def macos_runs(condition, detector_result, docs_only, workflow_cancelled):
+def macos_runs(condition, detector_result, portable, workflow_cancelled):
     ok = detector_result == "success"
     status = {
         "success": ok and not workflow_cancelled,
@@ -141,8 +141,9 @@ def macos_runs(condition, detector_result, docs_only, workflow_cancelled):
         "always": True,
     }
     context = {
+        "github.event.action": "opened",
         "needs.changes.result": detector_result,
-        "needs.changes.outputs.docs_only": docs_only,
+        "needs.changes.outputs.portable": portable,
     }
     ctx = {"status": status, "context": context}
     # GitHub applies success() to a condition that names no status function.
@@ -160,14 +161,14 @@ linux = job_block(text, "linux")
 if any(re.match(r"    needs:", l) for l in linux):
     sys.exit("the linux job must not wait on change detection")
 
-# (detector result, docs_only output, workflow cancelled, macOS runs, case)
+# (detector result, portable output, workflow cancelled, macOS runs, case)
 cases = [
     ("success", "true", False, False, "successful detector, docs only: skipped"),
     ("success", "false", False, True, "successful detector, code change: runs"),
     ("success", "", False, True, "successful detector, empty output: runs"),
     ("success", "yes", False, True, "successful detector, unexpected output: runs"),
     ("failure", "", False, True, "failed detector (checkout failure or timeout): runs"),
-    ("failure", "true", False, True, "failed detector with a stale docs_only=true: runs"),
+    ("failure", "true", False, True, "failed detector with a stale portable=true: runs"),
     ("cancelled", "", False, True, "cancelled detector job, workflow not cancelled: runs"),
     ("skipped", "", False, True, "skipped detector: runs"),
     ("success", "false", True, False, "cancelled workflow, detector succeeded: stopped"),
@@ -176,8 +177,8 @@ cases = [
     ("cancelled", "", True, False, "cancelled workflow, detector cancelled: stopped"),
 ]
 failed = False
-for result, docs_only, cancelled, expected, label in cases:
-    actual = macos_runs(condition, result, docs_only, cancelled)
+for result, portable, cancelled, expected, label in cases:
+    actual = macos_runs(condition, result, portable, cancelled)
     if actual != expected:
         failed = True
         print(f"FAIL {label}: expected runs={expected}, got runs={actual}", file=sys.stderr)
@@ -189,7 +190,7 @@ print(f"ci docs-only condition: {len(cases)} cases passed")
 
 # The detector: the workflow's `detect` run block, run as written. Each case is a pull request:
 # origin/main holds the base commit, the checked-out head branch carries the change, and the
-# detector's docs_only output must select macOS exactly as the condition says.
+# detector's portable output must select macOS exactly as the condition says.
 def indent(line):
     return len(line) - len(line.lstrip(" "))
 
@@ -241,8 +242,11 @@ def commit_all(repo, message):
     git(repo, "commit", "-q", "-m", message)
 
 
-# (case, change on the head branch, docs_only the detector must print, whether macOS runs)
+# (case, change on the head branch, portable the detector must print, whether macOS runs)
 DETECTOR_CASES = [
+    ("pure test", lambda r: write(r, "crates/formation/tests/math.rs", "fn sum() {}"), "true", False),
+    ("native test", lambda r: write(r, "crates/formation/tests/math.rs", "use std::fs;"), "false", True),
+    ("manifest", lambda r: write(r, "Cargo.toml", "[workspace]"), "false", True),
     ("code moved into docs/ keeps macOS",
      lambda r: git(r, "mv", "crates/lib.rs", "docs/retired.rs"), "false", True),
     ("code moved to a root Markdown file keeps macOS",
@@ -255,7 +259,7 @@ DETECTOR_CASES = [
 ]
 
 
-def run_case(number, label, change, want_docs_only, want_macos, scratch, detect):
+def run_case(number, label, change, want_portable, want_macos, scratch, detect):
     case_dir = os.path.join(scratch, f"case-{number}")
     work = os.path.join(case_dir, "work")
     os.makedirs(work)
@@ -272,7 +276,7 @@ def run_case(number, label, change, want_docs_only, want_macos, scratch, detect)
     commit_all(work, "head")
 
     output = os.path.join(case_dir, "github-output")
-    env = {**GIT_ENV, "GITHUB_EVENT_NAME": "pull_request", "BASE_REF": "main", "GITHUB_OUTPUT": output}
+    env = {**GIT_ENV, "GITHUB_EVENT_NAME": "pull_request", "BASE": subprocess.check_output(["git", "rev-parse", "origin/main"], cwd=work, env=GIT_ENV, text=True).strip(), "GITHUB_OUTPUT": output}
     done = subprocess.run(["bash", "-c", detect], cwd=work, env=env, capture_output=True, text=True)
     if done.returncode:
         return [f"{label}: detect step exited {done.returncode}: {done.stderr.strip()}"]
@@ -280,11 +284,11 @@ def run_case(number, label, change, want_docs_only, want_macos, scratch, detect)
     if os.path.exists(output):
         with open(output, encoding="utf-8") as f:
             pairs = [line.split("=", 1) for line in f.read().splitlines() if "=" in line]
-    docs_only = dict(pairs).get("docs_only", "")
-    macos = macos_runs(condition, "success", docs_only, False)
+    portable = dict(pairs).get("portable", "")
+    macos = macos_runs(condition, "success", portable, False)
     failures = []
-    if docs_only != want_docs_only:
-        failures.append(f"{label}: expected docs_only={want_docs_only}, got {docs_only!r}")
+    if portable != want_portable:
+        failures.append(f"{label}: expected portable={want_portable}, got {portable!r}")
     if macos != want_macos:
         failures.append(f"{label}: expected macOS runs={want_macos}, got runs={macos}")
     return failures
@@ -296,8 +300,8 @@ os.makedirs(scratch_root, exist_ok=True)
 scratch = tempfile.mkdtemp(prefix="ci-docs-only-", dir=scratch_root)
 failures = []
 try:
-    for number, (label, change, want_docs_only, want_macos) in enumerate(DETECTOR_CASES):
-        failures += run_case(number, label, change, want_docs_only, want_macos, scratch, detect)
+    for number, (label, change, want_portable, want_macos) in enumerate(DETECTOR_CASES):
+        failures += run_case(number, label, change, want_portable, want_macos, scratch, detect)
 finally:
     shutil.rmtree(scratch, ignore_errors=True)
 for failure in failures:

@@ -2,6 +2,7 @@ name: release binaries
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, closed]
     # Release-pipeline files only. Code and manifest changes are verified by
     # ci.yml; building release binaries on every pull request adds macOS runner
     # load without a required gate. Keep this list to the release pipeline.
@@ -34,6 +35,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.event.action != 'closed'
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
