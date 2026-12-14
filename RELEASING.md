@@ -4,8 +4,8 @@ summary: Operator procedure for validating, publishing and promoting a Formation
 reader: The Formation release operator
 question: How do I sign, publish and promote a reviewed release?
 created_date: 2026-11-29
-updated_date: 2026-12-13
-last_validated: 2026-12-12
+updated_date: 2026-12-14
+last_validated: 2026-12-14
 ---
 
 # Releasing Formation
@@ -20,6 +20,7 @@ Publication and promotion are separate operations. Each step below names one act
 - [Before you start](#before-you-start)
 - [Release signing keys](#release-signing-keys)
 - [Prepare and validate the candidate](#prepare-and-validate-the-candidate)
+- [Security coverage check](#security-coverage-check)
 - [Tag and publish the GitHub release](#tag-and-publish-the-github-release)
 - [Publish to npm](#publish-to-npm)
 - [Promote to main](#promote-to-main)
@@ -41,12 +42,14 @@ Settle these before step 1:
 - Land a preparation pull request into `agent-main` that updates the version files, `Cargo.lock` and [CHANGELOG.md](CHANGELOG.md), and confirm all required checks pass on its merged commit before tagging.
 - Confirm your npm publish access for `@orbit-tools` and GitHub permissions for tagging and merging into `main`.
 - Confirm that the Actions signing secret is set and matches the public key at the candidate commit.
+- Complete the pre-tag [security coverage check](#security-coverage-check) from the last verified security baseline to the exact merged candidate commit, and record the result in the private release owner task.
 
 ### What this page cannot check
 
-The repository confirms the local manifests, workflow gating and command behavior below. Check four live facts at release time and record each result:
+The repository confirms the local manifests, workflow gating and command behavior below. Check five live facts at release time and record each result:
 
 - Live Linux and macOS CI on the merged preparation commit, through `scripts/verify-release-ci.sh` (step 2).
+- Continuous security review coverage from the last verified baseline to the exact merged candidate commit, recorded in the private release owner task (step 7 and [Security coverage check](#security-coverage-check)).
 - Approval state of the release preparation PR.
 - Whether the target tag or GitHub release already exists.
 - Live write access to the npm registry.
@@ -129,13 +132,49 @@ The release workflow signs `formation-checksums.txt` with RSA PKCS#1 v1.5 and SH
    ```
 
 6. Verify the plugin manifests and terminal output contracts in [terminal output](docs/design/terminal-output/4_decisions.md) (80-column table, stderr behavior, approved fixed-column exceptions, omission notices and complete JSON values). Record any live host check not run.
-7. Review [CHANGELOG.md](CHANGELOG.md) and compatibility notes with the operator before tagging.
+7. Complete the [security coverage check](#security-coverage-check) on the exact merged candidate commit `$release` and record the verdict in the private release owner task. Do not hand the commit to the operator for tagging until coverage is complete and no release-blocking finding remains.
+8. Review [CHANGELOG.md](CHANGELOG.md) and compatibility notes with the operator before tagging.
+
+## Security coverage check
+
+Run this pre-tag check manually and record the result in the private release owner task until workspace release-readiness automation verifies the same evidence contract automatically. Never place undisclosed findings or private advisory details in pull requests, public CI logs, changelogs or release notes.
+
+1. **Verify the baseline and exact candidate.** Identify `$base` (the last commit with verified security coverage) and `$release` (the exact 40-character merged preparation commit to be tagged), confirm ancestry and list every commit in the range:
+
+   ```sh
+   git merge-base --is-ancestor "$base" "$release" &&
+   git rev-list --reverse "$base..$release"
+   ```
+
+   If no verified baseline exists, or if `git merge-base --is-ancestor "$base" "$release"` fails because the baseline is missing or unrelated, review the full candidate before establishing a new baseline. A targeted retrospective of published advisories is not a full security clearance and does not establish a baseline.
+
+2. **Account for every commit, including manual changes and shipped scripts.** Account for every commit in `git rev-list --reverse "$base..$release"`, including manual merges, security-fork merges (`Merge commit from fork`) and commits without task IDs. Include shipped scripts, workflows, installers and provider procedures (`install.sh`, `npm/`, `scripts/`, `.github/workflows/` and `plugin/`). Record the reason for each low-risk classification. Route changes that touch security boundaries for review as they land rather than waiting for a weekly review slot.
+
+3. **Record boundary evidence and regression guards.** For each affected security boundary, record the expected behavior, reviewer, supporting test or source evidence and remaining gaps (with owner and next action). Cover each applicable boundary:
+   - **Room and role authority:** who can replace rosters, load house catalogs, revoke grants, close rooms or carry requests across rooms.
+   - **Credentials in code and shipped procedures:** where tokens or secrets can appear in process arguments, environment, logs or shipped skill snippets.
+   - **Installer and updater provenance:** when installers and `formation update` authenticate release manifests and binaries before running or replacing code.
+   - **Command and untrusted input rendering:** how generated commands, diagnostics or terminal output quote or neutralize untrusted input.
+   - **Generated context trust:** whether generated or derived content can acquire instruction authority.
+
+   For any confirmed finding previously missed by review, verify that the missed guarantee is on the review checklist and record the surviving regression test and how it was verified; assign and track a follow-up task for any coverage gap. Keep independent Daybreak scan results alongside this record as a separate signal; neither replaces the other.
+
+4. **Decide clearance and reopen when the head advances.** A review with zero findings passes when coverage across `"$base..$release"` is complete and no release-blocking gap remains. Withhold clearance if `$base` is missing or unverified without a full review, any commit in `"$base..$release"` is unaccounted for, required boundary evidence is missing, a prior coverage verdict is stale or any release-blocking finding remains open.
+
+   Clearance binds strictly to `$release`. If the candidate moves to a newer commit `$new_release` (`test "$new_release" != "$release"`), the prior verdict is invalidated and this check reopens:
+
+   ```sh
+   git merge-base --is-ancestor "$release" "$new_release" &&
+   git rev-list --reverse "$release..$new_release"
+   ```
+
+   Review every additional commit (or the full range from `$base` if `$release` is not an ancestor of `$new_release`), update the private owner task evidence for `$new_release` and re-verify before handing the new commit to the operator for tagging.
 
 ## Tag and publish the GitHub release
 
 Work from the same clean checkout of the merged preparation commit. **Never move an existing tag, overwrite a published asset or republish an existing release.**
 
-8. Capture the merged preparation PR commit, confirm it is on `origin/agent-main`, create an annotated tag and push it:
+9. Capture the merged preparation PR commit, confirm it is on `origin/agent-main`, create an annotated tag and push it:
 
    ```sh
    release=$(gh pr view "<PR number>" --json state,mergeCommit --jq 'select(.state == "MERGED") | .mergeCommit.oid') &&
@@ -146,13 +185,13 @@ Work from the same clean checkout of the merged preparation commit. **Never move
    git push origin vX.Y.Z
    ```
 
-9. Wait for [release binaries](.github/workflows/release.yml) to turn green on the tag push. The workflow enforces every gate before making the release visible:
+10. Wait for [release binaries](.github/workflows/release.yml) to turn green on the tag push. The workflow enforces every gate before making the release visible:
    - `build` compiles all four native targets (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu`), verifies that `formation --version` matches the tag, writes `.sha256` sidecars and runs `scripts/test-install.sh` offline on every target.
    - `publish` runs only on an authorized `v*` tag push in `constellation-works/formation` after all four builds succeed. Pull requests, branch pushes (including `main`) and manual `workflow_dispatch` runs never publish.
    - `scripts/publish-release.sh --sign` checks the four binaries against their sidecars. It writes the `sha256sum`-format manifest for `install.sh`, the four binaries and the four sidecars and verifies the detached signature with the committed public key.
    - The publish step verifies the signature and checks the manifest against those nine files before calling GitHub. It extracts the version notes from [CHANGELOG.md](CHANGELOG.md), stages all eleven assets, checks that they are attached and makes the GitHub Release public.
    - `smoke-published` installs `vX.Y.Z` anonymously via `install.sh` on macOS and Ubuntu and verifies `formation --version`.
-10. **Retry safety:** If a tag workflow is re-run after the public release exists, `scripts/publish-release.sh` makes no writes. It compares all eleven published assets with the verified candidate and exits 0 if identical. Any mismatch stops the retry. Fix defects forward in a new patch release.
+11. **Retry safety:** If a tag workflow is re-run after the public release exists, `scripts/publish-release.sh` makes no writes. It compares all eleven published assets with the verified candidate and exits 0 if identical. Any mismatch stops the retry. Fix defects forward in a new patch release.
 
 No Homebrew workflow or artifact exists in this checkout. Homebrew distribution remains deferred.
 
@@ -162,8 +201,8 @@ The package `@orbit-tools/formation` downloads its platform binary from the publ
 
 npm publication is a manual operator action. No CI job publishes to npm.
 
-11. Confirm the GitHub Release for `vX.Y.Z` is public with all eleven verified assets. **npm must never be ahead of its public GitHub Release.**
-12. From a clean checkout of the tagged commit, run the offline npm pre-publish checks and verify each passes:
+12. Confirm the GitHub Release for `vX.Y.Z` is public with all eleven verified assets. **npm must never be ahead of its public GitHub Release.**
+13. From a clean checkout of the tagged commit, run the offline npm pre-publish checks and verify each passes:
 
     ```sh
     npm test --prefix npm
@@ -173,19 +212,19 @@ npm publication is a manual operator action. No CI job publishes to npm.
     (cd npm && npm publish --dry-run)
     ```
 
-13. **Live write:** Publish from `npm/` as an authorized `@orbit-tools` publisher and complete any 2FA challenge:
+14. **Live write:** Publish from `npm/` as an authorized `@orbit-tools` publisher and complete any 2FA challenge:
 
     ```sh
     (cd npm && npm publish)
     ```
 
-14. In GitHub Actions, run **smoke npm install** (`workflow_dispatch`) with `version` set to `X.Y.Z`. Confirm all four platform jobs (macOS and Linux, arm64 and x86_64) pass. If the smoke is red, deprecate the broken version with `npm deprecate` and fix forward in a new patch release.
+15. In GitHub Actions, run **smoke npm install** (`workflow_dispatch`) with `version` set to `X.Y.Z`. Confirm all four platform jobs (macOS and Linux, arm64 and x86_64) pass. If the smoke is red, deprecate the broken version with `npm deprecate` and fix forward in a new patch release.
 
 ## Promote to main
 
 After the release workflow is green, promote the exact tagged commit to `main` via a pull request merged with a merge commit. Never promote the moving `agent-main` tip and never push directly to `main`.
 
-15. Run the pre-promotion gate against `origin` and push the exact tagged commit to `promote/vX.Y.Z`:
+16. Run the pre-promotion gate against `origin` and push the exact tagged commit to `promote/vX.Y.Z`:
 
     ```sh
     git fetch origin &&
@@ -197,7 +236,7 @@ After the release workflow is green, promote the exact tagged commit to `main` v
 
     The gate checks that the tag is an ancestor of `origin/agent-main`, that merging `origin/main` with the tag has zero conflicts, and that the resulting merge tree equals the tagged tree byte for byte. If it fails, stop: inspect any conflict or unreconciled change on `origin/main` before pushing.
 
-16. Open the promotion PR and have an operator merge it using **Create a merge commit** (never squash or rebase, which drop the tagged commit as second parent):
+17. Open the promotion PR and have an operator merge it using **Create a merge commit** (never squash or rebase, which drop the tagged commit as second parent):
 
     ```sh
     gh pr create --base main --head "promote/${tag}" \
@@ -205,7 +244,7 @@ After the release workflow is green, promote the exact tagged commit to `main` v
       --body "Promote verified release tag ${tag} to main via merge commit."
     ```
 
-17. Immediately after the PR merges, verify `origin/main` in the same session:
+18. Immediately after the PR merges, verify `origin/main` in the same session:
 
     ```sh
     git fetch origin &&
