@@ -18,6 +18,7 @@ use formation_store::{RosterSeat, Snapshot, Store, Tx};
 use std::collections::HashSet;
 
 use crate::Env;
+use crate::app::roster::keeper;
 use crate::composition::Caller;
 use crate::runtime;
 use crate::runtime::App;
@@ -339,8 +340,14 @@ impl<'a> App for GrantApp<'a> {
                 wake_notified(ctx, &notified, queue);
                 Ok(outcome)
             }
-            Command::Load { bytes, queue, .. } => {
-                let (outcome, notified) = load::load(store, &mail.caller, now_sec, now_ns, &bytes)?;
+            Command::Load {
+                bytes,
+                house,
+                queue,
+            } => {
+                let action = if house { "house load" } else { "grant load" };
+                let (outcome, notified) =
+                    load::load(store, &mail.caller, now_sec, now_ns, &bytes, action)?;
                 wake_notified(ctx, &notified, queue);
                 Ok(outcome)
             }
@@ -476,6 +483,7 @@ fn revoke_grant(
     store.write(|tx| {
         let roster = require_roster_tx(tx)?;
         let revoked_by = require_joined_caller_tx(tx, caller, &roster)?;
+        require_room_authority_tx(tx, caller, &revoked_by, "grant revoke")?;
         let terminal = matches!(caller, Caller::Admiral);
 
         let house = tx.grants().house_classes()?;
@@ -773,6 +781,17 @@ fn require_joined_caller_tx(
             std::io::Error::other("grant caller context unavailable"),
         )),
     }
+}
+
+/// Refuse a room-wide change unless the resolved caller holds room authority.
+pub(super) fn require_room_authority_tx(
+    tx: &Tx<'_>,
+    caller: &Caller,
+    seat: &str,
+    action: &str,
+) -> Result<(), Error> {
+    let claimant = keeper::Claimant::of(caller, Some(seat));
+    keeper::require(tx, claimant, action, keeper::Disclose::Holder)
 }
 
 fn seat_required() -> Error {

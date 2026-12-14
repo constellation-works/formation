@@ -54,8 +54,16 @@ fn err_code(root: &TempRoot, args: &[&str], env: &[(&str, &str)]) -> String {
 }
 
 fn apply_roster(root: &TempRoot, room: &str, roster: &Value) {
-    let mut child = root
-        .command(env!("CARGO_BIN_EXE_formation"))
+    apply_roster_from(root, room, roster, &[]);
+}
+
+/// Apply `roster` with `env`, such as the session of the seat that keeps the room.
+fn apply_roster_from(root: &TempRoot, room: &str, roster: &Value, env: &[(&str, &str)]) {
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    let mut child = command
         .args(["roster", "apply", "--room", room])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -496,13 +504,7 @@ fn add_check_and_revoke_direction_for_chief() {
     let revoked = ok_json(
         &root,
         &[
-            "grant",
-            "revoke",
-            &id_text,
-            "--room",
-            &room,
-            "--as",
-            "site-capt",
+            "grant", "revoke", &id_text, "--room", &room, "--as", "0-chief",
         ],
         &[],
     );
@@ -530,13 +532,7 @@ fn add_check_and_revoke_direction_for_chief() {
         err_code(
             &root,
             &[
-                "grant",
-                "revoke",
-                &id_text,
-                "--room",
-                &room,
-                "--as",
-                "site-capt"
+                "grant", "revoke", &id_text, "--room", &room, "--as", "0-chief"
             ],
             &[]
         ),
@@ -2835,10 +2831,17 @@ fn a_staffed_seats_seat_wildcard_rows_appear_under_workspace_all_as_grant_check_
 fn divided_room() -> (TempRoot, String) {
     let root = TempRoot::new("FORMATION").unwrap();
     let room = root.path().join("room").to_str().unwrap().to_owned();
-    for seat in ["0-chief-core", "0-chief-web", "orbit-capt", "site-capt"] {
+    // The core chief opens the room from its session, so it keeps the room.
+    let core = [("CLAUDE_CODE_SESSION_ID", "sess-core")];
+    ok_json(
+        &root,
+        &["mail", "join", "0-chief-core", "--room", &room],
+        &core,
+    );
+    for seat in ["0-chief-web", "orbit-capt", "site-capt"] {
         ok_json(&root, &["mail", "join", seat, "--room", &room], &[]);
     }
-    apply_roster(
+    apply_roster_from(
         &root,
         &room,
         &json!({
@@ -2857,6 +2860,7 @@ fn divided_room() -> (TempRoot, String) {
             ],
             "routes": []
         }),
+        &core,
     );
     (root, room)
 }
@@ -2916,7 +2920,15 @@ fn add_operator(root: &TempRoot, room: &str, to: &str, workspace: &str) -> Strin
 fn revoke(root: &TempRoot, room: &str, id: &str) {
     ok_json(
         root,
-        &["grant", "revoke", id, "--room", room, "--as", "orbit-capt"],
+        &[
+            "grant",
+            "revoke",
+            id,
+            "--room",
+            room,
+            "--as",
+            "0-chief-core",
+        ],
         &[],
     );
 }

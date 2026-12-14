@@ -30,6 +30,9 @@ const LONG_BODY: &str = concat!(
 );
 
 /// The pseudo-terminal width for the narrow status snapshot.
+/// The session the card rooms' opening chief, `chief`, joins and applies rosters from.
+const CARD_CHIEF_SESSION: (&str, &str) = ("CLAUDE_CODE_SESSION_ID", "card-chief-session");
+
 const TERMINAL_COLUMNS: u16 = 60;
 
 fn run(args: &[&str], input: &[u8]) -> Output {
@@ -723,14 +726,20 @@ fn roster_apply_replaces_without_changing_joined_seats() {
     let root = TempRoot::new("FORMATION").unwrap();
     let room = root.path().join("room");
     let room_arg = room.to_str().unwrap();
-    in_room(
+    // The chief joins from its session and applies from it, so it keeps the room.
+    let session = [("CLAUDE_CODE_SESSION_ID", "chief-session")];
+    let joined = in_room_env(
         &root,
         root.path(),
+        &session,
         &["mail", "join", "chief", "--room", room_arg],
     );
+    assert!(joined.status.success(), "{joined:?}");
     let apply = |input: &[u8], json: bool| {
         let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
-        command.args(["roster", "apply", "--room", room_arg]);
+        command
+            .env(session[0].0, session[0].1)
+            .args(["roster", "apply", "--room", room_arg]);
         if json {
             command.arg("--json");
         }
@@ -2215,13 +2224,13 @@ fn roster_list_leaves_empty_and_unreadable_rooms_alone() {
         &["mail", "join", "chief", "--room", external],
     );
     assert!(joined.status.success(), "{joined:?}");
-    let closed = in_room_env(
-        &root,
-        cwd,
-        &session,
-        &["roster", "close", "--room", external],
-    );
-    assert!(closed.status.success(), "{closed:?}");
+    // A room with no roster has no opening chief, so the admiral closes it from a terminal.
+    let mut close = root.command(env!("CARGO_BIN_EXE_formation"));
+    close
+        .args(["roster", "close", "--room", external])
+        .current_dir(cwd);
+    let closed = support::on_terminal(close);
+    assert!(closed.status.success(), "{}", closed.stderr);
     let shown = in_room(&root, cwd, &["roster", "show", external]);
     assert!(shown.contains("closed"));
     let shown = in_room(&root, cwd, &["roster", "show", external, "--json"]);
@@ -3376,9 +3385,31 @@ fn card_roster(version: u32) -> serde_json::Value {
 }
 
 fn card_command(root: &TempRoot, args: &[&str], input: &[u8]) -> Output {
+    card_command_env(root, args, input, &[])
+}
+
+fn card_command_env(root: &TempRoot, args: &[&str], input: &[u8], env: &[(&str, &str)]) -> Output {
     let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
     cmd.env("FORMATION_HOME", root.path()).args(args);
+    for (key, value) in env {
+        cmd.env(key, value);
+    }
     support::output_with_input(&mut cmd, root.path(), input)
+}
+
+/// Join `chief` to room `shift` from its session, so it keeps the room once it applies a roster.
+fn join_card_chief(root: &TempRoot) {
+    card_ok(card_command_env(
+        root,
+        &["mail", "join", "chief", "--room", "shift"],
+        b"",
+        &[CARD_CHIEF_SESSION],
+    ));
+}
+
+/// Apply `roster` to room `shift` from the chief's session.
+fn apply_card_roster(root: &TempRoot, args: &[&str], roster: &[u8]) -> Output {
+    card_command_env(root, args, roster, &[CARD_CHIEF_SESSION])
 }
 
 fn card_ok(result: Output) -> String {
@@ -3499,6 +3530,7 @@ fn card_output_and_partial_edits() {
         &["mail", "join", "orbit-capt", "--room", "shift"],
         b"",
     ));
+    join_card_chief(&root);
     let mut roster = card_roster(3);
     roster["skill"] = "/formations/skill".into();
     roster["house_rules"] = "/formations/house.md".into();
@@ -3507,7 +3539,8 @@ fn card_output_and_partial_edits() {
     });
     roster["seats"][2]["crew"] = "astra".into();
     let apply = |roster: &serde_json::Value| {
-        card_ok(invoke(
+        card_ok(apply_card_roster(
+            &root,
             &["roster", "apply", "--room", "shift"],
             &serde_json::to_vec(roster).unwrap(),
         ))
@@ -3684,12 +3717,17 @@ fn card_warnings_follow_applied_roster_version() {
         &["mail", "join", "orbit-capt", "--room", "shift"],
         b"",
     ));
+    join_card_chief(&root);
     let apply = ["roster", "apply", "--room", "shift"];
     let show = ["card", "show", "orbit-sgt", "--room", "shift", "--json"];
     assert_card_refusal(invoke(&show, b""), "no_roster");
 
     let mut roster = card_roster(2);
-    card_ok(invoke(&apply, &serde_json::to_vec(&roster).unwrap()));
+    card_ok(apply_card_roster(
+        &root,
+        &apply,
+        &serde_json::to_vec(&roster).unwrap(),
+    ));
     card_ok(invoke(
         &[
             "card",
@@ -3728,7 +3766,8 @@ fn card_warnings_follow_applied_roster_version() {
     assert_card_refusal(rejected, "roster_version_required");
     card_ok(invoke(&["roster", "check"], EXAMPLE));
 
-    card_ok(invoke(
+    card_ok(apply_card_roster(
+        &root,
         &apply,
         &serde_json::to_vec(&card_roster(3)).unwrap(),
     ));
@@ -3755,7 +3794,8 @@ fn chief_card_commands_follow_the_roster() {
     let root = TempRoot::new("FORMATION").unwrap();
     let invoke = |args: &[&str], input: &[u8]| card_command(&root, args, input);
     let apply = |roster: &serde_json::Value| {
-        card_ok(invoke(
+        card_ok(apply_card_roster(
+            &root,
             &["roster", "apply", "--room", "shift"],
             &serde_json::to_vec(roster).unwrap(),
         ))
@@ -3779,7 +3819,7 @@ fn chief_card_commands_follow_the_roster() {
                 )
             })
     };
-    card_ok(invoke(&["mail", "join", "chief", "--room", "shift"], b""));
+    join_card_chief(&root);
     let mut roster = card_roster(3);
     roster["seats"]
         .as_array_mut()

@@ -2,12 +2,12 @@
 
 use cw_base::{Error, Kind};
 use formation_store::Store;
-use formation_store::contract::rfc3339;
+use formation_store::contract::{ADMIRAL, rfc3339};
 use std::collections::BTreeSet;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use super::caller_seat;
+use super::{caller_seat, keeper};
 use crate::composition;
 use crate::runtime::{Ctx, held};
 
@@ -142,11 +142,22 @@ pub(super) fn close(
             if let Some(stamp) = tx.closure()? {
                 return Ok(Ok(stamp));
             }
-            let seat = caller_seat(tx, &mail.caller)?
-                .ok_or_else(|| Failure::SeatRequired(mail.room.clone()))?;
-            if tx.seats().seen(&seat)?.is_none() {
-                return Err(Failure::SeatRequired(mail.room.clone()).into());
-            }
+            let seat = if matches!(mail.caller, composition::Caller::Admiral) {
+                ADMIRAL.to_owned()
+            } else {
+                let seat = caller_seat(tx, &mail.caller)?
+                    .ok_or_else(|| Failure::SeatRequired(mail.room.clone()))?;
+                if tx.seats().seen(&seat)?.is_none() {
+                    return Err(Failure::SeatRequired(mail.room.clone()).into());
+                }
+                keeper::require(
+                    tx,
+                    keeper::Claimant::of(&mail.caller, Some(&seat)),
+                    "roster close",
+                    keeper::Disclose::Holder,
+                )?;
+                seat
+            };
             let authenticated = matches!(mail.caller, composition::Caller::Session(_));
             let now = (ctx.clock)();
             Ok(

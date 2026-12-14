@@ -1,5 +1,6 @@
 //! Roster validation, presentation and room lifecycle.
 
+pub(crate) mod keeper;
 mod lifecycle;
 mod rule;
 
@@ -102,8 +103,9 @@ impl App for Roster {
     fn room_access(cmd: &Command) -> RoomAccess<'_> {
         match cmd {
             Command::Check(_) | Command::List(_) => RoomAccess::None,
-            Command::Apply(_) | Command::Show | Command::Close | Command::CloseIncomplete(_) => {
-                RoomAccess::OptionalSeat
+            Command::Show => RoomAccess::OptionalSeat,
+            Command::Apply(_) | Command::Close | Command::CloseIncomplete(_) => {
+                RoomAccess::OptionalMember
             }
         }
     }
@@ -168,8 +170,14 @@ fn apply(ctx: &Ctx<'_>, bytes: &[u8]) -> Result<Summary, cw_base::Error> {
             ));
         }
         let seat = caller_seat(tx, &mail.caller)?;
+        let current = tx.roster().seats()?;
+        // The first roster bootstraps the room; replacing one takes room authority.
+        if !current.is_empty() || tx.roster().application()?.is_some() {
+            let claimant = keeper::Claimant::of(&mail.caller, seat.as_deref());
+            keeper::require(tx, claimant, "roster apply", keeper::Disclose::Holder)?;
+        }
         let now = (ctx.clock)().unix_timestamp();
-        let before = reload::plans(tx, &tx.roster().seats()?)?;
+        let before = reload::plans(tx, &current)?;
         tx.roster().apply(&roster, now, seat.as_deref())?;
         reload::changes(
             tx,

@@ -162,9 +162,10 @@ impl Home {
         self.apply_roster_value(room, &roster);
     }
 
+    /// Apply `roster` to `room` from the chief's session, which keeps room `trial`.
     pub(crate) fn apply_roster_value(&self, room: &str, roster: &Value) {
         let mut child = self
-            .command(None)
+            .command(Some(CHIEF))
             .args(["roster", "apply", "--room", room])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -192,13 +193,10 @@ impl Home {
         serde_json::from_slice(&out.stdout).unwrap()
     }
 
-    pub(crate) fn close_room(&self, session: &str, room: &str) {
-        let out = self
-            .command(Some(session))
-            .args(["roster", "close", "--room", room])
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
+    /// Close `room` as the admiral from a terminal.
+    pub(crate) fn close_room(&self, room: &str) {
+        let out = self.terminal_cmd(None, &["roster", "close", "--room", room]);
+        assert!(out.status.success(), "{}", out.stderr);
     }
 
     pub(crate) fn snapshot(&self) -> BTreeMap<PathBuf, Option<Vec<u8>>> {

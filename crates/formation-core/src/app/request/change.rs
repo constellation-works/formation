@@ -4,7 +4,7 @@ use cw_base::Error;
 use formation_store::contract::{
     ADMIRAL, Request, RequestAdvice, RequestSettlement, RequestState, WorkspaceAuthority,
 };
-use formation_store::{RosterSeat, Tx};
+use formation_store::{RosterSeat, Snapshot, Tx};
 use std::path::Path;
 use time::OffsetDateTime;
 
@@ -12,9 +12,13 @@ use super::rule::{self, Failure};
 use super::{Action, Change, Open};
 use crate::app::grant;
 use crate::app::mail::{Outcome as MailOutcome, SeatRef, send};
+use crate::app::roster::keeper;
 use crate::app::wake;
 use crate::composition::Caller;
 use crate::runtime::Ctx;
+
+/// The command name room-authority refusals give for carry-over.
+const CARRY: &str = "request carry";
 
 struct Mutation<'a> {
     tx: &'a Tx<'a>,
@@ -522,12 +526,26 @@ fn admiral_change(
 }
 
 pub(super) fn carry(ctx: &Ctx<'_>, from: &str) -> Result<Vec<Request>, Error> {
+    let room = ctx.mail()?;
+    // Judge the destination before the source is opened, so a refusal reads nothing from it.
+    let snapshot = room.store.read()?;
+    grant::require_roster_snapshot(&snapshot)?;
+    let seat = snapshot_seat(&snapshot, &room.caller)?;
+    let claimant = keeper::Claimant::of(&room.caller, seat.as_deref());
+    keeper::require(&snapshot, claimant, CARRY, keeper::Disclose::Holder)?;
+    drop(snapshot);
+
     let source_env = ctx
         .env
         .clone()
         .with_mail_options(Some(from.to_owned()), None);
     let source = crate::composition::compose_room(&source_env)?;
+    // Judge the source under its own records: a session holds there only the seat it is bound
+    // to there. The open requests come from the same snapshot the check passed on.
     let snapshot = source.store.read()?;
+    let source_seat = snapshot_seat(&snapshot, &room.caller)?;
+    let source_claimant = keeper::Claimant::of(&room.caller, source_seat.as_deref());
+    keeper::require(&snapshot, source_claimant, CARRY, keeper::Disclose::Nothing)?;
     let open: Vec<_> = snapshot
         .requests()
         .list()?
@@ -535,10 +553,16 @@ pub(super) fn carry(ctx: &Ctx<'_>, from: &str) -> Result<Vec<Request>, Error> {
         .filter(|request| matches!(request.state, RequestState::Open { .. }))
         .collect();
     drop(snapshot);
-    let room = ctx.mail()?;
     let now = (ctx.clock)();
     room.store.write(|tx| {
         let roster = grant::require_roster_tx(tx)?;
+        let seat = match &room.caller {
+            Caller::Session(session) => tx.seats().by_session(session)?,
+            Caller::Explicit(name) => Some(name.clone()),
+            Caller::Admiral | Caller::None | Caller::Join { .. } => None,
+        };
+        let claimant = keeper::Claimant::of(&room.caller, seat.as_deref());
+        keeper::require(tx, claimant, CARRY, keeper::Disclose::Holder)?;
         let mut carried = Vec::new();
         for mut request in open {
             if tx.requests().get(&request.id)?.is_some() {
@@ -563,6 +587,16 @@ pub(super) fn carry(ctx: &Ctx<'_>, from: &str) -> Result<Vec<Request>, Error> {
             carried.push(request);
         }
         Ok(carried)
+    })
+}
+
+/// The seat `caller` holds in the room `snapshot` reads: a session's own binding there, or the
+/// name an explicit caller asserts.
+fn snapshot_seat(snapshot: &Snapshot, caller: &Caller) -> Result<Option<String>, Error> {
+    Ok(match caller {
+        Caller::Session(session) => snapshot.seats().by_session(session)?,
+        Caller::Explicit(name) => Some(name.clone()),
+        Caller::Admiral | Caller::None | Caller::Join { .. } => None,
     })
 }
 

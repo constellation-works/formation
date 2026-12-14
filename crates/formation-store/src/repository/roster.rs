@@ -206,6 +206,18 @@ impl RosterSeats<'_> {
         .seats()
     }
 
+    /// Application time and seat inside this write transaction, if recorded.
+    pub fn application(&self) -> Result<Option<(i64, Option<String>)>, Error> {
+        RosterRead {
+            conn: self.conn,
+            available: true,
+            details: true,
+            card: true,
+            seat_workspaces: true,
+        }
+        .application()
+    }
+
     /// Record who applied the roster and when.
     pub fn stamp(&self, now: i64, seat: Option<&str>) -> Result<(), Error> {
         self.conn

@@ -101,6 +101,8 @@ formation grant revoke 3
 
 Here `--to` accepts a rank (such as `chief` or `captain`) or a specific seat name from the applied roster.
 
+Any joined seat may record a grant or withhold you gave it, but only the room's **opening chief** (the chief that applied the roster, or the sole chief) or you from a terminal revoke one. The same holds for replacing the roster, loading the house catalog, closing the room and carrying requests over; anyone else is refused with `opening_chief_required`.
+
 ### Multi-workspace and cross-division requests
 
 A request's target workspace (`--workspace`) defaults to the asker's own workspace (its first assigned one when it has several), or `all` when the asker has none. Any workspace a seat is assigned, through `workspace` or `workspaces`, is a known workspace. On `formation request open`, repeat `--binds <workspace>` for each workspace the decision binds; without `--binds`, it binds the target workspace.
@@ -138,7 +140,7 @@ When a room has more than one chief, `request list` adds a `CHIEF` column after 
 formation request list --waiting admiral --chief 0-chief-web
 ```
 
-`formation request carry --from <room>` copies open requests from an earlier room into the new room, keeping each ID and history.
+`formation request carry --from <room>` copies open requests from an earlier room into the new room, keeping each ID and history. It runs from a terminal, or from one session that is the opening chief of both rooms, each judged by that session's own seat in it. A session with no seat in the earlier room, or another seat there, is refused, even under the same seat name.
 
 | Request in earlier room | What `request carry` does |
 | --- | --- |
@@ -242,7 +244,7 @@ about = ["reviews"]
 source = "example direction"
 ```
 
-Check a house catalog offline or load it into a room from a terminal (or as chief):
+Check a house catalog offline or load it into a room from a terminal (or as the opening chief):
 
 ```sh
 formation house check < catalog.toml
@@ -267,7 +269,7 @@ A house catalog of version 3 can give each role **startup** and **closing duties
 
 Run the writes from the seat's own session. Add `--phase` or `--workspace` when a step names more than one open duty. Only the outcome a duty requires satisfies it: `reported` for `self_report`, `verified` for `independent_reader` or `peer_review`. A reviewer must be a different joined seat. Blocks, waivers and reader failures stay unsatisfied. `verify --reader` asks the step's registered reader; this build registers none, so it is refused.
 
-When closing duties apply, the first `roster close` from a bound session opens them. A clean close needs every closing duty satisfied; otherwise `closing_duties_pending` lists each unresolved item as `SEAT/STEP` or `SEAT/WORKSPACE/STEP`; an assigned-workspace duty without an assignment is `SEAT/@missing-workspace/STEP`. To close anyway, name an owner, a reason and a next action for every listed item. The handoff and the `incomplete` close outcome are recorded together, and `formation status` keeps showing them.
+When closing duties apply, the first `roster close` from the opening chief's session opens them. A clean close needs every closing duty satisfied; otherwise `closing_duties_pending` lists each unresolved item as `SEAT/STEP` or `SEAT/WORKSPACE/STEP`; an assigned-workspace duty without an assignment is `SEAT/@missing-workspace/STEP`. To close anyway, name an owner, a reason and a next action for every listed item. The handoff and the `incomplete` close outcome are recorded together, and `formation status` keeps showing them.
 
 ```sh
 formation procedure list --phase close
@@ -430,6 +432,7 @@ After any of these, open a new chat so the refreshed hooks load.
 | `unknown_seat` from a mail, watch or request command | The seat has not joined the room. Run `formation mail join` first, then retry |
 | `seat_dir_unavailable` | The seat folder is too open: run the `chmod -- 700` command printed in the error |
 | `admiral_via_chief` | Only a chief mails `admiral`. Other seats must open a request with `formation request open` |
+| `opening_chief_required` | Only the room's opening chief (the chief that applied its roster, or the sole chief) or the admiral from a terminal may replace the roster, load the house catalog, revoke a grant, close the room or carry requests over. Carrying needs the opening chief of both rooms, each by the calling session's own seat in it; a refusal from the earlier room names nothing from it. Ask the chief the refusal names, or run the command yourself from a terminal |
 | `no_roster` | No roster has been applied to the room yet: ask the chief to apply one |
 | `room_closed` | The room is already closed; open a new room or inspect read-only with `show`/`list` |
 | `closing_duties_pending` | Closing duties remain. Satisfy the items the refusal lists with `formation procedure report` or `verify`, or close incomplete with `--handoff-owner`, `--handoff-reason` and one `--unresolved <item> --next-action <text>` pair per item |

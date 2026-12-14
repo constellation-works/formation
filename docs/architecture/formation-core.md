@@ -67,7 +67,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | `app/mail/` | **Room** (local mailbox) join for each **seat** (participant), **presence** (`who`), send, inbox polling, sent history, log, threads and acknowledgements |
 | `app/procedure/` | Resolves startup and close obligations from roster assignments, checks session evidence and reader observations, reconciles reloads and gates close |
 | `app/request/` | Opening, advising, passing, settling, reopening, carrying and listing delegated-authority requests. Known workspaces and settlement membership read the store's borrowed `RosterSeat` workspace view; routing policy stays here |
-| `app/roster/` | Offline **roster** (planned seat list) validation (`check`), applying rosters, room views, room listing and closing rooms |
+| `app/roster/` | Offline **roster** (planned seat list) validation (`check`), applying rosters, room views, room listing and closing rooms, and **room authority** (`keeper.rs`: the admiral or the room's opening chief), which `app/grant/` and `app/request/` call for house loads, grant revocation and carry-over |
 | `app/status/` | Read-only single-snapshot overview combining roster, inbox, requests, watch state and recent mail |
 | `app/update/` | Release version selection, executable ownership checks, in-process SHA-256 verification and post-update `init` |
 | `app/watch/` | **Watch** (timed probe) set management (`set`), one-shot checks (`check`), leased reader (`reader`) and blocking wait |

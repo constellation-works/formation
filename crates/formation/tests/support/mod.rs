@@ -247,7 +247,29 @@ pub(crate) fn on_terminal(cmd: Command) -> OnTerminal {
 /// and the command reads that width, and stderr piped.
 #[cfg(unix)]
 #[allow(dead_code, reason = "test crates that never use a terminal skip this")]
-pub(crate) fn on_terminal_sized(mut cmd: Command, columns: u16) -> OnTerminal {
+pub(crate) fn on_terminal_sized(cmd: Command, columns: u16) -> OnTerminal {
+    on_terminal_from(cmd, columns, Stdio::null())
+}
+
+/// Run `cmd` with stdout on a 120-column pseudo-terminal and `bytes` on stdin from a prepared
+/// file in `dir`.
+#[cfg(unix)]
+#[allow(dead_code, reason = "only terminal calls that read stdin need this")]
+pub(crate) fn on_terminal_with_input(
+    cmd: Command,
+    dir: &std::path::Path,
+    bytes: &[u8],
+) -> OnTerminal {
+    use std::io::{Seek, Write};
+
+    let mut input = tempfile::tempfile_in(dir).unwrap();
+    input.write_all(bytes).unwrap();
+    input.rewind().unwrap();
+    on_terminal_from(cmd, 120, Stdio::from(input))
+}
+
+#[cfg(unix)]
+fn on_terminal_from(mut cmd: Command, columns: u16, stdin: Stdio) -> OnTerminal {
     use std::io::Read;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     let (mut master, mut slave) = (-1, -1);
@@ -274,7 +296,7 @@ pub(crate) fn on_terminal_sized(mut cmd: Command, columns: u16) -> OnTerminal {
     let resized = unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, &raw const size) };
     assert_eq!(resized, 0, "{}", std::io::Error::last_os_error());
     let child = cmd
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::from(slave))
         .stderr(Stdio::piped())
         .spawn()

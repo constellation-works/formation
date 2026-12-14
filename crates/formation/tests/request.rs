@@ -106,9 +106,12 @@ impl Room {
         self.apply_in("trial", roster);
     }
 
+    /// Apply `roster` from the chief's session, which keeps every room it has joined.
     fn apply_in(&self, room: &str, roster: &Value) {
         let mut command = self.command();
-        command.args(["roster", "apply", "--room", room]);
+        command
+            .env("CLAUDE_CODE_SESSION_ID", format!("session-{CHIEF}"))
+            .args(["roster", "apply", "--room", room]);
         success(run_with_input(&mut command, roster));
     }
 
@@ -141,6 +144,17 @@ impl Room {
             cmd.args(["--room", room]);
         }
         cmd.args(args).output().unwrap()
+    }
+
+    /// Carry `trial`'s open requests into `room` as the admiral, from a terminal.
+    fn carry_as_admiral(&self, room: &str) -> Value {
+        let mut command = self.command();
+        command.args([
+            "request", "carry", "--room", room, "--from", "trial", "--json",
+        ]);
+        let out = support::on_terminal(command);
+        assert!(out.status.success(), "{}", out.stderr);
+        serde_json::from_str(&out.stdout).unwrap()
     }
 
     fn json(&self, seat: Option<&str>, args: &[&str]) -> Value {
@@ -496,7 +510,7 @@ fn advice_pass_and_settlement_track_authority_and_send_mail() {
     let revoked = room
         .command()
         .args([
-            "grant", "revoke", &grant_id, "--room", "trial", "--as", CAPTAIN,
+            "grant", "revoke", &grant_id, "--room", "trial", "--as", CHIEF,
         ])
         .output()
         .unwrap();
@@ -838,7 +852,8 @@ fn carry_preserves_open_history_and_maps_missing_holders() {
         parse(
             room.command()
                 .args([
-                    "request", "carry", "--room", "tomorrow", "--from", "trial", "--json",
+                    "request", "carry", "--room", "tomorrow", "--from", "trial", "--as", CHIEF,
+                    "--json",
                 ])
                 .output()
                 .unwrap(),
@@ -894,7 +909,8 @@ fn carry_restores_the_admiral_inbox_entry_and_settling_clears_only_the_destinati
         parse(
             room.command()
                 .args([
-                    "request", "carry", "--room", "tomorrow", "--from", "trial", "--json",
+                    "request", "carry", "--room", "tomorrow", "--from", "trial", "--as", CHIEF,
+                    "--json",
                 ])
                 .output()
                 .unwrap(),
@@ -1725,7 +1741,11 @@ fn open_records_bound_workspaces_defaults_to_askers_and_refuses_unknown() {
     let mut apply_next = room.command();
     apply_next.args(["roster", "apply", "--room", "next"]);
     success(run_with_input(&mut apply_next, &two_workspace_roster()));
-    let carried = parse(room.request_in("next", None, &["carry", "--from", "trial", "--json"]));
+    let carried = parse(room.request_in(
+        "next",
+        None,
+        &["carry", "--from", "trial", "--as", CHIEF, "--json"],
+    ));
     let carried_multi = carried
         .as_array()
         .unwrap()
@@ -2427,7 +2447,7 @@ fn carry_gives_orphaned_requests_to_the_askers_division_chief_or_admiral() {
         }),
     );
 
-    let carried = parse(room.request_in("divided", None, &["carry", "--from", "trial", "--json"]));
+    let carried = room.carry_as_admiral("divided");
     let holder_of = |id: &str| -> String {
         carried
             .as_array()
@@ -2459,10 +2479,7 @@ fn carry_gives_orphaned_requests_to_the_askers_division_chief_or_admiral() {
     assert!(admiral_mail(&room, "divided", &web_capt_id).is_empty());
 
     // Carrying again is a no-op and duplicates no mail.
-    assert_eq!(
-        parse(room.request_in("divided", None, &["carry", "--from", "trial", "--json"])),
-        json!([])
-    );
+    assert_eq!(room.carry_as_admiral("divided"), json!([]));
     assert_eq!(admiral_mail(&room, "divided", &gone_capt_id).len(), 1);
 
     // In a single-chief room, an asker still on the roster (even without `reports_to`) goes to
@@ -2480,7 +2497,7 @@ fn carry_gives_orphaned_requests_to_the_askers_division_chief_or_admiral() {
             "routes": []
         }),
     );
-    let single = parse(room.request_in("single", None, &["carry", "--from", "trial", "--json"]));
+    let single = room.carry_as_admiral("single");
     let single_holder = |id: &str| -> String {
         single
             .as_array()
@@ -2536,7 +2553,11 @@ fn carried_requests_skip_unjoined_asker_and_prior_settler() {
         room.join_in(seat, "tomorrow");
     }
     room.apply_in("tomorrow", &two_workspace_roster());
-    parse(room.request_in("tomorrow", None, &["carry", "--from", "trial", "--json"]));
+    parse(room.request_in(
+        "tomorrow",
+        None,
+        &["carry", "--from", "trial", "--as", CHIEF, "--json"],
+    ));
     let mut grant = room.command();
     grant.args([
         "grant",

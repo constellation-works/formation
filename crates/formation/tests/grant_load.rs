@@ -18,9 +18,19 @@ use std::fs::File;
 use std::io::Write;
 use std::process::{Output, Stdio};
 
+/// The session the opening chief `0-chief` joins and applies the roster from.
+const CHIEF_SESSION: (&str, &str) = ("CLAUDE_CODE_SESSION_ID", "sess-0-chief");
+
 fn run(root: &TempRoot, args: &[&str], stdin: Option<&[u8]>) -> Output {
-    let mut child = root
-        .command(env!("CARGO_BIN_EXE_formation"))
+    run_env(root, args, stdin, &[])
+}
+
+fn run_env(root: &TempRoot, args: &[&str], stdin: Option<&[u8]>, env: &[(&str, &str)]) -> Output {
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    let mut child = command
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -85,11 +95,23 @@ fn roster() -> Value {
 fn setup_room() -> (TempRoot, String) {
     let root = TempRoot::new("FORMATION").unwrap();
     let room = root.path().join("room").to_str().unwrap().to_owned();
-    for seat in ["0-chief", "orbit-capt", "site-capt"] {
+    let joined = run_env(
+        &root,
+        &["mail", "join", "0-chief", "--room", &room],
+        None,
+        &[CHIEF_SESSION],
+    );
+    assert!(joined.status.success());
+    for seat in ["orbit-capt", "site-capt"] {
         ok_json(&root, &["mail", "join", seat, "--room", &room]);
     }
     let bytes = serde_json::to_vec(&roster()).unwrap();
-    let out = run(&root, &["roster", "apply", "--room", &room], Some(&bytes));
+    let out = run_env(
+        &root,
+        &["roster", "apply", "--room", &room],
+        Some(&bytes),
+        &[CHIEF_SESSION],
+    );
     assert!(out.status.success());
     (root, room)
 }
@@ -738,7 +760,9 @@ fn grant_and_roster_accept_documents_at_the_stdin_limit() {
         vec!["roster", "apply", "--room", &room],
     ] {
         let out = support::output_with_input(
-            root.command(env!("CARGO_BIN_EXE_formation")).args(&args),
+            root.command(env!("CARGO_BIN_EXE_formation"))
+                .env(CHIEF_SESSION.0, CHIEF_SESSION.1)
+                .args(&args),
             root.path(),
             &roster_bytes,
         );
@@ -746,7 +770,9 @@ fn grant_and_roster_accept_documents_at_the_stdin_limit() {
         let mut oversized = roster_bytes.clone();
         oversized.push(b' ');
         let out = support::output_with_input(
-            root.command(env!("CARGO_BIN_EXE_formation")).args(&args),
+            root.command(env!("CARGO_BIN_EXE_formation"))
+                .env(CHIEF_SESSION.0, CHIEF_SESSION.1)
+                .args(&args),
             root.path(),
             &oversized,
         );

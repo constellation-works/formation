@@ -8,10 +8,10 @@ use std::process::ExitCode;
 use crate::command::procedure::HandoffArgs;
 use crate::output;
 
-/// Record the room's close as the joined seat.
+/// Record the room's close as its opening chief, from its session, or the admiral at a terminal.
 #[derive(Args)]
 #[command(after_help = concat!(
-    "When closing duties apply, the first close from the joined seat's session opens them and\n",
+    "When closing duties apply, the first close from the opening chief's session opens them and\n",
     "a clean close needs every one satisfied. To close with duties unresolved, name a handoff\n",
     "owner and reason and give one --unresolved ITEM --next-action TEXT pair per unresolved\n",
     "duty; `formation procedure list --phase close` prints the items. The handoff and an\n",

@@ -18,9 +18,19 @@ use support::SpawnedChild;
 /// Runs the built binary through the bounded owner, which reaps the child on
 /// unwind and caps the wait and the capture. Input arrives as a file when the
 /// command reads stdin and as no standard input otherwise.
+/// The session the opening chief `0-chief` joins and applies the roster from.
+const CHIEF_SESSION: (&str, &str) = ("CLAUDE_CODE_SESSION_ID", "sess-0-chief");
+
 fn run(root: &TempRoot, args: &[&str], stdin: Option<&[u8]>) -> Output {
+    run_env(root, args, stdin, &[])
+}
+
+fn run_env(root: &TempRoot, args: &[&str], stdin: Option<&[u8]>, env: &[(&str, &str)]) -> Output {
     let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
     cmd.args(args);
+    for (key, value) in env {
+        cmd.env(key, value);
+    }
     match stdin {
         Some(bytes) => support::output_with_input(&mut cmd, root.path(), bytes),
         None => SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10)),
@@ -96,17 +106,23 @@ fn roster() -> Value {
 fn setup_room() -> (TempRoot, String) {
     let root = TempRoot::new("FORMATION").unwrap();
     let room = root.path().join("room").to_str().unwrap().to_owned();
-    for seat in [
-        "0-chief",
-        "orbit-capt",
-        "site-capt",
-        "docs-capt",
-        "orbit-1-sgt",
-    ] {
+    let joined = run_env(
+        &root,
+        &["mail", "join", "0-chief", "--room", &room],
+        None,
+        &[CHIEF_SESSION],
+    );
+    assert!(joined.status.success());
+    for seat in ["orbit-capt", "site-capt", "docs-capt", "orbit-1-sgt"] {
         ok_json(&root, &["mail", "join", seat, "--room", &room]);
     }
     let bytes = serde_json::to_vec(&roster()).unwrap();
-    let out = run(&root, &["roster", "apply", "--room", &room], Some(&bytes));
+    let out = run_env(
+        &root,
+        &["roster", "apply", "--room", &room],
+        Some(&bytes),
+        &[CHIEF_SESSION],
+    );
     assert!(out.status.success());
     (root, room)
 }
@@ -406,7 +422,7 @@ fn partial_reload_preserves_other_sections_and_notifies_only_for_authority_chang
     let bytes = serde_json::to_vec(&catalog).unwrap();
     let out = run(
         &root,
-        &["house", "load", "--room", &room, "--as", "orbit-capt"],
+        &["house", "load", "--room", &room, "--as", "0-chief"],
         Some(&bytes),
     );
     assert!(
@@ -720,10 +736,11 @@ fn named_seats_are_checked_against_the_roster_only_on_load() {
         .retain(|seat| seat["name"] != "site-capt");
     let roster_bytes = serde_json::to_vec(&without_seat).unwrap();
     assert!(
-        run(
+        run_env(
             &other,
             &["roster", "apply", "--room", &other_room],
-            Some(&roster_bytes)
+            Some(&roster_bytes),
+            &[CHIEF_SESSION]
         )
         .status
         .success()

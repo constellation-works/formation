@@ -1,4 +1,4 @@
-Record the room's close as the joined seat
+Record the room's close as its opening chief, from its session, or the admiral at a terminal
 
 Usage: formation roster close [OPTIONS]
 
@@ -11,7 +11,7 @@ Options:
       --next-action <TEXT>     The next action for the --unresolved in the same position (repeat for each)
   -h, --help                   Print help
 
-When closing duties apply, the first close from the joined seat's session opens them and
+When closing duties apply, the first close from the opening chief's session opens them and
 a clean close needs every one satisfied. To close with duties unresolved, name a handoff
 owner and reason and give one --unresolved ITEM --next-action TEXT pair per unresolved
 duty; `formation procedure list --phase close` prints the items. The handoff and an

@@ -151,6 +151,16 @@ The room already records which seat applied its roster, so the opening chief is 
 without a new field. The other chiefs do not report to it, it holds none of their requests,
 and it commands its own division like any other chief.
 
+The room enforces the duty. Replacing an applied roster, `house load`, `grant revoke`,
+`roster close` and `request carry` refuse every caller but the admiral and the opening chief
+with `opening_chief_required`. The opening chief is a joined seat on the current roster with
+role `chief`: the recorded applier while it is still such a chief, otherwise the roster's sole
+chief. With several chiefs and no such record, only the admiral holds the room. `request carry`
+also needs that standing in the room it carries from, judged there by the seat the calling
+session is bound to in that room: one session must be the opening chief of both rooms, or the
+admiral runs it from a terminal. A refusal from the earlier room names nothing from it. The first
+roster of a new room may be applied by anyone; it is what puts a chief on record.
+
 ## 4. Who the admiral hears from
 
 Every chief. Each talks to him directly: it mails his seat, passes requests to him, and

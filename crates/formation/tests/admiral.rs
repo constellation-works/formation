@@ -56,7 +56,7 @@ fn the_admiral_inbox_defaults_to_the_only_active_room() {
         &["join", "chief", "--room", "closed"],
     );
     assert!(closed.status.success(), "{closed:?}");
-    home.close_room("old-room-chief", "closed");
+    home.close_room("closed");
 
     let inbox = json_of(&home.terminal_default(None, &["inbox"]));
     assert_eq!(inbox["messages"][0]["receipt"], sent["receipt"]);
@@ -81,8 +81,8 @@ fn ambiguous_and_missing_active_rooms_are_named_in_room_required_refusals() {
     assert!(message.contains("second"), "{message}");
     home.assert_unchanged(&before);
 
-    home.close_room(CHIEF, "trial");
-    home.close_room("second-room-chief", "second");
+    home.close_room("trial");
+    home.close_room("second");
     let none = home.terminal_default(None, &["inbox"]);
     terminal_refused(&none, "room_required");
     let message = &none.stderr;

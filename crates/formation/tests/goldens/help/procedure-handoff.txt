@@ -12,7 +12,7 @@ Options:
   -h, --help                   Print help
 
 This closes the room, like `formation roster close` with the same flags. Run it from the
-closing seat's session. Every unresolved closing duty must be named once; list them with
+opening chief's session. Every unresolved closing duty must be named once; list them with
 `formation procedure list --phase close`.
 
 Examples:

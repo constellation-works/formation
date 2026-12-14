@@ -489,8 +489,8 @@ fn v3_house_load_is_atomic_idempotent_and_rolls_back_on_error() {
         }]
     });
 
-    let (first, _) =
-        load::load(&store, &caller, 110, 0, &bytes(&catalog_a)).expect("first v3 load");
+    let (first, _) = load::load(&store, &caller, 110, 0, &bytes(&catalog_a), "house load")
+        .expect("first v3 load");
     let Outcome::Loaded(first_loaded) = first else {
         panic!("expected Loaded outcome");
     };
@@ -500,8 +500,8 @@ fn v3_house_load_is_atomic_idempotent_and_rolls_back_on_error() {
     assert!(!first_loaded.unchanged);
 
     // Reloading the exact same catalog is a no-op and does not advance catalog_revision.
-    let (second, _) =
-        load::load(&store, &caller, 120, 0, &bytes(&catalog_a)).expect("second identical v3 load");
+    let (second, _) = load::load(&store, &caller, 120, 0, &bytes(&catalog_a), "house load")
+        .expect("second identical v3 load");
     let Outcome::Loaded(second_loaded) = second else {
         panic!("expected Loaded outcome");
     };
@@ -538,7 +538,7 @@ fn v3_house_load_is_atomic_idempotent_and_rolls_back_on_error() {
             "steps": ["other"]
         }]
     });
-    let rejected = load::load(&store, &caller, 130, 0, &bytes(&invalid));
+    let rejected = load::load(&store, &caller, 130, 0, &bytes(&invalid), "house load");
     assert_eq!(error_code(rejected).as_deref(), Some("unknown_holder"));
 
     // Prior grants and procedures remain completely untouched.

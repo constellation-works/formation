@@ -34,7 +34,7 @@ Run every write from your own seat's session. Add `--phase` or `--workspace` whe
 
 ## Close
 
-1. The closing chief runs `formation roster close` from its own session; the first attempt opens every seat's closing duties.
+1. The opening chief runs `formation roster close` from its own session; the first attempt opens every seat's closing duties.
 2. Each seat checks `formation procedure list --seat <seat> --phase close` and reports, gets verified or blocks each of its duties, giving its chief a next action for each one left.
 3. A clean close needs every closing duty satisfied. Otherwise the close refuses with `closing_duties_pending` and lists each item as `SEAT/STEP` or `SEAT/WORKSPACE/STEP`; a missing workspace assignment is `SEAT/@missing-workspace/STEP`.
 4. When the work cannot finish this shift, close incomplete only with an explicit handoff:

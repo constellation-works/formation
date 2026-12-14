@@ -57,8 +57,9 @@ and the latest presence. Unreadable rooms are reported on stderr.
 
 ## Close a room
 
-Run `formation roster close [--room <room>]` from a joined session after the
-formation has ended. It records the seat and time, defaults to the joined
+Run `formation roster close [--room <room>]` from the opening chief's session
+(or the admiral's terminal) after the formation has ended; any other caller is
+refused with `opening_chief_required`. It records the seat and time, defaults to the joined
 room and reports the original stamp on subsequent calls. `roster show`
 reports closure and last presence. Closed rooms still take mail and keep
 their watches. `roster apply` refuses with `room_closed`.

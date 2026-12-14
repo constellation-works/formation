@@ -252,7 +252,7 @@ impl HandoffArgs {
 #[derive(Args)]
 #[command(after_help = concat!(
     "This closes the room, like `formation roster close` with the same flags. Run it from the\n",
-    "closing seat's session. Every unresolved closing duty must be named once; list them with\n",
+    "opening chief's session. Every unresolved closing duty must be named once; list them with\n",
     "`formation procedure list --phase close`.\n\n",
     "Examples:\n",
     "  formation procedure handoff --handoff-owner next-chief --handoff-reason \"source outage\" \\\n",

@@ -13,7 +13,7 @@ use super::binding::{self, RuleListWarning};
 use super::house::{self, Entry, RuleEntry};
 use super::{
     Audience, Change, Notifier, Outcome, catalog, notify_changed, require_joined_caller_tx,
-    require_roster_tx, snapshot_effective,
+    require_room_authority_tx, require_roster_tx, snapshot_effective,
 };
 use crate::app::procedure::reload;
 use crate::composition::Caller;
@@ -82,11 +82,13 @@ pub(super) fn load(
     now_sec: i64,
     now_ns: i64,
     bytes: &[u8],
+    action: &str,
 ) -> Result<(Outcome, Vec<String>), Error> {
     let decoded = house::decode(bytes)?;
     store.write(|tx| {
         let roster = require_roster_tx(tx)?;
         let loaded_by = require_joined_caller_tx(tx, caller, &roster)?;
+        require_room_authority_tx(tx, caller, &loaded_by, action)?;
         let file = decoded.validate(&roster)?;
 
         let before_house = tx.grants().house_classes()?;
