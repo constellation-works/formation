@@ -4,11 +4,16 @@
     clippy::disallowed_methods,
     reason = "tests set up and inspect disposable configuration"
 )]
+#![expect(
+    clippy::disallowed_types,
+    reason = "tests re-run the test binary as a bounded child fixture"
+)]
 
 use cw_testkit::TempRoot;
 use formation_store::scaffold;
 use serde_json::{Value, json};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use crate::app::init::{Command, HookProvider, Payload, install};
 use crate::composition::InitRoots;
@@ -81,6 +86,48 @@ impl Alias {
     fn unlock_hooks(&self) {
         let permissions = |mode| std::os::unix::fs::PermissionsExt::from_mode(mode);
         std::fs::set_permissions(&self.direct.codex, permissions(0o755)).unwrap();
+    }
+}
+
+/// A re-executed test binary that is reaped on drop, so a hung child fails the
+/// test at the deadline instead of blocking the suite.
+struct BoundedChild(Option<std::process::Child>);
+
+impl BoundedChild {
+    fn wait_within(mut self, timeout: Duration) -> std::process::Output {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if self.0.as_mut().unwrap().try_wait().unwrap().is_some() {
+                return self.0.take().unwrap().wait_with_output().unwrap();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "child did not exit within {timeout:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for BoundedChild {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Restores `0o755` on the locked directory even when the test panics, so the
+/// temporary directory stays removable.
+struct RestorePermissions<'a> {
+    path: &'a Path,
+}
+
+impl Drop for RestorePermissions<'_> {
+    fn drop(&mut self) {
+        let permissions = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        let _ = std::fs::set_permissions(self.path, permissions);
     }
 }
 
@@ -225,15 +272,18 @@ fn partial_failure_through_an_alias_keeps_the_new_digest_authoritative() {
         let test = format!(
             "{module}::partial_failure_through_an_alias_keeps_the_new_digest_authoritative"
         );
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
             .args(["--exact", &test, "--nocapture"])
             .env("HOME", home)
             .env(PHASE, phase)
             .env_remove("FORMATION_HOME")
             .env_remove("CODEX_HOME")
             .env_remove("CLAUDE_CONFIG_DIR")
-            .output()
-            .unwrap();
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let output =
+            BoundedChild(Some(command.spawn().unwrap())).wait_within(Duration::from_secs(60));
         assert!(
             output.status.success(),
             "{}{}",
@@ -243,13 +293,22 @@ fn partial_failure_through_an_alias_keeps_the_new_digest_authoritative() {
         assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
     };
     go(&direct, "initial");
-    let permissions = |mode| std::os::unix::fs::PermissionsExt::from_mode(mode);
-    std::fs::set_permissions(&codex, permissions(0o555)).unwrap();
-    let probe = codex.join("probe");
-    let error = std::fs::write(&probe, b"").unwrap_err();
-    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
-    go(&aliased, "partial");
-    std::fs::set_permissions(&codex, permissions(0o755)).unwrap();
+    {
+        let permissions = |mode| std::os::unix::fs::PermissionsExt::from_mode(mode);
+        std::fs::set_permissions(&codex, permissions(0o555)).unwrap();
+        let _restore = RestorePermissions { path: &codex };
+        let probe = codex.join("probe");
+        match std::fs::write(&probe, b"") {
+            Ok(()) => {
+                // A privileged user can write to a 0555 directory, so the
+                // failure cannot be staged.
+                std::fs::remove_file(&probe).unwrap();
+                return;
+            }
+            Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied),
+        }
+        go(&aliased, "partial");
+    }
 
     let skill = direct.join(".agents/skills/formation");
     assert_eq!(std::fs::read(skill.join("a.md")).unwrap(), b"v2");
