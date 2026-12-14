@@ -3808,6 +3808,104 @@ fn chief_card_commands_follow_the_roster() {
     assert_eq!(show("chief"), before);
 }
 
+#[test]
+fn card_show_names_unassigned_handoff_items_apart_from_seat_items() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let cwd = root.home();
+    let room = "shift";
+    as_session(
+        &root,
+        &cwd,
+        "chief-s",
+        &["mail", "join", "chief", "--room", room],
+    );
+    as_session(
+        &root,
+        &cwd,
+        "worker-s",
+        &["mail", "join", "worker", "--room", room],
+    );
+    let roster = br#"{"version":3,"routes":[],"seats":[
+        {"name":"chief","role":"chief","host":"headless"},
+        {"name":"worker","role":"worker","host":"headless","reports_to":"chief"}]}"#;
+    let mut apply = root.command(env!("CARGO_BIN_EXE_formation"));
+    apply
+        .args(["roster", "apply", "--room", room])
+        .current_dir(&cwd);
+    assert!(
+        support::output_with_input(&mut apply, root.path(), roster)
+            .status
+            .success()
+    );
+    let catalog = serde_json::json!({"version": 3,
+        "procedure_steps": [
+            {"id": "note", "instructions": "Write the shift note.", "evidence": "self_report"}],
+        "procedures": [
+            {"role": "worker", "phase": "close", "scope": "seat", "steps": ["note"]},
+            {"role": "worker", "phase": "close", "scope": "assigned_workspaces",
+             "steps": ["note"]}]});
+    let mut load = root.command(env!("CARGO_BIN_EXE_formation"));
+    load.args(["house", "load", "--room", room, "--as", "chief"])
+        .current_dir(&cwd);
+    let loaded = support::output_with_input(
+        &mut load,
+        root.path(),
+        &serde_json::to_vec(&catalog).unwrap(),
+    );
+    assert!(loaded.status.success(), "{loaded:?}");
+
+    let refused = in_room_env(
+        &root,
+        &cwd,
+        &[("CLAUDE_CODE_SESSION_ID", "chief-s")],
+        &["roster", "close", "--room", room],
+    );
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    as_session(
+        &root,
+        &cwd,
+        "chief-s",
+        &[
+            "roster",
+            "close",
+            "--room",
+            room,
+            "--handoff-owner",
+            "next-chief",
+            "--handoff-reason",
+            "absent",
+            "--unresolved",
+            "worker/note",
+            "--next-action",
+            "write the note",
+            "--unresolved",
+            "worker/@missing-workspace/note",
+            "--next-action",
+            "assign a workspace",
+        ],
+    );
+
+    let handoff = "note (seat) to next-chief (absent), next write the note, \
+        note (@missing-workspace) to next-chief (absent), next assign a workspace";
+    let text = in_room(&root, &cwd, &["card", "show", "worker", "--room", room]);
+    assert!(text.contains(handoff), "{text}");
+    let json = in_room(
+        &root,
+        &cwd,
+        &["card", "show", "worker", "--room", room, "--json"],
+    );
+    let card: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let procedures = card["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|line| line["label"] == "procedures")
+        .unwrap()["text"]
+        .as_str()
+        .unwrap();
+    assert!(procedures.contains(handoff), "{procedures}");
+}
+
 /// Run in the room from a bound session and return stdout, failing on a refusal.
 fn as_session(root: &TempRoot, cwd: &std::path::Path, session: &str, args: &[&str]) -> String {
     let result = in_room_env(root, cwd, &[("CLAUDE_CODE_SESSION_ID", session)], args);
