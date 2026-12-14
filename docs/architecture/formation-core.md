@@ -4,7 +4,7 @@ summary: Application workflows, domain rules, composition and shared runtime in 
 reader: a contributor adding or changing a subject workflow, domain rule, environment lookup or runtime check
 question: what does formation-core own, how are its apps and runtime structured, and what are its public entry points?
 created_date: 2026-12-08
-updated_date: 2026-12-13
+updated_date: 2026-12-14
 ---
 
 # formation-core
@@ -61,12 +61,12 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | Module | Owns |
 | --- | --- |
 | `app/card/` | **Seat-card** (per-seat summary) filing and reading, with pure parsing rules in `rule.rs` |
-| `app/grant/` | Authority grants, withholds, house catalogs (`house` commands) and room rules (`rule` commands), with pure rules in `rule.rs` |
+| `app/grant/` | Authority grants, withholds, house catalogs (`house` commands) and room rules (`rule` commands), with pure rules in `rule.rs`. Reach collects the store's borrowed `RosterSeat` workspace view into sorted sets |
 | `app/hook.rs` | Mail delivery into client **hooks** (Claude Code, Codex and Antigravity callbacks), including Claude waiter leases |
 | `app/init/` | Offline installation and reconciliation of the embedded skill, provider hooks and the init receipt |
 | `app/mail/` | **Room** (local mailbox) join for each **seat** (participant), **presence** (`who`), send, inbox polling, sent history, log, threads and acknowledgements |
 | `app/procedure/` | Resolves startup and close obligations from roster assignments, checks session evidence and reader observations, reconciles reloads and gates close |
-| `app/request/` | Opening, advising, passing, settling, reopening, carrying and listing delegated-authority requests |
+| `app/request/` | Opening, advising, passing, settling, reopening, carrying and listing delegated-authority requests. Known workspaces and settlement membership read the store's borrowed `RosterSeat` workspace view; routing policy stays here |
 | `app/roster/` | Offline **roster** (planned seat list) validation (`check`), applying rosters, room views, room listing and closing rooms |
 | `app/status/` | Read-only single-snapshot overview combining roster, inbox, requests, watch state and recent mail |
 | `app/update/` | Release version selection, executable ownership checks, in-process SHA-256 verification and post-update `init` |

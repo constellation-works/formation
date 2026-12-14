@@ -83,6 +83,11 @@ fn multi_workspace_roster_persists_ordered_union_and_stays_v1_v3_compatible()
     assert_eq!(seats[1].workspace, None);
     assert_eq!(seats[1].workspaces, ["docs", "site"]);
     assert_eq!(seats[1].assigned_workspaces(), ["docs", "site"]);
+    assert_eq!(
+        seats[1].assigned_workspace_names().collect::<Vec<_>>(),
+        ["docs", "site"]
+    );
+    assert_eq!(seats[0].assigned_workspace_names().count(), 0);
 
     assert_eq!(seats[2].name, "paired-capt");
     assert_eq!(seats[2].workspace.as_deref(), Some("orbit"));
@@ -91,6 +96,14 @@ fn multi_workspace_roster_persists_ordered_union_and_stays_v1_v3_compatible()
         seats[2].assigned_workspaces(),
         ["orbit", "scribe", "formation"]
     );
+    // The borrowed view starts at the primary and may repeat it; the owned view never does.
+    let mut repeated = seats[2].clone();
+    repeated.workspaces = vec!["orbit".into(), "scribe".into(), "orbit".into()];
+    assert_eq!(
+        repeated.assigned_workspace_names().collect::<Vec<_>>(),
+        ["orbit", "orbit", "scribe", "orbit"]
+    );
+    assert_eq!(repeated.assigned_workspaces(), ["orbit", "scribe"]);
 
     // Replacing the roster replaces seat workspace assignments atomically.
     let v2 = decode(

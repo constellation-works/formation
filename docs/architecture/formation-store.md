@@ -4,7 +4,7 @@ summary: Persistence contracts, SQLite driver and transactional repositories in 
 reader: a contributor adding a record type, SQLite migration, repository query or filesystem adapter
 question: what does formation-store own, how are records and storage separated, and how do callers reach stored state?
 created_date: 2026-12-08
-updated_date: 2026-12-13
+updated_date: 2026-12-14
 ---
 
 # formation-store
@@ -41,10 +41,10 @@ store.rs
 
 | Unit | Contents |
 | --- | --- |
-| `contract/` | Pure record shapes (`audit`, `card`, `grant`, `message`, `procedure`, `request`, `roster`, `rule`, `watch`), `HookProvider`, `ADMIRAL` and identifier validators (`SessionId`, `identifier`, `bounded_identifier`, `session_id`) |
+| `contract/` | Pure record shapes (`audit`, `card`, `grant`, `message`, `procedure`, `request`, `roster`, `rule`, `watch`), `HookProvider`, `ADMIRAL` and identifier validators (`SessionId`, `identifier`, `bounded_identifier`, `session_id`). `contract/roster.rs` holds the one primary-plus-list workspace traversal that the owned and borrowed roster views share |
 | `driver/` | SQLite opening (`driver/sqlite/mod.rs`) with a 5-second write lock wait, schema version checks and ordered migrations under `driver/sqlite/schema/` |
 | `error.rs` | `Failure` enum mapping file, SQLite, missing-room, seat-folder, session-file, JSON-encoding, procedure-state, request-timestamp and scaffold errors to `cw_base::Error` |
-| `repository/` | Per-record SQLite readers and writers behind `Snapshot` and `Tx`, session pointer locking, private `seat_dir` setup and `scaffold` file operations |
+| `repository/` | Per-record SQLite readers and writers behind `Snapshot` and `Tx`, session pointer locking, private `seat_dir` setup and `scaffold` file operations. `RosterSeat::assigned_workspace_names` borrows the primary-first workspace list that the owned `assigned_workspaces` deduplicates |
 | `store.rs` | The `Store` facade for opening, creating and discovering rooms, locking session pointers, ensuring seat folders and running `read`, `read_strict` and `write` closures |
 
 ### Schema migrations

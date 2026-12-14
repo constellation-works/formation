@@ -265,12 +265,7 @@ pub(super) fn binds(
 fn known_workspaces(roster: &[RosterSeat]) -> BTreeSet<&str> {
     roster
         .iter()
-        .flat_map(|seat| {
-            seat.workspace
-                .as_deref()
-                .into_iter()
-                .chain(seat.workspaces.iter().map(String::as_str))
-        })
+        .flat_map(RosterSeat::assigned_workspace_names)
         .collect()
 }
 
@@ -405,7 +400,8 @@ pub(super) fn chief_of(seat: &str, roster: &[RosterSeat]) -> Option<String> {
 
 /// Whether `workspace` is one of the workspaces `seat` is assigned (`workspace` or `workspaces`).
 fn assigned_to(seat: &RosterSeat, workspace: &str) -> bool {
-    seat.workspace.as_deref() == Some(workspace) || seat.workspaces.iter().any(|ws| ws == workspace)
+    seat.assigned_workspace_names()
+        .any(|name| name == workspace)
 }
 
 /// Seats that a settlement envelope for `request` is addressed to, once each, before the join
