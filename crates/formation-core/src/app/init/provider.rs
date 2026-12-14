@@ -35,10 +35,11 @@ struct Layout<'r> {
 
 /// Whether any target `install` would inspect is refused, without writing anything.
 ///
-/// A refused file is treated like a refused provider directory: the caller reports the
-/// provider as skipped beside the providers that install, or fails before any write when
-/// none can install. A plugin-managed provider is not refused. Internal payload errors
-/// are returned as the outer error, not as a refusal.
+/// Every target is inspected and every distinct refusal collected. A refused file is
+/// treated like a refused provider directory: the caller reports the provider as
+/// skipped beside the providers that install, or fails before any write when none can
+/// install. A plugin-managed provider is not refused. Internal payload errors are
+/// returned as the outer error, not as a refusal.
 pub(super) fn refusal(
     roots: &InitRoots,
     provider: HookProvider,
@@ -54,15 +55,17 @@ pub(super) fn refusal(
     }
     let previous = previous.unwrap_or_default();
     let layout = layout(roots, provider, payload)?;
+    let mut refusals: Vec<Error> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
     for (relative, _) in payload.skill {
         let path = layout.skill.join(relative);
         if let Some(refusal) = target_refusal(layout.root, &path) {
-            return Ok(Some(refusal));
+            push_refusal(&mut refusals, &mut seen, refusal);
         }
     }
     for (path, _) in &layout.extra {
         if let Some(refusal) = target_refusal(layout.root, path) {
-            return Ok(Some(refusal));
+            push_refusal(&mut refusals, &mut seen, refusal);
         }
     }
     let mut targets: Vec<PathBuf> = payload
@@ -77,15 +80,39 @@ pub(super) fn refusal(
             .iter()
             .any(|target| target == path || same_path(path, target));
         if !shipped && let Err(refusal) = scaffold::inspect(path) {
-            return Ok(Some(refusal));
+            push_refusal(&mut refusals, &mut seen, refusal);
         }
     }
     if let Some((root, path, _)) = &layout.hooks
         && let Some(refusal) = target_refusal(root, path)
     {
-        return Ok(Some(refusal));
+        push_refusal(&mut refusals, &mut seen, refusal);
     }
-    Ok(None)
+    if refusals.is_empty() {
+        return Ok(None);
+    }
+    if refusals.len() == 1 {
+        let mut refusals = refusals;
+        return Ok(Some(refusals.remove(0)));
+    }
+    let kind = refusals[0].kind();
+    let code = refusals[0].code();
+    let message = refusals
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("; ");
+    Ok(Some(Error::new(kind, code, std::io::Error::other(message))))
+}
+
+/// Record a preflight refusal once per distinct message, so a directory shared by many
+/// targets is named once while every distinct refused path is kept.
+fn push_refusal(refusals: &mut Vec<Error>, seen: &mut Vec<String>, refusal: Error) {
+    let message = refusal.to_string();
+    if !seen.contains(&message) {
+        seen.push(message);
+        refusals.push(refusal);
+    }
 }
 
 fn target_refusal(root: &Path, path: &Path) -> Option<Error> {

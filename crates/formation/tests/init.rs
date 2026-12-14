@@ -450,6 +450,49 @@ fn init_fails_without_writing_when_hook_file_is_group_writable() {
     assert_eq!(std::fs::read_to_string(&hooks).unwrap(), "{}");
 }
 
+/// When two targets of one provider are refused, init names both and writes nothing:
+/// the single-provider error joins the skill refusal with the hook refusal, distinct
+/// from the across-provider join covered by
+/// `init_fails_with_each_refusal_when_no_provider_can_install`.
+#[test]
+fn init_fails_naming_both_refused_targets_of_one_provider() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    make_dir(&home.join(".codex"), 0o755);
+    let hooks = home.join(".codex/hooks.json");
+    std::fs::write(&hooks, "{}").unwrap();
+    set_mode(&hooks, 0o664);
+    make_dir(&home.join(".agents"), 0o755);
+    make_dir(&home.join(".agents/skills"), 0o755);
+    let skill_dir = home.join(".agents/skills/formation");
+    make_dir(&skill_dir, 0o755);
+    let skill = skill_dir.join("SKILL.md");
+    std::fs::write(&skill, "skill\n").unwrap();
+    set_mode(&skill, 0o664);
+
+    let output = SpawnedChild::spawn(
+        root.command(env!("CARGO_BIN_EXE_formation"))
+            .env("HOME", &home)
+            .args(["init", "--json"]),
+    )
+    .wait_within(Duration::from_secs(10));
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = std::str::from_utf8(&output.stderr).unwrap();
+    let error: Value =
+        serde_json::from_str(&stderr.trim_end().replace(home.to_str().unwrap(), "<home>")).unwrap();
+    assert_eq!(error["code"], "init_conflict");
+    assert_eq!(
+        error["error"],
+        "refusing <home>/.agents/skills/formation/SKILL.md: \
+         it is writable by group or other users; \
+         refusing <home>/.codex/hooks.json: it is writable by group or other users"
+    );
+    assert!(!home.join(".formation").exists());
+    assert_eq!(files(&skill_dir), vec![PathBuf::from("SKILL.md")]);
+    assert_eq!(std::fs::read_to_string(&hooks).unwrap(), "{}");
+    assert_eq!(std::fs::read_to_string(&skill).unwrap(), "skill\n");
+}
+
 /// A plugin-managed provider cannot mask a refusal or cause home creation.
 #[test]
 fn init_refuses_when_other_providers_are_plugin_managed() {
