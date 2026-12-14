@@ -156,7 +156,7 @@ pub struct Row {
     pub phase: Phase,
     /// Phase state.
     pub phase_state: State,
-    /// `SEAT/STEP` or `SEAT/WORKSPACE/STEP`.
+    /// `SEAT/STEP`, `SEAT/WORKSPACE/STEP` or `SEAT/@missing-workspace/STEP`.
     pub item: String,
     /// Requirement and latest result.
     #[serde(flatten)]

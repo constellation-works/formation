@@ -82,7 +82,7 @@ The core binds evidence to seat, occupant, phase, workspace, step and step revis
 ### Decision
 
 - `formation procedure report`, `verify`, `block` and `waive` take a step name plus optional `--seat`, `--phase` and `--workspace`; the app resolves the one open duty of the current occupant and refuses an ambiguous name with `ambiguous_duty`.
-- An incomplete close names items as `SEAT/STEP` or `SEAT/WORKSPACE/STEP` with one next action each; the close transaction fills occupant, revision and status from the plan. `formation procedure handoff` is the same close as `formation roster close` with the handoff flags.
+- An incomplete close names items as `SEAT/STEP`, `SEAT/WORKSPACE/STEP` or `SEAT/@missing-workspace/STEP` with one next action each; the close transaction fills occupant, revision and status from the plan. `formation procedure handoff` is the same close as `formation roster close` with the handoff flags.
 - `verify --reader` asks the runtime's reader registry; this build registers none, so it is refused. A review's `--empty` is stored as the attempt's reason.
 
 ### Consequences

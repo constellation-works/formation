@@ -38,7 +38,8 @@ pub struct HandoffItem {
 }
 
 impl HandoffItem {
-    /// Parse `SEAT/STEP` or `SEAT/WORKSPACE/STEP`, the form status and refusals print.
+    /// Parse `SEAT/STEP`, `SEAT/WORKSPACE/STEP` or `SEAT/@missing-workspace/STEP`, the
+    /// forms status and refusals print.
     pub fn parse(text: &str, next_action: String) -> Result<Self, Error> {
         let parts = text.split('/').collect::<Vec<_>>();
         let (seat, workspace, step, missing_assignment) = match parts.as_slice() {
