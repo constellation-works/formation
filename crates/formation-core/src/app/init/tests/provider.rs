@@ -61,16 +61,21 @@ impl Alias {
         install(roots, &cmd).map(|_| ())
     }
 
-    /// Make the codex hook write fail; false when a privileged user can still write it.
-    fn lock_hooks(&self) -> bool {
+    /// Make the codex hook write fail, or fail visibly if permissions cannot enforce it.
+    fn lock_hooks(&self) {
         let permissions = |mode| std::os::unix::fs::PermissionsExt::from_mode(mode);
         std::fs::set_permissions(&self.direct.codex, permissions(0o555)).unwrap();
         let probe = self.direct.codex.join("probe");
-        if std::fs::write(&probe, b"").is_ok() {
-            std::fs::remove_file(&probe).unwrap();
-            return false;
+        match std::fs::write(&probe, b"") {
+            Ok(()) => {
+                std::fs::remove_file(&probe).unwrap();
+                self.unlock_hooks();
+                panic!(
+                    "cannot exercise partial-install retry: process can write to a 0555 directory"
+                );
+            }
+            Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied),
         }
-        true
     }
 
     fn unlock_hooks(&self) {
@@ -181,9 +186,7 @@ fn partial_failure_through_an_alias_keeps_the_new_digest_authoritative() {
     let fixture = Alias::new();
     let (direct, aliased) = (&fixture.direct, &fixture.aliased);
     Alias::go(direct, &[("a.md", b"v1"), ("b.md", b"v1")], "one").unwrap();
-    if !fixture.lock_hooks() {
-        return;
-    }
+    fixture.lock_hooks();
     assert!(Alias::go(aliased, &[("a.md", b"v2"), ("b.md", b"v2")], "two").is_err());
     fixture.unlock_hooks();
 
@@ -291,9 +294,7 @@ fn partial_failure_keeps_the_digest_of_a_leaf_symlinked_sibling() {
     let aside = skill.join("b.orig");
     std::fs::rename(skill.join("b.md"), &aside).unwrap();
     std::os::unix::fs::symlink(skill.join("a.md"), skill.join("b.md")).unwrap();
-    if !fixture.lock_hooks() {
-        return;
-    }
+    fixture.lock_hooks();
     assert!(Alias::go(aliased, &[("a.md", b"a-v2"), ("b.md", b"b-v2")], "two").is_err());
     fixture.unlock_hooks();
     assert_eq!(std::fs::read(skill.join("a.md")).unwrap(), b"a-v2");
