@@ -16,16 +16,18 @@ Antigravity is a supported roster host with the wire value `antigravity`. Includ
 
 ## Session title
 
-- On its first turn, an Antigravity seat retitles its own conversation to the `title` on its seat card (`<seat>: <short role or scope>`) through `ConversationService/UpdateConversation` (Antigravity's `conversations` skill):
+- On its first turn, an Antigravity seat retitles its own conversation to the `title` on its seat card (`<seat>: <short role or scope>`) through `ConversationService/UpdateConversation` (Antigravity's `conversations` skill), passing the CSRF header over stdin with `-H @-` so the token stays out of process arguments:
   ```sh
   curl -sS -X POST \
     "http://$ANTIGRAVITY_LS_ADDRESS/product.v1.ConversationService/UpdateConversation" \
     -H "Content-Type: application/json" \
     -H "Connect-Protocol-Version: 1" \
-    -H "x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN" \
-    -d '{"conversationId": "'"$ANTIGRAVITY_CONVERSATION_ID"'", "annotations": {"title": "<seat>: <short role or scope>"}}'
+    -H @- \
+    -d '{"conversationId": "'"$ANTIGRAVITY_CONVERSATION_ID"'", "annotations": {"title": "<seat>: <short role or scope>"}}' <<EOF
+  x-antigravity-csrf-token: $ANTIGRAVITY_CSRF_TOKEN
+  EOF
   ```
-- If the sandbox blocks localhost HTTP, rerun only that command outside the sandbox; if `ANTIGRAVITY_LS_ADDRESS` or `ANTIGRAVITY_CONVERSATION_ID` is unset, skip retitling and note it once to your parent or the admiral.
+- If the sandbox blocks localhost HTTP, rerun only that command outside the sandbox; if `ANTIGRAVITY_LS_ADDRESS`, `ANTIGRAVITY_CONVERSATION_ID` or `ANTIGRAVITY_CSRF_TOKEN` is unset, skip retitling and note it once to your parent or the admiral.
 
 ## Hook delivery
 
