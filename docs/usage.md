@@ -107,7 +107,7 @@ A request's target workspace (`--workspace`) defaults to the asker's own workspa
 
 A delegated settlement (a seat's `request settle`) requires a covering grant in every bound workspace, or it refuses with `not_authorized`.
 
-When a request binds workspaces across two divisions, no chief reaches both. The asker's chief holds it, asks each other bound chief to run `formation request advise`, and passes it to you with every chief's recommendation on the record.
+When a request binds workspaces across two divisions, no chief reaches both. It opens to the asker's holder: its chief for a captain, advisor or aide, or the seat it reports to otherwise, such as the captain a lieutenant reports to. Each holder passes it up its `reports_to` chain, and a chief with no parent passes it to you. Before that final pass, each other bound chief runs `formation request advise`, so every chief's recommendation is on the record when it reaches you.
 
 Settling mails each joined seat among the asker, the captain of every bound workspace and the chief of every bound division, once each, with the request ID on the envelope. Unjoined seats are skipped, and no chief needs to relay a settlement by hand.
 

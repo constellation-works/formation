@@ -293,15 +293,20 @@ A request has a workspace (`Request.workspace`,
 (`Request.binds`, built in stage 4a): `--binds <workspace>`, repeated, defaulting to the
 request's target workspace. The path below is built, and `role-chief.md` gives it to the chiefs:
 
-1. The asker's chief holds the request. `request settle` needs a covering grant in every bound
-   workspace, and the chief has none outside its reach, so its settle is refused as it is
-   today for an uncovered class.
-2. That chief asks the chief of each other bound division to `request advise` on it. The
-   command appends the recommendation to the record. While the request is open with a
-   non-admiral holder, Formation mails that holder; it leaves the request's state and holder
-   unchanged. No holder notice is sent for a settled or admiral-held request.
-3. It passes the request to the admiral. He sees one request with each chief's recommendation
-   on it.
+1. The request opens to the asker's roster holder: its chief for a captain, advisor or aide, the
+   seat it `reports_to` for any other role (so a lieutenant under a captain opens to that
+   captain), and for a chief, its configured parent or, with none, the admiral.
+   `request settle` needs a covering grant in every bound workspace, inside the settling seat's
+   reach; a holder whose grants do not cover them is refused as it is today for an uncovered
+   class.
+2. Each holder passes the request up its `reports_to` chain: a captain to its chief, and a chief
+   to its parent chief or, with no parent, to the admiral. Before the final pass, the holding
+   chief asks the chief of each other bound division to `request advise` on it. The command
+   appends the recommendation to the record. While the request is open with a non-admiral
+   holder, Formation mails that holder; it leaves the request's state and holder unchanged. No
+   holder notice is sent for a settled or admiral-held request.
+3. The last chief in the chain with no parent passes the request to the admiral. He sees one
+   request with each chief's recommendation on it.
 
 Close-out counts these requests. If a shift shows many, the next step is a settle that two
 chiefs can complete between them on the record. It is not designed here.
