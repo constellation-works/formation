@@ -114,7 +114,8 @@ dependencies = [
 [[package]]
 name = "cw-app"
 version = "0.1.0"
-source = "git+https://github.com/constellation-works/satellites?rev=e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d#e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6e950480538ee265743d43163a804f0f881c6d37f5eb7b2e66d99a3c5ecd48b"
 dependencies = [
  "cw-base",
  "cw-fs",
@@ -129,7 +130,8 @@ dependencies = [
 [[package]]
 name = "cw-base"
 version = "0.1.0"
-source = "git+https://github.com/constellation-works/satellites?rev=e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d#e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d9968c5ce721f685ba56cc3fbd5fe73bdd0f817a35ca198d33c6103d74dd4ce2"
 dependencies = [
  "thiserror",
  "time",
@@ -138,7 +140,8 @@ dependencies = [
 [[package]]
 name = "cw-cli"
 version = "0.1.0"
-source = "git+https://github.com/constellation-works/satellites?rev=e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d#e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0f06fba2bc5ff0e70cc697665bf852aa2ec54a7a54b3a4704b94037cdeb0794"
 dependencies = [
  "clap",
  "cw-app",
@@ -155,7 +158,8 @@ dependencies = [
 [[package]]
 name = "cw-fs"
 version = "0.1.0"
-source = "git+https://github.com/constellation-works/satellites?rev=e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d#e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b37831a5c0aa1a279f8275f5e00bc7cd10b4536a5f39f9a8652743c55c017056"
 dependencies = [
  "cw-base",
  "rustix",
@@ -166,7 +170,8 @@ dependencies = [
 [[package]]
 name = "cw-sqlite"
 version = "0.1.0"
-source = "git+https://github.com/constellation-works/satellites?rev=e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d#e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc3b9dfd19e75f71c00be9705093a732412a69b5acd3d5409f412c45a51793d3"
 dependencies = [
  "cw-base",
  "cw-fs",
@@ -178,7 +183,8 @@ dependencies = [
 [[package]]
 name = "cw-testkit"
 version = "0.1.0"
-source = "git+https://github.com/constellation-works/satellites?rev=e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d#e8e3eb508bd3a06ef0e1885906e5a93a7c51a81d"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "268b075a14658243c467508cb0ef8f09fb3e0c96421d1ec0327606050853e4af"
 dependencies = [
  "rustix",
  "tempfile",
