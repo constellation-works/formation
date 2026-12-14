@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-14
+
+Shifts can now track opening, standing and closing seat procedures in a version 3 house
+catalog, with closing duties gated on room close or an explicit handoff. Room-wide
+administration now requires the room's opening chief or the admiral from a terminal,
+house and grant catalogs accept TOML as well as JSON, and release checksums are signed
+with a pinned key verified by `formation update` (including `@orbit-tools/formation`
+installs, which now update in place without invoking `npm`), `install.sh` and the npm
+installer. Pre-1.0, so the minor bump marks the breaking changes listed first.
+
+### Breaking
+
+- `formation roster close` now enforces closing duties from a version 3 house catalog and returns `closing_duties_pending` when closing duties remain unsatisfied -> complete, verify or waive each duty before closing, or pass `--handoff-owner`, `--handoff-reason` and paired `--unresolved` / `--next-action` flags (or record a handoff with `formation procedure handoff`).
+- Room-wide administration (`roster apply` replacing an applied roster, `house load`, `grant revoke`, `roster close`, and `request carry --from <room>`) now requires the room's opening chief (in both rooms for `request carry`, judged per room) or the admiral from a terminal, returning `opening_chief_required` otherwise -> run room-wide administrative commands from the opening chief's session or from a terminal as the admiral.
+- `formation roster close --json` adds `outcome`, `handoff_owner` and `unresolved`, and `formation status --json` adds top-level `procedures` and `handoff` fields (while human `formation status` displays procedure and handoff summaries when present) -> allow those fields in strict JSON decoders.
+- `formation update` (including binaries inside `@orbit-tools/formation`), `install.sh` and `@orbit-tools/formation` now require and verify the detached RSA PKCS#1 v1.5 / SHA-256 signature on `formation-checksums.txt` against pinned key `formation-release-key-1`, and `formation update` no longer runs `npm` (replacing npm-installed binaries in place and reporting `would_replace` or `replaced` with `owner: "npm"`, while `would_npm_install`, `npm_installed`, `update_npm` and `update_npm_verify` no longer occur; `formation update` and `install.sh` require `openssl` on `PATH`) -> install `openssl` before using `formation update` or `install.sh`, target a signed release (`0.5.0` or newer), and update any scripts matching `formation update --json` actions or error codes.
+- Room database migrations 29 through 31 add secondary seat workspace assignments (`roster_seat_workspace`) and seat procedure persistence (`procedure_catalog`, `procedure_step_def`, `procedure_step`, `procedure_binding`, `seat_incarnation`, `procedure_phase_run`, `procedure_attempt` and `procedure_handoff`) -> back up the room before upgrading, keep the backup for rollback, and upgrade all writers together.
+
+### Added
+
+- Seat procedures and reloadable version 3 house catalogs: declare opening, standing and closing procedures alongside grants and rules in `formation house check` and `formation house load`, inspect duties with `formation procedure list`, `show` and `report`, record outcomes with `formation procedure verify`, `waive`, `block` and `handoff`, and surface unresolved handoff items on seat cards and room status.
+- `formation house check`, `formation house load` and `formation grant load` accept TOML input in addition to JSON.
+- Signed release checksum manifests (`formation-checksums.txt` and `formation-checksums.txt.sig`) verified against pinned key `formation-release-key-1`, alongside automated verified release publication and promotion scripts (`scripts/publish-release.sh`, `scripts/check-promotion.sh`, `scripts/verify-release-ci.sh`).
+- Terminal admiral support for `formation roster apply` and `formation roster close`, plus proactive coordination guidance in the Formation skill with suppression of unanswered repeat offers.
+
+### Changed and fixed
+
+- `formation init` and `formation update` preserve distinct skill receipt entries and latest digests across partial runs and retries, refuse unsafe hook permissions without aborting unrelated targets, report refused provider counts clearly and bound child waits cleanly; `formation update` uses the same signed in-place binary replacement flow for both standalone and `@orbit-tools/formation` installs.
+- The Antigravity provider reference passes the session-title CSRF header via `curl -H @-` on stdin and skips retitling when `ANTIGRAVITY_CSRF_TOKEN` is unset.
+- `formation watch` replaces failing watches cleanly without leaving stale entries; probe tests close file handles cleanly on macOS.
+- Roster, grant and request handling includes secondary seat workspaces in house loads and cross-division request descriptions, distinguishes missing-workspace duties on handoffs and status, and keeps procedure history fixed for closed rooms.
+- Shared `cw-*` kit dependencies now resolve from the published Satellites `0.1.0` crates on crates.io.
+
 ## 0.4.0 - 2026-12-12
 
 A shift can now split work across peer chiefs. Each chief sees the requests in
