@@ -1,0 +1,44 @@
+# External house trial modeled on captain-workspace-health: a paired captain observes the
+# health of every assigned workspace at startup and close. Test fixture only; Formation
+# ships no house policy and registers no reader for it.
+version = 3
+
+[[procedure_steps]]
+id = "workspace-health"
+instructions = "Observe the health of the assigned workspace."
+evidence = "independent_reader"
+reader = "workspace-health"
+
+[[procedure_steps]]
+id = "health-review"
+instructions = "Review the workspace health evidence."
+evidence = "peer_review"
+
+[[procedure_steps]]
+id = "shift-note"
+instructions = "Record the shift note."
+evidence = "self_report"
+
+[[procedures]]
+role = "captain"
+phase = "start"
+scope = "assigned_workspaces"
+steps = ["workspace-health", "health-review"]
+
+[[procedures]]
+role = "captain"
+phase = "start"
+scope = "seat"
+steps = ["shift-note"]
+
+[[procedures]]
+role = "captain"
+phase = "close"
+scope = "assigned_workspaces"
+steps = ["health-review"]
+
+[[procedures]]
+role = "captain"
+phase = "close"
+scope = "seat"
+steps = ["shift-note"]
