@@ -183,28 +183,89 @@ fn matching_unowned_items_are_not_adopted_across_updates_and_retirement() {
 /// file, so a retry through the original spelling still updates it and keeps real edits.
 #[test]
 fn partial_failure_through_an_alias_keeps_the_new_digest_authoritative() {
-    let fixture = Alias::new();
-    let (direct, aliased) = (&fixture.direct, &fixture.aliased);
-    Alias::go(direct, &[("a.md", b"v1"), ("b.md", b"v1")], "one").unwrap();
-    fixture.lock_hooks();
-    assert!(Alias::go(aliased, &[("a.md", b"v2"), ("b.md", b"v2")], "two").is_err());
-    fixture.unlock_hooks();
+    const PHASE: &str = "FORMATION_INIT_TEST_PHASE";
+    if let Ok(phase) = std::env::var(PHASE) {
+        let (bytes, hook) = match phase.as_str() {
+            "initial" => (b"v1".as_slice(), "one"),
+            "partial" | "retry" => (b"v2".as_slice(), "two"),
+            "upgrade" => (b"v3".as_slice(), "two"),
+            _ => panic!("unknown phase: {phase}"),
+        };
+        let hooks =
+            json!({"hooks":{"Stop":[{"hooks":[{"type":"command","command":hook}]}]}}).to_string();
+        let cmd = Command {
+            providers: vec![HookProvider::Codex],
+            payload: Payload {
+                skill: &[("a.md", bytes), ("b.md", bytes)],
+                claude_hooks: "{}",
+                codex_hooks: &hooks,
+                antigravity_hooks: b"{}",
+                antigravity_manifest: b"{}",
+            },
+            version: "test",
+        };
+        let result = crate::app::init::exec(&crate::Env::from_process(), cmd, |result| result);
+        if phase == "partial" {
+            assert_eq!(result.unwrap_err().code(), "init_file");
+        } else {
+            result.unwrap();
+        }
+        return;
+    }
 
-    let skill = direct.agents_skills.join("formation");
+    let root = TempRoot::new("FORMATION").unwrap();
+    let direct = root.path().join("home");
+    let aliased = root.path().join("home-link");
+    scaffold::ensure_dir(root.path(), &direct).unwrap();
+    std::os::unix::fs::symlink(&direct, &aliased).unwrap();
+    let codex = direct.join(".codex");
+    scaffold::ensure_dir(&direct, &codex).unwrap();
+    let go = |home: &Path, phase: &str| {
+        let module = module_path!().split_once("::").unwrap().1;
+        let test = format!(
+            "{module}::partial_failure_through_an_alias_keeps_the_new_digest_authoritative"
+        );
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test, "--nocapture"])
+            .env("HOME", home)
+            .env(PHASE, phase)
+            .env_remove("FORMATION_HOME")
+            .env_remove("CODEX_HOME")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    };
+    go(&direct, "initial");
+    let permissions = |mode| std::os::unix::fs::PermissionsExt::from_mode(mode);
+    std::fs::set_permissions(&codex, permissions(0o555)).unwrap();
+    let probe = codex.join("probe");
+    let error = std::fs::write(&probe, b"").unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    go(&aliased, "partial");
+    std::fs::set_permissions(&codex, permissions(0o755)).unwrap();
+
+    let skill = direct.join(".agents/skills/formation");
     assert_eq!(std::fs::read(skill.join("a.md")).unwrap(), b"v2");
-    let receipt = read_json(&direct.formation.join("init.json"));
+    let receipt = read_json(&direct.join(".formation/init.json"));
     let owned = &receipt["providers"]["codex"];
     let files = owned["files"].as_object().unwrap();
     assert_eq!(files.len(), 2, "{receipt}");
     for name in ["a.md", "b.md"] {
-        let via_alias = aliased.agents_skills.join("formation").join(name);
+        let via_alias = aliased.join(".agents/skills/formation").join(name);
         assert!(files.contains_key(via_alias.to_str().unwrap()), "{receipt}");
     }
     assert_eq!(owned["hooks"].as_object().unwrap().len(), 1, "{receipt}");
 
-    Alias::go(direct, &[("a.md", b"v2"), ("b.md", b"v2")], "two").unwrap();
+    go(&direct, "retry");
     std::fs::write(skill.join("b.md"), b"mine").unwrap();
-    Alias::go(direct, &[("a.md", b"v3"), ("b.md", b"v3")], "two").unwrap();
+    go(&direct, "upgrade");
     assert_eq!(std::fs::read(skill.join("a.md")).unwrap(), b"v3");
     assert_eq!(std::fs::read(skill.join("b.md")).unwrap(), b"mine");
 }
