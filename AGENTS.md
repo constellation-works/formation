@@ -17,6 +17,9 @@ Keep the template architecture as Formation grows. The CLI maps arguments and ou
 
 ## Gates
 
+- Complete the four [test evidence fields](.github/pull_request_template.md) in the PR body or, for direct commits, in the change record. CI checks the fields on ready PRs. Reviewers check the substance.
+- Start at the public boundary. Extend an existing table for another input to the same invariant. Justify a unit test under STD-04 §R23. Keep sole security and incident guards under §R25. Compare test times on like runners and use no count ceiling.
+
 - Run the [development gates](docs/development.md) before handoff.
 
 ## Code
