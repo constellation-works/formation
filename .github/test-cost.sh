@@ -1,14 +1,29 @@
 #!/usr/bin/env bash
-# Keep make's exit status and live output. Only numeric nextest summaries enter the job report.
+# Keep make's exit status and live output while reporting test timings.
 set -euo pipefail
-log=$(mktemp)
-trap 'rm -f "$log"' EXIT
+work=$(mktemp -d)
+trap 'rm -f "$work/cargo" "$work/log" "$work/doctest-time"; rmdir "$work"' EXIT
+log=$work/log
+export TEST_COST_CARGO=$(command -v cargo)
+export TEST_COST_DOCTEST_TIME=$work/doctest-time
+cat >"$work/cargo" <<'WRAPPER'
+#!/usr/bin/env bash
+if [[ ${1-} == test && ${2-} == --workspace && ${3-} == --doc ]]; then
+    SECONDS=0
+    status=0
+    "$TEST_COST_CARGO" "$@" || status=$?
+    printf '%s\n' "$SECONDS" >"$TEST_COST_DOCTEST_TIME"
+    exit "$status"
+fi
+exec "$TEST_COST_CARGO" "$@"
+WRAPPER
+chmod +x "$work/cargo"
 SECONDS=0
 status=0
-make ci 2>&1 | tee "$log" || status=$?
+make ci CARGO="$work/cargo" 2>&1 | tee "$log" || status=$?
 {
 	echo '### Test execution cost'
-	echo "Runner: $RUNNER_OS. Each row is a nextest invocation, excluding compilation."
+	echo "Runner: $RUNNER_OS. Nextest rows exclude compilation."
 	echo
 	echo '| Seconds | Tests run | Skipped |'
 	echo '| ---: | ---: | ---: |'
@@ -25,6 +40,15 @@ make ci 2>&1 | tee "$log" || status=$?
         END { if (!rows) print "\nNo nextest timing available." }
     ' "$log"
 	echo
+	if [[ -f $TEST_COST_DOCTEST_TIME ]]; then
+		echo '| Invocation | Wall-clock seconds |'
+		echo '| --- | ---: |'
+		printf '| Doctests (including compilation) | %s |\n' "$(cat "$TEST_COST_DOCTEST_TIME")"
+		echo
+	else
+		echo 'Doctest timing unavailable (invocation not reached).'
+		echo
+	fi
 	echo "Full make ci elapsed time including builds and other checks: ${SECONDS}s (exit $status)."
 } >>"$GITHUB_STEP_SUMMARY"
 exit "$status"
