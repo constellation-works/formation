@@ -76,7 +76,7 @@ Version 2 added the first three fields without a third version before release; `
 A room is `active` until `formation roster close` records its end, and `closed` after. A refused close leaves it `active`.
 
 - **Close is a marker, written only when every close check is satisfied.** It stops no watch and removes nothing. Mail in a closed room is unchanged.
-- **A close with an unsatisfied check is refused.** Where the procedure catalog gives a roster seat a close check that is not satisfied, `roster close` opens the close checks of each joined seat, then returns `procedure_refused` ("closing duties remain") and writes no marker. The room stays `active`, its mail and watches are unchanged, and the opened checks stay open for the next attempt. This build's CLI has no command that records check evidence or a handoff, so an open check holds the close until the house catalog changes.
+- **A close with an unsatisfied check is refused.** Where the procedure catalog gives a roster seat a close check that is not satisfied, `roster close` opens the close checks of each joined seat, then returns `closing_duties_pending` with the unresolved items and writes no marker. The room stays `active`, its mail and watches are unchanged, and the opened checks stay open for the next attempt. Use `formation procedure report` or `formation procedure verify` to record evidence, or close incomplete with `--handoff-owner`, `--handoff-reason`, and one `--unresolved <item> --next-action <text>` pair for every listed item. The handoff is recorded with the incomplete close.
 - **A closed room refuses `roster apply`** with `room_closed`, so an ended formation's roster is not rewritten.
 - **Closing twice changes nothing** and reports the first close.
 - **Rooms that exist today have no marker** and list as `active`. The chief or the admiral closes each old one once.
@@ -127,7 +127,7 @@ The operator, 2026-11-27, approved the scope as drafted. The approval reached hi
 | A room with no roster still shows | `roster show` on a room with joined seats and no applied roster lists them and says no roster is applied |
 | Formations are listed | With one closed and one open room in the home, `roster list` shows both, `--status closed` shows one, and the home's files are unchanged afterwards |
 | The end is recorded | After `roster close`, the room lists as `closed` with the time, a second close changes nothing, and `roster apply` is refused with `room_closed` |
-| The end waits for the checks | With a close check unsatisfied, `roster close` returns `procedure_refused`, the joined seats' close checks are open, and the room lists as `active` with no closure stamp and its mail unchanged |
+| The end waits for the checks | With a close check unsatisfied, `roster close` returns `closing_duties_pending` with the unresolved items, the joined seats' close checks are open, and the room lists as `active` with no closure stamp and its mail unchanged |
 | The roster is written once | On the first formation day after the skill change, the chief's record names the room and carries no roster comment |
 
 ## Concerns & Honest Limitations
