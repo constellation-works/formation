@@ -144,4 +144,6 @@ The [workflow](../.github/workflows/ci.yml) classifies a pull request as docs-on
 
 For a docs-only pull request, GitHub skips the macOS job rather than reporting it as passed (STD-04 §R15). CI sets `STANDARDS_STRICT=1`, so a missing `docs/standards/` fails.
 
+Branch pushes share one native queue, so a newer push can supersede a pending macOS job. The [same check](../scripts/test-ci-docs-only.sh) models that queue and the isolated manual run that [RELEASING.md](../RELEASING.md) uses to recover the preparation commit. `scripts/verify-release-ci.sh` accepts a commit only when one push or manual run on that exact SHA passed both jobs.
+
 The `smoke npm install` workflow runs on a pull request that touches `npm/`, its own workflow file, `Cargo.toml`, `examples/roster.json` or `scripts/smoke-npm-install.sh`. It runs the two commands above, then `scripts/smoke-npm-install.sh --self-test`, on Linux and macOS.

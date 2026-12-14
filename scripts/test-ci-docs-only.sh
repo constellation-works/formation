@@ -3,14 +3,16 @@
 # workflow stops it, and a successful detector skips it only on portable=true. The condition is
 # read from .github/workflows/ci.yml and evaluated by a small model of the GitHub expression
 # rules, including the implicit success() that applies when a condition names no status function.
-# The detector is pinned too: the `detect` step's run block, extracted from the same workflow, runs
+# The native concurrency groups are modelled as well: a pending macOS job of a branch push can be
+# superseded, and a manual dispatch is the isolated route that recovers a superseded commit, which
+# the release runbook must name. The detector is pinned too: the `detect` step's run block, extracted from the same workflow, runs
 # in Git repositories that hold pull requests, and a renamed file counts both of its paths.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 workflow="${1:-$root/.github/workflows/ci.yml}"
 
-python3 -I - "$workflow" "$root/.orbit/tmp" <<'PY'
+python3 -I - "$workflow" "$root/.orbit/tmp" "$root" <<'PY'
 import os
 import re
 import shutil
@@ -57,9 +59,10 @@ def tokenize(expr):
     return tokens
 
 
-def evaluate(expr, ctx):
+def evaluate(expr, ctx, raw=False):
     """Evaluate the condition subset used by the workflow: ! && || == != parentheses,
-    string literals, status functions and context lookups. An empty string is false."""
+    string literals, status functions and context lookups. An empty string is false.
+    With raw=True, return the resulting value, as a concurrency group needs."""
     tokens = tokenize(expr)
     pos = 0
 
@@ -129,7 +132,7 @@ def evaluate(expr, ctx):
     value = or_expr()
     if peek() is not None:
         sys.exit(f"trailing tokens in condition: {tokens[pos:]!r}")
-    return truthy(value)
+    return value if raw else truthy(value)
 
 
 def macos_runs(condition, detector_result, portable, workflow_cancelled):
@@ -186,6 +189,91 @@ if failed:
     print(f"macos condition under test: {condition}", file=sys.stderr)
     sys.exit(1)
 print(f"ci docs-only condition: {len(cases)} cases passed")
+
+
+# Concurrency. A group holds one running job and one pending job, and a newer arrival replaces
+# the pending one; cancel-in-progress: false leaves the running job alone.
+def concurrency(block, width):
+    group = cancel = None
+    for line in block:
+        m = re.match(rf" {{{width}}}group:\s*(.*)$", line)
+        if m:
+            group = m.group(1).strip()
+        m = re.match(rf" {{{width}}}cancel-in-progress:\s*(.*)$", line)
+        if m:
+            cancel = m.group(1).strip()
+    if group is None or cancel is None:
+        sys.exit("concurrency needs a group and cancel-in-progress")
+    return group, cancel
+
+
+def group_name(template, event, ref_type, ref, run_id):
+    context = {
+        "github.event_name": event,
+        "github.ref_type": ref_type,
+        "github.ref": ref,
+        "github.run_id": str(run_id),
+        "github.workflow": "ci",
+        "github.event.pull_request.number": "",
+    }
+    ctx = {"status": {}, "context": context}
+    return re.sub(
+        r"\$\{\{\s*(.*?)\s*\}\}",
+        lambda m: str(evaluate(m.group(1), ctx, raw=True)),
+        template,
+    )
+
+
+def enqueue(queues, group, job):
+    """A new job takes the pending slot of its group unless the group is idle."""
+    running, pending = queues.get(group, (None, None))
+    if running is None:
+        queues[group] = (job, None)
+        return None
+    queues[group] = (running, job)
+    return pending
+
+
+native_template, native_cancel = concurrency(macos, 6)
+if native_cancel != "false":
+    sys.exit("the native group must not cancel the running job")
+top = text.split("\njobs:", 1)[0]
+workflow_template, _ = concurrency(top[top.index("concurrency:"):].splitlines()[1:], 2)
+
+BRANCH = "refs/heads/agent-main"
+RELEASE_REF = "refs/heads/ci/release-v1"
+queues, superseded = {}, []
+for run_id, sha in ((101, "earlier"), (102, "preparation"), (103, "later")):
+    gone = enqueue(queues, group_name(native_template, "push", "branch", BRANCH, run_id), sha)
+    if gone:
+        superseded.append(gone)
+concurrency_failures = []
+if superseded != ["preparation"]:
+    concurrency_failures.append(f"push model: the pending preparation job should be superseded, got {superseded}")
+dispatch = group_name(native_template, "workflow_dispatch", "branch", RELEASE_REF, 104)
+if enqueue(queues, dispatch, "preparation") is not None or queues[dispatch] != ("preparation", None):
+    concurrency_failures.append("a manual dispatch of the preparation commit must start in its own group")
+if dispatch in {group_name(native_template, "push", "branch", BRANCH, n) for n in (101, 102, 103)}:
+    concurrency_failures.append("a manual dispatch shares the coalescing group of the branch")
+if group_name(native_template, "workflow_dispatch", "branch", RELEASE_REF, 105) == dispatch:
+    concurrency_failures.append("two manual dispatches on one ref share a group")
+for event, ref_type, ref in (("pull_request", "branch", "refs/pull/1/merge"), ("push", "tag", "refs/tags/v1")):
+    if group_name(native_template, event, ref_type, ref, 106) == group_name(native_template, event, ref_type, ref, 107):
+        concurrency_failures.append(f"{event} on a {ref_type} must not coalesce")
+if group_name(workflow_template, "push", "branch", BRANCH, 101) == group_name(workflow_template, "push", "branch", BRANCH, 102):
+    concurrency_failures.append("Linux runs must stay per commit")
+if "workflow_dispatch" not in text.split("\njobs:", 1)[0]:
+    concurrency_failures.append("the workflow must keep its workflow_dispatch trigger")
+
+releasing = open(os.path.join(sys.argv[3], "RELEASING.md"), encoding="utf-8").read()
+for needle in ("gh workflow run ci.yml --ref", "scripts/verify-release-ci.sh", "git push origin --delete"):
+    if needle not in releasing:
+        concurrency_failures.append(f"RELEASING.md does not document {needle!r}")
+for failure in concurrency_failures:
+    print(f"FAIL {failure}", file=sys.stderr)
+if concurrency_failures:
+    sys.exit(1)
+print("ci native concurrency: supersession, dispatch isolation and runbook recovery passed")
 
 
 # The detector: the workflow's `detect` run block, run as written. Each case is a pull request:
