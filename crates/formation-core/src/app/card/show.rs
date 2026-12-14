@@ -186,13 +186,14 @@ pub(super) fn show(ctx: &Ctx<'_>, name: &str) -> Result<Shown, Error> {
                 .iter()
                 .filter(|item| item.seat == name)
             {
+                let scope = if item.missing_assignment {
+                    "@missing-workspace"
+                } else {
+                    item.workspace.as_deref().unwrap_or("seat")
+                };
                 text.push_str(&format!(
                     ", {} ({}) to {} ({}), next {}",
-                    item.step_id,
-                    item.workspace.as_deref().unwrap_or("seat"),
-                    handoff.owner,
-                    handoff.reason,
-                    item.next_action
+                    item.step_id, scope, handoff.owner, handoff.reason, item.next_action
                 ));
             }
         }
