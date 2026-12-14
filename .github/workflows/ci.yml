@@ -75,6 +75,9 @@ jobs:
       # In CI a missing docs/standards/ vendor is a failure, not a warning.
       # (GitHub also sets CI=true, which makes a missing gate tool fail.)
       STANDARDS_STRICT: "1"
+      # Update tests repeatedly copy and hash the built CLI. Omit debug
+      # symbols from Linux test binaries to keep that work within the deadline.
+      CARGO_PROFILE_TEST_DEBUG: "0"
     # Every input is pinned to an immutable id (STD-05 R23): actions by full
     # commit SHA (the tag in the comment is for humans and Dependabot), the
     # toolchain by version, and each tool by version; install-action checks
