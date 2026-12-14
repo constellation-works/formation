@@ -4,6 +4,7 @@ set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -f "$work/cargo" "$work/log" "$work/doctest-time"; rmdir "$work"' EXIT
 log=$work/log
+: >"$log"
 export TEST_COST_CARGO=$(command -v cargo)
 export TEST_COST_DOCTEST_TIME=$work/doctest-time
 cat >"$work/cargo" <<'WRAPPER'
@@ -19,8 +20,13 @@ exec "$TEST_COST_CARGO" "$@"
 WRAPPER
 chmod +x "$work/cargo"
 SECONDS=0
-status=0
-make ci CARGO="$work/cargo" 2>&1 | tee "$log" || status=$?
+# pipefail would report a failed tee in place of make's status, so read each stage's own status.
+set +e
+make ci CARGO="$work/cargo" 2>&1 | tee "$log"
+stages=("${PIPESTATUS[@]}")
+set -e
+status=${stages[0]}
+capture_status=${stages[1]}
 {
 	echo '### Test execution cost'
 	echo "Runner: $RUNNER_OS. Nextest rows exclude compilation."
@@ -50,5 +56,11 @@ make ci CARGO="$work/cargo" 2>&1 | tee "$log" || status=$?
 		echo
 	fi
 	echo "Full make ci elapsed time including builds and other checks: ${SECONDS}s (exit $status)."
+	if [[ $capture_status -ne 0 ]]; then
+		echo "Test cost log capture failed (exit $capture_status); nextest rows may be incomplete."
+	fi
 } >>"$GITHUB_STEP_SUMMARY"
-exit "$status"
+if [[ $status -ne 0 ]]; then
+	exit "$status"
+fi
+exit "$capture_status"
