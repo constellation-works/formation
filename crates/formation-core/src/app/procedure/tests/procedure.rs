@@ -406,6 +406,7 @@ fn close_refusal_opens_phase_and_only_exact_handoff_pins_history() -> Test {
             .map(|row| HandoffItem {
                 seat: row.seat,
                 workspace: row.workspace,
+                missing_assignment: row.missing_assignment,
                 step_id: row.step_id,
                 next_action: "retry".into(),
             })
@@ -674,5 +675,76 @@ fn incomplete_close_names_every_pending_duty_once() -> Test {
     assert_eq!(close(items), None);
     let late = submit(&chief, "note", None, Request::Report("late".into()));
     assert_eq!(late.err().map(|error| error.code()), Some("room_closed"));
+    Ok(())
+}
+
+#[test]
+fn absent_unassigned_and_seat_duties_have_distinct_handoffs() -> Test {
+    let root = TempRoot::new("FORMATION")?;
+    let chief = Env::test_session(root.path(), "chief-session");
+    join(&chief, "chief")?;
+    let seats = json!({"version":2,"routes":[],"seats":[
+        {"name":"chief","role":"chief","host":"claude-desktop"},
+        {"name":"away","role":"worker","host":"codex-desktop"}
+    ]});
+    roster::exec(
+        &chief,
+        roster::Command::Apply(serde_json::to_vec(&seats)?),
+        |row| row,
+    )?;
+    let file = json!({"version":3,"procedure_steps":[
+        {"id":"note","instructions":"Write note","evidence":"self_report"}
+    ],"procedures":[
+        {"role":"worker","phase":"close","scope":"seat","steps":["note"]},
+        {"role":"worker","phase":"close","scope":"assigned_workspaces","steps":["note"]}
+    ]});
+    load(&chief, &file)?;
+    let rows = duties(&chief, Query::default())?;
+    let names: Vec<_> = rows.iter().map(|row| row.item.as_str()).collect();
+    assert_eq!(names, ["away/note", "away/@missing-workspace/note"]);
+    let refusal =
+        roster::exec(&chief, roster::Command::Close, |row| row.err()).ok_or("expected refusal")?;
+    assert!(
+        refusal
+            .to_string()
+            .contains("away/@missing-workspace/note (absent)")
+    );
+    let close = |first: &str, second: &str| -> Result<(), Error> {
+        roster::exec(
+            &chief,
+            roster::Command::CloseIncomplete(Handoff {
+                owner: "next".into(),
+                reason: "absent".into(),
+                items: vec![
+                    HandoffItem::parse(first, "seat action".into())?,
+                    HandoffItem::parse(second, "workspace action".into())?,
+                ],
+            }),
+            |row| row.map(|_| ()),
+        )
+    };
+    assert_eq!(
+        close(names[0], names[0]).err().map(|error| error.code()),
+        Some("handoff_mismatch")
+    );
+    assert_eq!(
+        close(names[1], names[1]).err().map(|error| error.code()),
+        Some("handoff_mismatch")
+    );
+    close(names[0], names[1])?;
+    let saved = status::exec(&chief, 10, |row| row)?
+        .handoff
+        .ok_or("missing handoff")?;
+    assert_eq!(saved.unresolved_items.len(), 2);
+    assert!(!saved.unresolved_items[0].missing_assignment);
+    assert!(saved.unresolved_items[1].missing_assignment);
+    assert_eq!(saved.unresolved_items[0].next_action, "seat action");
+    assert_eq!(saved.unresolved_items[1].next_action, "workspace action");
+    assert!(
+        saved
+            .unresolved_items
+            .iter()
+            .all(|row| row.status == "absent")
+    );
     Ok(())
 }

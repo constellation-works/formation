@@ -386,7 +386,8 @@ fn list(read: &ProcedureRead<'_>, roster: &[RosterSeat], query: &Query) -> Resul
                     attempts
                         .iter()
                         .filter(|row| {
-                            row.workspace == obligation.workspace
+                            !obligation.missing_assignment
+                                && row.workspace == obligation.workspace
                                 && row.step_id == obligation.step_id
                                 && row.step_revision == obligation.step_revision
                         })
@@ -400,10 +401,11 @@ fn list(read: &ProcedureRead<'_>, roster: &[RosterSeat], query: &Query) -> Resul
                     readiness: plan.readiness,
                     phase: kind,
                     phase_state: progress.state,
-                    item: item(
+                    item: super::obligation_item(
                         &plan.seat,
                         obligation.workspace.as_deref(),
                         &obligation.step_id,
+                        obligation.missing_assignment,
                     ),
                     obligation: obligation.clone(),
                     satisfied: obligation.satisfied(),

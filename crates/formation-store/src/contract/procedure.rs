@@ -585,6 +585,9 @@ pub struct ProcedureHandoffItem {
     pub phase: ProcedurePhase,
     /// Assigned workspace name, or `None` for `seat` scope.
     pub workspace: Option<String>,
+    /// Whether an assigned-workspace obligation lacks an assignment.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing_assignment: bool,
     /// Step identifier.
     pub step_id: String,
     /// Step revision hash, if resolved.
