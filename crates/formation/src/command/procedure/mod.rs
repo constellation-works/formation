@@ -199,8 +199,14 @@ pub(crate) struct HandoffArgs {
     /// Why the room closes with duties unresolved.
     #[arg(long, value_name = "TEXT")]
     handoff_reason: Option<String>,
-    /// An unresolved closing duty as SEAT/STEP or SEAT/WORKSPACE/STEP (repeat for each).
-    #[arg(long, value_name = "ITEM")]
+    #[arg(
+        long,
+        value_name = "ITEM",
+        help = concat!(
+            "An unresolved closing duty as SEAT/STEP, SEAT/WORKSPACE/STEP ",
+            "or SEAT/@missing-workspace/STEP (repeat for each)",
+        ),
+    )]
     unresolved: Vec<String>,
     /// The next action for the --unresolved in the same position (repeat for each).
     #[arg(long, value_name = "TEXT")]

@@ -7,7 +7,7 @@ Options:
       --room <NAME|PATH>       Room name or directory path (defaults to the joined room or the sole active terminal room)
       --handoff-reason <TEXT>  Why the room closes with duties unresolved
       --json                   Print machine-readable JSON
-      --unresolved <ITEM>      An unresolved closing duty as SEAT/STEP or SEAT/WORKSPACE/STEP (repeat for each)
+      --unresolved <ITEM>      An unresolved closing duty as SEAT/STEP, SEAT/WORKSPACE/STEP or SEAT/@missing-workspace/STEP (repeat for each)
       --next-action <TEXT>     The next action for the --unresolved in the same position (repeat for each)
   -h, --help                   Print help
 
