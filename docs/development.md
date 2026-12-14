@@ -62,7 +62,7 @@ Install the two cargo tools with `cargo install cargo-nextest --locked` and `car
 
 `make ci-fast` runs the first four rows with no compile, plus two self-tests of the standards checks. Use it to iterate on a docs-only change, since it needs no compile. It skips the `ci-lint`, `test` and `goldens` rows, so it does not satisfy the handoff rule: every change, docs-only included, needs `make ci` to pass before handoff.
 
-CI still runs `make ci` on Linux for a docs-only pull request; only the macOS job is skipped for it (see [What CI adds](#what-ci-adds)).
+CI still runs `make ci` on Linux for every open pull request, portable or not; only the macOS job is skipped for a portable one (see [What CI adds](#what-ci-adds)).
 
 `structure` runs these checks:
 
@@ -138,12 +138,28 @@ The package version must equal the workspace version in `Cargo.toml`. Both comma
 
 ## What CI adds
 
-CI runs `make ci` on Linux for every pull request and every push to `main` or `agent-main`. macOS runs on every such push and on every pull request that is not docs-only.
+CI runs `make ci` on Linux for every open pull request and every push to `main` or `agent-main`, and for a manual run of the [CI workflow](../.github/workflows/ci.yml). A closed pull request event runs no job. macOS runs on every push and manual run, and on every pull request unless the change is portable.
 
-The [workflow](../.github/workflows/ci.yml) classifies a pull request as docs-only when its nonempty changed-file list contains only paths under `docs/`, Markdown files at the repository root, or Markdown files under `npm/`. A change under `plugin/` counts as code because the binary embeds it. If change detection fails or cannot determine a docs-only result, macOS runs. The [pinned condition check](../scripts/test-ci-docs-only.sh) covers these selection cases.
+The workflow's `changes` job decides for a pull request. It compares the pull request's base commit with the commit CI checks out, and it prints `portable=true` only when every changed path is one of:
 
-For a docs-only pull request, GitHub skips the macOS job rather than reporting it as passed (STD-04 §R15). CI sets `STANDARDS_STRICT=1`, so a missing `docs/standards/` fails.
+- a Markdown file at the repository root, directly in `npm/`, or anywhere under `docs/`;
+- a Rust file under `crates/*-core/src/app/` or `crates/*-core/src/format/`, under `crates/cw-base/src/`, or under a crate's `tests/` or `src/tests/` directory.
 
-Branch pushes share one native queue, so a newer push can supersede a pending macOS job. The [same check](../scripts/test-ci-docs-only.sh) models that queue and the isolated manual run that [RELEASING.md](../RELEASING.md) uses to recover the preparation commit. `scripts/verify-release-ci.sh` accepts a commit only when one push or manual run on that exact SHA passed both jobs.
+Each path must be a regular, non-executable file. A Rust file also qualifies only when it has no NUL byte, and when neither its path nor its text, before or after the change, contains one of the detector's risk words, such as platform or process names, file-system and environment access, or `unsafe`. A rename counts as both of its paths. The `detect` step in the workflow holds the full list, and the [pinned condition check](../scripts/test-ci-docs-only.sh) covers these selection cases.
 
-The `smoke npm install` workflow runs on a pull request that touches `npm/`, its own workflow file, `Cargo.toml`, `examples/roster.json` or `scripts/smoke-npm-install.sh`. It runs the two commands above, then `scripts/smoke-npm-install.sh --self-test`, on Linux and macOS.
+Some examples:
+
+- `docs/guide.md`, `README.md` or `npm/README.md` is portable, so macOS is skipped.
+- A new test file such as `crates/formation/tests/math.rs` is portable while its text is plain Rust. Adding `use std::fs;` to it makes it not portable.
+- `Cargo.toml`, `crates/formation/src/output/mail.rs`, and a non-Markdown file under `docs/` such as `docs/standards/check.sh` are not portable, so macOS runs.
+
+macOS also runs when change detection fails or times out, and when a pull request changes no path.
+
+For a portable pull request, GitHub skips the macOS job rather than reporting it as passed (STD-04 §R15). CI sets `STANDARDS_STRICT=1`, so a missing `docs/standards/` fails.
+
+Pushes to one branch share a native concurrency group, which holds one running macOS job and one pending job. A newer push replaces the pending job, so the superseded commit gets no macOS result. The Linux job stays per commit. Each manual run has its own group, which is why [RELEASING.md](../RELEASING.md) recovers a superseded commit with a manual run on a temporary branch. The [same check](../scripts/test-ci-docs-only.sh) models that queue. `scripts/verify-release-ci.sh` accepts a commit only when one push or manual run on that exact SHA passed both jobs.
+
+The [smoke npm install workflow](../.github/workflows/smoke-npm-install.yml) has two jobs. Neither starts on a closed pull request.
+
+- **Local candidate.** A pull request that touches `npm/`, the workflow file, `Cargo.toml`, `examples/roster.json` or `scripts/smoke-npm-install.sh` runs it on `ubuntu-22.04` only. A manual run with a blank `version` input runs it on `ubuntu-22.04`, `macos-15` and `macos-15-intel`. Each runner runs the fixture tests and `--local-package-check` from above, then `scripts/smoke-npm-install.sh --self-test`.
+- **Published.** A manual run with a `version` input (`MAJOR.MINOR.PATCH`) skips the local candidate and runs `scripts/smoke-npm-install.sh VERSION` on `macos-15`, `macos-15-intel`, `ubuntu-22.04` and `ubuntu-22.04-arm`. It installs that npm version and checks the GitHub Release binary it downloads. It runs neither the fixture tests nor the self-test. A tag push or a schedule never starts it, so it cannot race an npm publish.
