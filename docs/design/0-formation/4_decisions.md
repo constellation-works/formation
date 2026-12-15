@@ -295,9 +295,9 @@ is the count of deviations recorded here.
 
 **Superseded by:** [Retire standing grants and the STD-05 R21 waiver](#retire-standing-grants-and-the-std-05-r21-waiver)
 
-**Historical code anchor:** `crates/formation-core/src/app/grant/load.rs::load` at
-revision `79387b58957ddeb6f07b040c9e3b8826720988af` (house catalog versions
-1–3 before standing grants were retired).
+**Code anchors:** `crates/formation-core/src/app/grant/load.rs::load` at
+revision `79387b58957ddeb6f07b040c9e3b8826720988af` (historical: house catalog
+versions 1–3, until standing grants were retired on 2026-12-13).
 
 **Principles:** CP-1 over CP-2: without a verifiable caller, a digest would offer false assurance as an approval safeguard.
 
@@ -335,11 +335,12 @@ keep their `source` and `self-entered` marks.
   such as an operator-only signer or a separate account for the admiral. At
   that point the loader can verify a digest at no extra cost to the admiral.
 
-Cost (historical): at revision `79387b58957ddeb6f07b040c9e3b8826720988af`,
-`load` accepted positive entries in house catalog versions 1–3 as standing
-grants. An unapproved or edited grants file loaded then could take effect as
-standing authority; the audit entry and the operator's grants-file git history
-were the only after-the-fact evidence. The admiral accepted that risk.
+Cost: at revision `79387b58957ddeb6f07b040c9e3b8826720988af`, for house catalog
+versions 1–3 until standing grants were retired on 2026-12-13, `load` accepted
+positive entries as standing grants. An unapproved or edited grants file loaded
+then could take effect as standing authority; the audit entry and the
+operator's grants-file git history were the only after-the-fact evidence. The
+admiral accepted that risk.
 
 Current behavior: house catalogs refuse positive standing grants with
 `standing_grant_removed`; only explicit day grants added with `grant add` can
