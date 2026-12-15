@@ -2,7 +2,7 @@
 title: Seat procedures — Design
 owner: codex
 created_date: 2026-12-13
-updated_date: 2026-12-13
+updated_date: 2026-12-14
 status: Draft
 feature: seat-procedures
 doc_role: design
@@ -64,7 +64,7 @@ Validate and resolve the complete candidate catalog before an atomic apply: any 
 
 ## 5. Gates, recovery and handoff
 
-An incomplete `start` prevents readiness, not access to mail, recovery, reporting or the ability to supply evidence. A `no_steps` start introduces no new gate. A clean close requires all applicable closing obligations satisfied and the existing close checks; `no_steps` does not claim they were completed. Before a close can proceed with unresolved obligations, an authenticated actor must explicitly choose incomplete close and record a named handoff owner, reason, every unresolved item and its next action. Persist that handoff and an `incomplete` close outcome atomically with close; make it visible in `formation status` and retain it for the next shift. Waivers, unreadable sources, absent seats and partial evidence remain visible in the handoff and cannot silently become a clean close. Existing authority checks and grants remain in force for every action, including choosing an incomplete close.
+An incomplete `start` prevents readiness, not access to mail, recovery, reporting or the ability to supply evidence. A `no_steps` start introduces no new gate. A clean close requires all applicable closing obligations satisfied and the existing close checks; `no_steps` does not claim they were completed. Before a close can proceed with unresolved obligations, an authenticated actor must explicitly choose incomplete close and record a named handoff owner, reason, every unresolved item and its next action. A bound session is that actor. So is the terminal admiral when no opening chief keeps the room (`formation-scale` §3): its close opens the closing phase and records the handoff the same way, and every other check here still applies. Persist that handoff and an `incomplete` close outcome atomically with close; make it visible in `formation status` and retain it for the next shift. Waivers, unreadable sources, absent seats and partial evidence remain visible in the handoff and cannot silently become a clean close. Existing authority checks and grants remain in force for every action, including choosing an incomplete close.
 
 ## 6. External trials and verification
 

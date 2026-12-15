@@ -70,10 +70,24 @@ impl Shift {
 
     /// Run `args` as the admiral: a terminal call with no session and no seat named.
     fn admiral(&self, args: &[&str], input: &[u8]) {
+        let out = self.admiral_run(args, input);
+        assert!(out.status.success(), "{args:?}: {}", out.stderr);
+    }
+
+    /// The admiral's terminal call, whatever its outcome.
+    fn admiral_run(&self, args: &[&str], input: &[u8]) -> support::OnTerminal {
         let mut cmd = self.command(None);
         cmd.args(args);
-        let out = support::on_terminal_with_input(cmd, self.0.path(), input);
-        assert!(out.status.success(), "{args:?}: {}", out.stderr);
+        support::on_terminal_with_input(cmd, self.0.path(), input)
+    }
+
+    /// Run `args` as the admiral, which must be refused with `code`; returns the refusal's stderr.
+    fn admiral_refused(&self, args: &[&str], input: &[u8], code: &str) -> String {
+        let out = self.admiral_run(args, input);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {}", out.stderr);
+        let error: Value = serde_json::from_str(&out.stderr).unwrap();
+        assert_eq!(error["code"], code, "{args:?}: {error}");
+        out.stderr
     }
 
     fn join(&self, session: &str, seat: &str, room: &str) {
@@ -139,6 +153,67 @@ fn load(seat: &str) -> [&str; 6] {
 fn carry(room: &str) -> [&str; 7] {
     [
         "request", "carry", "--room", room, "--from", "trial", "--json",
+    ]
+}
+
+/// Two chiefs and the captain, with no chief on record as applying the roster.
+fn two_chief_roster() -> Value {
+    json!({
+        "version": 2,
+        "seats": [
+            {"name": "chief", "role": "chief", "host": "claude-desktop"},
+            {"name": "deputy", "role": "chief", "host": "claude-desktop"},
+            {"name": "captain", "role": "captain", "host": "codex-desktop",
+             "workspace": "site", "reports_to": "chief"}
+        ],
+        "routes": []
+    })
+}
+
+/// One closing duty on the captain's seat, which nothing has satisfied.
+fn closing_duty_catalog() -> Vec<u8> {
+    serde_json::to_vec(&json!({
+        "version": 3,
+        "procedure_steps": [
+            {"id": "handoff", "instructions": "Record the remaining work.",
+             "evidence": "self_report"}],
+        "procedures": [
+            {"role": "captain", "phase": "close", "scope": "seat", "steps": ["handoff"]}]
+    }))
+    .unwrap()
+}
+
+/// `trial` applied by the admiral from a terminal, so it has no opening chief: two chiefs and
+/// no chief on record. The admiral alone keeps it, and a closing duty applies.
+fn chiefless_shift() -> Shift {
+    let shift = Shift::new();
+    shift.admiral(
+        &["roster", "apply", "--room", "trial", "--json"],
+        &serde_json::to_vec(&two_chief_roster()).unwrap(),
+    );
+    shift.admiral(
+        &["house", "load", "--room", "trial"],
+        &closing_duty_catalog(),
+    );
+    shift
+}
+
+/// `roster close` that names `item` as the one unresolved duty, owed to `deputy`.
+fn incomplete_close<'a>(item: &'a str, action: &'a str) -> Vec<&'a str> {
+    vec![
+        "roster",
+        "close",
+        "--room",
+        "trial",
+        "--json",
+        "--handoff-owner",
+        "deputy",
+        "--handoff-reason",
+        "source outage",
+        "--unresolved",
+        item,
+        "--next-action",
+        action,
     ]
 }
 
@@ -370,4 +445,78 @@ fn request_carry_runs_for_one_session_keeping_both_rooms_or_the_admiral() {
     keep_room(&shift, "next-chief-session", "next");
     shift.admiral(&carry("next"), b"");
     assert_eq!(shift.requests("next")[0]["id"], id.as_str());
+}
+
+#[test]
+fn a_terminal_admiral_opens_closing_duties_when_no_chief_keeps_the_room() {
+    let shift = chiefless_shift();
+    let close = ["roster", "close", "--room", "trial", "--json"];
+
+    shift.refused(Some(CHIEF), &close, b"", REFUSED);
+    let message = shift.admiral_refused(&close, b"", "closing_duties_pending");
+    assert!(message.contains("captain/handoff"), "{message}");
+    assert!(!message.contains("chief/"), "{message}");
+    assert_eq!(room_closure(&shift), "active");
+    // The refusal opened the closing phase: the captain's close phase is `open`, not `no_steps`.
+    let status = trial_status(&shift);
+    let captain = status["procedures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["seat"] == "captain")
+        .unwrap();
+    assert_eq!(captain["close"]["state"], "open", "{captain}");
+}
+
+/// `trial`'s status as the chief sees it, which lists its procedures and handoff.
+fn trial_status(shift: &Shift) -> Value {
+    shift.ok(
+        None,
+        &[
+            "status", "--room", "trial", "--as", "chief", "--recent", "0", "--json",
+        ],
+        b"",
+    )
+}
+
+/// `trial`'s lifecycle status from `roster show`.
+fn room_closure(shift: &Shift) -> Value {
+    shift.ok(None, &["roster", "show", "trial", "--json"], b"")["status"].clone()
+}
+
+#[test]
+fn a_terminal_admiral_closes_incomplete_with_its_handoff_in_one_transaction() {
+    let shift = chiefless_shift();
+    let room_status = || room_closure(&shift);
+
+    // A handoff that does not name every pending duty, or names one blank, is refused whole.
+    let missing = incomplete_close("captain/other", "rerun the check");
+    shift.admiral_refused(&missing, b"", "handoff_mismatch");
+    let blank = incomplete_close("captain/handoff", "   ");
+    shift.admiral_refused(&blank, b"", "handoff_mismatch");
+    assert_eq!(room_status(), "active");
+    assert_eq!(trial_status(&shift)["handoff"], Value::Null);
+
+    // Room authority is unchanged: a chief that does not keep the room is refused with the
+    // handoff too, so the admiral is the only one who can close.
+    let close = incomplete_close("captain/handoff", "rerun the check");
+    shift.refused(Some(CHIEF), &close, b"", REFUSED);
+    shift.refused(Some(CAPTAIN), &close, b"", REFUSED);
+    assert_eq!(room_status(), "active");
+
+    let out = shift.admiral_run(&close, b"");
+    assert!(out.status.success(), "{}", out.stderr);
+    let closed: Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(closed["closed_by"], "admiral");
+    assert_eq!(closed["outcome"], "incomplete");
+    assert_eq!(closed["handoff_owner"], "deputy");
+    assert_eq!(closed["unresolved"], 1);
+    assert_eq!(room_status(), "closed");
+    let handoff = trial_status(&shift)["handoff"].clone();
+    assert_eq!(handoff["owner"], "deputy", "{handoff}");
+    assert_eq!(
+        handoff["unresolved_items"].as_array().unwrap().len(),
+        1,
+        "{handoff}"
+    );
 }

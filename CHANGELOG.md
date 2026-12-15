@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed and fixed
+
+- The terminal admiral can close a room with closing duties when no opening chief keeps it. Its `formation roster close` now opens the closing phase, lists the pending duties in `closing_duties_pending`, and records an incomplete-close handoff with the close, where it refused with `procedure_refused` before.
+
 ## 0.5.0 - 2026-12-14
 
 Shifts can now track opening, standing and closing seat procedures in a version 3 house

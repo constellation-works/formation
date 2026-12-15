@@ -158,7 +158,13 @@ pub(super) fn close(
                 )?;
                 seat
             };
-            let authenticated = matches!(mail.caller, composition::Caller::Session(_));
+            // The terminal admiral has no session to bind. Room authority has already admitted it
+            // above as the room's fallback keeper, so the procedure gate treats its call as
+            // authenticated. Duty and handoff checks still run in `procedure::close`.
+            let authenticated = matches!(
+                mail.caller,
+                composition::Caller::Session(_) | composition::Caller::Admiral
+            );
             let now = (ctx.clock)();
             Ok(
                 crate::app::procedure::close(tx, &seat, authenticated, now, handoff)?
