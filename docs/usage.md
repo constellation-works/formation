@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the chief, 
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-13
+updated_date: 2026-12-14
 last_validated: 2026-12-13
 ---
 
@@ -276,7 +276,7 @@ A house catalog of version 3 can give each role **startup** and **closing duties
 
 Run the writes from the seat's own session. Add `--phase` or `--workspace` when a step names more than one open duty. Only the outcome a duty requires satisfies it: `reported` for `self_report`, `verified` for `independent_reader` or `peer_review`. A reviewer must be a different joined seat. Blocks, waivers and reader failures stay unsatisfied. `verify --reader` asks the step's registered reader; this build registers none, so it is refused.
 
-When closing duties apply, the first `roster close` from the opening chief's session opens them. A clean close needs every closing duty satisfied; otherwise `closing_duties_pending` lists each unresolved item as `SEAT/STEP` or `SEAT/WORKSPACE/STEP`; an assigned-workspace duty without an assignment is `SEAT/@missing-workspace/STEP`. To close anyway, name an owner, a reason and a next action for every listed item. The handoff and the `incomplete` close outcome are recorded together, and `formation status` keeps showing them.
+When closing duties apply, the first `roster close` from the opening chief's session opens them, and so does the admiral's terminal close when the room has no opening chief. A clean close needs every closing duty satisfied; otherwise `closing_duties_pending` lists each unresolved item as `SEAT/STEP` or `SEAT/WORKSPACE/STEP`; an assigned-workspace duty without an assignment is `SEAT/@missing-workspace/STEP`. To close anyway, name an owner, a reason and a next action for every listed item. The handoff and the `incomplete` close outcome are recorded together, and `formation status` keeps showing them.
 
 ```sh
 formation procedure list --phase close
