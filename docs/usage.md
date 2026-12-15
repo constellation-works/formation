@@ -140,7 +140,9 @@ When a room has more than one chief, `request list` adds a `CHIEF` column after 
 formation request list --waiting admiral --chief 0-chief-web
 ```
 
-`formation request carry --from <room>` copies open requests from an earlier room into the new room, keeping each ID and history. It runs from a terminal, or from one session that is the opening chief of both rooms, each judged by that session's own seat in it. A session with no seat in the earlier room, or another seat there, is refused, even under the same seat name or with `--as` naming the chief: inside a session the recorded binding decides, and `--as` changes nothing.
+`formation request carry --from <room>` copies open requests from an earlier room into the new room, keeping each ID and history. It runs from a terminal, or from one session that is the opening chief of both rooms, each judged by that session's own seat in it.
+
+A session with no seat in the earlier room, or another seat there, is refused, even under the same seat name or with `--as` naming the chief: inside a session the recorded binding decides, and `--as` changes nothing.
 
 | Request in earlier room | What `request carry` does |
 | --- | --- |
