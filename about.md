@@ -1,7 +1,7 @@
 ---
 type: about
 created_date: 2026-11-24
-updated_date: 2026-12-12
+updated_date: 2026-12-15
 codebase: formation
 owner: daniel
 tier: core
@@ -9,7 +9,7 @@ summary: Standalone shift coordination plugin for Claude and Codex desktop sessi
 status: active
 stack: Rust
 gate: pr
-standards: STD-01,STD-02,STD-03,STD-04,STD-05,STD-06,STD-08,STD-09,STD-11,STD-12,STD-16
+standards: STD-01,STD-02,STD-03,STD-04,STD-05,STD-06,STD-09,STD-11,STD-12,STD-16
 agents: "—"
 ---
 
