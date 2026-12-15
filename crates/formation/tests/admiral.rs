@@ -18,6 +18,82 @@ use support::admiral::{
 };
 
 #[test]
+fn terminal_close_audits_writes_and_preserves_closed_lookups() {
+    for handoff_command in ["roster", "procedure"] {
+        let home = Home::new();
+        home.apply_roster("trial");
+        let catalog = json!({"version": 3,
+            "procedure_steps": [{"id": "handoff", "instructions": "Record work.",
+                "evidence": "self_report"}],
+            "procedures": [{"role": "captain", "phase": "close", "scope": "seat",
+                "steps": ["handoff"]}]});
+        let mut command = home.command(Some(CHIEF));
+        command.args(["house", "load", "--room", "trial"]);
+        let loaded = support::output_with_input(
+            &mut command,
+            home.database().parent().unwrap(),
+            &serde_json::to_vec(&catalog).unwrap(),
+        );
+        assert!(loaded.status.success(), "{loaded:?}");
+
+        let failed = home.terminal_cmd(None, &["roster", "close", "--room", "trial", "--json"]);
+        terminal_refused(&failed, "closing_duties_pending");
+        let event = home.audit().pop().unwrap();
+        assert_eq!(event["command"], "roster close");
+        assert_eq!(event["caller"], "admiral");
+        assert_eq!(event["terminal"], true);
+        assert_eq!(event["status"], "failure");
+        assert_eq!(event["error_code"], "closing_duties_pending");
+
+        let verb = if handoff_command == "roster" {
+            "close"
+        } else {
+            "handoff"
+        };
+        let args = [
+            handoff_command,
+            verb,
+            "--room",
+            "trial",
+            "--json",
+            "--handoff-owner",
+            "next",
+            "--handoff-reason",
+            "outage",
+            "--unresolved",
+            "captain/handoff",
+            "--next-action",
+            "finish work",
+        ];
+        let closed = home.terminal_cmd(None, &args);
+        assert_eq!(json_of(&closed)["outcome"], "incomplete");
+        let event = home.audit().pop().unwrap();
+        assert_eq!(event["command"], "roster close");
+        assert_eq!(event["caller"], "admiral");
+        assert_eq!(event["terminal"], true);
+        assert_eq!(event["status"], "success");
+        json_of(&home.terminal_cmd(None, &args));
+        json_of(&home.terminal_cmd(None, &["roster", "close", "--room", "trial", "--json"]));
+        let before = home.snapshot();
+        json_of(&home.terminal_cmd(None, &args));
+        json_of(&home.terminal_cmd(None, &["roster", "close", "--room", "trial", "--json"]));
+        home.assert_unchanged(&before);
+    }
+    let home = Home::new();
+    home.close_room("trial");
+    let event = home.audit().pop().unwrap();
+    assert_eq!(
+        (
+            event["command"].as_str(),
+            event["caller"].as_str(),
+            event["status"].as_str()
+        ),
+        (Some("roster close"), Some("admiral"), Some("success"))
+    );
+    assert_eq!(event["terminal"], true);
+}
+
+#[test]
 fn a_terminal_call_with_no_session_is_the_admiral_and_the_audit_says_so() {
     let home = Home::new();
     let inbox = json_of(&home.terminal(None, &["inbox"]));

@@ -86,6 +86,7 @@ pub(crate) fn exec<A: App, R>(
         actor: env.actor.as_deref(),
         cwd: env.cwd.as_deref(),
         clock: time::OffsetDateTime::now_utc,
+        audit_write: std::cell::Cell::new(true),
     };
     let mut guard = ctx.mail.as_ref().and_then(|mail| {
         let action = if matches!(mail.caller, Caller::Admiral) {
@@ -97,7 +98,11 @@ pub(crate) fn exec<A: App, R>(
     });
     let result = A::run(&ctx, cmd);
     if let Some(guard) = &mut guard {
-        guard.record(result.as_ref().map(A::target).map_err(Error::code));
+        if ctx.audit_write.get() {
+            guard.record(result.as_ref().map(A::target).map_err(Error::code));
+        } else {
+            guard.cancel();
+        }
     }
     finish(result)
 }

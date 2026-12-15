@@ -21,6 +21,7 @@ pub(crate) struct Ctx<'a> {
     pub(crate) actor: Option<&'a str>,
     pub(crate) cwd: Option<&'a std::path::Path>,
     pub(crate) clock: fn() -> time::OffsetDateTime,
+    pub(crate) audit_write: std::cell::Cell<bool>,
 }
 
 impl Ctx<'_> {
