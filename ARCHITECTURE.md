@@ -2,7 +2,7 @@
 type: architecture
 summary: Crate layering, the component dependency table and links to Formation's architecture pages.
 created_date: 2026-11-24
-updated_date: 2026-12-12
+updated_date: 2026-12-14
 ---
 
 # Formation architecture
