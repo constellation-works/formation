@@ -211,12 +211,13 @@ fn installed() -> (TempRoot, PathBuf) {
     (root, binary)
 }
 
+/// Run `cmd` to completion under the fixture owner's deadline, output cap and reaping.
+fn bounded(cmd: &mut std::process::Command) -> std::process::Output {
+    SpawnedChild::spawn(cmd).wait_within(Duration::from_secs(10))
+}
+
 fn update(root: &TempRoot, binary: &Path, args: &[&str]) -> std::process::Output {
-    root.command(binary)
-        .arg("update")
-        .args(args)
-        .output()
-        .unwrap()
+    bounded(root.command(binary).arg("update").args(args))
 }
 
 /// `--check` with an exact version reports without changing anything.
@@ -437,14 +438,13 @@ fn update_rejects_malformed_version_as_usage() {
         let (root, binary) = installed();
         let built = std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap();
         std::fs::write(root.home().join("offline"), b"").unwrap();
-        let output = root
-            .command(&binary)
-            .env("FORMATION_FORMAT", "human")
-            .arg("update")
-            .arg("--version")
-            .arg(raw)
-            .output()
-            .unwrap();
+        let output = bounded(
+            root.command(&binary)
+                .env("FORMATION_FORMAT", "human")
+                .arg("update")
+                .arg("--version")
+                .arg(raw),
+        );
         assert_eq!(output.status.code(), Some(2), "{raw:?}: {output:?}");
         assert!(output.stdout.is_empty(), "{raw:?}: {output:?}");
         let stderr = String::from_utf8(output.stderr).unwrap();
@@ -554,11 +554,7 @@ fn update_replaces_a_release_binary_and_converges_init() {
     let claude = root.home().join(".claude");
     std::fs::create_dir(&claude).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let init = root
-        .command(&binary)
-        .args(["init", "--json"])
-        .output()
-        .unwrap();
+    let init = bounded(root.command(&binary).args(["init", "--json"]));
     assert!(init.status.success(), "{init:?}");
     release(
         &root.home(),
@@ -581,18 +577,14 @@ fn update_reports_skipped_and_refreshed_providers() {
     for mixed in [false, true] {
         for json in [false, true] {
             let (root, binary) = installed();
-            let init = root
-                .command(&binary)
-                .args([
-                    "init",
-                    "--provider",
-                    "claude",
-                    "--provider",
-                    "codex",
-                    "--json",
-                ])
-                .output()
-                .unwrap();
+            let init = bounded(root.command(&binary).args([
+                "init",
+                "--provider",
+                "claude",
+                "--provider",
+                "codex",
+                "--json",
+            ]));
             assert!(init.status.success(), "{init:?}");
             let plugins = root.home().join(".claude/plugins/installed_plugins.json");
             std::fs::create_dir_all(plugins.parent().unwrap()).unwrap();
@@ -1087,11 +1079,10 @@ fn update_replaces_a_verified_npm_binary_without_running_package_code() {
     let claude = root.home().join(".claude");
     std::fs::create_dir(&claude).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let init = root
-        .command(&binary)
-        .args(["init", "--provider", "claude", "--json"])
-        .output()
-        .unwrap();
+    let init = bounded(
+        root.command(&binary)
+            .args(["init", "--provider", "claude", "--json"]),
+    );
     assert!(init.status.success(), "{init:?}");
     release(
         &root.home(),

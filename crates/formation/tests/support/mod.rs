@@ -28,9 +28,13 @@ impl SpawnedChild {
     }
 
     fn spawn_with_stdin(cmd: &mut Command, stdin: Stdio) -> Self {
+        Self::spawn_with_stdio(cmd, stdin, Stdio::piped())
+    }
+
+    fn spawn_with_stdio(cmd: &mut Command, stdin: Stdio, stdout: Stdio) -> Self {
         let child = cmd
             .stdin(stdin)
-            .stdout(Stdio::piped())
+            .stdout(stdout)
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
@@ -84,12 +88,41 @@ impl SpawnedChild {
     }
 
     #[cfg(unix)]
+    pub(crate) fn wait_within(self, timeout: Duration) -> Output {
+        self.collect(None, timeout)
+    }
+
+    #[cfg(not(unix))]
     pub(crate) fn wait_within(mut self, timeout: Duration) -> Output {
+        let start = Instant::now();
+        loop {
+            if self.0.as_mut().unwrap().try_wait().unwrap().is_some() {
+                return self.0.take().unwrap().wait_with_output().unwrap();
+            }
+            assert!(
+                start.elapsed() < timeout,
+                "child did not exit within {timeout:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Wait for the child and drain its pipes until `timeout`, reaping it on any failure.
+    ///
+    /// `terminal` is the controlling side of a pseudo-terminal the child's stdout was set to. It
+    /// is read in place of the stdout pipe, and an `EIO` read there is the end of the stream,
+    /// because the child's side has closed.
+    #[cfg(unix)]
+    fn collect(mut self, terminal: Option<std::fs::File>, timeout: Duration) -> Output {
         use std::io::Read;
         use std::os::fd::AsRawFd;
 
         let child = self.0.as_mut().unwrap();
-        let mut stdout = child.stdout.take().unwrap();
+        let on_terminal = terminal.is_some();
+        let mut stdout = match terminal {
+            Some(master) => master,
+            None => std::fs::File::from(std::os::fd::OwnedFd::from(child.stdout.take().unwrap())),
+        };
         let mut stderr = child.stderr.take().unwrap();
         for fd in [stdout.as_raw_fd(), stderr.as_raw_fd()] {
             // SAFETY: these descriptors belong to the live child pipes.
@@ -144,6 +177,14 @@ impl SpawnedChild {
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
                         Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                        // A terminal reports a closed child side as `EIO` rather than end of file.
+                        Err(error)
+                            if on_terminal
+                                && name == "stdout"
+                                && error.raw_os_error() == Some(libc::EIO) =>
+                        {
+                            *open = false;
+                        }
                         Err(error) => panic!("read child output: {error}"),
                     }
                 }
@@ -169,21 +210,6 @@ impl SpawnedChild {
             if !progressed {
                 std::thread::sleep(Duration::from_millis(2));
             }
-        }
-    }
-
-    #[cfg(not(unix))]
-    pub(crate) fn wait_within(mut self, timeout: Duration) -> Output {
-        let start = Instant::now();
-        loop {
-            if self.0.as_mut().unwrap().try_wait().unwrap().is_some() {
-                return self.0.take().unwrap().wait_with_output().unwrap();
-            }
-            assert!(
-                start.elapsed() < timeout,
-                "child did not exit within {timeout:?}"
-            );
-            std::thread::sleep(Duration::from_millis(20));
         }
     }
 }
@@ -270,7 +296,6 @@ pub(crate) fn on_terminal_with_input(
 
 #[cfg(unix)]
 fn on_terminal_from(mut cmd: Command, columns: u16, stdin: Stdio) -> OnTerminal {
-    use std::io::Read;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     let (mut master, mut slave) = (-1, -1);
     // SAFETY: both out-pointers are valid and the optional arguments may be null.
@@ -295,27 +320,15 @@ fn on_terminal_from(mut cmd: Command, columns: u16, stdin: Stdio) -> OnTerminal 
     // SAFETY: `slave` is an open terminal, and `size` outlives the call that reads it.
     let resized = unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, &raw const size) };
     assert_eq!(resized, 0, "{}", std::io::Error::last_os_error());
-    let child = cmd
-        .stdin(stdin)
-        .stdout(Stdio::from(slave))
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    // The command still holds the child's end of the terminal. Dropping it lets the read below end.
+    let child = SpawnedChild::spawn_with_stdio(&mut cmd, stdin, Stdio::from(slave));
+    // The command still holds the child's end of the terminal. Dropping it lets the read end.
     drop(cmd);
-    let mut terminal = std::fs::File::from(master);
-    let mut bytes = Vec::new();
-    let mut chunk = [0_u8; 4096];
-    loop {
-        match terminal.read(&mut chunk) {
-            Ok(0) | Err(_) => break,
-            Ok(count) => bytes.extend_from_slice(&chunk[..count]),
-        }
-    }
-    let output = child.wait_with_output().unwrap();
+    let output = child.collect(Some(std::fs::File::from(master)), Duration::from_secs(10));
     OnTerminal {
         status: output.status,
-        stdout: String::from_utf8(bytes).unwrap().replace("\r\n", "\n"),
+        stdout: String::from_utf8(output.stdout)
+            .unwrap()
+            .replace("\r\n", "\n"),
         stderr: String::from_utf8(output.stderr).unwrap(),
     }
 }

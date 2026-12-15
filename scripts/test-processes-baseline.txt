@@ -23,5 +23,4 @@ script.rs 15
 support/admiral.rs 7
 # support/process_guard.rs: the non-Linux `ps` probe that reads a PID's start time.
 support/process_guard.rs 1
-update.rs 5
 watch.rs 12
