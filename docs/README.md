@@ -9,6 +9,8 @@ updated_date: 2026-12-14
 
 Find the Formation page you need by subject below.
 
+Visit the [Formation project website](https://formation.constellation-works.com) for the published usage guide.
+
 ## Installing and updating
 
 - [Install and update](usage.md#plugin-package): install the skill and hooks, or update an installation.

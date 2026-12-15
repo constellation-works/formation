@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the chief, 
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-15
+updated_date: 2026-12-14
 last_validated: 2026-12-13
 ---
 
@@ -15,6 +15,8 @@ You run a shift by opening a chat with the chief, typing the workspaces you want
 A **shift** is a period of coordinated work across one or more **workspaces** (projects tracked by [Orbit](https://github.com/constellation-works/orbit)). You act as the **admiral** (the human operator), while the **chief** (`0-chief`, the chat you start in) staffs a **captain** (`<workspace>-0-capt`) per workspace.
 
 See [Your first shift](first-shift.md) for the full walk-through before your first run. Run `formation <command> --help` for every flag, or read the [Formation skill](../plugin/skills/formation/SKILL.md) for what the agents run.
+
+For other Formation topics, see the [documentation map](https://github.com/constellation-works/formation/blob/agent-main/docs/README.md).
 
 **On this page**
 
