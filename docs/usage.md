@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the chief, 
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-14
+updated_date: 2026-12-15
 last_validated: 2026-12-13
 ---
 
@@ -418,7 +418,11 @@ A run that reports rather than replaces exits `0` and prints the command to run 
 
 The rename is the publication point. An error before it leaves the installed executable as it was: this run publishes nothing and tries to remove its staged download. `update_conflict` leaves the executable as found, which may be a competing update's replacement or no file. Every error skips the skill and hook refresh.
 
-If the parent-directory sync after the rename fails, `formation update` exits nonzero, but the new executable is already at the path, and whether it survives a crash is unconfirmed. Rerun `formation update` with the same arguments: the new executable already reports the target version, so the run skips the download and finishes the refresh. The replacement takes the advisory lock `.formation.update.lock` beside the executable; the lock file stays after the update.
+If the parent-directory sync after the rename fails, `formation update` exits nonzero, but the new executable is already at the path, and whether it survives a crash is unconfirmed. Rerun `formation update` with the same arguments to attempt the skill and hook refresh.
+
+When the installed executable still reports the requested target, the rerun keeps it in place without downloading it again. Without `--version` the rerun resolves the newest release again, so it replaces the executable when a newer release has appeared since.
+
+The refresh is only attempted: check the update report and the table below. An unreadable init receipt leaves convergence pending, no recorded providers means nothing is refreshed, and the new binary's `formation init` can still fail, leaving hooks as the previous `init` wrote them. The replacement takes the advisory lock `.formation.update.lock` beside the executable; the lock file stays after the update.
 
 `--check` reports `would_replace` once both signed checksums verify, or `target_unverified` if the target has no signed checksum for this platform; it leaves the installation unchanged.
 
