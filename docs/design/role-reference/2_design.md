@@ -2,7 +2,7 @@
 title: Formation — Role references design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-10
+updated_date: 2026-12-14
 status: Accepted
 feature: role-reference
 doc_role: design
@@ -151,7 +151,7 @@ An operator's own choices are not the product's: which model each rank runs on, 
 
 - **A house file holds them.** It is one document in the operator's own repository.
 - **The instruction file names it.** When the instruction file of the checkout the chief runs in names a Formation house file, the chief reads it after this skill and writes its path on every seat card.
-- **Order.** The admiral's current words, then the house file, then this skill's defaults. A house file changes models, names, line-ups and who the admiral has given a standing grant. Like a brief, it is a record of the admiral's choices and not a source of new authority.
+- **Order.** The admiral's current words, then the house file, then this skill's defaults. The house file holds settings such as models, names and line-ups; its authority entries are standing withholds and custom classes held by `admiral` or `nobody`. Positive grants and rank holders on custom classes are refused with `standing_grant_removed`; use `formation grant add` for explicit day grants. See the [day-grant guidance](../delegated-authority/2_design.md#grants) and [standing-withhold guidance](../../usage.md#standing-restrictions-and-house-rules). Like a brief, it is a record of the admiral's choices and not a source of new standing authority.
 
 The second copy of the skill is retired by placing every rule it holds: in a role file, in a shared reference, in the house file, or dropped with the reason. The placement is one table on the task that does it. Its "not yet verified" list is design material and moves to [the vision doc](../0-formation/3_vision.md).
 
