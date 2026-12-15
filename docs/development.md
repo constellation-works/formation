@@ -4,7 +4,7 @@ summary: The one command to run before handoff, and what to run after a change t
 reader: a contributor who is about to hand off a change to Formation
 question: what must I run before handoff, and what else does my kind of change need?
 created_date: 2026-11-24
-updated_date: 2026-12-13
+updated_date: 2026-12-14
 last_validated: 2026-12-12
 ---
 
@@ -98,7 +98,7 @@ Request routing decides which seat a request goes to. Its table in the [delegate
 
 ## After a change to docs
 
-Every Markdown file in `docs/` and at the repository root, apart from the README and the agent files, opens with YAML frontmatter carrying `type` and a one-sentence `summary`. For each kind of edit, do what its row says:
+Every Markdown file in `docs/` and at the repository root, apart from the README, the agent files, `CHANGELOG.md`, the generated `docs/design/FEATURES.md`, the feature folders and templates under `docs/design/`, and the vendored `docs/standards/`, opens with YAML frontmatter carrying `type` and a one-sentence `summary`. For each kind of edit, do what its row says:
 
 | Edit | What to do |
 | --- | --- |
