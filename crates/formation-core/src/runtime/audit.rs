@@ -44,6 +44,7 @@ pub(super) struct AuditGuard<'a> {
     event: AuditEvent,
     on_success: BTreeMap<String, AuditInput>,
     start: Instant,
+    cancelled: bool,
 }
 
 impl<'a> AuditGuard<'a> {
@@ -54,6 +55,7 @@ impl<'a> AuditGuard<'a> {
             event: event(ctx, action, (ctx.clock)()),
             on_success,
             start: Instant::now(),
+            cancelled: false,
         }
     }
 
@@ -69,10 +71,17 @@ impl<'a> AuditGuard<'a> {
             Err(code) => self.event.error_code = Some(code.into()),
         }
     }
+
+    pub(super) fn cancel(&mut self) {
+        self.cancelled = true;
+    }
 }
 
 impl Drop for AuditGuard<'_> {
     fn drop(&mut self) {
+        if self.cancelled {
+            return;
+        }
         self.event.duration_ms = duration_ms(self.start);
         if let Err(err) = self.store.write(|tx| tx.audit().append(&self.event)) {
             tracing::warn!(error=%err,"could not record Formation audit event");

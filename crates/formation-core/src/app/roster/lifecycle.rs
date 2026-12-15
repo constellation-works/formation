@@ -130,6 +130,7 @@ pub(super) fn close(
     ctx: &Ctx<'_>,
     handoff: Option<&crate::app::procedure::Handoff>,
 ) -> Result<Close, Error> {
+    ctx.audit_write.set(false);
     let mail = ctx.mail()?;
     // A prior close can be reported without opening a writer. The transaction
     // rechecks the stamp when a strict snapshot is unavailable or still active.
@@ -142,6 +143,7 @@ pub(super) fn close(
             if let Some(stamp) = tx.closure()? {
                 return Ok(Ok(stamp));
             }
+            ctx.audit_write.set(true);
             let seat = if matches!(mail.caller, composition::Caller::Admiral) {
                 ADMIRAL.to_owned()
             } else {

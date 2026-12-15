@@ -124,6 +124,17 @@ impl App for Roster {
         }
     }
 
+    fn admiral_audit(cmd: &Command) -> Option<AuditAction> {
+        match cmd {
+            Command::Close | Command::CloseIncomplete(_) => {
+                Some(AuditAction::new("roster close", []))
+            }
+            Command::Check(_) | Command::Apply(_) | Command::Show | Command::List(_) => {
+                Self::audit(cmd)
+            }
+        }
+    }
+
     fn run(ctx: &Ctx<'_>, cmd: Command) -> Result<Outcome, cw_base::Error> {
         match cmd {
             Command::Check(bytes) => decode(&bytes).map(|(_, summary)| Outcome::Summary(summary)),
