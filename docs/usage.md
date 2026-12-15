@@ -397,11 +397,13 @@ Run `formation update`, or `formation update --check` to preview changes without
 
 A version change downloads the release binary and swaps the executable in place. It uses `curl` and `openssl`: before trusting any checksum, it verifies the release's signed checksum list (`formation-checksums.txt` and its `.sig`) against the Formation key built into the binary. The running binary must match its own version's signed SHA-256, and the download must match the target's, before the rename; nothing downloaded runs before it verifies. After the new binary is in place, it runs the new binary's `formation init` for the providers that an earlier `init` recorded.
 
-An install from `@orbit-tools/formation` is updated the same way, and `update` never runs npm or any other package-registry code. It replaces only the package's `binaries/formation`, so an npm install needs `curl` and `openssl` too. The package's `package.json`, wrapper and installer script stay at the installed package version, so `npm ls -g` still shows that version after `formation update`, while `formation --version` shows the new one. To move the package itself, run `npm install -g @orbit-tools/formation@<version>` yourself.
+An install from `@orbit-tools/formation` is updated the same way, and `update` never runs npm or any other package-registry code. It replaces only the package's `binaries/formation`, so an npm install needs `curl` and `openssl` too. The replacement also uses the advisory lock `binaries/.formation.update.lock`, which is not package content and stays after the update.
+
+The package's `package.json`, wrapper and installer script are preserved at the installed package version, so `npm ls -g` still shows that version after `formation update`, while `formation --version` shows the new one. To move the package itself, run `npm install -g @orbit-tools/formation@<version>` yourself.
 
 Without `--version`, it installs the newest release and never moves a newer build back. A build newer than the latest release exits `0` with `already at <current>` and prints no command. With `--version <X.Y.Z>`, it installs that exact signed release, even an older one, on an npm or release install. It never replaces a local checkout build.
 
-A run that reports rather than replaces exits `0` and prints the command to run instead. That covers a binary that is not its version's signed release, or whose owner cannot be checked: a local checkout build, a binary changed since it was installed, a binary from a release with no signed checksum list, or an exact-version run without `curl`. The printed command verifies the signed checksum list with `openssl` before it installs the target into the binary's own directory, which for an npm install is the package's `binaries` directory. Other errors exit nonzero on stderr, print no install command and leave the installed binary in place:
+A run that reports rather than replaces exits `0` and prints the command to run instead. That covers a binary that is not its version's signed release, or whose owner cannot be checked: a local checkout build, a binary changed since it was installed, a binary from a release with no signed checksum list, or an exact-version run without `curl`. The printed command verifies the signed checksum list with `openssl` before it installs the target into the binary's own directory, which for an npm install is the package's `binaries` directory. Other errors exit nonzero on stderr and print no install command:
 
 | Code | Cause |
 | --- | --- |
@@ -409,9 +411,14 @@ A run that reports rather than replaces exits `0` and prints the command to run 
 | `update_checksum` | The signed list has a malformed entry for this platform, or the download does not match the signed SHA-256 |
 | `update_resolve` | The target release has no signed checksum for this platform, or no release could be resolved |
 | `update_download` | A release file could not be fetched |
-| `update_conflict` | The executable changed during the update; it is left as found |
+| `update_lock` | Another update holds the lock beside the executable past the wait, or the lock file is a link, not a regular file, or not private to you |
+| `update_conflict` | The executable changed or went missing during the update; this run left it as found |
 | `update_curl` | `curl` is not on `PATH` and no `--version` names the target |
 | `update_platform` | No Formation release is built for this platform |
+
+The rename is the publication point. An error before it leaves the installed executable as it was: this run publishes nothing and tries to remove its staged download. `update_conflict` leaves the executable as found, which may be a competing update's replacement or no file. Every error skips the skill and hook refresh.
+
+If the parent-directory sync after the rename fails, `formation update` exits nonzero, but the new executable is already at the path, and whether it survives a crash is unconfirmed. Rerun `formation update` with the same arguments: the new executable already reports the target version, so the run skips the download and finishes the refresh. The replacement takes the advisory lock `.formation.update.lock` beside the executable; the lock file stays after the update.
 
 `--check` reports `would_replace` once both signed checksums verify, or `target_unverified` if the target has no signed checksum for this platform; it leaves the installation unchanged.
 
