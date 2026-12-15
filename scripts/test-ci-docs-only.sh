@@ -164,6 +164,32 @@ linux = job_block(text, "linux")
 if not any(re.fullmatch(r"    needs: changes", l) for l in linux):
     sys.exit("Linux needs the scope result to select its documentation gate")
 
+# STD-04 R32: the docs-only gate keeps general policy checks without compiling.
+# The linux DOCS_ONLY step must run scripts/check-private-task-ids.sh, which
+# needs only git and sh, so a prose-only PR or agent-main push carrying a
+# private ORB- ID still fails hosted CI the way `make structure` fails locally.
+def docs_only_runs(block):
+    runs = []
+    start = None
+    for i, line in enumerate(block):
+        if re.match(r"      - ", line):
+            if start is not None and any("DOCS_ONLY" in l and "'true'" in l for l in block[start:i]):
+                runs.append("\n".join(block[start:i]))
+            start = i
+    if start is not None and any("DOCS_ONLY" in l and "'true'" in l for l in block[start:]):
+        runs.append("\n".join(block[start:]))
+    return runs
+
+docs_only_steps = docs_only_runs(linux)
+if not docs_only_steps:
+    sys.exit("linux job has no DOCS_ONLY gate")
+if not any("check-private-task-ids" in step for step in docs_only_steps):
+    sys.exit("docs-only gate must run scripts/check-private-task-ids.sh (STD-04 R32)")
+private_check = open(os.path.join(sys.argv[3], "scripts/check-private-task-ids.sh"), encoding="utf-8").read()
+if re.search(r"\bcargo\b|\brustc\b|\bnextest\b|\bnpm\b|\bnode\b", private_check):
+    sys.exit("private task ID check must not require compilation")
+print("ci docs-only gate keeps the private task ID check without compilation")
+
 # (detector result, portable output, workflow cancelled, macOS runs, case)
 cases = [
     ("success", "true", False, False, "successful detector, docs only: skipped"),
