@@ -2,7 +2,7 @@
 title: Formation decisions
 owner: codex
 created_date: 2026-11-24
-updated_date: 2026-12-15
+updated_date: 2026-12-14
 status: Draft
 feature: 0-formation
 doc_role: decisions
@@ -297,7 +297,7 @@ is the count of deviations recorded here.
 
 **Code anchors:** `crates/formation-core/src/app/grant/load.rs::load` at
 revision `79387b58957ddeb6f07b040c9e3b8826720988af` (historical: house catalog
-versions 1–3, until standing grants were retired on 2026-12-13).
+versions 1–3, until standing grants were retired on 2026-12-14).
 
 **Principles:** CP-1 over CP-2: without a verifiable caller, a digest would offer false assurance as an approval safeguard.
 
@@ -336,7 +336,7 @@ keep their `source` and `self-entered` marks.
   that point the loader can verify a digest at no extra cost to the admiral.
 
 Cost: at revision `79387b58957ddeb6f07b040c9e3b8826720988af`, for house catalog
-versions 1–3 until standing grants were retired on 2026-12-13, `load` accepted
+versions 1–3 until standing grants were retired on 2026-12-14, `load` accepted
 positive entries as standing grants. An unapproved or edited grants file loaded
 then could take effect as standing authority. `load`
 (`crates/formation-core/src/app/grant/load.rs:161–179`) inserted room rows
@@ -365,7 +365,7 @@ covers the refusal for catalog versions 1–3.
 The previous decision allowed a catalog diff to authorize persistent grants without
 a verified approval digest. The alternative was to keep that exception until the
 caller identity the previous decision named, an operator-only signer or a separate
-account for the admiral, existed. That exception ended on 2026-12-13.
+account for the admiral, existed. That exception ended on 2026-12-14.
 
 ### Decision
 
