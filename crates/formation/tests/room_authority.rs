@@ -434,6 +434,48 @@ fn request_carry_judges_each_room_by_the_callers_own_seat_there() {
 }
 
 #[test]
+fn request_carry_judges_a_session_by_its_binding_whatever_seat_the_call_names() {
+    let (shift, id) = shift_with_open_request();
+
+    // Each session keeps its own destination as `chief`, but `trial` binds it to another seat or
+    // to none. Naming `chief` with `--as` must not lend it the seat it does not hold in `trial`.
+    keep_room(&shift, CAPTAIN, "third");
+    keep_room(&shift, STRAY, "fourth");
+    keep_room(&shift, "next-chief-session", "next");
+
+    let mut denials = Vec::new();
+    for (session, room) in [
+        (CAPTAIN, "third"),
+        (STRAY, "fourth"),
+        ("next-chief-session", "next"),
+    ] {
+        let args = [
+            "request", "carry", "--room", room, "--from", "trial", "--as", "chief", "--json",
+        ];
+        let denied = shift.refused(Some(session), &args, b"", REFUSED);
+        let message = String::from_utf8(denied.stderr).unwrap();
+        for detail in [id.as_str(), "Share the cache?", "`chief`", "stray"] {
+            assert!(!message.contains(detail), "{room}: {message}");
+        }
+        assert_eq!(shift.requests(room), json!([]), "{room}");
+        denials.push(message);
+    }
+    assert!(
+        denials.windows(2).all(|pair| pair[0] == pair[1]),
+        "{denials:?}"
+    );
+
+    // The binding also grants: the chief session carries though the call names the captain.
+    keep_room(&shift, CHIEF, "both");
+    let args = [
+        "request", "carry", "--room", "both", "--from", "trial", "--as", "captain", "--json",
+    ];
+    let carried = shift.ok(Some(CHIEF), &args, b"");
+    assert_eq!(carried[0]["id"], id.as_str());
+    assert_eq!(shift.requests("both")[0]["id"], id.as_str());
+}
+
+#[test]
 fn request_carry_runs_for_one_session_keeping_both_rooms_or_the_admiral() {
     let (shift, id) = shift_with_open_request();
 
