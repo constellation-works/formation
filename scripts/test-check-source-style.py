@@ -30,6 +30,11 @@ class SourceStyleCases(unittest.TestCase):
         self.assertEqual(violations("mod a;\n/// B\n#[cfg(test)]\nmod b;\n\nfn f() {}"), [])
         self.assertEqual(violations("mod a;\nmod b;\n\n#[cfg(test)]\nmod tests;"), [])
         self.assertEqual(violations("mod a;\n/* B\n\n/* nested */\n\n*/\nmod b;"), [])
+        self.assertEqual(violations('mod a;\n#[cfg(\n    feature = "x"\n)]\nmod b;'), [])
+        self.assertEqual(
+            violations("mod a;\n// detached\n\nmod b;"),
+            [("fixture.rs", 4, "R12", "blank line inside a run of mod declarations")],
+        )
         for source in ("mod a;\n\nmod b;", "mod a;\n\n\nmod b;", "mod a;\n\n/// B\nmod b;"):
             result = violations(source)
             self.assertTrue(any(x[2] == "R12" and "run of mod" in x[3] for x in result), result)
@@ -67,6 +72,18 @@ pub use child::Helper;
         ):
             result = violations(source)
             self.assertTrue(any(x[2] == "R27" and x[0] == "fixture.rs" and x[1] > 0 for x in result), result)
+        self.assertEqual(
+            violations("use crate::Thing;\n// detached\n\nuse std::fmt;"),
+            [("fixture.rs", 4, "R27", "use groups are out of order"),
+             ("fixture.rs", 4, "R27", "missing blank line between use groups")],
+        )
+
+    def test_nested_impl(self):
+        source = "mod nested {\n    impl A {\n        fn a() {\n            if true {}\n        }\n        fn b() {}\n    }\n}"
+        self.assertEqual(
+            violations(source),
+            [("fixture.rs", 6, "R12", "no blank line before this member of an impl")],
+        )
 
 
 if __name__ == "__main__":
