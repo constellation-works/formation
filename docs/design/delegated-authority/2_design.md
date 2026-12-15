@@ -199,7 +199,7 @@ Each row is one seat. `reports_to` is that seat's parent in the applied roster: 
 <!-- request-routing:end -->
 
 - **Refusal codes.** `request_parent_required`: the seat has no `reports_to`. `chief_required`, `chief_ambiguous` and `request_parent_not_chief`: a request the table sends to the chief finds no chief, several chiefs with no explicit parent, or an explicit parent that is not a chief.
-- **Recovery.** Add the parent's seat name as `reports_to` on the seat in the version 2 roster, apply the roster with `formation roster apply --room <room> < roster.json`, then retry the refused command.
+- **Recovery.** For `request_parent_required`, add the parent's seat name as `reports_to` on the seat in the version 2 or 3 roster. Ask the joined opening chief (the recorded applier while still a chief, otherwise the sole chief) or the admiral from a terminal to apply it with `formation roster apply --room <room> < roster.json`. With several chiefs and no eligible recorded applier, only the admiral from a terminal may apply it. Retry the refused command only after the roster has been applied.
 - **`--settle` is not routed.** An authorized `request open --settle <option>` settles the asker's own question under its effective authority and needs no parent.
 
 - **The asker reads the state, not the mail.** A message from another session stays a request and never an approval. A request in state `settled` is the approval: it names either the admiral's answer and its source, or a seat and a grant that `grant check` confirms.
