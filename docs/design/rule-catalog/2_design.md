@@ -229,7 +229,7 @@ The migration is the operator's change in his own repository: the catalog gains 
 
 ## 10. Compatibility
 
-- Version 1 grants files remain accepted unchanged through `formation house load` and its `formation grant load` compatibility alias.
+- Version 1 grants files remain supported through `formation house load` and its `formation grant load` compatibility alias for standing withholds and allowed custom classes (whose holder is `admiral` or `nobody`). A positive grant or a rank holder on a custom class is refused with `standing_grant_removed`; use `formation grant add` for an explicit day grant. See the [usage guide](../../usage.md#standing-restrictions-and-house-rules) for the current compatibility contract.
 - Rules, subjects and the retired list are new tables added by append-only schema steps. An older room file upgrades in place.
 - A room with no applied roster refuses `rule` commands with `no_roster`, as it refuses `grant`.
 - A day's formation closes with its room, so no running seat holds a card from before the change.
