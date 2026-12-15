@@ -2,7 +2,7 @@
 title: Formation decisions
 owner: codex
 created_date: 2026-11-24
-updated_date: 2026-12-13
+updated_date: 2026-12-14
 status: Draft
 feature: 0-formation
 doc_role: decisions
@@ -291,15 +291,68 @@ is the count of deviations recorded here.
 - Cost: a screen added without revisiting this entry would go unchecked until
   `canon status` reports the decline due.
 
+## Standing grants load without an approval digest, deviating from STD-05@1 §R21
+
+**Superseded by:** [Retire standing grants and the STD-05 R21 waiver](#retire-standing-grants-and-the-std-05-r21-waiver)
+
+**Code anchors:** `crates/formation-core/src/app/grant/load.rs`
+
+### Context
+
+STD-05@1 §R21 says a grant must bind to a digest of the approved content. The
+security review of 2026-12-04 found that `formation house load` (and its alias
+`grant load`) stores a grants file as standing house grants without checking
+any approval of those bytes. The design says the admiral approves the file as
+a diff in his own repository, which the binary cannot read.
+
+A digest check needs an approval record that only the admiral can write.
+Formation cannot prove that a terminal caller is the admiral
+([authority reference](../../../plugin/skills/formation/references/authority.md)):
+every session runs as the operator account and can clear its own session
+variables. An approval record written from a terminal would therefore guard
+nothing. A signed commit verified against a pinned signer outside the room
+would work, but it adds key management for a file whose changes already
+reach the admiral as a git diff.
+
+### Decision
+
+The admiral accepted the risk within Formation's cooperating-room model
+(`req-g-15-299df4ef3f249be2fc50e169aea890a0`, option c, recorded 2026-12-10).
+Grants files load without an approval digest, and the finding's task is
+rejected. This deviates from STD-05@1 §R21 for standing grants only. Day grants
+keep their `source` and `self-entered` marks.
+
+### Consequences
+
+- An unapproved or edited grants file that a seat loads takes effect as
+  standing authority. The audit entry and the git history of the operator's
+  grants file are the evidence to check after the fact.
+- Revisit when Formation gains a caller identity that a session cannot forge,
+  such as an operator-only signer or a separate account for the admiral. At
+  that point the loader can verify a digest at no extra cost to the admiral.
+
 ## Retire standing grants and the STD-05 R21 waiver
 
+**Principles:** CP-1 over CP-9: a standing grant that no verified approval backs lets a seat act beyond the admiral's decision; only an explicit day grant can extend authority now.
+
+### Context
+
 The previous decision allowed a catalog diff to authorize persistent grants without
-a verified approval digest. That exception ended on 2026-12-13. A house file can
-restrict authority and define procedures. It cannot delegate authority to a seat or
-rank. Only explicit day grants can extend the built-in defaults.
+a verified approval digest. The alternative was to keep that exception until the
+caller identity the previous decision named, an operator-only signer or a separate
+account for the admiral, existed. That exception ended on 2026-12-13.
+
+### Decision
+
+A house file can restrict authority and define procedures. It cannot delegate
+authority to a seat or rank. Only explicit day grants can extend the built-in defaults.
+
+### Consequences
 
 All catalog versions reject positive grants and rank holders on custom classes.
 Old rooms ignore these delegations even before migration. Schema 32 records the
 retirement of positive standing rows and changes custom rank holders to nobody.
 Day grants, withholds, rules and procedures survive. Upgrade every client of a
 shared room together to prevent an older client from applying the previous policy.
+
+Cost: a seat that held authority through a standing grant loses it at upgrade and must be given a day grant, which has a lifetime; every client of a shared room must upgrade together.
