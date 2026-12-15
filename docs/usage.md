@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the chief, 
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-14
+updated_date: 2026-12-15
 last_validated: 2026-12-13
 ---
 
@@ -142,9 +142,9 @@ When a room has more than one chief, `request list` adds a `CHIEF` column after 
 formation request list --waiting admiral --chief 0-chief-web
 ```
 
-`formation request carry --from <room>` copies open requests from an earlier room into the new room, keeping each ID and history. It runs from a terminal, or from one session that is the opening chief of both rooms, each judged by that session's own seat in it.
+`formation request carry --from <room>` copies open requests from an earlier room into the new room, keeping each ID and history. It runs as the admiral from a terminal, as the opening chief from one session bound to that seat in both rooms, or headless with `--as <seat>` and no session. Each room judges the caller by its own records, so the caller must hold room authority in both the room carried from and the room carried into: the admiral, or the opening chief joined to that room.
 
-A session with no seat in the earlier room, or another seat there, is refused, even under the same seat name or with `--as` naming the chief: inside a session the recorded binding decides, and `--as` changes nothing.
+A session is judged by its recorded binding in each room: a session with no seat in a room, or another seat there, is refused, even under the same seat name or with `--as` naming the chief — inside a session the recorded binding decides, and `--as` changes nothing. With no session, the `--as` seat is the seat judged in each room, so a scripted handoff names the opening chief joined to both rooms instead of needing a terminal.
 
 | Request in earlier room | What `request carry` does |
 | --- | --- |

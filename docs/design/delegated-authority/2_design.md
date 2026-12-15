@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-14
+updated_date: 2026-12-15
 status: Accepted
 feature: delegated-authority
 doc_role: design
@@ -205,7 +205,7 @@ Each row is one seat. `reports_to` is that seat's parent in the applied roster: 
 - **The asker reads the state, not the mail.** A message from another session stays a request and never an approval. A request in state `settled` is the approval: it names either the admiral's answer and its source, or a seat and a grant that `grant check` confirms.
 - **A grant permits and never obliges.** A holder that is unsure passes the request up with what it found.
 - **`--blocking`** means the asker's work has stopped. Everything else waits for the next batch.
-- **A request's id names its room,** so one still open at close keeps its id when `formation request carry --from <room>` copies it into the next day's room; the admiral at a terminal, or one session that is the opening chief of both rooms under its own binding in each, runs it. Each room is judged by its own records, so a session that keeps the new room under the old chief's seat name but holds no seat in the old room is refused, and `--as` naming a seat inside a session does not change that. A holder still on the new roster keeps it; if the holder left, it goes to the chief of the asker's division in the new roster (walking `reports_to`, or the sole chief in a one-chief room for an asker still on the roster), and to the admiral when the asker is gone too or has no chief above it.
+- **A request's id names its room,** so one still open at close keeps its id when `formation request carry --from <room>` copies it into the next day's room; the admiral from a terminal, one session bound to the opening chief in both rooms, or `--as <seat>` with no session naming the opening chief joined to both rooms, runs it. Each room judges the caller by its own records and keeps its own keeper check, so the caller must be the admiral or the opening chief joined to that room in both the room carried from and the room carried into: a session that keeps the new room under the old chief's seat name but holds no seat in the old room is refused, and `--as` naming a seat inside a session does not change that, while with no session the `--as` seat is the seat judged in each room. A holder still on the new roster keeps it; if the holder left, it goes to the chief of the asker's division in the new roster (walking `reports_to`, or the sole chief in a one-chief room for an asker still on the roster), and to the admiral when the asker is gone too or has no chief above it.
 
 ### Routing
 
