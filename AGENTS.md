@@ -1,15 +1,15 @@
 # Formation agent guide
 
-Formation is a standalone plugin for coordinating desktop and headless agent sessions.
+Formation is a standalone plugin coordinating desktop and headless agent sessions.
 
 ## Starting from the template
 
-Keep the template architecture as Formation grows. The CLI maps arguments and outcomes, core apps own decisions, the runtime and composition supply their context, and the store owns record access. Following the same path for a small command gives the next command a working example and avoids the repeated refactors we encountered in Scribe and Orbit. Trace changes against [ARCHITECTURE.md](ARCHITECTURE.md) and run the dependency gate before committing.
+Keep the template architecture: the CLI maps arguments and outcomes, core apps own decisions, the runtime and composition supply context, and the store owns record access. Reuse that path for new commands, per the Scribe and Orbit refactors; trace changes against [ARCHITECTURE.md](ARCHITECTURE.md) and run the dependency gate before committing.
 
 ## Rules
 
 - A roster check grants no routes. Qualify wake on the exact receiving host before exposing it as a capability.
-- Start with the [Formation overview](docs/design/0-formation/1_overview.md) for roles, units and authority. Update the [shift-messaging design](docs/design/shift-messaging/2_design.md) when a proposed delivery capability becomes verified.
+- Start with the [Formation overview](docs/design/0-formation/1_overview.md) for roles, units and authority. Update the [shift-messaging design](docs/design/shift-messaging/2_design.md) once a proposed delivery capability is verified.
 
 ## Branching
 
@@ -17,7 +17,7 @@ Keep the template architecture as Formation grows. The CLI maps arguments and ou
 
 ## Gates
 
-- Complete the four [test evidence fields](.github/pull_request_template.md) in the PR body or, for direct commits, in the change record. CI checks the fields on ready PRs. Reviewers check the substance.
+- Complete the four [test evidence fields](.github/pull_request_template.md) in the PR body, or in the change record for direct commits. CI checks the fields on ready PRs. Reviewers check the substance.
 - Start at the public boundary. Extend an existing table for another input to the same invariant. Justify a unit test under STD-04 §R23. Keep sole security and incident guards under §R25. Compare test times on like runners and use no count ceiling.
 
 - Run the [development gates](docs/development.md) before handoff.
@@ -28,18 +28,19 @@ Keep the template architecture as Formation grows. The CLI maps arguments and ou
 
 ## Contract footprints
 
-- Before implementing a task that changes a contract listed below, inspect the corresponding paths below as a review set. Add every file needing edits to the task's `context_files`; explain why any other listed companion is unaffected. Leave unaffected files untouched.
-- When the review set leads to editing a frontmatter-bearing doc, refresh its `updated_date` per STD-09 §R29.
+- Before implementing a task that changes a listed contract, inspect its paths as a review set. Add every file needing edits to the task's `context_files`; explain why any other listed companion is unaffected. Leave unaffected files untouched.
+- When editing a frontmatter-bearing doc from the review set, refresh its `updated_date` per STD-09 §R29.
 - Keep existing development gates and review requirements in force.
-- Declare the store barrel only with its list: a task that adds, removes or renames a name in the `pub use` list at `crates/formation-store/src/repository/mod.rs` also declares the companion `file:crates/formation-store/src/lib.rs` when that crate-root list changes, and leaves that barrel undeclared when the crate-root list is unchanged.
-- Declare the output barrel only with its list: a task that adds, removes or renames a `pub(crate) use` at `file:crates/formation/src/output/mod.rs` declares that companion barrel, and a child-module edit that leaves that re-export list unchanged leaves it undeclared.
-- Declare schema-version companions only when a task changes a version: adding or changing `*_SCHEMA_VERSION` in `crates/formation-store/src/driver/sqlite/schema/mod.rs` also declares `file:crates/formation-store/src/driver/sqlite/mod.rs` (the `has_*` predicate) and `file:crates/formation-store/tests/legacy.rs` (the upgrade test); leave both undeclared when no version constant changes.
+- Declare the store barrel only with its list: a task that adds, removes or renames a name in the `pub use` list at `crates/formation-store/src/repository/mod.rs` also declares the companion `file:crates/formation-store/src/lib.rs` when that crate-root list changes; otherwise leave that barrel undeclared.
+- Declare the output barrel only with its list: a task that adds, removes or renames a `pub(crate) use` at `file:crates/formation/src/output/mod.rs` declares that companion barrel; otherwise leave it undeclared.
+- Declare schema-version companions only when a task changes a version: adding or changing `*_SCHEMA_VERSION` in `crates/formation-store/src/driver/sqlite/schema/mod.rs` also declares `file:crates/formation-store/src/driver/sqlite/mod.rs` (the `has_*` predicate) and `file:crates/formation-store/tests/legacy.rs` (the upgrade test); otherwise leave both undeclared.
 
 | Contract | Code | Usage | Design | Shipped skill |
 | --- | --- | --- | --- | --- |
 | Request routing | `crates/formation-core/src/app/request/rule.rs` | `docs/usage.md` | `docs/design/delegated-authority/2_design.md`; `docs/design/admiral-seat/2_design.md` | `plugin/skills/formation/references/mail.md` |
 | Threaded mail | `crates/formation/src/output/mail.rs` | `docs/usage.md` | `docs/design/mail-log/2_design.md` | `plugin/skills/formation/references/mail.md` |
-| Update | `crates/formation-core/src/app/update/mod.rs`; `crates/formation/src/command/update.rs` | `docs/usage.md` | `docs/design/setup/2_design.md` | `—` |
+| Init | `crates/formation-core/src/app/init/`; `crates/formation/src/command/init.rs` | `docs/usage.md`; `README.md`; `npm/README.md` | `docs/design/setup/2_design.md`; `docs/design/setup/4_decisions.md` | `—` |
+| Update | `crates/formation-core/src/app/update/mod.rs`; `crates/formation/src/command/update.rs` | `docs/usage.md`; `npm/README.md` | `docs/design/setup/2_design.md`; `docs/design/setup/4_decisions.md` | `—` |
 | Rule catalog | `crates/formation-core/src/app/grant/house.rs`; `crates/formation-core/src/app/grant/binding.rs`; `crates/formation-core/src/app/grant/rule.rs` | `docs/usage.md` | `docs/design/rule-catalog/2_design.md` | `plugin/skills/formation/references/start.md` |
 | Grant list | `crates/formation/src/command/grant/list.rs`; `crates/formation/src/output/grant.rs` | `docs/usage.md` | `docs/design/delegated-authority/2_design.md` | `plugin/skills/formation/references/authority.md` |
 | Seat card | `crates/formation-core/src/app/card/`; `crates/formation/src/command/card/`; `crates/formation/src/output/card.rs`; `crates/formation-store/src/driver/sqlite/schema/card.rs`; `crates/formation-store/src/contract/card.rs`; `crates/formation-store/src/contract/roster.rs`; `crates/formation-store/src/repository/card.rs`; `crates/formation-store/src/repository/roster.rs` | `docs/usage.md` | `docs/design/seat-card/2_design.md` | `plugin/skills/formation/assets/seat-card.md` |
