@@ -2,7 +2,7 @@
 type: architecture
 summary: End-to-end data flow across Formation's crates and links to each component architecture page.
 created_date: 2026-12-08
-updated_date: 2026-12-13
+updated_date: 2026-12-14
 ---
 
 # Formation architecture overview
@@ -50,7 +50,7 @@ The inbox flow releases each read snapshot before sleeping between polls. Presen
 
 ### Storage, locks and compatibility
 
-Each repository in `formation-store` owns one record family's SQL queries and row mappings. The SQLite driver opens the room database through `cw-sqlite`, and its [schema](../../crates/formation-store/src/driver/sqlite/schema/mod.rs) lists append-only migration steps from nine modules: rooms, seats, messages, requests, grants, rules, seat cards, watches and audit events.
+Each repository in `formation-store` owns one record family's SQL queries and row mappings. The SQLite driver opens the room database through `cw-sqlite`, and its [schema](../../crates/formation-store/src/driver/sqlite/schema/mod.rs) lists append-only migration steps from ten modules: rooms, seats, messages, requests, grants, rules, seat cards, watches, audit events and seat procedures.
 
 The session repository uses `cw-fs` to read and write private **session pointers** (files mapping a provider session id to its current room). A join from a provider session holds that session's advisory lock while replacing the pointer and restores the prior pointer if the join fails.
 
