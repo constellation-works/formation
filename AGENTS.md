@@ -28,7 +28,7 @@ Keep the template architecture: the CLI maps arguments and outcomes, core apps o
 
 ## Contract footprints
 
-- Before implementing a task that changes a listed contract, inspect its paths as a review set. Add every file needing edits to the task's `context_files`; explain why any other listed companion is unaffected. Leave unaffected files untouched.
+- For a listed contract change, inspect its paths as a review set. Add all needed files to task `context_files`; explain why other listed companions are unaffected and leave them untouched.
 - When editing a frontmatter-bearing doc from the review set, refresh its `updated_date` per STD-09 §R29.
 - Keep existing development gates and review requirements in force.
 - Declare the store barrel only with its list: a task that adds, removes or renames a name in the `pub use` list at `crates/formation-store/src/repository/mod.rs` also declares the companion `file:crates/formation-store/src/lib.rs` when that crate-root list changes; otherwise leave that barrel undeclared.
@@ -39,7 +39,7 @@ Keep the template architecture: the CLI maps arguments and outcomes, core apps o
 | --- | --- | --- | --- | --- |
 | Request routing | `crates/formation-core/src/app/request/rule.rs` | `docs/usage.md` | `docs/design/delegated-authority/2_design.md`; `docs/design/admiral-seat/2_design.md` | `plugin/skills/formation/references/mail.md` |
 | Threaded mail | `crates/formation/src/output/mail.rs` | `docs/usage.md` | `docs/design/mail-log/2_design.md` | `plugin/skills/formation/references/mail.md` |
-| Init | `crates/formation-core/src/app/init/`; `crates/formation/src/command/init.rs` | `docs/usage.md`; `README.md`; `npm/README.md` | `docs/design/setup/2_design.md`; `docs/design/setup/4_decisions.md` | `—` |
+| Init | `crates/formation-core/src/app/init/`; `crates/formation/src/command/init.rs`; `crates/formation-store/src/repository/scaffold.rs` | `docs/usage.md`; `README.md`; `npm/README.md` | `docs/design/setup/2_design.md`; `docs/design/setup/4_decisions.md` | `—` |
 | Update | `crates/formation-core/src/app/update/mod.rs`; `crates/formation/src/command/update.rs` | `docs/usage.md`; `npm/README.md` | `docs/design/setup/2_design.md`; `docs/design/setup/4_decisions.md` | `—` |
 | Rule catalog | `crates/formation-core/src/app/grant/house.rs`; `crates/formation-core/src/app/grant/binding.rs`; `crates/formation-core/src/app/grant/rule.rs` | `docs/usage.md` | `docs/design/rule-catalog/2_design.md` | `plugin/skills/formation/references/start.md` |
 | Grant list | `crates/formation/src/command/grant/list.rs`; `crates/formation/src/output/grant.rs` | `docs/usage.md` | `docs/design/delegated-authority/2_design.md` | `plugin/skills/formation/references/authority.md` |
