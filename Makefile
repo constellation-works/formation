@@ -71,6 +71,7 @@ fmt-check:
 # module reachability (STD-02 R19), terminal/stream ownership (STD-01 R17),
 # and the source style rustfmt cannot check (STD-12 R12, R13, R16, R19, R21, R22, R26, R27).
 structure:
+	python3 -I .github/test_ci_docs.py
 	bash scripts/test-cleanup-branches.sh
 	bash scripts/test-ci-read.sh
 	bash scripts/test-nextest.sh

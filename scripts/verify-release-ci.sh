@@ -23,7 +23,7 @@ for id in $ids; do
     run=$(gh run view "$id" --json event,headSha,status,jobs)
     if jq -e --arg sha "$sha" '
         .headSha == $sha and .status == "completed"
-        and ([.jobs[] | select(.conclusion == "success") | .name] | sort
+        and ([.jobs[] | select(.conclusion == "success" and .name != "changes") | .name] | sort
              == ["ci (macos-latest)", "ci (ubuntu-latest)"])' <<<"$run" >/dev/null; then
         echo "verify-release-ci: run $id on $sha: Linux and macOS passed"
         exit 0
