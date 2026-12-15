@@ -295,7 +295,9 @@ is the count of deviations recorded here.
 
 **Superseded by:** [Retire standing grants and the STD-05 R21 waiver](#retire-standing-grants-and-the-std-05-r21-waiver)
 
-**Code anchors:** `crates/formation-core/src/app/grant/load.rs`
+**Code anchors:** `crates/formation-core/src/app/grant/load.rs::load`
+
+**Principles:** CP-2 over CP-1: a digest that a terminal caller can forge guards nothing, so its shape waits until a caller identity can be verified.
 
 ### Context
 
@@ -330,6 +332,8 @@ keep their `source` and `self-entered` marks.
 - Revisit when Formation gains a caller identity that a session cannot forge,
   such as an operator-only signer or a separate account for the admiral. At
   that point the loader can verify a digest at no extra cost to the admiral.
+
+Cost: standing grants load without an approval check, so an unapproved or edited grants file takes effect as standing authority; the audit entry and the operator's grants-file git history are the only evidence, and the admiral accepted that risk.
 
 ## Retire standing grants and the STD-05 R21 waiver
 
