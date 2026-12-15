@@ -4,7 +4,7 @@
 from html.parser import HTMLParser
 from pathlib import Path
 import re
-from urllib.parse import unquote, urlsplit
+from markdown_link import heading_anchors, local_links as markdown_local_links, without_code
 
 ROOT = Path(__file__).resolve().parent.parent
 README = ROOT / "README.md"
@@ -28,37 +28,17 @@ class HtmlLinks(HTMLParser):
                 self.anchors.add(value)
 
 
-def without_code(text):
-    return re.sub(r"(?ms)^ {0,3}(```+|~~~+)[^\n]*\n.*?^ {0,3}\1[ \t]*$", "", text)
-
-
 def anchors(path):
-    text = without_code(path.read_text(encoding="utf-8"))
+    text = path.read_text(encoding="utf-8")
     html = HtmlLinks()
-    html.feed(text)
-    found = set()
-    for line in re.findall(r"^ {0,3}#{1,6}[ \t]+(.+)$", text, re.M):
-        heading = re.sub(r"\[([^\]]+)\]\([^)]+\)|<[^>]+>", r"\1", line)
-        slug = re.sub(r"[^\w -]", "", heading.strip().lower()).replace(" ", "-")
-        candidate = slug
-        suffix = 1
-        while candidate in found:
-            candidate = f"{slug}-{suffix}"
-            suffix += 1
-        found.add(candidate)
-    return found | html.anchors
+    html.feed(without_code(text))
+    return heading_anchors(text) | html.anchors
 
 
 def local_links(text):
-    text = without_code(text)
     html = HtmlLinks()
-    html.feed(text)
-    inline = re.findall(r"\]\(\s*(<[^>]+>|[^\s)]+)", text)
-    references = re.findall(r"^ {0,3}\[[^\]]+\]:\s*(<[^>]+>|\S+)", text, re.M)
-    for link in sorted(set(inline + references + html.links)):
-        target = urlsplit(link.strip("<>"))
-        if not target.scheme and not target.netloc:
-            yield link, unquote(target.path), unquote(target.fragment)
+    html.feed(without_code(text))
+    yield from markdown_local_links(text, html.links, sort_links=True)
 
 
 def main():

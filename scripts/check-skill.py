@@ -4,7 +4,7 @@
 import argparse
 from pathlib import Path
 import re
-from urllib.parse import unquote, urlsplit
+from markdown_link import heading_anchors, local_links, without_code
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SKILL = ROOT / "plugin" / "skills" / "formation"
@@ -23,43 +23,11 @@ REQUIRED_ROLE_HEADINGS = (
 )
 
 
-def without_code(text):
-    return re.sub(r"(?ms)^ {0,3}(```+|~~~+)[^\n]*\n.*?^ {0,3}\1[ \t]*$", "", text)
-
-
-def heading_anchors(text):
-    found = set()
-    for line in re.findall(r"^ {0,3}#{1,6}[ \t]+(.+?)[ \t]*$", without_code(text), re.M):
-        heading = re.sub(r"\[([^\]]+)\]\([^)]+\)|<[^>]+>", r"\1", line)
-        slug = re.sub(r"[^\w -]", "", heading.strip().lower()).replace(" ", "-")
-        candidate = slug
-        suffix = 1
-        while candidate in found:
-            candidate = f"{slug}-{suffix}"
-            suffix += 1
-        found.add(candidate)
-    return found
-
-
 def level2_headings(text):
     return [
         match.strip()
         for match in re.findall(r"^ {0,3}##[ \t]+(.+?)[ \t]*$", without_code(text), re.M)
     ]
-
-
-def local_links(text):
-    cleaned = without_code(text)
-    inline = re.findall(r"\]\(\s*(<[^>]+>|[^\s)]+)", cleaned)
-    references = re.findall(r"^ {0,3}\[[^\]]+\]:\s*(<[^>]+>|\S+)", cleaned, re.M)
-    seen = set()
-    for link in inline + references:
-        if link in seen:
-            continue
-        seen.add(link)
-        target = urlsplit(link.strip("<>"))
-        if not target.scheme and not target.netloc:
-            yield link, unquote(target.path), unquote(target.fragment)
 
 
 def strip_yaml_comment(line):
