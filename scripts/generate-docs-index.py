@@ -5,6 +5,8 @@ import argparse
 from pathlib import Path
 import re
 
+from doc_field import read_fields
+
 ROOT = Path(__file__).resolve().parent.parent
 INDEX = ROOT / "docs" / "INDEX.md"
 BOARD = ROOT / "docs" / "design" / "FEATURES.md"
@@ -19,22 +21,6 @@ SKIPPED_DIRS = {ROOT / "docs" / "design", ROOT / "docs" / "standards"}
 CREATED = "2026-11-28"
 UPDATED = "2026-12-10"
 SUMMARY = "Index of the repository documents, generated from their frontmatter summaries."
-
-
-def frontmatter(path):
-    lines = path.read_text(encoding="utf-8").splitlines()
-    if not lines or lines[0] != "---" or "---" not in lines[1:]:
-        return {}
-    fields = {}
-    for line in lines[1 : lines.index("---", 1)]:
-        match = re.fullmatch(r"(\w+):\s*(\S.*)", line)
-        if match:
-            key, value = match.groups()
-            value = value.strip()
-            if value[0] in {"'", '"'} and value[0] == value[-1]:
-                value = value[1:-1]
-            fields[key] = value
-    return fields
 
 
 def title(path):
@@ -64,7 +50,7 @@ def render():
         if path.name in UNSUMMARISED and path.parent == ROOT:
             summary = "Release history, compiled at release time."
         else:
-            fields = frontmatter(path)
+            fields = read_fields(path) or {}
             summary = fields.get("summary", "")
             for key in ("type", "summary"):
                 if not fields.get(key):
