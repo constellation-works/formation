@@ -32,6 +32,7 @@ class UsageContractCases(unittest.TestCase):
         self.checker = self.root / "scripts" / CHECKER.name
         self.checker.parent.mkdir(parents=True)
         shutil.copyfile(CHECKER, self.checker)
+        shutil.copyfile(ROOT / "scripts/golden_table.py", self.checker.parent / "golden_table.py")
         self.golden = self.root / GOLDEN
         self.golden.parent.mkdir(parents=True)
         self.usage = self.root / USAGE
@@ -116,6 +117,67 @@ class UsageContractCases(unittest.TestCase):
         self.assertIn("rows are out of order or repeated", result.stderr)
         self.assertNotIn("missing from the docs", result.stderr)
         self.assertNotIn("not in the golden", result.stderr)
+
+
+class BothCheckerCases(unittest.TestCase):
+    def test_entry_points_in_isolation(self):
+        configurations = (
+            ("check-usage-contracts.py", "usage-refusals", "docs/usage.md", "docs"),
+            ("check-request-routing-docs.py", "request-routing",
+             "docs/design/delegated-authority/2_design.md", "design"),
+        )
+        SCRATCH.mkdir(parents=True, exist_ok=True)
+        for script, name, document, location in configurations:
+            with self.subTest(script=script), tempfile.TemporaryDirectory(dir=SCRATCH) as temp:
+                root = Path(temp)
+                scripts = root / "scripts"
+                scripts.mkdir()
+                for filename in (script, "golden_table.py"):
+                    shutil.copyfile(ROOT / "scripts" / filename, scripts / filename)
+                golden = root / "crates/formation/tests/goldens/output" / (name + ".txt")
+                golden.parent.mkdir(parents=True)
+                doc = root / document
+                doc.parent.mkdir(parents=True, exist_ok=True)
+                begin, end = f"<!-- {name}:begin -->", f"<!-- {name}:end -->"
+                header = "| A | B | C |\n| --- | --- | --- |"
+                alpha, beta = "| alpha | one | yes |", "| beta | two | yes |"
+                expected = f"{header}\n{alpha}\n{beta}\n"
+                golden.write_text(expected, encoding="utf-8")
+
+                def invoke(body, *args, markers=(begin, end)):
+                    doc.write_text(f"outer before\n{markers[0]}\n{body}\n{markers[1]}\nouter after\n", encoding="utf-8")
+                    return subprocess.run([sys.executable, "-I", str(scripts / script), *args],
+                                          cwd=root, capture_output=True, text=True, check=False)
+
+                result = invoke(expected.rstrip())
+                self.assertEqual(result.returncode, 0, result.stderr)
+                cases = (
+                    (f"{header}\n| alpha | one | changed |\n{beta}", "differs"),
+                    (f"{header}\n{alpha}", f"missing from the {location}"),
+                    (f"{expected.rstrip()}\n| extra | three | yes |", "not in the golden"),
+                    (f"{expected.rstrip()}\n{beta}", "rows are out of order or repeated"),
+                    (f"{header}\n{beta}\n{alpha}", "rows are out of order or repeated"),
+                )
+                for body, diagnostic in cases:
+                    with self.subTest(diagnostic=diagnostic):
+                        result = invoke(body)
+                        self.assertEqual(result.returncode, 1)
+                        self.assertIn(diagnostic, result.stderr)
+                result = invoke(expected.rstrip(), markers=(end, begin))
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"{end} must follow {begin}", result.stderr)
+                result = invoke("stale", "--write")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(doc.read_text(encoding="utf-8"),
+                                 f"outer before\n{begin}\n{expected}{end}\nouter after\n")
+
+                if name == "request-routing":
+                    first, second = "| same | first | yes |", "| same | second | yes |"
+                    golden.write_text(f"{header}\n{first}\n{second}\n", encoding="utf-8")
+                    result = invoke(f"{header}\n{first}\n| same | second | changed |")
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("row same / second: differs", result.stderr)
+                    self.assertNotIn("row same / first:", result.stderr)
 
 
 if __name__ == "__main__":
