@@ -2,7 +2,7 @@
 title: Formation — Scale design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-14
+updated_date: 2026-12-15
 last_validated: 2026-12-10
 status: Accepted
 feature: formation-scale
@@ -156,9 +156,11 @@ The room enforces the duty. Replacing an applied roster, `house load`, `grant re
 with `opening_chief_required`. The opening chief is a joined seat on the current roster with
 role `chief`: the recorded applier while it is still such a chief, otherwise the roster's sole
 chief. With several chiefs and no such record, only the admiral holds the room. `request carry`
-also needs that standing in the room it carries from, judged there by the seat the calling
-session is bound to in that room: one session must be the opening chief of both rooms, or the
-admiral runs it from a terminal. A refusal from the earlier room names nothing from it. The first
+also needs that standing in the room it carries from, judged there by its own records: one
+session bound to the opening chief in both rooms, the admiral from a terminal, or `--as <seat>`
+with no session naming the opening chief joined to both rooms. Inside a session the recorded
+binding decides in each room and `--as` changes nothing; with no session the `--as` seat is the
+seat judged in each room. A refusal from the earlier room names nothing from it. The first
 roster of a new room may be applied by anyone; it is what puts a chief on record.
 
 ## 4. Who the admiral hears from
