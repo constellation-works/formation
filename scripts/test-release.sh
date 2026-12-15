@@ -56,6 +56,21 @@ def job_block(text, job):
     return block
 
 
+def job_steps(block, job_name):
+    steps_index = next((i for i, line in enumerate(block) if line == "    steps:"), None)
+    if steps_index is None:
+        sys.exit(f"{job_name} job has no steps:")
+    steps = []
+    for line in block[steps_index + 1:]:
+        if re.match(r"    \S", line):
+            break
+        if re.match(r"      - ", line):
+            steps.append([line])
+        elif steps:
+            steps[-1].append(line)
+    return steps
+
+
 def job_condition(block, job_name):
     for line in block:
         m = re.match(r"    if:\s*(.*)$", line)
@@ -291,6 +306,13 @@ if "scripts/publish-release.sh" not in publish_block:
 if not re.search(r"^\s+contents:\s*write\b", publish_block, re.M):
     sys.exit("publish job must request contents: write")
 
+publish_steps = job_steps(publish_lines, "publish")
+checkout_steps = [step for step in publish_steps if re.match(r"      - uses: actions/checkout@", step[0])]
+if len(checkout_steps) != 1:
+    sys.exit(f"publish job must have exactly one checkout step, found {len(checkout_steps)}")
+if not any(re.fullmatch(r"\s+persist-credentials:\s*false\s*", line) for line in checkout_steps[0]):
+    sys.exit("publish checkout must set persist-credentials: false")
+
 publish_cond = job_condition(publish_lines, "publish")
 trigger_cases = [
     ({"github.ref_type": "tag", "github.event_name": "push", "github.repository": "constellation-works/formation"}, True, "authorized v* tag push"),
@@ -315,6 +337,18 @@ for ctx, expected, label in trigger_cases:
         sys.exit(f"smoke-published condition mismatch for {label}")
 
 publish_job = "\n".join(job_block(workflow_text, "publish"))
+publish_release_steps = [step for step in publish_steps if any("Verify and publish GitHub release" in line for line in step)]
+if len(publish_release_steps) != 1:
+    sys.exit(f"publish job must have exactly one GitHub release step, found {len(publish_release_steps)}")
+if not any(re.fullmatch(r"\s+GH_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}\s*", line) for line in publish_release_steps[0]):
+    sys.exit("GitHub release step must expose its explicit GH_TOKEN")
+if any(
+    re.search(r"^\s+GH_TOKEN:", line)
+    for step in publish_steps
+    if step is not publish_release_steps[0]
+    for line in step
+):
+    sys.exit("GH_TOKEN must remain scoped to the GitHub release step")
 secret = "${{ secrets.FORMATION_RELEASE_SIGNING_KEY_PEM }}"
 assert publish_job.count(secret) == 1
 assert (
