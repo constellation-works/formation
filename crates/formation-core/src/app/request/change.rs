@@ -154,11 +154,7 @@ impl Mutation<'_> {
     ) -> Result<(), Error> {
         let grants = self.tx.grants().active()?;
         let house = self.tx.grants().house_classes()?;
-        let bound: &[String] = if request.binds.is_empty() {
-            std::slice::from_ref(&request.workspace)
-        } else {
-            &request.binds
-        };
+        let bound: &[String] = &request.binds;
         if bound
             .iter()
             .any(|workspace| workspace == grant::ALL_WORKSPACES)
