@@ -2,7 +2,7 @@
 title: Formation — Setup design
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-13
+updated_date: 2026-12-14
 last_validated: 2026-12-13
 status: Draft
 feature: setup
