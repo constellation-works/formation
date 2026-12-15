@@ -4,7 +4,7 @@ summary: How to run a first shift, from the setup it needs to the one line you t
 reader: someone who has installed Formation and has never run a shift
 question: how do I run my first shift?
 created_date: 2026-12-10
-updated_date: 2026-12-13
+updated_date: 2026-12-14
 ---
 
 # Your first shift
@@ -213,7 +213,7 @@ The two are easy to confuse. The house catalog is a separate file, which the hou
 
 | | House file | House catalog |
 | --- | --- | --- |
-| What it holds | Your choices as prose: models, aliases, the coordination workspace | Standing grants of authority and rules for how seats work, as JSON |
+| What it holds | Your choices as prose: models, aliases, the coordination workspace | Standing withholds, rules, classes, subjects and procedures, as TOML or JSON |
 | Who reads it | The chief reads it, then passes its path on | Formation loads it into the room |
 | How it is used | Read after the skill, as your choices | `formation house load --room <room> < catalog.json` |
 | How it changes | You edit it | Only through a diff you approve, never by a command |

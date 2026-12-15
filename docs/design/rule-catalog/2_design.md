@@ -2,7 +2,7 @@
 title: Formation — Rule catalog design
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-13
+updated_date: 2026-12-14
 last_validated: 2026-12-07
 status: Accepted
 feature: rule-catalog
@@ -105,7 +105,7 @@ The grants file becomes the house catalog at version 2. Version 1 and 2 catalogs
 - **A rule's `workspace`** is a list of 1 to 32 workspace names, or `all`. Left out, it is `all`. The first three rules above hold in every workspace. The fourth holds in two, where it replaces the first for captains; the chief and every other captain keep the first. The stage-1 load stores the `instead_of` and `beside` links above; their reference and overlap checks run from stage 2 (§11).
 - **A subject** has a `name` and `covers`, with an optional `class` from stage 3 (§11). Naming a class shows the subject's rules wherever that class is listed for a seat (§5). An unknown subject in a rule is refused, so a misspelling fails instead of hiding a rule from the overlap check.
 - **The skill ships no subjects and no rules.** Both are the house's. A house with no catalog has no rules, and every command reports an empty list.
-- **One load.** `formation house load --room <room>` reads the file from standard input and replaces the room's house grants, classes, subjects and rules together. `formation grant load` remains as a compatibility alias for the same command.
+- **One load.** `formation house load --room <room>` reads the file from standard input and replaces the room's house withholds, classes, subjects, rules and procedures together. `formation grant load` remains as a compatibility alias for the same command.
 - **Refused whole, changing nothing:** everything a grants file is refused for today, and for rules: a duplicate id (`rule_exists`), an unknown subject or rank (`unknown_subject`, `unknown_rank`), a `rule` over 240 characters or spanning lines (`rule_too_long`), a `supersedes`, `instead_of` or `beside` naming an id the file does not explain (§6), a replacement whose scope does not fit its word (`rule_scope_mismatch`, §6), and an unresolved overlap (`rule_overlap_unresolved`).
 
 ```sh
@@ -196,7 +196,7 @@ A rule records the admiral's words, so recording one is an act on his behalf.
 - **Who.** The admiral from a terminal, or the seat in whose chat he said it. This is the grant's rule. A seat that hears of a direction by relay does not record it. The relay cites the id.
 - **From what.** `--source` is required: the chat and the time. Where a notes store is configured, the seat also records the decision entry with his words, and `source` names it. Formation checks neither. It carries the same trust his relayed words carry today.
 - **Only his words.** A seat's own idea of a better practice is a lesson, or a request to him. It becomes a rule when he answers.
-- **A rule never permits.** `request settle` and `grant check` read grants and withholds only. A sentence that says a rank may decide something has no effect as a rule, and the skill says to record it as a grant. A rule may narrow how a granted class is used. It cannot widen a limit.
+- **A rule never permits.** `request settle` and `grant check` read grants and withholds only. A sentence that says a rank may decide something has no effect as a rule; only a day grant can authorize it (`formation grant add`). A rule may narrow how a granted class is used. It cannot widen a limit.
 - **Standing rules are the admiral's diff.** A day rule applies at once and ends with the room. It becomes standing only by a change to the house catalog, which he approves, for rules.
 - **The tracker's records are the tracker's.** A rule about a tracker act, such as who starts a drain, instructs seats. What a session may do in the tracker is the tracker's own authority record and settings, and Formation writes neither.
 
