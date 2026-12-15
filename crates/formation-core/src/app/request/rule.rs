@@ -416,11 +416,7 @@ pub(super) fn settlement_recipients(request: &Request, roster: &[RosterSeat]) ->
 
     push(&request.asker);
 
-    let bound: &[String] = if request.binds.is_empty() {
-        std::slice::from_ref(&request.workspace)
-    } else {
-        &request.binds
-    };
+    let bound: &[String] = &request.binds;
 
     for workspace in bound {
         if workspace == ALL_WORKSPACES {
