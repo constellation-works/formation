@@ -299,7 +299,7 @@ is the count of deviations recorded here.
 revision `79387b58957ddeb6f07b040c9e3b8826720988af` (house catalog versions
 1–3 before standing grants were retired).
 
-**Principles:** CP-2 over CP-1: a digest that a terminal caller can forge guards nothing, so its shape waits until a caller identity can be verified.
+**Principles:** CP-1 over CP-2: without a verifiable caller, a digest would offer false assurance as an approval safeguard.
 
 ### Context
 
