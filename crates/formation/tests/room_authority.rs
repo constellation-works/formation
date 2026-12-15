@@ -303,6 +303,14 @@ fn a_roster_replacement_needs_the_opening_chief_once_the_first_is_applied() {
     }
     shift.ok(Some(CHIEF), &apply, &bytes);
     assert_ne!(shift.room_view("trial"), before);
+
+    // The admiral on a terminal can also replace the applied roster.
+    let replaced = shift.room_view("trial");
+    let mut admiral_changed = changed.clone();
+    admiral_changed["seats"][1]["workspace"] = json!("admiral-site");
+    let admiral_bytes = serde_json::to_vec(&admiral_changed).unwrap();
+    shift.admiral(&apply, &admiral_bytes);
+    assert_ne!(shift.room_view("trial"), replaced);
 }
 
 #[test]
