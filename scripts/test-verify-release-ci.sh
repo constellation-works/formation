@@ -26,6 +26,7 @@ newer=$(printf 'b%.0s' $(seq 40))
 view() { # head sha, status, linux conclusion, macos conclusion
   jq -cn --arg sha "$1" --arg status "$2" --arg linux "$3" --arg macos "$4" \
     '{event: "push", headSha: $sha, status: $status, jobs: [
+       {name: "changes", conclusion: "success"},
        {name: "ci (ubuntu-latest)", conclusion: $linux},
        {name: "ci (macos-latest)", conclusion: $macos}]}'
 }

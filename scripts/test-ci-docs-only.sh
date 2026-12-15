@@ -161,8 +161,8 @@ condition = job_condition(macos)
 if not any(re.fullmatch(r"\s*needs:\s*changes\s*", l) for l in macos):
     sys.exit("macos job must need only the changes job")
 linux = job_block(text, "linux")
-if any(re.match(r"    needs:", l) for l in linux):
-    sys.exit("the linux job must not wait on change detection")
+if not any(re.fullmatch(r"    needs: changes", l) for l in linux):
+    sys.exit("Linux needs the scope result to select its documentation gate")
 
 # (detector result, portable output, workflow cancelled, macOS runs, case)
 cases = [

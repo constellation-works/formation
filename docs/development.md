@@ -4,7 +4,7 @@ summary: The one command to run before handoff, and what to run after a change t
 reader: a contributor who is about to hand off a change to Formation
 question: what must I run before handoff, and what else does my kind of change need?
 created_date: 2026-11-24
-updated_date: 2026-12-14
+updated_date: 2026-12-15
 last_validated: 2026-12-12
 ---
 
@@ -16,7 +16,7 @@ Before you hand off a change, run `make ci` from the repository root and make it
 make ci
 ```
 
-A **gate** is a check that must pass before handoff. `make ci` runs every gate, and it is what the CI workflow runs. Cargo commands in the Makefile use `--locked`, so a stale `Cargo.lock` fails the gate instead of being rewritten.
+A **gate** is a check that must pass before handoff. `make ci` runs every gate, and full CI runs it. Cargo commands in the Makefile use `--locked`, so a stale `Cargo.lock` fails the gate instead of being rewritten.
 
 Changes integrate on `agent-main`. Publishing a release is a separate decision by the operator; see [Releasing Formation](../RELEASING.md).
 
@@ -62,7 +62,7 @@ Install the two cargo tools with `cargo install cargo-nextest --locked` and `car
 
 `make ci-fast` runs the first four rows with no compile, plus two self-tests of the standards checks. Use it to iterate on a docs-only change, since it needs no compile. It skips the `ci-lint`, `test` and `goldens` rows, so it does not satisfy the handoff rule: every change, docs-only included, needs `make ci` to pass before handoff.
 
-CI still runs `make ci` on Linux for every open pull request, portable or not; only the macOS job is skipped for a portable one (see [What CI adds](#what-ci-adds)).
+See [What CI adds](#what-ci-adds) for hosted check selection.
 
 `structure` runs these checks:
 
@@ -138,7 +138,7 @@ The package version must equal the workspace version in `Cargo.toml`. Both comma
 
 ## What CI adds
 
-CI runs `make ci` on Linux for every open pull request and every push to `main` or `agent-main`, and for a manual run of the [CI workflow](../.github/workflows/ci.yml). A closed pull request event runs no job. macOS runs on every push and manual run, and on every pull request unless the change is portable.
+On a pull request or an `agent-main` push, the Linux CI job runs documentation and standards checks without compiling when the entire diff qualifies under [the prose allowlist](../.github/ci_docs.py). Examples include design notes and the documentation index. The check inspects both sides of moves and rejects binary files, symlinks and executable modes. A push also needs a successful push run of the same workflow at the previous branch tip. Missing evidence keeps the full push checks. Documentation runs skip native builds and any minimum Rust version job. Manual runs keep full coverage. Before tagging, verify both platforms on the exact candidate, dispatching full CI if necessary. A closed pull request runs no job.
 
 The workflow's `changes` job decides for a pull request. It compares the pull request's base commit with the commit CI checks out, and it prints `portable=true` only when every changed path is one of:
 
