@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the chief, 
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-15
+updated_date: 2026-12-14
 last_validated: 2026-12-13
 ---
 
@@ -143,6 +143,12 @@ formation request list --waiting admiral --chief 0-chief-web
 ```
 
 `formation request carry --from <room>` copies open requests from an earlier room into the new room, keeping each ID and history. It runs as the admiral from a terminal, as the opening chief from one session holding each room's opening-chief seat by its local binding there (the seat names may differ), or headless with `--as <seat>` and no session. Each room judges the caller by its own records, so the caller must hold room authority in both the room carried from and the room carried into: the admiral, or the opening chief joined to that room.
+
+For a headless call, pass the destination with `--room <destination-room>` or set `FORMATION_ROOM` to the destination. The `--as <seat>` value must name an opening chief joined to both rooms:
+
+```sh
+formation request carry --from <source-room> --room <destination-room> --as <seat>
+```
 
 A session is judged by its recorded binding in each room: a session with no seat in a room, or another seat there, is refused. Inside a session the recorded bindings decide and a valid nonreserved `--as` does not replace them — even naming the chief, it changes no binding — while an invalid seat name or `--as admiral` there is refused during argument validation before room authority is checked. With no session, the `--as` seat is the seat judged in each room, so a scripted handoff names the opening chief joined to both rooms instead of needing a terminal.
 
@@ -454,7 +460,7 @@ After any of these, open a new chat so the refreshed hooks load.
 | `unknown_seat` from a mail, watch or request command | The seat has not joined the room. Run `formation mail join` first, then retry |
 | `seat_dir_unavailable` | The seat folder is too open: run the `chmod -- 700` command printed in the error |
 | `admiral_via_chief` | Only a chief mails `admiral`. Other seats must open a request with `formation request open` |
-| `opening_chief_required` | Only the room's opening chief (the chief that applied its roster, or the sole chief) or the admiral from a terminal may replace the roster, load the house catalog, revoke a grant, close the room or carry requests over. Carrying needs room authority in both rooms, each judged by its own records: the admiral, or each room's opening chief joined to that room — from one session holding each room's opening-chief seat by its local binding there (the seat names may differ), or headless with `--as <seat>` and no session naming that room's opening chief. Inside a session the recorded bindings decide and a valid nonreserved `--as` does not replace them (an invalid seat name or `--as admiral` there is refused during argument validation before room authority is checked); a refusal from the earlier room names nothing from it. Ask the chief the refusal names, run the command yourself from a terminal, or carry headless with `--as` naming the opening chief joined to both rooms |
+| `opening_chief_required` | Only the room's opening chief (the chief that applied its roster, or the sole chief) or the admiral from a terminal may replace the roster, load the house catalog, revoke a grant, close the room or carry requests over. Carrying needs room authority in both rooms, each judged by its own records: the admiral, or each room's opening chief joined to that room — from one session holding each room's opening-chief seat by its local binding there (the seat names may differ), or headless with `--as <seat>` and no session naming that room's opening chief. Inside a session the recorded bindings decide and a valid nonreserved `--as` does not replace them (an invalid seat name or `--as admiral` there is refused during argument validation before room authority is checked); a refusal from the earlier room names nothing from it. Ask the chief the refusal names, run the command yourself from a terminal, or retry headless with `formation request carry --from <source-room> --room <destination-room> --as <seat>` (or `FORMATION_ROOM=<destination-room> formation request carry --from <source-room> --as <seat>`); `<seat>` must be the opening chief joined to both rooms |
 | `no_roster` | No roster has been applied to the room yet: ask the chief to apply one |
 | `room_closed` | The room is already closed; open a new room or inspect read-only with `show`/`list` |
 | `closing_duties_pending` | Closing duties remain. Satisfy the items the refusal lists with `formation procedure report` or `verify`, or close incomplete with `--handoff-owner`, `--handoff-reason` and one `--unresolved <item> --next-action <text>` pair per item |
