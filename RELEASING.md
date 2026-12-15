@@ -4,7 +4,7 @@ summary: Operator procedure for validating, publishing and promoting a Formation
 reader: The Formation release operator
 question: How do I sign, publish and promote a reviewed release?
 created_date: 2026-11-29
-updated_date: 2026-12-14
+updated_date: 2026-12-15
 last_validated: 2026-12-14
 ---
 
@@ -186,11 +186,11 @@ Work from the same clean checkout of the merged preparation commit. **Never move
    ```
 
 10. Wait for [release binaries](.github/workflows/release.yml) to turn green on the tag push. The workflow enforces every gate before making the release visible:
-   - `build` compiles all four native targets (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu`), verifies that `formation --version` matches the tag, writes `.sha256` sidecars and runs `scripts/test-install.sh` offline on every target.
-   - `publish` runs only on an authorized `v*` tag push in `constellation-works/formation` after all four builds succeed. Pull requests, branch pushes (including `main`) and manual `workflow_dispatch` runs never publish.
-   - `scripts/publish-release.sh --sign` checks the four binaries against their sidecars. It writes the `sha256sum`-format manifest for `install.sh`, the four binaries and the four sidecars and verifies the detached signature with the committed public key.
-   - The publish step verifies the signature and checks the manifest against those nine files before calling GitHub. It extracts the version notes from [CHANGELOG.md](CHANGELOG.md), stages all eleven assets, checks that they are attached and makes the GitHub Release public.
-   - `smoke-published` installs `vX.Y.Z` anonymously via `install.sh` on macOS and Ubuntu and verifies `formation --version`.
+    - `build` compiles all four native targets (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu`), verifies that `formation --version` matches the tag, writes `.sha256` sidecars and runs `scripts/test-install.sh` offline on every target.
+    - `publish` runs only on an authorized `v*` tag push in `constellation-works/formation` after all four builds succeed. Pull requests, branch pushes (including `main`) and manual `workflow_dispatch` runs never publish.
+    - `scripts/publish-release.sh --sign` checks the four binaries against their sidecars. It writes the `sha256sum`-format manifest for `install.sh`, the four binaries and the four sidecars and verifies the detached signature with the committed public key.
+    - The publish step verifies the signature and checks the manifest against those nine files before calling GitHub. It extracts the version notes from [CHANGELOG.md](CHANGELOG.md), stages all eleven assets, checks that they are attached and makes the GitHub Release public.
+    - `smoke-published` installs `vX.Y.Z` anonymously via `install.sh` on macOS and Ubuntu and verifies `formation --version`.
 11. **Retry safety:** If a tag workflow is re-run after the public release exists, `scripts/publish-release.sh` makes no writes. It compares all eleven published assets with the verified candidate and exits 0 if identical. Any mismatch stops the retry. Fix defects forward in a new patch release.
 
 No Homebrew workflow or artifact exists in this checkout. Homebrew distribution remains deferred.
