@@ -33,6 +33,7 @@ Keep the template architecture as Formation grows. The CLI maps arguments and ou
 - Keep existing development gates and review requirements in force.
 - Declare the store barrel only with its list: a task that adds, removes or renames a name in the `pub use` list at `crates/formation-store/src/repository/mod.rs` also declares the companion `file:crates/formation-store/src/lib.rs` when that crate-root list changes, and leaves that barrel undeclared when the crate-root list is unchanged.
 - Declare the output barrel only with its list: a task that adds, removes or renames a `pub(crate) use` at `file:crates/formation/src/output/mod.rs` declares that companion barrel, and a child-module edit that leaves that re-export list unchanged leaves it undeclared.
+- Declare schema-version companions only when a task changes a version: adding or changing `*_SCHEMA_VERSION` in `crates/formation-store/src/driver/sqlite/schema/mod.rs` also declares `file:crates/formation-store/src/driver/sqlite/mod.rs` (the `has_*` predicate) and `file:crates/formation-store/tests/legacy.rs` (the upgrade test); leave both undeclared when no version constant changes.
 
 | Contract | Code | Usage | Design | Shipped skill |
 | --- | --- | --- | --- | --- |
