@@ -295,7 +295,9 @@ is the count of deviations recorded here.
 
 **Superseded by:** [Retire standing grants and the STD-05 R21 waiver](#retire-standing-grants-and-the-std-05-r21-waiver)
 
-**Code anchors:** `crates/formation-core/src/app/grant/load.rs::load`
+**Historical code anchor:** `crates/formation-core/src/app/grant/load.rs::load` at
+revision `79387b58957ddeb6f07b040c9e3b8826720988af` (house catalog versions
+1–3 before standing grants were retired).
 
 **Principles:** CP-2 over CP-1: a digest that a terminal caller can forge guards nothing, so its shape waits until a caller identity can be verified.
 
@@ -333,7 +335,16 @@ keep their `source` and `self-entered` marks.
   such as an operator-only signer or a separate account for the admiral. At
   that point the loader can verify a digest at no extra cost to the admiral.
 
-Cost: standing grants load without an approval check, so an unapproved or edited grants file takes effect as standing authority; the audit entry and the operator's grants-file git history are the only evidence, and the admiral accepted that risk.
+Cost (historical): at revision `79387b58957ddeb6f07b040c9e3b8826720988af`,
+`load` accepted positive entries in house catalog versions 1–3 as standing
+grants. An unapproved or edited grants file loaded then could take effect as
+standing authority; the audit entry and the operator's grants-file git history
+were the only after-the-fact evidence. The admiral accepted that risk.
+
+Current behavior: house catalogs refuse positive standing grants with
+`standing_grant_removed`; only explicit day grants added with `grant add` can
+extend the built-in defaults. `load_stores_house_entries_listed_below_a_day_entry_and_above_the_catalog`
+covers the refusal for catalog versions 1–3.
 
 ## Retire standing grants and the STD-05 R21 waiver
 
