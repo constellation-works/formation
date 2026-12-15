@@ -6,3 +6,6 @@
 # npm proxy: downloaded binary and installs.
 /npm/binaries/
 /npm/node_modules/
+# Python bytecode cache — never tracked.
+__pycache__/
+*.pyc
