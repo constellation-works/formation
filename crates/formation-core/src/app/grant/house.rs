@@ -1,6 +1,6 @@
 //! The house catalog file: wire format (versions 1, 2 and 3), version check and validation.
 //!
-//! Version 1 holds standing grants and withholds plus added authority classes. Version 2 extends
+//! Version 1 holds standing withholds plus added authority classes. Version 2 extends
 //! the same document into the house catalog by adding declared subjects and standing rules.
 //! Version 3 adds shared seat procedure steps and role/phase/scope procedure bindings.
 
@@ -198,7 +198,7 @@ pub struct CheckedHouse {
     pub classes: usize,
     /// Subjects the catalog declares.
     pub subjects: usize,
-    /// Standing grants and withholds the catalog holds.
+    /// Standing withholds the catalog holds.
     pub grants: usize,
     /// Standing rules the catalog holds.
     pub rules: usize,
@@ -208,7 +208,7 @@ pub struct CheckedHouse {
     pub procedures: usize,
 }
 
-/// One validated standing grant or withhold, ready to store.
+/// One validated standing withhold, ready to store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Entry {
     pub(super) effect: GrantEffect,
@@ -408,9 +408,15 @@ fn classes(wire: Vec<WireClass>) -> Result<Vec<HouseClass>, Error> {
             return Err(rule::refused(
                 "invalid_class",
                 format!(
-                    "class `{}` names holder `{holder}`; use `admiral`, `nobody` or a rank",
+                    "class `{}` names holder `{holder}`; use `admiral` or `nobody`",
                     class.name
                 ),
+            ));
+        }
+        if !matches!(holder.as_str(), "admiral" | "nobody") {
+            return Err(rule::refused(
+                "standing_grant_removed",
+                "house classes can only name admiral or nobody as holder; use grant add for a day grant",
             ));
         }
         let covers = text(&class.covers, "`covers`", "invalid_class")?;
@@ -488,7 +494,12 @@ fn entries(
         };
         let entry = Entry {
             effect: match grant.effect {
-                WireEffect::Grant => GrantEffect::Grant,
+                WireEffect::Grant => {
+                    return Err(rule::refused(
+                        "standing_grant_removed",
+                        "house catalogs may only withhold authority; remove the grant and use grant add for an explicit day grant",
+                    ));
+                }
                 WireEffect::Withhold => GrantEffect::Withhold,
             },
             target_kind,

@@ -32,3 +32,12 @@ pub(super) const HOUSE: cw_sqlite::Step = cw_sqlite::Step::sql(
         note TEXT
     ) STRICT;",
 );
+
+/// Retain the original rows for audit. No old delegation becomes a day grant.
+pub(super) const RETIRE_STANDING: cw_sqlite::Step = cw_sqlite::Step::sql(
+    "UPDATE room_grant SET revoked_at = unixepoch(), revoked_by = 'migration'
+     WHERE revoked_at IS NULL AND effect = 'grant'
+       AND (lifetime = 'standing' OR origin = 'house_file');
+     UPDATE room_house_catalog SET holder = 'nobody'
+     WHERE holder NOT IN ('admiral', 'nobody');",
+);

@@ -1583,7 +1583,7 @@ fn a_withdrawn_house_class_with_a_day_grant_has_no_default_holder_in_the_class_v
             "classes": [{
                 "name": "wording",
                 "covers": "A wording fix to shared documents",
-                "holder": "chief"
+                "holder": "nobody"
             }]
         }),
     );

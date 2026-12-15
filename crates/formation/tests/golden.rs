@@ -976,7 +976,7 @@ fn grant_list_output() {
         &cwd,
         &[
             "grant",
-            "withhold",
+            "add",
             "--room",
             &room,
             "--as",
@@ -984,9 +984,11 @@ fn grant_list_output() {
             "--to",
             "captain",
             "--class",
-            "land",
+            "operator",
             "--workspace",
             "site",
+            "--limit",
+            "answering a tracker decision that a later change can undo",
             "--for",
             "day",
             "--source",
@@ -997,11 +999,10 @@ fn grant_list_output() {
     let house = serde_json::json!({
         "version": 1,
         "grants": [{
-            "effect": "grant",
+            "effect": "withhold",
             "to": "captain",
-            "class": "operator",
+            "class": "land",
             "workspace": "site",
-            "limit": "answering a tracker decision that a later change can undo",
             "source": "house grants file"
         }]
     });
@@ -1295,7 +1296,7 @@ fn house_and_rule_output() {
             {"name": "refresh", "covers": "Compacting and refreshing sessions"}
         ],
         "grants": [{
-            "effect": "grant",
+            "effect": "withhold",
             "to": "captain",
             "class": "operator",
             "workspace": "site",

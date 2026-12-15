@@ -124,7 +124,7 @@ fn catalog(rule: &str) -> Vec<u8> {
     serde_json::to_vec(&json!({
         "version": 2,
         "subjects": [{"name": "files", "covers": "Where scratch files live"}],
-        "grants": [{"effect": "grant", "to": "captain", "class": "direction",
+        "grants": [{"effect": "withhold", "to": "captain", "class": "direction",
                     "workspace": "site", "source": "house file"}],
         "rules": [{"id": "scratch", "to": "all", "about": ["files"], "rule": rule,
                    "source": "house file"}]

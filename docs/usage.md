@@ -167,7 +167,7 @@ Every `grant list` form uses the flags below to ask either what is entered or wh
 
 | Command | What it shows |
 | --- | --- |
-| `formation grant list` | Every active day and house-catalog grant or **withhold** (an explicit removal of authority) |
+| `formation grant list` | Every active day grant or **withhold** (an explicit removal of authority) |
 | `formation grant list --seat <seat>` | Briefing view of what one seat settles and what is withheld |
 | `formation grant list --class <class>` | Every seat that settles or is withheld `<class>`, and under which entry |
 | `formation grant list --by class` | Every authority class, with the seats that settle it |
@@ -216,9 +216,16 @@ A grant's **recorded** workspace is the one it was entered for (a catalog defaul
 
 `applies_in` appears only on grouped entries. A grant entered for `all` reads `all` in the grouped `workspace`, but the seat-only `workspace` can show the seat's own workspace instead. A script that needs the recorded workspace for one seat should use the grouped form, such as `--seat <seat> --class <class>`.
 
-### Standing grants and house rules
+### Standing restrictions and house rules
 
-House files use TOML or JSON. Version 1 is the legacy grants format: it holds standing grants and withholds and may add authority classes. Version 2 first accepts declared subjects and standing rules. Version 3 first accepts optional seat procedures: `procedure_steps` (shared human-readable step definitions with `self_report`, `independent_reader` or `peer_review` evidence; never executable commands) and `procedures` (role, `start`/`close` phase, `seat`/`assigned_workspaces` scope and ordered step IDs). Your [house file](first-shift.md#the-house-file) (your prose preferences document) may point to the catalog. You approve changes to it as a diff; the chief never adds standing entries by command. Rules and procedures describe how a seat works and grant no authority.
+House files use TOML or JSON. Version 1 is the legacy grants format: it holds standing withholds and may add authority classes. Version 2 first accepts declared subjects and standing rules. Version 3 first accepts optional seat procedures: `procedure_steps` (shared human-readable step definitions with `self_report`, `independent_reader` or `peer_review` evidence; never executable commands) and `procedures` (role, `start`/`close` phase, `seat`/`assigned_workspaces` scope and ordered step IDs). Your [house file](first-shift.md#the-house-file) (your prose preferences document) may point to the catalog. You approve changes to it as a diff; the chief never adds standing entries by command. Rules and procedures describe how a seat works and grant no authority.
+
+All versions reject positive grants and rank holders on custom classes with
+`standing_grant_removed`. Remove positive entries, change custom holders to
+`admiral` or `nobody`, and keep withholds. Use `formation grant add` only for
+explicit day grants. Back up the room and upgrade all clients together. Existing
+standing grants stop authorizing actions immediately. The first write upgrades
+to schema 32 and retires those grants without deleting their history.
 
 A small version 2 TOML catalog looks like this:
 
@@ -226,7 +233,7 @@ A small version 2 TOML catalog looks like this:
 version = 2
 
 [[grants]]
-effect = "grant"
+effect = "withhold"
 to = "chief"
 class = "release"
 source = "example direction"

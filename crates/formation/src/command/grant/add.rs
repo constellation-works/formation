@@ -31,7 +31,7 @@ pub(super) struct Add {
     /// Optional condition in words narrowing this grant.
     #[arg(long, value_name = "TEXT")]
     limit: Option<String>,
-    /// Lifetime of the grant (`day`; standing grants come from a grants file).
+    /// Lifetime of the grant (`day` only).
     #[arg(long = "for", default_value = "day", value_name = "LIFETIME")]
     lifetime: String,
     /// Where the admiral gave this direction (required from a seat; optional from a terminal).

@@ -20,7 +20,7 @@ Three records, kept together because each needs the other two: a request has a c
 | Record | Holds | Lives in |
 | --- | --- | --- |
 | Class | A named kind of decision and who settles it by default | A catalog file in the skill; a house file may add classes |
-| Grant | A rank or seat, a class, a workspace, a limit, a lifetime | The room for a day grant; the house file for a standing one |
+| Grant | A rank or seat, a class, a workspace, a limit, a lifetime | The room for a day grant. House files can only withhold. |
 | Request | One ask: its class, options, recommendation, who holds it now, and how it was settled | The room |
 
 ### Classes
@@ -63,37 +63,35 @@ formation grant check --seat <seat> --class <class> [--workspace <workspace>]
 | `--to` | A rank or one seat. Any rank can hold a grant, the advisor and the aide included |
 | `--class`, `--workspace` | What it covers. `all` means every workspace in the room |
 | `--limit` | A condition in words. The holder judges whether a request meets it, and the settlement shows the limit beside the choice |
-| `--for` | `day` ends with the room. A standing grant is not added by command (below) |
+| `--for` | `day` ends with the room. Persistent delegation is unavailable. |
 | `--source` | Where the admiral said it. The words themselves stay in the private store or the house file, never in this skill |
 
 - **`withhold` narrows a default.** It is how a direction that takes a default away is recorded, such as one that leaves landing in a workspace to the admiral for a day: the same record as a grant, with the opposite effect.
 - **Who enters a grant.** The admiral from a terminal, or the seat in whose chat he said it. A grant entered by the seat that gains from it is marked `self-entered` in every list.
 - **Who revokes a grant or loads the house file.** The admiral from a terminal, or the room's opening chief ([formation-scale §3](../formation-scale/2_design.md)). Any other seat is refused with `opening_chief_required` and nothing changes.
 - **A change is mailed.** `add`, `withhold` and `revoke` send one envelope to each joined seat whose reach changed, so no seat learns of it from a relay.
-- **Standing grants are a file.** The [house file](../role-reference/2_design.md#house-rules) names a grants file in the operator's own repository, in the grant's own fields. This design introduced the version 1 grants file, which the chief loaded at start with `formation grant load`. Version 2 extended it into a house catalog with subjects and rules; the current version 3 house catalog adds procedures (`procedure_steps` and `procedures`); `formation house load` is the primary command and `formation grant load` remains a compatibility alias. Version 1 files remain accepted. See the [rule-catalog overview](../rule-catalog/1_overview.md). A day grant becomes standing only by a change to the house catalog, which the admiral approves as a diff. At close the chief lists the day's grants once and asks which to keep.
+- **House files can restrict authority.** Load a version 1, 2 or 3 catalog with `formation house load` or the `grant load` alias. No catalog can extend authority. A room grant ends with that room.
 
-The original version 1 grants file is a JSON document, read from standard input. `formation grant load --room <room>` was the command when this design was written; the current `formation house load` command accepts the same version 1 format for compatibility:
+A version 1 catalog can still declare classes and withholds.
 
 ```json
 {
   "version": 1,
   "classes": [
-    {"name": "wording", "covers": "A wording fix to shared documents", "holder": "chief"}
+    {"name": "wording", "covers": "A wording fix to shared documents", "holder": "nobody"}
   ],
   "grants": [
-    {"effect": "grant", "to": "chief", "class": "wording", "workspace": "all",
-     "limit": "changes no version", "source": "<chat and time the admiral said it>"},
     {"effect": "withhold", "to": "captain", "class": "land", "workspace": "site",
      "source": "<…>"}
   ]
 }
 ```
 
-- **A class** has a `name`, `covers`, an optional `holder` (`admiral` by default, `nobody` or a rank) and an optional `note`. It is granted, checked, listed and requested like a catalog class in that room, and it can never take the name of a catalog class.
-- **An entry** has the grant's own fields: `effect`, `to`, `class`, `workspace` (default `all`), `limit` and a required `source`. Its lifetime is `standing`.
-- **Refused whole, changing nothing:** a grant or withhold naming `grant` or `credentials` (`class_not_grantable`), a class that removes (`class_not_removable`) or reuses a catalog name (`class_exists`), an unknown class or holder, a version other than 1 (`unknown_grants_version`) and a malformed document (`invalid_grants_file`).
+- **A class** has a `name`, `covers`, an optional `holder` (`admiral` by default, or `nobody`) and an optional `note`. It is granted, checked, listed and requested like a catalog class in that room, and it can never take the name of a catalog class.
+- **An entry** has the grant's own fields: `effect`, `to`, `class`, `workspace` (default `all`), `limit` and a required `source`. Only `withhold` is accepted. Its lifetime is `standing`.
+- **Refused whole, changing nothing:** a grant or withhold naming `grant` or `credentials` (`class_not_grantable`), a class that removes (`class_not_removable`) or reuses a catalog name (`class_exists`), an unknown class or holder, a version outside 1 through 3 (`unknown_grants_version`) and a malformed document (`invalid_grants_file`).
 - **A load replaces.** It revokes the room's earlier house entries, stores the file's and mails each joined seat whose reach changed. The same file again changes nothing. Day grants are untouched, and `grant revoke` refuses a house entry (`grant_standing`).
-- **Listing.** A house entry shows `standing` and the house file as its origin, and the seat list marks it `house grant` or `house withhold`. It is never `self-entered`, because the admiral approved the file as a diff.
+- **Listing.** A house entry shows `standing` and the house file as its origin. The seat list marks it `house withhold`.
 
 ### Effective authority
 
@@ -233,7 +231,7 @@ A grant suits a class whose decisions a later change can reverse, because the lo
 | | Formation authority | A tracker's role or capability |
 | --- | --- | --- |
 | Answers | Which seat may decide this kind of question | What a call may do to the tracker's records |
-| Held by | A rank or a seat, per workspace, for a day or standing | A session's connection and its configuration |
+| Held by | A rank or a seat, per workspace, for a day | A session's connection and its configuration |
 | Changed by | The admiral's grant, mid-shift | Configuration the operator edits |
 | Enforced | By Formation on its own records; elsewhere by the seat keeping to its entries | By the tracker refusing the call |
 
@@ -248,7 +246,7 @@ A grant suits a class whose decisions a later change can reverse, because the lo
 | [Authority](../../../plugin/skills/formation/references/authority.md) | The table is keyed by class. The chief's line becomes: it holds `staffing` and what it is granted |
 | Role files and seat card ([role references](../role-reference/1_overview.md)) | "You settle" names `grant list`. The captain, advisor and aide files gain the request rule; the chief file gains triage, the list and the log |
 | [Records](../../../plugin/skills/formation/references/records.md) | Inside a formation an open item is a request. The decision tag is unchanged |
-| Start and close-out | Start applies the roster, loads standing grants and carries open requests. Close lists the day's grants |
+| Start and close-out | Start applies the roster, loads standing restrictions and carries open requests. Close lists the day's grants |
 | Evaluation cases | A captain with an ask above its row; a chief with and without a covering grant |
 
 ### Compatibility
@@ -273,7 +271,7 @@ A grant suits a class whose decisions a later change can reverse, because the lo
 The operator, 2026-11-27, in the advisor's chat, approved the scope as drafted. Four points were open questions in the draft and were approved with the recommendation:
 
 1. **What the chief holds on the first day.** `staffing` as today, `direction` limited to a setting inside one workspace that a later change can undo, `operator` limited to answering a tracker decision whose recommended option can be undone, and one house class for wording fixes to shared documents that change no version. `design`, `breaking` and `release` stay with the admiral. The log then shows which approvals he gives unchanged, and those are the next grants.
-2. **A day grant a seat records takes effect at once,** marked `self-entered` and shown in the next log. A standing grant takes effect only through the approved change to the grants file.
+2. **A day grant a seat records takes effect at once,** marked `self-entered` and shown in the next log.
 3. **A captain does not put a question to the admiral in its own chat.** It opens a request and says so. He may answer there anyway, and the captain records it.
 4. **A `--blocking` request is announced through the host's notification** where the chief's host has one. Nothing else is.
 
@@ -282,7 +280,7 @@ The operator, 2026-11-27, in the advisor's chat, approved the scope as drafted. 
 0. **The rule, before any code.** The routing table above and a hand-kept grants table go into the operator's copy of the skill, so the next formation day already sends asks to the chief. The commands then replace the hand-keeping.
 1. **Classes, grants and the roster in the room.** The catalog file, roster version 2 and `roster apply`, the `grant` commands, the effective list, and the mail on a change. The authority reference keyed by class.
 2. **Requests.** The store, the commands and their refusals, mail on each change, `carry`. The request rule in the role files, the records reference, start and close-out.
-3. **Standing grants.** The version 1 grants file and `grant load` alias. In the operator's repository, the thirteen dated directions move into that file; version 1 input remains compatible with the version 2 house catalog.
+3. **Standing restrictions.** All versions retain withholds. Positive entries and custom rank holders are refused. Earlier versions accepted them.
 4. **Notice.** The blocking announcement, per provider.
 
 ## Verification

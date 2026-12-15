@@ -34,7 +34,7 @@ fn v1_grant(target: &str) -> Value {
     json!({
         "version": 1,
         "grants": [{
-            "effect": "grant",
+            "effect": "withhold",
             "to": target,
             "class": "direction",
             "source": "unit test"
@@ -46,7 +46,7 @@ fn v2_grant(target: &str) -> Value {
     json!({
         "version": 2,
         "grants": [{
-            "effect": "grant",
+            "effect": "withhold",
             "to": target,
             "class": "direction",
             "source": "unit test"
@@ -470,7 +470,7 @@ fn v3_house_load_is_atomic_idempotent_and_rolls_back_on_error() {
     let catalog_a = json!({
         "version": 3,
         "grants": [{
-            "effect": "grant",
+            "effect": "withhold",
             "to": "chief",
             "class": "direction",
             "source": "unit test"
@@ -521,7 +521,7 @@ fn v3_house_load_is_atomic_idempotent_and_rolls_back_on_error() {
     let invalid = json!({
         "version": 3,
         "grants": [{
-            "effect": "grant",
+            "effect": "withhold",
             "to": "missing-seat",
             "class": "direction",
             "source": "unit test"
