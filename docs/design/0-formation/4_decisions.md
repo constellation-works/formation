@@ -2,7 +2,7 @@
 title: Formation decisions
 owner: codex
 created_date: 2026-11-24
-updated_date: 2026-12-14
+updated_date: 2026-12-15
 status: Draft
 feature: 0-formation
 doc_role: decisions
@@ -338,9 +338,18 @@ keep their `source` and `self-entered` marks.
 Cost: at revision `79387b58957ddeb6f07b040c9e3b8826720988af`, for house catalog
 versions 1–3 until standing grants were retired on 2026-12-13, `load` accepted
 positive entries as standing grants. An unapproved or edited grants file loaded
-then could take effect as standing authority; the audit entry and the
-operator's grants-file git history were the only after-the-fact evidence. The
-admiral accepted that risk.
+then could take effect as standing authority. `load`
+(`crates/formation-core/src/app/grant/load.rs:161–179`) inserted room rows
+carrying effect, target, class, workspace, limit, source, loader and timestamps
+via `GrantMut::insert`
+(`crates/formation-store/src/repository/grant.rs:108–131`); those room records
+show what took effect, with the positive fixture and listed metadata covered by
+`load_stores_house_entries_listed_below_a_day_entry_and_above_the_catalog`
+(`crates/formation/tests/grant_load.rs:164–205`). The `load` audit input itself
+was redacted (`crates/formation-core/src/app/grant/mod.rs:286–289`), so exact
+approval of the loaded bytes stayed unverified; the audit entry and the
+operator's grants-file git history were the only after-the-fact evidence of
+approval. The admiral accepted that risk.
 
 Current behavior: house catalogs refuse positive standing grants with
 `standing_grant_removed`; only explicit day grants added with `grant add` can
