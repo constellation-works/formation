@@ -1,4 +1,4 @@
-//! Owns Formation stdout, stderr and diagnostic rendering and may import formation-core,
+//! Owns command-result rendering and diagnostics and may import formation-core,
 //! cw-app, cw-cli, clap, serde, serde_json, time, tracing-subscriber and unicode-width.
 //!
 //! This layer alone writes the standard streams, asks whether one is a terminal
