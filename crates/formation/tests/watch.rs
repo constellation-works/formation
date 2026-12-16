@@ -932,6 +932,7 @@ fn live_reader_picks_up_edits_and_honors_each_watch_schedule() {
     let mut reader = SpawnedChild::spawn(
         room.watch_cmd("reader")
             .env("TEST_PROBE_MARKER", "reader-env")
+            .env("TEST_CONTROL_PASSES", room.path().join("passes"))
             .arg("run"),
     );
     let pid = reader.pid();
@@ -997,15 +998,21 @@ fn live_reader_picks_up_edits_and_honors_each_watch_schedule() {
     room.set_ok("reader", &["remove", "test", "--to", "beta"]);
     let fast_count = reads(&fast).len();
 
-    // Use another watch with the minimum interval as a clock for a full pass after both edits.
-    room.set_ok("reader", &["add", "control", "--every", "10", "--", "true"]);
-    let control_read = || room.watches("reader")[0]["last_read"].clone();
-    let first_read = reader.until(Duration::from_secs(5), || {
-        let read = control_read();
-        (!read.is_null()).then_some(read)
-    });
-    reader.until(Duration::from_secs(15), || {
-        (control_read() != first_read).then_some(())
+    // Observe two control passes without starting a competing list process every 100 ms.
+    room.set_ok(
+        "reader",
+        &[
+            "add",
+            "control",
+            "--every",
+            "10",
+            "--",
+            r#"printf x >> "$TEST_CONTROL_PASSES""#,
+        ],
+    );
+    let passes = room.path().join("passes");
+    reader.until(Duration::from_secs(30), || {
+        (std::fs::metadata(&passes).ok()?.len() >= 2).then_some(())
     });
     assert_eq!(reads(&fast).len(), fast_count);
     assert_eq!(reads(&slow).len(), 1);
