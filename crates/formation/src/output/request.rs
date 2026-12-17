@@ -260,7 +260,7 @@ fn write_settlement(
 ) -> io::Result<()> {
     writeln!(
         out,
-        "{label:<10}{}, by {}{} at {} (grant {})",
+        "{label:<10} {}, by {}{} at {} (grant {})",
         settlement.option,
         settlement.seat,
         if settlement.terminal {
