@@ -15,7 +15,7 @@ Formation lets you run Claude Code, Codex and Antigravity sessions as one team o
 
 You open a chat and say `formation solo orbit, solo scribe`. That chat becomes the **chief**, the lead session you talk to. Each workspace has a **captain**, a session that directs work there. Captains work through their backlogs and receive new CI and task-board results by mail.
 
-For example, a Codex chief uses Formation mail to ask a Claude Code captain about Orbit. To ask another Codex session about Scribe, the chief can use native messaging. Claude Code sessions can also message each other directly. If native messaging is unavailable or lacks permission, use Formation mail.
+For example, a Codex chief uses Formation mail to ask a Claude Code captain about Orbit. Codex sessions can use native messaging within a collaboration tree or an authorized same-host chat route. Claude Code sessions can also message each other directly when the host permits it. If native messaging is unavailable or lacks permission, use Formation mail.
 
 The chief brings decisions to you, such as releases or design changes. You can answer in chat or use `formation request settle` in a terminal. When you say `formation-complete`, the captains clear their boards and leave handoffs for the next **shift**, a period of coordinated work.
 
@@ -28,7 +28,7 @@ npm install -g @orbit-tools/formation
 formation init
 ```
 
-1. `formation init` installs the skill and hooks for each client whose configuration directory exists, except a client whose Formation plugin is already installed or whose directory or a target file (for example `.codex/hooks.json`) is writable by group or other users. A refused client is reported as skipped while other clients still install, or `init` fails naming each refusal when no client can install. Its report gives the reason for each skip ([plugin package](docs/usage.md#plugin-package)).
+1. `formation init` installs the skill and hooks for each client whose configuration directory exists. It skips plugin-managed clients and can refuse unsafe paths or oversized plugin registries. It reports skips and refusals ([plugin package](docs/usage.md#plugin-package)).
 2. Open a new chat so the hooks load. In Codex, trust the hooks when asked.
 3. Say `formation solo <workspace>`. Your chat becomes the chief and starts a captain.
 4. Run `formation status` in a terminal to see the sessions, your inbox and open requests.
