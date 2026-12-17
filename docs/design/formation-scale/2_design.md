@@ -2,7 +2,7 @@
 title: Formation — Scale design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-16
+updated_date: 2026-12-17
 last_validated: 2026-12-10
 status: Accepted
 feature: formation-scale
@@ -391,7 +391,8 @@ not list fifty names.
 
 **Watches.** Unchanged. A room has one reader with standbys, and each attention-owning captain
 registers its unit's watches. Closing one division pauses or removes that division's watches.
-Only the room's close runs `formation watch stop`.
+Only the opening chief's room close runs `formation watch stop`, then removes every watch
+before `formation roster close`.
 
 **Records.**
 
@@ -428,10 +429,10 @@ starts that captain, and it still reports to its own chief.
 
 | Step | Each chief | The opening chief, as well |
 |---|---|---|
-| Stop new work | Tells its captains to close; pauses or removes its division's watches | Runs `formation watch stop` once every division's watches are down |
+| Stop new work | Tells its captains to close; pauses or removes its division's watches | Once every division's watches are down, runs `formation watch stop` and removes every watch before `formation roster close` |
 | Held gates, boards, overnight residents | Its captains do these as today. It collects what needs the admiral into one request for the division, in place of one question per workspace | — |
 | Record | Writes its summary with its division's measures and moves its record to review once its captains report review | Does so last, once every chief reports review |
-| Room | Tells the opening chief its division is closed | Asks which day grants to keep, closes the Scribe group and the roster |
+| Room | Tells the opening chief its division is closed | After `formation watch stop`, removes every watch before `formation roster close`, asks which day grants to keep, and closes the Scribe group before the roster |
 
 The measures close-out already takes are taken per division: requests settled and passed, and
 how many passed to the admiral could have been settled lower. One is added: how many requests
