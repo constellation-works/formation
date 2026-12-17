@@ -14,7 +14,10 @@ pub(in crate::app) fn caller(
         SeatRef::Admiral => Ok(None),
         SeatRef::Name(name) if name == ADMIRAL => Ok(None),
         SeatRef::Name(name) if snapshot.seats().contains(name)? => Ok(Some(name.to_owned())),
-        SeatRef::Name(_) => Err(refused("unknown_seat", "seat has not joined this room")),
+        SeatRef::Name(_) => Err(refused(
+            "unknown_seat",
+            "seat has not joined this room; run `formation mail join` first",
+        )),
         SeatRef::Session(session) => {
             snapshot
                 .seats()
