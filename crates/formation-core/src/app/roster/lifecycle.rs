@@ -244,12 +244,18 @@ fn summarize(room: &str, store: &Store, now: i64) -> Result<(Option<OffsetDateTi
     let planned = (application.is_some() || !roster.is_empty()).then_some(roster.len());
     let mut presence = snapshot.seats().presence()?;
     presence.retain(|(name, _)| name != formation_store::contract::ADMIRAL);
-    let held = presence
-        .iter()
-        .filter(|(name, seen)| {
-            held(*seen, now) && roster.binary_search_by(|seat| seat.name.cmp(name)).is_ok()
-        })
-        .count();
+    // A closed room reports no held seats: `roster show` and `status` already
+    // render last presence in place of held once `closure` is set.
+    let held = if closure.is_some() {
+        0
+    } else {
+        presence
+            .iter()
+            .filter(|(name, seen)| {
+                held(*seen, now) && roster.binary_search_by(|seat| seat.name.cmp(name)).is_ok()
+            })
+            .count()
+    };
     let last_seen = presence
         .iter()
         .map(|(_, seen)| *seen)
