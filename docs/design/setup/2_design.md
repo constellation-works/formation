@@ -2,7 +2,7 @@
 title: Formation — Setup design
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-13
+updated_date: 2026-12-15
 last_validated: 2026-12-13
 status: Draft
 feature: setup
@@ -90,6 +90,8 @@ The Antigravity plugin directory is read only as an existence marker: any entry 
 - **Antigravity loading.** That Antigravity loads a plugin directory written without `agy plugin install` is unverified; live hook firing there is unverified in any case ([Antigravity guide](../../../plugin/skills/formation/references/provider-antigravity.md)).
 - **Checkout builds.** A binary from `make install` does not match any published digest, so `formation update` reports it and leaves it in place; `make install` or the reported verified install command changes it.
 - **Other writers.** The advisory lock coordinates release updates. An installer or manual write that ignores the lock can still race the final comparison and rename.
+- **Release identity.** The signed manifest begins with a single `# release vX.Y.Z` line, followed by the checksum rows. The standalone and npm installers, updater and generated recovery command verify the signature and require the exact requested tag before accepting any digest. The updater also requires the running tag when checking ownership. Missing, repeated or mismatched identity stops replacement. Older manifests cannot establish ownership or authorize a target. For recovery, use a trusted copy of the current installer and a release with a signed tag.
+- **Release discovery.** Without `--version`, the updater follows an unsigned redirect to select the latest tag. A delivery service can withhold a newer release, so `current` only compares the running version with the reported target. To require a specific release, pass `--version` with a version confirmed independently.
 - **Trust anchor.** The updater and installers use an embedded public key to authenticate the manifest. Start a fresh shell install from a trusted copy of the installer, since the script runs before it can verify the binary. [Release signing keys](../../../RELEASING.md#release-signing-keys)
 - **npm package files.** An updated npm install keeps the wrapper, installer script and `package.json` of the version npm installed, so `npm ls -g` reports that version. The signed manifest covers the release binaries, not the npm package, so `update` cannot authenticate a newer package's files and does not install them; moving them is an `npm install` the operator runs. A later `npm rebuild` reruns that version's installer, which fetches that version's binary.
 - **Path keys.** Receipt keys are absolute paths, so moving `HOME` or `CODEX_HOME` orphans the old entries; they are kept, not cleaned.

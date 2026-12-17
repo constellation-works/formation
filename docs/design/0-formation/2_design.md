@@ -2,7 +2,7 @@
 title: "Design: formations composed from units"
 owner: claude
 created_date: 2026-11-16
-updated_date: 2026-12-10
+updated_date: 2026-12-16
 status: Draft
 feature: 0-formation
 doc_role: design
@@ -56,7 +56,7 @@ names one ([formation-scale §9](../formation-scale/2_design.md#9-no-role-is-bou
 | lieutenant | `<ws>-1-lt` | Opus, medium | implementer, reviewer | Whatever needs the big model: implementation outside the drains, root-cause analysis, debugging, PR rescue, review | The Orbit task it claims or is ordered onto |
 | sergeant | `<ws>-1-sgt` | Sonnet, medium | resolver | Routine work: triage, re-runs, rebases, pilot warnings and holds, stuck PRs, and in a squad the mechanical red-CI fixes | A comment on each task it touches |
 | sentry, on request | `<ws>-1-sentry` | Haiku, medium | watcher | Dispatches incoming items to the appropriate sergeant or lieutenant in its squad | See the [open dispatcher question](references/network.md#open-questions) |
-| specialist | `1-spec-<subject>` | Sonnet, medium | reviewer, in part | Answers asks on one subject from any captain; never acts ([Specialists](#specialists)) | None: a comment on the task an ask names |
+| specialist | `1-spec-<subject>` | Sonnet, medium | reviewer, in part | Advises on asks on one subject from any captain; settles an assigned decision only under a checked grant ([Specialists](#specialists)) | None: a comment on the task an ask names |
 
 The optional dispatcher in this draft is not the shipped sentry role. Until this draft is
 approved, use the [sentry guide](../../../plugin/skills/formation/references/role-sentry.md),
@@ -205,11 +205,16 @@ cuts it), `security`.
   sends one question with the record id and the answer needed. The specialist reads the
   thing itself, replies once to the asker with the answer first, and never starts a
   conversation. What must last goes on the task as a comment before the reply.
-- **It never acts.** No edits, no PR comments, no task state, no sessions. One writer per
-  set of files still holds.
-- **Its answer is advice.** It holds no authority row, and an answer approves nothing. A
-  Sonnet specialist may advise an Opus captain because it is not in the reporting line:
-  nothing the captain sends upward passes through it.
+- **It advises by default.** It settles only an assigned decision covered by a grant of its
+  own that `formation grant check` confirms, and only within that grant's limit (see the
+  [delegated-authority design](../delegated-authority/2_design.md#requests)). Settling
+  authorizes no edit, PR comment, task-state change or session start. One writer per set of
+  files still holds.
+- **Its answer is advice.** An answer approves nothing by itself. A settlement is the approval
+  only when it is an assigned decision under a checked grant, and it names that grant. The
+  role grants no authority of its own; its [steps](../../../plugin/skills/formation/references/role-specialist.md#you-settle)
+  are in the role file. A Sonnet specialist may advise an Opus captain because it is not in
+  the reporting line: nothing the captain sends upward passes through it.
 - **Nobody waits on it.** Asks queue behind its current one. An asker says what it does
   without an answer by its next wake, as for any message.
 - **When it earns a session.** Two or more units need the same loaded context, more than

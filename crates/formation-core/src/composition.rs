@@ -474,6 +474,11 @@ fn named_seat<'a>(env: &'a Env, session: Option<&SessionId>) -> Result<Option<&'
     }
 }
 
+/// The agent session the call runs in, if any.
+pub(crate) fn known_session(env: &Env) -> Result<Option<SessionId>, Error> {
+    resolve_session(env)
+}
+
 fn resolve_session(env: &Env) -> Result<Option<SessionId>, Error> {
     let raw = env
         .claude_session

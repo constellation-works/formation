@@ -3,25 +3,17 @@
 
 import argparse
 from pathlib import Path
-import re
+
+from doc_field import read_fields
 
 DESIGN = Path(__file__).resolve().parent.parent / "docs" / "design"
 STAGES = ("idea", "designing", "building", "shipped", "parked")
 
 
 def entry_fields(path):
-    lines = path.read_text(encoding="utf-8").splitlines()
-    if not lines or lines[0] != "---" or "---" not in lines[1:]:
+    fields = read_fields(path, "owner|next|stage|title")
+    if fields is None:
         raise ValueError(f"{path.name}: missing frontmatter")
-    fields = {}
-    for line in lines[1:lines.index("---", 1)]:
-        match = re.fullmatch(r"(owner|next|stage|title):\s*(\S.*)", line)
-        if match:
-            key, value = match.groups()
-            value = value.strip()
-            if value[0] in {"'", '"'} and value[0] == value[-1]:
-                value = value[1:-1]
-            fields[key] = value
     for key in ("owner", "next", "stage", "title"):
         if not fields.get(key):
             raise ValueError(f"{path.parent.name}/{path.name}: missing {key}")

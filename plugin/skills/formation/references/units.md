@@ -38,7 +38,7 @@ A division is a chief and the captains under it. Chiefs are peers; none reports 
 - **Names.** `0-chief` in a shift with no divisions; `0-chief-<division>` for a division's chief. Aide, captains and the seats under them, and specialists keep their names: a workspace is in one division, so a captain's name needs no division. Advisors are numbered once room-wide as `0-advisor-<n>` from 1 by the opening chief (with `reports_to` set to the requesting chief; single-chief shifts number from `0-advisor-1` the same way).
 - **When.** The span is the house number, or eight direct reports (captains and advisors) where the house gives none. Passing it leads to a proposal to split, not a limit on advisors or chiefs. Eight captains and one advisor make nine, so the chief proposes a split whether the advisor is planned at the start or added mid-shift.
 - **By what.** By subject: workspaces that send each other work, or that one ruling tends to bind together, share a division. A workspace is in exactly one division. Provider, host and unit size do not decide it.
-- **Standing divisions.** The house file records them the way it records aliases: a name and its workspaces. With them, a standing grant can name `0-chief-<division>`.
+- **Standing divisions.** The house file records them the way it records aliases: a name and its workspaces. Division names distinguish `0-chief-<division>` seats; house catalogs cannot grant authority to that rank.
 
 | Who decides | What happens |
 | --- | --- |

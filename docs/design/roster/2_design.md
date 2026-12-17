@@ -2,7 +2,7 @@
 title: Formation — Roster view design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-13
+updated_date: 2026-12-15
 status: Accepted
 feature: roster
 doc_role: design
@@ -91,7 +91,7 @@ A room is `active` until `formation roster close` records its end, and `closed` 
 
 ### Compatibility
 
-- `roster check` and `roster apply` keep their behaviour. `mail who` is unchanged.
+- `roster check` and `mail who` are unchanged. The first `roster apply` still bootstraps a room without requiring the opening chief. Replacing an applied roster requires the opening chief joined to the room — the recorded applier while it is still a chief on the roster, else the roster's sole chief — or the admiral on a terminal; with several chiefs and no still-eligible recorded applier there is no opening chief, so only the admiral can replace it. A closed room still refuses `roster apply` with `room_closed`.
 - An older room file opens: the new values are added by append-only schema steps and are empty until an apply or a close writes them.
 - A room addressed by a path outside the home works with `show` and `close` and is absent from `list`.
 

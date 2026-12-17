@@ -71,6 +71,7 @@ fmt-check:
 # module reachability (STD-02 R19), terminal/stream ownership (STD-01 R17),
 # and the source style rustfmt cannot check (STD-12 R12, R13, R16, R19, R21, R22, R26, R27).
 structure:
+	python3 -I .github/test_ci_docs.py
 	bash scripts/test-cleanup-branches.sh
 	bash scripts/test-ci-read.sh
 	bash scripts/test-nextest.sh
@@ -192,19 +193,19 @@ standards-check:
 # that needs no build (STD-04 R12). Goldens need the binary, so they are
 # their own target. Handoff still needs `make ci` (see docs/development.md).
 docs-check:
-	python3 scripts/check-readme.py
-	python3 scripts/check-skill.py
-	python3 scripts/check-request-routing-docs.py
-	python3 -I scripts/test-check-usage-contracts.py
-	python3 scripts/check-usage-contracts.py
-	python3 scripts/generate-feature-board.py --check
-	python3 scripts/generate-docs-index.py --check
+	python3 -B scripts/check-readme.py
+	python3 -B scripts/check-skill.py
+	python3 -B scripts/check-request-routing-docs.py
+	python3 -B -I scripts/test-check-usage-contracts.py
+	python3 -B scripts/check-usage-contracts.py
+	python3 -B scripts/generate-feature-board.py --check
+	python3 -B scripts/generate-docs-index.py --check
 
 docs-index:
-	python3 scripts/generate-docs-index.py
+	python3 -B scripts/generate-docs-index.py
 
 feature-board:
-	python3 scripts/generate-feature-board.py
+	python3 -B scripts/generate-feature-board.py
 
 ci-fast: fmt-check structure standards-check docs-check
 	sh scripts/test-standards-recovery.sh

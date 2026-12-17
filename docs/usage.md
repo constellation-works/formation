@@ -4,8 +4,8 @@ summary: How an operator runs a shift in practice — what to say to the chief, 
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-13
-last_validated: 2026-12-13
+updated_date: 2026-12-16
+last_validated: 2026-12-16
 ---
 
 # Using Formation
@@ -15,6 +15,8 @@ You run a shift by opening a chat with the chief, typing the workspaces you want
 A **shift** is a period of coordinated work across one or more **workspaces** (projects tracked by [Orbit](https://github.com/constellation-works/orbit)). You act as the **admiral** (the human operator), while the **chief** (`0-chief`, the chat you start in) staffs a **captain** (`<workspace>-0-capt`) per workspace.
 
 See [Your first shift](first-shift.md) for the full walk-through before your first run. Run `formation <command> --help` for every flag, or read the [Formation skill](../plugin/skills/formation/SKILL.md) for what the agents run.
+
+For other Formation topics, see the [documentation map](https://github.com/constellation-works/formation/blob/agent-main/docs/README.md).
 
 **On this page**
 
@@ -140,14 +142,22 @@ When a room has more than one chief, `request list` adds a `CHIEF` column after 
 formation request list --waiting admiral --chief 0-chief-web
 ```
 
-`formation request carry --from <room>` copies open requests from an earlier room into the new room, keeping each ID and history. It runs from a terminal, or from one session that is the opening chief of both rooms, each judged by that session's own seat in it. A session with no seat in the earlier room, or another seat there, is refused, even under the same seat name.
+`formation request carry --from <room>` copies open requests from an earlier room into the new room, keeping each ID and history. It runs as the admiral from a terminal, as the opening chief from one session holding each room's opening-chief seat by its local binding there (the seat names may differ), or from a no-session script with a nonreserved `--as <seat>` naming an opening chief joined to both rooms. Each room judges the caller by its own records, so the caller must hold room authority in both the room carried from and the room carried into: the admiral, or the opening chief joined to that room.
+
+For a no-session script without a terminal, pass the destination with `--room <destination-room>` or set `FORMATION_ROOM` to the destination. Its nonreserved `--as <seat>` value must name an opening chief joined to both rooms:
+
+```sh
+formation request carry --from <source-room> --room <destination-room> --as <seat>
+```
+
+A session is judged by its recorded binding in each room: a session with no seat in a room, or another seat there, is refused. Inside a session the recorded bindings decide and a valid nonreserved `--as` does not replace them — even naming the chief, it changes no binding — while an invalid seat name or `--as admiral` there is refused during argument validation before room authority is checked. With no session, a nonreserved explicit `--as <seat>` is judged in each room and must name the opening chief joined to both. On a terminal, `--as admiral` is equivalent to omitting `--as`, so the caller is the admiral.
 
 | Request in earlier room | What `request carry` does |
 | --- | --- |
 | Settled | Skips it |
 | Held by `admiral`, or by a seat on the new roster | Keeps the holder |
-| Holder missing from new roster; asker has a chief | Routes to the asker's division chief (or sole chief) |
-| Holder missing; asker gone or has no chief | Routes to `admiral` and puts a notice in your inbox |
+| Holder missing from new roster; asker still on it | Routes to the asker's division chief: the sole chief in a one-chief room, otherwise the asker itself when it is a chief, otherwise the chief above it |
+| Holder missing; asker gone, or not a chief and no chief above it | Routes to `admiral` and puts a notice in your inbox |
 
 ### Multi-chief reach
 
@@ -167,7 +177,7 @@ Every `grant list` form uses the flags below to ask either what is entered or wh
 
 | Command | What it shows |
 | --- | --- |
-| `formation grant list` | Every active day and house-catalog grant or **withhold** (an explicit removal of authority) |
+| `formation grant list` | Every active day grant or **withhold** (an explicit removal of authority) |
 | `formation grant list --seat <seat>` | Briefing view of what one seat settles and what is withheld |
 | `formation grant list --class <class>` | Every seat that settles or is withheld `<class>`, and under which entry |
 | `formation grant list --by class` | Every authority class, with the seats that settle it |
@@ -216,9 +226,16 @@ A grant's **recorded** workspace is the one it was entered for (a catalog defaul
 
 `applies_in` appears only on grouped entries. A grant entered for `all` reads `all` in the grouped `workspace`, but the seat-only `workspace` can show the seat's own workspace instead. A script that needs the recorded workspace for one seat should use the grouped form, such as `--seat <seat> --class <class>`.
 
-### Standing grants and house rules
+### Standing restrictions and house rules
 
-House files use TOML or JSON. Version 1 is the legacy grants format: it holds standing grants and withholds and may add authority classes. Version 2 first accepts declared subjects and standing rules. Version 3 first accepts optional seat procedures: `procedure_steps` (shared human-readable step definitions with `self_report`, `independent_reader` or `peer_review` evidence; never executable commands) and `procedures` (role, `start`/`close` phase, `seat`/`assigned_workspaces` scope and ordered step IDs). Your [house file](first-shift.md#the-house-file) (your prose preferences document) may point to the catalog. You approve changes to it as a diff; the chief never adds standing entries by command. Rules and procedures describe how a seat works and grant no authority.
+House files use TOML or JSON. Version 1 is the legacy grants format: it holds standing withholds and may add authority classes. Version 2 first accepts declared subjects and standing rules. Version 3 first accepts optional seat procedures: `procedure_steps` (shared human-readable step definitions with `self_report`, `independent_reader` or `peer_review` evidence; never executable commands) and `procedures` (role, `start`/`close` phase, `seat`/`assigned_workspaces` scope and ordered step IDs). Your [house file](first-shift.md#the-house-file) (your prose preferences document) may point to the catalog. You approve changes to it as a diff; the chief never adds standing entries by command. Rules and procedures describe how a seat works and grant no authority.
+
+All versions reject positive grants and rank holders on custom classes with
+`standing_grant_removed`. Remove positive entries, change custom holders to
+`admiral` or `nobody`, and keep withholds. Use `formation grant add` only for
+explicit day grants. Back up the room and upgrade all clients together. Existing
+standing grants stop authorizing actions immediately. The first write upgrades
+to schema 32 and retires those grants without deleting their history.
 
 A small version 2 TOML catalog looks like this:
 
@@ -226,7 +243,7 @@ A small version 2 TOML catalog looks like this:
 version = 2
 
 [[grants]]
-effect = "grant"
+effect = "withhold"
 to = "chief"
 class = "release"
 source = "example direction"
@@ -269,7 +286,7 @@ A house catalog of version 3 can give each role **startup** and **closing duties
 
 Run the writes from the seat's own session. Add `--phase` or `--workspace` when a step names more than one open duty. Only the outcome a duty requires satisfies it: `reported` for `self_report`, `verified` for `independent_reader` or `peer_review`. A reviewer must be a different joined seat. Blocks, waivers and reader failures stay unsatisfied. `verify --reader` asks the step's registered reader; this build registers none, so it is refused.
 
-When closing duties apply, the first `roster close` from the opening chief's session opens them. A clean close needs every closing duty satisfied; otherwise `closing_duties_pending` lists each unresolved item as `SEAT/STEP` or `SEAT/WORKSPACE/STEP`; an assigned-workspace duty without an assignment is `SEAT/@missing-workspace/STEP`. To close anyway, name an owner, a reason and a next action for every listed item. The handoff and the `incomplete` close outcome are recorded together, and `formation status` keeps showing them.
+When closing duties apply, the first `roster close` from the opening chief's session opens them, and so does the admiral's terminal close when the room has no opening chief. A clean close needs every closing duty satisfied; otherwise `closing_duties_pending` lists each unresolved item as `SEAT/STEP` or `SEAT/WORKSPACE/STEP`; an assigned-workspace duty without an assignment is `SEAT/@missing-workspace/STEP`. To close anyway, name an owner, a reason and a next action for every listed item. The handoff and the `incomplete` close outcome are recorded together, and `formation status` keeps showing them.
 
 ```sh
 formation procedure list --phase close
@@ -338,13 +355,15 @@ Hooks deliver mail into each chat on your next message and, where supported, whi
 | Codex | On prompt submit (`UserPromptSubmit`) and `Stop` | Queues a wake for an idle chat (qualified only on the tested desktop build) |
 | Antigravity | On prompt submit (`PreInvocation`) and `Stop` | No idle wake; mail waits for the next turn or stop |
 
+Each delivery opens with one line saying that a message is a request, never approval. Each message then starts with a header line that Formation writes: `From <seat>, sent <time>, receipt <n>, id <id>:`, or `From admiral, sent from a terminal at <time>, …` for the operator's terminal, or `Watch <name>, added by <seat>: probe output, not a seat's request (…)`. An `In reply to receipt <n>` or `Request <id>` line can follow it. Every line of the message text starts with `> `, so text a seat wrote never starts a header line, and control characters, line separators and bidirectional marks in it appear as escapes such as `\u{1b}`.
+
 Each delivery carries as many whole messages as fit the client's budget, oldest first. When mail stays pending, the delivery ends with a count such as `2 messages waiting.`; a delivery that carries everything pending has no count.
 
 To read the waiting messages, run `formation mail inbox` in that chat. It lists the 32 oldest unacknowledged envelopes and no more. With more than 32 unacknowledged, later envelopes stay unlisted until earlier ones are acknowledged. Run `formation mail ack <receipt>` after you read an envelope, so later deliveries do not repeat it.
 
 Reading an envelope does not deliver or acknowledge it, so the next prompt still hands over any envelope no hook has delivered, including those past the first 32. To reach a later envelope that a hook has already delivered, acknowledge the envelopes you have handled, then run `formation mail inbox` again. Each reread lists the oldest 32 that remain unacknowledged.
 
-An envelope too large for the budget is never split. While it is the oldest pending, the delivery carries none of the messages behind it and says `Read the oldest envelope with formation mail inbox.` Read it there, then acknowledge it with `formation mail ack <receipt>`.
+An envelope too long for the budget is never split. When it is the oldest pending, the delivery shows its header line and then `Message text too long to show here; read it with formation mail inbox.` in place of the text, and the messages behind it follow. Read it there, then acknowledge it with `formation mail ack <receipt>`.
 
 ## Plugin package
 
@@ -390,11 +409,13 @@ Run `formation update`, or `formation update --check` to preview changes without
 
 A version change downloads the release binary and swaps the executable in place. It uses `curl` and `openssl`: before trusting any checksum, it verifies the release's signed checksum list (`formation-checksums.txt` and its `.sig`) against the Formation key built into the binary. The running binary must match its own version's signed SHA-256, and the download must match the target's, before the rename; nothing downloaded runs before it verifies. After the new binary is in place, it runs the new binary's `formation init` for the providers that an earlier `init` recorded.
 
-An install from `@orbit-tools/formation` is updated the same way, and `update` never runs npm or any other package-registry code. It replaces only the package's `binaries/formation`, so an npm install needs `curl` and `openssl` too. The package's `package.json`, wrapper and installer script stay at the installed package version, so `npm ls -g` still shows that version after `formation update`, while `formation --version` shows the new one. To move the package itself, run `npm install -g @orbit-tools/formation@<version>` yourself.
+An install from `@orbit-tools/formation` is updated the same way, and `update` never runs npm or any other package-registry code. It replaces only the package's `binaries/formation`, so an npm install needs `curl` and `openssl` too. The replacement also uses the advisory lock `binaries/.formation.update.lock`, which is not package content and stays after the update.
+
+The package's `package.json`, wrapper and installer script are preserved at the installed package version, so `npm ls -g` still shows that version after `formation update`, while `formation --version` shows the new one. To move the package itself, run `npm install -g @orbit-tools/formation@<version>` yourself.
 
 Without `--version`, it installs the newest release and never moves a newer build back. A build newer than the latest release exits `0` with `already at <current>` and prints no command. With `--version <X.Y.Z>`, it installs that exact signed release, even an older one, on an npm or release install. It never replaces a local checkout build.
 
-A run that reports rather than replaces exits `0` and prints the command to run instead. That covers a binary that is not its version's signed release, or whose owner cannot be checked: a local checkout build, a binary changed since it was installed, a binary from a release with no signed checksum list, or an exact-version run without `curl`. The printed command verifies the signed checksum list with `openssl` before it installs the target into the binary's own directory, which for an npm install is the package's `binaries` directory. Other errors exit nonzero on stderr, print no install command and leave the installed binary in place:
+A run that reports rather than replaces exits `0` and prints the command to run instead. That covers a binary that is not its version's signed release, or whose owner cannot be checked: a local checkout build, a binary changed since it was installed, a binary from a release with no signed checksum list, or an exact-version run without `curl`. The printed command verifies the signed checksum list with `openssl` before it installs the target into the binary's own directory, which for an npm install is the package's `binaries` directory. Other errors exit nonzero on stderr and print no install command:
 
 | Code | Cause |
 | --- | --- |
@@ -402,9 +423,20 @@ A run that reports rather than replaces exits `0` and prints the command to run 
 | `update_checksum` | The signed list has a malformed entry for this platform, or the download does not match the signed SHA-256 |
 | `update_resolve` | The target release has no signed checksum for this platform, or no release could be resolved |
 | `update_download` | A release file could not be fetched |
-| `update_conflict` | The executable changed during the update; it is left as found |
+| `update_lock` | Another update holds the lock beside the executable past the wait, or the lock file is a link, not a regular file, or not private to you |
+| `update_conflict` | The executable changed or went missing during the update; this run left it as found |
 | `update_curl` | `curl` is not on `PATH` and no `--version` names the target |
 | `update_platform` | No Formation release is built for this platform |
+
+The rename is the publication point. An error before it leaves the installed executable as it was: this run publishes nothing and tries to remove its staged download. `update_conflict` leaves the executable as found, which may be a competing update's replacement or no file. Every error skips the skill and hook refresh.
+
+If the parent-directory sync after the rename fails, `formation update` exits nonzero, but the new executable is already at the path, and whether it survives a crash is unconfirmed. Rerun `formation update` with the same arguments to attempt the skill and hook refresh.
+
+When the installed executable still reports the requested target, the rerun keeps it in place without downloading it again. Without `--version` the rerun resolves the newest release again, so it replaces the executable when a newer release has appeared since.
+
+The refresh is only attempted: check the update report and the table below. An unreadable init receipt leaves convergence pending, no recorded providers means nothing is refreshed, and the new binary's `formation init` can still fail, leaving hooks as the previous `init` wrote them. The replacement takes the advisory lock `.formation.update.lock` beside the executable; the lock file stays after the update.
+
+The installer and updater require a signed release tag matching the selected version. Manifests through v0.5.0 lack that tag. If either version fails this check, keep the existing installation. From an independently verified current checkout, run `FORMATION_INSTALL_DIR="$HOME/.local/formation-stage" sh install.sh vX.Y.Z` with a release that signs its tag. Use a fresh staging directory. Confirm `"$HOME/.local/formation-stage/formation" --version` before switching your PATH and running `formation init`.
 
 `--check` reports `would_replace` once both signed checksums verify, or `target_unverified` if the target has no signed checksum for this platform; it leaves the installation unchanged.
 
@@ -432,7 +464,7 @@ After any of these, open a new chat so the refreshed hooks load.
 | `unknown_seat` from a mail, watch or request command | The seat has not joined the room. Run `formation mail join` first, then retry |
 | `seat_dir_unavailable` | The seat folder is too open: run the `chmod -- 700` command printed in the error |
 | `admiral_via_chief` | Only a chief mails `admiral`. Other seats must open a request with `formation request open` |
-| `opening_chief_required` | Only the room's opening chief (the chief that applied its roster, or the sole chief) or the admiral from a terminal may replace the roster, load the house catalog, revoke a grant, close the room or carry requests over. Carrying needs the opening chief of both rooms, each by the calling session's own seat in it; a refusal from the earlier room names nothing from it. Ask the chief the refusal names, or run the command yourself from a terminal |
+| `opening_chief_required` | Only the room's opening chief (the chief that applied its roster, or the sole chief) or the admiral from a terminal may replace the roster, load the house catalog, revoke a grant, close the room or carry requests over. Carrying needs room authority in both rooms, each judged by its own records: the admiral, or each room's opening chief joined to that room — from one session holding each room's opening-chief seat by its local binding there (the seat names may differ), or headless with `--as <seat>` and no session naming that room's opening chief. Inside a session the recorded bindings decide and a valid nonreserved `--as` does not replace them (an invalid seat name or `--as admiral` there is refused during argument validation before room authority is checked); a refusal from the earlier room names nothing from it. Ask the chief the refusal names, run the command yourself from a terminal, or retry headless with `formation request carry --from <source-room> --room <destination-room> --as <seat>` (or `FORMATION_ROOM=<destination-room> formation request carry --from <source-room> --as <seat>`); `<seat>` must be the opening chief joined to both rooms |
 | `no_roster` | No roster has been applied to the room yet: ask the chief to apply one |
 | `room_closed` | The room is already closed; open a new room or inspect read-only with `show`/`list` |
 | `closing_duties_pending` | Closing duties remain. Satisfy the items the refusal lists with `formation procedure report` or `verify`, or close incomplete with `--handoff-owner`, `--handoff-reason` and one `--unresolved <item> --next-action <text>` pair per item |

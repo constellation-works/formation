@@ -130,6 +130,7 @@ pub(super) fn close(
     ctx: &Ctx<'_>,
     handoff: Option<&crate::app::procedure::Handoff>,
 ) -> Result<Close, Error> {
+    ctx.audit_write.set(false);
     let mail = ctx.mail()?;
     // A prior close can be reported without opening a writer. The transaction
     // rechecks the stamp when a strict snapshot is unavailable or still active.
@@ -142,6 +143,7 @@ pub(super) fn close(
             if let Some(stamp) = tx.closure()? {
                 return Ok(Ok(stamp));
             }
+            ctx.audit_write.set(true);
             let seat = if matches!(mail.caller, composition::Caller::Admiral) {
                 ADMIRAL.to_owned()
             } else {
@@ -158,7 +160,13 @@ pub(super) fn close(
                 )?;
                 seat
             };
-            let authenticated = matches!(mail.caller, composition::Caller::Session(_));
+            // The terminal admiral has no session to bind. Room authority has already admitted it
+            // above as the room's fallback keeper, so the procedure gate treats its call as
+            // authenticated. Duty and handoff checks still run in `procedure::close`.
+            let authenticated = matches!(
+                mail.caller,
+                composition::Caller::Session(_) | composition::Caller::Admiral
+            );
             let now = (ctx.clock)();
             Ok(
                 crate::app::procedure::close(tx, &seat, authenticated, now, handoff)?

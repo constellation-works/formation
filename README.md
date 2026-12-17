@@ -1,19 +1,21 @@
 <div align="center">
   <a href="https://github.com/constellation-works/formation"><img src="assets/logo.svg" alt="Formation" width="96" height="96"></a>
   <h1>Formation</h1>
-  <p>Coordinate AI coding sessions across workspaces.</p>
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/version-0.5.0-blue" alt="Current version"></a>
+  <p>Coordinate AI coding sessions across providers and workspaces.</p>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/version-0.6.0-blue" alt="Current version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <a href="https://github.com/constellation-works/formation/actions/workflows/ci.yml"><img src="https://github.com/constellation-works/formation/actions/workflows/ci.yml/badge.svg?branch=agent-main" alt="CI"></a>
 </div>
 
-Formation coordinates AI coding sessions across workspaces, so you can direct work from one chat and receive decisions there.
+Formation lets you run Claude Code, Codex and Antigravity sessions as one team on the same machine. You assign work and answer questions from one chat, even when each workspace uses a different provider.
 
 **Status:** pre-1.0; commands and provider behavior may change.
 
 ## How it works
 
-You open a chat and say `formation solo orbit, solo scribe`. That chat becomes the **chief**, the lead session you talk to. It starts a **captain**, a session that directs work, for each workspace. The captains work their backlogs and receive new CI and task-board results as mail.
+You open a chat and say `formation solo orbit, solo scribe`. That chat becomes the **chief**, the lead session you talk to. Each workspace has a **captain**, a session that directs work there. Captains work through their backlogs and receive new CI and task-board results by mail.
+
+For example, a Codex chief uses Formation mail to ask a Claude Code captain about Orbit. Codex sessions can use native messaging within a collaboration tree or an authorized same-host chat route. Claude Code sessions can also message each other directly when the host permits it. If native messaging is unavailable or lacks permission, use Formation mail.
 
 The chief brings decisions to you, such as releases or design changes. You can answer in chat or use `formation request settle` in a terminal. When you say `formation-complete`, the captains clear their boards and leave handoffs for the next **shift**, a period of coordinated work.
 
@@ -26,7 +28,7 @@ npm install -g @orbit-tools/formation
 formation init
 ```
 
-1. `formation init` installs the skill and hooks for each client whose configuration directory exists, except a client whose Formation plugin is already installed or whose directory or a target file (for example `.codex/hooks.json`) is writable by group or other users. A refused client is reported as skipped while other clients still install, or `init` fails naming each refusal when no client can install. Its report gives the reason for each skip ([plugin package](docs/usage.md#plugin-package)).
+1. `formation init` installs the skill and hooks for each client whose configuration directory exists. It skips plugin-managed clients and can refuse unsafe paths or oversized plugin registries. It reports skips and refusals ([plugin package](docs/usage.md#plugin-package)).
 2. Open a new chat so the hooks load. In Codex, trust the hooks when asked.
 3. Say `formation solo <workspace>`. Your chat becomes the chief and starts a captain.
 4. Run `formation status` in a terminal to see the sessions, your inbox and open requests.
@@ -63,7 +65,7 @@ make install && formation init
 ## Features
 
 - **One lead, many sessions.** A **unit** is a team in one workspace: solo has a captain alone; squad adds a lieutenant, sergeant and sentry.
-- **Mail between sessions.** A **room** is the private local mailbox and shared roster for a shift; a **seat** is a named participant. Hooks deliver mail into each chat.
+- **Cross-provider mail.** Each participant has a name, called a **seat**, in the shift’s shared **room**. Formation stores mail locally until a hook delivers it to the recipient’s chat.
 - **Watches.** Timed CI and board probes mail only new results.
 - **Requests and authority.** Decisions have owners. Releases, designs and operator actions stay yours unless you grant authority for the day.
 - **Handoffs.** Close-out leaves each workspace with a counted board and a written handoff.

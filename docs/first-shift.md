@@ -4,7 +4,7 @@ summary: How to run a first shift, from the setup it needs to the one line you t
 reader: someone who has installed Formation and has never run a shift
 question: how do I run my first shift?
 created_date: 2026-12-10
-updated_date: 2026-12-13
+updated_date: 2026-12-16
 ---
 
 # Your first shift
@@ -57,7 +57,7 @@ The chief or a captain starts these, most of them when the work calls for them. 
 | Sentry (`<workspace>-1-sentry`) | Watches CI and the task board and tells the seat above it only what is new | A workspace needs watching but little clearing |
 | Advisor (`0-advisor-<n>`) | Advises the chief on design, standards and rules for the shift | You want a second opinion on how the shift itself should work |
 | Aide (`0-aide`) | Briefs you, relays your quoted words to the right captain and keeps the Scribe record on instruction | Always: the chief starts one with the shift, so your questions stay off the chief |
-| Specialist (`1-spec-<subject>`) | Answers questions on one subject you name, and never acts | Seats keep asking about one subject that takes a lot of context to load |
+| Specialist (`1-spec-<subject>`) | Answers questions on one subject you name. It advises, and settles a request only when a grant covers it | Seats keep asking about one subject that takes a lot of context to load |
 
 ### Solo, duo, trio and squad
 
@@ -213,7 +213,7 @@ The two are easy to confuse. The house catalog is a separate file, which the hou
 
 | | House file | House catalog |
 | --- | --- | --- |
-| What it holds | Your choices as prose: models, aliases, the coordination workspace | Standing grants of authority and rules for how seats work, as JSON |
+| What it holds | Your choices as prose: models, aliases, the coordination workspace | Standing withholds, rules, classes, subjects and procedures, as TOML or JSON |
 | Who reads it | The chief reads it, then passes its path on | Formation loads it into the room |
 | How it is used | Read after the skill, as your choices | `formation house load --room <room> < catalog.json` |
 | How it changes | You edit it | Only through a diff you approve, never by a command |

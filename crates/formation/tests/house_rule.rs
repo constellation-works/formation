@@ -134,7 +134,7 @@ fn catalog_v2() -> Value {
             {
                 "name": "wording",
                 "covers": "Shared documentation wording fixes",
-                "holder": "chief"
+                "holder": "nobody"
             }
         ],
         "subjects": [
@@ -144,7 +144,7 @@ fn catalog_v2() -> Value {
         ],
         "grants": [
             {
-                "effect": "grant",
+                "effect": "withhold",
                 "to": "chief",
                 "class": "direction",
                 "workspace": "all",
@@ -276,7 +276,7 @@ fn house_load_replaces_all_four_and_supports_v1_and_grant_load_alias() {
         "version": 1,
         "grants": [
             {
-                "effect": "grant",
+                "effect": "withhold",
                 "to": "chief",
                 "class": "release",
                 "workspace": "all",
@@ -507,19 +507,19 @@ fn house_check_and_load_share_structural_refusals() {
         ),
         (
             json!({"version": 1, "grants": [{
-                "effect": "grant", "to": "bad seat!", "class": "direction", "source": "s"
+                "effect": "withhold", "to": "bad seat!", "class": "direction", "source": "s"
             }]}),
             "unknown_holder",
         ),
         (
             json!({"version": 1, "grants": [{
-                "effect": "grant", "to": "admiral", "class": "direction", "source": "s"
+                "effect": "withhold", "to": "admiral", "class": "direction", "source": "s"
             }]}),
             "unknown_holder",
         ),
         (
             json!({"version": 2, "grants": [{
-                "effect": "grant", "to": "admiral", "class": "direction", "source": "s"
+                "effect": "withhold", "to": "admiral", "class": "direction", "source": "s"
             }]}),
             "unknown_holder",
         ),
@@ -674,7 +674,7 @@ fn house_check_and_load_share_structural_refusals() {
 fn admiral_targets_are_refused_as_reserved_not_as_a_roster_gap() {
     let (root, room) = setup_room();
     let grant = json!({"version": 2, "grants": [{
-        "effect": "grant", "to": "admiral", "class": "direction", "source": "s"
+        "effect": "withhold", "to": "admiral", "class": "direction", "source": "s"
     }]});
     let rule = json!({
         "version": 2,
@@ -1280,12 +1280,12 @@ fn toml_and_json_catalogs_share_check_load_and_refusal_semantics() {
     );
     for version in [1, 2] {
         let mut document = json!({"version": version, "grants": [
-            {"effect":"grant", "to":"chief", "class":"release", "source":"synthetic"},
+            {"effect":"withhold", "to":"chief", "class":"release", "source":"synthetic"},
             {"effect":"withhold", "to":"captain", "class":"land",
              "workspace":"site", "source":"synthetic"}
         ]});
         let mut toml = format!(
-            "version = {version}\n[[grants]]\neffect = 'grant'\nto = 'chief'\nclass = 'release'\nsource = 'synthetic'\n[[grants]]\neffect = 'withhold'\nto = 'captain'\nclass = 'land'\nworkspace = 'site'\nsource = 'synthetic'\n"
+            "version = {version}\n[[grants]]\neffect = 'withhold'\nto = 'chief'\nclass = 'release'\nsource = 'synthetic'\n[[grants]]\neffect = 'withhold'\nto = 'captain'\nclass = 'land'\nworkspace = 'site'\nsource = 'synthetic'\n"
         );
         if version == 2 {
             document["subjects"] = json!([{"name":"example", "covers":"Example scope"}]);

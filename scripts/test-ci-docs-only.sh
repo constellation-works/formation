@@ -161,8 +161,136 @@ condition = job_condition(macos)
 if not any(re.fullmatch(r"\s*needs:\s*changes\s*", l) for l in macos):
     sys.exit("macos job must need only the changes job")
 linux = job_block(text, "linux")
-if any(re.match(r"    needs:", l) for l in linux):
-    sys.exit("the linux job must not wait on change detection")
+if not any(re.fullmatch(r"    needs: changes", l) for l in linux):
+    sys.exit("Linux needs the scope result to select its documentation gate")
+
+# STD-04 R32: the docs-only gate keeps general policy checks without compiling.
+# A docs-only step is one whose `if:` is exactly `env.DOCS_ONLY == 'true'`; the `!= 'true'`
+# steps compile and test, so they never count. That step must run
+# scripts/check-private-task-ids.sh in a `run:` command, which needs only git and sh, so a
+# prose-only PR or agent-main push carrying a private ORB- ID still fails hosted CI the way
+# `make structure` fails locally.
+DOCS_ONLY_TRUE = "env.DOCS_ONLY == 'true'"
+PRIVATE_CHECK_RUN = re.compile(r"(?:^|[;&|]\s*)(?:sh|bash)\s+scripts/check-private-task-ids\.sh(?=\s|$|[;&|])")
+
+
+def indent(line):
+    return len(line) - len(line.lstrip(" "))
+
+
+def steps_of(block):
+    """The steps of a job: each `      - ` item with the lines that follow it."""
+    starts = [i for i, line in enumerate(block) if re.match(r"      - ", line)]
+    return [block[a:b] for a, b in zip(starts, starts[1:] + [len(block)])]
+
+
+def step_fields(step, key):
+    """(line index, key column, value) for each `key:` at a step's own level."""
+    found = []
+    for i, line in enumerate(step):
+        m = re.match(rf"( {{6}}- | {{8}}){key}:\s*(.*)$", line)
+        if m:
+            found.append((i, len(m.group(1)), m.group(2).strip()))
+    return found
+
+
+def gate_expression(value):
+    """An `if:` value with any ${{ }} wrapper removed and its spacing normalised."""
+    m = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", value)
+    return " ".join((m.group(1) if m else value).split())
+
+
+def docs_only_runs(block):
+    """The steps of a job whose `if:` is exactly `env.DOCS_ONLY == 'true'`."""
+    return [
+        step for step in steps_of(block)
+        if any(gate_expression(v) == DOCS_ONLY_TRUE for _, _, v in step_fields(step, "if"))
+    ]
+
+
+def step_commands(step):
+    """The command lines of a step's `run:`: a block scalar's body, or a one-line value."""
+    commands = []
+    for i, column, value in step_fields(step, "run"):
+        if value[:1] in ("|", ">"):
+            for body in step[i + 1:]:
+                if body.strip() and indent(body) <= column:
+                    break
+                commands.append(body.strip())
+        else:
+            commands.append(value)
+    return commands
+
+
+def gate_problem(block):
+    """Why a linux job fails the docs-only private task ID gate, or None when it passes."""
+    gated = docs_only_runs(block)
+    if not gated:
+        return "linux job has no DOCS_ONLY gate"
+    if not any(
+        not command.startswith("#") and PRIVATE_CHECK_RUN.search(command)
+        for step in gated
+        for command in step_commands(step)
+    ):
+        return "docs-only gate must run scripts/check-private-task-ids.sh in a run command (STD-04 R32)"
+    return None
+
+
+# Synthetic linux jobs pin the rule without depending on the live workflow text.
+GATE_FIXTURES = [
+    ("a docs-only step runs the check in a block scalar", True, [
+        "      - uses: actions/checkout@x",
+        "      - name: docs",
+        "        if: ${{ env.DOCS_ONLY == 'true' }}",
+        "        run: |",
+        "          make docs-check standards-check",
+        "          sh scripts/check-private-task-ids.sh",
+        "      - name: code",
+        "        if: env.DOCS_ONLY != 'true'",
+        "        run: cargo test",
+    ]),
+    ("the check only in a DOCS_ONLY != 'true' step", False, [
+        "      - name: docs",
+        "        if: env.DOCS_ONLY == 'true'",
+        "        run: make docs-check",
+        "      - name: code",
+        "        if: env.DOCS_ONLY != 'true'",
+        "        run: sh scripts/check-private-task-ids.sh",
+    ]),
+    ("the check named or commented in the docs-only step", False, [
+        "      - name: sh scripts/check-private-task-ids.sh",
+        "        if: env.DOCS_ONLY == 'true'",
+        "        run: |",
+        "          make docs-check",
+        "          # sh scripts/check-private-task-ids.sh",
+    ]),
+    ("the check echoed rather than run", False, [
+        "      - name: docs",
+        "        if: env.DOCS_ONLY == 'true'",
+        "        run: echo sh scripts/check-private-task-ids.sh",
+    ]),
+    ("the only positive gate flipped to != 'true'", False, [
+        "      - name: docs",
+        "        if: env.DOCS_ONLY != 'true'",
+        "        run: sh scripts/check-private-task-ids.sh",
+    ]),
+]
+gate_failures = []
+for label, accepted, block in GATE_FIXTURES:
+    problem = gate_problem(block)
+    if (problem is None) != accepted:
+        gate_failures.append(f"fixture {label}: expected accepted={accepted}, got {problem or 'accepted'}")
+problem = gate_problem(linux)
+if problem:
+    gate_failures.append(problem)
+if gate_failures:
+    for failure in gate_failures:
+        print(f"FAIL {failure}", file=sys.stderr)
+    sys.exit(1)
+private_check = open(os.path.join(sys.argv[3], "scripts/check-private-task-ids.sh"), encoding="utf-8").read()
+if re.search(r"\bcargo\b|\brustc\b|\bnextest\b|\bnpm\b|\bnode\b", private_check):
+    sys.exit("private task ID check must not require compilation")
+print("ci docs-only gate keeps the private task ID check without compilation")
 
 # (detector result, portable output, workflow cancelled, macOS runs, case)
 cases = [
@@ -279,10 +407,6 @@ print("ci native concurrency: supersession, dispatch isolation and runbook recov
 # The detector: the workflow's `detect` run block, run as written. Each case is a pull request:
 # origin/main holds the base commit, the checked-out head branch carries the change, and the
 # detector's portable output must select macOS exactly as the condition says.
-def indent(line):
-    return len(line) - len(line.lstrip(" "))
-
-
 def detect_step(text):
     lines = text.splitlines()
     step = next((i for i, line in enumerate(lines) if line.strip() == "- id: detect"), None)

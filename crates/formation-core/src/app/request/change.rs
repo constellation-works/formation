@@ -4,7 +4,7 @@ use cw_base::Error;
 use formation_store::contract::{
     ADMIRAL, Request, RequestAdvice, RequestSettlement, RequestState, WorkspaceAuthority,
 };
-use formation_store::{RosterSeat, Snapshot, Tx};
+use formation_store::{RosterSeat, SessionId, Tx};
 use std::path::Path;
 use time::OffsetDateTime;
 
@@ -154,11 +154,7 @@ impl Mutation<'_> {
     ) -> Result<(), Error> {
         let grants = self.tx.grants().active()?;
         let house = self.tx.grants().house_classes()?;
-        let bound: &[String] = if request.binds.is_empty() {
-            std::slice::from_ref(&request.workspace)
-        } else {
-            &request.binds
-        };
+        let bound: &[String] = &request.binds;
         if bound
             .iter()
             .any(|workspace| workspace == grant::ALL_WORKSPACES)
@@ -527,10 +523,15 @@ fn admiral_change(
 
 pub(super) fn carry(ctx: &Ctx<'_>, from: &str) -> Result<Vec<Request>, Error> {
     let room = ctx.mail()?;
+    // A call from a known session is judged by that session's recorded binding in each room,
+    // whatever seat the call names: `--as` never lends a seat the session does not hold.
+    let session = crate::composition::known_session(ctx.env)?;
     // Judge the destination before the source is opened, so a refusal reads nothing from it.
     let snapshot = room.store.read()?;
     grant::require_roster_snapshot(&snapshot)?;
-    let seat = snapshot_seat(&snapshot, &room.caller)?;
+    let seat = judged_seat(session.as_ref(), &room.caller, |id| {
+        snapshot.seats().by_session(id)
+    })?;
     let claimant = keeper::Claimant::of(&room.caller, seat.as_deref());
     keeper::require(&snapshot, claimant, CARRY, keeper::Disclose::Holder)?;
     drop(snapshot);
@@ -543,7 +544,9 @@ pub(super) fn carry(ctx: &Ctx<'_>, from: &str) -> Result<Vec<Request>, Error> {
     // Judge the source under its own records: a session holds there only the seat it is bound
     // to there. The open requests come from the same snapshot the check passed on.
     let snapshot = source.store.read()?;
-    let source_seat = snapshot_seat(&snapshot, &room.caller)?;
+    let source_seat = judged_seat(session.as_ref(), &room.caller, |id| {
+        snapshot.seats().by_session(id)
+    })?;
     let source_claimant = keeper::Claimant::of(&room.caller, source_seat.as_deref());
     keeper::require(&snapshot, source_claimant, CARRY, keeper::Disclose::Nothing)?;
     let open: Vec<_> = snapshot
@@ -556,11 +559,9 @@ pub(super) fn carry(ctx: &Ctx<'_>, from: &str) -> Result<Vec<Request>, Error> {
     let now = (ctx.clock)();
     room.store.write(|tx| {
         let roster = grant::require_roster_tx(tx)?;
-        let seat = match &room.caller {
-            Caller::Session(session) => tx.seats().by_session(session)?,
-            Caller::Explicit(name) => Some(name.clone()),
-            Caller::Admiral | Caller::None | Caller::Join { .. } => None,
-        };
+        let seat = judged_seat(session.as_ref(), &room.caller, |id| {
+            tx.seats().by_session(id)
+        })?;
         let claimant = keeper::Claimant::of(&room.caller, seat.as_deref());
         keeper::require(tx, claimant, CARRY, keeper::Disclose::Holder)?;
         let mut carried = Vec::new();
@@ -590,11 +591,20 @@ pub(super) fn carry(ctx: &Ctx<'_>, from: &str) -> Result<Vec<Request>, Error> {
     })
 }
 
-/// The seat `caller` holds in the room `snapshot` reads: a session's own binding there, or the
-/// name an explicit caller asserts.
-fn snapshot_seat(snapshot: &Snapshot, caller: &Caller) -> Result<Option<String>, Error> {
+/// The seat a carry judges in one room: the recorded binding of the invoking session there,
+/// or, with no session, the name an explicit caller asserts.
+///
+/// A session never falls back to a named seat: a session with no binding holds none.
+fn judged_seat(
+    session: Option<&SessionId>,
+    caller: &Caller,
+    bound: impl FnOnce(&SessionId) -> Result<Option<String>, Error>,
+) -> Result<Option<String>, Error> {
+    if let Some(session) = session {
+        return bound(session);
+    }
     Ok(match caller {
-        Caller::Session(session) => snapshot.seats().by_session(session)?,
+        Caller::Session(session) => bound(session)?,
         Caller::Explicit(name) => Some(name.clone()),
         Caller::Admiral | Caller::None | Caller::Join { .. } => None,
     })

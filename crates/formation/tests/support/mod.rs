@@ -14,11 +14,117 @@ pub(crate) mod admiral;
 pub(crate) mod process_guard;
 
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 /// Maximum bytes retained from each pipe by the Unix child wait helper.
 #[cfg(unix)]
 pub(crate) const MAX_CAPTURED_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
+
+/// How long a fixture child may run before the test fails it as hung.
+///
+/// A loaded runner stretched a child that takes seconds alone past the old 10 s bound, so this
+/// leaves room for that. It stays below nextest's 120 s test kill, so a hung child still fails
+/// with its own message rather than a killed test.
+#[allow(dead_code, reason = "only the update suite waits under this bound")]
+pub(crate) const CHILD_DEADLINE: Duration = Duration::from_secs(60);
+
+/// Held shared across every fork this crate's tests start, and exclusively while a fixture
+/// executable is open for writing.
+///
+/// A forked child keeps every descriptor it inherited until its own `exec`. A fork that lands
+/// while a fixture is open for writing therefore holds a writable descriptor to that inode after
+/// the writer closes it, and executing the fixture fails with `ExecutableFileBusy` until the
+/// child execs. Renaming the finished file does not help, because the check is per inode. Keeping
+/// forks and writes apart removes the overlap.
+static FORK_LOCK: RwLock<()> = RwLock::new(());
+
+/// A forked child held before its `exec`, so it keeps every descriptor it inherited until
+/// [`StalledFork::release`]. It is the deterministic form of a sibling test thread's fork.
+#[cfg(unix)]
+#[allow(dead_code, reason = "only the fork-lock check forks a stalled child")]
+pub(crate) struct StalledFork {
+    pid: libc::pid_t,
+    release: std::fs::File,
+    forked: std::fs::File,
+}
+
+#[cfg(unix)]
+#[allow(dead_code, reason = "only the fork-lock check forks a stalled child")]
+impl StalledFork {
+    /// Fork a child that stops until released. It forks under the fork lock, as every
+    /// [`SpawnedChild`] does, so it waits for a fixture write in progress.
+    pub(crate) fn start_locked() -> Self {
+        Self::start(true)
+    }
+
+    /// Fork the same child without taking the fork lock, as a thread outside this crate's
+    /// helpers would.
+    pub(crate) fn start_unlocked() -> Self {
+        Self::start(false)
+    }
+
+    fn start(locked: bool) -> Self {
+        use std::os::fd::{AsRawFd, OwnedFd};
+
+        // `std::io::pipe` opens both ends close-on-exec on Linux and macOS alike.
+        let pipe = || {
+            let (read, write) = std::io::pipe().unwrap();
+            (
+                std::fs::File::from(OwnedFd::from(read)),
+                std::fs::File::from(OwnedFd::from(write)),
+            )
+        };
+        let (forked_read, forked_write) = pipe();
+        let (release_read, release_write) = pipe();
+        let (forked_fd, release_fd) = (forked_write.as_raw_fd(), release_read.as_raw_fd());
+        let _forking = locked.then(forking);
+        // SAFETY: the child calls only `write`, `read` and `_exit`, which are
+        // async-signal-safe, on descriptors it inherited, then exits.
+        let pid = unsafe {
+            let pid = libc::fork();
+            if pid == 0 {
+                let mut byte = 1u8;
+                libc::write(forked_fd, (&raw mut byte).cast(), 1);
+                libc::read(release_fd, (&raw mut byte).cast(), 1);
+                libc::_exit(0);
+            }
+            pid
+        };
+        assert!(pid > 0, "fork: {}", std::io::Error::last_os_error());
+        Self {
+            pid,
+            release: release_write,
+            forked: forked_read,
+        }
+    }
+
+    /// Block until the child has forked and holds its descriptors.
+    pub(crate) fn wait_forked(&mut self) {
+        use std::io::Read;
+
+        let mut byte = [0u8; 1];
+        self.forked.read_exact(&mut byte).unwrap();
+    }
+
+    /// Let the child exit, closing everything it inherited, and reap it.
+    pub(crate) fn release(self) {
+        drop(self);
+    }
+}
+
+#[cfg(unix)]
+impl Drop for StalledFork {
+    fn drop(&mut self) {
+        use std::io::Write;
+
+        // The child reads this byte, or sees the pipe close if the write fails.
+        let _ = self.release.write_all(&[1]);
+        let mut status = 0;
+        // SAFETY: `pid` is this fixture's own child, and `status` is a valid out-pointer.
+        unsafe { libc::waitpid(self.pid, &raw mut status, 0) };
+    }
+}
 
 pub(crate) struct SpawnedChild(Option<Child>);
 
@@ -28,12 +134,19 @@ impl SpawnedChild {
     }
 
     fn spawn_with_stdin(cmd: &mut Command, stdin: Stdio) -> Self {
-        let child = cmd
-            .stdin(stdin)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
+        Self::spawn_with_stdio(cmd, stdin, Stdio::piped())
+    }
+
+    fn spawn_with_stdio(cmd: &mut Command, stdin: Stdio, stdout: Stdio) -> Self {
+        cmd.stdin(stdin).stdout(stdout).stderr(Stdio::piped());
+        // The program may be a fixture the test just wrote, which a fork elsewhere can briefly
+        // hold open for writing. The fork lock keeps such forks out of a write, and the retry
+        // covers a holder outside this crate's helpers.
+        let child = retry_busy(|| {
+            let _forking = forking();
+            cmd.spawn()
+        })
+        .unwrap();
         Self(Some(child))
     }
 
@@ -84,12 +197,41 @@ impl SpawnedChild {
     }
 
     #[cfg(unix)]
+    pub(crate) fn wait_within(self, timeout: Duration) -> Output {
+        self.collect(None, timeout)
+    }
+
+    #[cfg(not(unix))]
     pub(crate) fn wait_within(mut self, timeout: Duration) -> Output {
+        let start = Instant::now();
+        loop {
+            if self.0.as_mut().unwrap().try_wait().unwrap().is_some() {
+                return self.0.take().unwrap().wait_with_output().unwrap();
+            }
+            assert!(
+                start.elapsed() < timeout,
+                "child did not exit within {timeout:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Wait for the child and drain its pipes until `timeout`, reaping it on any failure.
+    ///
+    /// `terminal` is the controlling side of a pseudo-terminal the child's stdout was set to. It
+    /// is read in place of the stdout pipe, and an `EIO` read there is the end of the stream,
+    /// because the child's side has closed.
+    #[cfg(unix)]
+    fn collect(mut self, terminal: Option<std::fs::File>, timeout: Duration) -> Output {
         use std::io::Read;
         use std::os::fd::AsRawFd;
 
         let child = self.0.as_mut().unwrap();
-        let mut stdout = child.stdout.take().unwrap();
+        let on_terminal = terminal.is_some();
+        let mut stdout = match terminal {
+            Some(master) => master,
+            None => std::fs::File::from(std::os::fd::OwnedFd::from(child.stdout.take().unwrap())),
+        };
         let mut stderr = child.stderr.take().unwrap();
         for fd in [stdout.as_raw_fd(), stderr.as_raw_fd()] {
             // SAFETY: these descriptors belong to the live child pipes.
@@ -144,6 +286,14 @@ impl SpawnedChild {
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
                         Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                        // A terminal reports a closed child side as `EIO` rather than end of file.
+                        Err(error)
+                            if on_terminal
+                                && name == "stdout"
+                                && error.raw_os_error() == Some(libc::EIO) =>
+                        {
+                            *open = false;
+                        }
                         Err(error) => panic!("read child output: {error}"),
                     }
                 }
@@ -169,21 +319,6 @@ impl SpawnedChild {
             if !progressed {
                 std::thread::sleep(Duration::from_millis(2));
             }
-        }
-    }
-
-    #[cfg(not(unix))]
-    pub(crate) fn wait_within(mut self, timeout: Duration) -> Output {
-        let start = Instant::now();
-        loop {
-            if self.0.as_mut().unwrap().try_wait().unwrap().is_some() {
-                return self.0.take().unwrap().wait_with_output().unwrap();
-            }
-            assert!(
-                start.elapsed() < timeout,
-                "child did not exit within {timeout:?}"
-            );
-            std::thread::sleep(Duration::from_millis(20));
         }
     }
 }
@@ -222,6 +357,84 @@ pub(crate) struct OnTerminal {
     /// What the command wrote to the terminal, with line endings as `\n`.
     pub(crate) stdout: String,
     pub(crate) stderr: String,
+}
+
+fn forking() -> RwLockReadGuard<'static, ()> {
+    FORK_LOCK
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn writing() -> RwLockWriteGuard<'static, ()> {
+    FORK_LOCK
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Run `operation`, repeating it while it fails with `ExecutableFileBusy`.
+///
+/// This backs up [`write_executable`] for a writer outside this crate's fork lock, such as a
+/// descriptor another process holds. The file frees as soon as that holder execs.
+#[allow(
+    dead_code,
+    reason = "test crates that run no fixture executable skip this"
+)]
+pub(crate) fn retry_busy<T>(
+    mut operation: impl FnMut() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    for _ in 0..20 {
+        match operation() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            result => return result,
+        }
+    }
+    operation()
+}
+
+/// Write `bytes` to `path` as an executable, creating its parent directories.
+///
+/// No fork starts while the file is open, so no child can hold it for writing once this returns.
+#[allow(
+    dead_code,
+    reason = "only suites that write fixture executables use this"
+)]
+pub(crate) fn write_executable(path: &std::path::Path, bytes: &[u8]) {
+    write_executable_while_open(path, bytes, || {});
+}
+
+/// [`write_executable`], calling `while_open` once the bytes are written and before the file is
+/// closed, so a test can act at the moment a fork would be unsafe.
+#[allow(dead_code, reason = "only the fork-lock check needs the open window")]
+pub(crate) fn write_executable_while_open(
+    path: &std::path::Path,
+    bytes: &[u8],
+    while_open: impl FnOnce(),
+) {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let _exclusive = writing();
+    let mut file = std::fs::File::create(path).unwrap();
+    file.write_all(bytes).unwrap();
+    while_open();
+    drop(file);
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// Whether a fork would have to wait, as it does while a fixture executable is open for writing.
+#[allow(dead_code, reason = "only the fork-lock check reads this")]
+pub(crate) fn forks_excluded() -> bool {
+    FORK_LOCK.try_read().is_err()
+}
+
+/// Run `path` once, reporting a failed `exec` instead of retrying it.
+#[allow(dead_code, reason = "only the fork-lock check execs without a retry")]
+pub(crate) fn exec_once(path: &std::path::Path) -> std::io::Result<ExitStatus> {
+    let _forking = forking();
+    Command::new(path).status()
 }
 
 /// Feed a prepared file to the child so a stalled reader cannot block input delivery.
@@ -270,7 +483,6 @@ pub(crate) fn on_terminal_with_input(
 
 #[cfg(unix)]
 fn on_terminal_from(mut cmd: Command, columns: u16, stdin: Stdio) -> OnTerminal {
-    use std::io::Read;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     let (mut master, mut slave) = (-1, -1);
     // SAFETY: both out-pointers are valid and the optional arguments may be null.
@@ -295,27 +507,15 @@ fn on_terminal_from(mut cmd: Command, columns: u16, stdin: Stdio) -> OnTerminal 
     // SAFETY: `slave` is an open terminal, and `size` outlives the call that reads it.
     let resized = unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, &raw const size) };
     assert_eq!(resized, 0, "{}", std::io::Error::last_os_error());
-    let child = cmd
-        .stdin(stdin)
-        .stdout(Stdio::from(slave))
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    // The command still holds the child's end of the terminal. Dropping it lets the read below end.
+    let child = SpawnedChild::spawn_with_stdio(&mut cmd, stdin, Stdio::from(slave));
+    // The command still holds the child's end of the terminal. Dropping it lets the read end.
     drop(cmd);
-    let mut terminal = std::fs::File::from(master);
-    let mut bytes = Vec::new();
-    let mut chunk = [0_u8; 4096];
-    loop {
-        match terminal.read(&mut chunk) {
-            Ok(0) | Err(_) => break,
-            Ok(count) => bytes.extend_from_slice(&chunk[..count]),
-        }
-    }
-    let output = child.wait_with_output().unwrap();
+    let output = child.collect(Some(std::fs::File::from(master)), Duration::from_secs(10));
     OnTerminal {
         status: output.status,
-        stdout: String::from_utf8(bytes).unwrap().replace("\r\n", "\n"),
+        stdout: String::from_utf8(output.stdout)
+            .unwrap()
+            .replace("\r\n", "\n"),
         stderr: String::from_utf8(output.stderr).unwrap(),
     }
 }

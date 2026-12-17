@@ -1,7 +1,7 @@
 [adopt]
 format = 2
 canon = "https://github.com/constellation-works/constellation-hub.git"
-standards = ["STD-01", "STD-02", "STD-03", "STD-04", "STD-05", "STD-06", "STD-08", "STD-09", "STD-11", "STD-12", "STD-16"]
+standards = ["STD-01", "STD-02", "STD-03", "STD-04", "STD-05", "STD-06", "STD-09", "STD-11", "STD-12", "STD-16"]
 profile = ["cli", "rust", "service", "stateful"]
 
 [[adopt.declined]]
@@ -21,12 +21,6 @@ rule = "STD-01@6 §R9"
 decision = "docs/design/0-formation/4_decisions.md#keep-json-as-the-piped-form-of-mail-output"
 kind = "waiver"
 scope = "formation mail join, who, send, inbox and ack piped output (one JSON document)"
-
-[[adopt.deviation]]
-rule = "STD-05@1 §R21"
-decision = "docs/design/0-formation/4_decisions.md#standing-grants-load-without-an-approval-digest-deviating-from-std-051-r21"
-kind = "waiver"
-scope = "formation house load and grant load: standing grants files load without an approval digest"
 
 [[adopt.deviation]]
 rule = "STD-09@6 §R15"

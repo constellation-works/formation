@@ -27,7 +27,7 @@ pub struct Loaded {
     pub classes: usize,
     /// Subjects the catalog declares.
     pub subjects: usize,
-    /// Standing grants and withholds the catalog holds.
+    /// Standing withholds the catalog holds.
     pub grants: usize,
     /// Standing rules the catalog holds.
     pub rules: usize,
@@ -253,7 +253,7 @@ pub(super) fn load(
     })
 }
 
-/// Whether the standing house grants match the requested entries.
+/// Whether the standing withholds match the requested entries.
 fn unchanged_grants(entries: &[Entry], active_grants: &[GrantRecord]) -> bool {
     let mut held_grants: Vec<_> = active_grants
         .iter()

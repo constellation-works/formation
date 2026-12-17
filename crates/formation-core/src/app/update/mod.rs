@@ -291,9 +291,11 @@ fn installer_command(dir: &Path, target: Version, asset: &str) -> String {
             "&& {fetch} --output \"$d/checksums\" {manifest} ",
             "&& {fetch} --output \"$d/signature\" {signature} ",
             "&& openssl dgst -sha256 -verify \"$d/key\" -signature \"$d/signature\" \"$d/checksums\" ",
-            "&& expected=$(awk -v asset={asset} '",
+            "&& expected=$(awk -v asset={asset} -v tag=v{tag} '",
+            "NR == 1 {{ valid = ($0 == \"# release \" tag); next }} ",
+            "/^# release / {{ valid = 0 }} ",
             "substr($0, 65) == \"  \" asset {{ digest = substr($0, 1, 64); matches++ }} ",
-            "END {{ if (matches != 1 || digest !~ /^[0-9a-f]+$/) exit 1; print digest }}' \"$d/checksums\") ",
+            "END {{ if (!valid || matches != 1 || digest !~ /^[0-9a-f]+$/) exit 1; print digest }}' \"$d/checksums\") ",
             "&& {fetch} --output \"$d/formation\" {bin} ",
             "&& {{ if command -v sha256sum >/dev/null 2>&1 ",
             "&& actual=$(sha256sum < \"$d/formation\"); then :; ",
@@ -308,6 +310,7 @@ fn installer_command(dir: &Path, target: Version, asset: &str) -> String {
         key = quote(&PUBLIC_KEY.replace('\n', "\\n")),
         manifest = quote(&format!("{base}/{MANIFEST}")),
         signature = quote(&format!("{base}/{MANIFEST}.sig")),
+        tag = target,
         asset = quote(asset),
         bin = quote(&format!("{base}/{asset}")),
         stage = quote(&format!("{dir}/.formation.XXXXXX")),
@@ -514,7 +517,18 @@ fn expected_digest(
         )
     };
     let manifest = std::str::from_utf8(&manifest).map_err(|_| invalid())?;
-    let mut entries = manifest.lines().filter_map(|line| {
+    let mut rows = manifest.split('\n');
+    if rows.next() != Some(format!("# release v{version}").as_str())
+        || rows.clone().any(|row| row.starts_with("# release "))
+    {
+        return Err(failed(
+            "update_checksum",
+            format!(
+                "invalid signed release identity for v{version}. Use a trusted current installer with a version-bound release."
+            ),
+        ));
+    }
+    let mut entries = rows.filter_map(|line| {
         let (digest, name) = line.split_once("  ")?;
         (name == asset).then_some(digest)
     });

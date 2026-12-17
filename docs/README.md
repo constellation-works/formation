@@ -2,12 +2,14 @@
 type: guide
 summary: Find Formation documentation by subject, from installation to design.
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-14
 ---
 
 # Documentation
 
 Find the Formation page you need by subject below.
+
+Visit the [Formation project website](https://formation.constellation-works.com) for the published usage guide.
 
 ## Installing and updating
 
@@ -30,7 +32,7 @@ Find the Formation page you need by subject below.
 - [Answer a request](usage.md#requests-and-authority): review a decision and record your answer.
 - [Hand out authority](usage.md#requests-and-authority): grant or revoke permission for a decision.
 - [Authority rules and precedence](usage.md#grant-lists-and-precedence): inspect who settles what and how conflicts resolve.
-- [Standing grants and house rules](usage.md#standing-grants-and-house-rules): load a house catalog and list standing rules.
+- [Standing restrictions and house rules](usage.md#standing-restrictions-and-house-rules): load a house catalog and list standing rules.
 
 ## Watches and hooks
 

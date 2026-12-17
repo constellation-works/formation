@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use support::SpawnedChild;
+use support::{CHILD_DEADLINE, SpawnedChild};
 
 const ASSET: &str = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
     "formation-aarch64-apple-darwin"
@@ -76,6 +76,9 @@ const NEW_RELEASE: &str = "#!/bin/sh\nprintf '{\"changed\":false,\"next\":[]}\\n
 const RECORDING_RELEASE: &str =
     "#!/bin/sh\necho target >> \"$HOME/ran\"\nprintf '{\"changed\":false,\"next\":[]}\\n'\n";
 
+/// A fixture executable that does nothing.
+const MARKER_SCRIPT: &[u8] = b"#!/bin/sh\nexit 0\n";
+
 fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -84,15 +87,13 @@ fn sha256(bytes: &[u8]) -> String {
 }
 
 fn executable(path: &Path, text: &[u8]) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    support::write_executable(path, text);
 }
 
 fn openssl(args: &[&std::ffi::OsStr]) -> Vec<u8> {
     let mut cmd = std::process::Command::new("/usr/bin/openssl");
     cmd.env_clear().args(args);
-    let output = SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10));
+    let output = SpawnedChild::spawn(&mut cmd).wait_within(CHILD_DEADLINE);
     assert!(output.status.success(), "{output:?}");
     output.stdout
 }
@@ -136,7 +137,11 @@ fn release(home: &Path, version: &str, asset: &[u8], digest: &str) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(ASSET), asset).unwrap();
     let manifest = dir.join(MANIFEST);
-    std::fs::write(&manifest, format!("{digest}  {ASSET}\n")).unwrap();
+    std::fs::write(
+        &manifest,
+        format!("# release v{version}\n{digest}  {ASSET}\n"),
+    )
+    .unwrap();
     sign(&dir);
 }
 
@@ -211,12 +216,13 @@ fn installed() -> (TempRoot, PathBuf) {
     (root, binary)
 }
 
+/// Run `cmd` to completion under the fixture owner's deadline, output cap and reaping.
+fn bounded(cmd: &mut std::process::Command) -> std::process::Output {
+    SpawnedChild::spawn(cmd).wait_within(CHILD_DEADLINE)
+}
+
 fn update(root: &TempRoot, binary: &Path, args: &[&str]) -> std::process::Output {
-    root.command(binary)
-        .arg("update")
-        .args(args)
-        .output()
-        .unwrap()
+    bounded(root.command(binary).arg("update").args(args))
 }
 
 /// `--check` with an exact version reports without changing anything.
@@ -437,14 +443,13 @@ fn update_rejects_malformed_version_as_usage() {
         let (root, binary) = installed();
         let built = std::fs::read(env!("CARGO_BIN_EXE_formation")).unwrap();
         std::fs::write(root.home().join("offline"), b"").unwrap();
-        let output = root
-            .command(&binary)
-            .env("FORMATION_FORMAT", "human")
-            .arg("update")
-            .arg("--version")
-            .arg(raw)
-            .output()
-            .unwrap();
+        let output = bounded(
+            root.command(&binary)
+                .env("FORMATION_FORMAT", "human")
+                .arg("update")
+                .arg("--version")
+                .arg(raw),
+        );
         assert_eq!(output.status.code(), Some(2), "{raw:?}: {output:?}");
         assert!(output.stdout.is_empty(), "{raw:?}: {output:?}");
         let stderr = String::from_utf8(output.stderr).unwrap();
@@ -547,6 +552,27 @@ fn update_refuses_an_unverified_release_signature() {
     }
 }
 
+/// Signed metadata must name the selected release.
+#[test]
+fn update_requires_the_selected_release() {
+    let (root, binary) = installed();
+    npm_release_fixture(&root);
+    let original = std::fs::read(&binary).unwrap();
+    let dir = root.home().join("releases/v9.9.9");
+    let manifest = dir.join(MANIFEST);
+    let valid = std::fs::read_to_string(&manifest).unwrap();
+    let (_, rows) = valid.split_once('\n').unwrap();
+    for header in ["", "# release v1.2.3\n"] {
+        std::fs::write(&manifest, format!("{header}{rows}")).unwrap();
+        sign(&dir);
+        let output = update(&root, &binary, &["--version", "9.9.9", "--json"]);
+        assert!(!output.status.success());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "update_checksum");
+        assert_eq!(std::fs::read(&binary).unwrap(), original);
+    }
+}
+
 /// A verified release binary is replaced by the verified target, which then converges init.
 #[test]
 fn update_replaces_a_release_binary_and_converges_init() {
@@ -554,11 +580,7 @@ fn update_replaces_a_release_binary_and_converges_init() {
     let claude = root.home().join(".claude");
     std::fs::create_dir(&claude).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let init = root
-        .command(&binary)
-        .args(["init", "--json"])
-        .output()
-        .unwrap();
+    let init = bounded(root.command(&binary).args(["init", "--json"]));
     assert!(init.status.success(), "{init:?}");
     release(
         &root.home(),
@@ -581,18 +603,14 @@ fn update_reports_skipped_and_refreshed_providers() {
     for mixed in [false, true] {
         for json in [false, true] {
             let (root, binary) = installed();
-            let init = root
-                .command(&binary)
-                .args([
-                    "init",
-                    "--provider",
-                    "claude",
-                    "--provider",
-                    "codex",
-                    "--json",
-                ])
-                .output()
-                .unwrap();
+            let init = bounded(root.command(&binary).args([
+                "init",
+                "--provider",
+                "claude",
+                "--provider",
+                "codex",
+                "--json",
+            ]));
             assert!(init.status.success(), "{init:?}");
             let plugins = root.home().join(".claude/plugins/installed_plugins.json");
             std::fs::create_dir_all(plugins.parent().unwrap()).unwrap();
@@ -844,7 +862,7 @@ fn update_reports_the_verified_recovery_when_curl_is_missing() {
             .arg("update")
             .args(["--version", "9.9.9"])
             .args(extra);
-        SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10))
+        SpawnedChild::spawn(&mut cmd).wait_within(CHILD_DEADLINE)
     };
     let output = run(&["--json"]);
     assert!(output.status.success(), "{output:?}");
@@ -883,7 +901,7 @@ fn update_recovery_command_installs_only_verified_bytes() {
     let run = || {
         let mut cmd = root.command("sh");
         cmd.args(["-c", command]);
-        SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10))
+        SpawnedChild::spawn(&mut cmd).wait_within(CHILD_DEADLINE)
     };
     let refused = run();
     assert!(!refused.status.success(), "{refused:?}");
@@ -898,6 +916,19 @@ fn update_recovery_command_installs_only_verified_bytes() {
         .home()
         .join("releases/v9.9.9")
         .join(format!("{MANIFEST}.sig"));
+    let dir = root.home().join("releases/v9.9.9");
+    let manifest = dir.join(MANIFEST);
+    let valid = std::fs::read_to_string(&manifest).unwrap();
+    let (_, rows) = valid.split_once('\n').unwrap();
+    for header in ["", "# release v1.2.3\n"] {
+        std::fs::write(&manifest, format!("{header}{rows}")).unwrap();
+        sign(&dir);
+        let refused = run();
+        assert!(!refused.status.success(), "{refused:?}");
+        assert_eq!(std::fs::read(&binary).unwrap(), built);
+    }
+    std::fs::write(manifest, valid).unwrap();
+    sign(&dir);
     let valid_signature = std::fs::read(&signature).unwrap();
     std::fs::write(&signature, b"wrong signature").unwrap();
     let refused = run();
@@ -933,7 +964,7 @@ fn update_recovery_command_requires_checksum_tool_and_lowercase_digest() {
         let path = recovery_path_without_checksum_tools(&root);
         let mut cmd = root.command("/bin/sh");
         cmd.env("PATH", path).args(["-c", &command]);
-        let output = SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10));
+        let output = SpawnedChild::spawn(&mut cmd).wait_within(CHILD_DEADLINE);
         assert!(!output.status.success(), "digest {digest:?}: {output:?}");
         assert_eq!(std::fs::read(&binary).unwrap(), original);
         let entries: Vec<_> = std::fs::read_dir(binary.parent().unwrap())
@@ -959,7 +990,7 @@ fn update_recovery_command_cleans_staging_when_rename_fails_or_is_interrupted() 
         executable(&root.bin().join(program), script.as_bytes());
         let mut cmd = root.command("sh");
         cmd.args(["-c", &command]);
-        let output = SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10));
+        let output = SpawnedChild::spawn(&mut cmd).wait_within(CHILD_DEADLINE);
         assert!(!output.status.success(), "{output:?}");
         assert_eq!(std::fs::read(&binary).unwrap(), original);
         let entries: Vec<_> = std::fs::read_dir(binary.parent().unwrap())
@@ -1087,11 +1118,10 @@ fn update_replaces_a_verified_npm_binary_without_running_package_code() {
     let claude = root.home().join(".claude");
     std::fs::create_dir(&claude).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let init = root
-        .command(&binary)
-        .args(["init", "--provider", "claude", "--json"])
-        .output()
-        .unwrap();
+    let init = bounded(
+        root.command(&binary)
+            .args(["init", "--provider", "claude", "--json"]),
+    );
     assert!(init.status.success(), "{init:?}");
     release(
         &root.home(),
@@ -1177,13 +1207,17 @@ fn update_keeps_an_npm_install_it_cannot_verify() {
                 std::fs::write(&binary, bytes).unwrap();
             }
             "malformed" => {
-                std::fs::write(target.join(MANIFEST), format!("not-a-digest  {ASSET}\n")).unwrap();
+                std::fs::write(
+                    target.join(MANIFEST),
+                    format!("# release v9.9.9\nnot-a-digest  {ASSET}\n"),
+                )
+                .unwrap();
                 sign(&target);
             }
             "unlisted" => {
                 std::fs::write(
                     target.join(MANIFEST),
-                    format!("{digest}  formation-other-platform\n"),
+                    format!("# release v9.9.9\n{digest}  formation-other-platform\n"),
                 )
                 .unwrap();
                 sign(&target);
@@ -1234,7 +1268,7 @@ fn update_keeps_an_npm_install_it_cannot_verify() {
         if case == "legacy" {
             let mut cmd = root.command("sh");
             cmd.args(["-c", &command.unwrap()]);
-            let output = SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10));
+            let output = SpawnedChild::spawn(&mut cmd).wait_within(CHILD_DEADLINE);
             assert!(output.status.success(), "{output:?}");
             assert_eq!(
                 std::fs::read(&binary).unwrap(),
@@ -1278,7 +1312,7 @@ fn update_signals_cancel_download_and_reap_its_group() {
             "--json",
         ]));
         let marker = root.home().join("started");
-        let pids = child.until(Duration::from_secs(10), || {
+        let pids = child.until(CHILD_DEADLINE, || {
             let text = std::fs::read_to_string(&marker).ok()?;
             let pids: Vec<libc::pid_t> = text
                 .split_whitespace()
@@ -1300,7 +1334,7 @@ fn update_signals_cancel_download_and_reap_its_group() {
             unsafe { libc::kill(child.pid().try_into().unwrap(), signal) },
             0
         );
-        let output = child.wait_within(Duration::from_secs(5));
+        let output = child.wait_within(CHILD_DEADLINE);
         assert!(!output.status.success(), "{output:?}");
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(error["code"], "update_download");
@@ -1342,7 +1376,7 @@ fn update_convergence_refuses_writable_provider_directories_and_recovers() {
             "claude",
             "--json",
         ]))
-        .wait_within(Duration::from_secs(10));
+        .wait_within(CHILD_DEADLINE);
         assert!(initial.status.success(), "{initial:?}");
         let skill = root.home().join(".claude/skills/formation/SKILL.md");
         let original = std::fs::read(&skill).unwrap();
@@ -1394,4 +1428,57 @@ fn update_convergence_refuses_writable_provider_directories_and_recovers() {
         );
         assert_eq!(std::fs::read(&skill).unwrap(), original);
     }
+}
+
+/// A fork that is alive when the writer closes a fixture still holds the inode for writing, so
+/// executing it fails with `ExecutableFileBusy` until that child lets go. This pins the failure
+/// the fork lock exists to prevent. Linux refuses that exec; macOS runs it, so the control
+/// exists only where the failure does.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_fork_holding_a_fixture_open_makes_its_exec_busy_until_it_exits() {
+    use std::io::Write;
+
+    let root = TempRoot::new("FORMATION").unwrap();
+    let path = root.path().join("fixture");
+    let mut file = std::fs::File::create(&path).unwrap();
+    file.write_all(MARKER_SCRIPT).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut fork = support::StalledFork::start_unlocked();
+    fork.wait_forked();
+    drop(file);
+    let busy = support::exec_once(&path).unwrap_err();
+    assert_eq!(
+        busy.kind(),
+        std::io::ErrorKind::ExecutableFileBusy,
+        "{busy}"
+    );
+    fork.release();
+    assert!(support::exec_once(&path).unwrap().success());
+}
+
+/// A thread that forks while a fixture is being written waits for the write to finish, so the
+/// first exec of the fixture succeeds with no retry even while that fork is alive.
+#[test]
+fn a_fork_started_during_a_fixture_write_cannot_hold_it_open() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let path = root.path().join("fixture");
+    let (started, started_rx) = std::sync::mpsc::channel();
+    let (forks, forks_rx) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        support::write_executable_while_open(&path, MARKER_SCRIPT, || {
+            assert!(support::forks_excluded());
+            scope.spawn(|| {
+                started.send(()).unwrap();
+                forks.send(support::StalledFork::start_locked()).unwrap();
+            });
+            started_rx.recv().unwrap();
+            assert!(support::forks_excluded());
+        });
+        let mut fork = forks_rx.recv().unwrap();
+        fork.wait_forked();
+        let status = support::exec_once(&path).unwrap();
+        assert!(status.success(), "{status:?}");
+        fork.release();
+    });
 }

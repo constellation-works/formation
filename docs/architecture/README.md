@@ -2,7 +2,7 @@
 type: architecture
 summary: End-to-end data flow across Formation's crates and links to each component architecture page.
 created_date: 2026-12-08
-updated_date: 2026-12-13
+updated_date: 2026-12-15
 ---
 
 # Formation architecture overview
@@ -36,7 +36,7 @@ The output module owns JSON payloads, human tables and diagnostics. It resolves 
 
 Composition resolves the target room (by name or path), caller session id and seat. For `mail`, `request`, `grant`, `card` and `status`, a terminal call with no agent session and no `--as` resolves as the reserved `admiral` seat (the human operator).
 
-The runtime supplies execution context, the UTC clock and a fail-open audit guard for audited write commands across apps (such as `mail` join, send and acknowledge, `roster apply`, `grant` or `house` writes, `request` changes, `watch` set mutations, and admiral `mail who` or `inbox` calls).
+The runtime supplies execution context, the UTC clock and a fail-open audit guard for selected commands across apps: writes such as `mail` join, send and acknowledge, `roster apply`, `grant` or `house` writes, `request` changes and `watch` set mutations, plus the admiral's `mail who` and `inbox` reads.
 
 Audit events record structured input evidence, replacing protected values such as message bodies with redacted placeholders. **Hook** deliveries (injecting unread mail into a host client) and **seat card** (per-seat summary) edits write their audit records inside the same database transaction as their effects.
 
@@ -50,7 +50,7 @@ The inbox flow releases each read snapshot before sleeping between polls. Presen
 
 ### Storage, locks and compatibility
 
-Each repository in `formation-store` owns one record family's SQL queries and row mappings. The SQLite driver opens the room database through `cw-sqlite`, and its [schema](../../crates/formation-store/src/driver/sqlite/schema/mod.rs) lists append-only migration steps from nine modules: rooms, seats, messages, requests, grants, rules, seat cards, watches and audit events.
+Each repository in `formation-store` owns one record family's SQL queries and row mappings. The SQLite driver opens the room database through `cw-sqlite`, and its [schema](../../crates/formation-store/src/driver/sqlite/schema/mod.rs) lists append-only migration steps from ten modules: rooms, seats, messages, requests, grants, rules, seat cards, watches, audit events and seat procedures.
 
 The session repository uses `cw-fs` to read and write private **session pointers** (files mapping a provider session id to its current room). A join from a provider session holds that session's advisory lock while replacing the pointer and restores the prior pointer if the join fails.
 

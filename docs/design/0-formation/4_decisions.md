@@ -2,7 +2,7 @@
 title: Formation decisions
 owner: codex
 created_date: 2026-11-24
-updated_date: 2026-12-10
+updated_date: 2026-12-14
 status: Draft
 feature: 0-formation
 doc_role: decisions
@@ -293,7 +293,13 @@ is the count of deviations recorded here.
 
 ## Standing grants load without an approval digest, deviating from STD-05@1 §R21
 
-**Code anchors:** `crates/formation-core/src/app/grant/load.rs`
+**Superseded by:** [Retire standing grants and the STD-05 R21 waiver](#retire-standing-grants-and-the-std-05-r21-waiver)
+
+**Code anchors:** `crates/formation-core/src/app/grant/load.rs::load` at
+revision `79387b58957ddeb6f07b040c9e3b8826720988af` (historical: house catalog
+versions 1–3, until standing grants were retired on 2026-12-14).
+
+**Principles:** CP-1 over CP-2: without a verifiable caller, a digest would offer false assurance as an approval safeguard.
 
 ### Context
 
@@ -315,10 +321,10 @@ reach the admiral as a git diff.
 ### Decision
 
 The admiral accepted the risk within Formation's cooperating-room model
-(`req-g-15-299df4ef3f249be2fc50e169aea890a0`, option c; chief's chat,
-2026-12-10, "go with c"). Grants files load without an approval digest, and
-the finding's task is rejected. This deviates from STD-05@1 §R21 for standing grants
-only. Day grants keep their `source` and `self-entered` marks.
+(`req-g-15-299df4ef3f249be2fc50e169aea890a0`, option c, recorded 2026-12-10).
+Grants files load without an approval digest, and the finding's task is
+rejected. This deviates from STD-05@1 §R21 for standing grants only. Day grants
+keep their `source` and `self-entered` marks.
 
 ### Consequences
 
@@ -328,3 +334,50 @@ only. Day grants keep their `source` and `self-entered` marks.
 - Revisit when Formation gains a caller identity that a session cannot forge,
   such as an operator-only signer or a separate account for the admiral. At
   that point the loader can verify a digest at no extra cost to the admiral.
+
+Cost: at revision `79387b58957ddeb6f07b040c9e3b8826720988af`, for house catalog
+versions 1–3 until standing grants were retired on 2026-12-14, `load` accepted
+positive entries as standing grants. An unapproved or edited grants file loaded
+then could take effect as standing authority. `load`
+(`crates/formation-core/src/app/grant/load.rs:161–179`) inserted room rows
+carrying effect, target, class, workspace, limit, source, loader and timestamps
+via `GrantMut::insert`
+(`crates/formation-store/src/repository/grant.rs:108–131`); those room records
+show what took effect, with the positive fixture and listed metadata covered by
+`load_stores_house_entries_listed_below_a_day_entry_and_above_the_catalog`
+(`crates/formation/tests/grant_load.rs:164–205`). The `load` audit input itself
+was redacted (`crates/formation-core/src/app/grant/mod.rs:286–289`), so exact
+approval of the loaded bytes stayed unverified; the audit entry and the
+operator's grants-file git history were the only after-the-fact evidence of
+approval. The admiral accepted that risk.
+
+Current behavior: house catalogs refuse positive standing grants with
+`standing_grant_removed`; only explicit day grants added with `grant add` can
+extend the built-in defaults. `load_stores_house_entries_listed_below_a_day_entry_and_above_the_catalog`
+covers the refusal for catalog versions 1–3.
+
+## Retire standing grants and the STD-05 R21 waiver
+
+**Principles:** CP-1 over CP-9: a standing grant that no verified approval backs lets a seat act beyond the admiral's decision; only an explicit day grant can extend authority now.
+
+### Context
+
+The previous decision allowed a catalog diff to authorize persistent grants without
+a verified approval digest. The alternative was to keep that exception until the
+caller identity the previous decision named, an operator-only signer or a separate
+account for the admiral, existed. That exception ended on 2026-12-14.
+
+### Decision
+
+A house file can restrict authority and define procedures. It cannot delegate
+authority to a seat or rank. Only explicit day grants can extend the built-in defaults.
+
+### Consequences
+
+All catalog versions reject positive grants and rank holders on custom classes.
+Old rooms ignore these delegations even before migration. Schema 32 records the
+retirement of positive standing rows and changes custom rank holders to nobody.
+Day grants, withholds, rules and procedures survive. Upgrade every client of a
+shared room together to prevent an older client from applying the previous policy.
+
+Cost: a seat that held authority through a standing grant loses it at upgrade and must be given a day grant, which has a lifetime; every client of a shared room must upgrade together.

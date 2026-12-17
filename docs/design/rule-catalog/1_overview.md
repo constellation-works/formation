@@ -2,7 +2,7 @@
 title: Formation — Rule catalog
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-08
+updated_date: 2026-12-14
 last_validated: 2026-12-07
 status: Accepted
 feature: rule-catalog
@@ -43,7 +43,7 @@ A direction in prose has no id, no scope and no link to what it replaced. Three 
 | --- | --- |
 | Rule | One standing direction on how seats act: a one-sentence statement, the seats it binds, its subject, its source |
 | Subject | What a rule is about, from a short list the house declares. Rules that share a subject are the ones that can conflict |
-| House catalog | The operator's version 2 file for standing grants, rules, classes and subjects; version 1 grants files remain loadable |
+| House catalog | The operator's file for standing withholds, rules, classes, subjects and (since version 3) procedures; versions 1 and 2 remain loadable |
 | Day rule | A rule entered during a shift. It ends with the room unless the operator keeps it by a change to the house catalog |
 | Supersede | A new rule names the rule it replaces. The old one stops applying, and each seat it bound is told |
 | Instead of | A rule for fewer workspaces or seats names a wider rule it replaces there. The wider rule stays in force everywhere else |

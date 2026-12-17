@@ -592,7 +592,7 @@ fn a_house_file_names_version_one_two_or_three_and_nothing_else() {
 fn a_house_file_adds_classes_and_never_removes_or_changes_one() {
     let grant = |class: &str| {
         format!(
-            r#"{{"version":1,"grants":[{{"effect":"grant","to":"chief","class":"{class}","source":"chat"}}]}}"#
+            r#"{{"version":1,"grants":[{{"effect":"withhold","to":"chief","class":"{class}","source":"chat"}}]}}"#
         )
     };
     assert_eq!(
@@ -619,11 +619,11 @@ fn a_house_file_adds_classes_and_never_removes_or_changes_one() {
 
     let file = validated(
         r#"{"version":1,
-            "classes":[{"name":"wording","covers":" a fix ","holder":"chief"}],
+            "classes":[{"name":"wording","covers":" a fix ","holder":"nobody"}],
             "grants":[
-              {"effect":"grant","to":"captain","class":"wording",
+              {"effect":"withhold","to":"captain","class":"wording",
                "workspace":"site","source":"chat"},
-              {"effect":"grant","to":"captain","class":"wording",
+              {"effect":"withhold","to":"captain","class":"wording",
                "workspace":"site","source":"chat"},
               {"effect":"withhold","to":"site-capt","class":"land","source":"chat"}]}"#,
     )
@@ -637,7 +637,7 @@ fn a_house_file_adds_classes_and_never_removes_or_changes_one() {
 #[test]
 fn house_classes_join_the_catalog_as_grantable_classes_with_their_own_holder() {
     let file = validated(
-        r#"{"version":1,"classes":[{"name":"wording","covers":"a fix","holder":"chief"}]}"#,
+        r#"{"version":1,"classes":[{"name":"wording","covers":"a fix","holder":"nobody"}]}"#,
     )
     .unwrap();
     let classes = catalog::with_house(&file.classes);
@@ -645,14 +645,11 @@ fn house_classes_join_the_catalog_as_grantable_classes_with_their_own_holder() {
     let added = classes.last().unwrap();
     assert_eq!(added.name, "wording");
     assert!(added.grantable);
-    assert_eq!(
-        added.default_holder.label(),
-        DefaultHolder::from_wire("chief").unwrap().label()
-    );
+    assert_eq!(added.default_holder.label(), DefaultHolder::Nobody.label());
 
     let roster = roster();
     let chief = effective_for_seat(&roster[0], &roster, &[], &classes);
-    assert!(chief.settles.iter().any(|entry| entry.class == "wording"));
+    assert!(chief.settles.iter().all(|entry| entry.class != "wording"));
     let without = effective_for_seat(&roster[0], &roster, &[], CATALOG);
     assert!(without.settles.iter().all(|entry| entry.class != "wording"));
 }

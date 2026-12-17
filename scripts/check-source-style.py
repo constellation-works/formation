@@ -296,6 +296,35 @@ def attribute_end(lines, row):
     return row
 
 
+def item_boundary(lines, row, end, depth, stop_at_blank):
+    """Find the head and inclusive end, or the row where head search stopped."""
+    cursor = row
+    while cursor < end:
+        current = lines[cursor]
+        if current.is_blank():
+            if stop_at_blank:
+                return None, cursor
+            cursor += 1
+            continue
+        if is_comment_only(current):
+            cursor += 1
+            continue
+        stripped = strip_attributes(current.code_text)
+        if stripped == "" and current.code_text.strip().startswith("#"):
+            cursor = attribute_end(lines, cursor) + 1
+            continue
+        head_row = cursor
+        while cursor < end:
+            current = lines[cursor]
+            if current.end_depth < depth:
+                break
+            if current.end_depth == depth and depth in current.closes:
+                break
+            cursor += 1
+        return head_row, min(cursor, end - 1)
+    return None, cursor
+
+
 def module_header_end(lines):
     """The index past the module documentation and inner attributes, or 0."""
     row = 0
@@ -339,34 +368,11 @@ def scan_units(path, lines, begin, end, depth, mode, report):
         if line.has_code and line.code_text.strip().startswith("}") and line.end_depth < depth:
             break
         unit_start = row
-        head_row = None
-        cursor = row
-        while cursor < end:
-            current = lines[cursor]
-            if current.is_blank() and head_row is None:
-                break
-            if is_comment_only(current):
-                cursor += 1
-                continue
-            stripped = strip_attributes(current.code_text)
-            if stripped == "" and current.code_text.strip().startswith("#"):
-                cursor = attribute_end(lines, cursor) + 1
-                continue
-            head_row = cursor
-            break
+        head_row, unit_end = item_boundary(lines, row, end, depth, True)
         if head_row is None:
-            row = cursor if cursor > row else row + 1
+            row = unit_end if unit_end > row else row + 1
             continue
         head = strip_attributes(lines[head_row].code_text)
-        unit_end = head_row
-        while unit_end < end:
-            current = lines[unit_end]
-            if current.end_depth < depth:
-                break
-            if current.end_depth == depth and depth in current.closes:
-                break
-            unit_end += 1
-        unit_end = min(unit_end, end - 1)
         if USE_HEAD.match(head):
             kind = "use"
         elif MOD_HEAD.match(head) and MOD_HEAD.match(head).group(5) == ";":
@@ -537,34 +543,10 @@ def parse_items(lines, begin, end, depth):
             continue
         if line.has_code and line.code_text.strip().startswith("}") and line.end_depth < depth:
             break
-        head_row = None
-        cursor = row
-        while cursor < end:
-            current = lines[cursor]
-            if current.is_blank():
-                cursor += 1
-                continue
-            if is_comment_only(current):
-                cursor += 1
-                continue
-            stripped = strip_attributes(current.code_text)
-            if stripped == "" and current.code_text.strip().startswith("#"):
-                cursor = attribute_end(lines, cursor) + 1
-                continue
-            head_row = cursor
-            break
+        head_row, unit_end = item_boundary(lines, row, end, depth, False)
         if head_row is None:
             break
         head = strip_attributes(lines[head_row].code_text)
-        unit_end = head_row
-        while unit_end < end:
-            current = lines[unit_end]
-            if current.end_depth < depth:
-                break
-            if current.end_depth == depth and depth in current.closes:
-                break
-            unit_end += 1
-        unit_end = min(unit_end, end - 1)
         header = head
         cursor = head_row
         while not re.search(r"[{;]", header) and cursor < unit_end:
