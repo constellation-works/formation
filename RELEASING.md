@@ -68,10 +68,10 @@ The release workflow signs `formation-checksums.txt` with RSA PKCS#1 v1.5 and SH
    openssl pkey -in formation-release-key.pem -pubout -out release-signing.pub
    ```
 
-2. The operator sets `FORMATION_RELEASE_SIGNING_KEY_PEM` on `constellation-works/formation`. Keep the private PEM out of the checkout, task artifacts and logs.
+2. The operator sets `FORMATION_RELEASE_SIGNING_KEY_PEM` in the `release` environment of `constellation-works/formation`, never as a repository secret. That environment admits only `v*` tags and needs the operator's approval, and only the `publish` job runs in it. Keep the private PEM out of the checkout, task artifacts and logs.
 
    ```sh
-   gh secret set FORMATION_RELEASE_SIGNING_KEY_PEM --repo constellation-works/formation < formation-release-key.pem
+   gh secret set FORMATION_RELEASE_SIGNING_KEY_PEM --repo constellation-works/formation --env release < formation-release-key.pem
    ```
 
 3. Commit only [release-signing.pub](release-signing.pub). Pin the same public PEM in [install.sh](install.sh) and [the npm installer](npm/scripts/install-binary.js). The CLI embeds the root PEM at build time. Give the public key to the constellation CLI maintainers for their trust set and check the fingerprint before release.
@@ -83,7 +83,7 @@ The release workflow signs `formation-checksums.txt` with RSA PKCS#1 v1.5 and SH
 ### Rotate the key
 
 1. The operator generates a dedicated successor pair, assigns the next key ID and verifies the public fingerprint. Update the root PEM, both installer pins, this runbook and the constellation CLI trust set. Run the development gates and land the trust changes before tagging.
-2. The operator replaces `FORMATION_RELEASE_SIGNING_KEY_PEM` with the successor private PEM, then cuts a new release. Check that signing, verification and the published installer smoke jobs pass. Previously published tags keep their original signatures and assets.
+2. The operator replaces `FORMATION_RELEASE_SIGNING_KEY_PEM` in the `release` environment with the successor private PEM, then cuts a new release. Check that signing, verification and the published installer smoke jobs pass. Previously published tags keep their original signatures and assets.
 3. Existing Formation binaries pin one key. Announce the new fingerprint and direct users of the old key to install the new release with the installer from the reviewed successor-key checkout or through the newly published npm package. A constellation CLI build must already trust the successor before it can install the rotated release. If the old key is compromised, replace the secret and announce the required upgrade promptly. Previously shipped verifiers keep trusting their embedded key until upgraded.
 
 ## Prepare and validate the candidate
@@ -189,7 +189,7 @@ Work from the same clean checkout of the merged preparation commit. **Never move
 
     Pre-publication validation runs before the step that makes the release visible:
     - `build` compiles all four native targets (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu`), verifies that `formation --version` matches the tag, writes `.sha256` sidecars and runs `scripts/test-install.sh` offline on every target.
-    - `publish` runs only on an authorized `v*` tag push in `constellation-works/formation` after all four builds succeed. Pull requests, branch pushes (including `main`) and manual `workflow_dispatch` runs never publish.
+    - `publish` runs only on an authorized `v*` tag push in `constellation-works/formation` after all four builds succeed, and waits in the `release` environment until the operator approves the deployment in the run. Pull requests, branch pushes (including `main`) and manual `workflow_dispatch` runs never publish.
     - `scripts/publish-release.sh --sign` checks the four binaries against their sidecars. It writes the `sha256sum`-format manifest for `install.sh`, the four binaries and the four sidecars and verifies the detached signature with the committed public key.
     - The publish step verifies the signature and checks the manifest against those nine files before calling GitHub. It extracts the version notes from [CHANGELOG.md](CHANGELOG.md), stages all eleven assets, checks that they are attached and makes the GitHub Release public.
 
