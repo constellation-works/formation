@@ -3262,7 +3262,8 @@ fn a_closed_room_ends_its_day_grants_and_refuses_grant_writes() {
         &chief,
     );
 
-    // The day grant ended with the room, for the check and for a delegated settlement.
+    // The day grant ended with the room: the check no longer takes it, and a closed room refuses
+    // every request write, delegated settlement included, before it reads the grant.
     assert_eq!(err_code(&root, &site_check, &[]), "not_authorized");
     let settle = [
         "request",
@@ -3276,7 +3277,7 @@ fn a_closed_room_ends_its_day_grants_and_refuses_grant_writes() {
         "--option",
         "a",
     ];
-    assert_eq!(err_code(&root, &settle, &[]), "not_authorized");
+    assert_eq!(err_code(&root, &settle, &[]), "room_closed");
     let seat = ok_json(
         &root,
         &[
