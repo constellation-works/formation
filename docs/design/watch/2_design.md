@@ -2,7 +2,7 @@
 title: Formation — Watch set design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-06
+updated_date: 2026-12-17
 status: Accepted
 feature: watch
 doc_role: design
@@ -21,6 +21,8 @@ summary: The room watch set, leased reader and standbys, probe contract, notices
 | Reader | One process that runs whichever watches are due and mails what is new. A second one waits as standby |
 | List | One command that prints the set, each watch's last read and the reader's state |
 | Check | A dry run of a probe that hands nothing over |
+
+The admiral at a terminal may list and check watches, stop the reader, and remove a watch with an explicit `--to <seat>`. Add, pause, resume, run and wait require a joined seat; the admiral receives `seat_required`. Removing without `--to` also returns `seat_required`.
 
 ### The watch set
 

@@ -189,7 +189,7 @@ impl App for Set {
     }
 
     fn room_access(_: &Command) -> RoomAccess<'_> {
-        RoomAccess::Existing
+        RoomAccess::Member
     }
 
     fn audit(cmd: &Command) -> Option<AuditAction> {
@@ -240,7 +240,9 @@ impl App for Set {
             Command::Resume { name, to } => set_state(store, seat, name, to, WatchState::On),
             Command::List => list(store, seat, now),
             Command::Stop => store.write(|tx| {
-                caller_in(tx, seat)?;
+                if !matches!(seat, SeatRef::Admiral) {
+                    caller_in(tx, seat)?;
+                }
                 tx.watch_reader().stop((ctx.clock)().unix_timestamp())?;
                 Ok(Outcome::Stopped {
                     room: mail.room.clone(),
@@ -316,8 +318,10 @@ fn remove(
     to: Option<String>,
 ) -> Result<Outcome, Error> {
     store.write(|tx| {
-        let caller = caller_in(tx, seat)?;
-        let recipient = recipient_in(tx, &caller, to)?;
+        let recipient = match seat {
+            SeatRef::Admiral => recipient_in(tx, "", Some(to.ok_or_else(|| unjoined(seat))?))?,
+            SeatRef::Name(_) | SeatRef::Session(_) => recipient_in(tx, &caller_in(tx, seat)?, to)?,
+        };
         let forgotten = tx
             .watch()
             .remove(&recipient, &name)?
@@ -355,7 +359,9 @@ fn set_state(
 
 fn list(store: &Store, seat: SeatRef<'_>, now: i64) -> Result<Outcome, Error> {
     let snapshot = store.read()?;
-    caller_in_snapshot(&snapshot, seat)?;
+    if !matches!(seat, SeatRef::Admiral) {
+        caller_in_snapshot(&snapshot, seat)?;
+    }
     Ok(Outcome::Listed {
         reader: reader_snapshot(&snapshot, now)?,
         watches: snapshot.watch().list()?.into_iter().map(entry).collect(),
@@ -364,6 +370,7 @@ fn list(store: &Store, seat: SeatRef<'_>, now: i64) -> Result<Outcome, Error> {
 
 pub(super) fn caller_in_snapshot(snapshot: &Snapshot, seat: SeatRef<'_>) -> Result<String, Error> {
     match seat {
+        SeatRef::Admiral => Err(unjoined(seat)),
         SeatRef::Name(name) if snapshot.seats().contains(name)? => Ok(name.to_owned()),
         SeatRef::Name(_) => Err(unjoined(seat)),
         SeatRef::Session(session) => snapshot
@@ -417,6 +424,7 @@ fn entry(watch: WatchEntry) -> Entry {
 
 pub(super) fn caller_in(tx: &Tx<'_>, seat: SeatRef<'_>) -> Result<String, Error> {
     match seat {
+        SeatRef::Admiral => Err(unjoined(seat)),
         SeatRef::Name(name) => match tx.seats().seen(name)? {
             Some(_) => Ok(name.to_owned()),
             None => Err(unjoined(seat)),
@@ -444,7 +452,7 @@ fn unjoined(seat: SeatRef<'_>) -> Error {
             "unknown_seat",
             "seat has not joined this room; run `formation mail join` first",
         ),
-        SeatRef::Session(_) => refused(
+        SeatRef::Admiral | SeatRef::Session(_) => refused(
             "seat_required",
             "seat required: pass --as <seat> or join this room from your session",
         ),

@@ -43,7 +43,7 @@ impl<'a> App for Check<'a> {
     }
 
     fn room_access<'cmd>(_: &'cmd Command<'a>) -> RoomAccess<'cmd> {
-        RoomAccess::Existing
+        RoomAccess::Member
     }
 
     fn audit(_: &Command<'a>) -> Option<AuditAction> {
@@ -54,7 +54,10 @@ impl<'a> App for Check<'a> {
         let command = rule::watch_command(&cmd.words)?;
         let cwd = rule::watch_cwd(ctx.cwd)?;
         let mail = ctx.mail()?;
-        set::caller_in_snapshot(&mail.store.read()?, super::caller_ref(&mail.caller)?)?;
+        let caller = super::caller_ref(&mail.caller)?;
+        if !matches!(caller, super::SeatRef::Admiral) {
+            set::caller_in_snapshot(&mail.store.read()?, caller)?;
+        }
         let limits = ProbeLimits {
             probe_timeout: Duration::from_secs(rule::PROBE_TIMEOUT_SECONDS),
             command_remaining: None,

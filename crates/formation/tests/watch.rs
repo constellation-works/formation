@@ -184,7 +184,8 @@ fn refusals_follow_the_output_mode() {
         let command = || {
             let mut cmd = room.0.command(env!("CARGO_BIN_EXE_formation"));
             cmd.env_remove("FORMATION_FORMAT")
-                .env_remove("FORMATION_ROOM");
+                .env_remove("FORMATION_ROOM")
+                .env("CODEX_THREAD_ID", "unjoined-session");
             cmd.arg("watch");
             match location {
                 "room" => {
@@ -228,7 +229,8 @@ fn refusals_follow_the_output_mode() {
         );
     }
     let mut flag = room.0.command(env!("CARGO_BIN_EXE_formation"));
-    flag.env("FORMATION_FORMAT", "human")
+    flag.env("CODEX_THREAD_ID", "unjoined-session")
+        .env("FORMATION_FORMAT", "human")
         .args(["watch", "--room"])
         .arg(room.path())
         .args(["list", "--json"]);
