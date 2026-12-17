@@ -760,6 +760,76 @@ fn refuses_ungrantable_unknown_class_and_missing_source() {
 }
 
 #[test]
+fn grant_writes_refuse_a_workspace_no_seat_is_assigned_and_change_nothing() {
+    let (root, room) = setup_room();
+    let before = ok_json(&root, &["grant", "list", "--room", &room, "--json"], &[]);
+    let inbox_count = |seat: &str| -> usize {
+        ok_json(
+            &root,
+            &["mail", "inbox", "--room", &room, "--as", seat],
+            &[],
+        )["messages"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    let before_chief = inbox_count("0-chief");
+    let before_orbit = inbox_count("orbit-capt");
+    let before_site = inbox_count("site-capt");
+
+    // A well-formed workspace no seat is staffed in, and the `ALL` case slip for
+    // the room-wide `all`, are refused for both write verbs. The message names
+    // the staffed workspaces, as `request open` does for `unknown_workspace`.
+    for workspace in ["nowhere", "ALL"] {
+        for (effect, class) in [("add", "operator"), ("withhold", "land")] {
+            let out = run_bin(
+                &root,
+                &[
+                    "grant",
+                    effect,
+                    "--as",
+                    "0-chief",
+                    "--room",
+                    &room,
+                    "--to",
+                    "captain",
+                    "--class",
+                    class,
+                    "--workspace",
+                    workspace,
+                    "--source",
+                    "chat",
+                ],
+                &[],
+            );
+            assert_eq!(out.status.code(), Some(1), "{effect} {workspace}");
+            let doc: Value = serde_json::from_slice(&out.stderr).unwrap();
+            assert_eq!(doc["code"], "unknown_workspace", "{effect} {workspace}");
+            assert!(doc["error"].as_str().unwrap().contains("`orbit`"), "{doc}");
+        }
+    }
+
+    assert_eq!(
+        ok_json(&root, &["grant", "list", "--room", &room, "--json"], &[]),
+        before
+    );
+    assert_eq!(inbox_count("0-chief"), before_chief);
+    assert_eq!(inbox_count("orbit-capt"), before_orbit);
+    assert_eq!(inbox_count("site-capt"), before_site);
+
+    // Omitting `--workspace` still defaults to the room-wide `all`.
+    let added = ok_json(
+        &root,
+        &[
+            "grant", "add", "--as", "0-chief", "--room", &room, "--to", "captain", "--class",
+            "operator", "--source", "chat",
+        ],
+        &[],
+    );
+    assert_eq!(added["workspace"], "all");
+}
+
+#[test]
 fn withhold_removes_land_for_one_workspace_captain_only() {
     let (root, room) = setup_room();
 
@@ -2448,8 +2518,31 @@ fn a_chief_wildcard_grant_beating_a_workspace_rank_withhold_lists_the_evaluated_
         );
     }
 
-    // A contender for a workspace no seat is staffed in selects that workspace's row too.
-    chief_grant(&root, &room, "withhold", "chief", "operator", "elsewhere");
+    // A write for a workspace no seat is staffed in is refused, so no contender
+    // can be entered there and the room-wide row stays `all`.
+    assert_eq!(
+        err_code(
+            &root,
+            &[
+                "grant",
+                "withhold",
+                "--room",
+                &room,
+                "--as",
+                "0-chief",
+                "--to",
+                "chief",
+                "--class",
+                "operator",
+                "--workspace",
+                "elsewhere",
+                "--source",
+                "operator chat",
+            ],
+            &[],
+        ),
+        "unknown_workspace"
+    );
     let doc = authority(
         &root,
         &room,
@@ -2464,12 +2557,7 @@ fn a_chief_wildcard_grant_beating_a_workspace_rank_withhold_lists_the_evaluated_
     );
     assert_eq!(
         operator_lines(&doc),
-        [(
-            "0-chief".into(),
-            "all".into(),
-            "elsewhere".into(),
-            "grant".into()
-        )],
+        [("0-chief".into(), "all".into(), "all".into(), "grant".into())],
         "{doc}"
     );
     assert_eq!(

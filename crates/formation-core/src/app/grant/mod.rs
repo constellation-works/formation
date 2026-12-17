@@ -412,7 +412,7 @@ fn record_grant(
         let house = tx.grants().house_classes()?;
         let classes = catalog::with_house(&house);
         rule::validate_class_for_mutation(input.class, &classes)?;
-        let workspace = rule::validate_workspace(input.workspace)?;
+        let workspace = rule::validate_write_workspace(input.workspace, &roster)?;
         let lifetime = rule::validate_lifetime(input.lifetime)?;
         let source = rule::resolve_source(input.source, terminal)?;
         let limit = rule::validate_limit(input.limit)?;

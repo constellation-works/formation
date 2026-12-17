@@ -159,6 +159,39 @@ pub(super) fn validate_workspace(workspace: &str) -> Result<&str, Error> {
     }
 }
 
+/// Validate a workspace for `grant add` and `grant withhold`.
+///
+/// Spelling is checked first (`invalid_workspace`), then the name must be `all`
+/// (exact case) or a workspace some seat in the applied roster is assigned.
+/// Anything else is refused with the same `unknown_workspace` rule and message
+/// as `request open`, so a typo or an `ALL` case slip stores nothing.
+pub(super) fn validate_write_workspace<'a>(
+    workspace: &'a str,
+    roster: &'a [RosterSeat],
+) -> Result<&'a str, Error> {
+    validate_workspace(workspace)?;
+    if workspace == ALL_WORKSPACES
+        || roster
+            .iter()
+            .flat_map(RosterSeat::assigned_workspace_names)
+            .any(|name| name == workspace)
+    {
+        return Ok(workspace);
+    }
+    let names: BTreeSet<&str> = roster
+        .iter()
+        .flat_map(RosterSeat::assigned_workspace_names)
+        .collect();
+    let names = names
+        .iter()
+        .map(|name| format!(", `{name}`"))
+        .collect::<String>();
+    Err(refused(
+        "unknown_workspace",
+        format!("workspace {workspace:?} is not in the applied roster; choose `all`{names}"),
+    ))
+}
+
 pub(super) fn validate_lifetime(lifetime: &str) -> Result<GrantLifetime, Error> {
     match lifetime {
         "day" => Ok(GrantLifetime::Day),
