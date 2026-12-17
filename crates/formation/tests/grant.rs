@@ -1521,21 +1521,13 @@ fn grant_refusals_follow_output_mode() {
 
     // Unknown grant holders use the documented roster-seat refusal for both write verbs.
     for (effect, class) in [("add", "operator"), ("withhold", "land")] {
-        let args = [
-            "grant",
-            effect,
-            "--room",
-            &room,
-            "--as",
-            "0-chief",
-            "--to",
-            "ghost-seat",
-            "--class",
-            class,
-            "--source",
-            "chat",
-        ];
-        assert_eq!(err_code(&root, &args, &[]), "unknown_seat", "{args:?}");
+        for target in ["ghost-seat", "bad seat!"] {
+            let args = [
+                "grant", effect, "--room", &room, "--as", "0-chief", "--to", target, "--class",
+                class, "--source", "chat",
+            ];
+            assert_eq!(err_code(&root, &args, &[]), "unknown_seat", "{args:?}");
+        }
     }
 }
 
