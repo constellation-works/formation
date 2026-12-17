@@ -405,6 +405,7 @@ fn record_grant(
     input: &MutationInput<'_>,
 ) -> Result<(Outcome, Vec<String>), Error> {
     store.write(|tx| {
+        require_open_tx(tx)?;
         let roster = require_roster_tx(tx)?;
         let entered_by = require_joined_caller_tx(tx, caller, &roster)?;
         let terminal = matches!(caller, Caller::Admiral);
@@ -481,6 +482,7 @@ fn revoke_grant(
     id: i64,
 ) -> Result<(Outcome, Vec<String>), Error> {
     store.write(|tx| {
+        require_open_tx(tx)?;
         let roster = require_roster_tx(tx)?;
         let revoked_by = require_joined_caller_tx(tx, caller, &roster)?;
         require_room_authority_tx(tx, caller, &revoked_by, "grant revoke")?;
@@ -559,7 +561,7 @@ fn list_grants(store: &Store, caller: &Caller, query: ListQuery) -> Result<Outco
     let roster = require_roster_snapshot(&snapshot)?;
     validate_caller_snapshot(&snapshot, caller, &roster)?;
     if query.is_authority_view() {
-        let grants = snapshot.grants().active()?;
+        let grants = authorizing(snapshot.grants().active()?, snapshot.closure()?.is_some());
         let house = snapshot.grants().house_classes()?;
         let classes = catalog::with_house(&house);
         return authority::authority_list(&roster, &grants, &classes, query)
@@ -591,7 +593,7 @@ pub(super) fn effective_seat(
     seat: &RosterSeat,
     roster: &[RosterSeat],
 ) -> Result<EffectiveSeat, Error> {
-    let grants = snapshot.grants().active()?;
+    let grants = authorizing(snapshot.grants().active()?, snapshot.closure()?.is_some());
     let house = snapshot.grants().house_classes()?;
     let classes = catalog::with_house(&house);
     Ok(rule::effective_for_seat(seat, roster, &grants, &classes))
@@ -614,7 +616,7 @@ fn check_grant(
     let snapshot = store.read()?;
     let roster = require_roster_snapshot(&snapshot)?;
     validate_caller_snapshot(&snapshot, caller, &roster)?;
-    let grants = snapshot.grants().active()?;
+    let grants = authorizing(snapshot.grants().active()?, snapshot.closure()?.is_some());
 
     let roster_seat = find_roster_seat(&roster, seat)?;
     let assigned = roster_seat.assigned_workspaces();
@@ -709,6 +711,29 @@ pub(super) fn validate_class(
 ) -> Result<(), Error> {
     let classes = catalog::with_house(house);
     rule::validate_class_for_check(class, &classes, grants).map(|_| ())
+}
+
+/// Refuse a write to a closed room: a closed room is read-only.
+pub(super) fn require_open_tx(tx: &Tx<'_>) -> Result<(), Error> {
+    if tx.closure()?.is_some() {
+        return Err(rule::refused(
+            "room_closed",
+            "room is closed; open a new room or inspect read-only with `show`/`list`",
+        ));
+    }
+    Ok(())
+}
+
+/// The grants that still authorize: a day grant ends with its room, so a closed room keeps only
+/// its withholds, which only narrow authority.
+pub(super) fn authorizing(grants: Vec<GrantRecord>, closed: bool) -> Vec<GrantRecord> {
+    if !closed {
+        return grants;
+    }
+    grants
+        .into_iter()
+        .filter(|grant| grant.effect != GrantEffect::Grant)
+        .collect()
 }
 
 pub(super) fn require_roster_tx(tx: &Tx<'_>) -> Result<Vec<RosterSeat>, Error> {
