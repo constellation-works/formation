@@ -18,6 +18,11 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 use support::SpawnedChild;
 
+// Leave 20 seconds before Nextest's 120-second cutoff for polling, scheduling,
+// and failure cleanup. Start before setup so earlier work consumes this budget.
+#[cfg(unix)]
+const LEASE_TEST_BUDGET: Duration = Duration::from_secs(100);
+
 const PROVIDERS: [&str; 2] = ["claude", "codex"];
 
 const EVENTS: [&str; 2] = ["user-prompt", "stop"];
@@ -192,6 +197,26 @@ impl Drop for HookProcess {
             let _ = child.wait();
         }
     }
+}
+
+#[cfg(unix)]
+fn lease_remaining(elapsed: Duration, limit: Duration) -> Duration {
+    LEASE_TEST_BUDGET.saturating_sub(elapsed).min(limit)
+}
+
+#[cfg(unix)]
+#[expect(
+    clippy::print_stderr,
+    reason = "retain the current step if the runner kills the test"
+)]
+fn lease_step_timeout(started: Instant, step: &str, limit: Duration) -> Duration {
+    eprintln!("hook step: {step}");
+    let remaining = lease_remaining(started.elapsed(), limit);
+    assert!(
+        !remaining.is_zero(),
+        "hook '{step}' exhausted the test budget"
+    );
+    remaining
 }
 
 #[cfg(unix)]
@@ -1266,9 +1291,31 @@ fn claude_stop_keeps_one_live_waiter_across_repeated_turn_ends_and_independent_s
     assert_eq!(waiter_row(&room, "sergeant"), Some((1, None, None)));
 }
 
+// A pure clock calculation exercises the late-start counterexample without load.
 #[cfg(unix)]
 #[test]
+fn claude_stop_late_step_stays_inside_nextest_budget() {
+    let config = include_str!("../../../.config/nextest.toml");
+    assert!(config.contains(r#"slow-timeout = { period = "60s", terminate-after = 2 }"#));
+    let elapsed = Duration::from_millis(98_100);
+    let timeout = lease_remaining(elapsed, Duration::from_secs(30));
+    assert_eq!(timeout, Duration::from_millis(1_900));
+    assert!(elapsed + timeout < Duration::from_secs(120));
+    assert_eq!(
+        lease_remaining(Duration::from_secs(101), Duration::from_secs(30)),
+        Duration::ZERO
+    );
+}
+
+#[cfg(unix)]
+#[test]
+#[expect(
+    clippy::print_stderr,
+    reason = "retain the setup step if the runner kills the test"
+)]
 fn claude_stop_releases_lease_on_ordinary_outcomes_and_recovers_after_process_loss() {
+    let started = Instant::now();
+    eprintln!("hook step: setting up room");
     let room = Room::new();
     let stop = fixture("stop", "receiver");
 
@@ -1276,13 +1323,14 @@ fn claude_stop_releases_lease_on_ordinary_outcomes_and_recovers_after_process_lo
     let mut first = HookProcess::spawn(&room, "claude", "stop", 30, &stop);
     let first_pid = first.pid();
     // The lease row appears only after the hook binary starts cold and claims
-    // it. A loaded runner stalls that start behind the rest of the suite: one
-    // ubuntu CI run stretched seconds of spawns past a 5 s bound. Allow 30 s,
-    // still far below nextest's 120 s kill so a hung hook fails here with its
-    // step name instead of as a killed test.
+    // it. Cold starts can be slow, but all waits share the test budget.
     first.until(
         "first claims the waiter lease",
-        Duration::from_secs(30),
+        lease_step_timeout(
+            started,
+            "first claims the waiter lease",
+            Duration::from_secs(30),
+        ),
         || {
             (waiter_row(&room, "captain") == Some((1, Some("receiver".into()), Some(first_pid))))
                 .then_some(())
@@ -1296,7 +1344,10 @@ fn claude_stop_releases_lease_on_ordinary_outcomes_and_recovers_after_process_lo
         rendered(
             "claude",
             "stop",
-            &first.wait_within("first delivers the send", Duration::from_secs(15))
+            &first.wait_within(
+                "first delivers the send",
+                lease_step_timeout(started, "first delivers the send", Duration::from_secs(15))
+            )
         )
         .contains("Delivered normally.")
     );
@@ -1306,7 +1357,14 @@ fn claude_stop_releases_lease_on_ordinary_outcomes_and_recovers_after_process_lo
     // The 1 s hold is deterministic; the 30 s covers the hook's cold start
     // before it, which is the part a loaded runner stretches.
     let second = HookProcess::spawn(&room, "claude", "stop", 1, &stop);
-    silent(&second.wait_within("second expires on its hold", Duration::from_secs(30)));
+    silent(&second.wait_within(
+        "second expires on its hold",
+        lease_step_timeout(
+            started,
+            "second expires on its hold",
+            Duration::from_secs(30),
+        ),
+    ));
     assert_eq!(waiter_row(&room, "captain"), Some((2, None, None)));
 
     // 3. Ordinary release on SIGTERM.
@@ -1315,7 +1373,11 @@ fn claude_stop_releases_lease_on_ordinary_outcomes_and_recovers_after_process_lo
     // Same cold start as step 1: the lease row waits on exec and the claim.
     third.until(
         "third claims the waiter lease",
-        Duration::from_secs(30),
+        lease_step_timeout(
+            started,
+            "third claims the waiter lease",
+            Duration::from_secs(30),
+        ),
         || {
             (waiter_row(&room, "captain") == Some((3, Some("receiver".into()), Some(third_pid))))
                 .then_some(())
@@ -1324,7 +1386,14 @@ fn claude_stop_releases_lease_on_ordinary_outcomes_and_recovers_after_process_lo
     third.signal(libc::SIGTERM);
     // SIGTERM only asks an already-running waiter to release on its next
     // 500 ms poll, so 15 s covers scheduling without hiding a hang past it.
-    silent(&third.wait_within("third releases on SIGTERM", Duration::from_secs(15)));
+    silent(&third.wait_within(
+        "third releases on SIGTERM",
+        lease_step_timeout(
+            started,
+            "third releases on SIGTERM",
+            Duration::from_secs(15),
+        ),
+    ));
     assert_eq!(waiter_row(&room, "captain"), Some((3, None, None)));
 
     // 4. Process loss (SIGKILL) leaves lease until bounded expiry, then a successor takes over.
@@ -1333,7 +1402,11 @@ fn claude_stop_releases_lease_on_ordinary_outcomes_and_recovers_after_process_lo
     // Same cold start as step 1.
     crashed.until(
         "crashed claims the waiter lease",
-        Duration::from_secs(30),
+        lease_step_timeout(
+            started,
+            "crashed claims the waiter lease",
+            Duration::from_secs(30),
+        ),
         || {
             (waiter_row(&room, "captain") == Some((4, Some("receiver".into()), Some(crashed_pid))))
                 .then_some(())
@@ -1342,7 +1415,10 @@ fn claude_stop_releases_lease_on_ordinary_outcomes_and_recovers_after_process_lo
     crashed.kill();
     // SIGKILL leaves nothing to wait for: the child is already dead and this
     // only reaps it, so 5 s stands. Stretching it would cover no hook work.
-    let crashed_out = crashed.wait_within("crashed is reaped", Duration::from_secs(5));
+    let crashed_out = crashed.wait_within(
+        "crashed is reaped",
+        lease_step_timeout(started, "crashed is reaped", Duration::from_secs(5)),
+    );
     assert!(!crashed_out.status.success());
     assert_eq!(
         waiter_row(&room, "captain"),
@@ -1355,7 +1431,11 @@ fn claude_stop_releases_lease_on_ordinary_outcomes_and_recovers_after_process_lo
     let before_expiry = HookProcess::spawn(&room, "claude", "stop", 30, &stop);
     silent(&before_expiry.wait_within(
         "unexpired lease turns the new Stop away",
-        Duration::from_secs(30),
+        lease_step_timeout(
+            started,
+            "unexpired lease turns the new Stop away",
+            Duration::from_secs(30),
+        ),
     ));
     assert_eq!(
         waiter_row(&room, "captain"),
@@ -1372,7 +1452,11 @@ fn claude_stop_releases_lease_on_ordinary_outcomes_and_recovers_after_process_lo
     // Same cold start as step 1.
     successor.until(
         "successor claims the waiter lease",
-        Duration::from_secs(30),
+        lease_step_timeout(
+            started,
+            "successor claims the waiter lease",
+            Duration::from_secs(30),
+        ),
         || {
             (waiter_row(&room, "captain")
                 == Some((5, Some("receiver".into()), Some(successor_pid))))
@@ -1382,7 +1466,14 @@ fn claude_stop_releases_lease_on_ordinary_outcomes_and_recovers_after_process_lo
     room.send("after-crash", "Delivered by successor.");
     // The successor is already polling, so 15 s covers the wake and exit as
     // in step 1; the match count below still proves the delivery.
-    let out = successor.wait_within("successor delivers the send", Duration::from_secs(15));
+    let out = successor.wait_within(
+        "successor delivers the send",
+        lease_step_timeout(
+            started,
+            "successor delivers the send",
+            Duration::from_secs(15),
+        ),
+    );
     assert_eq!(
         rendered("claude", "stop", &out)
             .matches("Delivered by successor.")
