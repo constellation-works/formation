@@ -2,7 +2,7 @@
 type: architecture
 summary: Crate layering, the component dependency table and links to Formation's architecture pages.
 created_date: 2026-11-24
-updated_date: 2026-12-14
+updated_date: 2026-12-16
 ---
 
 # Formation architecture
@@ -11,7 +11,7 @@ This page maps Formation's three crate layers, their dependency boundaries and t
 
 Formation follows the app layout in the [Constellation Rust CLI template](https://github.com/constellation-works/rust-cli-template/tree/e67dfde) and pins its shared kit crates (`cw-*`) to version 0.1.0 from crates.io in `Cargo.toml`. Read the [architecture overview](docs/architecture/README.md) for the end-to-end message flow, and the component pages below for each crate's module map (STD-09 §R21, §R23).
 
-[The dependency gate](scripts/check-dependency-direction.sh) checks every crate edge and internal module boundary below. [The architecture-map gate](scripts/check-architecture-map.sh) verifies each component page's unit map and `//!` import sentences against the source (STD-02 §R43).
+[The dependency gate](scripts/check-dependency-direction.sh) checks the workspace and kit crate edges and selected internal module boundaries below. [The architecture-map gate](scripts/check-architecture-map.sh) verifies each component page's unit map and `//!` import sentences against the source (STD-02 §R43).
 
 ## Layering rules
 
@@ -35,7 +35,7 @@ To add a command, add CLI arguments and output mapping in `formation`, a command
 
 ## Component dependencies
 
-Every production edge in this table is enforced by [the dependency gate](scripts/check-dependency-direction.sh). For dev-dependencies, the gate restricts each crate's `cw-*` kit dependencies to its allowed kit crates plus `cw-testkit`, and bars Rust code outside `formation-store` (tests included) from naming `rusqlite` or `cw_sqlite`.
+The allowed workspace and kit production edges in this table are enforced by [the dependency gate](scripts/check-dependency-direction.sh), which also bans specific external dependencies. It does not restrict all other external production dependencies. For dev-dependencies, the gate restricts each crate's `cw-*` kit dependencies to its allowed kit crates plus `cw-testkit`, and bars Rust code outside `formation-store` (tests included) from naming `rusqlite` or `cw_sqlite`.
 
 Other non-kit dev-dependency edges are unrestricted. For example, `formation` integration tests build room state through `formation-store`, an edge that never reaches the production binary.
 
