@@ -1390,7 +1390,9 @@ fn update_convergence_refuses_writable_provider_directories_and_recovers() {
 
 /// A fork that is alive when the writer closes a fixture still holds the inode for writing, so
 /// executing it fails with `ExecutableFileBusy` until that child lets go. This pins the failure
-/// the fork lock exists to prevent.
+/// the fork lock exists to prevent. Linux refuses that exec; macOS runs it, so the control
+/// exists only where the failure does.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_fork_holding_a_fixture_open_makes_its_exec_busy_until_it_exits() {
     use std::io::Write;
