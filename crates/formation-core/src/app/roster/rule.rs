@@ -34,6 +34,30 @@ pub enum Error {
     /// A seat takes the admiral's reserved name.
     #[error("seat name `admiral` is reserved for the operator, who is in every room already")]
     ReservedSeat,
+    /// A seat name holds a character other than a letter, digit, hyphen or underscore.
+    #[error(
+        "invalid seat name {name:?} (use 1-{max} letters, digits, hyphens or underscores)",
+        max = contract::MAX_IDENTIFIER_LEN
+    )]
+    InvalidSeatName {
+        /// The rejected seat name.
+        name: String,
+    },
+    /// A seat name is longer than the identifier bound.
+    #[error(
+        "seat name {name:?} is longer than {max} bytes; shorten it to {max} bytes or fewer",
+        max = contract::MAX_IDENTIFIER_LEN
+    )]
+    SeatNameTooLong {
+        /// The rejected seat name.
+        name: String,
+    },
+    /// Two seats share a name.
+    #[error("seat name {name:?} is used by more than one seat; seat names must be unique")]
+    DuplicateSeat {
+        /// The repeated seat name.
+        name: String,
+    },
     /// Unsupported schema or inconsistent draft entries.
     #[error("{0}")]
     Invalid(&'static str),
@@ -77,8 +101,20 @@ pub(super) fn validate(roster: &formation_store::Roster) -> Result<Summary, Erro
     let mut seats = HashSet::new();
     let mut captains = HashSet::new();
     for seat in &roster.seats {
-        if !contract::bounded_identifier(&seat.name) || !seats.insert(seat.name.as_str()) {
-            return Err(Error::Invalid("seat names must be unique identifiers"));
+        if !contract::identifier(&seat.name) {
+            return Err(Error::InvalidSeatName {
+                name: seat.name.clone(),
+            });
+        }
+        if seat.name.len() > contract::MAX_IDENTIFIER_LEN {
+            return Err(Error::SeatNameTooLong {
+                name: seat.name.clone(),
+            });
+        }
+        if !seats.insert(seat.name.as_str()) {
+            return Err(Error::DuplicateSeat {
+                name: seat.name.clone(),
+            });
         }
         if seat.name == contract::ADMIRAL {
             return Err(Error::ReservedSeat);

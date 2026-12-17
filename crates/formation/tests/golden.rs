@@ -595,6 +595,11 @@ fn invalid_drafts_fail_before_reporting_success() {
     for (pointer, replacement, diagnostic) in [
         ("/version", serde_json::json!(4), "version"),
         ("/seats/1/name", serde_json::json!("chief"), "unique"),
+        (
+            "/seats/1/name",
+            serde_json::json!("bad.name"),
+            "invalid seat name",
+        ),
         ("/seats/2/workspace", serde_json::Value::Null, "workspace"),
         ("/routes/0/to", serde_json::json!("missing"), "unknown seat"),
         ("/routes/0/to", serde_json::json!("chief"), "distinct"),
@@ -649,11 +654,12 @@ fn overlong_seat_name_fails_roster_check() {
         &encode(&format!("x{}", "a".repeat(96))),
     );
     assert_eq!(result.status.code(), Some(1));
+    let human = String::from_utf8_lossy(&result.stderr);
     assert!(
-        String::from_utf8_lossy(&result.stderr).contains("unique identifiers"),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
+        human.contains("is longer than 96 bytes; shorten it to 96 bytes or fewer"),
+        "{human}"
     );
+    assert!(!human.contains("unique"), "{human}");
     let machine = run(
         &["roster", "check", "--json"],
         &encode(&format!("x{}", "a".repeat(96))),

@@ -251,7 +251,11 @@ fn roster_error(error: Error) -> cw_base::Error {
         Error::UnknownParent => "unknown_parent",
         Error::ParentCycle => "roster_cycle",
         Error::ReservedSeat => "reserved_seat",
-        Error::Decode(_) | Error::Invalid(_) => "invalid_roster",
+        Error::Decode(_)
+        | Error::Invalid(_)
+        | Error::InvalidSeatName { .. }
+        | Error::SeatNameTooLong { .. }
+        | Error::DuplicateSeat { .. } => "invalid_roster",
     };
     cw_base::Error::new(cw_base::Kind::Usage, code, error)
 }
