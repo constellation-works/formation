@@ -1529,6 +1529,36 @@ fn grant_refusals_follow_output_mode() {
             assert_eq!(err_code(&root, &args, &[]), "unknown_seat", "{args:?}");
         }
     }
+
+    // A valid target does not repair an unknown explicit caller; use a joined seat as `--as`.
+    let invalid_caller = [
+        "grant",
+        "add",
+        "--room",
+        &room,
+        "--as",
+        "ghost-seat",
+        "--to",
+        "chief",
+        "--class",
+        "operator",
+        "--source",
+        "chat",
+    ];
+    let refused = run_bin(&root, &invalid_caller, &[]);
+    assert_eq!(refused.status.code(), Some(1));
+    let diagnostic: Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(diagnostic["code"], "unknown_seat");
+    assert_eq!(
+        diagnostic["error"],
+        "seat `ghost-seat` is not in the applied roster or joined to this room"
+    );
+
+    let recovered = [
+        "grant", "add", "--room", &room, "--as", "0-chief", "--to", "chief", "--class", "operator",
+        "--source", "chat",
+    ];
+    assert!(ok_json(&root, &recovered, &[])["id"].is_number());
 }
 
 /// `grant add` as the chief with a source, for the authority-view tests.
