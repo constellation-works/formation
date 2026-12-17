@@ -2573,6 +2573,37 @@ fn carry_gives_orphaned_requests_to_the_askers_division_chief_or_admiral() {
     assert_eq!(single_holder(&gone_capt_id), "admiral");
     assert_eq!(admiral_mail(&room, "single", &gone_capt_id).len(), 1);
     assert!(admiral_mail(&room, "single", &web_capt_id).is_empty());
+
+    // A captain promoted to chief, whose old holder left, is its own division chief: no chief
+    // sits above it, yet the request stays with it and does not go to the admiral.
+    room.join_in(CHIEF, "promoted");
+    room.apply_in(
+        "promoted",
+        &json!({
+            "version": 2,
+            "seats": [
+                {"name": CHIEF, "role": "chief", "host": "claude-desktop"},
+                {"name": CAPTAIN, "role": "chief", "host": "claude-desktop"},
+                {"name": WORKER, "role": "worker", "host": "headless",
+                 "workspace": "app", "reports_to": CAPTAIN}
+            ],
+            "routes": []
+        }),
+    );
+    let promoted = room.carry_as_admiral("promoted");
+    let promoted_holder = |id: &str| -> String {
+        promoted
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap()["holder"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(promoted_holder(&app_capt_id), CAPTAIN);
+    assert!(admiral_mail(&room, "promoted", &app_capt_id).is_empty());
 }
 
 fn request_mail(room: &Room, room_name: &str, seat: &str, id: &str, verb: &str) -> usize {

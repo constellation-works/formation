@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-15
+updated_date: 2026-12-16
 status: Accepted
 feature: delegated-authority
 doc_role: design
@@ -205,7 +205,7 @@ Each row is one seat. `reports_to` is that seat's parent in the applied roster: 
 - **The asker reads the state, not the mail.** A message from another session stays a request and never an approval. A request in state `settled` is the approval: it names either the admiral's answer and its source, or a seat and a grant that `grant check` confirms.
 - **A grant permits and never obliges.** A holder that is unsure passes the request up with what it found.
 - **`--blocking`** means the asker's work has stopped. Everything else waits for the next batch.
-- **A request's id names its room,** so one still open at close keeps its id when `formation request carry --from <room>` copies it into the next day's room. From a terminal, the admiral runs it. In a session, each room checks that session's local binding, which must hold that room's opening-chief seat; the seat names may differ between rooms. A valid nonreserved `--as <seat>` inside the session does not replace those bindings, while an invalid seat name or `--as admiral` is refused during argument validation before room authority is checked. With no session, `--as <seat>` names the caller judged in each room and must name the opening chief joined to both. Each room keeps its own keeper check, and a refusal from the earlier room names nothing from it. A holder still on the new roster keeps it; if the holder left, it goes to the chief of the asker's division in the new roster (walking `reports_to`, or the sole chief in a one-chief room for an asker still on the roster), and to the admiral when the asker is gone too or has no chief above it.
+- **A request's id names its room,** so one still open at close keeps its id when `formation request carry --from <room>` copies it into the next day's room. From a terminal, the admiral runs it. In a session, each room checks that session's local binding, which must hold that room's opening-chief seat; the seat names may differ between rooms. A valid nonreserved `--as <seat>` inside the session does not replace those bindings, while an invalid seat name or `--as admiral` is refused during argument validation before room authority is checked. With no session, `--as <seat>` names the caller judged in each room and must name the opening chief joined to both. Each room keeps its own keeper check, and a refusal from the earlier room names nothing from it. A holder still on the new roster keeps it; if the holder left, it goes to the chief of the asker's division in the new roster (walking `reports_to`, or the sole chief in a one-chief room for an asker still on the roster). An asker who is now a chief counts as its own division chief, so the request stays with it even though no chief sits above it. It goes to the admiral when the asker is gone too or sits under no chief and is not one itself.
 
 ### Routing
 
