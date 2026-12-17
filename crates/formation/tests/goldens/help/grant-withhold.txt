@@ -11,6 +11,7 @@ Options:
       --limit <TEXT>               Optional condition in words explaining the withhold
       --for <LIFETIME>             Lifetime of the withhold (`day`; standing rules come from a grants file) [default: day]
       --source <TEXT>              Where the admiral gave this direction (required from a seat; optional from a terminal)
+      --json                       Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json)
   -h, --help                       Print help
 
 Withholding removes a catalog default or broader grant for the named scope.

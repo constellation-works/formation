@@ -103,6 +103,8 @@ formation grant revoke 3
 
 Here `--to` accepts a rank (such as `chief` or `captain`) or a specific seat name from the applied roster.
 
+`grant add`, `withhold`, `revoke` and `check` print a readable result on a terminal or with `FORMATION_FORMAT=human`. Pass `--json` or set `FORMATION_FORMAT=json` for JSON; automatic output through a pipe also keeps the JSON object. The flag takes precedence over the environment.
+
 Any joined seat may record a grant or withhold you gave it, but only the room's **opening chief** (the chief that applied the roster, or the sole chief) or you from a terminal revoke one. The same holds for replacing the roster, loading the house catalog, closing the room and carrying requests over; anyone else is refused with `opening_chief_required`.
 
 ### Multi-workspace and cross-division requests

@@ -110,7 +110,7 @@ pub(super) fn run(env: &Env, args: List) -> ExitCode {
         Ok(grant::Outcome::RoomList(grants)) => output::grant_room_list(&grants, mode),
         Ok(grant::Outcome::SeatList(effective)) => output::grant_seat_list(&effective, mode),
         Ok(grant::Outcome::AuthorityList(list)) => output::grant_authority_list(&list, mode),
-        Ok(out) => output::grant_write(&out),
+        Ok(out) => output::grant_write(&out, mode),
         Err(error) => output::grant_refusal(&error, mode),
     })
 }

@@ -203,6 +203,7 @@ fn request_and_grant_terminal_commands_use_the_only_active_room() {
             "direction",
             "--workspace",
             "all",
+            "--json",
         ],
     );
     assert!(grant.status.success(), "{}", grant.stderr);
@@ -407,6 +408,7 @@ fn terminal_reopen_overturns_a_seats_settlement_and_mails_both_seats() {
             "design",
             "--workspace",
             "all",
+            "--json",
         ],
     ));
     let opened = home.request_ok(CAPTAIN, OPEN_REQUEST);

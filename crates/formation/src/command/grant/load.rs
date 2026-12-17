@@ -41,7 +41,7 @@ pub(super) fn run(env: &Env, queue: &dyn Fn(&str) -> bool) -> ExitCode {
                 queue,
             },
             |result| match result {
-                Ok(out) => output::grant_write(&out),
+                Ok(out) => output::grant_write(&out, mode),
                 Err(error) => output::grant_refusal(&error, mode),
             },
         ),

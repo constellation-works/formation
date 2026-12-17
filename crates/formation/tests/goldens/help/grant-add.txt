@@ -11,6 +11,7 @@ Options:
       --limit <TEXT>               Optional condition in words narrowing this grant
       --for <LIFETIME>             Lifetime of the grant (`day` only) [default: day]
       --source <TEXT>              Where the admiral gave this direction (required from a seat; optional from a terminal)
+      --json                       Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json)
   -h, --help                       Print help
 
 Classes `grant` and `credentials` stay with the admiral and are never granted.
