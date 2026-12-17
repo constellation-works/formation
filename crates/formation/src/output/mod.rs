@@ -11,6 +11,7 @@
 
 mod card;
 mod common;
+mod completion;
 mod grant;
 mod hook;
 mod init;
@@ -30,6 +31,7 @@ pub(crate) use common::error;
 pub(crate) use common::failure;
 pub(crate) use common::init_logging;
 pub(crate) use common::mode::resolve as resolve_mode;
+pub(crate) use completion::write as completions;
 pub(crate) use grant::{
     authority_list as grant_authority_list, input_failure as grant_input_failure,
     refusal as grant_refusal, room_list as grant_room_list, seat_list as grant_seat_list,

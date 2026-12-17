@@ -166,6 +166,7 @@ fn help_and_roster_output() {
         ("help/request-pass.txt", vec!["request", "pass", "--help"]),
         ("help/request-list.txt", vec!["request", "list", "--help"]),
         ("help/request-show.txt", vec!["request", "show", "--help"]),
+        ("help/completions.txt", vec!["completions", "--help"]),
         ("output/roster.txt", vec!["roster", "check"]),
         ("output/roster.json", vec!["roster", "check", "--json"]),
     ] {
@@ -175,6 +176,40 @@ fn help_and_roster_output() {
         goldens
             .check(name, std::str::from_utf8(&result.stdout).unwrap())
             .unwrap();
+    }
+}
+
+/// Each shell's script names every top-level command, in the form that shell uses for one.
+#[test]
+fn completions_name_every_command_for_each_shell() {
+    const COMMANDS: [&str; 13] = [
+        "init",
+        "update",
+        "status",
+        "roster",
+        "card",
+        "mail",
+        "hook",
+        "watch",
+        "grant",
+        "house",
+        "rule",
+        "procedure",
+        "request",
+    ];
+    for shell in ["bash", "zsh", "fish"] {
+        let result = run(&["completions", shell], &[]);
+        assert!(result.status.success(), "{shell}: {:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{shell}: {:?}", result.stderr);
+        let script = std::str::from_utf8(&result.stdout).unwrap();
+        for command in COMMANDS {
+            let form = match shell {
+                "bash" => format!("formation,{command})"),
+                "zsh" => format!("'{command}:"),
+                _ => format!("-a \"{command}\""),
+            };
+            assert!(script.contains(&form), "{shell}: no {command}");
+        }
     }
 }
 
