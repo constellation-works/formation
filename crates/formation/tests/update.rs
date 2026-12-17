@@ -1437,16 +1437,15 @@ fn update_convergence_refuses_writable_provider_directories_and_recovers() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_fork_holding_a_fixture_open_makes_its_exec_busy_until_it_exits() {
-    use std::io::Write;
-
     let root = TempRoot::new("FORMATION").unwrap();
     let path = root.path().join("fixture");
-    let mut file = std::fs::File::create(&path).unwrap();
-    file.write_all(MARKER_SCRIPT).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let mut fork = support::StalledFork::start_unlocked();
-    fork.wait_forked();
-    drop(file);
+    let mut fork = None;
+    support::write_executable_while_open(&path, MARKER_SCRIPT, || {
+        let mut stalled = support::StalledFork::start_unlocked();
+        stalled.wait_forked();
+        fork = Some(stalled);
+    });
+    let fork = fork.unwrap();
     let busy = support::exec_once(&path).unwrap_err();
     assert_eq!(
         busy.kind(),

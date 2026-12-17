@@ -53,6 +53,12 @@ impl Shift {
         support::output_with_input(&mut cmd, self.0.path(), input)
     }
 
+    fn human(&self, session: Option<&str>, args: &[&str], input: &[u8]) -> Output {
+        let mut cmd = self.command(session);
+        cmd.env("FORMATION_FORMAT", "human").args(args);
+        support::output_with_input(&mut cmd, self.0.path(), input)
+    }
+
     fn ok(&self, session: Option<&str>, args: &[&str], input: &[u8]) -> Value {
         let out = self.run(session, args, input);
         assert!(out.status.success(), "{args:?}: {out:?}");
@@ -223,6 +229,63 @@ fn kept_shift() -> Shift {
     let out = shift.apply(Some(CHIEF), "trial", &roster());
     assert!(out.status.success(), "{out:?}");
     shift
+}
+
+#[test]
+fn roster_views_show_every_assigned_workspace() {
+    let shift = Shift::new();
+    let mut version_two = roster();
+    version_two["seats"][1]["workspace"] = json!("orbit");
+    version_two["seats"][1]["workspaces"] = json!(["orbit", "scribe"]);
+    let applied = shift.apply(Some(CHIEF), "trial", &version_two);
+    assert!(applied.status.success(), "{applied:?}");
+
+    let shown = shift.ok(None, &["roster", "show", "trial", "--json"], b"");
+    let captain = shown["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seat| seat["name"] == "captain")
+        .unwrap();
+    assert_eq!(captain["workspace"], "orbit");
+    assert_eq!(captain["workspaces"], json!(["orbit", "scribe"]));
+    let text = shift.human(None, &["roster", "show", "trial"], b"");
+    assert!(text.status.success(), "{text:?}");
+    assert!(
+        String::from_utf8(text.stdout)
+            .unwrap()
+            .contains("orbit, scribe")
+    );
+    let listed = shift.ok(None, &["roster", "list", "--json"], b"");
+    let trial = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|room| room["room"] == "trial")
+        .unwrap();
+    assert_eq!(trial["workspaces"], json!(["orbit", "scribe"]));
+
+    let mut version_three = version_two;
+    version_three["version"] = json!(3);
+    version_three["seats"][1]["workspaces"] = json!(["scribe", "orbit", "canon"]);
+    let applied = shift.apply(Some(CHIEF), "trial", &version_three);
+    assert!(applied.status.success(), "{applied:?}");
+    let shown = shift.ok(None, &["roster", "show", "trial", "--json"], b"");
+    let captain = shown["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seat| seat["name"] == "captain")
+        .unwrap();
+    assert_eq!(captain["workspaces"], json!(["orbit", "scribe", "canon"]));
+    let listed = shift.ok(None, &["roster", "list", "--json"], b"");
+    let trial = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|room| room["room"] == "trial")
+        .unwrap();
+    assert_eq!(trial["workspaces"], json!(["canon", "orbit", "scribe"]));
 }
 
 #[test]

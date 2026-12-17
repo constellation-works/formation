@@ -60,7 +60,7 @@ formation status
 watch -n 5 formation status   # keep it open in a pane
 ```
 
-When exactly one active, readable room exists on your machine and no room is unreadable, terminal commands for status, mail, cards, requests and grants find it on their own. Otherwise pass `--room <name>` or set `FORMATION_ROOM`. Run `formation roster list` to list active and closed rooms.
+When exactly one active, readable room exists on your machine and no room is unreadable, terminal commands for status, mail, cards, requests and grants find it on their own. Otherwise pass `--room <name>` or set `FORMATION_ROOM`. Run `formation roster list` to list active and closed rooms. Use `formation roster show <room>` to inspect its planned seats and presence; text shows each seat's ordered, deduplicated assigned workspaces, and JSON carries them in `workspaces` while retaining `workspace` as the primary assignment.
 
 ## Local inbox
 

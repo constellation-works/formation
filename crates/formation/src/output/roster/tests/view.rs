@@ -37,6 +37,7 @@ fn closed_view() -> View {
                 name: "captain".into(),
                 role: "captain".into(),
                 workspace: Some("app".into()),
+                workspaces: vec!["app".into()],
                 reports_to: None,
                 model: None,
                 effort: None,
@@ -47,6 +48,7 @@ fn closed_view() -> View {
                 name: "chief".into(),
                 role: "chief".into(),
                 workspace: None,
+                workspaces: Vec::new(),
                 reports_to: None,
                 model: None,
                 effort: None,
@@ -62,6 +64,18 @@ fn closed_view() -> View {
         ],
         not_on_roster: Vec::new(),
     }
+}
+
+#[test]
+fn table_shows_each_assigned_workspace() -> Result<(), Box<dyn Error>> {
+    let mut view = closed_view();
+    let captain = &mut view.seats[0];
+    captain.workspace = Some("orbit".into());
+    captain.workspaces = vec!["orbit".into(), "scribe".into()];
+    let today = Date::from_calendar_date(2026, Month::December, 6)?;
+
+    assert!(render(&view, today)?.contains("orbit, scribe"));
+    Ok(())
 }
 
 #[test]
