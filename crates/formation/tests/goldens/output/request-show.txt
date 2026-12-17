@@ -7,4 +7,4 @@ ask       Land the reviewed change?
             a  Land
             b  Wait
 advice    asker recommends a
-settled   a, by app-captain at 00:00 (grant catalog)
+settled    a, by app-captain at 00:00 (grant catalog)

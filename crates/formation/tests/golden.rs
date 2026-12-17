@@ -1591,6 +1591,88 @@ fn request_output() {
     request_list_drops_optional_columns_in_order(&root, room);
 }
 
+#[test]
+fn request_show_overturned_output() {
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.path().join("trial");
+    let room = room.to_str().unwrap();
+    for seat in ["chief", "app-captain"] {
+        let out = run(&["mail", "join", seat, "--room", room], b"");
+        assert!(out.status.success(), "{out:?}");
+    }
+    let roster = br#"{"version":2,"routes":[],"seats":[
+        {"name":"chief","role":"chief","host":"headless"},
+        {"name":"app-captain","role":"captain","host":"headless",
+         "workspace":"app","reports_to":"chief"}
+    ]}"#;
+    let out = run(&["roster", "apply", "--room", room], roster);
+    assert!(out.status.success(), "{out:?}");
+    let out = run(
+        &[
+            "request",
+            "open",
+            "--room",
+            room,
+            "--as",
+            "app-captain",
+            "--json",
+            "--class",
+            "land",
+            "--record",
+            "reviewed-change",
+            "--ask",
+            "Land the reviewed change?",
+            "--option",
+            "a: Land",
+            "--option",
+            "b: Wait",
+            "--recommend",
+            "a",
+            "--settle",
+            "a",
+        ],
+        b"",
+    );
+    assert!(out.status.success(), "{out:?}");
+    let opened: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let id = opened["id"].as_str().unwrap();
+    let reopened = run(
+        &[
+            "request",
+            "reopen",
+            id,
+            "--room",
+            room,
+            "--as",
+            "chief",
+            "--admiral",
+            "--json",
+        ],
+        b"",
+    );
+    assert!(reopened.status.success(), "{reopened:?}");
+    let normalize = |out: Output| {
+        assert!(out.status.success(), "{out:?}");
+        redact_timestamps(std::str::from_utf8(&out.stdout).unwrap()).replace(id, "<request>")
+    };
+    let shown = run(&["request", "show", id, "--room", room], b"");
+    let shown = redact_short_times(&normalize(shown));
+    assert!(
+        shown.contains("overturned a, by app-captain at 00:00 (grant catalog)"),
+        "{shown}"
+    );
+    goldens
+        .check("output/request-show-overturned.txt", &shown)
+        .unwrap();
+    let shown_json = run(&["request", "show", id, "--room", room, "--json"], b"");
+    let shown_json: serde_json::Value = serde_json::from_str(&normalize(shown_json)).unwrap();
+    assert_eq!(shown_json["state"], "open");
+    assert_eq!(shown_json["overturned"].as_array().unwrap().len(), 1);
+    assert_eq!(shown_json["overturned"][0]["option"], "a");
+    assert_eq!(shown_json["overturned"][0]["seat"], "app-captain");
+}
+
 /// A second request, settled under a grant with a limit, gives every optional column a value. They
 /// go in order as the terminal narrows, and `request show` prints each of them.
 #[cfg(unix)]
