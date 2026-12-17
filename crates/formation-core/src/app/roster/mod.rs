@@ -115,26 +115,14 @@ impl App for Roster {
 
     fn audit(cmd: &Command) -> Option<AuditAction> {
         match cmd {
-            Command::Check(_)
-            | Command::Show
-            | Command::List(_)
-            | Command::Close
-            | Command::CloseIncomplete(_) => None,
+            Command::Close | Command::CloseIncomplete(_) => {
+                Some(AuditAction::new("roster close", []))
+            }
+            Command::Check(_) | Command::Show | Command::List(_) => None,
             Command::Apply(_) => Some(AuditAction::new(
                 "roster apply",
                 [("roster", AuditInput::Redacted)],
             )),
-        }
-    }
-
-    fn admiral_audit(cmd: &Command) -> Option<AuditAction> {
-        match cmd {
-            Command::Close | Command::CloseIncomplete(_) => {
-                Some(AuditAction::new("roster close", []))
-            }
-            Command::Check(_) | Command::Apply(_) | Command::Show | Command::List(_) => {
-                Self::audit(cmd)
-            }
         }
     }
 

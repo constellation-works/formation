@@ -74,6 +74,29 @@ impl Shift {
         out
     }
 
+    fn audit(&self) -> Vec<Value> {
+        let mut command = self.0.command("python3");
+        command
+            .args([
+                "-c",
+                "import sqlite3 as s,sys,json; print(json.dumps([json.loads(r[0]) for r in \
+                 s.connect(sys.argv[1]).execute('SELECT event FROM audit ORDER BY seq')]))",
+            ])
+            .arg(self.0.path().join("rooms/trial/inbox.sqlite3"));
+        let out = support::output_with_input(&mut command, self.0.path(), b"");
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    fn assert_close_audit_failure(&self, before: usize, expected: &str) {
+        let events = self.audit();
+        assert_eq!(events.len(), before + 1, "{events:?}");
+        let event = events.last().unwrap();
+        assert_eq!(event["command"], "roster close");
+        assert_eq!(event["status"], "failure");
+        assert_eq!(event["error_code"], expected);
+    }
+
     /// Run `args` as the admiral: a terminal call with no session and no seat named.
     fn admiral(&self, args: &[&str], input: &[u8]) {
         let out = self.admiral_run(args, input);
@@ -435,8 +458,12 @@ fn roster_close_is_kept_by_the_opening_chief() {
     let close = ["roster", "close", "--room", "trial", "--json"];
     let status = || shift.ok(None, &["roster", "show", "trial", "--json"], b"")["status"].clone();
 
+    let audit_count = shift.audit().len();
     shift.refused(Some(CAPTAIN), &close, b"", REFUSED);
+    shift.assert_close_audit_failure(audit_count, REFUSED);
+    let audit_count = shift.audit().len();
     shift.refused(None, &close, b"", "seat_required");
+    shift.assert_close_audit_failure(audit_count, "seat_required");
     assert_eq!(status(), "active");
 
     let closed = shift.ok(Some(CHIEF), &close, b"");

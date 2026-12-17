@@ -148,6 +148,7 @@ pub(super) fn close(
             if let Some(stamp) = tx.closure()? {
                 return Ok(Ok(stamp));
             }
+            ctx.audit_write.set(true);
             let seat = if matches!(mail.caller, composition::Caller::Admiral) {
                 ADMIRAL.to_owned()
             } else {
@@ -167,7 +168,6 @@ pub(super) fn close(
             if !tx.watch().list()?.is_empty() {
                 return Err(Failure::WatchesActive(mail.room.clone()).into());
             }
-            ctx.audit_write.set(true);
             // The terminal admiral has no session to bind. Room authority has already admitted it
             // above as the room's fallback keeper, so the procedure gate treats its call as
             // authenticated. Duty and handoff checks still run in `procedure::close`.
