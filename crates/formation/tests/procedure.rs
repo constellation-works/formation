@@ -792,6 +792,43 @@ fn live_reload_keeps_unchanged_evidence_and_opens_new_or_revised_duties() {
 }
 
 #[test]
+fn a_roster_change_that_opens_duties_mails_the_impacted_joined_seat() {
+    let mut single = paired_roster();
+    single["seats"][1] = json!({"name": "cap", "role": "captain", "host": "headless",
+        "workspace": "app"});
+    let shift = staffed_with(&single);
+    shift.load_json(&per_workspace_catalog());
+    assert_eq!(shift.summary("cap")["start"]["total"], 2);
+    let loaded = shift.inbox("cap-s");
+    assert_eq!(
+        loaded
+            .matches("changed start and close duties for cap")
+            .count(),
+        1,
+        "{loaded}"
+    );
+    let chief_before = shift.inbox("chief-s");
+
+    // Replacing the roster gives cap a second workspace and opens new start duties.
+    let out = shift.run(
+        Some("chief-s"),
+        &["roster", "apply"],
+        Some(&serde_json::to_vec(&paired_roster()).unwrap()),
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(shift.has_duty("start", "cap/web/health"));
+    assert_eq!(shift.summary("cap")["readiness"], "not_ready");
+    let inbox = shift.inbox("cap-s");
+    assert_eq!(
+        inbox.matches("changed start duties for cap").count(),
+        1,
+        "{inbox}"
+    );
+    // Seats whose duties did not change hear nothing.
+    assert_eq!(shift.inbox("chief-s"), chief_before);
+}
+
+#[test]
 fn reload_during_close_requires_fresh_evidence_and_closed_phases_stay_pinned() {
     // No absent seat, so a clean close is possible once every closing duty is satisfied.
     let mut roster = paired_roster();

@@ -7,6 +7,7 @@ mod rule;
 use cw_base::Kind;
 use formation_store::Tx;
 use formation_store::contract::{ADMIRAL, AuditInput};
+use std::collections::{HashMap, HashSet};
 
 use crate::Env;
 use crate::app::procedure::reload;
@@ -192,15 +193,48 @@ fn apply(ctx: &Ctx<'_>, bytes: &[u8]) -> Result<Summary, cw_base::Error> {
         let now = (ctx.clock)().unix_timestamp();
         let before = reload::plans(tx, &current)?;
         tx.roster().apply(&roster, now, seat.as_deref())?;
-        reload::changes(
+        let notices = reload::changes(
             tx,
             &before,
             &tx.roster().seats()?,
             seat.as_deref().unwrap_or("roster"),
             now,
         )?;
+        let sender = seat.as_deref().unwrap_or(ADMIRAL);
+        let terminal = matches!(mail.caller, Caller::Admiral);
+        notify_joined(tx, sender, terminal, &notices, now)?;
         Ok(summary)
     })
+}
+
+/// Mail each joined seat whose procedure duties the roster change altered.
+fn notify_joined(
+    tx: &Tx<'_>,
+    sender: &str,
+    terminal: bool,
+    notices: &HashMap<String, String>,
+    now: i64,
+) -> Result<(), cw_base::Error> {
+    if notices.is_empty() {
+        return Ok(());
+    }
+    let joined: HashSet<String> = tx.seats().all_names()?.into_iter().collect();
+    let mut recipients: Vec<_> = notices
+        .keys()
+        .filter(|name| joined.contains(*name))
+        .collect();
+    recipients.sort();
+    let mut next_seq = tx.messages().next_receipt()?;
+    for name in recipients {
+        let id = runtime::reserve_envelope_id(tx, sender, &mut next_seq, "roster-apply")?;
+        let receipt = tx
+            .messages()
+            .insert(sender, name, &id, &notices[name], now)?;
+        if terminal {
+            tx.messages().mark_terminal(receipt)?;
+        }
+    }
+    Ok(())
 }
 
 fn caller_seat(tx: &Tx<'_>, caller: &Caller) -> Result<Option<String>, cw_base::Error> {
