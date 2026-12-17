@@ -77,7 +77,7 @@ pub(super) fn validate(roster: &formation_store::Roster) -> Result<Summary, Erro
     let mut seats = HashSet::new();
     let mut captains = HashSet::new();
     for seat in &roster.seats {
-        if !contract::identifier(&seat.name) || !seats.insert(seat.name.as_str()) {
+        if !contract::bounded_identifier(&seat.name) || !seats.insert(seat.name.as_str()) {
             return Err(Error::Invalid("seat names must be unique identifiers"));
         }
         if seat.name == contract::ADMIRAL {
