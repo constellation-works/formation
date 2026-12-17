@@ -344,6 +344,7 @@ formation watch list --room <name> --as 0-chief
 - **Failed probes:** The `RESULT` column prints `read failed` when a probe breaks, and the seat the watch reports to gets one mail about it.
 - **Stopped reader:** If watches are on and no reader is running, the reporting seat and the seat that added the watch each get one notice. Ask a live seat to start `formation watch run` in a background shell.
 - **Shift close:** At close, the chief runs `formation watch stop`, which stops the reader and any standby readers waiting to take over without sending a notice; the watches stay in the set.
+- **Closed room:** `formation watch add` in a closed room refuses with `room_closed` and stores no watch. `watch list` still works, so a closed room can be inspected read-only.
 
 ## Hooks
 

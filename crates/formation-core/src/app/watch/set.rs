@@ -224,6 +224,7 @@ impl App for Set {
                 command,
             } => add(
                 store,
+                &mail.room,
                 seat,
                 now,
                 Request {
@@ -272,11 +273,20 @@ fn audit_watch_target(command: &'static str, has_recipient: bool) -> AuditAction
     )
 }
 
-fn add(store: &Store, seat: SeatRef<'_>, now: i64, request: Request) -> Result<Outcome, Error> {
+fn add(
+    store: &Store,
+    room: &str,
+    seat: SeatRef<'_>,
+    now: i64,
+    request: Request,
+) -> Result<Outcome, Error> {
     let every = request.every.as_secs();
     let stored_every =
         i64::try_from(every).map_err(|_| refused("invalid_interval", "--every is too large"))?;
     store.write(|tx| {
+        if tx.closure()?.is_some() {
+            return Err(refused("room_closed", format!("room {room} is closed")));
+        }
         let caller = caller_in(tx, seat)?;
         let recipient = recipient_in(tx, &caller, request.to.clone())?;
         let replaced = tx.watch().put(&NewWatch {
