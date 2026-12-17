@@ -105,7 +105,7 @@ fn a_passed_request_lands_in_the_admirals_mailbox_and_terminal_settlement_clears
     assert!(
         shown_text
             .stdout
-            .contains("settled    a, by admiral (from a terminal) at "),
+            .contains("settled   a, by admiral (from a terminal) at "),
         "{}",
         shown_text.stdout
     );
