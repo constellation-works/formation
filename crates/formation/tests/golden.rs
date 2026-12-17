@@ -1629,54 +1629,9 @@ fn request_output() {
     assert_eq!(piped.lines().next().unwrap().split('\t').count(), 11);
     #[cfg(unix)]
     request_list_drops_optional_columns_in_order(&root, room);
-}
-
-#[test]
-fn request_show_overturned_output() {
-    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
-    let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().join("trial");
-    let room = room.to_str().unwrap();
-    for seat in ["chief", "app-captain"] {
-        let out = run(&["mail", "join", seat, "--room", room], b"");
-        assert!(out.status.success(), "{out:?}");
-    }
-    let roster = br#"{"version":2,"routes":[],"seats":[
-        {"name":"chief","role":"chief","host":"headless"},
-        {"name":"app-captain","role":"captain","host":"headless",
-         "workspace":"app","reports_to":"chief"}
-    ]}"#;
-    let out = run(&["roster", "apply", "--room", room], roster);
-    assert!(out.status.success(), "{out:?}");
-    let out = run(
-        &[
-            "request",
-            "open",
-            "--room",
-            room,
-            "--as",
-            "app-captain",
-            "--json",
-            "--class",
-            "land",
-            "--record",
-            "reviewed-change",
-            "--ask",
-            "Land the reviewed change?",
-            "--option",
-            "a: Land",
-            "--option",
-            "b: Wait",
-            "--recommend",
-            "a",
-            "--settle",
-            "a",
-        ],
-        b"",
-    );
-    assert!(out.status.success(), "{out:?}");
-    let opened: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    let id = opened["id"].as_str().unwrap();
+    // The settled request supplies the reopen check: the reopen runs at the end of
+    // this fixture, so the overturned text and JSON coverage needs no duplicate
+    // joins, roster apply or self-settlement (STD-04 §R31).
     let reopened = run(
         &[
             "request",
@@ -1692,10 +1647,6 @@ fn request_show_overturned_output() {
         b"",
     );
     assert!(reopened.status.success(), "{reopened:?}");
-    let normalize = |out: Output| {
-        assert!(out.status.success(), "{out:?}");
-        redact_timestamps(std::str::from_utf8(&out.stdout).unwrap()).replace(id, "<request>")
-    };
     let shown = run(&["request", "show", id, "--room", room], b"");
     let shown = redact_short_times(&normalize(shown));
     assert!(
@@ -1706,7 +1657,11 @@ fn request_show_overturned_output() {
         .check("output/request-show-overturned.txt", &shown)
         .unwrap();
     let shown_json = run(&["request", "show", id, "--room", room, "--json"], b"");
-    let shown_json: serde_json::Value = serde_json::from_str(&normalize(shown_json)).unwrap();
+    let shown_json_redacted = normalize(shown_json);
+    goldens
+        .check("output/request-show-overturned.json", &shown_json_redacted)
+        .unwrap();
+    let shown_json: serde_json::Value = serde_json::from_str(&shown_json_redacted).unwrap();
     assert_eq!(shown_json["state"], "open");
     assert_eq!(shown_json["overturned"].as_array().unwrap().len(), 1);
     assert_eq!(shown_json["overturned"][0]["option"], "a");
@@ -2869,9 +2824,35 @@ fn mail_log_threads_keep_links_through_filtered_envelopes() {
     );
 }
 
-/// Each `HH:MM` in `text` replaced with `00:00`, which keeps a short time's width.
+/// Every short time in `text` replaced with `00:00`: `HH:MM` for today,
+/// `MM-DD HH:MM` for another day of its year, and `YYYY-MM-DD` for another
+/// year. The date forms only replace a short stamp: `MM-DD HH:MM` anywhere,
+/// and `YYYY-MM-DD` after ` at ` or on an `opened`/`updated` line, so a
+/// literal such as `chief chat 2026-12-07` stays. `HH:MM` keeps its width;
+/// the date forms collapse to `00:00` so the golden is stable across UTC
+/// midnight and New Year.
 fn redact_short_times(text: &str) -> String {
     let bytes = text.as_bytes();
+    let is_mmdd_hhmm = |at: usize| {
+        bytes.get(at..at + 11).is_some_and(|window| {
+            window[..2].iter().all(u8::is_ascii_digit)
+                && window[2] == b'-'
+                && window[3..5].iter().all(u8::is_ascii_digit)
+                && window[5] == b' '
+                && window[6..8].iter().all(u8::is_ascii_digit)
+                && window[8] == b':'
+                && window[9..].iter().all(u8::is_ascii_digit)
+        })
+    };
+    let is_ymd = |at: usize| {
+        bytes.get(at..at + 10).is_some_and(|window| {
+            window[..4].iter().all(u8::is_ascii_digit)
+                && window[4] == b'-'
+                && window[5..7].iter().all(u8::is_ascii_digit)
+                && window[7] == b'-'
+                && window[8..].iter().all(u8::is_ascii_digit)
+        })
+    };
     let is_time = |at: usize| {
         bytes.get(at..at + 5).is_some_and(|window| {
             window[..2].iter().all(u8::is_ascii_digit)
@@ -2879,10 +2860,28 @@ fn redact_short_times(text: &str) -> String {
                 && window[3..].iter().all(u8::is_ascii_digit)
         })
     };
+    let is_short_ymd = |at: usize| {
+        if !is_ymd(at) {
+            return false;
+        }
+        // `settled ... at YYYY-MM-DD` and `entered ... at YYYY-MM-DD`: the
+        // leading space keeps `chat YYYY-MM-DD` out.
+        if text[..at].ends_with(" at ") {
+            return true;
+        }
+        let line_start = text[..at].rfind('\n').map_or(0, |index| index + 1);
+        text[line_start..].starts_with("opened") || text[line_start..].starts_with("updated")
+    };
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     while let Some(character) = text[at..].chars().next() {
-        if is_time(at) {
+        if is_mmdd_hhmm(at) {
+            out.push_str("00:00");
+            at += 11;
+        } else if is_short_ymd(at) {
+            out.push_str("00:00");
+            at += 10;
+        } else if is_time(at) {
             out.push_str("00:00");
             at += 5;
         } else {
@@ -2891,6 +2890,52 @@ fn redact_short_times(text: &str) -> String {
         }
     }
     out
+}
+
+/// Short stamps stay `00:00` when settlement precedes the text view across
+/// UTC midnight (same year) or New Year: one table-driven guard for the
+/// three shapes `short_time` prints, which the `request_output` boundary
+/// cannot prove without controlling the clock (STD-04 §R23).
+#[test]
+fn short_time_redaction_survives_utc_rollover() {
+    for (before, after) in [
+        // Same-year rollover: `MM-DD HH:MM` for another day of its year.
+        (
+            "opened    12-16 23:59, updated 12-16 23:59",
+            "opened    00:00, updated 00:00",
+        ),
+        (
+            "overturned a, by app-captain at 12-16 23:59 (grant catalog)",
+            "overturned a, by app-captain at 00:00 (grant catalog)",
+        ),
+        (
+            "settled   a, by app-captain at 12-16 00:00 (grant catalog)",
+            "settled   a, by app-captain at 00:00 (grant catalog)",
+        ),
+        // Year-end rollover: `YYYY-MM-DD` for another year.
+        (
+            "opened    2026-12-31, updated 2026-12-31",
+            "opened    00:00, updated 00:00",
+        ),
+        (
+            "overturned a, by app-captain at 2026-12-31 (grant catalog)",
+            "overturned a, by app-captain at 00:00 (grant catalog)",
+        ),
+        (
+            "settled   a, by app-captain at 2025-12-31 (grant catalog)",
+            "settled   a, by app-captain at 00:00 (grant catalog)",
+        ),
+        // Today stays `HH:MM`, collapsed to the same placeholder.
+        (
+            "opened    23:59, updated 00:01",
+            "opened    00:00, updated 00:00",
+        ),
+    ] {
+        assert_eq!(redact_short_times(before), after, "{before}");
+    }
+    // A literal date outside a short stamp is not a clock effect and stays.
+    let literal = "source       chief chat 2026-12-07";
+    assert_eq!(redact_short_times(literal), literal, "{literal}");
 }
 
 #[cfg(unix)]
