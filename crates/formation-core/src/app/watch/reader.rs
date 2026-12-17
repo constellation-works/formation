@@ -59,6 +59,7 @@ impl<'a> App for ReaderApp<'a> {
         let clock = ctx.clock;
         let store = &mail.store;
         let (seat, id, role) = store.write(|tx| {
+            set::ensure_open(tx, &mail.room)?;
             let seat = set::caller_in(tx, caller)?;
             let now = clock().unix_timestamp();
             let (id, role) =

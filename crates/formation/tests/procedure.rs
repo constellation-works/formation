@@ -829,6 +829,71 @@ fn a_roster_change_that_opens_duties_mails_the_impacted_joined_seat() {
 }
 
 #[test]
+fn close_refuses_watches_before_opening_duties_and_accepts_a_live_reader() {
+    let shift = staffed();
+    shift.load_json(&reload_catalog());
+    shift.ok(
+        Some("chief-s"),
+        &["watch", "add", "ci", "--every", "10", "--", "true"],
+    );
+    for state in ["on", "paused"] {
+        if state == "paused" {
+            shift.ok(Some("chief-s"), &["watch", "pause", "ci"]);
+        }
+        let out = shift.run(Some("chief-s"), &["roster", "close", "--json"], None);
+        assert_eq!(out.status.code(), Some(1));
+        let body: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(body["code"], "watches_active");
+        let message = body["error"].as_str().unwrap();
+        assert!(message.contains("formation watch stop"));
+        assert!(message.contains("formation watch remove"));
+        assert_eq!(shift.room_status()["roster"]["status"], "active");
+        assert!(
+            !shift
+                .duties()
+                .iter()
+                .any(|duty| duty["phase"] == "close" && duty["status"] != Value::Null)
+        );
+    }
+    shift.ok(Some("chief-s"), &["watch", "remove", "ci"]);
+    let mut cmd = shift.root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.args(["watch", "run", "--room", ROOM])
+        .env("CLAUDE_CODE_SESSION_ID", "chief-s");
+    let mut reader = SpawnedChild::spawn(&mut cmd);
+    let pid = reader.pid();
+    reader.until(Duration::from_secs(10), || {
+        (shift.json(Some("chief-s"), &["watch", "list"])["reader"]["active"]["pid"] == pid)
+            .then_some(())
+    });
+    // Closing duties still apply; the reader lease itself is not a close refusal.
+    shift.refused(
+        Some("chief-s"),
+        &["roster", "close"],
+        1,
+        "closing_duties_pending",
+    );
+    reader.kill().unwrap();
+    reader.wait_within(Duration::from_secs(10));
+
+    let clean = staffed();
+    let mut cmd = clean.root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.args(["watch", "run", "--room", ROOM])
+        .env("CLAUDE_CODE_SESSION_ID", "chief-s");
+    let mut reader = SpawnedChild::spawn(&mut cmd);
+    let pid = reader.pid();
+    reader.until(Duration::from_secs(10), || {
+        (clean.json(Some("chief-s"), &["watch", "list"])["reader"]["active"]["pid"] == pid)
+            .then_some(())
+    });
+    assert_eq!(
+        clean.json(Some("chief-s"), &["roster", "close"])["outcome"],
+        "clean"
+    );
+    reader.kill().unwrap();
+    reader.wait_within(Duration::from_secs(10));
+}
+
+#[test]
 fn reload_during_close_requires_fresh_evidence_and_closed_phases_stay_pinned() {
     // No absent seat, so a clean close is possible once every closing duty is satisfied.
     let mut roster = paired_roster();

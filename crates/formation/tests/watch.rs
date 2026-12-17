@@ -742,10 +742,12 @@ fn same_name_watches_are_scoped_to_each_recipient() {
 }
 
 #[test]
-fn watch_add_refuses_a_closed_room_and_list_stays_readable() {
+fn watch_mutations_refuse_a_closed_room_and_reads_stay_available() {
     let room = Room::new();
     room.join("alpha");
-    room.set_ok("alpha", &["add", "ci", "--every", "10", "--", "true"]);
+    let marker = room.path().join("probe-ran");
+    let probe = format!("touch {}", marker.display());
+    room.set_ok("alpha", &["add", "ci", "--every", "10", "--", &probe]);
     // The marker `roster close` writes; closing through the command needs a roster and a session.
     let closed = room.sql_fixture(
         "import sqlite3 as s,sys; s.connect(sys.argv[1]).executescript(sys.argv[2])",
@@ -753,9 +755,24 @@ fn watch_add_refuses_a_closed_room_and_list_stays_readable() {
     );
     assert!(closed.status.success(), "{closed:?}");
 
-    let body = room.set_refused_body("alpha", &["add", "late", "--every", "10", "--", "true"]);
-    assert_eq!(body["code"], "room_closed");
-    assert_eq!(rows(&room.watches("alpha")), [("ci", "alpha", "on")]);
+    let before = room.listing("alpha");
+    let wait_probe = format!("ci={probe}");
+    let cases: &[&[&str]] = &[
+        &["add", "late", "--every", "10", "--", "true"],
+        &["pause", "ci"],
+        &["resume", "ci"],
+        &["remove", "ci"],
+        &["stop"],
+        &["run"],
+        &["wait", "--probe", &wait_probe, "--timeout", "0"],
+    ];
+    for args in cases {
+        let body = room.set_refused_body("alpha", args);
+        assert_eq!(body["code"], "room_closed", "{args:?}");
+        assert_eq!(room.listing("alpha"), before, "{args:?}");
+    }
+    assert!(!marker.exists());
+    room.watch_ok("alpha", &["check", "--", "true"]);
 }
 
 #[test]

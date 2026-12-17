@@ -175,6 +175,9 @@ fn commit_report(
     now: i64,
 ) -> Result<(Vec<Item>, Vec<Failure>, usize), Error> {
     store.write(|tx| {
+        if tx.closure()?.is_some() {
+            return Err(refused("room_closed", "room is closed"));
+        }
         if tx.seats().seen(caller_seat)?.is_none() {
             return Err(refused(
                 "unknown_seat",

@@ -108,6 +108,10 @@ pub(super) enum Failure {
     RoomClosed(String),
     #[error("join room {0} from your session before closing it")]
     SeatRequired(String),
+    #[error(
+        "room {0} still has watches; run `formation watch stop`, then `formation watch remove <name>` for each watch"
+    )]
+    WatchesActive(String),
     #[error("room {0} has an out-of-range close timestamp")]
     InvalidCloseTime(String),
     #[error("room {0} has an invalid opening timestamp")]
@@ -119,6 +123,7 @@ impl From<Failure> for Error {
         let (kind, code) = match &error {
             Failure::RoomClosed(_) => (Kind::Refused, "room_closed"),
             Failure::SeatRequired(_) => (Kind::Refused, "seat_required"),
+            Failure::WatchesActive(_) => (Kind::Refused, "watches_active"),
             Failure::InvalidCloseTime(_) => (Kind::Io, "invalid_close_time"),
             Failure::InvalidOpenTime(..) => (Kind::Io, "invalid_open_time"),
         };
@@ -143,7 +148,6 @@ pub(super) fn close(
             if let Some(stamp) = tx.closure()? {
                 return Ok(Ok(stamp));
             }
-            ctx.audit_write.set(true);
             let seat = if matches!(mail.caller, composition::Caller::Admiral) {
                 ADMIRAL.to_owned()
             } else {
@@ -160,6 +164,10 @@ pub(super) fn close(
                 )?;
                 seat
             };
+            if !tx.watch().list()?.is_empty() {
+                return Err(Failure::WatchesActive(mail.room.clone()).into());
+            }
+            ctx.audit_write.set(true);
             // The terminal admiral has no session to bind. Room authority has already admitted it
             // above as the room's fallback keeper, so the procedure gate treats its call as
             // authenticated. Duty and handoff checks still run in `procedure::close`.

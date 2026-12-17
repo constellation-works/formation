@@ -235,11 +235,16 @@ impl App for Set {
                     cwd: rule::watch_cwd(ctx.cwd)?.to_owned(),
                 },
             ),
-            Command::Remove { name, to } => remove(store, seat, name, to),
-            Command::Pause { name, to } => set_state(store, seat, name, to, WatchState::Paused),
-            Command::Resume { name, to } => set_state(store, seat, name, to, WatchState::On),
+            Command::Remove { name, to } => remove(store, &mail.room, seat, name, to),
+            Command::Pause { name, to } => {
+                set_state(store, &mail.room, seat, name, to, WatchState::Paused)
+            }
+            Command::Resume { name, to } => {
+                set_state(store, &mail.room, seat, name, to, WatchState::On)
+            }
             Command::List => list(store, seat, now),
             Command::Stop => store.write(|tx| {
+                ensure_open(tx, &mail.room)?;
                 if !matches!(seat, SeatRef::Admiral) {
                     caller_in(tx, seat)?;
                 }
@@ -313,11 +318,13 @@ fn add(
 
 fn remove(
     store: &Store,
+    room: &str,
     seat: SeatRef<'_>,
     name: String,
     to: Option<String>,
 ) -> Result<Outcome, Error> {
     store.write(|tx| {
+        ensure_open(tx, room)?;
         let recipient = match seat {
             SeatRef::Admiral => recipient_in(tx, "", Some(to.ok_or_else(|| unjoined(seat))?))?,
             SeatRef::Name(_) | SeatRef::Session(_) => recipient_in(tx, &caller_in(tx, seat)?, to)?,
@@ -336,12 +343,14 @@ fn remove(
 
 fn set_state(
     store: &Store,
+    room: &str,
     seat: SeatRef<'_>,
     name: String,
     to: Option<String>,
     state: WatchState,
 ) -> Result<Outcome, Error> {
     store.write(|tx| {
+        ensure_open(tx, room)?;
         let caller = caller_in(tx, seat)?;
         let recipient = recipient_in(tx, &caller, to)?;
         let changed = tx
@@ -478,4 +487,11 @@ pub(crate) fn enabled_count(snapshot: &Snapshot) -> Result<usize, Error> {
         .iter()
         .filter(|watch| watch.state == WatchState::On)
         .count())
+}
+
+pub(super) fn ensure_open(tx: &Tx<'_>, room: &str) -> Result<(), Error> {
+    if tx.closure()?.is_some() {
+        return Err(refused("room_closed", format!("room {room} is closed")));
+    }
+    Ok(())
 }
