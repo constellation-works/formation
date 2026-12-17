@@ -143,23 +143,31 @@ impl HookProcess {
         self.0.as_mut().unwrap().kill().unwrap();
     }
 
-    fn until<T>(&mut self, timeout: Duration, mut condition: impl FnMut() -> Option<T>) -> T {
+    fn until<T>(
+        &mut self,
+        step: &'static str,
+        timeout: Duration,
+        mut condition: impl FnMut() -> Option<T>,
+    ) -> T {
         let deadline = Instant::now() + timeout;
         loop {
             let status = self.0.as_mut().unwrap().try_wait().unwrap();
-            assert!(status.is_none(), "hook exited while waiting: {status:?}");
+            assert!(
+                status.is_none(),
+                "hook '{step}' exited while waiting: {status:?}"
+            );
             if let Some(value) = condition() {
                 return value;
             }
             assert!(
                 Instant::now() < deadline,
-                "condition not met within {timeout:?}"
+                "hook '{step}' condition not met within {timeout:?}"
             );
             std::thread::sleep(Duration::from_millis(50));
         }
     }
 
-    fn wait_within(mut self, timeout: Duration) -> Output {
+    fn wait_within(mut self, step: &'static str, timeout: Duration) -> Output {
         let deadline = Instant::now() + timeout;
         loop {
             if self.0.as_mut().unwrap().try_wait().unwrap().is_some() {
@@ -167,7 +175,7 @@ impl HookProcess {
             }
             assert!(
                 Instant::now() < deadline,
-                "hook did not exit within {timeout:?}"
+                "hook '{step}' did not exit within {timeout:?}"
             );
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -1116,13 +1124,20 @@ fn shipped_claude_hooks_use_3300_second_rewake_hold_and_single_waiter() {
     let stop = fixture("stop", "receiver");
     let mut first = spawn_shipped_claude_hook(&room, "Stop", &stop);
     let first_pid = first.pid();
-    first.until(Duration::from_secs(5), || {
-        (waiter_row(&room, "captain") == Some((1, Some("receiver".into()), Some(first_pid))))
-            .then_some(())
-    });
+    first.until(
+        "first claims the waiter lease",
+        Duration::from_secs(5),
+        || {
+            (waiter_row(&room, "captain") == Some((1, Some("receiver".into()), Some(first_pid))))
+                .then_some(())
+        },
+    );
 
     let duplicate = spawn_shipped_claude_hook(&room, "Stop", &stop);
-    silent(&duplicate.wait_within(Duration::from_secs(5)));
+    silent(&duplicate.wait_within(
+        "duplicate exits without taking the lease",
+        Duration::from_secs(5),
+    ));
     assert!(first.is_alive());
     assert_eq!(
         waiter_row(&room, "captain"),
@@ -1130,7 +1145,7 @@ fn shipped_claude_hooks_use_3300_second_rewake_hold_and_single_waiter() {
     );
 
     room.send("shipped-stop", "Wake via shipped Claude Stop.");
-    let out = first.wait_within(Duration::from_secs(5));
+    let out = first.wait_within("first delivers the queued send", Duration::from_secs(5));
     let text = rendered("claude", "stop", &out);
     assert_eq!(text.matches("Wake via shipped Claude Stop.").count(), 1);
     assert_eq!(waiter_row(&room, "captain"), Some((1, None, None)));
@@ -1141,7 +1156,7 @@ fn shipped_claude_hooks_use_3300_second_rewake_hold_and_single_waiter() {
         "UserPromptSubmit",
         &fixture("user-prompt", "receiver"),
     )
-    .wait_within(Duration::from_secs(5));
+    .wait_within("prompt delivers immediately", Duration::from_secs(5));
     let prompt_text = rendered("claude", "user-prompt", &prompt_out);
     assert_eq!(prompt_text.matches("Immediate prompt delivery.").count(), 1);
 }
@@ -1157,19 +1172,23 @@ fn claude_stop_keeps_one_live_waiter_across_repeated_turn_ends_and_independent_s
 
     let mut captain_waiter = HookProcess::spawn(&room, "claude", "stop", 30, &captain_stop);
     let captain_pid = captain_waiter.pid();
-    captain_waiter.until(Duration::from_secs(5), || {
-        (waiter_row(&room, "captain") == Some((1, Some("receiver".into()), Some(captain_pid))))
-            .then_some(())
-    });
+    captain_waiter.until(
+        "captain waiter claims the lease",
+        Duration::from_secs(5),
+        || {
+            (waiter_row(&room, "captain") == Some((1, Some("receiver".into()), Some(captain_pid))))
+                .then_some(())
+        },
+    );
 
     // Repeated turn ends and concurrent Stops exit immediately without replacing the live waiter.
     silent(&room.hook("claude", "user-prompt", &captain_prompt));
     let turn_two = HookProcess::spawn(&room, "claude", "stop", 30, &captain_stop);
-    silent(&turn_two.wait_within(Duration::from_secs(5)));
+    silent(&turn_two.wait_within("repeated turn end exits", Duration::from_secs(5)));
     let concurrent_a = HookProcess::spawn(&room, "claude", "stop", 30, &captain_stop);
     let concurrent_b = HookProcess::spawn(&room, "claude", "stop", 30, &captain_stop);
-    silent(&concurrent_a.wait_within(Duration::from_secs(5)));
-    silent(&concurrent_b.wait_within(Duration::from_secs(5)));
+    silent(&concurrent_a.wait_within("first concurrent Stop exits", Duration::from_secs(5)));
+    silent(&concurrent_b.wait_within("second concurrent Stop exits", Duration::from_secs(5)));
     assert!(captain_waiter.is_alive());
     assert_eq!(
         waiter_row(&room, "captain"),
@@ -1179,10 +1198,14 @@ fn claude_stop_keeps_one_live_waiter_across_repeated_turn_ends_and_independent_s
     // An independent seat in the same room holds its own live waiter simultaneously.
     let mut sergeant_waiter = HookProcess::spawn(&room, "claude", "stop", 30, &sergeant_stop);
     let sergeant_pid = sergeant_waiter.pid();
-    sergeant_waiter.until(Duration::from_secs(5), || {
-        (waiter_row(&room, "sergeant") == Some((1, Some("second".into()), Some(sergeant_pid))))
-            .then_some(())
-    });
+    sergeant_waiter.until(
+        "sergeant waiter claims the lease",
+        Duration::from_secs(5),
+        || {
+            (waiter_row(&room, "sergeant") == Some((1, Some("second".into()), Some(sergeant_pid))))
+                .then_some(())
+        },
+    );
     assert!(captain_waiter.is_alive());
 
     // UserPromptSubmit remains immediate and reads pending mail without displacing the Stop waiter.
@@ -1199,7 +1222,7 @@ fn claude_stop_keeps_one_live_waiter_across_repeated_turn_ends_and_independent_s
     // A later Stop seeing a live lease does not consume waiting mail.
     room.send("live-only", "Only the active waiter delivers this.");
     let blocked_stop = HookProcess::spawn(&room, "claude", "stop", 30, &captain_stop);
-    silent(&blocked_stop.wait_within(Duration::from_secs(5)));
+    silent(&blocked_stop.wait_within("Stop seeing a live lease exits", Duration::from_secs(5)));
     let history = room.mail("sender", &["sent", "--json"]);
     assert_eq!(history["messages"][0]["id"], "live-only");
     assert_eq!(history["messages"][0]["state"], "stored");
@@ -1209,7 +1232,10 @@ fn claude_stop_keeps_one_live_waiter_across_repeated_turn_ends_and_independent_s
     );
 
     captain_waiter.signal(libc::SIGCONT);
-    let captain_out = captain_waiter.wait_within(Duration::from_secs(5));
+    let captain_out = captain_waiter.wait_within(
+        "captain waiter delivers after resume",
+        Duration::from_secs(5),
+    );
     let captain_text = rendered("claude", "stop", &captain_out);
     assert_eq!(
         captain_text
@@ -1233,7 +1259,8 @@ fn claude_stop_keeps_one_live_waiter_across_repeated_turn_ends_and_independent_s
             "Independent seat wake.",
         ],
     );
-    let sergeant_out = sergeant_waiter.wait_within(Duration::from_secs(5));
+    let sergeant_out =
+        sergeant_waiter.wait_within("sergeant waiter delivers its mail", Duration::from_secs(5));
     let sergeant_text = rendered("claude", "stop", &sergeant_out);
     assert_eq!(sergeant_text.matches("Independent seat wake.").count(), 1);
     assert_eq!(waiter_row(&room, "sergeant"), Some((1, None, None)));
@@ -1248,42 +1275,74 @@ fn claude_stop_releases_lease_on_ordinary_outcomes_and_recovers_after_process_lo
     // 1. Ordinary release on delivery.
     let mut first = HookProcess::spawn(&room, "claude", "stop", 30, &stop);
     let first_pid = first.pid();
-    first.until(Duration::from_secs(5), || {
-        (waiter_row(&room, "captain") == Some((1, Some("receiver".into()), Some(first_pid))))
-            .then_some(())
-    });
+    // The lease row appears only after the hook binary starts cold and claims
+    // it. A loaded runner stalls that start behind the rest of the suite: one
+    // ubuntu CI run stretched seconds of spawns past a 5 s bound. Allow 30 s,
+    // still far below nextest's 120 s kill so a hung hook fails here with its
+    // step name instead of as a killed test.
+    first.until(
+        "first claims the waiter lease",
+        Duration::from_secs(30),
+        || {
+            (waiter_row(&room, "captain") == Some((1, Some("receiver".into()), Some(first_pid))))
+                .then_some(())
+        },
+    );
     room.send("ordinary-1", "Delivered normally.");
+    // The waiter is already polling, so this only covers waking it on its
+    // 500 ms poll and scheduling its exit under the parallel suite. 15 s
+    // triples the flaked 5 s bound; `rendered` below still proves the outcome.
     assert!(
-        rendered("claude", "stop", &first.wait_within(Duration::from_secs(5)))
-            .contains("Delivered normally.")
+        rendered(
+            "claude",
+            "stop",
+            &first.wait_within("first delivers the send", Duration::from_secs(15))
+        )
+        .contains("Delivered normally.")
     );
     assert_eq!(waiter_row(&room, "captain"), Some((1, None, None)));
 
     // 2. Ordinary release on hold expiry.
+    // The 1 s hold is deterministic; the 30 s covers the hook's cold start
+    // before it, which is the part a loaded runner stretches.
     let second = HookProcess::spawn(&room, "claude", "stop", 1, &stop);
-    silent(&second.wait_within(Duration::from_secs(5)));
+    silent(&second.wait_within("second expires on its hold", Duration::from_secs(30)));
     assert_eq!(waiter_row(&room, "captain"), Some((2, None, None)));
 
     // 3. Ordinary release on SIGTERM.
     let mut third = HookProcess::spawn(&room, "claude", "stop", 30, &stop);
     let third_pid = third.pid();
-    third.until(Duration::from_secs(5), || {
-        (waiter_row(&room, "captain") == Some((3, Some("receiver".into()), Some(third_pid))))
-            .then_some(())
-    });
+    // Same cold start as step 1: the lease row waits on exec and the claim.
+    third.until(
+        "third claims the waiter lease",
+        Duration::from_secs(30),
+        || {
+            (waiter_row(&room, "captain") == Some((3, Some("receiver".into()), Some(third_pid))))
+                .then_some(())
+        },
+    );
     third.signal(libc::SIGTERM);
-    silent(&third.wait_within(Duration::from_secs(5)));
+    // SIGTERM only asks an already-running waiter to release on its next
+    // 500 ms poll, so 15 s covers scheduling without hiding a hang past it.
+    silent(&third.wait_within("third releases on SIGTERM", Duration::from_secs(15)));
     assert_eq!(waiter_row(&room, "captain"), Some((3, None, None)));
 
     // 4. Process loss (SIGKILL) leaves lease until bounded expiry, then a successor takes over.
     let mut crashed = HookProcess::spawn(&room, "claude", "stop", 30, &stop);
     let crashed_pid = crashed.pid();
-    crashed.until(Duration::from_secs(5), || {
-        (waiter_row(&room, "captain") == Some((4, Some("receiver".into()), Some(crashed_pid))))
-            .then_some(())
-    });
+    // Same cold start as step 1.
+    crashed.until(
+        "crashed claims the waiter lease",
+        Duration::from_secs(30),
+        || {
+            (waiter_row(&room, "captain") == Some((4, Some("receiver".into()), Some(crashed_pid))))
+                .then_some(())
+        },
+    );
     crashed.kill();
-    let crashed_out = crashed.wait_within(Duration::from_secs(5));
+    // SIGKILL leaves nothing to wait for: the child is already dead and this
+    // only reaps it, so 5 s stands. Stretching it would cover no hook work.
+    let crashed_out = crashed.wait_within("crashed is reaped", Duration::from_secs(5));
     assert!(!crashed_out.status.success());
     assert_eq!(
         waiter_row(&room, "captain"),
@@ -1291,8 +1350,13 @@ fn claude_stop_releases_lease_on_ordinary_outcomes_and_recovers_after_process_lo
     );
 
     // Before expiry, a new Stop sees the unexpired lease and does not take over.
+    // This wait holds a full cold start with no earlier acquisition to absorb
+    // it, so it takes the 30 s start-up bound like the acquisitions above.
     let before_expiry = HookProcess::spawn(&room, "claude", "stop", 30, &stop);
-    silent(&before_expiry.wait_within(Duration::from_secs(5)));
+    silent(&before_expiry.wait_within(
+        "unexpired lease turns the new Stop away",
+        Duration::from_secs(30),
+    ));
     assert_eq!(
         waiter_row(&room, "captain"),
         Some((4, Some("receiver".into()), Some(crashed_pid)))
@@ -1305,12 +1369,20 @@ fn claude_stop_releases_lease_on_ordinary_outcomes_and_recovers_after_process_lo
     );
     let mut successor = HookProcess::spawn(&room, "claude", "stop", 30, &stop);
     let successor_pid = successor.pid();
-    successor.until(Duration::from_secs(5), || {
-        (waiter_row(&room, "captain") == Some((5, Some("receiver".into()), Some(successor_pid))))
+    // Same cold start as step 1.
+    successor.until(
+        "successor claims the waiter lease",
+        Duration::from_secs(30),
+        || {
+            (waiter_row(&room, "captain")
+                == Some((5, Some("receiver".into()), Some(successor_pid))))
             .then_some(())
-    });
+        },
+    );
     room.send("after-crash", "Delivered by successor.");
-    let out = successor.wait_within(Duration::from_secs(5));
+    // The successor is already polling, so 15 s covers the wake and exit as
+    // in step 1; the match count below still proves the delivery.
+    let out = successor.wait_within("successor delivers the send", Duration::from_secs(15));
     assert_eq!(
         rendered("claude", "stop", &out)
             .matches("Delivered by successor.")
@@ -1329,10 +1401,14 @@ fn stale_claude_waiter_cannot_displace_successor_or_consume_mail_after_expiry_or
     // Part A: stale waiter resumes after expiry and successor takeover.
     let mut stale = HookProcess::spawn(&room, "claude", "stop", 30, &original_stop);
     let stale_pid = stale.pid();
-    stale.until(Duration::from_secs(5), || {
-        (waiter_row(&room, "captain") == Some((1, Some("receiver".into()), Some(stale_pid))))
-            .then_some(())
-    });
+    stale.until(
+        "stale waiter claims the lease",
+        Duration::from_secs(5),
+        || {
+            (waiter_row(&room, "captain") == Some((1, Some("receiver".into()), Some(stale_pid))))
+                .then_some(())
+        },
+    );
     stale.signal(libc::SIGSTOP);
     run_room_sql(
         &room,
@@ -1341,16 +1417,24 @@ fn stale_claude_waiter_cannot_displace_successor_or_consume_mail_after_expiry_or
 
     let mut successor = HookProcess::spawn(&room, "claude", "stop", 30, &original_stop);
     let successor_pid = successor.pid();
-    successor.until(Duration::from_secs(5), || {
-        (waiter_row(&room, "captain") == Some((2, Some("receiver".into()), Some(successor_pid))))
+    successor.until(
+        "successor claims the lease after expiry",
+        Duration::from_secs(5),
+        || {
+            (waiter_row(&room, "captain")
+                == Some((2, Some("receiver".into()), Some(successor_pid))))
             .then_some(())
-    });
+        },
+    );
     successor.signal(libc::SIGSTOP);
     room.send("takeover-mail", "Only the live successor may deliver.");
 
     // Resumed stale waiter must exit silently without consuming mail or releasing token 2.
     stale.signal(libc::SIGCONT);
-    silent(&stale.wait_within(Duration::from_secs(5)));
+    silent(&stale.wait_within(
+        "resumed stale waiter exits silently",
+        Duration::from_secs(5),
+    ));
     assert_eq!(
         waiter_row(&room, "captain"),
         Some((2, Some("receiver".into()), Some(successor_pid)))
@@ -1361,7 +1445,10 @@ fn stale_claude_waiter_cannot_displace_successor_or_consume_mail_after_expiry_or
     );
 
     successor.signal(libc::SIGCONT);
-    let successor_out = successor.wait_within(Duration::from_secs(5));
+    let successor_out = successor.wait_within(
+        "successor delivers the takeover mail",
+        Duration::from_secs(5),
+    );
     assert_eq!(
         rendered("claude", "stop", &successor_out)
             .matches("Only the live successor may deliver.")
@@ -1373,26 +1460,37 @@ fn stale_claude_waiter_cannot_displace_successor_or_consume_mail_after_expiry_or
     // Part B: stale waiter resumes after seat rebinding to a replacement session.
     let mut old_session_waiter = HookProcess::spawn(&room, "claude", "stop", 30, &original_stop);
     let old_pid = old_session_waiter.pid();
-    old_session_waiter.until(Duration::from_secs(5), || {
-        (waiter_row(&room, "captain") == Some((3, Some("receiver".into()), Some(old_pid))))
-            .then_some(())
-    });
+    old_session_waiter.until(
+        "old-session waiter claims the lease",
+        Duration::from_secs(5),
+        || {
+            (waiter_row(&room, "captain") == Some((3, Some("receiver".into()), Some(old_pid))))
+                .then_some(())
+        },
+    );
     old_session_waiter.signal(libc::SIGSTOP);
 
     room.mail("replacement", &["join", "captain", "--room", "trial"]);
     let replacement_stop = fixture("stop", "replacement");
     let mut new_session_waiter = HookProcess::spawn(&room, "claude", "stop", 30, &replacement_stop);
     let new_pid = new_session_waiter.pid();
-    new_session_waiter.until(Duration::from_secs(5), || {
-        (waiter_row(&room, "captain") == Some((4, Some("replacement".into()), Some(new_pid))))
-            .then_some(())
-    });
+    new_session_waiter.until(
+        "rebound waiter claims the lease",
+        Duration::from_secs(5),
+        || {
+            (waiter_row(&room, "captain") == Some((4, Some("replacement".into()), Some(new_pid))))
+                .then_some(())
+        },
+    );
     new_session_waiter.signal(libc::SIGSTOP);
     room.send("rebind-mail", "Only the rebound session may deliver.");
 
     // Resumed old-session waiter must exit silently without consuming mail or displacing token 4.
     old_session_waiter.signal(libc::SIGCONT);
-    silent(&old_session_waiter.wait_within(Duration::from_secs(5)));
+    silent(&old_session_waiter.wait_within(
+        "resumed old-session waiter exits silently",
+        Duration::from_secs(5),
+    ));
     assert_eq!(
         waiter_row(&room, "captain"),
         Some((4, Some("replacement".into()), Some(new_pid)))
@@ -1403,7 +1501,8 @@ fn stale_claude_waiter_cannot_displace_successor_or_consume_mail_after_expiry_or
     );
 
     new_session_waiter.signal(libc::SIGCONT);
-    let rebound_out = new_session_waiter.wait_within(Duration::from_secs(5));
+    let rebound_out =
+        new_session_waiter.wait_within("rebound waiter delivers its mail", Duration::from_secs(5));
     assert_eq!(
         rendered("claude", "stop", &rebound_out)
             .matches("Only the rebound session may deliver.")
@@ -1432,7 +1531,10 @@ fn send_between_waiter_release_and_next_claim_remains_available() {
     );
 
     let expiring = HookProcess::spawn(&room, "claude", "stop", 1, &stop);
-    silent(&expiring.wait_within(Duration::from_secs(5)));
+    silent(&expiring.wait_within(
+        "expiring waiter releases at the hold",
+        Duration::from_secs(5),
+    ));
     assert_eq!(waiter_row(&room, "captain"), Some((1, None, None)));
     let history = room.mail("sender", &["sent", "--json"]);
     assert_eq!(history["messages"][0]["id"], "at-release");
@@ -1440,7 +1542,7 @@ fn send_between_waiter_release_and_next_claim_remains_available() {
 
     // The next positive-duration Claude Stop claims, delivers once, and releases immediately.
     let next = HookProcess::spawn(&room, "claude", "stop", 5, &stop);
-    let out = next.wait_within(Duration::from_secs(5));
+    let out = next.wait_within("next waiter delivers at release", Duration::from_secs(5));
     assert_eq!(
         rendered("claude", "stop", &out)
             .matches("Arrived right at release.")
