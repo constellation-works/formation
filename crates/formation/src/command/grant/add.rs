@@ -37,6 +37,9 @@ pub(super) struct Add {
     /// Where the admiral gave this direction (required from a seat; optional from a terminal).
     #[arg(long, value_name = "TEXT")]
     source: Option<String>,
+    /// Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json).
+    #[arg(long)]
+    json: bool,
 }
 
 pub(super) fn run(env: &Env, args: Add, queue: &dyn Fn(&str) -> bool) -> ExitCode {
@@ -50,9 +53,9 @@ pub(super) fn run(env: &Env, args: Add, queue: &dyn Fn(&str) -> bool) -> ExitCod
         source: args.source,
         queue,
     };
-    let mode = output::resolve_mode(false);
+    let mode = output::resolve_mode(args.json);
     grant::exec(env, cmd, |result| match result {
-        Ok(out) => output::grant_write(&out),
+        Ok(out) => output::grant_write(&out, mode),
         Err(error) => output::grant_refusal(&error, mode),
     })
 }
