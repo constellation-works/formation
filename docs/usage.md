@@ -349,8 +349,8 @@ When using `--as`, supply an exact joined seat name such as `0-chief`; there is 
 
 - **Failed probes:** The `RESULT` column prints `read failed` when a probe breaks, and the seat the watch reports to gets one mail about it.
 - **Stopped reader:** If watches are on and no reader is running, the reporting seat and the seat that added the watch each get one notice. Ask a live seat to start `formation watch run` in a background shell.
-- **Shift close:** At close, the chief runs `formation watch stop`, which stops the reader and any standby readers waiting to take over without sending a notice; the watches stay in the set.
-- **Closed room:** `formation watch add` in a closed room refuses with `room_closed` and stores no watch. `watch list` still works, so a closed room can be inspected read-only.
+- **Shift close:** Before close, capture `formation watch list --json`, run `formation watch stop`, then remove each watch with `formation watch remove <name> --to <seat>`. A nonempty watch set refuses `roster close` with `watches_active`; reader and standby leases alone do not.
+- **Closed room:** `formation watch add`, `pause`, `resume`, `remove`, `stop`, `run` and `wait` refuse with `room_closed`. `watch list` and `watch check` remain available.
 
 ## Hooks
 
@@ -476,6 +476,7 @@ After any of these, open a new chat so the refreshed hooks load.
 | `opening_chief_required` | Only the room's opening chief (the chief that applied its roster, or the sole chief) or the admiral from a terminal may replace the roster, load the house catalog, revoke a grant, close the room or carry requests over. Carrying needs room authority in both rooms, each judged by its own records: the admiral, or each room's opening chief joined to that room — from one session holding each room's opening-chief seat by its local binding there (the seat names may differ), or headless with `--as <seat>` and no session naming that room's opening chief. Inside a session the recorded bindings decide and a valid nonreserved `--as` does not replace them (an invalid seat name or `--as admiral` there is refused during argument validation before room authority is checked); a refusal from the earlier room names nothing from it. Ask the chief the refusal names, run the command yourself from a terminal, or retry headless with `formation request carry --from <source-room> --room <destination-room> --as <seat>` (or `FORMATION_ROOM=<destination-room> formation request carry --from <source-room> --as <seat>`); `<seat>` must be the opening chief joined to both rooms |
 | `no_roster` | No roster has been applied to the room yet: ask the chief to apply one |
 | `room_closed` | The room is closed and read-only. Open a new room or inspect it with read-only commands; `grant add`, `grant withhold`, `grant revoke`, `formation house load` and `formation grant load` are refused, while `formation house check` remains available. A day grant ends when the room closes, so `grant check` and a delegated `request settle` no longer take one |
+| `watches_active` | Stop the reader with `formation watch stop`, then remove every watch with `formation watch remove <name> --to <seat>` before closing |
 | `closing_duties_pending` | Closing duties remain. Satisfy the items the refusal lists with `formation procedure report` or `verify`, or close incomplete with `--handoff-owner`, `--handoff-reason` and one `--unresolved <item> --next-action <text>` pair per item |
 | `handoff_mismatch` | The handoff must name every unresolved closing duty exactly once with a nonblank next action. Compare it with `formation procedure list --phase close` |
 | `ambiguous_duty` | The step names several open duties. Rerun with `--phase` or `--workspace` as the refusal lists |

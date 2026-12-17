@@ -137,6 +137,12 @@ impl<'a> App for Watch<'a> {
 
     fn run(ctx: &Ctx<'_>, cmd: Command<'a>) -> Result<Outcome, Error> {
         let mail = ctx.mail()?;
+        if mail.store.read()?.closure()?.is_some() {
+            return Err(refused(
+                "room_closed",
+                format!("room {} is closed", mail.room),
+            ));
+        }
         poll::run(ctx, &mail.store, caller_ref(&mail.caller)?, cmd)
     }
 }
