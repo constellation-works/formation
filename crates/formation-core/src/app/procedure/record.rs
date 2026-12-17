@@ -115,7 +115,7 @@ impl<'a> App for Record<'a> {
     type Outcome = ProcedureAttemptRecord;
 
     fn room_access(_: &Self::Command) -> RoomAccess<'_> {
-        RoomAccess::Existing
+        RoomAccess::ExistingSession
     }
 
     fn audit(_: &Self::Command) -> Option<AuditAction> {

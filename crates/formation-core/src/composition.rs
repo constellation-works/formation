@@ -187,6 +187,8 @@ enum ComposeError {
     ActiveRoomRequired(String),
     #[error("seat required: pass --as <seat> or join this room from your session")]
     SeatRequired,
+    #[error("seat required: run it from the session bound to a seat in this room")]
+    SessionSeatRequired,
     #[error("no scribe seat found; join the scribe group first or pass the seat")]
     NoScribeSeat,
     #[error("multiple scribe seats found: {0}")]
@@ -222,7 +224,9 @@ impl From<ComposeError> for Error {
             ComposeError::RoomRequired | ComposeError::ActiveRoomRequired(_) => {
                 (Kind::Refused, "room_required")
             }
-            ComposeError::SeatRequired => (Kind::Refused, "seat_required"),
+            ComposeError::SeatRequired | ComposeError::SessionSeatRequired => {
+                (Kind::Refused, "seat_required")
+            }
             ComposeError::InvalidRoom | ComposeError::UnsupportedTilde => {
                 (Kind::Refused, "invalid_room")
             }
@@ -356,6 +360,23 @@ fn compose_optional_caller(env: &Env, admiral: bool) -> Result<MailContext, Erro
 /// With `admiral`, a call with no agent session and no seat named, from a terminal, is the
 /// admiral's. That is a signal, not proof of the person: see the admiral-seat scope.
 pub(crate) fn compose_existing(env: &Env, admiral: bool) -> Result<MailContext, Error> {
+    compose_existing_as(env, admiral, || ComposeError::SeatRequired)
+}
+
+/// Compose a call on an existing room that only a session bound to a joined seat may make.
+///
+/// A caller with no such session is refused with advice that names no `--as`, for a command
+/// that takes none.
+pub(crate) fn compose_existing_session(env: &Env) -> Result<MailContext, Error> {
+    compose_existing_as(env, false, || ComposeError::SessionSeatRequired)
+}
+
+/// Shared by the existing-room composers: `missing` names the refusal for a caller with no seat.
+fn compose_existing_as(
+    env: &Env,
+    admiral: bool,
+    missing: impl Fn() -> ComposeError,
+) -> Result<MailContext, Error> {
     let session = resolve_session(env)?;
     let is_admiral = admiral
         && env.terminal
@@ -376,13 +397,13 @@ pub(crate) fn compose_existing(env: &Env, admiral: bool) -> Result<MailContext, 
     } else if let Some(session_id) = session {
         let bound = store.read()?.seats().by_session(&session_id)?;
         if bound.is_none() {
-            return Err(ComposeError::SeatRequired.into());
+            return Err(missing().into());
         }
         Caller::Session(session_id)
     } else if admiral && env.terminal {
         Caller::Admiral
     } else {
-        return Err(ComposeError::SeatRequired.into());
+        return Err(missing().into());
     };
 
     Ok(MailContext {

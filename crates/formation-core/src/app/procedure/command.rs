@@ -213,7 +213,7 @@ impl<'a> App for Procedure<'a> {
     fn room_access((cmd, _): &Self::Command) -> RoomAccess<'_> {
         match cmd {
             Command::List(_) | Command::Show { .. } => RoomAccess::OptionalMember,
-            Command::Submit(..) => RoomAccess::Existing,
+            Command::Submit(..) => RoomAccess::ExistingSession,
         }
     }
 
