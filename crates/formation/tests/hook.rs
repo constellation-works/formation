@@ -219,6 +219,47 @@ fn lease_step_timeout(started: Instant, step: &str, limit: Duration) -> Duration
     remaining
 }
 
+/// Effective Nextest kill cutoff for the default profile, read from the active
+/// (non-comment) `slow-timeout` policy line. A commented-out line contributes
+/// nothing, so commenting the policy out cannot silently keep an old cutoff.
+#[cfg(unix)]
+fn effective_nextest_cutoff(config: &str) -> Option<Duration> {
+    let mut in_default_profile = false;
+    let mut cutoff = None;
+    for line in config.lines() {
+        let trimmed = line.trim();
+        if let Some(section) = trimmed
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
+            in_default_profile = section == "profile.default";
+            continue;
+        }
+        if !in_default_profile || trimmed.starts_with('#') {
+            continue;
+        }
+        if !trimmed.contains("slow-timeout") {
+            continue;
+        }
+        let code = match trimmed.split_once('#') {
+            Some((code, _)) => code,
+            None => trimmed,
+        };
+        let period = code.split("period").nth(1)?.split('"').nth(1)?;
+        let period_secs: u64 = period.strip_suffix('s')?.parse().ok()?;
+        let after = code.split("terminate-after").nth(1)?;
+        let count: u64 = after
+            .split('=')
+            .nth(1)?
+            .split(|ch: char| !ch.is_ascii_digit())
+            .find(|part| !part.is_empty())?
+            .parse()
+            .ok()?;
+        cutoff = Some(Duration::from_secs(period_secs * count));
+    }
+    cutoff
+}
+
 #[cfg(unix)]
 fn link_formation(room: &Room) {
     std::os::unix::fs::symlink(
@@ -1292,15 +1333,35 @@ fn claude_stop_keeps_one_live_waiter_across_repeated_turn_ends_and_independent_s
 }
 
 // A pure clock calculation exercises the late-start counterexample without load.
+//
+// Guards the hung-waiter incident behind the lease budget: Nextest kills a hung
+// test at the slow-timeout cutoff, so each lease step caps its wait at the
+// remaining budget and prints its step name first. Without this a stalled hook
+// dies as a killed test with no step name.
 #[cfg(unix)]
 #[test]
 fn claude_stop_late_step_stays_inside_nextest_budget() {
+    const POLICY: &str = "Nextest slow-timeout policy changed: the lease budget assumes \
+        the 120 s kill (slow-timeout period 60s x terminate-after 2), so a hung waiter \
+        fails with its step name instead of a killed test";
     let config = include_str!("../../../.config/nextest.toml");
-    assert!(config.contains(r#"slow-timeout = { period = "60s", terminate-after = 2 }"#));
+    // A commented-out policy line must not satisfy the guard.
+    let commented = concat!(
+        "[profile.default]\n",
+        "# slow-timeout = { period = \"60s\", terminate-after = 2 }",
+    );
+    assert!(effective_nextest_cutoff(commented).is_none(), "{POLICY}");
+    let Some(cutoff) = effective_nextest_cutoff(config) else {
+        panic!("{POLICY}");
+    };
+    assert_eq!(cutoff, Duration::from_secs(120), "{POLICY}");
     let elapsed = Duration::from_millis(98_100);
     let timeout = lease_remaining(elapsed, Duration::from_secs(30));
     assert_eq!(timeout, Duration::from_millis(1_900));
-    assert!(elapsed + timeout < Duration::from_secs(120));
+    assert!(
+        elapsed + timeout < cutoff,
+        "{POLICY}: {elapsed:?} + {timeout:?} must stay under {cutoff:?}"
+    );
     assert_eq!(
         lease_remaining(Duration::from_secs(101), Duration::from_secs(30)),
         Duration::ZERO
