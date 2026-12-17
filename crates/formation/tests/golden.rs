@@ -624,6 +624,46 @@ fn duplicate_workspace_ownership_fails() {
 }
 
 #[test]
+fn overlong_seat_name_fails_roster_check() {
+    let roster = |name: &str| {
+        serde_json::json!({
+            "version": 2,
+            "seats": [
+                {"name": "0-chief", "role": "chief", "host": "headless"},
+                {"name": name, "role": "aide", "host": "headless", "reports_to": "0-chief"},
+            ],
+            "routes": [],
+        })
+    };
+    let encode = |name: &str| serde_json::to_vec(&roster(name)).unwrap();
+    assert!(
+        run(
+            &["roster", "check"],
+            &encode(&format!("x{}", "a".repeat(95)))
+        )
+        .status
+        .success()
+    );
+    let result = run(
+        &["roster", "check"],
+        &encode(&format!("x{}", "a".repeat(96))),
+    );
+    assert_eq!(result.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("unique identifiers"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let machine = run(
+        &["roster", "check", "--json"],
+        &encode(&format!("x{}", "a".repeat(96))),
+    );
+    assert_eq!(machine.status.code(), Some(1));
+    let machine_error: serde_json::Value = serde_json::from_slice(&machine.stderr).unwrap();
+    assert_eq!(machine_error["code"], "invalid_roster");
+}
+
+#[test]
 fn roster_versions_and_parent_errors() {
     let mut roster: serde_json::Value = serde_json::from_slice(EXAMPLE).unwrap();
     assert!(run(&["roster", "check"], EXAMPLE).status.success());
