@@ -46,6 +46,12 @@ const OPEN: &[&str] = &[
     "--blocking",
 ];
 
+/// ESC with CSI, OSC closed by BEL, a lone CR, DEL and U+009B.
+const CONTROLS: &str = "a\u{1b}[31mred\u{1b}]0;title\u{7}b\rc\u{7f}d\u{9b}2Je";
+
+/// `CONTROLS` as a person reads it, every control written out.
+const CONTROLS_SHOWN: &str = "a\\u{1b}[31mred\\u{1b}]0;title\\u{7}b\\rc\\u{7f}d\\u{9b}2Je";
+
 struct Room(TempRoot);
 
 impl Room {
@@ -395,6 +401,60 @@ fn subordinates_keep_their_parent_and_a_chief_request_escalates_to_the_admiral()
     assert_eq!(own["holder"], "admiral");
     let waiting = room.json(None, &["list", "--waiting", "admiral"]);
     assert_eq!(waiting.as_array().unwrap().len(), 1);
+}
+
+/// A request's text and notes cannot hold a control character, but a grant's limit is free text
+/// that a settlement carries, so it is what reaches the screen.
+#[test]
+fn request_text_shows_control_characters_as_escapes_and_json_keeps_them() {
+    let room = Room::new(&[CHIEF, CAPTAIN]);
+    room.apply_roster();
+    let limit = format!("{CONTROLS}\nsecond line\tafter a tab");
+    room.grant_with_limit("add", CHIEF, "app", &limit);
+    let opened = room.json(Some(CAPTAIN), OPEN);
+    let id = opened["id"].as_str().unwrap();
+    room.json(Some(CHIEF), &["settle", id, "--option", "a"]);
+
+    let shown = room.text(None, &["show", id]);
+    assert!(
+        shown.contains(&format!(
+            "limit     {CONTROLS_SHOWN}\nsecond line\tafter a tab\n"
+        )),
+        "{shown:?}"
+    );
+    assert!(!shown.contains(['\u{1b}', '\u{7}', '\r', '\u{7f}', '\u{9b}']));
+    // Ordinary text is unchanged.
+    assert!(
+        shown.contains("ask       Which design fits?\n"),
+        "{shown:?}"
+    );
+    assert!(shown.contains("  a  Keep it local\n"), "{shown:?}");
+
+    // A piped row stays one line of tab-separated columns, with the same escapes.
+    let rows = room.text(None, &["list"]);
+    assert_eq!(rows.lines().count(), 1, "{rows:?}");
+    assert!(
+        rows.trim_end()
+            .ends_with(&format!("{CONTROLS_SHOWN}\\nsecond line\\tafter a tab")),
+        "{rows:?}"
+    );
+    assert!(!rows.contains(['\u{1b}', '\u{7}', '\r', '\u{7f}', '\u{9b}']));
+
+    // A terminal's table shows the escapes too.
+    let mut command = room.command();
+    command.args(["request", "--room", "trial", "list"]);
+    let table = support::on_terminal_sized(command, 300);
+    assert!(table.status.success(), "{}", table.stderr);
+    assert!(table.stdout.contains("\\u{1b}"), "{}", table.stdout);
+    assert!(
+        !table
+            .stdout
+            .contains(['\u{1b}', '\u{7}', '\r', '\u{7f}', '\u{9b}'])
+    );
+
+    // JSON output and the stored record keep the characters.
+    let record = room.json(None, &["show", id]);
+    assert_eq!(record["settlement"]["limit"], limit.as_str());
 }
 
 #[test]

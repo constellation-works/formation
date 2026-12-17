@@ -43,6 +43,12 @@ while not os.path.exists(sys.argv[3]) and time.monotonic() < deadline:
 db.execute('ROLLBACK')
 ";
 
+/// ESC with CSI, OSC closed by BEL, a lone CR, DEL and U+009B, in one line, then a second line.
+const CONTROL_BODY: &str = "a\u{1b}[31mred\u{1b}]0;title\u{7}b\rc\u{7f}d\u{9b}2Je\nsecond line";
+
+/// The same first line as a person reads it, every control written out.
+const CONTROL_SHOWN: &str = "a\\u{1b}[31mred\\u{1b}]0;title\\u{7}b\\rc\\u{7f}d\\u{9b}2Je";
+
 struct Room(TempRoot);
 
 impl Room {
@@ -1666,6 +1672,49 @@ fn a_terminal_gets_human_output_for_every_verb_and_json_overrides_a_human_prefer
     let value: Value = serde_json::from_str(&json_sent.stdout).unwrap();
     assert_eq!(value["total"], 1);
     assert_eq!(value["truncated"], false);
+}
+
+#[test]
+fn human_mail_shows_control_characters_as_escapes_and_json_keeps_them() {
+    let room = Room::new();
+    room.ok("chief", &["join", "chief"]);
+    room.ok("captain", &["join", "captain"]);
+    room.ok(
+        "chief",
+        &["send", "captain", "--id", "c-1", "--body", CONTROL_BODY],
+    );
+    room.ok(
+        "chief",
+        &[
+            "send",
+            "captain",
+            "--id",
+            "c-2",
+            "--body",
+            "plain\nlines\there",
+        ],
+    );
+
+    for args in [&["inbox"][..], &["show", "1"], &["log", "--full"]] {
+        let out = piped_with(&room, "captain", Some("human"), args);
+        assert!(out.status.success(), "{args:?}: {}", text(&out.stderr));
+        let shown = text(&out.stdout);
+        assert!(
+            shown.contains(CONTROL_SHOWN) && shown.contains("second line"),
+            "{args:?}: {shown:?}"
+        );
+        assert!(!shown.contains(['\u{1b}', '\u{7}', '\r', '\u{7f}', '\u{9b}']));
+    }
+    // Ordinary multiline text keeps its line breaks and tabs.
+    let inbox = piped_with(&room, "captain", Some("human"), &["inbox"]);
+    assert!(text(&inbox.stdout).contains("\n  plain\n  lines\there\n"));
+    // The stored record and JSON output are unchanged.
+    for verb in ["inbox", "log"] {
+        let json = room.ok("captain", &[verb, "--json"]);
+        let sent = json["messages"].as_array().unwrap();
+        let stored = sent.iter().find(|message| message["id"] == "c-1").unwrap();
+        assert_eq!(stored["body"], CONTROL_BODY, "{verb}");
+    }
 }
 
 #[test]

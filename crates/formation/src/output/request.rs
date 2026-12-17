@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
+use super::common::text::display;
 use super::common::time::{short_time, today};
 use super::common::{Mode, terminal};
 
@@ -102,7 +103,7 @@ impl<'a> Payload<'a> {
         let settlement = self.settlement.or_else(|| self.overturned.last());
         let limit = settlement
             .and_then(|settlement| settlement.limit.as_deref())
-            .map(|limit| limit.escape_debug().to_string());
+            .map(|limit| display(limit).into_owned());
         let state = if self.overturned.is_empty() {
             self.state
         } else if self.settlement.is_some() {
@@ -217,11 +218,20 @@ fn write_detail(out: &mut impl Write, record: &Payload<'_>) -> io::Result<()> {
         short_stamp(record.opened_at)?,
         short_stamp(record.updated_at)?
     )?;
-    writeln!(out, "ask       {}", record.ask)?;
+    writeln!(out, "ask       {}", display(record.ask))?;
     for option in record.options {
-        writeln!(out, "            {}  {}", option.label, option.text)?;
+        writeln!(
+            out,
+            "            {}  {}",
+            display(&option.label),
+            display(&option.text)
+        )?;
     }
-    writeln!(out, "advice    asker recommends {}", record.recommendation)?;
+    writeln!(
+        out,
+        "advice    asker recommends {}",
+        display(record.recommendation)
+    )?;
     for advice in record.advice {
         writeln!(
             out,
@@ -231,7 +241,7 @@ fn write_detail(out: &mut impl Write, record: &Payload<'_>) -> io::Result<()> {
             short_stamp(advice.at)?
         )?;
         if let Some(note) = &advice.note {
-            writeln!(out, "            {note}")?;
+            writeln!(out, "            {}", display(note))?;
         }
     }
     for settlement in record.overturned {
@@ -262,7 +272,7 @@ fn write_settlement(
         grant(settlement)
     )?;
     if let Some(source) = &settlement.source {
-        writeln!(out, "source    {source}")?;
+        writeln!(out, "source    {}", display(source))?;
         if let Some(entered_by) = &settlement.entered_by {
             writeln!(out, "entered   {entered_by}")?;
         } else if !settlement.terminal {
@@ -272,7 +282,7 @@ fn write_settlement(
     if let Some(limit) = &settlement.limit
         && settlement.workspaces.is_empty()
     {
-        writeln!(out, "limit     {}", limit.escape_debug())?;
+        writeln!(out, "limit     {}", display(limit))?;
     }
     for entry in &settlement.workspaces {
         writeln!(
@@ -285,12 +295,12 @@ fn write_settlement(
             entry
                 .limit
                 .as_deref()
-                .map(|limit| format!(", limit {}", limit.escape_debug()))
+                .map(|limit| format!(", limit {}", display(limit)))
                 .unwrap_or_default()
         )?;
     }
     if let Some(note) = &settlement.note {
-        writeln!(out, "note      {note}")?;
+        writeln!(out, "note      {}", display(note))?;
     }
     Ok(())
 }
@@ -305,7 +315,11 @@ fn write_rows(out: &mut impl Write, records: &[Payload<'_>], by_chief: bool) -> 
         let row: Vec<String> = record
             .row(by_chief)
             .into_iter()
-            .map(|cell| cell.unwrap_or_else(|| "-".to_owned()))
+            .map(|cell| match cell {
+                // A cell of a tab-separated row stays on one line and in one column.
+                Some(cell) => display(&cell).replace('\t', "\\t").replace('\n', "\\n"),
+                None => "-".to_owned(),
+            })
             .collect();
         writeln!(out, "{}", row.join("\t"))?;
     }

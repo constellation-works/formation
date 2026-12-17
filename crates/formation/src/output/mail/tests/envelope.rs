@@ -91,3 +91,13 @@ fn no_envelope_is_no_text() -> Result<(), time::error::ComponentRange> {
     assert_eq!(text(Vec::<Envelope<'_>>::new(), today()?, Some(80)), "");
     Ok(())
 }
+
+#[test]
+fn body_controls_are_escaped_before_wrapping() -> Result<(), time::error::ComponentRange> {
+    // The escape is six columns, so `ab` and it cannot share an eight-column body.
+    assert_eq!(
+        text([envelope("ab\u{1b}c")], today()?, Some(10)),
+        "#72  00:52  0-chief → 0-advisor  stored  id chief-wake\n  ab\\u{1b}\n  c\n"
+    );
+    Ok(())
+}
