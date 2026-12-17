@@ -76,6 +76,24 @@ impl Shift {
         assert!(stderr.contains(needle), "{args:?}: {stderr}");
     }
 
+    /// Assert a `seat_required` refusal, as JSON, that points to the session bound to a seat
+    /// and names no `--as`: procedure commands take no seat flag.
+    fn bound_session_refusal(&self, session: Option<&str>, args: &[&str]) {
+        let mut args = args.to_vec();
+        args.push("--json");
+        let out = self.run(session, &args, None);
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {stderr}");
+        let body: Value = serde_json::from_str(stderr.trim()).unwrap();
+        assert_eq!(body["code"], "seat_required", "{args:?}: {stderr}");
+        let message = body["error"].as_str().unwrap();
+        assert!(
+            message.contains("run it from the session bound to a seat in this room"),
+            "{args:?}: {message}"
+        );
+        assert!(!message.contains("--as"), "{args:?}: {message}");
+    }
+
     fn join(&self, session: &str, seat: &str) {
         self.ok(Some(session), &["mail", "join", seat]);
     }
@@ -618,7 +636,7 @@ fn rejoining_resumes_and_replacement_starts_a_fresh_incarnation() {
     assert_eq!(history[0]["incarnation"], 1);
     assert_eq!(history[0]["status"], "verified");
     // The replaced session no longer speaks for the seat.
-    shift.refused(
+    shift.bound_session_refusal(
         Some("cap-s"),
         &[
             "procedure",
@@ -629,12 +647,57 @@ fn rejoining_resumes_and_replacement_starts_a_fresh_incarnation() {
             "--reason",
             "x",
         ],
-        1,
-        "join this room from your session",
     );
     shift.review("chief-s", "cap", "health", &["--workspace", "app"]);
     assert_eq!(shift.summary("cap")["start"]["satisfied"], 1);
     assert_eq!(shift.history("cap").len(), 2);
+}
+
+#[test]
+fn unbound_callers_get_session_advice_and_record_nothing() {
+    let shift = staffed();
+    shift.load_json(&trust_catalog());
+    let before = shift.duties();
+    let before_history = shift.history("cap");
+
+    // From a terminal with no session, a report and a verify both need the seat's session.
+    shift.bound_session_refusal(
+        None,
+        &["procedure", "report", "note", "--evidence-ref", "log"],
+    );
+    shift.bound_session_refusal(
+        None,
+        &[
+            "procedure",
+            "verify",
+            "review",
+            "--seat",
+            "cap",
+            "--target",
+            "notes",
+            "--revision",
+            "r1",
+            "--evidence-ref",
+            "mine",
+        ],
+    );
+    // A session that never joined the room holds no seat, so it is refused the same way.
+    shift.bound_session_refusal(
+        Some("stranger-s"),
+        &["procedure", "report", "note", "--evidence-ref", "log"],
+    );
+    assert_eq!(shift.duties(), before);
+    assert_eq!(shift.history("cap"), before_history);
+
+    // A replaced session is unbound too; the new occupant's own report still records.
+    shift.join("cap-new", "cap");
+    let before = shift.duties();
+    shift.bound_session_refusal(
+        Some("cap-s"),
+        &["procedure", "report", "note", "--evidence-ref", "late"],
+    );
+    assert_eq!(shift.duties(), before);
+    assert_eq!(shift.report("cap-new", "note", &[])["satisfied"], true);
 }
 
 fn reload_catalog() -> Value {
