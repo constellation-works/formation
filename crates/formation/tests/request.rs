@@ -523,7 +523,32 @@ fn advice_pass_and_settlement_track_authority_and_send_mail() {
     assert_eq!(passed["holder"], "admiral");
     assert_eq!(passed["advice"][0]["note"], "Needs a decision");
 
-    room.grant("add", CHIEF, "other-workspace");
+    // A grant write for a workspace no seat is staffed in is refused, so no
+    // covering grant exists yet and the settlement still fails.
+    let mut rejected_cmd = room.command();
+    rejected_cmd.args([
+        "grant",
+        "add",
+        "--room",
+        "trial",
+        "--as",
+        CAPTAIN,
+        "--to",
+        CHIEF,
+        "--class",
+        "design",
+        "--workspace",
+        "other-workspace",
+        "--limit",
+        "reversible settings",
+        "--source",
+        "operator chat",
+    ]);
+    let rejected =
+        support::SpawnedChild::spawn(&mut rejected_cmd).wait_within(Duration::from_secs(30));
+    assert_eq!(rejected.status.code(), Some(1));
+    let rejected: Value = serde_json::from_slice(&rejected.stderr).unwrap();
+    assert_eq!(rejected["code"], "unknown_workspace");
     room.refuse(
         Some(CHIEF),
         &["settle", first_id, "--option", "a"],

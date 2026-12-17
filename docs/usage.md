@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the chief, 
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-16
+updated_date: 2026-12-17
 last_validated: 2026-12-16
 ---
 
@@ -101,7 +101,7 @@ formation grant list
 formation grant revoke 3
 ```
 
-Here `--to` accepts a rank (such as `chief` or `captain`) or a specific seat name from the applied roster.
+Here `--to` accepts a rank (such as `chief` or `captain`) or a specific seat name from the applied roster. A grant or withhold `--workspace` must be `all` (exact case, the default when omitted) or a workspace some seat is assigned through `workspace` or `workspaces`; any other well-formed name, including the `ALL` case slip, is refused with `unknown_workspace` and stores nothing.
 
 `grant add`, `withhold`, `revoke` and `check` print a readable result on a terminal or with `FORMATION_FORMAT=human`. Pass `--json` or set `FORMATION_FORMAT=json` for JSON; automatic output through a pipe also keeps the JSON object. The flag takes precedence over the environment.
 

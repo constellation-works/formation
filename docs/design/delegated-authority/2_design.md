@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-16
+updated_date: 2026-12-17
 status: Accepted
 feature: delegated-authority
 doc_role: design
@@ -61,7 +61,7 @@ formation grant check --seat <seat> --class <class> [--workspace <workspace>]
 | Field | Meaning |
 | --- | --- |
 | `--to` | A rank or one seat. Any rank can hold a grant, the advisor and the aide included |
-| `--class`, `--workspace` | What it covers. `all` means every workspace in the room |
+| `--class`, `--workspace` | What it covers. `all` (exact case) means every workspace in the room; any other name must be a workspace some seat is assigned through `workspace` or `workspaces` |
 | `--limit` | A condition in words. The holder judges whether a request meets it, and the settlement shows the limit beside the choice |
 | `--for` | `day` ends with the room. Persistent delegation is unavailable. |
 | `--source` | Where the admiral said it. The words themselves stay in the private store or the house file, never in this skill |
@@ -70,6 +70,7 @@ formation grant check --seat <seat> --class <class> [--workspace <workspace>]
 - **Who enters a grant.** The admiral from a terminal, or the seat in whose chat he said it. A grant entered by the seat that gains from it is marked `self-entered` in every list.
 - **Who revokes a grant or loads the house file.** The admiral from a terminal, or the room's opening chief ([formation-scale §3](../formation-scale/2_design.md)). Any other seat is refused with `opening_chief_required` and nothing changes.
 - **A change is mailed.** `add`, `withhold` and `revoke` send one envelope to each joined seat whose reach changed, so no seat learns of it from a relay.
+- **Grant writes need a known workspace.** `grant add` and `grant withhold` spell-check the workspace as `invalid_workspace`, then require `all` (exact case, the default when omitted) or a workspace some seat in the applied roster is assigned. Anything else is refused with `unknown_workspace`, the same rule and code as `request open`, and stores and mails nothing: a typo or an `ALL` case slip cannot look like a successful delegation. The `grant list` view filter below stays spelling-only and still accepts an unstaffed workspace.
 - **House files can restrict authority.** Load a version 1, 2 or 3 catalog with `formation house load` or the `grant load` alias. No catalog can extend authority. A room grant ends with that room.
 
 A version 1 catalog can still declare classes and withholds.
