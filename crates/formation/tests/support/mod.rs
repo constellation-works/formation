@@ -219,8 +219,9 @@ impl SpawnedChild {
     /// Wait for the child and drain its pipes until `timeout`, reaping it on any failure.
     ///
     /// `terminal` is the controlling side of a pseudo-terminal the child's stdout was set to. It
-    /// is read in place of the stdout pipe, and an `EIO` read there is the end of the stream,
-    /// because the child's side has closed.
+    /// is read in place of the stdout pipe. Its stream ends once the child has exited and a read
+    /// finds nothing left (or fails with `EIO`), so the caller must keep the child's side open
+    /// until this returns.
     #[cfg(unix)]
     fn collect(mut self, terminal: Option<std::fs::File>, timeout: Duration) -> Output {
         use std::io::Read;
@@ -256,6 +257,12 @@ impl SpawnedChild {
         let mut status = None;
         let start = Instant::now();
         loop {
+            // Observe the exit before reading: the child's output is all written by then, so a
+            // terminal with nothing left to read after an exit has been drained.
+            if status.is_none() {
+                status = self.0.as_mut().unwrap().try_wait().unwrap();
+            }
+            let exited = status.is_some();
             let mut progressed = false;
             for (name, pipe, bytes, open) in [
                 (
@@ -274,6 +281,8 @@ impl SpawnedChild {
                 if *open {
                     let mut buffer = [0; 8192];
                     match pipe.read(&mut buffer) {
+                        // A terminal reads nothing, not end of file, while its child still runs.
+                        Ok(0) if on_terminal && name == "stdout" && !exited => {}
                         Ok(0) => *open = false,
                         Ok(count) => {
                             if count > MAX_CAPTURED_OUTPUT_BYTES - bytes.len() {
@@ -284,22 +293,22 @@ impl SpawnedChild {
                             bytes.extend_from_slice(&buffer[..count]);
                             progressed = true;
                         }
-                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                        // A terminal reports a closed child side as `EIO` rather than end of file.
+                        // After the child exits, a terminal that has nothing more to give reads
+                        // as `WouldBlock`, and one whose child side closed reads as `EIO`.
                         Err(error)
                             if on_terminal
                                 && name == "stdout"
-                                && error.raw_os_error() == Some(libc::EIO) =>
+                                && exited
+                                && (error.kind() == std::io::ErrorKind::WouldBlock
+                                    || error.raw_os_error() == Some(libc::EIO)) =>
                         {
                             *open = false;
                         }
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
                         Err(error) => panic!("read child output: {error}"),
                     }
                 }
-            }
-            if status.is_none() {
-                status = self.0.as_mut().unwrap().try_wait().unwrap();
             }
             if let Some(status) = status
                 && !stdout_open
@@ -507,10 +516,15 @@ fn on_terminal_from(mut cmd: Command, columns: u16, stdin: Stdio) -> OnTerminal 
     // SAFETY: `slave` is an open terminal, and `size` outlives the call that reads it.
     let resized = unsafe { libc::ioctl(slave.as_raw_fd(), libc::TIOCSWINSZ, &raw const size) };
     assert_eq!(resized, 0, "{}", std::io::Error::last_os_error());
-    let child = SpawnedChild::spawn_with_stdio(&mut cmd, stdin, Stdio::from(slave));
-    // The command still holds the child's end of the terminal. Dropping it lets the read end.
+    // The child gets a copy of its end, and this process keeps `slave` until the output is
+    // collected. macOS discards a terminal's unread output when its last end closes, and a
+    // child's exit is what closes its end, so the parent's open end keeps the output readable.
+    let child_end = slave.try_clone().unwrap();
+    let child = SpawnedChild::spawn_with_stdio(&mut cmd, stdin, Stdio::from(child_end));
+    // The command still holds the child's copy of its end. Dropping it leaves only `slave` open.
     drop(cmd);
     let output = child.collect(Some(std::fs::File::from(master)), Duration::from_secs(10));
+    drop(slave);
     OnTerminal {
         status: output.status,
         stdout: String::from_utf8(output.stdout)

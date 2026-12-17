@@ -3327,13 +3327,20 @@ fn a_closed_room_ends_its_day_grants_and_refuses_grant_writes() {
         &[],
     );
 
-    // Grant writes refuse and store and mail nothing.
+    // Grant writes refuse and store and mail nothing. A read as a seat stamps that seat's `seen`
+    // with the current second, so the mail comparison leaves `seen` out and keeps the counts.
+    let without_seen = |mut mail: Value| {
+        for seat in mail["seats"].as_array_mut().unwrap() {
+            seat.as_object_mut().unwrap().remove("seen");
+        }
+        mail
+    };
     let grants = ok_json(&root, &["grant", "list", "--room", &room, "--json"], &[]);
-    let mail = ok_json(
+    let mail = without_seen(ok_json(
         &root,
         &["mail", "who", "--room", &room, "--as", "0-chief", "--json"],
         &[],
-    );
+    ));
     let add = [
         "grant",
         "add",
@@ -3359,11 +3366,11 @@ fn a_closed_room_ends_its_day_grants_and_refuses_grant_writes() {
         grants
     );
     assert_eq!(
-        ok_json(
+        without_seen(ok_json(
             &root,
             &["mail", "who", "--room", &room, "--as", "0-chief", "--json"],
             &[]
-        ),
+        )),
         mail
     );
 }
