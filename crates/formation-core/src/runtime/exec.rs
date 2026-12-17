@@ -10,7 +10,6 @@ use crate::{Env, composition};
 pub(crate) enum RoomAccess<'a> {
     None,
     Join(&'a str),
-    Existing,
     /// An existing room whose caller must be a session bound to a joined seat. Its refusal
     /// names no `--as`, for a command that takes none.
     ExistingSession,
@@ -59,10 +58,6 @@ pub(crate) fn exec<A: App, R>(
     let mail = match A::room_access(&cmd) {
         RoomAccess::None => None,
         RoomAccess::Join(seat) => match composition::compose_join(env, seat) {
-            Ok(ctx) => Some(ctx),
-            Err(error) => return finish(Err(error)),
-        },
-        RoomAccess::Existing => match composition::compose_existing(env, false) {
             Ok(ctx) => Some(ctx),
             Err(error) => return finish(Err(error)),
         },

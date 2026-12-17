@@ -363,3 +363,99 @@ fn admiral_watch_verbs_observe_the_seat_boundary() {
             && event["status"] == "success"));
     }
 }
+
+#[test]
+fn admiral_watch_run_and_wait_resolve_the_default_room() {
+    use std::time::Duration;
+
+    let home = Home::new();
+    let terminal_watch = |args: &[&str]| {
+        let mut command = home.command(None);
+        command
+            .env("FORMATION_FORMAT", "json")
+            .arg("watch")
+            .args(args);
+        support::on_terminal(command)
+    };
+    let piped_watch = |args: &[&str]| {
+        let mut command = home.command(None);
+        command
+            .env("FORMATION_FORMAT", "json")
+            .arg("watch")
+            .args(args);
+        support::SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(10))
+    };
+    let run: &[&str] = &["run"];
+    let wait: &[&str] = &["wait", "--probe", "ci=true", "--timeout", "0"];
+
+    // One active room: the terminal admiral resolves the default room, then
+    // meets the seat boundary like `watch add`.
+    terminal_refused(&terminal_watch(run), "seat_required");
+    terminal_refused(
+        &terminal_watch(&["--as", "admiral", "run"]),
+        "seat_required",
+    );
+    terminal_refused(&terminal_watch(wait), "seat_required");
+    terminal_refused(
+        &terminal_watch(&[
+            "--as",
+            "admiral",
+            "wait",
+            "--probe",
+            "ci=true",
+            "--timeout",
+            "0",
+        ]),
+        "seat_required",
+    );
+
+    // Without a terminal there is no admiral, so the room itself is required.
+    for args in [run, wait] {
+        let out = piped_watch(args);
+        refused(&out, "room_required");
+        let message = String::from_utf8(out.stderr).unwrap();
+        assert!(message.contains("pass --room"), "{message}");
+    }
+
+    // An explicit room keeps the seat boundary off-terminal too.
+    for args in [run, wait] {
+        let mut full = vec!["--room", "trial"];
+        full.extend_from_slice(args);
+        refused(&piped_watch(&full), "seat_required");
+    }
+
+    // Several active rooms: the terminal admiral names them instead of
+    // asking for `--room`.
+    let joined = home.piped(
+        Some("second-room-chief"),
+        &["join", "chief", "--room", "second"],
+    );
+    assert!(joined.status.success(), "{joined:?}");
+    for args in [run, wait] {
+        let out = terminal_watch(args);
+        terminal_refused(&out, "room_required");
+        assert!(
+            out.stderr.contains("multiple rooms are active"),
+            "{}",
+            out.stderr
+        );
+        assert!(out.stderr.contains("trial"), "{}", out.stderr);
+        assert!(out.stderr.contains("second"), "{}", out.stderr);
+        assert!(!out.stderr.contains("pass --room"), "{}", out.stderr);
+
+        let out = piped_watch(args);
+        refused(&out, "room_required");
+        let message = String::from_utf8(out.stderr).unwrap();
+        assert!(message.contains("pass --room"), "{message}");
+    }
+
+    // No active room: the terminal admiral says so instead of asking for `--room`.
+    home.close_room("trial");
+    home.close_room("second");
+    for args in [run, wait] {
+        let out = terminal_watch(args);
+        terminal_refused(&out, "room_required");
+        assert!(out.stderr.contains("no room is active"), "{}", out.stderr);
+        assert!(!out.stderr.contains("pass --room"), "{}", out.stderr);
+    }
+}
