@@ -2,13 +2,35 @@
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-17
+
+This release fixes two security advisories, signs releases with a new key, binds each
+signed checksum manifest to its release tag, retires standing grants from house catalogs
+and quotes message text in hook deliveries. Every install must be reinstalled once,
+because 0.5.0 cannot verify this release. Pre-1.0, so the minor bump marks the breaking
+changes listed first.
+
+### Security
+
+- Fixes [GHSA-xr3g-wjch-c2gr](https://github.com/constellation-works/formation/security/advisories/GHSA-xr3g-wjch-c2gr): `formation update`, `install.sh` and the `@orbit-tools/formation` installer now require the signed checksum manifest to name the selected release.
+- Fixes [GHSA-4w6g-79vf-29mr](https://github.com/constellation-works/formation/security/advisories/GHSA-4w6g-79vf-29mr): hook deliveries keep message text apart from the lines that name its sender, and show control and bidirectional characters as escapes.
+- Reinstall every Formation install once with this release's `install.sh` or `npm install -g @orbit-tools/formation@0.6.0`; `formation update` from 0.5.0 refuses this release (see Breaking).
+
 ### Breaking
 
 - Releases are now signed with `formation-release-key-2` (RSA 3072-bit, DER SHA-256 fingerprint `5dcd1704b271140cff6995995bac8cb2753e5d512f1b60bf94c3c609ce1e80c7`), replacing `formation-release-key-1`. `formation update` and `install.sh` from 0.5.0 trust only the old key and refuse this release -> reinstall once with this release's `install.sh` or `npm install -g @orbit-tools/formation@latest`, check the fingerprint, and use a constellation CLI release that trusts the new key before installing Formation through it.
+- `formation update`, `install.sh` and the `@orbit-tools/formation` installer now require the signed checksum manifest's first line to name the selected release, which every release through 0.5.0 lacks -> target 0.6.0 or newer; to stage an older release, follow the verified staging steps in RELEASING.md.
+- House catalogs (`formation house check`, `formation house load` and `formation grant load`) refuse positive grants and rank holders on custom classes with `standing_grant_removed`, existing standing grants stop authorizing actions, and the first write upgrades a room to schema 32, which retires them and keeps their history -> back up the room, remove positive entries, set custom class holders to `admiral` or `nobody`, keep withholds, use `formation grant add --for day` for explicit grants, and upgrade every client of a room together.
+- Hook deliveries put every line of message text behind `> `, show control, line-separator and bidirectional characters as escapes such as `\u{1b}`, and show a message too long for the client's limit as its header line and a pointer to `formation mail inbox` -> read message text after `> ` in anything that parses hook output, and read long messages with `formation mail inbox`.
 
 ### Changed and fixed
 
 - The terminal admiral can close a room with closing duties when no opening chief keeps it. Its `formation roster close` now opens the closing phase, lists the pending duties in `closing_duties_pending`, and records an incomplete-close handoff with the close, where it refused with `procedure_refused` before.
+- `formation request carry` from a known session is judged by that session's seat in each room, and ignores `--as` there.
+- The admiral's terminal `formation roster close` and procedure handoff are recorded in the room audit trail with their outcome and terminal provenance.
+- Human mail, request and status output show control characters in seat-written text as visible escapes, such as `\r` and `\u{1b}`.
+- The release publish job runs in a `release` environment that admits only `v*` tags and waits for the operator's approval, and CI checkouts no longer keep the job token.
+- Usage, design and skill guidance now match current request carry, close-out authority, specialist roles and CLI usage errors.
 
 ## 0.5.0 - 2026-12-14
 
