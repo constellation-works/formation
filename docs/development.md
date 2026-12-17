@@ -4,7 +4,7 @@ summary: The one command to run before handoff, and what to run after a change t
 reader: a contributor who is about to hand off a change to Formation
 question: what must I run before handoff, and what else does my kind of change need?
 created_date: 2026-11-24
-updated_date: 2026-12-15
+updated_date: 2026-12-16
 last_validated: 2026-12-12
 ---
 
@@ -16,7 +16,7 @@ Before you hand off a change, run `make ci` from the repository root and make it
 make ci
 ```
 
-A **gate** is a check that must pass before handoff. `make ci` runs every gate, and full CI runs it. Cargo commands in the Makefile use `--locked`, so a stale `Cargo.lock` fails the gate instead of being rewritten.
+A **gate** is a check that must pass before handoff. `make ci` runs every gate, and full CI runs it. The Cargo build, test and clippy commands in the Makefile use `--locked`, so a stale `Cargo.lock` fails the gate instead of being rewritten.
 
 Changes integrate on `agent-main`. Publishing a release is a separate decision by the operator; see [Releasing Formation](../RELEASING.md).
 
