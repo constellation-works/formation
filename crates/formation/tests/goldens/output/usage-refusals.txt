@@ -2,7 +2,7 @@
 | --- | --- |
 | `room_required` | Several rooms are active, none are active, or one is unreadable: pass `--room <name>` (see `formation roster list`) |
 | `seat_required` | The command needs a seat: run it from the seat's chat, or pass `--as <seat>` (for watch commands) |
-| `unknown_seat` from a grant command, such as `grant list --seat` or `grant check` | The seat is not in the applied roster. Check the exact seat name in `formation roster show` and rerun with it |
+| `unknown_seat` from a grant command, including `grant add/withhold --to`, `grant list --seat` or `grant check` | The `--to` value must name a known rank or exact seat in the applied roster; `--seat` must be an exact roster seat. Check the names with `formation roster show` and retry |
 | `unknown_recipient` | The recipient has not joined the room. Name the exact joined seat that the refusal lists, such as `0-chief` or `0-chief-<division>`, not `chief` |
 | `unknown_seat` from a mail, watch or request command | The seat has not joined the room. Run `formation mail join` first, then retry |
 | `seat_dir_unavailable` | The seat folder is too open: run the `chmod -- 700` command printed in the error |

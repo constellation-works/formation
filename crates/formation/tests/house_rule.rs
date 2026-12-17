@@ -509,7 +509,7 @@ fn house_check_and_load_share_structural_refusals() {
             json!({"version": 1, "grants": [{
                 "effect": "withhold", "to": "bad seat!", "class": "direction", "source": "s"
             }]}),
-            "unknown_holder",
+            "unknown_seat",
         ),
         (
             json!({"version": 1, "grants": [{
@@ -755,7 +755,7 @@ fn named_seats_are_checked_against_the_roster_only_on_load() {
                 &["house", "load", "--room", &other_room, "--as", "0-chief"],
                 Some(&input)
             ),
-            "unknown_holder"
+            "unknown_seat"
         );
     }
     catalog["grants"][0]["to"] = json!("chief");
