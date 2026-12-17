@@ -56,8 +56,10 @@ pub struct ViewSeat {
     pub name: String,
     /// Rank.
     pub role: String,
-    /// Workspace.
+    /// Primary workspace.
     pub workspace: Option<String>,
+    /// Ordered, deduplicated workspaces assigned to the seat.
+    pub workspaces: Vec<String>,
     /// Reporting parent.
     pub reports_to: Option<String>,
     /// Model.
@@ -245,6 +247,7 @@ pub(crate) fn view_snapshot(
     let seats = roster
         .into_iter()
         .map(|seat| {
+            let workspaces = seat.assigned_workspaces();
             let state = live
                 .iter()
                 .position(|item| item.name == seat.name)
@@ -253,6 +256,7 @@ pub(crate) fn view_snapshot(
                 name: seat.name,
                 role: seat.role,
                 workspace: seat.workspace,
+                workspaces,
                 reports_to: seat.reports_to,
                 model: seat.model,
                 effort: seat.effort,

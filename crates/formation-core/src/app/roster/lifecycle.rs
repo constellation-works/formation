@@ -257,8 +257,8 @@ fn summarize(room: &str, store: &Store, now: i64) -> Result<(Option<OffsetDateTi
         .filter(|seen| *seen > 0)
         .and_then(rfc3339);
     let workspaces: BTreeSet<_> = roster
-        .into_iter()
-        .filter_map(|seat| seat.workspace)
+        .iter()
+        .flat_map(|seat| seat.assigned_workspaces())
         .collect();
     let (closed_at, closed_by) = closure_fields(closure);
     Ok((
