@@ -539,7 +539,7 @@ fn v3_house_load_is_atomic_idempotent_and_rolls_back_on_error() {
         }]
     });
     let rejected = load::load(&store, &caller, 130, 0, &bytes(&invalid), "house load");
-    assert_eq!(error_code(rejected).as_deref(), Some("unknown_holder"));
+    assert_eq!(error_code(rejected).as_deref(), Some("unknown_seat"));
 
     // Prior grants and procedures remain completely untouched.
     let snap = store.read().expect("read after rollback");

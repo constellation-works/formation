@@ -369,7 +369,7 @@ fn a_file_the_rules_refuse_changes_nothing() {
             json!({"version": 1, "grants": [
                 {"effect": "withhold", "to": "nobody-here", "class": "ship", "source": "chat"}
             ]}),
-            "unknown_holder",
+            "unknown_seat",
         ),
         (
             json!({"version": 1, "grants": [

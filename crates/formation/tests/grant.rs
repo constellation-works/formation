@@ -1448,6 +1448,25 @@ fn grant_refusals_follow_output_mode() {
     assert!(add_piped.stdout.is_empty());
     let doc: Value = serde_json::from_slice(&add_piped.stderr).unwrap();
     assert_eq!(doc["code"], "class_not_grantable");
+
+    // Unknown grant holders use the documented roster-seat refusal for both write verbs.
+    for (effect, class) in [("add", "operator"), ("withhold", "land")] {
+        let args = [
+            "grant",
+            effect,
+            "--room",
+            &room,
+            "--as",
+            "0-chief",
+            "--to",
+            "ghost-seat",
+            "--class",
+            class,
+            "--source",
+            "chat",
+        ];
+        assert_eq!(err_code(&root, &args, &[]), "unknown_seat", "{args:?}");
+    }
 }
 
 /// `grant add` as the chief with a source, for the authority-view tests.
@@ -3026,7 +3045,7 @@ fn a_chief_in_a_divided_room_settles_only_where_it_is_staffed_beneath() {
         ],
         &[],
     );
-    assert_eq!(refused, "unknown_holder");
+    assert_eq!(refused, "unknown_seat");
 
     // A captain keeps its own workspace.
     let id = add_operator(&root, &room, "captain", "all");

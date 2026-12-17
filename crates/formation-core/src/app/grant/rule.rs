@@ -224,7 +224,7 @@ pub(super) fn resolve_holder(
 ) -> Result<(GrantTargetKind, String), Error> {
     if !bounded_identifier(to) {
         return Err(refused(
-            "unknown_holder",
+            "unknown_seat",
             format!("invalid holder `{to}`; name a rank or a seat in the applied roster"),
         ));
     }
@@ -235,7 +235,7 @@ pub(super) fn resolve_holder(
         return Ok((GrantTargetKind::Seat, to.to_owned()));
     }
     Err(refused(
-        "unknown_holder",
+        "unknown_seat",
         format!("`{to}` is neither a known rank nor a seat in the applied roster"),
     ))
 }
