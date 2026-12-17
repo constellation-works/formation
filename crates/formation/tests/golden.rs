@@ -3905,6 +3905,75 @@ fn chief_card_commands_follow_the_roster() {
 }
 
 #[test]
+fn card_show_lists_all_assigned_workspaces() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let invoke = |args: &[&str], input: &[u8]| card_command(&root, args, input);
+    join_card_chief(&root);
+    let roster = serde_json::json!({
+        "version": 3,
+        "seats": [
+            {"name": "chief", "role": "chief", "host": "headless"},
+            {"name": "orbit-capt", "role": "captain", "host": "headless",
+             "workspace": "orbit", "reports_to": "chief"},
+            {"name": "orbit-sgt", "role": "sergeant", "host": "headless",
+             "workspace": "orbit", "workspaces": ["sites", "orbit", "api"],
+             "reports_to": "orbit-capt"},
+            {"name": "flex", "role": "worker", "host": "headless",
+             "workspaces": ["sites", "api"], "reports_to": "orbit-capt"},
+        ],
+        "routes": []
+    });
+    card_ok(apply_card_roster(
+        &root,
+        &["roster", "apply", "--room", "shift"],
+        &serde_json::to_vec(&roster).unwrap(),
+    ));
+    let workspace_line = |card: &serde_json::Value| {
+        card["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|line| line["label"] == "workspace")
+            .unwrap_or_else(|| panic!("no workspace line: {card}"))
+            .clone()
+    };
+    let sgt = card_json(invoke(
+        &["card", "show", "orbit-sgt", "--room", "shift", "--json"],
+        b"",
+    ));
+    let line = workspace_line(&sgt);
+    assert_eq!(line["source"], "room");
+    assert_eq!(line["text"], "orbit, sites, api");
+    assert!(
+        sgt["text"]
+            .as_str()
+            .unwrap()
+            .contains("of `orbit, sites, api`"),
+        "{}",
+        sgt["text"]
+    );
+    let rendered = card_ok(invoke(
+        &["card", "show", "orbit-sgt", "--room", "shift"],
+        b"",
+    ));
+    assert!(
+        rendered.contains("workspace:    orbit, sites, api"),
+        "{rendered}"
+    );
+
+    let flex = card_json(invoke(
+        &["card", "show", "flex", "--room", "shift", "--json"],
+        b"",
+    ));
+    assert_eq!(workspace_line(&flex)["text"], "sites, api");
+    assert!(
+        flex["text"].as_str().unwrap().contains("of `sites, api`"),
+        "{}",
+        flex["text"]
+    );
+}
+
+#[test]
 fn card_show_names_unassigned_handoff_items_apart_from_seat_items() {
     let root = TempRoot::new("FORMATION").unwrap();
     let cwd = root.home();
