@@ -4,8 +4,8 @@ summary: Operator procedure for validating, publishing and promoting a Formation
 reader: The Formation release operator
 question: How do I sign, publish and promote a reviewed release?
 created_date: 2026-11-29
-updated_date: 2026-12-15
-last_validated: 2026-12-15
+updated_date: 2026-12-17
+last_validated: 2026-12-17
 ---
 
 # Releasing Formation
