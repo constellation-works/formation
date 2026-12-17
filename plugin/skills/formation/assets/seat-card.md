@@ -11,7 +11,7 @@ Each line of the printed card has one source (`room` or `filed`). A room line wh
 ## Printed card
 
 ```markdown
-You are `<seat>`, <role> of `<ws>` in formation `<group>`.
+You are `<seat>`, <role> of `<ws[, ws...]>` in formation `<group>`.
 Read the Formation skill, then `references/role-<role>.md`, and follow its First turn.
 
 skill:        /abs/path/to/skills/formation
@@ -22,7 +22,7 @@ group / room: <group>
 record:       <task id>
 crew:         `<crew>`
 model:        <model>, <effort>
-workspace:    <ws>
+workspace:    <ws[, ws...]>
 repo:         <owner/name>, base <base_branch>, selector <hm_owner/ws_name>
 reports to:   <parent seat | admiral>
 may message:  <allowed seat names | none>
@@ -41,11 +41,11 @@ Any extra filed labels (`order`, `task`, `done`, `subject`, `sources`, `speciali
 
 | Line | Source | Read from |
 | --- | --- | --- |
-| Opening sentences | Room | Seat name, role, workspace and room on the applied roster |
+| Opening sentences | Room | Seat name, role and assigned workspaces on the applied roster, and the room's name. The workspaces are the roster's `workspace` first, then the seat's `workspaces` list in order, duplicates dropped, comma separated |
 | `skill`, `house rules` | Room | Roster's `skill` and `house_rules` paths |
 | `group / room` | Room | Room name |
-| `record`, `crew`, `model`, `workspace` | Room | Seat's `record`, `crew`, `model` + `effort`, and `workspace` on the roster |
-| `repo` | Room | Roster's `workspaces` entry (`repo`, `base`, `selector`) for that workspace |
+| `record`, `crew`, `model`, `workspace` | Room | Seat's `record`, `crew`, `model` + `effort` on the roster; `workspace` is the seat's assigned workspaces: the roster's `workspace` first, then the seat's `workspaces` list in order, duplicates dropped, comma separated. Left out when the seat has none |
+| `repo` | Room | Roster's `workspaces` entry (`repo`, `base`, `selector`) for the seat's primary `workspace` only |
 | `reports to` | Room | Seat's `reports_to` (`admiral` when empty) |
 | `may message` | Room | Roster's `routes` from this seat in name order (`none` when empty) |
 | `commands` | Room | A chief's card only: the `workspace` of every roster seat whose `reports_to` chain reaches this chief, each once, in name order. Read from the roster and never filed. Omitted when none are staffed beneath it |
