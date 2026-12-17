@@ -63,7 +63,7 @@ formation grant check --seat <seat> --class <class> [--workspace <workspace>]
 | `--to` | A rank or one seat. Any rank can hold a grant, the advisor and the aide included |
 | `--class`, `--workspace` | What it covers. `all` (exact case) means every workspace in the room; any other name must be a workspace some seat is assigned through `workspace` or `workspaces` |
 | `--limit` | A condition in words. The holder judges whether a request meets it, and the settlement shows the limit beside the choice |
-| `--for` | `day` ends with the room: once `formation roster close` closes it, the day grant stops authorizing `grant check`, `add`, `withhold` and `revoke` refuse with `room_closed`, and so do the request writes (`request open`, `advise`, `settle`, `pass`, `reopen`). Persistent delegation is unavailable. |
+| `--for` | `day` ends with the room: once `formation roster close` closes it, the day grant stops authorizing, so `grant check` answers `not_authorized`; `add`, `withhold` and `revoke` refuse with `room_closed`, and so do the request writes (`request open`, `advise`, `settle`, `pass`, `reopen`). Persistent delegation is unavailable. |
 | `--source` | Where the admiral said it. The words themselves stay in the private store or the house file, never in this skill |
 
 - **`withhold` narrows a default.** It is how a direction that takes a default away is recorded, such as one that leaves landing in a workspace to the admiral for a day: the same record as a grant, with the opposite effect.
