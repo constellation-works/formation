@@ -30,7 +30,7 @@ The package version always equals the Formation release it installs. For example
 
 On install, a postinstall script does these steps:
 
-1. It downloads `formation-checksums.txt` and its detached signature from the GitHub Release for the package version. It verifies the signature against the public key embedded in the package and reads the signed SHA-256 for the platform.
+1. It downloads `formation-checksums.txt` and its detached signature from the GitHub Release for the package version. It verifies the signature against the public key embedded in the package, requires exactly one matching release tag on the first line and reads the signed SHA-256 for the platform.
 2. It downloads `formation-<target>`, checks its SHA-256 against that digest, and installs it as `binaries/formation` inside the package.
 3. The `formation` wrapper forwards arguments and exit status to that binary.
 
@@ -49,6 +49,8 @@ Run `formation update` to upgrade. It never runs npm. It needs `curl` and `opens
 To see what would change without changing anything, run `formation update --check`.
 
 After the update, `formation --version` shows the new release, but this package's `package.json`, wrapper and installer stay at the installed package version, so `npm ls -g` still shows that version. To move the package too, run `npm install -g @orbit-tools/formation@<version>` yourself. Until you do, `npm rebuild` or a reinstall of the same package version fetches that version's binary again.
+
+A signed manifest without the requested tag, including the format through v0.5.0, stops installation or update. Keep the existing installation and use the [verified staging procedure](https://github.com/constellation-works/formation/blob/agent-main/RELEASING.md) with a current installer and a version-bound release.
 
 If `binaries/formation` is not its version's signed release binary, for example a binary from a release without a signed checksum list, `formation update` changes nothing and prints a command that verifies the signed checksum list with `openssl` and installs the target into `binaries/`.
 

@@ -91,9 +91,11 @@ download "$release_url/formation-checksums.txt.sig" "$manifest.sig"
 openssl dgst -sha256 -verify "$scratch/release-signing.pub" -signature "$manifest.sig" "$manifest" >/dev/null 2>&1 ||
     fail "invalid release checksum signature for $version"
 
-expected=$(LC_ALL=C awk -v asset="$asset" '
+expected=$(LC_ALL=C awk -v asset="$asset" -v tag="$version" '
+    NR == 1 { valid = ($0 == "# release " tag); next }
+    /^# release / { valid = 0 }
     substr($0, 65) == "  " asset { digest = substr($0, 1, 64); matches++ }
-    END { if (matches != 1 || digest !~ /^[0-9a-f]+$/) exit 1; print digest }
+    END { if (!valid || matches != 1 || digest !~ /^[0-9a-f]+$/) exit 1; print digest }
 ' "$manifest") || fail "missing or invalid signed SHA-256 for $asset"
 
 download "$release_url/$asset" "$scratch/formation"

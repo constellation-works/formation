@@ -134,10 +134,11 @@ for target in $targets; do
 done
 
 candidate="$scratch/formation-checksums.txt"
+printf '# release %s\n' "$tag" > "$candidate"
 for file do
 	digest=$(sha256_file "$file")
 	printf '%s  %s\n' "$digest" "${file##*/}"
-done > "$candidate"
+done >> "$candidate"
 
 manifest="$dist_dir/formation-checksums.txt"
 signature="$manifest.sig"

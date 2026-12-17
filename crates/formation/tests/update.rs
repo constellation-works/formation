@@ -137,7 +137,11 @@ fn release(home: &Path, version: &str, asset: &[u8], digest: &str) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(ASSET), asset).unwrap();
     let manifest = dir.join(MANIFEST);
-    std::fs::write(&manifest, format!("{digest}  {ASSET}\n")).unwrap();
+    std::fs::write(
+        &manifest,
+        format!("# release v{version}\n{digest}  {ASSET}\n"),
+    )
+    .unwrap();
     sign(&dir);
 }
 
@@ -548,6 +552,27 @@ fn update_refuses_an_unverified_release_signature() {
     }
 }
 
+/// Signed metadata must name the selected release.
+#[test]
+fn update_requires_the_selected_release() {
+    let (root, binary) = installed();
+    npm_release_fixture(&root);
+    let original = std::fs::read(&binary).unwrap();
+    let dir = root.home().join("releases/v9.9.9");
+    let manifest = dir.join(MANIFEST);
+    let valid = std::fs::read_to_string(&manifest).unwrap();
+    let (_, rows) = valid.split_once('\n').unwrap();
+    for header in ["", "# release v1.2.3\n"] {
+        std::fs::write(&manifest, format!("{header}{rows}")).unwrap();
+        sign(&dir);
+        let output = update(&root, &binary, &["--version", "9.9.9", "--json"]);
+        assert!(!output.status.success());
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "update_checksum");
+        assert_eq!(std::fs::read(&binary).unwrap(), original);
+    }
+}
+
 /// A verified release binary is replaced by the verified target, which then converges init.
 #[test]
 fn update_replaces_a_release_binary_and_converges_init() {
@@ -891,6 +916,19 @@ fn update_recovery_command_installs_only_verified_bytes() {
         .home()
         .join("releases/v9.9.9")
         .join(format!("{MANIFEST}.sig"));
+    let dir = root.home().join("releases/v9.9.9");
+    let manifest = dir.join(MANIFEST);
+    let valid = std::fs::read_to_string(&manifest).unwrap();
+    let (_, rows) = valid.split_once('\n').unwrap();
+    for header in ["", "# release v1.2.3\n"] {
+        std::fs::write(&manifest, format!("{header}{rows}")).unwrap();
+        sign(&dir);
+        let refused = run();
+        assert!(!refused.status.success(), "{refused:?}");
+        assert_eq!(std::fs::read(&binary).unwrap(), built);
+    }
+    std::fs::write(manifest, valid).unwrap();
+    sign(&dir);
     let valid_signature = std::fs::read(&signature).unwrap();
     std::fs::write(&signature, b"wrong signature").unwrap();
     let refused = run();
@@ -1169,13 +1207,17 @@ fn update_keeps_an_npm_install_it_cannot_verify() {
                 std::fs::write(&binary, bytes).unwrap();
             }
             "malformed" => {
-                std::fs::write(target.join(MANIFEST), format!("not-a-digest  {ASSET}\n")).unwrap();
+                std::fs::write(
+                    target.join(MANIFEST),
+                    format!("# release v9.9.9\nnot-a-digest  {ASSET}\n"),
+                )
+                .unwrap();
                 sign(&target);
             }
             "unlisted" => {
                 std::fs::write(
                     target.join(MANIFEST),
-                    format!("{digest}  formation-other-platform\n"),
+                    format!("# release v9.9.9\n{digest}  formation-other-platform\n"),
                 )
                 .unwrap();
                 sign(&target);

@@ -207,7 +207,12 @@ async function install({
   }, signature)) {
     throw new Error(`invalid release checksum signature for ${version}`);
   }
-  const expected = parseChecksum(manifest.toString('utf8'), asset);
+  const text = manifest.toString('utf8');
+  const [header, ...rows] = text.split('\n');
+  if (header !== '# release ' + version || rows.some(row => row.startsWith('# release '))) {
+    throw new Error('invalid signed release identity for ' + version);
+  }
+  const expected = parseChecksum(text, asset);
 
   let binary;
   try {

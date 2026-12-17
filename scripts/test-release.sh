@@ -647,6 +647,7 @@ try:
         cwd=published, check=True, capture_output=True,
     )
     with open(os.path.join(published, manifest_name), encoding="utf-8") as manifest:
+        assert next(manifest) == "# release v0.5.0\n"
         entries = dict(line.rstrip("\n").split("  ")[::-1] for line in manifest)
     assert set(entries) == set(meta["assets"]) - {manifest_name, signature_name}
     for name, digest in entries.items():
