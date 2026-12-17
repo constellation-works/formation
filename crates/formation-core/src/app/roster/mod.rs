@@ -6,7 +6,7 @@ mod rule;
 
 use cw_base::Kind;
 use formation_store::Tx;
-use formation_store::contract::AuditInput;
+use formation_store::contract::{ADMIRAL, AuditInput};
 
 use crate::Env;
 use crate::app::procedure::reload;
@@ -207,7 +207,8 @@ fn caller_seat(tx: &Tx<'_>, caller: &Caller) -> Result<Option<String>, cw_base::
     match caller {
         Caller::Session(id) => tx.seats().by_session(id),
         Caller::Explicit(name) if !name.is_empty() => Ok(Some(name.clone())),
-        Caller::Join { .. } | Caller::Explicit(_) | Caller::None | Caller::Admiral => Ok(None),
+        Caller::Admiral => Ok(Some(ADMIRAL.to_owned())),
+        Caller::Join { .. } | Caller::Explicit(_) | Caller::None => Ok(None),
     }
 }
 

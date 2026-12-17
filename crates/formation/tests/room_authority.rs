@@ -374,6 +374,33 @@ fn a_roster_replacement_needs_the_opening_chief_once_the_first_is_applied() {
     let admiral_bytes = serde_json::to_vec(&admiral_changed).unwrap();
     shift.admiral(&apply, &admiral_bytes);
     assert_ne!(shift.room_view("trial"), replaced);
+    assert_eq!(shift.room_view("trial").0["applied_by"], "admiral");
+    let text = shift.human(None, &["roster", "show", "trial"], b"");
+    assert!(text.status.success(), "{text:?}");
+    assert!(
+        String::from_utf8(text.stdout)
+            .unwrap()
+            .contains(" by admiral")
+    );
+    // The sole chief still keeps a room after the admiral replaces its roster.
+    shift.ok(Some(CHIEF), &apply, &bytes);
+}
+
+#[test]
+fn terminal_admiral_is_recorded_when_first_applying_a_roster() {
+    let shift = Shift::new();
+    let bytes = serde_json::to_vec(&roster()).unwrap();
+    let apply = ["roster", "apply", "--room", "trial", "--json"];
+    shift.admiral(&apply, &bytes);
+    assert_eq!(shift.room_view("trial").0["applied_by"], "admiral");
+    let text = shift.human(None, &["roster", "show", "trial"], b"");
+    assert!(text.status.success(), "{text:?}");
+    assert!(
+        String::from_utf8(text.stdout)
+            .unwrap()
+            .contains(" by admiral")
+    );
+    shift.ok(Some(CHIEF), &apply, &bytes);
 }
 
 #[test]
