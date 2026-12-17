@@ -3122,6 +3122,61 @@ fn status_recent_rows_fit_the_width() {
     }
 }
 
+#[test]
+fn status_shows_control_characters_as_escapes_and_json_keeps_them() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let cwd = std::fs::canonicalize(root.home()).unwrap();
+    let room = "control-room";
+    for seat in ["chief", "worker"] {
+        in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
+    }
+    let body = "a\u{1b}[31mred\u{1b}]0;title\u{7}b\rc\u{7f}d\u{9b}2Je\nsecond line";
+    let shown = "a\\u{1b}[31mred\\u{1b}]0;title\\u{7}b\\rc\\u{7f}d\\u{9b}2Je";
+    for (id, body) in [("controls", body), ("plain", "ordinary\nmultiline")] {
+        in_room(
+            &root,
+            &cwd,
+            &[
+                "mail", "send", "worker", "--room", room, "--as", "chief", "--id", id, "--body",
+                body,
+            ],
+        );
+    }
+    let status = |extra: &[&str]| {
+        let mut args = vec!["status", "--room", room, "--as", "worker"];
+        args.extend_from_slice(extra);
+        let out = in_room_env(&root, &cwd, &HUMAN, &args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let full = status(&["--full"]);
+    // The escapes stay on the first row; the second line of the body sits under it.
+    let rows = recent_rows(&full);
+    assert!(rows[0].ends_with("ordinary"), "{full:?}");
+    assert!(rows[1].ends_with("multiline  #2"), "{full:?}");
+    assert!(rows[2].ends_with(shown), "{full:?}");
+    assert!(rows[3].ends_with("second line  #1"), "{full:?}");
+    assert!(!full.contains(['\u{1b}', '\u{7}', '\r', '\u{7f}', '\u{9b}']));
+    // Without `--full` the first line carries the escapes, and a marker says more follows.
+    let brief = status(&[]);
+    assert!(brief.contains(&format!("{shown}…")), "{brief:?}");
+    assert!(!brief.contains(['\u{1b}', '\u{7}', '\r', '\u{7f}', '\u{9b}']));
+    // JSON output keeps the stored text.
+    let json: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &["status", "--room", room, "--as", "worker", "--json"],
+    ))
+    .unwrap();
+    let stored = json["recent"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["id"] == "controls")
+        .unwrap();
+    assert_eq!(stored["body"], body);
+}
+
 /// The recent-mail rows, one per message: the lines after the watches line.
 fn recent_rows(text: &str) -> Vec<&str> {
     text.lines()

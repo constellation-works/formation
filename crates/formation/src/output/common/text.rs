@@ -1,6 +1,33 @@
 //! Text a person reads in full: cut to a width, or wrapped at word boundaries.
 
+use std::borrow::Cow;
+use std::fmt::Write as _;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+/// `text` as a person's terminal may show it: every control character except a line break or a
+/// tab is written as a visible escape (`\r`, else `\u{1b}`), so seat-written text cannot move
+/// the cursor, recolour the screen or retitle the window.
+///
+/// Controls are C0 other than newline and tab, DEL and C1. Escape before measuring or wrapping,
+/// so a width counts the escape a reader sees. Borrows when there is nothing to escape. JSON
+/// output and stored records never pass through here.
+pub(in crate::output) fn display(text: &str) -> Cow<'_, str> {
+    let needs = |character: char| character.is_control() && !matches!(character, '\n' | '\t');
+    if !text.chars().any(needs) {
+        return Cow::Borrowed(text);
+    }
+    let mut shown = String::with_capacity(text.len() + 8);
+    for character in text.chars() {
+        match character {
+            '\r' => shown.push_str("\\r"),
+            other if needs(other) => {
+                let _ = write!(shown, "\\u{{{:x}}}", u32::from(other));
+            }
+            other => shown.push(other),
+        }
+    }
+    Cow::Owned(shown)
+}
 
 /// The longest start of `text` that fits `width` display columns.
 pub(in crate::output) fn take_width(text: &str, width: usize) -> String {
@@ -13,11 +40,14 @@ pub(in crate::output) fn take_width(text: &str, width: usize) -> String {
         .collect()
 }
 
-/// `text` as lines no wider than `width`, broken at spaces, one or more per line of `text`.
+/// `text`, shown through [`display`], as lines no wider than `width`, broken at spaces, one or
+/// more per line of `text`.
 ///
 /// A word wider than `width` is broken inside itself. With no width each line of `text` is kept
 /// whole. Spaces at a break are dropped.
 pub(in crate::output) fn wrap(text: &str, width: Option<usize>) -> Vec<String> {
+    let text = display(text);
+    let text = text.as_ref();
     let Some(width) = width.map(|width| width.max(1)) else {
         return text.split('\n').map(str::to_owned).collect();
     };

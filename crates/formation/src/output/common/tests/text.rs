@@ -1,4 +1,4 @@
-use crate::output::common::text::{take_width, wrap};
+use crate::output::common::text::{display, take_width, wrap};
 
 #[test]
 fn width_preserves_unicode() {
@@ -25,4 +25,26 @@ fn wrap_breaks_a_long_word_inside_itself() {
 fn wrap_without_a_width_keeps_each_line_whole() {
     let long = "word ".repeat(100);
     assert_eq!(wrap(&format!("{long}\nend"), None), [long.as_str(), "end"]);
+}
+
+#[test]
+fn display_writes_controls_as_visible_escapes() {
+    assert_eq!(
+        display("a\u{1b}[31m\u{1b}]0;t\u{7}\rb\u{7f}\u{9b}2J\u{85}"),
+        "a\\u{1b}[31m\\u{1b}]0;t\\u{7}\\rb\\u{7f}\\u{9b}2J\\u{85}"
+    );
+}
+
+#[test]
+fn display_keeps_newlines_tabs_and_ordinary_text() {
+    let text = "one\ttwo\n\nthree 界 \u{2028}";
+    assert!(matches!(display(text), std::borrow::Cow::Borrowed(shown) if shown == text));
+}
+
+#[test]
+fn wrap_counts_the_escape_a_reader_sees() {
+    // `\u{1b}` is six columns, so it needs a line of its own at width 6, ahead of `x`.
+    assert_eq!(wrap("\u{1b} x", Some(6)), ["\\u{1b}", "x"]);
+    assert_eq!(wrap("\u{1b}x", Some(6)), ["\\u{1b}", "x"]);
+    assert_eq!(wrap("a\rb", None), ["a\\rb"]);
 }
