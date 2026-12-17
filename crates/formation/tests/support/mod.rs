@@ -65,20 +65,15 @@ impl StalledFork {
     }
 
     fn start(locked: bool) -> Self {
-        use std::os::fd::{AsRawFd, FromRawFd};
+        use std::os::fd::{AsRawFd, OwnedFd};
 
+        // `std::io::pipe` opens both ends close-on-exec on Linux and macOS alike.
         let pipe = || {
-            let mut ends = [-1; 2];
-            // SAFETY: `ends` holds room for the two descriptors `pipe2` returns.
-            let made = unsafe { libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) };
-            assert_eq!(made, 0, "{}", std::io::Error::last_os_error());
-            // SAFETY: `pipe2` returned two open descriptors that nothing else owns.
-            unsafe {
-                (
-                    std::fs::File::from_raw_fd(ends[0]),
-                    std::fs::File::from_raw_fd(ends[1]),
-                )
-            }
+            let (read, write) = std::io::pipe().unwrap();
+            (
+                std::fs::File::from(OwnedFd::from(read)),
+                std::fs::File::from(OwnedFd::from(write)),
+            )
         };
         let (forked_read, forked_write) = pipe();
         let (release_read, release_write) = pipe();
