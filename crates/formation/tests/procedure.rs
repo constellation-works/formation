@@ -293,9 +293,10 @@ fn self_reports_and_false_receipts_never_count_as_verified() {
         );
     }
 
-    // No reader is registered in this build: asking one is refused and records nothing.
+    // No reader is registered in this build: asking one is refused with accurate guidance that
+    // names no peer-review fallback, and records nothing.
     let before = shift.duty("start", "cap/web/board");
-    shift.refused(
+    let out = shift.run(
         Some("cap-s"),
         &[
             "procedure",
@@ -305,11 +306,18 @@ fn self_reports_and_false_receipts_never_count_as_verified() {
             "web",
             "--reader",
         ],
-        1,
-        "no registered reader",
+        None,
     );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("no registered reader may observe this step; the duty stays unsatisfied"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("peer review"), "{stderr}");
     assert_eq!(shift.duty("start", "cap/web/board"), before);
     assert_eq!(before["status"], Value::Null);
+    assert_eq!(before["satisfied"], false);
 
     // Blank evidence is no receipt at all.
     shift.refused(

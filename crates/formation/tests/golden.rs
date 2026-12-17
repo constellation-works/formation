@@ -4160,6 +4160,13 @@ fn procedure_commands_status_and_controlled_close_output() {
         ],
     );
     assert_eq!(reader.status.code(), Some(1), "{reader:?}");
+    let reader_stderr = String::from_utf8_lossy(&reader.stderr);
+    assert!(
+        reader_stderr
+            .contains("no registered reader may observe this step; the duty stays unsatisfied"),
+        "{reader_stderr}"
+    );
+    assert!(!reader_stderr.contains("peer review"), "{reader_stderr}");
     goldens
         .check(
             "output/procedure-show.txt",

@@ -256,7 +256,7 @@ pub(super) fn record(
                 .filter(|_| item.evidence == Mode::IndependentReader)
                 .ok_or_else(|| refused("step requires no reader"))?;
             observed = registry.observe(room, reader, &target).ok_or_else(|| {
-                refused("no registered reader may observe this step; verify by peer review")
+                refused("no registered reader may observe this step; the duty stays unsatisfied")
             })?;
             if observed.scope != target {
                 return Err(refused("invalid reader scope or result"));
