@@ -577,6 +577,7 @@ fn house_check_and_load_share_structural_refusals() {
     // Load a valid catalog first so we can verify every refused load leaves the room unchanged.
     assert!(house_load(&root, &room, &catalog_v2()).status.success());
     let before = ok_json(&root, &["rule", "list", "--room", &room, "--json"]);
+    let grants_before = ok_json(&root, &["grant", "list", "--room", &room, "--json"]);
 
     let long_text = "z".repeat(241);
     let over_workspaces: Vec<String> = (1..=MAX_RULE_WORKSPACES + 1)
@@ -611,7 +612,7 @@ fn house_check_and_load_share_structural_refusals() {
             json!({"version": 1, "grants": [{
                 "effect": "withhold", "to": "bad seat!", "class": "direction", "source": "s"
             }]}),
-            "unknown_seat",
+            "unknown_holder",
         ),
         (
             json!({"version": 1, "grants": [{
@@ -762,7 +763,37 @@ fn house_check_and_load_share_structural_refusals() {
             ok_json(&root, &["rule", "list", "--room", &room, "--json"]),
             before
         );
+        assert_eq!(
+            ok_json(&root, &["grant", "list", "--room", &room, "--json"]),
+            grants_before
+        );
     }
+
+    let missing_holder = json!({"version": 1, "grants": [{
+        "effect": "withhold", "to": "nobody-here", "class": "direction", "source": "s"
+    }]});
+    let bytes = serde_json::to_vec(&missing_holder).unwrap();
+    assert!(
+        run(&root, &["house", "check"], Some(&bytes))
+            .status
+            .success()
+    );
+    assert_eq!(
+        err_code(
+            &root,
+            &["house", "load", "--room", &room, "--as", "0-chief"],
+            Some(&bytes)
+        ),
+        "unknown_holder"
+    );
+    assert_eq!(
+        ok_json(&root, &["rule", "list", "--room", &room, "--json"]),
+        before
+    );
+    assert_eq!(
+        ok_json(&root, &["grant", "list", "--room", &room, "--json"]),
+        grants_before
+    );
 
     // Oversized stdin is refused with `house_input`.
     let oversized = vec![b' '; 256 * 1024 + 1];
@@ -857,7 +888,7 @@ fn named_seats_are_checked_against_the_roster_only_on_load() {
                 &["house", "load", "--room", &other_room, "--as", "0-chief"],
                 Some(&input)
             ),
-            "unknown_seat"
+            "unknown_holder"
         );
     }
     catalog["grants"][0]["to"] = json!("chief");
