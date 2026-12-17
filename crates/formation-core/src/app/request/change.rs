@@ -321,6 +321,7 @@ pub(super) fn run(
         return admiral_change(ctx, change, queue);
     }
     let (request, recipients) = room.store.write(|tx| {
+        grant::require_open_tx(tx)?;
         let roster = grant::require_roster_tx(tx)?;
         let name = joined_caller(tx, &room.caller)?;
         let actor = grant::find_roster_seat(&roster, &name)?;
@@ -434,6 +435,7 @@ fn admiral_change(
 ) -> Result<Request, Error> {
     let room = ctx.mail()?;
     let (request, recipients) = room.store.write(|tx| {
+        grant::require_open_tx(tx)?;
         let roster = grant::require_roster_tx(tx)?;
         let (entered_by, terminal) = if matches!(room.caller, Caller::Admiral) {
             (None, true)
@@ -528,6 +530,7 @@ pub(super) fn carry(ctx: &Ctx<'_>, from: &str) -> Result<Vec<Request>, Error> {
     let session = crate::composition::known_session(ctx.env)?;
     // Judge the destination before the source is opened, so a refusal reads nothing from it.
     let snapshot = room.store.read()?;
+    grant::require_open_snapshot(&snapshot)?;
     grant::require_roster_snapshot(&snapshot)?;
     let seat = judged_seat(session.as_ref(), &room.caller, |id| {
         snapshot.seats().by_session(id)
@@ -558,6 +561,7 @@ pub(super) fn carry(ctx: &Ctx<'_>, from: &str) -> Result<Vec<Request>, Error> {
     drop(snapshot);
     let now = (ctx.clock)();
     room.store.write(|tx| {
+        grant::require_open_tx(tx)?;
         let roster = grant::require_roster_tx(tx)?;
         let seat = judged_seat(session.as_ref(), &room.caller, |id| {
             tx.seats().by_session(id)

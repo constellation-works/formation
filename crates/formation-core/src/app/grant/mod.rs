@@ -716,12 +716,24 @@ pub(super) fn validate_class(
 /// Refuse a write to a closed room: a closed room is read-only.
 pub(super) fn require_open_tx(tx: &Tx<'_>) -> Result<(), Error> {
     if tx.closure()?.is_some() {
-        return Err(rule::refused(
-            "room_closed",
-            "room is closed; open a new room or inspect read-only with `show`/`list`",
-        ));
+        return Err(closed_room());
     }
     Ok(())
+}
+
+/// Refuse a closed room before any other record is read, so a refusal reads nothing else.
+pub(super) fn require_open_snapshot(snapshot: &Snapshot) -> Result<(), Error> {
+    if snapshot.closure()?.is_some() {
+        return Err(closed_room());
+    }
+    Ok(())
+}
+
+fn closed_room() -> Error {
+    rule::refused(
+        "room_closed",
+        "room is closed; open a new room or inspect read-only with `show`/`list`",
+    )
 }
 
 /// The grants that still authorize: a day grant ends with its room, so a closed room keeps only

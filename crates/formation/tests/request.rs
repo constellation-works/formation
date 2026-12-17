@@ -163,6 +163,15 @@ impl Room {
         serde_json::from_str(&out.stdout).unwrap()
     }
 
+    /// Close `room` from its opening chief's session, as the chief does at the end of a shift.
+    fn close_as_chief(&self, room: &str) {
+        let mut command = self.command();
+        command
+            .env("CLAUDE_CODE_SESSION_ID", format!("session-{CHIEF}"))
+            .args(["roster", "close", "--room", room, "--json"]);
+        success(support::SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(30)));
+    }
+
     fn json(&self, seat: Option<&str>, args: &[&str]) -> Value {
         let mut args = args.to_vec();
         args.push("--json");
@@ -760,6 +769,109 @@ fn carry_requires_a_destination_roster_and_leaves_both_rooms_unchanged() {
             .is_empty()
     );
     assert_eq!(room.request_debug("trial", source_id), source_before);
+}
+
+#[test]
+fn a_closed_room_refuses_every_request_write_and_still_reads() {
+    let room = Room::new(&[CHIEF, CAPTAIN]);
+    room.apply_roster();
+    let pending = room.json(Some(CAPTAIN), OPEN);
+    let pending_id = pending["id"].as_str().unwrap();
+    let settled = room.json(Some(CAPTAIN), &open_on("settled-ref", &[]));
+    let settled_id = settled["id"].as_str().unwrap();
+    admiral_settle(&room, settled_id, "a");
+
+    let listed = room.json(None, &["list"]);
+    let shown_pending = room.json(None, &["show", pending_id]);
+    let shown_settled = room.json(None, &["show", settled_id]);
+    let pending_before = room.request_debug("trial", pending_id);
+    let settled_before = room.request_debug("trial", settled_id);
+    let mail_before = (room.inbox(CHIEF), room.inbox(CAPTAIN));
+    room.close_as_chief("trial");
+
+    // Each write refuses before it stores, settles or mails anything.
+    let refusals: Vec<(Option<&str>, Vec<&str>)> = vec![
+        (Some(CAPTAIN), OPEN.to_vec()),
+        (
+            Some(CHIEF),
+            vec!["advise", pending_id, "--recommend", "b", "--note", "why"],
+        ),
+        // A delegated settlement: the closed-room check runs before any authority check.
+        (Some(CHIEF), vec!["settle", pending_id, "--option", "a"]),
+        (
+            Some(CHIEF),
+            vec![
+                "settle",
+                pending_id,
+                "--option",
+                "a",
+                "--admiral",
+                "--source",
+                "operator chat",
+            ],
+        ),
+        (Some(CHIEF), vec!["pass", pending_id]),
+        (Some(CHIEF), vec!["reopen", settled_id, "--admiral"]),
+    ];
+    for (seat, args) in &refusals {
+        room.refuse(*seat, args, "room_closed");
+    }
+    refuse_on_terminal(
+        &room,
+        &["settle", pending_id, "--option", "a", "--json"],
+        "room_closed",
+    );
+    refuse_on_terminal(&room, &["reopen", settled_id, "--json"], "room_closed");
+
+    // The readable verbs keep working on the closed room's record, unchanged.
+    assert_eq!(room.json(None, &["list"]), listed);
+    assert_eq!(room.json(None, &["show", pending_id]), shown_pending);
+    assert_eq!(room.json(None, &["show", settled_id]), shown_settled);
+    assert_eq!(room.request_debug("trial", pending_id), pending_before);
+    assert_eq!(room.request_debug("trial", settled_id), settled_before);
+    assert_eq!((room.inbox(CHIEF), room.inbox(CAPTAIN)), mail_before);
+}
+
+#[test]
+fn carry_takes_a_closed_rooms_open_requests_and_refuses_a_closed_destination() {
+    let room = Room::new(&[CHIEF, CAPTAIN]);
+    room.apply_roster();
+    let pending = room.json(Some(CAPTAIN), OPEN);
+    let pending_id = pending["id"].as_str().unwrap();
+    room.close_as_chief("trial");
+    let source_before = room.request_debug("trial", pending_id);
+
+    // A closed source carries its open request into an open destination, and stays unchanged.
+    room.join_in(CHIEF, "tomorrow");
+    room.apply_in("tomorrow", &room.default_roster());
+    let carried = room.carry_as_admiral("tomorrow");
+    assert_eq!(carried.as_array().unwrap().len(), 1, "{carried}");
+    assert_eq!(carried[0]["id"], pending_id);
+    assert_eq!(room.request_debug("trial", pending_id), source_before);
+
+    // A closed destination refuses the carry, even with an open source, and stores nothing.
+    room.join_in(CHIEF, "later");
+    room.apply_in("later", &room.default_roster());
+    room.close_as_chief("later");
+    let mut carry = room.command();
+    carry.args([
+        "request", "carry", "--room", "later", "--from", "trial", "--json",
+    ]);
+    let out = support::on_terminal(carry);
+    assert_eq!(out.status.code(), Some(1), "{}", out.stderr);
+    assert!(out.stdout.is_empty(), "{}", out.stdout);
+    let error: Value = serde_json::from_str(&out.stderr).unwrap();
+    assert_eq!(error["code"], "room_closed", "{error}");
+    assert!(
+        room.store("later")
+            .read()
+            .unwrap()
+            .requests()
+            .list()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(room.request_debug("trial", pending_id), source_before);
 }
 
 #[test]
@@ -1480,6 +1592,15 @@ fn terminal_request(
         cmd.env("FORMATION_FORMAT", format);
     }
     support::on_terminal(cmd)
+}
+
+/// Refuse a terminal call with `code`: exit 1, nothing on stdout, the error as JSON on stderr.
+fn refuse_on_terminal(room: &Room, args: &[&str], code: &str) {
+    let out = terminal_request(room, None, None, args);
+    assert_eq!(out.status.code(), Some(1), "{}", out.stderr);
+    assert!(out.stdout.is_empty(), "{}", out.stdout);
+    let error: Value = serde_json::from_str(&out.stderr).unwrap();
+    assert_eq!(error["code"], code, "{error}");
 }
 
 #[test]
