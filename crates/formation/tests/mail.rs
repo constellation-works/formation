@@ -1078,6 +1078,31 @@ fn inbox_streams_a_reply_larger_than_a_pipe_and_keeps_refusal_exit_codes() {
 
 #[cfg(unix)]
 #[test]
+fn mail_log_show_and_status_refuse_unjoined_seats_with_join_remedy() {
+    let room = Room::new();
+    room.ok("alpha", &["join", "alpha"]);
+
+    let remedy = "seat has not joined this room; run `formation mail join` first";
+    for args in [&["log", "--json"][..], &["show", "1", "--json"]] {
+        let refused = room.run("ghost", args);
+        expect_refusal(&refused, "unknown_seat", Some(remedy));
+        let body: Value = serde_json::from_slice(&refused.stderr).unwrap();
+        assert_eq!(body["error"], remedy, "{args:?}");
+    }
+
+    let mut status = room.0.command(env!("CARGO_BIN_EXE_formation"));
+    status
+        .args(["status", "--room"])
+        .arg(room.0.path())
+        .args(["--as", "ghost", "--json"]);
+    let refused = SpawnedChild::spawn(&mut status).wait_within(Duration::from_secs(10));
+    expect_refusal(&refused, "unknown_seat", Some(remedy));
+    let body: Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(body["error"], remedy, "status");
+}
+
+#[cfg(unix)]
+#[test]
 fn a_waiting_inbox_read_is_cut_off_at_the_caller_deadline_and_reaped() {
     let room = Room::new();
     room.ok("captain", &["join", "captain"]);
