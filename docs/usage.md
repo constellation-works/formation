@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the chief, 
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-14
+updated_date: 2026-12-16
 last_validated: 2026-12-16
 ---
 
@@ -156,8 +156,8 @@ A session is judged by its recorded binding in each room: a session with no seat
 | --- | --- |
 | Settled | Skips it |
 | Held by `admiral`, or by a seat on the new roster | Keeps the holder |
-| Holder missing from new roster; asker has a chief | Routes to the asker's division chief (or sole chief) |
-| Holder missing; asker gone or has no chief | Routes to `admiral` and puts a notice in your inbox |
+| Holder missing from new roster; asker still on it | Routes to the asker's division chief: the sole chief in a one-chief room, otherwise the asker itself when it is a chief, otherwise the chief above it |
+| Holder missing; asker gone, or not a chief and no chief above it | Routes to `admiral` and puts a notice in your inbox |
 
 ### Multi-chief reach
 

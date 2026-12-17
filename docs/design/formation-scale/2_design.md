@@ -2,7 +2,7 @@
 title: Formation — Scale design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-15
+updated_date: 2026-12-16
 last_validated: 2026-12-10
 status: Accepted
 feature: formation-scale
@@ -355,14 +355,15 @@ share one write transaction, and the open's audit event records the request `--a
 ### 6.5 Carry-over
 
 `formation request carry` gives a request whose holder is missing from the new roster to the
-first chief in roster order (`crates/formation-core/src/app/request/change.rs`). With several
-chiefs that is arbitrary. It becomes the chief of the asker's division in the new roster, and
-the admiral where the asker is gone too.
+chief of the asker's division in the new roster: the sole chief in a one-chief room, otherwise
+the asker itself when it is a chief, otherwise the first chief up its `reports_to` chain. A
+request whose asker is gone, or is neither a chief nor under one, goes to the admiral. Chief
+order in the roster does not matter.
 
 **Built.** `carry` in `crates/formation-core/src/app/request/change.rs` resolves an orphaned
 request's holder through `carried_holder`: if the asker is still on the new roster, it goes to
-`rule::chief_of` (walking `reports_to`, or the sole chief in a one-chief room); if the asker is
-gone or sits under no chief in the new roster, it goes to `admiral` and enters the admiral's
+`rule::chief_of`, which applies the three steps above in that order; if the asker is gone, or is
+neither a chief nor under one in the new roster, it goes to `admiral` and enters the admiral's
 inbox. `docs/usage.md` and `start.md` describe the behavior.
 
 ## 7. One room
