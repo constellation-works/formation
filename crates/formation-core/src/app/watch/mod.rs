@@ -128,7 +128,7 @@ impl<'a> App for Watch<'a> {
     }
 
     fn room_access<'cmd>(_: &'cmd Command<'a>) -> RoomAccess<'cmd> {
-        RoomAccess::Existing
+        RoomAccess::Member
     }
 
     fn audit(_: &Command<'a>) -> Option<AuditAction> {
