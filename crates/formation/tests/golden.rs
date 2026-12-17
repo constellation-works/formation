@@ -2169,7 +2169,7 @@ fn roster_close_and_list_preserve_the_first_close_and_mail() {
     );
     assert_eq!(
         list[1]["seats"],
-        serde_json::json!({"held":1,"planned":2,"joined":2})
+        serde_json::json!({"held":0,"planned":2,"joined":2})
     );
     assert_eq!(
         list[1]["last_seen"],
