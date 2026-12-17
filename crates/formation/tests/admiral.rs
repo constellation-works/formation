@@ -79,6 +79,41 @@ fn terminal_close_audits_writes_and_preserves_closed_lookups() {
         json_of(&home.terminal_cmd(None, &["roster", "close", "--room", "trial", "--json"]));
         home.assert_unchanged(&before);
     }
+
+    let home = Home::new();
+    home.apply_roster("trial");
+    let catalog = json!({"version": 3,
+        "procedure_steps": [{"id": "handoff", "instructions": "Record work.",
+            "evidence": "self_report"}],
+        "procedures": [{"role": "captain", "phase": "close", "scope": "seat",
+            "steps": ["handoff"]}]});
+    let mut command = home.command(Some(CHIEF));
+    command.args(["house", "load", "--room", "trial"]);
+    let loaded = support::output_with_input(
+        &mut command,
+        home.database().parent().unwrap(),
+        &serde_json::to_vec(&catalog).unwrap(),
+    );
+    assert!(loaded.status.success(), "{loaded:?}");
+    let mut watch = home.command(Some(CHIEF));
+    watch.args([
+        "watch", "add", "ci", "--room", "trial", "--every", "10", "--", "true",
+    ]);
+    let added = support::output_with_input(&mut watch, home.database().parent().unwrap(), b"");
+    assert!(added.status.success(), "{added:?}");
+
+    let audit_count = home.audit().len();
+    let failed = home.terminal_cmd(None, &["roster", "close", "--room", "trial", "--json"]);
+    terminal_refused(&failed, "watches_active");
+    let events = home.audit();
+    assert_eq!(events.len(), audit_count + 1, "{events:?}");
+    let event = events.last().unwrap();
+    assert_eq!(event["command"], "roster close");
+    assert_eq!(event["caller"], "admiral");
+    assert_eq!(event["terminal"], true);
+    assert_eq!(event["status"], "failure");
+    assert_eq!(event["error_code"], "watches_active");
+
     let home = Home::new();
     home.close_room("trial");
     let event = home.audit().pop().unwrap();

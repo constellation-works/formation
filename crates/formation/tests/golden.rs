@@ -2114,16 +2114,18 @@ fn roster_close_and_list_preserve_the_first_close_and_mail() {
         })
         .unwrap();
 
+    let database = rooms.join("earlier/inbox.sqlite3");
+    let audit_before_close = audit_count(&root, &database);
     let close = in_room_env(&root, cwd, &session, &["roster", "close"]);
     assert!(close.status.success(), "{close:?}");
     let close_text = String::from_utf8(close.stdout).unwrap();
     goldens
         .check("output/roster-close.txt", &redact_timestamps(&close_text))
         .unwrap();
-    let after_close = room_files(&rooms.join("earlier"));
+    let audit_after_close = audit_count(&root, &database);
+    assert_eq!(audit_after_close, audit_before_close + 1);
     let repeat = in_room(&root, cwd, &["roster", "close", "--room", "earlier"]);
     assert_eq!(repeat, close_text);
-    assert_eq!(after_close, room_files(&rooms.join("earlier")));
     let close_json = in_room(
         &root,
         cwd,
@@ -2134,6 +2136,7 @@ fn roster_close_and_list_preserve_the_first_close_and_mail() {
         .unwrap();
     let closed: serde_json::Value = serde_json::from_str(&close_json).unwrap();
     assert_eq!(closed["closed_by"], "chief");
+    assert_eq!(audit_count(&root, &database), audit_after_close);
 
     let show = in_room(&root, cwd, &["roster", "show", "earlier"]);
     assert!(
@@ -2422,6 +2425,24 @@ fn room_files(root: &std::path::Path) -> std::collections::BTreeMap<std::path::P
         }
     }
     files
+}
+
+fn audit_count(root: &TempRoot, database: &std::path::Path) -> usize {
+    let mut command = root.command("python3");
+    command
+        .args([
+            "-c",
+            "import sqlite3 as s,sys; print(s.connect(sys.argv[1]).execute(\
+             'SELECT COUNT(*) FROM audit').fetchone()[0])",
+        ])
+        .arg(database);
+    let output = support::output_with_input(&mut command, root.path(), b"");
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap()
 }
 
 #[cfg(unix)]
