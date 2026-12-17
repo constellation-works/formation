@@ -339,13 +339,13 @@ printf 'handoff:\n' | formation card set orbit-0-capt --room g-15
 
 A **watch** is a small script that a **watch reader** runs on a timer. When the script reports something new, the reader mails it to a seat. Captains set up watches for CI and the Orbit board.
 
-`formation status` shows whether a reader is live and how many watches are on. Watch commands have no admiral default and do not find a single active room on their own, so pass `--room <name>` (or set `FORMATION_ROOM`) and `--as <seat>` from a terminal:
+`formation status` shows whether a reader is live and how many watches are on. Pass `--room <name>` (or set `FORMATION_ROOM`); a terminal admiral can also use the sole active room by default. From a terminal, the admiral may run `list`, `check`, `stop`, and `remove` with `--to <seat>`. The admiral must use a joined seat for `add`, `pause`, `resume`, `run`, and `wait`; these verbs and `remove` without `--to` refuse with `seat_required`. For example:
 
 ```sh
 formation watch list --room <name> --as 0-chief
 ```
 
-`watch list` requires an exact joined seat name such as `0-chief`; there is no `chief` alias.
+When using `--as`, supply an exact joined seat name such as `0-chief`; there is no `chief` alias.
 
 - **Failed probes:** The `RESULT` column prints `read failed` when a probe breaks, and the seat the watch reports to gets one mail about it.
 - **Stopped reader:** If watches are on and no reader is running, the reporting seat and the seat that added the watch each get one notice. Ask a live seat to start `formation watch run` in a background shell.
@@ -467,7 +467,7 @@ After any of these, open a new chat so the refreshed hooks load.
 | Error or symptom | What to do |
 | --- | --- |
 | `room_required` | Several rooms are active, none are active, or one is unreadable: pass `--room <name>` (see `formation roster list`) |
-| `seat_required` | The command needs a seat: run it from the seat's chat, or pass `--as <seat>` (for watch commands) |
+| `seat_required` | The command needs a seat: run it from the seat's chat, or pass `--as <seat>` (for watch commands). The admiral gets this for seat-only watch verbs and `watch remove` without `--to` |
 | `unknown_seat` from a grant command | If the seat named in the error is your explicit `--as` value, replace it with a joined seat from `formation roster show` and retry. For a bad `--to`, use a known rank or exact roster seat; for a bad `--seat`, use an exact roster seat. Check the applied roster with `formation roster show` and retry |
 | `unknown_recipient` | The recipient has not joined the room. Name the exact joined seat that the refusal lists, such as `0-chief` or `0-chief-<division>`, not `chief` |
 | `unknown_seat` from a mail, watch or request command | The seat has not joined the room. Run `formation mail join` first, then retry |

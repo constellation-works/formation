@@ -278,3 +278,88 @@ fn no_join_session_or_roster_takes_the_admiral_name() {
     let out = check.wait_with_output().unwrap();
     assert_eq!(code(&out.stderr), "reserved_seat", "{out:?}");
 }
+
+#[test]
+fn admiral_watch_verbs_observe_the_seat_boundary() {
+    use std::time::Duration;
+
+    let home = Home::new();
+    let seat = |args: &[&str]| {
+        let mut command = home.command(Some(CHIEF));
+        command
+            .args(["watch", "--room", "trial"])
+            .arg(args[0])
+            .args(if args[0] == "list" {
+                vec!["--json"]
+            } else {
+                vec![]
+            })
+            .args(&args[1..]);
+        let out = support::SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(10));
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout)
+            .unwrap_or_else(|error| panic!("{args:?}: {out:?}: {error}"))
+    };
+    seat(&["add", "ci", "--", "true"]);
+    let marker = home.database().parent().unwrap().join("probe-ran");
+    let probe = format!("touch {}", marker.display());
+    let wait_probe = format!("ci={probe}");
+    let mut reader_cmd = home.command(Some(CHIEF));
+    reader_cmd.args(["watch", "--room", "trial", "run"]);
+    let mut reader = support::SpawnedChild::spawn(&mut reader_cmd);
+    reader.until(Duration::from_secs(10), || {
+        seat(&["list"])["reader"]["active"]
+            .is_object()
+            .then_some(())
+    });
+    let before = seat(&["list"]);
+    let cases: &[(&[&str], bool)] = &[
+        (&["add", "other", "--", &probe], false),
+        (&["pause", "ci", "--to", "chief"], false),
+        (&["resume", "ci", "--to", "chief"], false),
+        (&["run"], false),
+        (&["wait", "--probe", &wait_probe, "--timeout", "0"], false),
+        (&["remove", "ci"], false),
+        (&["list"], true),
+        (&["check", "--", "printf 'id\\titem\\n'"], true),
+        (&["stop"], true),
+        (&["remove", "ci", "--to", "chief"], true),
+    ];
+    for &(args, allowed) in cases {
+        let mut full = vec!["watch", "--room", "trial"];
+        full.push(args[0]);
+        if args[0] == "list" {
+            full.push("--json");
+        }
+        full.extend_from_slice(&args[1..]);
+        let mut command = home.command(None);
+        command.env("FORMATION_FORMAT", "json").args(&full);
+        let out = support::on_terminal(command);
+        if allowed {
+            assert!(out.status.success(), "{}", out.stderr);
+            match args[0] {
+                "list" => assert_eq!(json_of(&out), seat(&["list"])),
+                "check" => assert_eq!(json_of(&out), seat(args)),
+                "stop" => assert!(seat(&["list"])["reader"]["state"] == "stopped"),
+                "remove" => assert!(seat(&["list"])["watches"].as_array().unwrap().is_empty()),
+                _ => unreachable!(),
+            }
+        } else {
+            terminal_refused(&out, "seat_required");
+            let after = seat(&["list"]);
+            assert_eq!(after["watches"], before["watches"]);
+            assert_eq!(
+                after["reader"]["active"]["pid"],
+                before["reader"]["active"]["pid"]
+            );
+            assert!(!marker.exists());
+        }
+    }
+    assert!(reader.wait_within(Duration::from_secs(5)).status.success());
+    let audit = home.audit();
+    for action in ["watch stop", "watch remove"] {
+        assert!(audit.iter().any(|event| event["command"] == action
+            && event["caller"] == "admiral"
+            && event["status"] == "success"));
+    }
+}

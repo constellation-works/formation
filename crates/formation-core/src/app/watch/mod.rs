@@ -105,6 +105,7 @@ pub struct Outcome {
 
 #[derive(Clone, Copy)]
 pub(super) enum SeatRef<'a> {
+    Admiral,
     Name(&'a str),
     Session(&'a SessionId),
 }
@@ -144,7 +145,8 @@ fn caller_ref(caller: &Caller) -> Result<SeatRef<'_>, Error> {
     match caller {
         Caller::Explicit(name) => Ok(SeatRef::Name(name)),
         Caller::Session(session) => Ok(SeatRef::Session(session)),
-        Caller::Join { .. } | Caller::None | Caller::Admiral => Err(Error::new(
+        Caller::Admiral => Ok(SeatRef::Admiral),
+        Caller::Join { .. } | Caller::None => Err(Error::new(
             Kind::Internal,
             "missing_context",
             std::io::Error::other("seat context unavailable"),
