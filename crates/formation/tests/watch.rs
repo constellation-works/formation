@@ -656,6 +656,23 @@ fn same_name_watches_are_scoped_to_each_recipient() {
 }
 
 #[test]
+fn watch_add_refuses_a_closed_room_and_list_stays_readable() {
+    let room = Room::new();
+    room.join("alpha");
+    room.set_ok("alpha", &["add", "ci", "--every", "10", "--", "true"]);
+    // The marker `roster close` writes; closing through the command needs a roster and a session.
+    let closed = room.sql_fixture(
+        "import sqlite3 as s,sys; s.connect(sys.argv[1]).executescript(sys.argv[2])",
+        "INSERT INTO room_close VALUES (1, 1, 'alpha');",
+    );
+    assert!(closed.status.success(), "{closed:?}");
+
+    let body = room.set_refused_body("alpha", &["add", "late", "--every", "10", "--", "true"]);
+    assert_eq!(body["code"], "room_closed");
+    assert_eq!(rows(&room.watches("alpha")), [("ci", "alpha", "on")]);
+}
+
+#[test]
 fn watch_set_refuses_invalid_names_intervals_and_recipients() {
     let room = Room::new();
     room.join("alpha");
