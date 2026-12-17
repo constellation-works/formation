@@ -4,7 +4,7 @@ summary: Application workflows, domain rules, composition and shared runtime in 
 reader: a contributor adding or changing a subject workflow, domain rule, environment lookup or runtime check
 question: what does formation-core own, how are its apps and runtime structured, and what are its public entry points?
 created_date: 2026-12-08
-updated_date: 2026-12-14
+updated_date: 2026-12-16
 ---
 
 # formation-core
@@ -75,7 +75,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 
 ### Composition
 
-`composition.rs` captures the process environment once in `Env::from_process` and resolves per-invocation rooms, seats, provider session ids, Formation home, provider directories and `PATH` lookups. It is the sole core module allowed by `clippy.toml` to read process environment variables.
+`composition.rs` captures the process environment once in `Env::from_process` and resolves per-invocation rooms, seats, provider session ids, Formation home, provider directories and `PATH` lookups. It is the sole non-test core module allowed by `clippy.toml` to read process environment variables.
 
 ### Shared runtime
 
