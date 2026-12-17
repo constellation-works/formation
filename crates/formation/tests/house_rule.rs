@@ -334,6 +334,108 @@ fn house_load_replaces_all_four_and_supports_v1_and_grant_load_alias() {
 }
 
 #[test]
+fn closed_room_refuses_house_and_grant_load_without_changes_or_mail() {
+    let (root, room) = setup_room();
+    assert!(house_load(&root, &room, &catalog_v2()).status.success());
+
+    let closed = run_env(
+        &root,
+        &["roster", "close", "--room", &room],
+        None,
+        &[CHIEF_SESSION],
+    );
+    assert!(
+        closed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&closed.stderr)
+    );
+
+    let grants_before = ok_json(&root, &["grant", "list", "--room", &room, "--json"]);
+    let classes_before = ok_json(
+        &root,
+        &["grant", "list", "--room", &room, "--by", "class", "--json"],
+    );
+    let rules_before = ok_json(&root, &["rule", "list", "--room", &room, "--json"]);
+    let retired_before = ok_json(
+        &root,
+        &["rule", "list", "--room", &room, "--retired", "--json"],
+    );
+    let procedures_before = ok_json(&root, &["procedure", "list", "--room", &room, "--json"]);
+    let seats = [
+        "0-chief",
+        "orbit-capt",
+        "site-capt",
+        "docs-capt",
+        "orbit-1-sgt",
+    ];
+    let inboxes_before: Vec<_> = seats
+        .iter()
+        .map(|seat| ok_json(&root, &["mail", "inbox", "--room", &room, "--as", seat]))
+        .collect();
+
+    let mut replacement = catalog_v2();
+    replacement["classes"][0]["name"] = json!("renamed");
+    replacement["subjects"][0]["covers"] = json!("Changed subject description");
+    replacement["grants"][0]["class"] = json!("release");
+    replacement["rules"][0]["rule"] = json!("A replacement rule.");
+    let replacement = serde_json::to_vec(&replacement).unwrap();
+    let checked = run(&root, &["house", "check", "--json"], Some(&replacement));
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&checked.stdout).unwrap()["version"],
+        2
+    );
+
+    for command in ["house", "grant"] {
+        assert_eq!(
+            err_code(
+                &root,
+                &[command, "load", "--room", &room, "--as", "0-chief"],
+                Some(&replacement),
+            ),
+            "room_closed",
+            "{command} load must refuse a closed room",
+        );
+    }
+
+    assert_eq!(
+        ok_json(&root, &["grant", "list", "--room", &room, "--json"]),
+        grants_before
+    );
+    assert_eq!(
+        ok_json(
+            &root,
+            &["grant", "list", "--room", &room, "--by", "class", "--json"]
+        ),
+        classes_before
+    );
+    assert_eq!(
+        ok_json(&root, &["rule", "list", "--room", &room, "--json"]),
+        rules_before
+    );
+    assert_eq!(
+        ok_json(
+            &root,
+            &["rule", "list", "--room", &room, "--retired", "--json"]
+        ),
+        retired_before
+    );
+    assert_eq!(
+        ok_json(&root, &["procedure", "list", "--room", &room, "--json"]),
+        procedures_before
+    );
+    let inboxes_after: Vec<_> = seats
+        .iter()
+        .map(|seat| ok_json(&root, &["mail", "inbox", "--room", &room, "--as", seat]))
+        .collect();
+    assert_eq!(inboxes_after, inboxes_before);
+}
+
+#[test]
 fn partial_reload_preserves_other_sections_and_notifies_only_for_authority_changes() {
     let (root, room) = setup_room();
     let mut catalog = catalog_v2();

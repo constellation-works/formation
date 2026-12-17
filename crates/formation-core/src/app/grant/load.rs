@@ -1,6 +1,6 @@
 //! `house load` (and its alias `grant load`): replace the room's house catalog together.
 
-use cw_base::Error;
+use cw_base::{Error, Kind};
 use formation_store::Store;
 use formation_store::contract::{
     GrantLifetime, GrantOrigin, GrantRecord, NewGrant, NewRule, ProcedureBindingInput,
@@ -86,6 +86,13 @@ pub(super) fn load(
 ) -> Result<(Outcome, Vec<String>), Error> {
     let decoded = house::decode(bytes)?;
     store.write(|tx| {
+        if tx.closure()?.is_some() {
+            return Err(Error::new(
+                Kind::Refused,
+                "room_closed",
+                std::io::Error::other("room is closed; its house catalog is pinned"),
+            ));
+        }
         let roster = require_roster_tx(tx)?;
         let loaded_by = require_joined_caller_tx(tx, caller, &roster)?;
         require_room_authority_tx(tx, caller, &loaded_by, action)?;

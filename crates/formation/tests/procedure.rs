@@ -791,6 +791,7 @@ fn reload_during_close_requires_fresh_evidence_and_closed_phases_stay_pinned() {
     assert_eq!(cap["start"]["revision"], start_revision);
     assert_eq!(cap["close"]["revision"], start_revision);
     let pinned = shift.duties();
+    let inboxes_before = [shift.inbox("chief-s"), shift.inbox("cap-s")];
     shift.refused(
         Some("cap-s"),
         &["procedure", "report", "note", "--evidence-ref", "late"],
@@ -799,10 +800,17 @@ fn reload_during_close_requires_fresh_evidence_and_closed_phases_stay_pinned() {
     );
     let mut later = reload_catalog();
     later["procedure_steps"][0]["instructions"] = "Write a longer note.".into();
-    // A later catalog still loads, but the pinned phases neither move nor notify anyone.
-    assert!(shift.load_json(&later).is_empty());
+    // A closed room refuses later catalog writes; its pinned phases and mail stay unchanged.
+    let refused = shift.load_output(&serde_json::to_vec(&later).unwrap());
+    assert_eq!(refused.status.code(), Some(1));
+    let error: Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(error["code"], "room_closed");
     assert_eq!(shift.duties(), pinned);
     assert_eq!(shift.summary("cap")["start"]["revision"], start_revision);
+    assert_eq!(
+        [shift.inbox("chief-s"), shift.inbox("cap-s")],
+        inboxes_before
+    );
 }
 
 #[test]
