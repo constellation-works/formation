@@ -3132,3 +3132,207 @@ fn a_chief_in_a_divided_room_settles_only_where_it_is_staffed_beneath() {
     assert_eq!(checked_in(&root, &room, "site-capt", "operator"), ["site"]);
     revoke(&root, &room, &id);
 }
+
+#[test]
+fn a_closed_room_ends_its_day_grants_and_refuses_grant_writes() {
+    // The chief opens the room from its session, so it keeps the room and may close it.
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.path().join("room").to_str().unwrap().to_owned();
+    let chief = [("CLAUDE_CODE_SESSION_ID", "sess-chief")];
+    ok_json(&root, &["mail", "join", "0-chief", "--room", &room], &chief);
+    for seat in ["orbit-capt", "site-capt"] {
+        ok_json(&root, &["mail", "join", seat, "--room", &room], &[]);
+    }
+    apply_roster_from(&root, &room, &standard_roster(), &chief);
+    let site_check = [
+        "grant",
+        "check",
+        "--room",
+        &room,
+        "--seat",
+        "site-capt",
+        "--class",
+        "operator",
+        "--workspace",
+        "site",
+    ];
+    let site_withhold = [
+        "grant",
+        "withhold",
+        "--room",
+        &room,
+        "--as",
+        "0-chief",
+        "--to",
+        "captain",
+        "--class",
+        "land",
+        "--workspace",
+        "site",
+        "--source",
+        "chief chat",
+    ];
+    ok_json(&root, &site_withhold, &[]);
+    let added = ok_json(
+        &root,
+        &[
+            "grant",
+            "add",
+            "--room",
+            &room,
+            "--as",
+            "0-chief",
+            "--to",
+            "captain",
+            "--class",
+            "operator",
+            "--workspace",
+            "site",
+            "--source",
+            "chief chat",
+        ],
+        &[],
+    );
+    let id = added["id"].as_i64().unwrap().to_string();
+    let opened = ok_json(
+        &root,
+        &[
+            "request",
+            "open",
+            "--json",
+            "--room",
+            &room,
+            "--as",
+            "site-capt",
+            "--class",
+            "operator",
+            "--record",
+            "r1",
+            "--ask",
+            "Start the drain?",
+            "--option",
+            "a: yes",
+            "--option",
+            "b: no",
+            "--recommend",
+            "a",
+        ],
+        &[],
+    );
+    let request = opened["id"].as_str().unwrap();
+
+    // While the room is open the day grant authorizes.
+    let checked = ok_json(&root, &site_check, &[]);
+    assert_eq!(checked["allowed"], true, "{checked}");
+    assert_eq!(checked["grant_id"].to_string(), id, "{checked}");
+
+    ok_json(
+        &root,
+        &["roster", "close", "--room", &room, "--json"],
+        &chief,
+    );
+
+    // The day grant ended with the room, for the check and for a delegated settlement.
+    assert_eq!(err_code(&root, &site_check, &[]), "not_authorized");
+    let settle = [
+        "request",
+        "settle",
+        "--room",
+        &room,
+        "--as",
+        "site-capt",
+        "--json",
+        request,
+        "--option",
+        "a",
+    ];
+    assert_eq!(err_code(&root, &settle, &[]), "not_authorized");
+    let seat = ok_json(
+        &root,
+        &[
+            "grant",
+            "list",
+            "--room",
+            &room,
+            "--seat",
+            "site-capt",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(
+        seat["settles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["class"] != "operator"),
+        "{seat}"
+    );
+    // A catalog default and a withhold are not day grants: the withhold still narrows `land`.
+    assert_eq!(
+        err_code(
+            &root,
+            &[
+                "grant",
+                "check",
+                "--room",
+                &room,
+                "--seat",
+                "site-capt",
+                "--class",
+                "land",
+                "--workspace",
+                "site",
+            ],
+            &[]
+        ),
+        "not_authorized"
+    );
+    ok_json(
+        &root,
+        &[
+            "grant", "check", "--room", &room, "--seat", "0-chief", "--class", "staffing",
+        ],
+        &[],
+    );
+
+    // Grant writes refuse and store and mail nothing.
+    let grants = ok_json(&root, &["grant", "list", "--room", &room, "--json"], &[]);
+    let mail = ok_json(
+        &root,
+        &["mail", "who", "--room", &room, "--as", "0-chief", "--json"],
+        &[],
+    );
+    let add = [
+        "grant",
+        "add",
+        "--room",
+        &room,
+        "--as",
+        "0-chief",
+        "--to",
+        "captain",
+        "--class",
+        "operator",
+        "--workspace",
+        "orbit",
+        "--source",
+        "chief chat",
+    ];
+    let revoke = ["grant", "revoke", "--room", &room, "--as", "0-chief", &id];
+    for args in [&add[..], &site_withhold[..], &revoke[..]] {
+        assert_eq!(err_code(&root, args, &[]), "room_closed", "{args:?}");
+    }
+    assert_eq!(
+        ok_json(&root, &["grant", "list", "--room", &room, "--json"], &[]),
+        grants
+    );
+    assert_eq!(
+        ok_json(
+            &root,
+            &["mail", "who", "--room", &room, "--as", "0-chief", "--json"],
+            &[]
+        ),
+        mail
+    );
+}

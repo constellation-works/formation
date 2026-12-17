@@ -2,7 +2,7 @@
 title: Formation — Roster view design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-15
+updated_date: 2026-12-17
 status: Accepted
 feature: roster
 doc_role: design
@@ -75,9 +75,9 @@ Version 2 added the first three fields without a third version before release; `
 
 A room is `active` until `formation roster close` records its end, and `closed` after. A refused close leaves it `active`.
 
-- **Close is a marker, written only when every close check is satisfied.** It stops no watch and removes nothing. Mail in a closed room is unchanged.
+- **Close is a marker, written only when every close check is satisfied.** It removes nothing and leaves the room readable. Mail in a closed room is unchanged.
 - **A close with an unsatisfied check is refused.** Where the procedure catalog gives a roster seat a close check that is not satisfied, `roster close` opens the close checks of each joined seat, then returns `closing_duties_pending` with the unresolved items and writes no marker. The room stays `active`, its mail and watches are unchanged, and the opened checks stay open for the next attempt. Use `formation procedure report` or `formation procedure verify` to record evidence, or close incomplete with `--handoff-owner`, `--handoff-reason`, and one `--unresolved <item> --next-action <text>` pair for every listed item. The handoff is recorded with the incomplete close.
-- **A closed room refuses `roster apply`** with `room_closed`, so an ended formation's roster is not rewritten.
+- **A closed room is read-only.** `roster apply`, card and procedure writes, `grant add`, `grant withhold` and `grant revoke`, `house load` (and its `grant load` alias) and `watch add` refuse with `room_closed` and store or mail nothing, so an ended formation's roster, authority and watches are not rewritten. `show`, `list` and `check` commands still read. Day grants end at close: `grant check` and a delegated `request settle` no longer take a day grant from a closed room, while catalog and house defaults and withholds are unchanged.
 - **Closing twice changes nothing** and reports the first close.
 - **Rooms that exist today have no marker** and list as `active`. The chief or the admiral closes each old one once.
 
@@ -91,7 +91,7 @@ A room is `active` until `formation roster close` records its end, and `closed` 
 
 ### Compatibility
 
-- `roster check` and `mail who` are unchanged. The first `roster apply` still bootstraps a room without requiring the opening chief. Replacing an applied roster requires the opening chief joined to the room — the recorded applier while it is still a chief on the roster, else the roster's sole chief — or the admiral on a terminal; with several chiefs and no still-eligible recorded applier there is no opening chief, so only the admiral can replace it. A closed room still refuses `roster apply` with `room_closed`.
+- `roster check` and `mail who` are unchanged. The first `roster apply` still bootstraps a room without requiring the opening chief. Replacing an applied roster requires the opening chief joined to the room — the recorded applier while it is still a chief on the roster, else the roster's sole chief — or the admiral on a terminal; with several chiefs and no still-eligible recorded applier there is no opening chief, so only the admiral can replace it. A closed room still refuses `roster apply` with `room_closed`, as it refuses every other write listed under Status and close.
 - An older room file opens: the new values are added by append-only schema steps and are empty until an apply or a close writes them.
 - A room addressed by a path outside the home works with `show` and `close` and is absent from `list`.
 
@@ -109,7 +109,7 @@ A room is `active` until `formation roster close` records its end, and `closed` 
 The operator, 2026-11-27, approved the scope as drafted. The approval reached him as a design request through the chief and was given in the chief's chat. Two points were open questions in the draft and were approved with the recommendation:
 
 1. **No third status for an abandoned room.** Two statuses and the `LAST SEEN` column show it, and a threshold for "abandoned" would be a guess.
-2. **A closed room does not refuse mail.** A seat finishing its handoff after the close still needs its inbox. Close is a marker, and only `roster apply` is refused.
+2. **A closed room does not refuse mail.** A seat finishing its handoff after the close still needs its inbox. A closed room is otherwise read-only: roster apply, card and procedure writes, grant add/withhold/revoke, house load and watch add refuse `room_closed`, and day grants end at close. The operator settled this on 2026-12-17 (request req-g-20-c59bcea33fb03c2b18c3c5159e8791e6, option a), replacing the earlier scope in which only `roster apply` was refused.
 
 ## Build
 
@@ -126,7 +126,7 @@ The operator, 2026-11-27, approved the scope as drafted. The approval reached hi
 | Live state matches mail | For each seat, `held` and the unread count in `roster show` equal those in `mail who` at the same moment |
 | A room with no roster still shows | `roster show` on a room with joined seats and no applied roster lists them and says no roster is applied |
 | Formations are listed | With one closed and one open room in the home, `roster list` shows both, `--status closed` shows one, and the home's files are unchanged afterwards |
-| The end is recorded | After `roster close`, the room lists as `closed` with the time, a second close changes nothing, and `roster apply` is refused with `room_closed` |
+| The end is recorded | After `roster close`, the room lists as `closed` with the time, a second close changes nothing, and the room is read-only: `roster apply`, card and procedure writes, `grant add`, `grant withhold`, `grant revoke`, `house load` and `watch add` are refused with `room_closed`, and day grants no longer authorize |
 | The end waits for the checks | With a close check unsatisfied, `roster close` returns `closing_duties_pending` with the unresolved items, the joined seats' close checks are open, and the room lists as `active` with no closure stamp and its mail unchanged |
 | The roster is written once | On the first formation day after the skill change, the chief's record names the room and carries no roster comment |
 

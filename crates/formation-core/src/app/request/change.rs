@@ -152,7 +152,7 @@ impl Mutation<'_> {
         option: String,
         note: Option<String>,
     ) -> Result<(), Error> {
-        let grants = self.tx.grants().active()?;
+        let grants = grant::authorizing(self.tx.grants().active()?, self.tx.closure()?.is_some());
         let house = self.tx.grants().house_classes()?;
         let bound: &[String] = &request.binds;
         if bound
