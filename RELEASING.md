@@ -56,7 +56,7 @@ The repository confirms the local manifests, workflow gating and command behavio
 
 ## Release signing keys
 
-The release workflow signs `formation-checksums.txt` with RSA PKCS#1 v1.5 and SHA-256. It verifies the detached signature against [release-signing.pub](release-signing.pub) before publishing. The current key is `formation-release-key-1` (RSA 3072-bit). The SHA-256 fingerprint of the DER public key is `ae30be8ba059e1c2975d8a2de5439c0e41850a0022193656060137bea084bd06`.
+The release workflow signs `formation-checksums.txt` with RSA PKCS#1 v1.5 and SHA-256. It verifies the detached signature against [release-signing.pub](release-signing.pub) before publishing. The current key is `formation-release-key-2` (RSA 3072-bit), from release 0.6.0. The SHA-256 fingerprint of the DER public key is `5dcd1704b271140cff6995995bac8cb2753e5d512f1b60bf94c3c609ce1e80c7`. Releases up to 0.5.0 were signed with `formation-release-key-1` (`ae30be8ba059e1c2975d8a2de5439c0e41850a0022193656060137bea084bd06`).
 
 ### Set up the key and secret
 

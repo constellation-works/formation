@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Breaking
+
+- Releases are now signed with `formation-release-key-2` (RSA 3072-bit, DER SHA-256 fingerprint `5dcd1704b271140cff6995995bac8cb2753e5d512f1b60bf94c3c609ce1e80c7`), replacing `formation-release-key-1`. `formation update` and `install.sh` from 0.5.0 trust only the old key and refuse this release -> reinstall once with this release's `install.sh` or `npm install -g @orbit-tools/formation@latest`, check the fingerprint, and use a constellation CLI release that trusts the new key before installing Formation through it.
+
 ### Changed and fixed
 
 - The terminal admiral can close a room with closing duties when no opening chief keeps it. Its `formation roster close` now opens the closing phase, lists the pending duties in `closing_duties_pending`, and records an incomplete-close handoff with the close, where it refused with `procedure_refused` before.
