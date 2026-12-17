@@ -6,7 +6,7 @@ mod cli;
 mod command;
 mod output;
 
-use clap::Parser;
+use clap::FromArgMatches;
 use std::ffi::OsString;
 use std::process::ExitCode;
 
@@ -19,14 +19,21 @@ use command::common::codex_wake;
     reason = "the composition root reads the arguments and the wake children's variables once"
 )]
 pub fn run(env: formation_core::Env) -> ExitCode {
-    let args = match cli::Cli::try_parse() {
-        Ok(args) => args,
+    let matches = match cli::root().try_get_matches_from(std::env::args_os()) {
+        Ok(matches) => matches,
         Err(error)
             if error.use_stderr()
                 && std::env::args_os().nth(1).is_some_and(|arg| arg == "hook") =>
         {
             return output::hook_usage(&error);
         }
+        Err(error) => error.exit(),
+    };
+    if matches.subcommand_name() == Some("completions") {
+        return output::completions(&matches, &cli::completion_root());
+    }
+    let args = match cli::Cli::from_arg_matches(&matches) {
+        Ok(args) => args,
         Err(error) => error.exit(),
     };
     if !matches!(args.command, Command::Hook(_)) {

@@ -1,0 +1,9 @@
+Print shell completions
+
+Usage: formation completions <shell>
+
+Arguments:
+  <shell>  [possible values: bash, zsh, fish]
+
+Options:
+  -h, --help  Print help

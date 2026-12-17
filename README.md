@@ -62,6 +62,26 @@ make install && formation init
 `make update-plugins` installs the CLI and plugins for Codex and Claude Code together. Both must be on `PATH`; Antigravity's `agy` is optional. Rerun it after pulling.
 </details>
 
+<details>
+<summary>Shell completions</summary>
+
+`formation completions bash`, `formation completions zsh` and `formation completions fish` print a completion script for that shell. To load the zsh script, save it as `_formation` in a directory on `fpath`:
+
+```sh
+mkdir -p ~/.zfunc
+formation completions zsh > ~/.zfunc/_formation
+```
+
+Add these two lines to `~/.zshrc` before `compinit` runs, then start a new shell:
+
+```sh
+fpath=(~/.zfunc $fpath)
+autoload -Uz compinit && compinit
+```
+
+If `formation <Tab>` still does not complete, remove the cached `~/.zcompdump` and start a new shell. Bash and fish read their scripts from `~/.local/share/bash-completion/completions/formation` and `~/.config/fish/completions/formation.fish`.
+</details>
+
 ## Features
 
 - **One lead, many sessions.** A **unit** is a team in one workspace: solo has a captain alone; squad adds a lieutenant, sergeant and sentry.
