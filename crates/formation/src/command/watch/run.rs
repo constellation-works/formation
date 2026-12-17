@@ -25,7 +25,7 @@ pub(super) fn run(env: &Env, queue: &dyn Fn(&str) -> bool) -> ExitCode {
         },
         |result| match result {
             Ok(out) => output::watch_exited(&out),
-            Err(error) => output::error(&error),
+            Err(error) => output::mail_failure(&error, output::resolve_mode(false)),
         },
     )
 }

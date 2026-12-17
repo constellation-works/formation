@@ -36,7 +36,7 @@ pub(super) fn run(env: &Env, args: Check) -> ExitCode {
         },
         |result| match result {
             Ok(out) => output::watch_checked(&out),
-            Err(error) => output::error(&error),
+            Err(error) => output::mail_failure(&error, output::resolve_mode(false)),
         },
     )
 }

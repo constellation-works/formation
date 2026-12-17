@@ -158,6 +158,90 @@ impl Room {
 
 #[cfg(unix)]
 #[test]
+fn refusals_follow_the_output_mode() {
+    let room = Room::new();
+    room.join("sentry");
+    let missing = room.path().join("missing-room");
+    let cases: &[(&[&str], &str, &str)] = &[
+        (&["list"], "seat_required", "room"),
+        (&["stop"], "seat_required", "room"),
+        (&["run"], "seat_required", "room"),
+        (&["add", "ci", "--", "true"], "seat_required", "room"),
+        (&["remove", "ci"], "seat_required", "room"),
+        (&["pause", "ci"], "seat_required", "room"),
+        (&["resume", "ci"], "seat_required", "room"),
+        (&["check", "--", "true"], "seat_required", "room"),
+        (
+            &["wait", "--probe", "ci=true", "--timeout", "0"],
+            "seat_required",
+            "room",
+        ),
+        (&["list", "--as", "ghost"], "unknown_seat", "room"),
+        (&["list", "--as", "sentry"], "room_not_found", "missing"),
+        (&["list"], "room_required", "none"),
+    ];
+    for &(args, code, location) in cases {
+        let command = || {
+            let mut cmd = room.0.command(env!("CARGO_BIN_EXE_formation"));
+            cmd.env_remove("FORMATION_FORMAT")
+                .env_remove("FORMATION_ROOM");
+            cmd.arg("watch");
+            match location {
+                "room" => {
+                    cmd.arg("--room").arg(room.path());
+                }
+                "missing" => {
+                    cmd.arg("--room").arg(&missing);
+                }
+                _ => {}
+            }
+            cmd.args(args);
+            cmd
+        };
+        let piped = SpawnedChild::spawn(&mut command()).wait_within(Duration::from_secs(10));
+        assert_eq!(piped.status.code(), Some(1), "{args:?}");
+        assert!(piped.stdout.is_empty());
+        let payload: Value = serde_json::from_slice(&piped.stderr).unwrap();
+        assert_eq!(payload["code"], code, "{args:?}");
+        let expected = format!("error: {}\n", payload["error"].as_str().unwrap());
+        let mut human = command();
+        human.env("FORMATION_FORMAT", "human");
+        let human = SpawnedChild::spawn(&mut human).wait_within(Duration::from_secs(10));
+        assert_eq!(human.status.code(), Some(1), "{args:?}");
+        assert!(human.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8(human.stderr).unwrap(),
+            expected,
+            "{args:?}"
+        );
+        let terminal = support::on_terminal(command());
+        assert_eq!(terminal.status.code(), Some(1), "{args:?}");
+        assert!(terminal.stdout.is_empty());
+        assert_eq!(terminal.stderr, expected, "{args:?}");
+        let mut json = command();
+        json.env("FORMATION_FORMAT", "json");
+        let json = support::on_terminal(json);
+        assert_eq!(json.status.code(), Some(1), "{args:?}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&json.stderr).unwrap(),
+            payload
+        );
+    }
+    let mut flag = room.0.command(env!("CARGO_BIN_EXE_formation"));
+    flag.env("FORMATION_FORMAT", "human")
+        .args(["watch", "--room"])
+        .arg(room.path())
+        .args(["list", "--json"]);
+    let flagged = support::on_terminal(flag);
+    assert_eq!(flagged.status.code(), Some(1));
+    assert_eq!(
+        serde_json::from_str::<Value>(&flagged.stderr).unwrap()["code"],
+        "seat_required"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn item_is_returned_once_and_second_run_expires() {
     let room = Room::new();
     room.join("sentry");
