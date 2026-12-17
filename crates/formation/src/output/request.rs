@@ -258,9 +258,13 @@ fn write_settlement(
     label: &str,
     settlement: &RequestSettlement,
 ) -> io::Result<()> {
+    // Detail values start after a ten-column label field. A short label like
+    // `settled` pads out to that field with no extra separator, while a full
+    // ten-column label like `overturned` still needs one space after it.
+    let separator = if label.len() < 10 { "" } else { " " };
     writeln!(
         out,
-        "{label:<10} {}, by {}{} at {} (grant {})",
+        "{label:<10}{separator}{}, by {}{} at {} (grant {})",
         settlement.option,
         settlement.seat,
         if settlement.terminal {

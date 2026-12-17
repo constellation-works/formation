@@ -1577,12 +1577,12 @@ fn request_output() {
             .unwrap();
     }
     let shown = run(&["request", "show", id, "--room", room], b"");
-    goldens
-        .check(
-            "output/request-show.txt",
-            &redact_short_times(&normalize(shown)),
-        )
-        .unwrap();
+    let shown = redact_short_times(&normalize(shown));
+    assert!(
+        shown.contains("settled   a, by app-captain at 00:00 (grant catalog)"),
+        "{shown}"
+    );
+    goldens.check("output/request-show.txt", &shown).unwrap();
     // With no width the list is its tab-separated rows, every field of them.
     let piped = run(&["request", "list", "--room", room], b"");
     let piped = String::from_utf8(piped.stdout).unwrap();
