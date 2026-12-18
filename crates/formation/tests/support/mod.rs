@@ -133,6 +133,12 @@ impl SpawnedChild {
         Self::spawn_with_stdin(cmd, Stdio::null())
     }
 
+    #[cfg(unix)]
+    #[allow(dead_code, reason = "only fixture tests own a terminal writer")]
+    pub(crate) fn spawn_with_terminal_stdout(cmd: &mut Command, stdout: std::fs::File) -> Self {
+        Self::spawn_with_stdio(cmd, Stdio::null(), Stdio::from(stdout))
+    }
+
     fn spawn_with_stdin(cmd: &mut Command, stdin: Stdio) -> Self {
         Self::spawn_with_stdio(cmd, stdin, Stdio::piped())
     }
@@ -166,6 +172,12 @@ impl SpawnedChild {
         } else {
             Err(std::io::Error::last_os_error())
         }
+    }
+
+    #[cfg(unix)]
+    #[allow(dead_code, reason = "only fixture tests inspect a terminal writer")]
+    pub(crate) fn is_running(&mut self) -> bool {
+        self.0.as_mut().unwrap().try_wait().unwrap().is_none()
     }
 
     #[allow(
@@ -224,7 +236,7 @@ impl SpawnedChild {
     /// the stream still waits for any other open writers and ends only on EOF or `EIO`.
     #[cfg(unix)]
     fn collect(self, terminal: Option<Terminal>, timeout: Duration) -> Output {
-        self.collect_with(terminal, timeout, |_| {})
+        self.collect_with(terminal, timeout, |_| {}, |_, _, _| {})
     }
 
     #[cfg(unix)]
@@ -233,6 +245,7 @@ impl SpawnedChild {
         terminal: Option<Terminal>,
         timeout: Duration,
         mut on_terminal_drained: impl FnMut(&[u8]),
+        mut on_timeout: impl FnMut(bool, bool, bool),
     ) -> Output {
         use std::io::Read;
         use std::os::fd::AsRawFd;
@@ -355,10 +368,10 @@ impl SpawnedChild {
                     stderr: err,
                 };
             }
-            assert!(
-                start.elapsed() < timeout,
-                "child or output did not finish within {timeout:?}"
-            );
+            if start.elapsed() >= timeout {
+                on_timeout(exited, stdout_open, stderr_open);
+                panic!("child or output did not finish within {timeout:?}");
+            }
             if !progressed {
                 std::thread::sleep(Duration::from_millis(2));
             }
@@ -559,6 +572,33 @@ pub(crate) fn on_terminal_with_extra_writer(
     run_on_terminal(cmd, 120, Stdio::null(), timeout, true, on_drained)
 }
 
+/// Exercise a PTY with an independently owned process holding its slave side.
+#[cfg(unix)]
+#[allow(
+    dead_code,
+    reason = "only the fixture timeout test needs this checkpoint"
+)]
+pub(crate) fn terminal_with_owned_writer(
+    mut leader: Command,
+    setup: impl FnOnce(std::fs::File),
+    on_timeout: impl FnMut(bool, bool, bool),
+) {
+    let (master, slave) = open_terminal(120);
+    setup(slave.try_clone().unwrap());
+    let child = SpawnedChild::spawn_with_stdio(
+        &mut leader,
+        Stdio::null(),
+        Stdio::from(slave.try_clone().unwrap()),
+    );
+    drop(leader);
+    child.collect_with(
+        Some(Terminal { master, slave }),
+        Duration::from_secs(1),
+        |_| {},
+        on_timeout,
+    );
+}
+
 #[cfg(unix)]
 fn on_terminal_from(cmd: Command, columns: u16, stdin: Stdio) -> OnTerminal {
     run_on_terminal(
@@ -589,9 +629,14 @@ fn run_on_terminal(
     let child = SpawnedChild::spawn_with_stdio(&mut cmd, stdin, Stdio::from(child_end));
     // The command still holds the child's copy of its end. Dropping it leaves only `slave` open.
     drop(cmd);
-    let output = child.collect_with(Some(Terminal { master, slave }), timeout, |captured| {
-        on_drained(captured, &mut extra_writer);
-    });
+    let output = child.collect_with(
+        Some(Terminal { master, slave }),
+        timeout,
+        |captured| {
+            on_drained(captured, &mut extra_writer);
+        },
+        |_, _, _| {},
+    );
     OnTerminal {
         status: output.status,
         stdout: String::from_utf8(output.stdout)
