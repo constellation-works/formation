@@ -1,9 +1,10 @@
 Add a recommendation without changing the request's state or holder
 
-Usage: formation request advise [OPTIONS] --recommend <LABEL> --note <TEXT> <REQUEST>
+Usage: formation request advise [OPTIONS] --recommend <LABEL> --note <TEXT> <REQUEST> [ROOM]
 
 Arguments:
   <REQUEST>  Request identifier
+  [ROOM]     Room name or directory path
 
 Options:
       --recommend <LABEL>  Label of the option you recommend

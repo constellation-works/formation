@@ -41,7 +41,21 @@ enum Action {
 }
 
 pub(crate) fn run(env: Env, args: Watch, queue: &dyn Fn(&str) -> bool) -> ExitCode {
-    let env = env.with_mail_options(args.room, args.seat);
+    let positional_room = match &args.action {
+        Action::Add(value) => value.room_pos.clone(),
+        Action::Remove(value) => value.room_pos.clone(),
+        Action::Pause(value) => value.room_pos.clone(),
+        Action::Resume(value) => value.room_pos.clone(),
+        Action::List(value) => value.room_pos.clone(),
+        Action::Run(value) => value.room_pos.clone(),
+        Action::Stop(value) => value.room_pos.clone(),
+        Action::Check(value) => value.room_pos.clone(),
+        Action::Wait(value) => value.room_pos.clone(),
+    };
+    if super::duplicate_room(&args.room, &positional_room) {
+        return ExitCode::from(2);
+    }
+    let env = env.with_mail_options(args.room.or(positional_room), args.seat);
     match args.action {
         Action::Add(args) => add::run(&env, args),
         Action::Remove(args) => remove::run(&env, args),

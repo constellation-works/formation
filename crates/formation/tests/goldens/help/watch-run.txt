@@ -1,6 +1,9 @@
 Read the room's watches, or wait as a standby while another reader holds the lease
 
-Usage: formation watch run [OPTIONS]
+Usage: formation watch run [OPTIONS] [ROOM]
+
+Arguments:
+  [ROOM]  Room name or directory path
 
 Options:
       --room <NAME|PATH>  Room name or directory path (default: $FORMATION_ROOM or session file)

@@ -1,6 +1,9 @@
 List this seat's most recent sends and their delivery state
 
-Usage: formation mail sent [OPTIONS]
+Usage: formation mail sent [OPTIONS] [ROOM]
+
+Arguments:
+  [ROOM]  Room name or directory path
 
 Options:
       --limit <LIMIT>     Maximum number of envelopes to list (positive) [default: 32]

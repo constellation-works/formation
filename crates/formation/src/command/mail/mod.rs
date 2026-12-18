@@ -44,9 +44,22 @@ enum Action {
 }
 
 pub(crate) fn run(env: Env, args: Mail, queue: &dyn Fn(&str) -> bool) -> ExitCode {
-    let explicit_room = args.room.is_some();
     let mode = output::resolve_mode(args.json);
-    let env = env.with_mail_options(args.room, args.seat);
+    let positional_room = match &args.action {
+        Action::Join(value) => value.room_pos.clone(),
+        Action::Who(value) => value.room_pos.clone(),
+        Action::Send(value) => value.room_pos.clone(),
+        Action::Inbox(value) => value.room_pos.clone(),
+        Action::Sent(value) => value.room_pos.clone(),
+        Action::Log(value) => value.room_pos.clone(),
+        Action::Show(value) => value.room_pos.clone(),
+        Action::Ack(value) => value.room_pos.clone(),
+    };
+    if super::duplicate_room(&args.room, &positional_room) {
+        return ExitCode::from(2);
+    }
+    let explicit_room = args.room.is_some() || positional_room.is_some();
+    let env = env.with_mail_options(args.room.or(positional_room), args.seat);
     match args.action {
         Action::Join(args) => join::run(env, explicit_room, args, mode),
         Action::Who(_) => who::run(&env, mode),

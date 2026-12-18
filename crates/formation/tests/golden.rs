@@ -231,6 +231,13 @@ fn completions_name_every_command_for_each_shell() {
         assert!(result.status.success(), "{shell}: {:?}", result.stderr);
         assert!(result.stderr.is_empty(), "{shell}: {:?}", result.stderr);
         let script = std::str::from_utf8(&result.stdout).unwrap();
+        assert!(
+            script.contains(if shell == "fish" { "-l room" } else { "--room" }),
+            "{shell}: missing room option"
+        );
+        if shell == "zsh" {
+            assert!(script.contains("::room_pos -- Room name or directory path"));
+        }
         for command in COMMANDS {
             let form = match shell {
                 "bash" => format!("formation,{command})"),
@@ -4622,4 +4629,136 @@ fn procedure_commands_status_and_controlled_close_output() {
             .len(),
         2
     );
+}
+
+#[test]
+fn room_positionals_and_conflicts_cover_room_scoped_parsers() {
+    let cases: &[&[&str]] = &[
+        &["status", "trial"],
+        &["roster", "show", "trial"],
+        &["roster", "apply", "trial"],
+        &["roster", "close", "trial"],
+        &["house", "load", "trial"],
+        &["card", "set", "chief", "trial"],
+        &["card", "show", "chief", "trial"],
+        &["mail", "join", "chief", "trial"],
+        &["mail", "who", "trial"],
+        &[
+            "mail", "send", "chief", "trial", "--id", "id", "--body", "body",
+        ],
+        &["mail", "inbox", "trial"],
+        &["mail", "sent", "trial"],
+        &["mail", "log", "trial"],
+        &["mail", "show", "42", "trial"],
+        &["mail", "ack", "42", "trial"],
+        &["watch", "add", "ci", "trial", "--", "true"],
+        &["watch", "remove", "ci", "trial"],
+        &["watch", "pause", "ci", "trial"],
+        &["watch", "resume", "ci", "trial"],
+        &["watch", "list", "trial"],
+        &["watch", "run", "trial"],
+        &["watch", "stop", "trial"],
+        &["watch", "check", "trial", "--", "true"],
+        &[
+            "watch",
+            "wait",
+            "trial",
+            "--probe",
+            "ci=true",
+            "--timeout",
+            "0",
+        ],
+        &[
+            "grant", "add", "trial", "--to", "chief", "--class", "design",
+        ],
+        &[
+            "grant", "withhold", "trial", "--to", "chief", "--class", "design",
+        ],
+        &["grant", "revoke", "1", "trial"],
+        &["grant", "load", "trial"],
+        &["grant", "list", "trial"],
+        &[
+            "grant", "check", "trial", "--seat", "chief", "--class", "design",
+        ],
+        &["rule", "list", "trial"],
+        &["rule", "show", "id", "trial"],
+        &[
+            "request",
+            "open",
+            "trial",
+            "--class",
+            "design",
+            "--record",
+            "r",
+            "--ask",
+            "a",
+            "--option",
+            "a: yes",
+            "--recommend",
+            "a",
+        ],
+        &[
+            "request",
+            "advise",
+            "id",
+            "trial",
+            "--recommend",
+            "a",
+            "--note",
+            "n",
+        ],
+        &["request", "settle", "id", "trial", "--option", "a"],
+        &["request", "reopen", "id", "trial"],
+        &["request", "carry", "trial", "--from", "old"],
+        &["request", "pass", "id", "trial"],
+        &["request", "list", "trial"],
+        &["request", "show", "id", "trial"],
+        &["procedure", "list", "trial"],
+        &["procedure", "show", "chief", "trial"],
+        &[
+            "procedure",
+            "report",
+            "step",
+            "trial",
+            "--evidence-ref",
+            "ref",
+        ],
+        &["procedure", "verify", "step", "trial", "--reader"],
+        &["procedure", "block", "step", "trial", "--reason", "reason"],
+        &["procedure", "waive", "step", "trial", "--reason", "reason"],
+        &[
+            "procedure",
+            "handoff",
+            "trial",
+            "--handoff-owner",
+            "chief",
+            "--handoff-reason",
+            "reason",
+            "--unresolved",
+            "chief/step",
+            "--next-action",
+            "finish",
+        ],
+    ];
+    for &args in cases {
+        let out = run(args, b"");
+        assert_ne!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        let insert = args
+            .iter()
+            .position(|arg| *arg == "--")
+            .unwrap_or(args.len());
+        let mut duplicate = args.to_vec();
+        duplicate.splice(insert..insert, ["--room", "trial"]);
+        let out = run(&duplicate, b"");
+        assert_eq!(out.status.code(), Some(2), "{duplicate:?}: {out:?}");
+        if matches!(
+            args[0],
+            "card" | "mail" | "watch" | "grant" | "rule" | "request" | "procedure"
+        ) {
+            let mut parent = args.to_vec();
+            parent.splice(1..1, ["--room", "trial"]);
+            let out = run(&parent, b"");
+            assert_eq!(out.status.code(), Some(2), "{parent:?}: {out:?}");
+        }
+    }
 }

@@ -26,6 +26,9 @@ pub(super) struct Settle {
     /// Where the admiral gave the answer (required with --admiral).
     #[arg(long, requires = "admiral", value_name = "TEXT")]
     source: Option<String>,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(

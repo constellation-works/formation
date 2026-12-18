@@ -1,10 +1,13 @@
 Verify a duty: review another seat's duty, or ask the step's registered reader
 
-Usage: formation procedure verify [OPTIONS] <STEP>
+Usage: formation procedure verify [OPTIONS] <STEP> [ROOM]
 
 Arguments:
   <STEP>
           Step name, as `formation procedure list` prints it
+
+  [ROOM]
+          Room name or directory path
 
 Options:
       --room <NAME|PATH>

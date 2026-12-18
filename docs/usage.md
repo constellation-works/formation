@@ -62,6 +62,19 @@ watch -n 5 formation status   # keep it open in a pane
 
 When exactly one active, readable room exists on your machine and no room is unreadable, terminal commands for status, mail, cards, requests and grants find it on their own. Otherwise pass `--room <name>` or set `FORMATION_ROOM`. Run `formation roster list` to list active and closed rooms. Use `formation roster show <room>` to inspect its planned seats and presence; text shows each seat's ordered, deduplicated assigned workspaces, and JSON carries them in `workspaces` while retaining `workspace` as the primary assignment.
 
+Room-scoped commands accept a trailing room name or path after their existing positional operands,
+for example `formation mail inbox g-21`, `formation mail show 42 g-21`,
+`formation mail send captain g-21 --id note-1 --body ready`, and
+`formation watch add ci g-21 -- ./check.sh`. The room precedes `--`; everything after it is
+literal command input. `--room NAME|PATH` remains available, but cannot be combined with a
+positional room. `formation roster apply ROOM` requires one explicit room (or `--room NAME|PATH`),
+even in a joined session or with `FORMATION_ROOM`; `roster show` accepts either or neither.
+A single positional to `formation mail join` is always the seat: to discover the seat while
+selecting a room use `formation mail join --room g-21`. A named seat can use
+`formation mail join captain g-21`. `request carry --from SOURCE ROOM` selects the destination
+with ROOM; `--from` remains the source. Selection affects the invocation and does not change
+the session binding, except that `mail join` intentionally binds its session.
+
 ## Local inbox
 
 Seats talk through a mailbox per room on your machine. **Hooks** (client steps that run between turns) deliver mail into each agent chat, so agents rarely read it by hand.

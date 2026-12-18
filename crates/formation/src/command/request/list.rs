@@ -22,6 +22,9 @@ pub(super) struct List {
     /// Show only requests whose asker's chief is this seat.
     #[arg(long, value_name = "SEAT")]
     chief: Option<String>,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(env: &Env, args: List, format: output::RequestFormat) -> ExitCode {

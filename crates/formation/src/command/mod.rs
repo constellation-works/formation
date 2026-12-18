@@ -78,3 +78,17 @@ pub(crate) fn dispatch(
         Command::Request(args) => request::run(env, args, queue),
     }
 }
+
+/// Refuse selectors split across a parent global flag and its subcommand.
+fn duplicate_room(flag: &Option<String>, positional: &Option<String>) -> bool {
+    if flag.is_some() && positional.is_some() {
+        let _ = clap::Error::raw(
+            clap::error::ErrorKind::ArgumentConflict,
+            "ROOM cannot be used with --room",
+        )
+        .print();
+        true
+    } else {
+        false
+    }
+}

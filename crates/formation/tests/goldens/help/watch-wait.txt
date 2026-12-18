@@ -1,6 +1,9 @@
 Block until a caller-supplied probe returns new items or a read failure
 
-Usage: formation watch wait [OPTIONS] --probe <NAME=COMMAND>
+Usage: formation watch wait [OPTIONS] --probe <NAME=COMMAND> [ROOM]
+
+Arguments:
+  [ROOM]  Room name or directory path
 
 Options:
       --probe <NAME=COMMAND>  Probe to run as <name>=<command>; repeat for multiple probes

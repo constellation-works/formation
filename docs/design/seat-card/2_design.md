@@ -180,8 +180,8 @@ Formation has released version 2 of the roster format, and the format refuses un
 One noun with two verbs (STD-01@6 §R1). `card` is the resource; `set` writes a seat's filed lines and `show` returns one card by its seat (§R2).
 
 ```sh
-formation card set <seat> [--room <room>] [--json] < lines
-formation card show <seat> [--room <room>] [--json]
+formation card set <seat> [ROOM | --room <room>] [--json] < lines
+formation card show <seat> [ROOM | --room <room>] [--json]
 ```
 
 ### `card set`

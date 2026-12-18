@@ -1,9 +1,10 @@
 Overturn a settlement and return it to the admiral
 
-Usage: formation request reopen [OPTIONS] <REQUEST>
+Usage: formation request reopen [OPTIONS] <REQUEST> [ROOM]
 
 Arguments:
   <REQUEST>  Request identifier
+  [ROOM]     Room name or directory path
 
 Options:
       --admiral           Record the admiral's action from a joined seat (not needed at a terminal)

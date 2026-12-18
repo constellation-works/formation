@@ -23,6 +23,9 @@ pub(super) struct Send {
     /// Reply to a receipt from your mail log.
     #[arg(long = "re", value_name = "RECEIPT")]
     reply_to: Option<i64>,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(env: &Env, args: Send, queue: &dyn Fn(&str) -> bool, mode: Mode) -> ExitCode {

@@ -1,6 +1,9 @@
 Stop the room's reader and all its standbys
 
-Usage: formation watch stop [OPTIONS]
+Usage: formation watch stop [OPTIONS] [ROOM]
+
+Arguments:
+  [ROOM]  Room name or directory path
 
 Options:
       --room <NAME|PATH>  Room name or directory path (default: $FORMATION_ROOM or session file)

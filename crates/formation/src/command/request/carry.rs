@@ -14,6 +14,9 @@ pub(super) struct Carry {
     /// Source room name or path.
     #[arg(long, value_name = "ROOM")]
     from: String,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(env: &Env, args: Carry, format: output::RequestFormat) -> ExitCode {

@@ -9,6 +9,8 @@ Contents:
 
 Native channels stay first: use Claude session messages between Claude sessions and Codex collaboration tools inside a Codex tree. Use Formation mail for an edge that crosses providers, or when a headless script mails a seat.
 
+A single positional to `mail join` names the seat; use `--room` when omitting the seat, or `mail join <seat> <room>` when naming both.
+
 A seat with a cross-provider edge runs `formation mail join` once, beside its `scribe group join`. In a Claude Code or Codex session with an open Scribe group, `formation mail join` records the room and seat from Scribe so later calls and hooks need no flags. Pass `"$seat" --room "$room"` when Scribe is unavailable or outside a session, and `--as <seat>` when calling outside a joined session.
 
 `UserPromptSubmit` adds undelivered mail to the current turn. Hook delivery marks the envelope delivered. Use `formation mail inbox` and `formation mail ack "$receipt"` for a seat with no hook, such as a headless worker, or to read and acknowledge an envelope too large for the hook budget.
@@ -59,7 +61,7 @@ cannot confirm that it is the only active room. The refusal uses code `room_requ
 example: `room required: cannot confirm there is exactly one active room; active room: main;
 unreadable rooms: broken`.
 
-`--room` and `FORMATION_ROOM` select a room explicitly and bypass discovery, so an unreadable
+A trailing `ROOM`, `--room`, and `FORMATION_ROOM` select a room explicitly and bypass discovery, so an unreadable
 unrelated candidate does not prevent using the selected room. They take precedence over automatic
 selection. A session keeps the room from its join, and `--as <seat>` still requires a room.
 The active-room scan reads rooms without creating files.

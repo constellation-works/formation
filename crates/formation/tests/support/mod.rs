@@ -139,7 +139,8 @@ impl SpawnedChild {
         Self::spawn_with_stdio(cmd, Stdio::null(), Stdio::from(stdout))
     }
 
-    fn spawn_with_stdin(cmd: &mut Command, stdin: Stdio) -> Self {
+    #[allow(dead_code, reason = "only roster parser tests keep stdin open")]
+    pub(crate) fn spawn_with_stdin(cmd: &mut Command, stdin: Stdio) -> Self {
         Self::spawn_with_stdio(cmd, stdin, Stdio::piped())
     }
 

@@ -1,6 +1,9 @@
 Check whether a seat may settle an authority class in a workspace
 
-Usage: formation grant check [OPTIONS] --seat <SEAT> --class <CLASS>
+Usage: formation grant check [OPTIONS] --seat <SEAT> --class <CLASS> [ROOM]
+
+Arguments:
+  [ROOM]  Room name or directory path
 
 Options:
       --room <NAME|PATH>           Room name or directory path (default: $FORMATION_ROOM or session file)

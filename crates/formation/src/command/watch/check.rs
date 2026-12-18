@@ -20,6 +20,9 @@ run past the limit exit 1 with the reason on stderr.
 Examples:
   formation watch check -- ./scripts/ci-read.sh owner/name main")]
 pub(super) struct Check {
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    pub(super) room_pos: Option<String>,
     /// Command to run through `sh -c` from the current directory.
     #[arg(last = true, required = true, value_name = "COMMAND")]
     command: Vec<String>,

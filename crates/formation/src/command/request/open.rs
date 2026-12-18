@@ -41,6 +41,9 @@ pub(super) struct Open {
     /// refusal prints.
     #[arg(long, value_name = "REQUEST")]
     after: Option<String>,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(

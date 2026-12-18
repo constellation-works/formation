@@ -12,6 +12,9 @@ use crate::output::{self, Mode};
 pub(super) struct Show {
     /// Durable receipt number.
     receipt: i64,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(env: &Env, args: Show, mode: Mode) -> ExitCode {
