@@ -1581,6 +1581,10 @@ fn house_check_and_load_accept_version_three_toml_and_json() {
     assert_eq!(loaded["version"], 3);
     assert_eq!(loaded["procedure_steps"], 2);
     assert_eq!(loaded["procedures"], 2);
+    assert_eq!(loaded["replaced"], 0);
+    assert_eq!(loaded["rules_replaced"], 0);
+    assert_eq!(loaded["procedure_steps_replaced"], 0);
+    assert_eq!(loaded["procedures_replaced"], 0);
     assert_eq!(loaded["unchanged"], false);
 
     // Reloading identical JSON catalog is unchanged.
@@ -1618,4 +1622,20 @@ fn house_check_and_load_accept_version_three_toml_and_json() {
     assert!(reload.status.success());
     let reloaded: Value = serde_json::from_slice(&reload.stdout).unwrap();
     assert_eq!(reloaded["unchanged"], true);
+    assert_eq!(reloaded["replaced"], 0);
+    assert_eq!(reloaded["rules_replaced"], 0);
+    assert_eq!(reloaded["procedure_steps_replaced"], 0);
+    assert_eq!(reloaded["procedures_replaced"], 0);
+
+    // Changing the v3 procedure catalog reports both previous section lengths.
+    let mut changed_v3 = json_v3;
+    changed_v3["procedure_steps"][0]["instructions"] = json!("Inspect and report.");
+    let changed_out = house_load(&root, &room, &changed_v3);
+    assert!(changed_out.status.success());
+    let changed: Value = serde_json::from_slice(&changed_out.stdout).unwrap();
+    assert_eq!(changed["unchanged"], false);
+    assert_eq!(changed["replaced"], 0);
+    assert_eq!(changed["rules_replaced"], 0);
+    assert_eq!(changed["procedure_steps_replaced"], 2);
+    assert_eq!(changed["procedures_replaced"], 2);
 }
