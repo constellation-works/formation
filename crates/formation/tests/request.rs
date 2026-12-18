@@ -947,6 +947,79 @@ fn admiral_answers_and_overturns_delegated_settlements() {
     assert_eq!(listed[0]["overturned"][0]["seat"], CHIEF);
     room.assert_mail(CHIEF, "admiral", id2);
     room.assert_mail(CAPTAIN, "admiral", id2);
+    let boundary = reopened["overturned"][0]["at"].as_str().unwrap();
+    let at_boundary = room.json(None, &["list", "--settled-by", CHIEF, "--since", boundary]);
+    assert_eq!(at_boundary.as_array().unwrap().len(), 1);
+    assert_eq!(at_boundary[0]["id"], id2);
+    assert_eq!(
+        room.json(
+            None,
+            &["list", "--settled-by", CAPTAIN, "--since", boundary]
+        ),
+        json!([])
+    );
+    assert_eq!(
+        room.json(
+            None,
+            &[
+                "list",
+                "--settled-by",
+                CHIEF,
+                "--since",
+                "9999-01-01T00:00:00Z"
+            ]
+        ),
+        json!([])
+    );
+    let settled_again = room.json(
+        Some(CHIEF),
+        &[
+            "settle",
+            id2,
+            "--option",
+            "b",
+            "--admiral",
+            "--source",
+            "operator chat",
+        ],
+    );
+    let prior = room.json(None, &["list", "--settled-by", CHIEF, "--since", boundary]);
+    assert_eq!(prior.as_array().unwrap().len(), 1);
+    assert_eq!(prior[0]["id"], id2);
+    for seat in [CHIEF, "admiral"] {
+        assert_eq!(
+            room.json(
+                None,
+                &[
+                    "list",
+                    "--settled-by",
+                    seat,
+                    "--since",
+                    "9999-01-01T00:00:00Z"
+                ]
+            ),
+            json!([])
+        );
+    }
+    let current = settled_again["settlement"]["at"].as_str().unwrap();
+    let current_list = room.json(
+        None,
+        &["list", "--settled-by", "admiral", "--since", current],
+    );
+    assert!(
+        current_list
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == id2)
+    );
+    assert_eq!(
+        room.json(
+            None,
+            &["list", "--waiting", "admiral", "--settled-by", CHIEF]
+        ),
+        json!([])
+    );
 }
 
 #[test]
