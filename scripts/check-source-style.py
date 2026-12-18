@@ -2,7 +2,7 @@
 """The STD-12 source-style checks that stable rustfmt cannot make.
 
 Run through scripts/check-source-style.sh (R12, R13, R16, R19, R21, R22, R26, R27) and
-scripts/check-singular-names.sh (R1); each passes its mode as the first
+python3 -I scripts/check-source-style.py names (R1); each passes its mode as the first
 argument. Every tracked or new `.rs` file is read, apart from a file whose
 leading comment block says `@generated`, which STD-12 exempts. Each breach is
 printed as file:line: rule: message, and any breach exits 1.
