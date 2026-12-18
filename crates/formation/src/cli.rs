@@ -21,54 +21,24 @@ pub(crate) fn root() -> clap::Command {
     command.help_template(template)
 }
 
-/// Render grouped root help from clap's assembled command tree and its root summaries.
+/// Render grouped root help from clap's assembled command tree.
+///
+/// Each section lists command names; the description for a name is read from
+/// that subcommand's clap declaration (`get_about`), so the root list cannot
+/// drift from `Command` or attach a summary to the wrong command by position.
 fn root_help_template(command: &clap::Command) -> String {
     const SECTIONS: [(&str, &[&str]); 4] = [
-        (
-            "Shift",
-            &[
-                "Show room status",
-                "Inspect and manage shift rosters",
-                "File and read seat cards",
-                "Track startup and closing duties",
-            ],
-        ),
-        (
-            "Communication",
-            &[
-                "Exchange seat messages",
-                "Manage watches and monitor changes",
-                "Deliver unread mail to agent sessions",
-            ],
-        ),
-        (
-            "Authority",
-            &[
-                "Manage delegated authority",
-                "Validate and load the house catalog",
-                "Inspect standing rules",
-                "Route and settle decision requests",
-            ],
-        ),
-        (
-            "Setup and help",
-            &[
-                "Install skills and hooks",
-                "Update Formation, skills and hooks",
-                "Generate shell completions",
-                "Show command help",
-            ],
-        ),
+        ("Shift", &["status", "roster", "card", "procedure"]),
+        ("Communication", &["mail", "watch", "hook"]),
+        ("Authority", &["grant", "house", "rule", "request"]),
+        ("Setup and help", &["init", "update", "completions", "help"]),
     ];
 
     let commands: Vec<_> = command
         .get_subcommands()
         .filter(|subcommand| !subcommand.is_hide_set())
         .collect();
-    let section_count = SECTIONS
-        .iter()
-        .map(|(_, descriptions)| descriptions.len())
-        .sum::<usize>();
+    let section_count = SECTIONS.iter().map(|(_, names)| names.len()).sum::<usize>();
     assert_eq!(
         section_count,
         commands.len(),
@@ -79,14 +49,25 @@ fn root_help_template(command: &clap::Command) -> String {
         .map(|subcommand| subcommand.get_name().len())
         .max()
         .unwrap_or_default();
-    let mut offset = 0;
     let sections = SECTIONS
         .iter()
-        .map(|(heading, descriptions)| {
-            let rows = &commands[offset..offset + descriptions.len()];
-            offset += descriptions.len();
+        .map(|(heading, names)| {
             let mut section = format!("{heading}:");
-            for (subcommand, about) in rows.iter().zip(*descriptions) {
+            for name in *names {
+                let subcommand = commands
+                    .iter()
+                    .find(|subcommand| subcommand.get_name() == *name)
+                    .unwrap_or_else(|| {
+                        panic!("root help section {heading} names unknown command {name}")
+                    });
+                let about = subcommand.get_about().map(|about| about.to_string());
+                let about = about.unwrap_or_else(|| {
+                    panic!("root help command {name} has no clap about description")
+                });
+                assert!(
+                    !about.is_empty(),
+                    "root help command {name} has no clap about description"
+                );
                 section.push_str(&format!(
                     "\n  {:<name_width$}  {about}",
                     subcommand.get_name()
@@ -95,7 +76,15 @@ fn root_help_template(command: &clap::Command) -> String {
             section
         })
         .collect::<Vec<_>>();
-    debug_assert_eq!(offset, commands.len());
+    for subcommand in &commands {
+        assert!(
+            SECTIONS
+                .iter()
+                .any(|(_, names)| names.contains(&subcommand.get_name())),
+            "root help sections must include visible command {}",
+            subcommand.get_name()
+        );
+    }
 
     format!(
         "{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{}\n\nOptions:\n{{options}}\n",
