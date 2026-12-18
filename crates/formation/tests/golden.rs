@@ -179,6 +179,35 @@ fn help_and_roster_output() {
     }
 }
 
+#[test]
+fn root_help_aliases_and_usage_errors() {
+    let expected = run(&["--help"], EXAMPLE);
+    assert!(expected.status.success());
+    assert!(expected.stderr.is_empty());
+    for args in [["-h"], ["help"]] {
+        let result = run(&args, EXAMPLE);
+        assert!(result.status.success(), "{args:?}: {:?}", result.stderr);
+        assert_eq!(result.stdout, expected.stdout, "{args:?}");
+        assert_eq!(result.stderr, expected.stderr, "{args:?}");
+    }
+
+    let bare = run(&[], EXAMPLE);
+    assert_eq!(bare.status.code(), Some(2));
+    assert!(bare.stdout.is_empty());
+    assert_eq!(bare.stderr, expected.stdout);
+
+    for command in ["not-a-command", "Shift"] {
+        let result = run(&[command], EXAMPLE);
+        assert_eq!(
+            result.status.code(),
+            Some(2),
+            "{command}: {:?}",
+            result.stderr
+        );
+        assert!(result.stdout.is_empty(), "{command}: {:?}", result.stdout);
+    }
+}
+
 /// Each shell's script names every top-level command, in the form that shell uses for one.
 #[test]
 fn completions_name_every_command_for_each_shell() {
