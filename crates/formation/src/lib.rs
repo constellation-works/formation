@@ -44,7 +44,7 @@ pub fn run(env: formation_core::Env) -> ExitCode {
     if room_options > 1 {
         clap::Error::raw(
             clap::error::ErrorKind::ArgumentConflict,
-            "--room cannot be used multiple times",
+            "--room cannot be used multiple times\n",
         )
         .exit();
     }
