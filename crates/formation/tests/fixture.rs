@@ -12,7 +12,8 @@
 mod support;
 
 use cw_testkit::TempRoot;
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use support::SpawnedChild;
@@ -164,4 +165,117 @@ fn output_over_the_capture_limit_names_its_stream_and_cleans_up_within_a_bound()
         );
         assert_child_reaped(pid);
     }
+}
+
+#[test]
+fn terminal_capture_collects_remaining_writer_output_after_leader_exits() {
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", "printf 'leader\\n'"]);
+    let mut wrote = false;
+    let start = Instant::now();
+    let output =
+        support::on_terminal_with_extra_writer(cmd, Duration::from_secs(5), |captured, extra| {
+            if !wrote {
+                wrote = true;
+                extra
+                    .as_mut()
+                    .unwrap()
+                    .write_all(b"remaining-writer\n")
+                    .unwrap();
+            } else if captured
+                .windows(b"remaining-writer".len())
+                .any(|window| window == b"remaining-writer")
+            {
+                // Close only after the collector has read the late output, so macOS cannot
+                // discard unread bytes when the last child-side descriptor closes.
+                extra.take();
+            }
+        });
+    assert!(output.status.success(), "{:?}", output.status);
+    assert_eq!(output.stdout, "leader\nremaining-writer\n");
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "terminal capture took too long: {:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn terminal_capture_fails_boundedly_when_a_remaining_writer_holds_stdout_open() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let leader_guard = ProcessGuard::new(root.path().join("leader.pid"));
+    let writer_guard = ProcessGuard::new(root.path().join("writer.pid"));
+    let (stop_read, stop_write) = std::io::pipe().unwrap();
+    let writer_script = format!(
+        "import os, sys\n{}\nrecord_identity(os.environ['WRITER_PIDFILE'])\nready = int(os.environ['READY_FD'])\nos.write(ready, b'1')\nos.close(ready)\nsys.stdin.read(1)\n",
+        support::process_guard::RECORD_IDENTITY_PY
+    );
+    let leader_script = format!(
+        "import os, subprocess, sys\n{}\nrecord_identity(os.environ['LEADER_PIDFILE'])\nr, w = os.pipe()\nenv = dict(os.environ, READY_FD=str(w))\nsubprocess.Popen([sys.executable, '-I', '-S', '-c', os.environ['WRITER_SCRIPT']], env=env, pass_fds=(w,))\nos.close(w)\nassert os.read(r, 1) == b'1'\nos.close(r)\nsys.stdout.write('leader\\n')\nsys.stdout.flush()\n",
+        support::process_guard::RECORD_IDENTITY_PY
+    );
+    let mut cmd = Command::new(support::process_guard::python3());
+    cmd.args(["-I", "-S", "-c", &leader_script])
+        .env("LEADER_PIDFILE", leader_guard.path())
+        .env("WRITER_PIDFILE", writer_guard.path())
+        .env("WRITER_SCRIPT", &writer_script);
+    let start = Instant::now();
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        support::on_terminal_with_timeout(cmd, Stdio::from(stop_read), Duration::from_secs(1))
+    }));
+    let Err(failure) = failure else {
+        panic!("open remaining writer must fail boundedly instead of truncating");
+    };
+    let message = panic_message(failure.as_ref());
+    assert!(
+        message.contains("child or output did not finish within"),
+        "unexpected timeout failure: {message}"
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "timeout failure was not bounded: {:?}",
+        start.elapsed()
+    );
+    assert!(leader_guard.exited_within(Duration::from_secs(5)));
+    assert_eq!(writer_guard.state(), ProcessState::Running);
+    drop(stop_write);
+    assert!(writer_guard.exited_within(Duration::from_secs(5)));
+}
+
+#[test]
+fn terminal_capture_retains_stdout_for_ordinary_exiting_children() {
+    let start = Instant::now();
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", "printf 'first line\\nsecond line\\n'"]);
+    let output = support::on_terminal(cmd);
+    assert!(output.status.success(), "{:?}", output.status);
+    assert_eq!(output.stdout, "first line\nsecond line\n");
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+
+    let mut empty_cmd = Command::new("sh");
+    empty_cmd.args(["-c", "exit 0"]);
+    let empty = support::on_terminal(empty_cmd);
+    assert!(empty.status.success(), "{:?}", empty.status);
+    assert!(empty.stdout.is_empty(), "{:?}", empty.stdout);
+    assert!(empty.stderr.is_empty(), "{:?}", empty.stderr);
+
+    let mut multi_chunk = Command::new(support::process_guard::python3());
+    multi_chunk.args([
+        "-I",
+        "-S",
+        "-c",
+        "import sys; sys.stdout.write(''.join(f'row-{i:04}\\n' for i in range(1500)))",
+    ]);
+    let large = support::on_terminal(multi_chunk);
+    assert!(large.status.success(), "{:?}", large.status);
+    assert_eq!(large.stdout.lines().count(), 1500);
+    assert!(large.stdout.starts_with("row-0000\n"));
+    assert!(large.stdout.ends_with("row-1499\n"));
+    assert!(large.stderr.is_empty(), "{:?}", large.stderr);
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "ordinary terminal captures were not bounded: {:?}",
+        start.elapsed()
+    );
 }
