@@ -51,6 +51,19 @@ fn run(args: &[&str], input: &[u8]) -> Output {
     child.wait_with_output().unwrap()
 }
 
+/// Run a help-only command without a stdin payload.
+///
+/// Help exits without reading stdin, so the child starts with stdin closed:
+/// an early exit cannot fail the collection with `BrokenPipe`. The child is
+/// owned through the panic-safe [`SpawnedChild`] guard with a wall-clock
+/// deadline (STD-03 §R18, §R22).
+fn run_help(args: &[&str]) -> Output {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.args(args);
+    SpawnedChild::spawn(&mut cmd).wait_within(support::CHILD_DEADLINE)
+}
+
 fn run_with_format(args: &[&str], input: &[u8], format: &str) -> Output {
     let root = TempRoot::new("FORMATION").unwrap();
     let mut child = root
@@ -181,23 +194,23 @@ fn help_and_roster_output() {
 
 #[test]
 fn root_help_aliases_and_usage_errors() {
-    let expected = run(&["--help"], EXAMPLE);
+    let expected = run_help(&["--help"]);
     assert!(expected.status.success());
     assert!(expected.stderr.is_empty());
     for args in [["-h"], ["help"]] {
-        let result = run(&args, EXAMPLE);
+        let result = run_help(&args);
         assert!(result.status.success(), "{args:?}: {:?}", result.stderr);
         assert_eq!(result.stdout, expected.stdout, "{args:?}");
         assert_eq!(result.stderr, expected.stderr, "{args:?}");
     }
 
-    let bare = run(&[], EXAMPLE);
+    let bare = run_help(&[]);
     assert_eq!(bare.status.code(), Some(2));
     assert!(bare.stdout.is_empty());
     assert_eq!(bare.stderr, expected.stdout);
 
     for command in ["not-a-command", "Shift"] {
-        let result = run(&[command], EXAMPLE);
+        let result = run_help(&[command]);
         assert_eq!(
             result.status.code(),
             Some(2),
@@ -210,6 +223,10 @@ fn root_help_aliases_and_usage_errors() {
 
 /// Root help names each visible command and repeats that subcommand's own
 /// `--help` description, so a positional mix-up or a diverged summary fails.
+///
+/// The overlapping `--help` outputs reuse the captures `help_and_roster_output`
+/// already pins (STD-04 §R31); only the distinct `help help` invocation runs
+/// here, through the input-free bounded guard.
 #[test]
 fn root_help_descriptions_match_subcommand_about() {
     const COMMANDS: [&str; 15] = [
@@ -229,9 +246,9 @@ fn root_help_descriptions_match_subcommand_about() {
         "completions",
         "help",
     ];
-    let root = run(&["--help"], EXAMPLE);
-    assert!(root.status.success(), "{:?}", root.stderr);
-    let root_text = std::str::from_utf8(&root.stdout).unwrap();
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    // `help_and_roster_output` pins this capture to live `--help`.
+    let root_text = std::fs::read_to_string(goldens.dir().join("help/root.txt")).unwrap();
     let body = root_text.split("Options:").next().unwrap();
     let mut entries = Vec::new();
     for line in body.lines() {
@@ -250,19 +267,22 @@ fn root_help_descriptions_match_subcommand_about() {
     let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, COMMANDS);
     for (name, about) in &entries {
-        let args: &[&str] = if name == "help" {
-            &["help", "help"]
+        let first = if name == "help" {
+            let help = run_help(&["help", "help"]);
+            assert!(help.status.success(), "{name}: {:?}", help.stderr);
+            assert!(help.stderr.is_empty(), "{name}: {:?}", help.stderr);
+            std::str::from_utf8(&help.stdout)
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_owned()
         } else {
-            &[name.as_str(), "--help"]
+            // `help_and_roster_output` pins this capture to live `<name> --help`.
+            let path = format!("help/{name}.txt");
+            let text = std::fs::read_to_string(goldens.dir().join(&path)).unwrap();
+            text.lines().next().unwrap_or("").to_owned()
         };
-        let help = run(args, EXAMPLE);
-        assert!(help.status.success(), "{name}: {:?}", help.stderr);
-        let first = std::str::from_utf8(&help.stdout)
-            .unwrap()
-            .lines()
-            .next()
-            .unwrap_or("")
-            .to_owned();
         assert_eq!(&first, about, "{name}");
     }
 }
