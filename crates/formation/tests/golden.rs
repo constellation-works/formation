@@ -208,6 +208,65 @@ fn root_help_aliases_and_usage_errors() {
     }
 }
 
+/// Root help names each visible command and repeats that subcommand's own
+/// `--help` description, so a positional mix-up or a diverged summary fails.
+#[test]
+fn root_help_descriptions_match_subcommand_about() {
+    const COMMANDS: [&str; 15] = [
+        "status",
+        "roster",
+        "card",
+        "procedure",
+        "mail",
+        "watch",
+        "hook",
+        "grant",
+        "house",
+        "rule",
+        "request",
+        "init",
+        "update",
+        "completions",
+        "help",
+    ];
+    let root = run(&["--help"], EXAMPLE);
+    assert!(root.status.success(), "{:?}", root.stderr);
+    let root_text = std::str::from_utf8(&root.stdout).unwrap();
+    let body = root_text.split("Options:").next().unwrap();
+    let mut entries = Vec::new();
+    for line in body.lines() {
+        let Some(rest) = line.strip_prefix("  ") else {
+            continue;
+        };
+        if rest.trim().is_empty() || rest.ends_with(':') || rest.starts_with('-') {
+            continue;
+        }
+        let mut parts = rest.splitn(2, char::is_whitespace);
+        let name = parts.next().unwrap_or("").to_owned();
+        let about = parts.next().unwrap_or("").trim().to_owned();
+        assert!(!name.is_empty() && !about.is_empty(), "{line:?}");
+        entries.push((name, about));
+    }
+    let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, COMMANDS);
+    for (name, about) in &entries {
+        let args: &[&str] = if name == "help" {
+            &["help", "help"]
+        } else {
+            &[name.as_str(), "--help"]
+        };
+        let help = run(args, EXAMPLE);
+        assert!(help.status.success(), "{name}: {:?}", help.stderr);
+        let first = std::str::from_utf8(&help.stdout)
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap_or("")
+            .to_owned();
+        assert_eq!(&first, about, "{name}");
+    }
+}
+
 /// Each shell's script names every top-level command, in the form that shell uses for one.
 #[test]
 fn completions_name_every_command_for_each_shell() {
