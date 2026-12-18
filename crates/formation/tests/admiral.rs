@@ -312,93 +312,66 @@ fn positional_rooms_select_only_the_invocation() {
     assert!(bound.status.success(), "{bound:?}");
 
     let before = home.snapshot();
-    for args in [
-        vec![
-            "mail",
-            "--room",
-            "second",
-            "send",
-            "chief",
-            "--room=trial",
-            "--id",
-            "duplicate",
-            "--body",
-            "x",
-        ],
-        vec![
-            "mail",
-            "--room",
-            "second",
-            "send",
-            "chief",
-            "second",
-            "--id",
-            "duplicate",
-            "--body",
-            "x",
-        ],
-        vec![
-            "mail",
-            "send",
-            "chief",
-            "second",
-            "--room",
-            "second",
-            "--id",
-            "duplicate",
-            "--body",
-            "x",
-        ],
-        vec!["roster", "apply", "second", "--room", "second"],
-        vec!["roster", "show", "second", "--room", "second"],
+    for (args, expected) in [
+        (
+            vec![
+                "mail",
+                "--room",
+                "second",
+                "send",
+                "chief",
+                "--room=trial",
+                "--id",
+                "duplicate",
+                "--body",
+                "x",
+            ],
+            Some("--room cannot be used multiple times"),
+        ),
+        (
+            vec![
+                "mail",
+                "--room",
+                "second",
+                "send",
+                "chief",
+                "second",
+                "--id",
+                "duplicate",
+                "--body",
+                "x",
+            ],
+            Some("ROOM cannot be used with --room"),
+        ),
+        (
+            vec![
+                "mail",
+                "send",
+                "chief",
+                "second",
+                "--room",
+                "second",
+                "--id",
+                "duplicate",
+                "--body",
+                "x",
+            ],
+            None,
+        ),
+        (vec!["roster", "apply", "second", "--room", "second"], None),
+        (vec!["roster", "show", "second", "--room", "second"], None),
     ] {
         let mut command = home.command(Some(CHIEF));
         command.args(&args);
         let out = support::SpawnedChild::spawn(&mut command)
             .wait_within(std::time::Duration::from_secs(10));
         assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        if let Some(expected) = expected {
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert!(stderr.contains(expected), "{args:?}: {stderr:?}");
+            assert!(stderr.ends_with('\n'), "{args:?}: {stderr:?}");
+        }
     }
-
-    let assert_duplicate_room_error = |args: &[&str], expected: &str| {
-        let mut command = home.command(Some(CHIEF));
-        command.args(args);
-        let out = support::SpawnedChild::spawn(&mut command)
-            .wait_within(std::time::Duration::from_secs(10));
-        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
-        let stderr = String::from_utf8(out.stderr).unwrap();
-        assert!(stderr.contains(expected), "{args:?}: {stderr:?}");
-        assert!(stderr.ends_with('\n'), "{args:?}: {stderr:?}");
-    };
-    assert_duplicate_room_error(
-        &[
-            "mail",
-            "--room",
-            "second",
-            "send",
-            "chief",
-            "--room=trial",
-            "--id",
-            "duplicate",
-            "--body",
-            "x",
-        ],
-        "--room cannot be used multiple times",
-    );
-    assert_duplicate_room_error(
-        &[
-            "mail",
-            "--room",
-            "second",
-            "send",
-            "chief",
-            "second",
-            "--id",
-            "duplicate",
-            "--body",
-            "x",
-        ],
-        "ROOM cannot be used with --room",
-    );
     home.assert_unchanged(&before);
 }
 
