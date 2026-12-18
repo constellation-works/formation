@@ -1,9 +1,10 @@
 Print a seat's current card without joining the room
 
-Usage: formation card show [OPTIONS] <SEAT>
+Usage: formation card show [OPTIONS] <SEAT> [ROOM]
 
 Arguments:
   <SEAT>  Seat whose card to print
+  [ROOM]  Room name or directory path
 
 Options:
       --room <NAME|PATH>  Room name or directory path (defaults to the joined room or the sole active terminal room)

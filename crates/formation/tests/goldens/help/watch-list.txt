@@ -1,6 +1,9 @@
 List every watch in the room and whether anything reads the set
 
-Usage: formation watch list [OPTIONS]
+Usage: formation watch list [OPTIONS] [ROOM]
+
+Arguments:
+  [ROOM]  Room name or directory path
 
 Options:
       --json              Print a JSON document

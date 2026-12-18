@@ -447,7 +447,10 @@ fn resolve_admiral_room(env: &Env) -> Result<ResolvedRoom, Error> {
             unreadable.join(", ")
         ),
         (false, _, _) => {
-            let mut message = format!("multiple rooms are active: {}", active.join(", "));
+            let mut message = format!(
+                "multiple rooms are active: {}; pass ROOM or --room NAME|PATH",
+                active.join(", ")
+            );
             if !unreadable.is_empty() {
                 message.push_str(&format!("; unreadable rooms: {}", unreadable.join(", ")));
             }

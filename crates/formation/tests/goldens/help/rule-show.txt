@@ -1,9 +1,10 @@
 Print one rule's full record by identifier
 
-Usage: formation rule show [OPTIONS] <ID>
+Usage: formation rule show [OPTIONS] <ID> [ROOM]
 
 Arguments:
-  <ID>  Rule slug identifier
+  <ID>    Rule slug identifier
+  [ROOM]  Room name or directory path
 
 Options:
       --json              Print a JSON document

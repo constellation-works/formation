@@ -15,6 +15,9 @@ pub(super) struct Resume {
     /// Seat the watch mails (default: the calling seat).
     #[arg(long, value_name = "SEAT")]
     to: Option<String>,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(env: &Env, args: Resume) -> ExitCode {

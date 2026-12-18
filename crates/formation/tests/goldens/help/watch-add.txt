@@ -1,9 +1,10 @@
 Add a watch to the room's set, or replace the one with the same name and recipient
 
-Usage: formation watch add [OPTIONS] <NAME> -- <COMMAND>...
+Usage: formation watch add [OPTIONS] <NAME> [ROOM] -- <COMMAND>...
 
 Arguments:
   <NAME>        Watch name (1 to 32 lowercase ASCII letters, digits or hyphens)
+  [ROOM]        Room name or directory path
   <COMMAND>...  Command to run through `sh -c` from the current directory
 
 Options:

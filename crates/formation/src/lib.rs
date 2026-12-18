@@ -19,18 +19,34 @@ use command::common::codex_wake;
     reason = "the composition root reads the arguments and the wake children's variables once"
 )]
 pub fn run(env: formation_core::Env) -> ExitCode {
-    let matches = match cli::root().try_get_matches_from(std::env::args_os()) {
+    let argv: Vec<_> = std::env::args_os().collect();
+    let matches = match cli::root().try_get_matches_from(&argv) {
         Ok(matches) => matches,
-        Err(error)
-            if error.use_stderr()
-                && std::env::args_os().nth(1).is_some_and(|arg| arg == "hook") =>
-        {
+        Err(error) if error.use_stderr() && argv.get(1).is_some_and(|arg| arg == "hook") => {
             return output::hook_usage(&error);
         }
         Err(error) => error.exit(),
     };
     if matches.subcommand_name() == Some("completions") {
         return output::completions(&matches, &cli::completion_root());
+    }
+    // Clap propagates global options after validation, so one occurrence on each
+    // side of a subcommand otherwise silently replaces the first value.
+    let room_options = argv
+        .iter()
+        .skip(1)
+        .take_while(|arg| *arg != "--")
+        .filter(|arg| {
+            let bytes = arg.as_encoded_bytes();
+            bytes == b"--room" || bytes.starts_with(b"--room=")
+        })
+        .count();
+    if room_options > 1 {
+        clap::Error::raw(
+            clap::error::ErrorKind::ArgumentConflict,
+            "--room cannot be used multiple times",
+        )
+        .exit();
     }
     let args = match cli::Cli::from_arg_matches(&matches) {
         Ok(args) => args,

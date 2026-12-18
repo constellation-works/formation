@@ -30,11 +30,16 @@ pub(super) struct Close {
     json: bool,
     #[command(flatten)]
     handoff: HandoffArgs,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    room_pos: Option<String>,
 }
 
 pub(super) fn run(env: &Env, args: Close) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    let env = env.clone().with_mail_options(args.room, None);
+    let env = env
+        .clone()
+        .with_mail_options(args.room.or(args.room_pos), None);
     let cmd = match args.handoff.handoff() {
         Ok(None) => Command::Close,
         Ok(Some(handoff)) => Command::CloseIncomplete(handoff),

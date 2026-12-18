@@ -1,8 +1,9 @@
 Run a watch command once and print its items without changing the room
 
-Usage: formation watch check [OPTIONS] -- <COMMAND>...
+Usage: formation watch check [OPTIONS] [ROOM] -- <COMMAND>...
 
 Arguments:
+  [ROOM]        Room name or directory path
   <COMMAND>...  Command to run through `sh -c` from the current directory
 
 Options:

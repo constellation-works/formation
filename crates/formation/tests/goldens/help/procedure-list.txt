@@ -1,6 +1,10 @@
 List every rostered seat's startup and closing duties, one row per duty
 
-Usage: formation procedure list [OPTIONS]
+Usage: formation procedure list [OPTIONS] [ROOM]
+
+Arguments:
+  [ROOM]
+          Room name or directory path
 
 Options:
       --room <NAME|PATH>

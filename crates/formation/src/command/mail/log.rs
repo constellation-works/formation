@@ -31,6 +31,9 @@ pub(super) struct Log {
     /// Group envelopes linked by a reply or a request.
     #[arg(long)]
     threads: bool,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(env: &Env, args: Log, mode: Mode) -> ExitCode {

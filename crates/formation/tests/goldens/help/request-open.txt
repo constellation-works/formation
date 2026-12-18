@@ -1,6 +1,9 @@
 Open a request and send it to your parent
 
-Usage: formation request open [OPTIONS] --class <CLASS> --record <POINTER> --ask <TEXT> --option <LABEL: TEXT> --recommend <LABEL>
+Usage: formation request open [OPTIONS] --class <CLASS> --record <POINTER> --ask <TEXT> --option <LABEL: TEXT> --recommend <LABEL> [ROOM]
+
+Arguments:
+  [ROOM]  Room name or directory path
 
 Options:
       --class <CLASS>          Authority class from the catalog

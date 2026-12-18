@@ -188,6 +188,10 @@ fn ambiguous_and_missing_active_rooms_are_named_in_room_required_refusals() {
     terminal_refused(&ambiguous, "room_required");
     let message = &ambiguous.stderr;
     assert!(message.contains("multiple rooms are active"), "{message}");
+    assert!(
+        message.contains("pass ROOM or --room NAME|PATH"),
+        "{message}"
+    );
     assert!(message.contains("trial"), "{message}");
     assert!(message.contains("second"), "{message}");
     home.assert_unchanged(&before);
@@ -231,6 +235,177 @@ fn explicit_room_options_precede_the_default_and_named_seats_still_need_a_room()
     let named = home.terminal_default(None, &["--as", "chief", "inbox"]);
     terminal_refused(&named, "room_required");
     assert!(named.stderr.contains("pass --room"));
+}
+
+#[test]
+fn positional_rooms_select_only_the_invocation() {
+    let home = Home::new();
+    home.apply_roster("trial");
+    assert!(
+        home.piped(Some("second-chief"), &["join", "chief", "second"])
+            .status
+            .success()
+    );
+    home.apply_roster("second");
+    let prefixed = home.piped(Some("prefixed"), &["join", "g-21", "--room", "second"]);
+    assert!(prefixed.status.success(), "{prefixed:?}");
+    let who = home.piped(Some("prefixed"), &["who", "second", "--json"]);
+    assert!(String::from_utf8(who.stdout).unwrap().contains("g-21"));
+    let sent = home.send_to_admiral("second-chief", "second", "second-msg", "Second room.");
+    assert!(
+        home.piped(Some("second-captain"), &["join", "captain", "second"])
+            .status
+            .success()
+    );
+    let send = home.piped(
+        Some("second-chief"),
+        &[
+            "send", "captain", "--id", "direct", "second", "--body", "hello",
+        ],
+    );
+    assert!(send.status.success(), "{send:?}");
+    let inbox = home.piped(Some("second-captain"), &["inbox", "second", "--json"]);
+    let messages: serde_json::Value = serde_json::from_slice(&inbox.stdout).unwrap();
+    assert_eq!(messages["messages"][0]["body"], "hello");
+    let mut watch_command = home.command(Some("second-chief"));
+    watch_command.args([
+        "watch", "add", "ci", "second", "--", "printf", "--room", "--room",
+    ]);
+    let watch = support::SpawnedChild::spawn(&mut watch_command)
+        .wait_within(std::time::Duration::from_secs(10));
+    assert!(watch.status.success(), "{watch:?}");
+    let list = home.terminal_cmd(None, &["watch", "list", "second", "--json"]);
+    assert!(list.stdout.contains("--room"), "{}", list.stdout);
+
+    for command in [
+        vec!["mail", "inbox"],
+        vec!["status"],
+        vec!["request", "list"],
+        vec!["watch", "list"],
+    ] {
+        let mut positional = command.clone();
+        positional.extend(["second", "--json"]);
+        let mut option = command;
+        option.extend(["--room", "second", "--json"]);
+        let selected = home.terminal_cmd(None, &positional);
+        let flagged = home.terminal_cmd(None, &option);
+        assert_eq!(json_of(&selected), json_of(&flagged), "{positional:?}");
+    }
+    let receipt = sent["receipt"].as_i64().unwrap().to_string();
+    let shown = home.terminal_cmd(None, &["mail", "show", &receipt, "second", "--json"]);
+    assert!(shown.status.success(), "{}", shown.stderr);
+    let path = home
+        .database()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("second");
+    let path = path.to_str().unwrap();
+    let by_path = home.terminal_cmd(None, &["mail", "inbox", path, "--json"]);
+    assert_eq!(json_of(&by_path)["messages"][0]["body"], "Second room.");
+    let unknown = home.terminal_cmd(None, &["mail", "inbox", "missing", "--json"]);
+    terminal_refused(&unknown, "room_not_found");
+    let cross_room = home.piped(Some(CAPTAIN), &["inbox", "second"]);
+    refused(&cross_room, "seat_required");
+    let bound = home.piped(Some(CAPTAIN), &["inbox", "--json"]);
+    assert!(bound.status.success(), "{bound:?}");
+
+    let before = home.snapshot();
+    for args in [
+        vec![
+            "mail",
+            "--room",
+            "second",
+            "send",
+            "chief",
+            "--room=trial",
+            "--id",
+            "duplicate",
+            "--body",
+            "x",
+        ],
+        vec![
+            "mail",
+            "--room",
+            "second",
+            "send",
+            "chief",
+            "second",
+            "--id",
+            "duplicate",
+            "--body",
+            "x",
+        ],
+        vec![
+            "mail",
+            "send",
+            "chief",
+            "second",
+            "--room",
+            "second",
+            "--id",
+            "duplicate",
+            "--body",
+            "x",
+        ],
+        vec!["roster", "apply", "second", "--room", "second"],
+        vec!["roster", "show", "second", "--room", "second"],
+    ] {
+        let mut command = home.command(Some(CHIEF));
+        command.args(&args);
+        let out = support::SpawnedChild::spawn(&mut command)
+            .wait_within(std::time::Duration::from_secs(10));
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+    }
+    home.assert_unchanged(&before);
+}
+
+#[test]
+fn roster_room_selection_requires_explicit_apply_and_checks_before_stdin() {
+    use std::time::Duration;
+
+    let home = Home::new();
+    home.apply_roster("trial");
+    let before = home.snapshot();
+    for args in [
+        vec!["roster", "apply"],
+        vec!["roster", "apply", "trial", "--room", "trial"],
+        vec!["roster", "show", "trial", "--room", "trial"],
+    ] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        let mut command = home.command(Some(CHIEF));
+        command.env("FORMATION_ROOM", "trial").args(&args);
+        let out = support::SpawnedChild::spawn_with_stdin(&mut command, Stdio::from(reader))
+            .wait_within(Duration::from_secs(10));
+        drop(writer);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+    }
+    home.assert_unchanged(&before);
+    let implicit = home.terminal_cmd(Some(CHIEF), &["roster", "show", "--json"]);
+    let positional = home.terminal_cmd(Some(CHIEF), &["roster", "show", "trial", "--json"]);
+    let flag = home.terminal_cmd(
+        Some(CHIEF),
+        &["roster", "show", "--room", "trial", "--json"],
+    );
+    assert_eq!(json_of(&implicit), json_of(&positional));
+    assert_eq!(json_of(&flag), json_of(&positional));
+    let roster = json!({"version": 2, "seats": [
+        {"name": "chief", "role": "chief", "host": "claude-desktop"}
+    ], "routes": []});
+    for args in [
+        vec!["roster", "apply", "trial"],
+        vec!["roster", "apply", "--room", "trial"],
+    ] {
+        let mut command = home.command(Some(CHIEF));
+        command.args(&args);
+        let out = support::output_with_input(
+            &mut command,
+            home.database().parent().unwrap(),
+            &serde_json::to_vec(&roster).unwrap(),
+        );
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
 }
 
 #[test]
@@ -476,7 +651,7 @@ fn admiral_watch_run_and_wait_resolve_the_default_room() {
         );
         assert!(out.stderr.contains("trial"), "{}", out.stderr);
         assert!(out.stderr.contains("second"), "{}", out.stderr);
-        assert!(!out.stderr.contains("pass --room"), "{}", out.stderr);
+        assert!(out.stderr.contains("pass ROOM or --room"), "{}", out.stderr);
 
         let out = piped_watch(args);
         refused(&out, "room_required");

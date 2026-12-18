@@ -33,10 +33,13 @@ pub(super) struct Load {
     /// terminal).
     #[arg(id = "as_seat", long = "as", value_name = "SEAT")]
     as_seat: Option<String>,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    room_pos: Option<String>,
 }
 
 pub(super) fn run(env: Env, args: Load, queue: &dyn Fn(&str) -> bool) -> ExitCode {
-    let env = env.with_mail_options(args.room, args.as_seat);
+    let env = env.with_mail_options(args.room.or(args.room_pos), args.as_seat);
     let mode = output::resolve_mode(false);
     match stdin::read_bounded(MAX_BYTES) {
         Ok(bytes) => grant::exec(

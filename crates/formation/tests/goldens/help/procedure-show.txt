@@ -1,9 +1,10 @@
 Show one seat's readiness, startup and closing duties
 
-Usage: formation procedure show [OPTIONS] <SEAT>
+Usage: formation procedure show [OPTIONS] <SEAT> [ROOM]
 
 Arguments:
   <SEAT>  Rostered seat to show
+  [ROOM]  Room name or directory path
 
 Options:
       --history           Include every attempt the seat has recorded, across occupants

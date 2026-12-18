@@ -53,6 +53,9 @@ pub(super) struct List {
     /// Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json).
     #[arg(long)]
     json: bool,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    pub(super) room_pos: Option<String>,
 }
 
 /// The axis a grouped view follows.

@@ -1,9 +1,10 @@
 Revoke an active grant or withhold by identifier
 
-Usage: formation grant revoke [OPTIONS] <GRANT>
+Usage: formation grant revoke [OPTIONS] <GRANT> [ROOM]
 
 Arguments:
   <GRANT>  Grant identifier printed by `grant add`, `grant withhold` or `grant list`
+  [ROOM]   Room name or directory path
 
 Options:
       --json              Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json)

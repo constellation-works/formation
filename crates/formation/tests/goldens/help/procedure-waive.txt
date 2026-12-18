@@ -1,10 +1,13 @@
 Waive your own duty with a reason. A waiver is an exception, never counted as verified
 
-Usage: formation procedure waive [OPTIONS] --reason <TEXT> <STEP>
+Usage: formation procedure waive [OPTIONS] --reason <TEXT> <STEP> [ROOM]
 
 Arguments:
   <STEP>
           Step name, as `formation procedure list` prints it
+
+  [ROOM]
+          Room name or directory path
 
 Options:
       --phase <PHASE>

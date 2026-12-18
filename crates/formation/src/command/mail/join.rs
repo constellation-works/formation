@@ -12,10 +12,15 @@ use crate::command::common::probe::run_scribe_process;
 use crate::output::{self, Mode};
 
 /// Register this seat, or rebind it to this session.
+///
+/// A single positional is always the seat; use --room when omitting the seat.
 #[derive(Args)]
 pub(super) struct Join {
     /// Seat name to register or rebind.
     name: Option<String>,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(mut env: Env, explicit_room: bool, args: Join, mode: Mode) -> ExitCode {
