@@ -84,7 +84,7 @@ fn duplicate_room(flag: &Option<String>, positional: &Option<String>) -> bool {
     if flag.is_some() && positional.is_some() {
         let _ = clap::Error::raw(
             clap::error::ErrorKind::ArgumentConflict,
-            "ROOM cannot be used with --room",
+            "ROOM cannot be used with --room\n",
         )
         .print();
         true
