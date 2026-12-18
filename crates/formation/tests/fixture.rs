@@ -13,11 +13,19 @@ mod support;
 
 use cw_testkit::TempRoot;
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use support::SpawnedChild;
 use support::process_guard::{ProcessGuard, ProcessState};
+
+struct WriterCleanup<'a>(&'a std::cell::RefCell<Option<SpawnedChild>>);
+
+impl Drop for WriterCleanup<'_> {
+    fn drop(&mut self) {
+        self.0.borrow_mut().take();
+    }
+}
 
 /// A fixture process that stays up until the owning `SpawnedChild` stops it.
 fn sleeper() -> SpawnedChild {
@@ -203,44 +211,53 @@ fn terminal_capture_collects_remaining_writer_output_after_leader_exits() {
 
 #[test]
 fn terminal_capture_fails_boundedly_when_a_remaining_writer_holds_stdout_open() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    let leader_guard = ProcessGuard::new(root.path().join("leader.pid"));
-    let writer_guard = ProcessGuard::new(root.path().join("writer.pid"));
-    let (stop_read, stop_write) = std::io::pipe().unwrap();
-    let writer_script = format!(
-        "import os, sys\n{}\nrecord_identity(os.environ['WRITER_PIDFILE'])\nready = int(os.environ['READY_FD'])\nos.write(ready, b'1')\nos.close(ready)\nsys.stdin.read(1)\n",
-        support::process_guard::RECORD_IDENTITY_PY
-    );
-    let leader_script = format!(
-        "import os, subprocess, sys\n{}\nrecord_identity(os.environ['LEADER_PIDFILE'])\nr, w = os.pipe()\nenv = dict(os.environ, READY_FD=str(w))\nsubprocess.Popen([sys.executable, '-I', '-S', '-c', os.environ['WRITER_SCRIPT']], env=env, pass_fds=(w,))\nos.close(w)\nassert os.read(r, 1) == b'1'\nos.close(r)\nsys.stdout.write('leader\\n')\nsys.stdout.flush()\n",
-        support::process_guard::RECORD_IDENTITY_PY
-    );
-    let mut cmd = Command::new(support::process_guard::python3());
-    cmd.args(["-I", "-S", "-c", &leader_script])
-        .env("LEADER_PIDFILE", leader_guard.path())
-        .env("WRITER_PIDFILE", writer_guard.path())
-        .env("WRITER_SCRIPT", &writer_script);
-    let start = Instant::now();
-    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        support::on_terminal_with_timeout(cmd, Stdio::from(stop_read), Duration::from_secs(1))
-    }));
-    let Err(failure) = failure else {
-        panic!("open remaining writer must fail boundedly instead of truncating");
-    };
-    let message = panic_message(failure.as_ref());
-    assert!(
-        message.contains("child or output did not finish within"),
-        "unexpected timeout failure: {message}"
-    );
-    assert!(
-        start.elapsed() < Duration::from_secs(5),
-        "timeout failure was not bounded: {:?}",
-        start.elapsed()
-    );
-    assert!(leader_guard.exited_within(Duration::from_secs(5)));
-    assert_eq!(writer_guard.state(), ProcessState::Running);
-    drop(stop_write);
-    assert!(writer_guard.exited_within(Duration::from_secs(5)));
+    use std::cell::{Cell, RefCell};
+
+    // Exercise both normal timeout handling and an assertion unwinding at the checkpoint.
+    for unwind in [false, true] {
+        let writer = RefCell::new(None::<SpawnedChild>);
+        let writer_pid = Cell::new(0);
+        let checkpoint = Cell::new(false);
+        let mut leader = Command::new("sh");
+        leader.args(["-c", "printf 'leader\\n'"]);
+        let start = Instant::now();
+        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // Own the writer inside the unwind boundary, including setup failures.
+            let _cleanup = WriterCleanup(&writer);
+            support::terminal_with_owned_writer(
+                leader,
+                |slave| {
+                    let child = SpawnedChild::spawn_with_terminal_stdout(
+                        Command::new("sleep").arg("30"),
+                        slave,
+                    );
+                    writer_pid.set(child.pid());
+                    *writer.borrow_mut() = Some(child);
+                },
+                |exited, stdout_open, stderr_open| {
+                    assert!(exited && stdout_open && !stderr_open);
+                    assert!(writer.borrow_mut().as_mut().unwrap().is_running());
+                    checkpoint.set(true);
+                    assert!(!unwind, "intentional checkpoint assertion");
+                },
+            );
+        }));
+        let Err(failure) = failure else {
+            panic!("open writer must prevent completion");
+        };
+        let expected = if unwind {
+            "intentional checkpoint assertion"
+        } else {
+            "child or output did not finish within"
+        };
+        assert!(panic_message(failure.as_ref()).contains(expected));
+        assert!(
+            checkpoint.get(),
+            "collector returned before the timeout checkpoint"
+        );
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_child_reaped(writer_pid.get());
+    }
 }
 
 #[test]
