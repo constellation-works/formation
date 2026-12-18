@@ -1922,11 +1922,39 @@ fn returning_condition_reuses_persisted_absence_across_reader_takeover() {
 fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
     use formation_core::app::watch::{ProbeLimits, ProbeOutput, ProbeRunner, reader, set};
 
+    /// Which half of the stop race the second probe pass exercises.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Mode {
+        /// The probe stops the room, then must observe its own cancellation.
+        CancelInFlight,
+        /// The probe finishes first; the room is stopped from the reader's own thread after the
+        /// completed result is available but before the transactional commit, so the commit must
+        /// be refused by the lease fence rather than by the reader's earlier lease check.
+        LateResult,
+    }
+
+    /// Bound the whole reader run: a regression that keeps the reader alive after the stop
+    /// would otherwise loop forever, since the probe-local waits below only bound the worker.
+    const FIXTURE_DEADLINE: Duration = Duration::from_secs(20);
+
     struct SecondPassStop {
         env: formation_core::Env,
+        mode: Mode,
         passes: AtomicUsize,
-        cancel_in_flight: bool,
+        worker_done: AtomicBool,
+        calls_after_done: AtomicUsize,
         saw_cancelled: AtomicBool,
+        cancel_timed_out: AtomicBool,
+        deadline: Instant,
+        deadline_hit: AtomicBool,
+    }
+
+    impl SecondPassStop {
+        fn stop_room(&self) {
+            set::exec(&self.env, set::Command::Stop, |result| {
+                result.unwrap();
+            });
+        }
     }
 
     impl ProbeRunner for SecondPassStop {
@@ -1941,33 +1969,53 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
             if pass == 1 {
                 return ProbeOutput::Success { stdout: Vec::new() };
             }
-            set::exec(&self.env, set::Command::Stop, |result| {
-                result.unwrap();
-            });
-            if self.cancel_in_flight {
-                let deadline = Instant::now() + Duration::from_secs(5);
-                while !cancelled() {
-                    assert!(
-                        Instant::now() < deadline,
-                        "in-flight probe was not cancelled after watch stop"
-                    );
-                    std::thread::sleep(Duration::from_millis(10));
+            match self.mode {
+                Mode::CancelInFlight => {
+                    self.stop_room();
+                    // Production turns a probe panic into a failed probe, so record the timeout
+                    // for the test body instead of asserting here.
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    while !cancelled() {
+                        if Instant::now() >= deadline {
+                            self.cancel_timed_out.store(true, Ordering::SeqCst);
+                            return ProbeOutput::Cancelled;
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    self.saw_cancelled.store(true, Ordering::SeqCst);
+                    ProbeOutput::Cancelled
                 }
-                self.saw_cancelled.store(true, Ordering::SeqCst);
-                ProbeOutput::Cancelled
-            } else {
-                ProbeOutput::Success {
-                    stdout: b"late\tshould not commit after stop\n".to_vec(),
+                Mode::LateResult => {
+                    self.worker_done.store(true, Ordering::SeqCst);
+                    ProbeOutput::Success {
+                        stdout: b"late\tshould not commit after stop\n".to_vec(),
+                    }
                 }
             }
         }
 
         fn stopped(&self) -> bool {
+            if Instant::now() >= self.deadline {
+                self.deadline_hit.store(true, Ordering::SeqCst);
+                return true;
+            }
+            // The reader polls this at each pass head and again, after it has drained a completed
+            // probe result, immediately before the commit. Counting from the worker's return, the
+            // second poll is the drain-time poll when the first pass head already saw the result,
+            // and the next pass head, now guaranteed to find the result, otherwise. Either way the
+            // room is stopped after the result is in hand and before `Reader::commit` runs, so
+            // only the commit transaction's lease check can refuse the late write.
+            if self.mode == Mode::LateResult && self.worker_done.load(Ordering::SeqCst) {
+                let poll = self.calls_after_done.fetch_add(1, Ordering::SeqCst) + 1;
+                if poll == 2 {
+                    self.stop_room();
+                }
+            }
             false
         }
     }
 
-    for cancel_in_flight in [true, false] {
+    for mode in [Mode::CancelInFlight, Mode::LateResult] {
         let room = Room::new();
         room.join("reader");
         room.set_ok("reader", &["add", "control", "--every", "10", "--", "true"]);
@@ -1979,11 +2027,16 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
         // waiting 10 seconds, then trigger `watch stop` on the second pass.
         let runner = SecondPassStop {
             env: env.clone(),
+            mode,
             passes: AtomicUsize::new(0),
-            cancel_in_flight,
+            worker_done: AtomicBool::new(false),
+            calls_after_done: AtomicUsize::new(0),
             saw_cancelled: AtomicBool::new(false),
+            cancel_timed_out: AtomicBool::new(false),
+            deadline: Instant::now() + FIXTURE_DEADLINE,
+            deadline_hit: AtomicBool::new(false),
         };
-        let outcome = std::thread::scope(|scope| {
+        let (outcome, backdated_read) = std::thread::scope(|scope| {
             let backdate = scope.spawn(|| {
                 let deadline = Instant::now() + Duration::from_secs(5);
                 while Instant::now() < deadline {
@@ -1995,36 +2048,65 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
                              WHERE last_read IS NOT NULL",
                         );
                         assert!(out.status.success(), "{out:?}");
-                        break;
+                        return room.watches("reader")[0]["last_read"].clone();
                     }
                     std::thread::sleep(Duration::from_millis(20));
                 }
+                Value::Null
             });
             let outcome = reader::exec(
                 &env,
                 reader::Command {
                     pid: 4242,
                     runner: &runner,
-                    queue: &|_| false,
+                    queue: &|_| panic!("a fenced late result must not wake the recipient"),
                 },
                 |result| result,
             );
-            backdate.join().unwrap();
-            outcome
+            (outcome, backdate.join().unwrap())
         });
-        let outcome = outcome.unwrap_or_else(|error| {
-            panic!("reader::exec failed (cancel_in_flight={cancel_in_flight}): {error}")
-        });
-        assert!(!outcome.room.is_empty());
-        assert_eq!(
-            runner.saw_cancelled.load(Ordering::SeqCst),
-            cancel_in_flight
+        assert!(
+            !runner.deadline_hit.load(Ordering::SeqCst),
+            "reader outlived the fixture deadline after watch stop ({mode:?})"
         );
-        assert!(runner.passes.load(Ordering::SeqCst) >= 2);
+        let outcome =
+            outcome.unwrap_or_else(|error| panic!("reader::exec failed ({mode:?}): {error}"));
+        assert!(!outcome.room.is_empty());
+        assert!(runner.passes.load(Ordering::SeqCst) >= 2, "{mode:?}");
+        match mode {
+            Mode::CancelInFlight => {
+                assert!(
+                    !runner.cancel_timed_out.load(Ordering::SeqCst),
+                    "in-flight probe was not cancelled after watch stop"
+                );
+                assert!(runner.saw_cancelled.load(Ordering::SeqCst));
+            }
+            Mode::LateResult => {
+                assert!(
+                    runner.calls_after_done.load(Ordering::SeqCst) >= 2,
+                    "the room was never stopped between the late result and its commit"
+                );
+                assert!(!runner.saw_cancelled.load(Ordering::SeqCst));
+            }
+        }
         let listing = room.listing("reader");
-        assert_eq!(listing["reader"]["state"], "stopped");
-        assert!(listing["reader"]["active"].is_null());
-        assert_eq!(listing["reader"]["standbys"], serde_json::json!([]));
-        assert_eq!(room.inbox("reader")["messages"], serde_json::json!([]));
+        assert_eq!(listing["reader"]["state"], "stopped", "{mode:?}");
+        assert!(listing["reader"]["active"].is_null(), "{mode:?}");
+        assert_eq!(
+            listing["reader"]["standbys"],
+            serde_json::json!([]),
+            "{mode:?}"
+        );
+        // The first pass committed; the revoked second pass wrote neither probe state nor mail.
+        let watches = room.watches("reader");
+        assert!(!backdated_read.is_null(), "first pass never committed");
+        assert_eq!(watches[0]["last_read"], backdated_read, "{mode:?}");
+        assert_eq!(watches[0]["last_result"], "ok, 0 items", "{mode:?}");
+        assert_eq!(watches[0]["sent"], 0, "{mode:?}");
+        assert_eq!(
+            room.inbox("reader")["messages"],
+            serde_json::json!([]),
+            "{mode:?}"
+        );
     }
 }
