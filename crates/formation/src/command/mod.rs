@@ -24,32 +24,32 @@ use std::process::ExitCode;
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
-    /// Install the Formation skill and provider hooks from this binary.
-    Init(init::Init),
-    /// Install a Formation release, then refresh the skill and hooks.
-    Update(update::Update),
     /// Show a read-only overview of the room.
     Status(status::Status),
     /// Inspect a shift roster.
     Roster(roster::Roster),
     /// File and read seat cards.
     Card(card::Card),
+    /// Inspect and record seats' startup and closing procedure duties.
+    Procedure(procedure::Procedure),
     /// Exchange messages in a private local room.
     Mail(mail::Mail),
-    /// Hand unread mail to a Claude Code, Codex or Antigravity session.
-    Hook(hook::Hook),
     /// Manage the room's watches and wait for probe results.
     Watch(watch::Watch),
+    /// Hand unread mail to a Claude Code, Codex or Antigravity session.
+    Hook(hook::Hook),
     /// Manage delegated authority grants and check what a seat settles.
     Grant(grant::Grant),
     /// Validate and load the house catalog of grants, classes, subjects and rules.
     House(house::House),
     /// List and inspect standing rules in the room.
     Rule(rule::Rule),
-    /// Inspect and record seats' startup and closing procedure duties.
-    Procedure(procedure::Procedure),
     /// File, route and decide requests under delegated authority.
     Request(request::Request),
+    /// Install the Formation skill and provider hooks from this binary.
+    Init(init::Init),
+    /// Install a Formation release, then refresh the skill and hooks.
+    Update(update::Update),
 }
 
 /// Route a parsed command to its handler. The composition root resolves the
