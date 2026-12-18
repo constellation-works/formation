@@ -546,17 +546,6 @@ pub(crate) fn on_terminal_with_input(
     on_terminal_from(cmd, 120, Stdio::from(input))
 }
 
-/// Run `cmd` with stdout on a 120-column pseudo-terminal and a configurable `timeout`.
-#[cfg(unix)]
-#[allow(dead_code, reason = "only fixture tests inspect terminal timeouts")]
-pub(crate) fn on_terminal_with_timeout(
-    cmd: Command,
-    stdin: Stdio,
-    timeout: Duration,
-) -> OnTerminal {
-    run_on_terminal(cmd, 120, stdin, timeout, false, |_, _| {})
-}
-
 /// Run `cmd` on a 120-column pseudo-terminal while holding an extra writer handle to the slave
 /// side, calling `on_drained` on empty master reads after the direct child exits.
 #[cfg(unix)]
