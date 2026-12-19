@@ -222,13 +222,24 @@ pub(super) fn send_changes(
     caller_seat: &str,
     recipient: &str,
     added_by: &str,
-    verdicts: &[(&str, ProbeVerdict)],
+    probe_name: &str,
+    verdict: &ProbeVerdict,
     now: i64,
 ) -> Result<bool, Error> {
     if admiral_delivery_refusal(tx, recipient, added_by)?.is_some() {
         return Ok(false);
     }
-    let (new_items, new_failures) = collect_changes(tx, recipient, verdicts, now)?;
+    let mut new_items = Vec::new();
+    let mut new_failures = Vec::new();
+    collect_change(
+        tx,
+        recipient,
+        probe_name,
+        verdict,
+        now,
+        &mut new_items,
+        &mut new_failures,
+    )?;
     let mut entries = Vec::with_capacity(new_items.len() + new_failures.len());
     entries.extend(new_items.into_iter().map(MailEntry::Item));
     entries.extend(new_failures.into_iter().map(MailEntry::Failure));
@@ -256,7 +267,7 @@ pub(super) fn send_changes(
         let receipt = tx
             .messages()
             .insert(caller_seat, recipient, &message_id, &body, now)?;
-        tx.messages().mark_watch(receipt, verdicts[0].0, added_by)?;
+        tx.messages().mark_watch(receipt, probe_name, added_by)?;
         for entry in chunk {
             if let MailEntry::Item(item) = entry {
                 tx.watch()
@@ -278,35 +289,56 @@ fn collect_changes(
     let mut new_failures = Vec::new();
 
     for (probe_name, verdict) in verdicts {
-        match verdict {
-            ProbeVerdict::Ok(lines) => {
-                tx.watch().clear_failure(target_seat, probe_name)?;
-                let handed = reconcile_remembered(tx, target_seat, probe_name, lines)?;
-                for line in lines {
-                    if !handed.contains(&line.fingerprint) {
-                        new_items.push(Item {
-                            probe: (*probe_name).to_owned(),
-                            fingerprint: line.fingerprint.clone(),
-                            text: line.text.clone(),
-                        });
-                    }
-                }
-            }
-            ProbeVerdict::Failed(error) => {
-                if tx
-                    .watch()
-                    .record_failure(target_seat, probe_name, error, now)?
-                {
-                    new_failures.push(Failure {
-                        probe: (*probe_name).to_owned(),
-                        error: error.clone(),
+        collect_change(
+            tx,
+            target_seat,
+            probe_name,
+            verdict,
+            now,
+            &mut new_items,
+            &mut new_failures,
+        )?;
+    }
+
+    Ok((new_items, new_failures))
+}
+
+fn collect_change(
+    tx: &formation_store::Tx<'_>,
+    target_seat: &str,
+    probe_name: &str,
+    verdict: &ProbeVerdict,
+    now: i64,
+    new_items: &mut Vec<Item>,
+    new_failures: &mut Vec<Failure>,
+) -> Result<(), Error> {
+    match verdict {
+        ProbeVerdict::Ok(lines) => {
+            tx.watch().clear_failure(target_seat, probe_name)?;
+            let handed = reconcile_remembered(tx, target_seat, probe_name, lines)?;
+            for line in lines {
+                if !handed.contains(&line.fingerprint) {
+                    new_items.push(Item {
+                        probe: probe_name.to_owned(),
+                        fingerprint: line.fingerprint.clone(),
+                        text: line.text.clone(),
                     });
                 }
             }
         }
+        ProbeVerdict::Failed(error) => {
+            if tx
+                .watch()
+                .record_failure(target_seat, probe_name, error, now)?
+            {
+                new_failures.push(Failure {
+                    probe: probe_name.to_owned(),
+                    error: error.clone(),
+                });
+            }
+        }
     }
-
-    Ok((new_items, new_failures))
+    Ok(())
 }
 
 /// Ages the fingerprints remembered for one probe against its fresh lines and returns the

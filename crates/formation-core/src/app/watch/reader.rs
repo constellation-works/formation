@@ -3,7 +3,8 @@
 use cw_base::{Error, Kind};
 use formation_store::Store;
 use formation_store::contract::{WatchEntry, WatchRole, WatchState};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::error::Error as StdError;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,7 +21,15 @@ const HEARTBEAT: Duration = Duration::from_secs(15);
 
 const LEASE_SECONDS: i64 = 45;
 
+const LEASE_DURATION: Duration = Duration::from_secs(45);
+
 const PASS_INTERVAL: Duration = Duration::from_secs(1);
+
+const IO_BACKOFF_INITIAL: Duration = Duration::from_secs(1);
+
+const IO_BACKOFF_MAX: Duration = Duration::from_secs(8);
+
+const IO_STOP_POLL: Duration = Duration::from_millis(200);
 
 /// Start the reader or wait as an eligible standby.
 pub struct Command<'a> {
@@ -77,7 +86,10 @@ impl<'a> App for ReaderApp<'a> {
                 queue: cmd.queue,
                 runner: cmd.runner,
                 jobs: HashMap::new(),
+                pending: VecDeque::new(),
                 role,
+                lease_expires_at: Instant::now() + LEASE_DURATION,
+                io_backoff: IO_BACKOFF_INITIAL,
             };
             reader.read_set(scope)
         });
@@ -107,6 +119,11 @@ impl Drop for Job {
     }
 }
 
+enum StorePassError {
+    Io(Error),
+    Fatal(Error),
+}
+
 struct Reader<'a> {
     store: &'a Store,
     seat: String,
@@ -115,11 +132,14 @@ struct Reader<'a> {
     queue: &'a dyn Fn(&str) -> bool,
     runner: &'a (dyn ProbeRunner + Sync),
     jobs: HashMap<WatchKey, Job>,
+    pending: VecDeque<(WatchEntry, ProbeVerdict)>,
     role: WatchRole,
+    lease_expires_at: Instant,
+    io_backoff: Duration,
 }
 
 impl<'a> Reader<'a> {
-    fn commit(&self, watch: &WatchEntry, verdict: ProbeVerdict) -> Result<(), Error> {
+    fn commit(&self, watch: &WatchEntry, verdict: &ProbeVerdict) -> Result<(), Error> {
         let inserted = self.store.write(|tx| {
             let now = (self.ctx.clock)().unix_timestamp();
             if !tx.watch_reader().holds_lease(self.id, now)? {
@@ -136,7 +156,8 @@ impl<'a> Reader<'a> {
                     &self.seat,
                     &watch.recipient,
                     &watch.added_by,
-                    &[(&watch.name, verdict)],
+                    &watch.name,
+                    verdict,
                     now,
                 );
             }
@@ -152,22 +173,21 @@ impl<'a> Reader<'a> {
         let mut next_beat = Instant::now() + HEARTBEAT;
         while !self.runner.stopped() {
             let pass_start = Instant::now();
-            if !self.pulse(&mut next_beat)? {
+            let alive = match self.run_pass(scope, &mut next_beat) {
+                Ok(alive) => {
+                    self.io_backoff = IO_BACKOFF_INITIAL;
+                    alive
+                }
+                Err(StorePassError::Io(error)) => {
+                    if !self.wait_after_io_error(error)? {
+                        break;
+                    }
+                    continue;
+                }
+                Err(StorePassError::Fatal(error)) => return Err(error),
+            };
+            if !alive {
                 break;
-            }
-
-            if matches!(self.role, WatchRole::Reader) {
-                if !self.commit_completed(&mut next_beat)? {
-                    break;
-                }
-                let snapshot = self.store.read()?;
-                let now = (self.ctx.clock)().unix_timestamp();
-                if !snapshot.watch().holds_lease(self.id, now)? {
-                    break;
-                }
-                let watches = snapshot.watch().list()?;
-                drop(snapshot);
-                self.schedule(scope, watches, now)?;
             }
 
             let next_pass = (pass_start + PASS_INTERVAL).min(next_beat);
@@ -176,28 +196,89 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    fn pulse(&mut self, next_beat: &mut Instant) -> Result<bool, Error> {
+    fn run_pass<'scope>(
+        &mut self,
+        scope: &'scope Scope<'scope, 'a>,
+        next_beat: &mut Instant,
+    ) -> Result<bool, StorePassError> {
+        if !self.pulse(next_beat)? {
+            return Ok(false);
+        }
+
+        if matches!(self.role, WatchRole::Reader) {
+            if !self.commit_completed(next_beat)? {
+                return Ok(false);
+            }
+            let snapshot = self.store.read().map_err(store_err)?;
+            let now = (self.ctx.clock)().unix_timestamp();
+            if !snapshot
+                .watch()
+                .holds_lease(self.id, now)
+                .map_err(store_err)?
+            {
+                return Ok(false);
+            }
+            let watches = snapshot.watch().list().map_err(store_err)?;
+            drop(snapshot);
+            self.schedule(scope, watches, now)
+                .map_err(StorePassError::Fatal)?;
+        }
+        Ok(true)
+    }
+
+    fn wait_after_io_error(&mut self, error: Error) -> Result<bool, Error> {
+        let now = Instant::now();
+        if now >= self.lease_expires_at {
+            return Err(error);
+        }
+        let delay = self
+            .io_backoff
+            .min(self.lease_expires_at.saturating_duration_since(now));
+        let cause = error_chain(&error);
+        tracing::warn!(
+            code = error.code(),
+            error = %cause,
+            retry_in_ms = delay.as_millis(),
+            "watch reader store I/O error; retrying within lease"
+        );
+        self.io_backoff = self.io_backoff.saturating_mul(2).min(IO_BACKOFF_MAX);
+        let deadline = now + delay;
+        while !self.runner.stopped() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            std::thread::sleep(remaining.min(IO_STOP_POLL));
+        }
+        Ok(!self.runner.stopped())
+    }
+
+    fn pulse(&mut self, next_beat: &mut Instant) -> Result<bool, StorePassError> {
         let start = Instant::now();
         let beat_due = start >= *next_beat;
         if !beat_due && matches!(self.role, WatchRole::Reader) {
             return Ok(true);
         }
-        let role = self.store.write(|tx| {
-            let now = (self.ctx.clock)().unix_timestamp();
-            let renewal = beat_due.then_some(now + LEASE_SECONDS);
-            tx.watch_reader().pulse(self.id, now, renewal)
-        })?;
+        let role = self
+            .store
+            .write(|tx| {
+                let now = (self.ctx.clock)().unix_timestamp();
+                let renewal = beat_due.then_some(now + LEASE_SECONDS);
+                tx.watch_reader().pulse(self.id, now, renewal)
+            })
+            .map_err(store_err)?;
         let Some(role) = role else {
             return Ok(false);
         };
         self.role = role;
         if beat_due {
             *next_beat = start + HEARTBEAT;
+            self.lease_expires_at = start + LEASE_DURATION;
         }
         Ok(true)
     }
 
-    fn commit_completed(&mut self, next_beat: &mut Instant) -> Result<bool, Error> {
+    fn commit_completed(&mut self, next_beat: &mut Instant) -> Result<bool, StorePassError> {
         let mut results = Vec::new();
         self.jobs.retain(|_, job| match job.result.try_recv() {
             Ok(result) => {
@@ -208,15 +289,24 @@ impl<'a> Reader<'a> {
             Err(TryRecvError::Empty) => true,
         });
         for (watch, verdict) in results {
-            if let Some(verdict) = verdict
-                && !self.runner.stopped()
-            {
-                self.commit(&watch, verdict)?;
-                // A batch can contain multiple bounded queue calls. Keep the lease
-                // renewed between them.
-                if !self.pulse(next_beat)? {
-                    return Ok(false);
+            if let Some(verdict) = verdict {
+                self.pending.push_back((watch, verdict));
+            }
+        }
+        while let Some((watch, verdict)) = self.pending.pop_front() {
+            if self.runner.stopped() {
+                return Ok(true);
+            }
+            if let Err(error) = self.commit(&watch, &verdict).map_err(store_err) {
+                if matches!(error, StorePassError::Io(_)) {
+                    self.pending.push_front((watch, verdict));
                 }
+                return Err(error);
+            }
+            // A batch can contain multiple bounded queue calls. Keep the lease
+            // renewed between them.
+            if !self.pulse(next_beat)? {
+                return Ok(false);
             }
         }
         Ok(true)
@@ -285,4 +375,26 @@ impl<'a> Reader<'a> {
 /// Run the leased reader and hand its typed outcome to the CLI.
 pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Outcome, Error>) -> R) -> R {
     runtime::exec::<ReaderApp<'_>, R>(env, cmd, finish)
+}
+
+fn store_err(error: Error) -> StorePassError {
+    if error.kind() == Kind::Io {
+        StorePassError::Io(error)
+    } else {
+        StorePassError::Fatal(error)
+    }
+}
+
+fn error_chain(error: &Error) -> String {
+    let mut text = error.to_string();
+    let mut source = StdError::source(error);
+    while let Some(cause) = source {
+        let part = cause.to_string();
+        if !part.is_empty() && !text.contains(&part) {
+            text.push_str(": ");
+            text.push_str(&part);
+        }
+        source = cause.source();
+    }
+    text
 }

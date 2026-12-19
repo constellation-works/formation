@@ -54,7 +54,7 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
 /// Render a mail failure on stderr: one plain line for a person, one JSON object otherwise.
 pub(crate) fn failure(error: &formation_core::Error, mode: Mode) -> ExitCode {
     if mode == Mode::Human {
-        super::common::error::plain_error(error)
+        super::common::error::plain_error(&super::common::error::message(error))
     } else {
         super::common::error::error(error)
     }

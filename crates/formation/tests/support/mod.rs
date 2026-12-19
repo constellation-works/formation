@@ -134,6 +134,12 @@ impl SpawnedChild {
     }
 
     #[cfg(unix)]
+    #[allow(dead_code, reason = "only fixture tests stream stderr to a file")]
+    pub(crate) fn spawn_with_stderr_file(cmd: &mut Command, stderr: std::fs::File) -> Self {
+        Self::spawn_with_all_stdio(cmd, Stdio::null(), Stdio::piped(), Stdio::from(stderr))
+    }
+
+    #[cfg(unix)]
     #[allow(dead_code, reason = "only fixture tests own a terminal writer")]
     pub(crate) fn spawn_with_terminal_stdout(cmd: &mut Command, stdout: std::fs::File) -> Self {
         Self::spawn_with_stdio(cmd, Stdio::null(), Stdio::from(stdout))
@@ -145,7 +151,11 @@ impl SpawnedChild {
     }
 
     fn spawn_with_stdio(cmd: &mut Command, stdin: Stdio, stdout: Stdio) -> Self {
-        cmd.stdin(stdin).stdout(stdout).stderr(Stdio::piped());
+        Self::spawn_with_all_stdio(cmd, stdin, stdout, Stdio::piped())
+    }
+
+    fn spawn_with_all_stdio(cmd: &mut Command, stdin: Stdio, stdout: Stdio, stderr: Stdio) -> Self {
+        cmd.stdin(stdin).stdout(stdout).stderr(stderr);
         // The program may be a fixture the test just wrote, which a fork elsewhere can briefly
         // hold open for writing. The fork lock keeps such forks out of a write, and the retry
         // covers a holder outside this crate's helpers.
@@ -260,8 +270,11 @@ impl SpawnedChild {
                 None,
             ),
         };
-        let mut stderr = child.stderr.take().unwrap();
-        for fd in [stdout.as_raw_fd(), stderr.as_raw_fd()] {
+        let mut stderr = child.stderr.take();
+        let fds: Vec<libc::c_int> = std::iter::once(stdout.as_raw_fd())
+            .chain(stderr.as_ref().map(AsRawFd::as_raw_fd))
+            .collect();
+        for fd in fds {
             // SAFETY: these descriptors belong to the live child pipes.
             let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
             assert!(
@@ -280,7 +293,7 @@ impl SpawnedChild {
         let mut out = Vec::new();
         let mut err = Vec::new();
         let mut stdout_open = true;
-        let mut stderr_open = true;
+        let mut stderr_open = stderr.is_some();
         let mut status = None;
         let start = Instant::now();
         loop {
@@ -292,33 +305,34 @@ impl SpawnedChild {
             }
             let exited = status.is_some();
             let mut progressed = false;
-            for (name, pipe, bytes, open) in [
+            let mut streams = [
                 (
                     "stdout",
-                    &mut stdout as &mut dyn Read,
+                    Some(&mut stdout as &mut dyn Read),
                     &mut out,
                     &mut stdout_open,
                 ),
                 (
                     "stderr",
-                    &mut stderr as &mut dyn Read,
+                    stderr.as_mut().map(|pipe| pipe as &mut dyn Read),
                     &mut err,
                     &mut stderr_open,
                 ),
-            ] {
-                if *open {
+            ];
+            for (name, pipe, bytes, open) in &mut streams {
+                if **open && let Some(pipe) = pipe.as_mut() {
                     let mut buffer = [0; 8192];
                     match pipe.read(&mut buffer) {
                         // A terminal reads nothing, not end of file, while its child still runs.
-                        Ok(0) if on_terminal && name == "stdout" && !exited => {}
+                        Ok(0) if on_terminal && *name == "stdout" && !exited => {}
                         // Releasing the keep-alive handle after the leader exits lets a follow-up
                         // read observe whether any remaining writer keeps the terminal open.
-                        Ok(0) if on_terminal && name == "stdout" && terminal_slave.is_some() => {
+                        Ok(0) if on_terminal && *name == "stdout" && terminal_slave.is_some() => {
                             terminal_slave.take();
                             progressed = true;
                             on_terminal_drained(bytes);
                         }
-                        Ok(0) => *open = false,
+                        Ok(0) => **open = false,
                         Ok(count) => {
                             if count > MAX_CAPTURED_OUTPUT_BYTES - bytes.len() {
                                 panic!(
@@ -333,7 +347,7 @@ impl SpawnedChild {
                         // stream once every remaining writer has closed its side too.
                         Err(error)
                             if on_terminal
-                                && name == "stdout"
+                                && *name == "stdout"
                                 && exited
                                 && error.kind() == std::io::ErrorKind::WouldBlock =>
                         {
@@ -346,11 +360,11 @@ impl SpawnedChild {
                         // (macOS) once no writer holds the slave side open.
                         Err(error)
                             if on_terminal
-                                && name == "stdout"
+                                && *name == "stdout"
                                 && exited
                                 && error.raw_os_error() == Some(libc::EIO) =>
                         {
-                            *open = false;
+                            **open = false;
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
                         Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}

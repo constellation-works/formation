@@ -2263,3 +2263,129 @@ fn role_watch_snippets_pass_card_values_to_the_probe_unchanged() {
         }
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn reader_survives_transient_store_io_error_and_resumes_delivering() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct RestoreMode(PathBuf);
+
+    impl Drop for RestoreMode {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o600));
+        }
+    }
+
+    let room = Room::new();
+    room.join("sentry");
+    room.join("captain");
+    let recovered = room.path().join("recovered");
+    let script = room.script(
+        "after-recovery.sh",
+        &format!(
+            "#!/bin/sh\nif [ -f '{}' ]; then printf 'fp-1\\tafter recovery\\n'; fi\n",
+            recovered.display()
+        ),
+    );
+    room.set_ok(
+        "captain",
+        &["add", "ci", "--every", "10", "--", script.to_str().unwrap()],
+    );
+
+    let err_log = room.path().join("reader.err");
+    let err_file = std::fs::File::create(&err_log).unwrap();
+    let mut reader =
+        SpawnedChild::spawn_with_stderr_file(room.watch_cmd("sentry").arg("run"), err_file);
+    let pid = reader.pid();
+    reader.until(Duration::from_secs(5), || {
+        (room.listing("captain")["reader"]["active"]["pid"] == pid).then_some(())
+    });
+
+    let db = room.path().join("inbox.sqlite3");
+    let _restore = RestoreMode(db.clone());
+    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    // Confirm the reader actually hit a store I/O error and chose to retry instead of exiting.
+    reader.until(Duration::from_secs(10), || {
+        let log = std::fs::read_to_string(&err_log).ok()?;
+        log.contains("watch reader store I/O error; retrying within lease")
+            .then_some(())
+    });
+
+    // Clear the fault and signal the probe to emit an item once polling resumes.
+    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::write(&recovered, "").unwrap();
+
+    let inbox = reader.until(Duration::from_secs(20), || {
+        let inbox = room.inbox("captain");
+        (inbox["messages"].as_array().unwrap().len() == 1).then_some(inbox)
+    });
+    assert_eq!(inbox["messages"][0]["body"], "ci | after recovery");
+    assert_eq!(room.listing("captain")["reader"]["active"]["pid"], pid);
+
+    room.set_ok("captain", &["stop"]);
+    assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
+}
+
+#[cfg(unix)]
+#[test]
+fn incompatible_schema_ends_watch_run_with_mail_database() {
+    let room = Room::new();
+    room.join("sentry");
+    let bumped = room.sql_fixture(
+        "import sqlite3 as s,sys; c=s.connect(sys.argv[1]); c.execute(sys.argv[2]); c.commit()",
+        "PRAGMA user_version = 999;",
+    );
+    assert!(bumped.status.success(), "{bumped:?}");
+
+    let out = SpawnedChild::spawn(room.watch_cmd("sentry").arg("run"))
+        .wait_within(Duration::from_secs(5));
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    let body: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(body["code"], "mail_database");
+    let message = body["error"].as_str().unwrap();
+    assert!(
+        message.contains("schema version 999"),
+        "expected incompatible schema message, got: {message}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn mail_database_diagnostic_names_the_sqlite_cause_in_json_and_human_modes() {
+    let room = Room::new();
+    room.join("sentry");
+    let trigger = room.sql_fixture(
+        "import sqlite3 as s,sys; c=s.connect(sys.argv[1]); c.executescript(sys.argv[2]); c.commit()",
+        "CREATE TABLE parent(id INTEGER PRIMARY KEY); \
+         CREATE TABLE child(parent INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED); \
+         CREATE TRIGGER fail_commit AFTER INSERT ON watch_set \
+         BEGIN INSERT INTO child VALUES(1); END;",
+    );
+    assert!(trigger.status.success(), "{trigger:?}");
+
+    let json = room.set_refused_body("sentry", &["add", "ci", "--", "true"]);
+    assert_eq!(json["code"], "mail_database");
+    let json_message = json["error"].as_str().unwrap();
+    assert!(
+        json_message.contains("FOREIGN KEY constraint failed"),
+        "expected SQLite cause in JSON error, got: {json_message}"
+    );
+
+    let human = SpawnedChild::spawn(
+        room.watch_cmd("sentry")
+            .env("FORMATION_FORMAT", "human")
+            .args(["add", "ci", "--", "true"]),
+    )
+    .wait_within(Duration::from_secs(10));
+    assert_eq!(human.status.code(), Some(1));
+    assert!(human.stdout.is_empty());
+    let human_message = String::from_utf8(human.stderr).unwrap();
+    assert!(
+        human_message.starts_with("error: ")
+            && human_message.contains("FOREIGN KEY constraint failed"),
+        "expected SQLite cause in human error, got: {human_message}"
+    );
+}
