@@ -478,6 +478,64 @@ fn request_text_shows_control_characters_as_escapes_and_json_keeps_them() {
     assert_eq!(record["settlement"]["limit"], limit.as_str());
 }
 
+/// U+2028, U+2029 and U+202E are not control characters, so `rule::text` accepts them in an
+/// ask and an option body. Human list output must still show them as escapes on one row,
+/// piped and on a terminal; JSON keeps the stored text.
+#[test]
+fn request_list_shows_line_separators_and_bidi_marks_as_escapes() {
+    let room = Room::new(&[CHIEF, CAPTAIN]);
+    room.apply_roster();
+    let ask = "Which\u{2028}design\u{2029}fits\u{202e}?";
+    let option = "a: Keep\u{2028}it\u{2029}local\u{202e}";
+    let opened = room.json(
+        Some(CAPTAIN),
+        &[
+            "open",
+            "--class",
+            "design",
+            "--record",
+            "task-ref",
+            "--ask",
+            ask,
+            "--option",
+            option,
+            "--option",
+            "b: Share the service",
+            "--recommend",
+            "a",
+            "--blocking",
+        ],
+    );
+    assert_eq!(opened["ask"], ask);
+    let shown_ask = r"Which\u{2028}design\u{2029}fits\u{202e}?";
+    let shown_option = r"a: Keep\u{2028}it\u{2029}local\u{202e}";
+
+    let rows = room.text(None, &["list"]);
+    assert_eq!(rows.lines().count(), 1, "{rows:?}");
+    assert!(rows.contains(shown_ask), "{rows:?}");
+    assert!(rows.contains(shown_option), "{rows:?}");
+    assert!(!rows.contains(['\u{2028}', '\u{2029}', '\u{202e}']));
+
+    let mut command = room.command();
+    command.args(["request", "--room", "trial", "list"]);
+    let table = support::on_terminal_sized(command, 300);
+    assert!(table.status.success(), "{}", table.stderr);
+    assert!(table.stdout.contains(shown_ask), "{}", table.stdout);
+    assert!(table.stdout.contains(shown_option), "{}", table.stdout);
+    assert!(
+        !table.stdout.contains(['\u{2028}', '\u{2029}', '\u{202e}']),
+        "{}",
+        table.stdout
+    );
+
+    let record = room.json(None, &["show", opened["id"].as_str().unwrap()]);
+    assert_eq!(record["ask"], ask);
+    assert_eq!(
+        record["options"][0]["text"],
+        "Keep\u{2028}it\u{2029}local\u{202e}"
+    );
+}
+
 #[test]
 fn advice_pass_and_settlement_track_authority_and_send_mail() {
     let room = Room::new(&[CHIEF, CAPTAIN, ADVISOR, WORKER]);

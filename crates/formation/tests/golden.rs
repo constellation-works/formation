@@ -1347,6 +1347,95 @@ fn grant_list_output() {
         .unwrap();
 }
 
+/// A grant limit is free text under a byte cap, so it can hold U+2028, U+2029 and U+202E.
+/// Every human grant list view shows them as escapes on one row; JSON keeps the stored text.
+#[test]
+fn grant_list_shows_line_separators_and_bidi_marks_as_escapes() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.path().to_str().unwrap().to_owned();
+    let cwd = std::fs::canonicalize(root.home()).unwrap();
+    for seat in ["0-chief", "orbit-capt"] {
+        in_room(&root, &cwd, &["mail", "join", seat, "--room", &room]);
+    }
+    let roster = serde_json::json!({
+        "version": 2,
+        "seats": [
+            {"name": "0-chief", "role": "chief", "host": "claude-desktop"},
+            {
+                "name": "orbit-capt",
+                "role": "captain",
+                "workspace": "orbit",
+                "host": "codex-desktop",
+                "reports_to": "0-chief"
+            }
+        ],
+        "routes": []
+    });
+    let mut apply = root.command(env!("CARGO_BIN_EXE_formation"));
+    apply
+        .args(["roster", "apply", "--room", &room])
+        .current_dir(&cwd);
+    let applied = support::output_with_input(
+        &mut apply,
+        root.path(),
+        &serde_json::to_vec(&roster).unwrap(),
+    );
+    assert!(applied.status.success());
+
+    let limit = "only\u{2028}reversible\u{2029}settings\u{202e}";
+    let shown = r"only\u{2028}reversible\u{2029}settings\u{202e}";
+    in_room(
+        &root,
+        &cwd,
+        &[
+            "grant",
+            "add",
+            "--room",
+            &room,
+            "--as",
+            "0-chief",
+            "--to",
+            "captain",
+            "--class",
+            "operator",
+            "--workspace",
+            "orbit",
+            "--limit",
+            limit,
+            "--for",
+            "day",
+            "--source",
+            "advisor chat",
+        ],
+    );
+    let raw = ['\u{2028}', '\u{2029}', '\u{202e}'];
+    // The room list, one seat's effective authority, and the grouped authority view.
+    for args in [
+        vec!["grant", "list", "--room", &room],
+        vec!["grant", "list", "--room", &room, "--seat", "orbit-capt"],
+        vec!["grant", "list", "--room", &room, "--class", "operator"],
+    ] {
+        let shown_text = in_room(&root, &cwd, &args);
+        assert!(shown_text.contains(shown), "{args:?}: {shown_text:?}");
+        assert!(!shown_text.contains(raw), "{args:?}: {shown_text:?}");
+        assert_eq!(
+            shown_text
+                .lines()
+                .filter(|line| line.contains(shown))
+                .count(),
+            1,
+            "{args:?}: {shown_text:?}"
+        );
+    }
+    let json: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &["grant", "list", "--room", &room, "--json"],
+    ))
+    .unwrap();
+    assert_eq!(json["grants"][0]["limit"], limit);
+}
+
 /// A room with two chiefs: each chief's seat list names the workspaces staffed beneath it where a
 /// room's only chief reads `all`.
 #[test]
@@ -3450,8 +3539,14 @@ fn status_shows_control_characters_as_escapes_and_json_keeps_them() {
     for seat in ["chief", "worker"] {
         in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
     }
-    let body = "a\u{1b}[31mred\u{1b}]0;title\u{7}b\rc\u{7f}d\u{9b}2Je\nsecond line";
-    let shown = "a\\u{1b}[31mred\\u{1b}]0;title\\u{7}b\\rc\\u{7f}d\\u{9b}2Je";
+    let body = concat!(
+        "a\u{1b}[31mred\u{1b}]0;title\u{7}b\rc\u{7f}d\u{9b}2Je\u{2028}f\u{2029}g\u{202e}h\n",
+        "second line"
+    );
+    let shown = concat!(
+        "a\\u{1b}[31mred\\u{1b}]0;title\\u{7}b\\rc\\u{7f}d\\u{9b}2Je",
+        "\\u{2028}f\\u{2029}g\\u{202e}h"
+    );
     for (id, body) in [("controls", body), ("plain", "ordinary\nmultiline")] {
         in_room(
             &root,
@@ -3476,11 +3571,15 @@ fn status_shows_control_characters_as_escapes_and_json_keeps_them() {
     assert!(rows[1].ends_with("multiline  #2"), "{full:?}");
     assert!(rows[2].ends_with(shown), "{full:?}");
     assert!(rows[3].ends_with("second line  #1"), "{full:?}");
-    assert!(!full.contains(['\u{1b}', '\u{7}', '\r', '\u{7f}', '\u{9b}']));
+    assert!(!full.contains([
+        '\u{1b}', '\u{7}', '\r', '\u{7f}', '\u{9b}', '\u{2028}', '\u{2029}', '\u{202e}'
+    ]));
     // Without `--full` the first line carries the escapes, and a marker says more follows.
     let brief = status(&[]);
     assert!(brief.contains(&format!("{shown}…")), "{brief:?}");
-    assert!(!brief.contains(['\u{1b}', '\u{7}', '\r', '\u{7f}', '\u{9b}']));
+    assert!(!brief.contains([
+        '\u{1b}', '\u{7}', '\r', '\u{7f}', '\u{9b}', '\u{2028}', '\u{2029}', '\u{202e}'
+    ]));
     // JSON output keeps the stored text.
     let json: serde_json::Value = serde_json::from_str(&in_room(
         &root,
