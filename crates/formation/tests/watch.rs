@@ -2180,14 +2180,20 @@ fn role_watch_snippet(doc: &str) -> String {
 }
 
 /// A role file's watch snippet reads the card's values as data, so a branch holding `$`, quotes
-/// or backticks reaches the probe as the same argument after `watch add` stores it.
+/// or backticks, or one named like the block's end marker, reaches the probe as the same argument
+/// after `watch add` stores it.
 #[cfg(unix)]
 #[test]
 fn role_watch_snippets_pass_card_values_to_the_probe_unchanged() {
-    let branch = r#"release/$HOME`id`'x"y"#;
-    for (doc, recipient) in [
-        ("role-captain.md", "<watch_recipient>"),
-        ("role-sentry.md", "<reader>"),
+    for (doc, recipient, branch) in [
+        (
+            "role-captain.md",
+            "<watch_recipient>",
+            r#"release/$HOME`id`'x"y"#,
+        ),
+        ("role-sentry.md", "<reader>", r#"release/$HOME`id`'x"y"#),
+        ("role-captain.md", "<watch_recipient>", "CARD"),
+        ("role-sentry.md", "<reader>", "CARD"),
     ] {
         let room = Room::new();
         room.join("captain");
@@ -2229,8 +2235,8 @@ fn role_watch_snippets_pass_card_values_to_the_probe_unchanged() {
             .env("ROOM", room.path());
         let out = SpawnedChild::spawn(&mut shell).wait_within(Duration::from_secs(30));
         assert!(
-            out.status.success(),
-            "{doc}: {}",
+            out.status.success() && out.stderr.is_empty(),
+            "{doc}, {branch}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
 
@@ -2247,7 +2253,10 @@ fn role_watch_snippets_pass_card_values_to_the_probe_unchanged() {
                 "captain",
                 &["check", "--", watch["command"].as_str().unwrap()],
             );
-            assert_eq!(checked["items"][0]["text"], expected, "{doc}: {name}");
+            assert_eq!(
+                checked["items"][0]["text"], expected,
+                "{doc}, {branch}: {name}"
+            );
         }
     }
 }
