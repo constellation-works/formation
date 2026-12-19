@@ -24,7 +24,7 @@ changes listed first.
 
 - Releases are now signed with `formation-release-key-2` (RSA 3072-bit, DER SHA-256 fingerprint `5dcd1704b271140cff6995995bac8cb2753e5d512f1b60bf94c3c609ce1e80c7`), replacing `formation-release-key-1`. `formation update` and `install.sh` from 0.5.0 trust only the old key and refuse this release -> reinstall once with this release's `install.sh` or `npm install -g @orbit-tools/formation@latest`, check the fingerprint, and use a constellation CLI release that trusts the new key before installing Formation through it.
 - `formation update`, `install.sh` and the `@orbit-tools/formation` installer now require the signed checksum manifest's first line to name the selected release, which every release through 0.5.0 lacks -> target 0.6.0 or newer; to stage an older release, follow the verified staging steps in RELEASING.md.
-- House catalogs (`formation house check` and `formation house load`) refuse positive grants and rank holders on custom classes with `standing_grant_removed`, existing standing grants stop authorizing actions, and the first write upgrades a room to schema 32, which retires them and keeps their history -> back up the room, remove positive entries, set custom class holders to `admiral` or `nobody`, keep withholds, use `formation grant add --for day` for explicit grants, and upgrade every client of a room together.
+- House catalogs (`formation house check`, `formation house load` and `formation grant load`) refuse positive grants and rank holders on custom classes with `standing_grant_removed`, existing standing grants stop authorizing actions, and the first write upgrades a room to schema 32, which retires them and keeps their history -> back up the room, remove positive entries, set custom class holders to `admiral` or `nobody`, keep withholds, use `formation grant add --for day` for explicit grants, and upgrade every client of a room together.
 - Hook deliveries put every line of message text behind `> `, show control, line-separator and bidirectional characters as escapes such as `\u{1b}`, and show a message too long for the client's limit as its header line and a pointer to `formation mail inbox` -> read message text after `> ` in anything that parses hook output, and read long messages with `formation mail inbox`.
 
 ### Changed and fixed
@@ -57,7 +57,7 @@ installer. Pre-1.0, so the minor bump marks the breaking changes listed first.
 ### Added
 
 - Seat procedures and reloadable version 3 house catalogs: declare opening, standing and closing procedures alongside grants and rules in `formation house check` and `formation house load`, inspect duties with `formation procedure list`, `show` and `report`, record outcomes with `formation procedure verify`, `waive`, `block` and `handoff`, and surface unresolved handoff items on seat cards and room status.
-- `formation house check` and `formation house load` accept TOML input in addition to JSON.
+- `formation house check`, `formation house load` and `formation grant load` accept TOML input in addition to JSON.
 - Signed release checksum manifests (`formation-checksums.txt` and `formation-checksums.txt.sig`) verified against pinned key `formation-release-key-1`, alongside automated verified release publication and promotion scripts (`scripts/publish-release.sh`, `scripts/check-promotion.sh`, `scripts/verify-release-ci.sh`).
 - Terminal admiral support for `formation roster apply` and `formation roster close`, plus proactive coordination guidance in the Formation skill with suppression of unanswered repeat offers.
 
@@ -236,7 +236,7 @@ changes listed first.
 - `watch wait` keeps the results of probes that finished when another probe is cancelled at the
   deadline, and a wait that is interrupted consumes no items.
 - Unprivileged watches keep working when Orbit reports `delivery_stale_base`.
-- `formation house load` help and the start reference now say that a nonempty `remove_classes` list is
+- `grant load` help and the start reference now say that a nonempty `remove_classes` list is
   refused whole, that a reload replaces the room's house classes, and that omitting a class
   does not end a day grant that names it.
 - Usage, mail, authority and role guidance now match the CLI: request routing and the parent
