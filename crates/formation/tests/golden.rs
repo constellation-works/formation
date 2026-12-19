@@ -82,7 +82,7 @@ fn run_with_format(args: &[&str], input: &[u8], format: &str) -> Output {
 #[test]
 fn help_and_roster_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
-    for (name, args) in [
+    let captures: Vec<(&str, String)> = [
         ("help/root.txt", vec!["--help"]),
         ("help/init.txt", vec!["init", "--help"]),
         ("help/update.txt", vec!["update", "--help"]),
@@ -182,13 +182,20 @@ fn help_and_roster_output() {
         ("help/completions.txt", vec!["completions", "--help"]),
         ("output/roster.txt", vec!["roster", "check"]),
         ("output/roster.json", vec!["roster", "check", "--json"]),
-    ] {
+    ]
+    .into_iter()
+    .map(|(name, args)| {
         let result = run(&args, EXAMPLE);
         assert!(result.status.success(), "{:?}", result.stderr);
         assert!(result.stderr.is_empty());
-        goldens
-            .check(name, std::str::from_utf8(&result.stdout).unwrap())
-            .unwrap();
+        (name, String::from_utf8(result.stdout).unwrap())
+    })
+    .collect();
+    // Checked on these live captures, never on the stored help files: a regeneration run
+    // rewrites those one at a time, so a read here could pair a new root with an old command.
+    root_help_matches_subcommands(&captures);
+    for (name, text) in &captures {
+        goldens.check(name, text).unwrap();
     }
 }
 
@@ -224,11 +231,11 @@ fn root_help_aliases_and_usage_errors() {
 /// Root help names each visible command and repeats that subcommand's own
 /// `--help` description, so a positional mix-up or a diverged summary fails.
 ///
-/// The overlapping `--help` outputs reuse the captures `help_and_roster_output`
-/// already pins (STD-04 §R31); only the distinct `help help` invocation runs
-/// here, through the input-free bounded guard.
-#[test]
-fn root_help_descriptions_match_subcommand_about() {
+/// It reads the live captures `help_and_roster_output` pins, never the stored
+/// files, which a regeneration run rewrites one at a time. Only the distinct
+/// `help help` invocation runs here, through the input-free bounded guard; the
+/// overlapping `--help` outputs are not launched again (STD-04 §R31).
+fn root_help_matches_subcommands(captures: &[(&str, String)]) {
     const COMMANDS: [&str; 15] = [
         "status",
         "roster",
@@ -246,10 +253,10 @@ fn root_help_descriptions_match_subcommand_about() {
         "completions",
         "help",
     ];
-    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
-    // `help_and_roster_output` pins this capture to live `--help`.
-    let root_text = std::fs::read_to_string(goldens.dir().join("help/root.txt")).unwrap();
-    let body = root_text.split("Options:").next().unwrap();
+    let body = capture(captures, "help/root.txt")
+        .split("Options:")
+        .next()
+        .unwrap();
     let mut entries = Vec::new();
     for line in body.lines() {
         let Some(rest) = line.strip_prefix("  ") else {
@@ -278,13 +285,23 @@ fn root_help_descriptions_match_subcommand_about() {
                 .unwrap_or("")
                 .to_owned()
         } else {
-            // `help_and_roster_output` pins this capture to live `<name> --help`.
-            let path = format!("help/{name}.txt");
-            let text = std::fs::read_to_string(goldens.dir().join(&path)).unwrap();
-            text.lines().next().unwrap_or("").to_owned()
+            capture(captures, &format!("help/{name}.txt"))
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_owned()
         };
         assert_eq!(&first, about, "{name}");
     }
+}
+
+/// The live capture `help_and_roster_output` made under `name`.
+fn capture<'a>(captures: &'a [(&str, String)], name: &str) -> &'a str {
+    captures
+        .iter()
+        .find(|(captured, _)| *captured == name)
+        .map(|(_, text)| text.as_str())
+        .unwrap()
 }
 
 /// Each shell's script names every top-level command, in the form that shell uses for one.
