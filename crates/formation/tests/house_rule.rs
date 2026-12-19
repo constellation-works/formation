@@ -1559,7 +1559,10 @@ fn house_check_and_load_read_version_three_and_refuse_procedure_sections() {
             "{args:?}"
         );
     }
-    let toml = "version = 3\n[[procedures]]\nrole = \"chief\"\nphase = \"close\"\nscope = \"seat\"\nsteps = [\"handoff\"]\n";
+    let toml = concat!(
+        "version = 3\n[[procedures]]\nrole = \"chief\"\nphase = \"close\"\n",
+        "scope = \"seat\"\nsteps = [\"handoff\"]\n",
+    );
     assert_eq!(
         err_code(&root, &["house", "check"], Some(toml.as_bytes())),
         "invalid_grants_file"

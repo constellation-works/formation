@@ -18,7 +18,7 @@ related_artifacts: []
 
 # Seat procedures — Overview
 
-Removed: seat procedures were unused and Formation is in maintenance mode (admiral, 2026-12-19, ORB-38981).
+Removed: seat procedures were unused and Formation is in maintenance mode (admiral, 2026-12-19).
 
 Seat procedures are a reloadable house catalog contract for startup and closing work. They make each rostered seat's obligations and evidence visible, including work a missing seat or a missing workspace has not completed. The core is built: catalog version 3 loads, plans resolve for every rostered seat, and startup readiness and clean close are gated on obligations. The CLI records evidence with `formation procedure report` and `verify`, and records incomplete-close handoffs through `formation roster close` flags; no house-specific reader is shipped.
 
