@@ -93,7 +93,7 @@ impl<'a> Payload<'a> {
         let options = self
             .options
             .iter()
-            .map(|option| format!("{}: {}", option.label, option.text))
+            .map(|option| format!("{}: {}", display(&option.label), display(&option.text)))
             .collect::<Vec<_>>()
             .join(" | ");
         let recommendation = self
@@ -116,7 +116,7 @@ impl<'a> Payload<'a> {
             Some(state.to_owned()),
             self.holder.map(str::to_owned),
             Some(self.class.to_owned()),
-            Some(self.ask.to_owned()),
+            Some(display(self.ask).into_owned()),
             Some(options),
             Some(recommendation.to_owned()),
             settlement.map(|settled| settled.seat.clone()),

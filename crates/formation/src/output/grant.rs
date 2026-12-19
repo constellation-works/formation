@@ -10,6 +10,7 @@ use std::fmt::Display;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
+use super::common::text::display;
 use super::common::{Mode, terminal};
 
 /// A column of the authority table; the grouping axis leads and the rest keep this order.
@@ -80,7 +81,12 @@ impl Field {
             }),
             Self::Origin => Cell::new(origin_cell(entry.origin)),
             Self::Flags => Cell::from(flags_cell(entry.self_entered)),
-            Self::Limit => Cell::from(entry.limit.clone()),
+            Self::Limit => Cell::from(
+                entry
+                    .limit
+                    .as_deref()
+                    .map(|limit| display(limit).into_owned()),
+            ),
         }
     }
 
@@ -392,7 +398,12 @@ fn room_table(grants: &[GrantView]) -> Table {
             Cell::new(origin_cell(grant.origin)),
             Cell::from(grant.entered_by.clone()),
             Cell::from(flags_cell(grant.self_entered)),
-            Cell::from(grant.limit.clone()),
+            Cell::from(
+                grant
+                    .limit
+                    .as_deref()
+                    .map(|limit| display(limit).into_owned()),
+            ),
         ]);
     }
     table
@@ -438,7 +449,12 @@ fn effective_table(entries: &[EffectiveEntry]) -> Table {
             Cell::new(entry.workspace.as_str()),
             Cell::new(from),
             Cell::from(flags_cell(entry.self_entered)),
-            Cell::from(entry.limit.clone()),
+            Cell::from(
+                entry
+                    .limit
+                    .as_deref()
+                    .map(|limit| display(limit).into_owned()),
+            ),
         ]);
     }
     table
