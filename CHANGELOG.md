@@ -2,16 +2,6 @@
 
 ## Unreleased
 
-### Breaking
-
-- Seat procedures are removed: the `formation procedure` command group, the `procedure_steps` and `procedures` sections of a version 3 house catalog, and closing duties on `formation roster close` are gone. A version 3 catalog now has the version 2 shape and one that still carries either section is refused with `invalid_grants_file`; `roster close` no longer refuses with `closing_duties_pending` or takes `--handoff-owner`, `--handoff-reason`, `--unresolved` or `--next-action` -> delete both sections from the catalog before the next `house load`, and close rooms with plain `formation roster close`.
-- `formation status --json` drops the `procedures` and `handoff` fields, `formation roster close --json` drops `outcome`, `handoff_owner` and `unresolved`, and the `house check` and `house load` JSON output drops its procedure counts -> stop reading those fields.
-- `procedures` is no longer a reserved card label, and an older card's `procedures (legacy filed)` line shows as `procedures` -> file or remove it with `formation card set` like any other label.
-
-### Changed and fixed
-
-- Rooms that hold procedure records keep them in place, unread; mail, status and close work as before.
-
 ## 0.6.0 - 2026-12-17
 
 This release fixes two security advisories, signs releases with a new key, binds each
