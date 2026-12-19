@@ -298,7 +298,7 @@ fn add(
         let caller = caller_in(tx, seat)?;
         let recipient = recipient_in(tx, &caller, request.to.clone())?;
         // A watch delivers mail as its reader, so only a seat that may mail the admiral adds
-        // one for him; removing or pausing it stays open to the admiral's terminal.
+        // one for him; removing it stays open to the admiral's terminal.
         if recipient == ADMIRAL {
             only_the_chief(tx, &caller)?;
         }
