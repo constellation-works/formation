@@ -2159,3 +2159,95 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
         );
     }
 }
+
+/// The `sh` block in a role reference that registers the unit's watches, without its fence indent.
+#[cfg(unix)]
+fn role_watch_snippet(doc: &str) -> String {
+    let mut lines = doc.lines();
+    let fence = lines.by_ref().find(|line| line.trim() == "```sh").unwrap();
+    let indent = fence.len() - fence.trim_start().len();
+    let block: Vec<&str> = lines
+        .take_while(|line| line.trim() != "```")
+        .map(|line| line.get(indent..).unwrap_or(line.trim_start()))
+        .collect();
+    assert!(
+        block
+            .iter()
+            .any(|line| line.contains("formation watch add ci")),
+        "the first sh block no longer registers the watches"
+    );
+    block.join("\n") + "\n"
+}
+
+/// A role file's watch snippet reads the card's values as data, so a branch holding `$`, quotes
+/// or backticks reaches the probe as the same argument after `watch add` stores it.
+#[cfg(unix)]
+#[test]
+fn role_watch_snippets_pass_card_values_to_the_probe_unchanged() {
+    let branch = r#"release/$HOME`id`'x"y"#;
+    for (doc, recipient) in [
+        ("role-captain.md", "<watch_recipient>"),
+        ("role-sentry.md", "<reader>"),
+    ] {
+        let room = Room::new();
+        room.join("captain");
+        std::fs::create_dir_all(room.path().join("skill/scripts")).unwrap();
+        std::fs::create_dir_all(room.path().join("bin")).unwrap();
+        for name in ["attention-read.sh", "ci-read.sh"] {
+            room.script(
+                &format!("skill/scripts/{name}"),
+                "#!/bin/sh\nprintf 'fp\\t'\nprintf '%s|' \"$@\"\nprintf '\\n'\n",
+            );
+        }
+        // The snippet's `formation`, as the captain in this room.
+        let bin = room.script(
+            "bin/formation",
+            "#!/bin/sh\nsub=$1 verb=$2\nshift 2\nexec \"$FORMATION_BIN\" \"$sub\" \"$verb\" --room \"$ROOM\" --as captain \"$@\"\n",
+        );
+        let text = std::fs::read_to_string(format!(
+            "{}/../../plugin/skills/formation/references/{doc}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let snippet = role_watch_snippet(&text)
+            .replace(recipient, "captain")
+            .replace("<ws_selector>", "hm_1/ws_app")
+            .replace("<repo>", "owner/app")
+            .replace("<base_branch>", branch)
+            .replace("formation watch run\n", "");
+
+        let mut shell = room.0.command("sh");
+        shell
+            .args(["-c", &snippet])
+            .env(
+                "PATH",
+                format!("{}:/usr/bin:/bin", bin.parent().unwrap().display()),
+            )
+            .env("HOME", "/fixture")
+            .env("formation_skill", room.path().join("skill"))
+            .env("FORMATION_BIN", env!("CARGO_BIN_EXE_formation"))
+            .env("ROOM", room.path());
+        let out = SpawnedChild::spawn(&mut shell).wait_within(Duration::from_secs(30));
+        assert!(
+            out.status.success(),
+            "{doc}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+
+        let watches = room.watches("captain");
+        for (name, expected) in [
+            ("attention", "hm_1/ws_app|".to_owned()),
+            ("ci", format!("owner/app|{branch}|")),
+        ] {
+            let watch = watches
+                .iter()
+                .find(|watch| watch["name"] == name)
+                .unwrap_or_else(|| panic!("{doc}: no {name} watch in {watches:?}"));
+            let checked = room.set_ok(
+                "captain",
+                &["check", "--", watch["command"].as_str().unwrap()],
+            );
+            assert_eq!(checked["items"][0]["text"], expected, "{doc}: {name}");
+        }
+    }
+}
