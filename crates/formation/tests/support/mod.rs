@@ -518,7 +518,10 @@ pub(crate) fn exec_once(path: &std::path::Path) -> std::io::Result<ExitStatus> {
 }
 
 /// Feed a prepared file to the child so a stalled reader cannot block input delivery.
-#[allow(dead_code, reason = "only stdin boundary tests need this fixture")]
+#[allow(
+    dead_code,
+    reason = "fixtures with prepared input need bounded child ownership"
+)]
 pub(crate) fn output_with_input(cmd: &mut Command, dir: &std::path::Path, bytes: &[u8]) -> Output {
     use std::io::{Seek, Write};
 
