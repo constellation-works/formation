@@ -38,6 +38,25 @@ new session, I can specify "formation X", and you scaffold agents and their role
 accordingly. Each day, we start fresh and the previous session's details are handed off via
 scribe sessions."
 
+## Contents
+
+- [The feature designs](#the-feature-designs)
+- [Problem](#problem)
+- [What a formation is](#what-a-formation-is)
+- [What the app gives and limits](#what-the-app-gives-and-limits)
+- [Rules every formation follows](#rules-every-formation-follows)
+- [Roles](#roles)
+- [Authority](#authority)
+- [Who owns attention in a workspace](#who-owns-attention-in-a-workspace)
+- [The formations](#the-formations)
+- [The day](#the-day)
+- [Messages](#messages)
+- [Failure modes](#failure-modes)
+- [How we know it works](#how-we-know-it-works)
+- [Build](#build)
+- [Decided](#decided)
+- [Sources](#sources)
+
 ## The feature designs
 
 This folder is the design for Formation as a whole (`DS-00`). Each mechanism has a folder
@@ -51,6 +70,7 @@ of its own, mapped here once. Stage and next step are on the
 | | [admiral-seat](../admiral-seat/1_overview.md) | The admiral as a member of every room, with a mailbox | 2026-11-27 |
 | | [role-reference](../role-reference/1_overview.md) | One skill in which each role reads one reference; the seat card | 2026-11-27 |
 | | [formation-scale](../formation-scale/1_overview.md) | Any number of advisors and chiefs, divisions of captains under a chief, and no role tied to a model (approved, not built) | 2026-12-10 |
+| | [platoon-command](../platoon-command/1_overview.md) | Proposed single colonel, repository platoons, optional companies and the group CLI | 2026-12-19 |
 | | [seat-folder](../seat-folder/1_overview.md) | A folder in the room for the files a seat keeps between turns | 2026-11-27 |
 | | [seat-card](../seat-card/1_overview.md) | A seat's card printed from the room: the chief's lines filed once, the room's values read live, one typed line to take a seat (stages 1 and 2 built; stage 3 trial pending) | 2026-12-10 |
 | Who may decide | [delegated-authority](../delegated-authority/1_overview.md) | Authority as a record the admiral changes with one command, and the list of what no seat may settle | 2026-11-27 |
