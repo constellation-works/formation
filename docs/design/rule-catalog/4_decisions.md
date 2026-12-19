@@ -2,7 +2,7 @@
 title: Formation — Rule catalog decisions
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-07
+updated_date: 2026-12-19
 last_validated: 2026-12-07
 status: Accepted
 feature: rule-catalog
@@ -19,7 +19,7 @@ related_artifacts: []
 
 Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §3](../CONVENTIONS.md#3-what-earns-a-decision-entry) for the admission rule and required `Cost:` line.
 
-The operator approved the four entries below with the [design](2_design.md) on 2026-12-07. Each is a standing rule: it settles cases the design has not seen.
+The operator approved the four entries below with the [design](2_design.md) on 2026-12-07. Each is a standing rule: it settles cases the design has not seen. The overlap entry below governed the planned stage 2 check; stage 2 is won't-build (admiral, 2026-12-19), so no command enforces it and the entry stands as the design record.
 
 ## A direction lives in the record chosen by what it binds
 

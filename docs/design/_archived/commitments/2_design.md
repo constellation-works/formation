@@ -2,9 +2,9 @@
 title: Formation — Commitments design
 owner: claude
 created_date: 2026-12-16
-updated_date: 2026-12-16
+updated_date: 2026-12-19
 last_validated: 2026-12-16
-status: Draft
+status: Deprecated
 feature: commitments
 doc_role: design
 type: design
@@ -180,7 +180,7 @@ Commitments add no new way to wake a session. They use what each host has been s
 
 `show` and `--json` carry `wake_route`: `hold`, `queue` or `next_turn`. A chief can see before it relies on a check that nothing will wake it.
 
-**When a check stays stored.** Ten minutes after a check mail was stored and not delivered, one seat that reports to the holder is mailed once. It must be a Claude seat with a live hold, so that it can be woken itself and can message the chat: the delegate if it qualifies, otherwise the first in roster order. The line asks it to send the holder's chat the existing wake line ([wake an unheld Claude seat](../../../plugin/skills/formation/references/mail.md#wake-an-unheld-claude-seat)). It is sent once per check, and only for a holder on Claude, because no seat can wake the other hosts that way.
+**When a check stays stored.** Ten minutes after a check mail was stored and not delivered, one seat that reports to the holder is mailed once. It must be a Claude seat with a live hold, so that it can be woken itself and can message the chat: the delegate if it qualifies, otherwise the first in roster order. The line asks it to send the holder's chat the existing wake line ([wake an unheld Claude seat](../../../../plugin/skills/formation/references/mail.md#wake-an-unheld-claude-seat)). It is sent once per check, and only for a holder on Claude, because no seat can wake the other hosts that way.
 
 ## 4. Evidence
 
@@ -225,7 +225,7 @@ A transfer changes the holder and nothing else. The id, the ask, its source, the
 
 **To another chief, in one room.** `pass` sets the new holder, acknowledges the old holder's undelivered check mail and mails the new holder once, in one transaction. From then on the old holder's `review` is refused as `not_holder`. The new chief must have joined. If a check was open, it opens again for the new holder.
 
-**To the next shift.** `carry --from <room>` follows `request carry`, with the same authority check in each room ([requests](../delegated-authority/2_design.md#requests)).
+**To the next shift.** `carry --from <room>` follows `request carry`, with the same authority check in each room ([requests](../../delegated-authority/2_design.md#requests)).
 
 - A holder that is still a chief on the new roster keeps the commitment. Otherwise it goes to the new room's opening chief.
 - When the holder is not the caller, it gets one mail that says how many arrived. A check that came due between shifts opens at once.
@@ -316,7 +316,7 @@ Each stage works without the next.
 | 5. The relay line | One notice when a Claude holder's check stays stored | `app/watch/reader.rs` |
 | 6. Skill and a real shift | The chief, start, close-out, mail and watch references, usage, evaluation cases, then one shift across a close | `plugin/skills/formation/` |
 
-Stages 1 to 3 are the smallest useful whole: a promise that is listed, is checked on time and survives the shift. Each stage updates [usage](../../usage.md) for the commands it adds.
+Stages 1 to 3 are the smallest useful whole: a promise that is listed, is checked on time and survives the shift. Each stage updates [usage](../../../usage.md) for the commands it adds.
 
 ### Passed over
 

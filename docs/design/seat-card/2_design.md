@@ -2,7 +2,7 @@
 title: Formation — Seat card from the room — Design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-17
+updated_date: 2026-12-19
 last_validated: 2026-12-10
 status: Accepted
 feature: seat-card
@@ -214,7 +214,7 @@ EOF
 | `seat_not_on_roster` | The roster does not name the seat. The message lists the seats it does name |
 | `card_writer_not_on_line` | The caller is not above the seat on the reporting line ([§4](#4-who-may-write-a-card)) |
 | `card_line_malformed` | A line has no label and colon, or the label breaks the grammar. Names the input line number |
-| `card_label_reserved` | The label is a room line's: `skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `commands`, `settles`, `rules`, `procedures`, or `home`, which the [seat-home design](../seat-home/2_design.md) adds. Empty `procedures` is allowed solely to remove a legacy filed line. Names the label and says the value comes from the roster or the lists |
+| `card_label_reserved` | The label is a room line's: `skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `commands`, `settles`, `rules`, `procedures`, or `home`, which the archived [seat-home design](../_archived/seat-home/2_design.md) proposed; that design won't build, and `home` stays reserved. Empty `procedures` is allowed solely to remove a legacy filed line. Names the label and says the value comes from the roster or the lists |
 | `card_label_repeated` | One input names a label twice |
 | `card_too_large` | The seat's filed text would pass 8 KiB. Names the size reached |
 | `room_closed` | The room is closed, as for `roster apply` |
@@ -290,7 +290,7 @@ Designs that define a card line:
 | [delegated-authority](../delegated-authority/2_design.md) | The `settles` line is printed from the effective list at each print; nobody copies `grant list --seat` onto a card |
 | [rule-catalog](../rule-catalog/2_design.md) §5 | The `rules` line's count is read at each print. Its reason for not printing the rules themselves, the size of a seat's list, stands |
 | [roster](../roster/2_design.md) §What the room holds | Version 3 of the format: the two paths, the `workspaces` map and a seat's `crew`. Routes are stored on apply |
-| [seat-home](../seat-home/2_design.md) | Its `home:` line becomes a room line when that design is built. `home` is reserved now |
+| [seat-home](../_archived/seat-home/2_design.md) | Its `home:` line would have become a room line when that design was built. That design is archived and won't build; `home` is reserved now |
 | [0-formation](../0-formation/1_overview.md) | The feature map gains this folder |
 
 Skill and repository files:

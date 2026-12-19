@@ -2,9 +2,9 @@
 title: Formation — Commitments
 owner: claude
 created_date: 2026-12-16
-updated_date: 2026-12-16
+updated_date: 2026-12-19
 last_validated: 2026-12-16
-status: Draft
+status: Deprecated
 feature: commitments
 doc_role: overview
 stage: designing
@@ -19,6 +19,8 @@ related_artifacts: []
 
 # Formation — Commitments
 
+Won't build: Formation is in maintenance mode (admiral, 2026-12-19).
+
 A **commitment** is a promise a chief made to the admiral, kept in the room: what he asked, who holds it, when to look next and what proves it done. When the next look falls due, or evidence arrives first, the room wakes the chief. The promise stays listed until the chief closes it with what was seen, and it moves to the next shift with its history.
 
 This is a proposal. The operator approved the capability and asked for the design. Nothing here is built.
@@ -27,12 +29,12 @@ This is a proposal. The operator approved the capability and asked for the desig
 
 ## 1. Motivation
 
-A chief accepts work in chat and hands it on. Whether anyone looks again depends on the chief remembering, or on a line in its shift record and a wake about every two hours ([role: chief](../../../plugin/skills/formation/references/role-chief.md#duties)). Nothing lists what was promised, and nothing notices a promise that nobody looked at.
+A chief accepts work in chat and hands it on. Whether anyone looks again depends on the chief remembering, or on a line in its shift record and a wake about every two hours ([role: chief](../../../../plugin/skills/formation/references/role-chief.md#duties)). Nothing lists what was promised, and nothing notices a promise that nobody looked at.
 
 | Observed | What was missing |
 | --- | --- |
 | The order to design this feature was accepted on 2026-12-13. Its mail was stored by 05:16Z and acknowledged at 07:54Z. The next shift passed without starting it, and the design began on 2026-12-17 (UTC) | Nothing showed the order as late, and nothing raised it in the next shift |
-| On 2026-11-26 three envelopes to a Claude seat waited about an hour after its hold ended ([shift messaging](../shift-messaging/2_design.md#a-claude-seat-after-its-hold)) | `stored` was visible only to a seat that thought to look |
+| On 2026-11-26 three envelopes to a Claude seat waited about an hour after its hold ended ([shift messaging](../../shift-messaging/2_design.md#a-claude-seat-after-its-hold)) | `stored` was visible only to a seat that thought to look |
 | Some asks have no task: a question to pass on, a date to find out, a thing to check tomorrow | A tracker holds work, so these live only in the chat |
 
 Not measured: how many asks a chief holds at once, and how many have been lost.
@@ -54,10 +56,10 @@ Not measured: how many asks a chief holds at once, and how many have been lost.
 
 | Record | Answers | Ends when |
 | --- | --- | --- |
-| [Request](../delegated-authority/2_design.md#requests) | Who decides this question? | Someone with the authority settles it |
-| [Mail](../shift-messaging/2_design.md#mailbox) | What did one seat tell another? | The seat has read it |
-| [Watch](../watch/2_design.md#the-watch-set) | What changed in a source outside the room? | A seat removes it |
-| [Seat procedure](../seat-procedures/2_design.md) | Did this seat do its starting and closing duties? | The shift closes |
+| [Request](../../delegated-authority/2_design.md#requests) | Who decides this question? | Someone with the authority settles it |
+| [Mail](../../shift-messaging/2_design.md#mailbox) | What did one seat tell another? | The seat has read it |
+| [Watch](../../watch/2_design.md#the-watch-set) | What changed in a source outside the room? | A seat removes it |
+| [Seat procedure](../../seat-procedures/2_design.md) | Did this seat do its starting and closing duties? | The shift closes |
 | A tracker's task | What work is to be done, and is it done? | The tracker says so |
 | **Commitment** | What did we promise the admiral, and has anyone checked? | The holder closes it with what was seen |
 

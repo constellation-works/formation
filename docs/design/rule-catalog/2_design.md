@@ -2,7 +2,7 @@
 title: Formation — Rule catalog design
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-14
+updated_date: 2026-12-19
 last_validated: 2026-12-07
 status: Accepted
 feature: rule-catalog
@@ -19,7 +19,7 @@ related_artifacts: []
 
 [Overview](1_overview.md) · [Decisions](4_decisions.md) · [House file migration](references/house-migration.md)
 
-The operator approved this design on 2026-12-07. Stage 1 has shipped; stages 2 and 3 are future work ([§11](#11-build)). Each section answers one question, gives one recommendation and says what was passed over. The commands and file shapes follow [delegated authority](../delegated-authority/2_design.md), which this design extends and does not replace.
+The operator approved this design on 2026-12-07. Stage 1 has shipped and ends the build: stages 2 and 3 are won't-build (admiral, 2026-12-19) ([§11](#11-build)). Each section answers one question, gives one recommendation and says what was passed over. The commands and file shapes follow [delegated authority](../delegated-authority/2_design.md), which this design extends and does not replace.
 
 ## 1. What a rule is
 
@@ -102,11 +102,11 @@ The grants file becomes the house catalog at version 2. Version 1 and 2 catalogs
 }
 ```
 
-- **A rule's `workspace`** is a list of 1 to 32 workspace names, or `all`. Left out, it is `all`. The first three rules above hold in every workspace. The fourth holds in two, where it replaces the first for captains; the chief and every other captain keep the first. The stage-1 load stores the `instead_of` and `beside` links above; their reference and overlap checks run from stage 2 (§11).
-- **A subject** has a `name` and `covers`, with an optional `class` from stage 3 (§11). Naming a class shows the subject's rules wherever that class is listed for a seat (§5). An unknown subject in a rule is refused, so a misspelling fails instead of hiding a rule from the overlap check.
+- **A rule's `workspace`** is a list of 1 to 32 workspace names, or `all`. Left out, it is `all`. The first three rules above hold in every workspace. The fourth holds in two, where it replaces the first for captains; the chief and every other captain keep the first. The stage-1 load stores the `instead_of` and `beside` links above; their reference and overlap checks were stage 2 work and won't be built (§11).
+- **A subject** has a `name` and `covers`, with an optional `class` planned for stage 3, which won't be built (§11). Naming a class shows the subject's rules wherever that class is listed for a seat (§5). An unknown subject in a rule is refused, so a misspelling fails instead of hiding a rule from the overlap check.
 - **The skill ships no subjects and no rules.** Both are the house's. A house with no catalog has no rules, and every command reports an empty list.
 - **One load.** `formation house load --room <room>` reads the file from standard input and replaces the room's house withholds, classes, subjects, rules and procedures together. `formation grant load` remains as a compatibility alias for the same command.
-- **Refused whole, changing nothing:** everything a grants file is refused for today, and for rules: a duplicate id (`rule_exists`), an unknown subject or rank (`unknown_subject`, `unknown_rank`), a `rule` over 240 characters or spanning lines (`rule_too_long`), a `supersedes`, `instead_of` or `beside` naming an id the file does not explain (§6), a replacement whose scope does not fit its word (`rule_scope_mismatch`, §6), and an unresolved overlap (`rule_overlap_unresolved`).
+- **Refused whole, changing nothing:** everything a grants file is refused for today, and for rules: a duplicate id (`rule_exists`), an unknown subject or rank (`unknown_subject`, `unknown_rank`), a `rule` over 240 characters or spanning lines (`rule_too_long`), a `supersedes`, `instead_of` or `beside` naming an id the file does not explain (§6), a replacement whose scope does not fit its word (`rule_scope_mismatch`, §6), and an unresolved overlap (`rule_overlap_unresolved`). The §6 reference, scope and overlap refusals among them are stage 2 work and won't be built (§11); the stage 1 load stores the links without running those checks.
 
 ```sh
 formation rule add --id <slug> --to <rank|seat|all>… --about <subject>… [--workspace <ws>…] \
@@ -162,6 +162,8 @@ A rule is of use only at the moment it applies. Formation can put a rule in fron
 **Passed over.** Printing every rule on the seat card: a seat's rule list can reach several kilobytes, so keeping it off the card keeps the card short and within its size bound while `card show` reads the count at each print. A host hook that matches a command and injects the rule: it needs a pattern per rule and a hook on every tool call. It is the right next step for a rule that keeps being missed, and `enforced_by` is where its result would be recorded. It is not proposed here.
 
 ## 6. Supersession and the overlap check
+
+This section designs the stage 2 overlap check. Stage 2 is won't-build (admiral, 2026-12-19), so no command enforces it; it stands as the design record for the links stage 1 stores.
 
 A machine cannot tell that two sentences contradict. It can tell that two rules are about the same subject for an overlapping set of seats, and it can refuse to record the second until someone has said how the two relate.
 
@@ -236,13 +238,15 @@ The migration is the operator's change in his own repository: the catalog gains 
 
 ## 11. Build
 
-Stage 1 has shipped. Stages 2 and 3 are future work; each stage is usable before the next.
+Stage 1 has shipped and is the final stage. Stages 2 and 3 are won't-build (admiral, 2026-12-19) and will not be built.
 
 1. **Shipped — the catalog and the lists.** Version 2 of the file, `house load` and `house check`, `rule list` and `rule show`, the seat card line and the first-turn step. The operator's house-file migration is an operational follow-up to this stage.
-2. **Future — day rules and the overlap check.** `rule add` and `rule retire`, the refusal, mail on a change, the chief's log and the close-out step.
-3. **Future — rules beside classes.** Subjects that name a class, and their rules in `grant list --seat` and `grant check`.
+2. **Won't build — day rules and the overlap check.** `rule add` and `rule retire`, the refusal, mail on a change, the chief's log and the close-out step.
+3. **Won't build — rules beside classes.** Subjects that name a class, and their rules in `grant list --seat` and `grant check`.
 
 ## 12. Verification
+
+Rows naming `rule add`, day rules or the overlap refusal check stage 2 behaviour. Stage 2 is won't-build, so those rows are the design record, not planned test work.
 
 | Result | Check |
 | --- | --- |

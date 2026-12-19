@@ -2,9 +2,9 @@
 title: Formation — Shift ROI telemetry and baseline
 owner: codex
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-19
 last_validated: 2026-12-10
-status: Draft
+status: Deprecated
 feature: shift-roi
 doc_role: overview
 stage: designing
@@ -19,7 +19,9 @@ related_artifacts: []
 
 # Formation — Shift ROI telemetry and baseline
 
-A Formation shift earns its standing overhead only when it lowers the operator attention required per verified piece of work shipped, compared with running a solo session plus unattended Orbit residents ([Formation overview](../0-formation/1_overview.md#how-we-know-it-works)). Today close-out asks the chief to record six shift measures by hand, leaves numerators, denominators and deduplication rules under-specified, and collects no matched baseline. This design defines an auditable close-out metric contract, a read-only evidence manifest across Formation, Orbit and Scribe, a deterministic fixture replay, and a matched two-window seven-day pilot — keeping Formation as the owner of shift outcomes and Orbit as the separate execution core.
+Won't build: Formation is in maintenance mode (admiral, 2026-12-19).
+
+A Formation shift earns its standing overhead only when it lowers the operator attention required per verified piece of work shipped, compared with running a solo session plus unattended Orbit residents ([Formation overview](../../0-formation/1_overview.md#how-we-know-it-works)). Today close-out asks the chief to record six shift measures by hand, leaves numerators, denominators and deduplication rules under-specified, and collects no matched baseline. This design defines an auditable close-out metric contract, a read-only evidence manifest across Formation, Orbit and Scribe, a deterministic fixture replay, and a matched two-window seven-day pilot — keeping Formation as the owner of shift outcomes and Orbit as the separate execution core.
 
 ## 1. Motivation
 

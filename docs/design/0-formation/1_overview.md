@@ -3,7 +3,7 @@ title: "Overview: session formations"
 id: DS-00
 owner: claude
 created_date: 2026-11-15
-updated_date: 2026-12-16
+updated_date: 2026-12-19
 status: Accepted
 feature: 0-formation
 doc_role: overview
@@ -55,16 +55,16 @@ of its own, mapped here once. Stage and next step are on the
 | | [seat-card](../seat-card/1_overview.md) | A seat's card printed from the room: the chief's lines filed once, the room's values read live, one typed line to take a seat (stages 1 and 2 built; stage 3 trial pending) | 2026-12-10 |
 | | [seat-procedures](../seat-procedures/1_overview.md) | Reloadable startup and closing obligations, evidence and handoff for each seat (core built; CLI pending) | 2026-12-13 |
 | Who may decide | [delegated-authority](../delegated-authority/1_overview.md) | Authority as a record the admiral changes with one command, and the list of what no seat may settle | 2026-11-27 |
-| | [rule-catalog](../rule-catalog/1_overview.md) | The admiral's standing directions as typed rules beside grants; stage 1 shipped, stages 2 and 3 are future work | 2026-12-07 |
-| | [seat-home](../seat-home/1_overview.md) | A standing launch folder per rank and workspace, with permission, MCP and instruction files rendered from the house catalog (approved, not built) | 2026-12-08 |
-| | [seat-protocol](../seat-protocol/1_overview.md) | Who answers what, for a seat filled by a session or a resident: escalate, relay, consult, classes and routes, exported as one document a tracker loads (proposal) | 2026-12-08 |
+| | [rule-catalog](../rule-catalog/1_overview.md) | The admiral's standing directions as typed rules beside grants; stage 1 shipped, stages 2 and 3 won't build | 2026-12-07 |
+| | [seat-home](../_archived/seat-home/1_overview.md) | A standing launch folder per rank and workspace, with permission, MCP and instruction files rendered from the house catalog (approved; archived, won't build) | 2026-12-08 |
+| | [seat-protocol](../_archived/seat-protocol/1_overview.md) | Who answers what, for a seat filled by a session or a resident: escalate, relay, consult, classes and routes, exported as one document a tracker loads (proposal; archived, won't build) | 2026-12-08 |
 | How seats talk | [shift-messaging](../shift-messaging/1_overview.md) | Durable seat mail between providers, delivered by host hooks | 2026-11-24 |
 | | [watch](../watch/1_overview.md) | The watch set a room keeps, one reader with standbys | 2026-11-26 |
 | | [mail-log](../mail-log/1_overview.md) | Reading every envelope in a room, threads and one status screen | 2026-11-27 |
-| | [commitments](../commitments/1_overview.md) | What a chief promised the admiral, when it looks again, and what wakes it (proposal) | 2026-12-16 |
+| | [commitments](../_archived/commitments/1_overview.md) | What a chief promised the admiral, when it looks again, and what wakes it (proposal; archived, won't build) | 2026-12-16 |
 | How it is shown and installed | [terminal-output](../terminal-output/1_overview.md) | One table writer for every read command | 2026-11-28 |
 | | [setup](../setup/1_overview.md) | `formation init` and `formation update` | 2026-12-05 |
-| How a shift is measured | [shift-roi](../shift-roi/1_overview.md) | Questions reaching the operator per verified task shipped over matched staffed and solo weeks | 2026-12-10 |
+| How a shift is measured | [shift-roi](../_archived/shift-roi/1_overview.md) | Questions reaching the operator per verified task shipped over matched staffed and solo weeks (archived, won't build) | 2026-12-10 |
 
 ## Problem
 
