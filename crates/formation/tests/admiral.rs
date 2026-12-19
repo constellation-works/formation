@@ -88,6 +88,10 @@ fn a_room_left_with_pending_closing_duties_still_reads_mails_and_closes() {
          INSERT INTO procedure_phase_run(seat, incarnation, phase, state, opened_at)
              VALUES ('captain', 1, 'close', 'open', 1);",
     );
+    // Restore the WAL companions that a Formation writer leaves in place.
+    let database = home.database();
+    let store = formation_store::Store::open(database.parent().unwrap()).unwrap();
+    store.read().unwrap();
 
     let status = json_of(&home.terminal_cmd(None, &["status", "--room", "trial", "--json"]));
     assert!(status.get("procedures").is_none(), "{status}");
