@@ -24,15 +24,16 @@ fn terminal_close_audits_writes_and_preserves_closed_lookups() {
     let close = ["roster", "close", "--room", "trial", "--json"];
     let closed = json_of(&home.terminal_cmd(None, &close));
     assert_eq!(closed["closed_by"], "admiral");
+    // A repeated close reports the first stamp and writes nothing. Snapshot before
+    // the audit read: its sqlite3 client may remove the WAL companions on close.
+    let before = home.snapshot();
+    assert_eq!(json_of(&home.terminal_cmd(None, &close)), closed);
+    home.assert_unchanged(&before);
     let event = home.audit().pop().unwrap();
     assert_eq!(event["command"], "roster close");
     assert_eq!(event["caller"], "admiral");
     assert_eq!(event["terminal"], true);
     assert_eq!(event["status"], "success");
-    // A repeated close reports the first stamp and writes nothing.
-    let before = home.snapshot();
-    assert_eq!(json_of(&home.terminal_cmd(None, &close)), closed);
-    home.assert_unchanged(&before);
 
     let home = Home::new();
     home.apply_roster("trial");
