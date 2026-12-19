@@ -2,7 +2,7 @@
 title: Formation — Watch set design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-17
+updated_date: 2026-12-19
 status: Accepted
 feature: watch
 doc_role: design
@@ -31,7 +31,7 @@ The set lives in the room's store beside the mailboxes. A watch is identified by
 | Field | Meaning |
 | --- | --- |
 | name | 1 to 32 lowercase letters, digits or hyphens, as today |
-| to | The joined seat that is mailed. Defaults to the seat that adds the watch |
+| to | The joined seat that is mailed. Defaults to the seat that adds the watch. `admiral` is the exception: only a seat holding the chief's rank in the applied roster may add or replace a watch for the admiral — `no_roster` without an applied roster, and `admiral_via_chief` for any other joined seat once a roster is applied |
 | command | Run through `sh -c`, in the working directory the watch was added from |
 | every | Seconds between reads. Default 120, minimum 10 |
 | state | `on` or `paused` |
@@ -47,7 +47,7 @@ formation watch resume ci
 formation watch remove release --to <seat>
 ```
 
-`add` with a name that exists replaces that watch and keeps its remembered fingerprints. `remove` forgets them. A change takes effect at the reader's next pass, at most ten seconds later, and nothing restarts.
+`add` with a name that exists replaces that watch and keeps its remembered fingerprints. `remove` forgets them. A change takes effect at the reader's next pass, at most ten seconds later, and nothing restarts. Adding or replacing a watch for `admiral` requires the chief's rank in the applied roster, as the `to` row says; the admiral's terminal can still remove such a watch with an explicit `--to admiral`.
 
 ### The reader
 
@@ -110,7 +110,7 @@ A watch's mail carries text from outside the formation: a check's name, an atten
 ### The plugin
 
 - **Start.** A captain that owns its workspace's attention adds the unit's two watches and starts a reader. The chief adds its own probes when the [seat network](../0-formation/references/network.md#watch-and-dispatch) design settles their recipient.
-- **Any seat, any time.** The skill says a seat may add a watch for something it waits on and removes it when it is done.
+- **Any seat, any time.** The skill says a seat may add a watch for something it waits on and removes it when it is done; a watch for the admiral follows the chief-only rule above.
 - **Orders.** A sentry's `rest` and `watch` orders become `pause` and `resume` on the unit's watches.
 - **Close.** Before close, capture `formation watch list --json`, run `formation watch stop`, then remove each watch before `formation roster close`. A nonempty watch set, including paused watches, makes close refuse `watches_active`; leases alone do not prevent close. After close, add, pause, resume, remove, stop, run and wait refuse `room_closed`; list and check remain available.
 

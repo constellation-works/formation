@@ -35,13 +35,8 @@ fn only_the_chief_mails_the_admiral_and_he_reads_and_acknowledges_it() {
         &home.piped(Some(CHIEF), &[&["--room", "trial"][..], &send].concat()),
         "no_roster",
     );
-
-    home.apply_roster("trial");
-    let out = home.piped(Some(CAPTAIN), &[&["--room", "trial"][..], &send].concat());
-    refused(&out, "admiral_via_chief");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("formation request open"));
-    assert_eq!(home.ok(CAPTAIN, &["sent"])["total"], 0);
-    // A watch mails as its reader, so the captain cannot reach the admiral through one either.
+    // A watch mails as its reader, so the chief cannot register one for the admiral either
+    // until an applied roster names him chief.
     let watch = |seat| {
         let mut command = home.command(Some(seat));
         command
@@ -51,6 +46,14 @@ fn only_the_chief_mails_the_admiral_and_he_reads_and_acknowledges_it() {
             .args(["--", "true"]);
         support::SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(30))
     };
+    refused(&watch(CHIEF), "no_roster");
+
+    home.apply_roster("trial");
+    let out = home.piped(Some(CAPTAIN), &[&["--room", "trial"][..], &send].concat());
+    refused(&out, "admiral_via_chief");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("formation request open"));
+    assert_eq!(home.ok(CAPTAIN, &["sent"])["total"], 0);
+    // A watch mails as its reader, so the captain cannot reach the admiral through one either.
     refused(&watch(CAPTAIN), "admiral_via_chief");
     assert!(watch(CHIEF).status.success());
     // Only adding is the chief's: the admiral's terminal still removes a watch addressed to him.
