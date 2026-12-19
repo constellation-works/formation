@@ -9,3 +9,5 @@
 # Python bytecode cache — never tracked.
 __pycache__/
 *.pyc
+# GitHub CLI local state — never tracked.
+/.local/state/gh/device-id
