@@ -43,10 +43,16 @@ Contents:
 
 - When the card says `yours (no resident or seat)` or `unit temporary owner (seat <workspace> paused, ...)` (live or no shift), register `attention` (if a workspace selector is set) and `ci`, then run `formation watch run`:
   ```sh
-  formation watch add attention --to <watch_recipient> -- "$formation_skill/scripts/attention-read.sh" <ws_selector>
-  formation watch add ci --every 300 --to <watch_recipient> -- "$formation_skill/scripts/ci-read.sh" <repo> <base_branch>
+  { IFS= read -r ws; IFS= read -r repo; IFS= read -r branch; } <<'CARD'
+  :<ws_selector>
+  :<repo>
+  :<base_branch>
+  CARD
+  formation watch add attention --to <watch_recipient> -- "$formation_skill/scripts/attention-read.sh" "${ws#:}"
+  formation watch add ci --every 300 --to <watch_recipient> -- "$formation_skill/scripts/ci-read.sh" "${repo#:}" "${branch#:}"
   formation watch run
   ```
+  Each card value follows its `:` (blank if none) and stays literal.
 - On a resident or `standing seat <workspace>, shift <mandate id>` card, register no `attention` watch; join `formation watch run` as standby only.
 - `<watch_recipient>` is `<ws>-1-sgt` when a sergeant is staffed, else self.
 - On a temporary-owner card, register one `attention` watch to `<watch_recipient>`; the sentry registers it only if you have not.
