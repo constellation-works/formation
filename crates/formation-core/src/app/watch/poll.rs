@@ -1,6 +1,8 @@
 //! Polling loop, transactional handover deduplication, and mail delivery for `formation watch`.
 
+use cw_base::Kind;
 use formation_store::Tx;
+use formation_store::contract::ADMIRAL;
 use std::collections::HashSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -9,6 +11,7 @@ use super::{
     Command, Ctx, Error, Failure, Item, Outcome, ProbeLimits, ProbeOutput, ProbeRunner, SeatRef,
     Store, refused, rule, set,
 };
+use crate::app::mail::send::only_the_chief;
 
 const SLEEP_SLICE: Duration = Duration::from_millis(50);
 
@@ -199,6 +202,21 @@ fn commit_report(
     })
 }
 
+pub(super) fn admiral_delivery_refusal(
+    tx: &Tx<'_>,
+    recipient: &str,
+    added_by: &str,
+) -> Result<Option<String>, Error> {
+    if recipient != ADMIRAL {
+        return Ok(None);
+    }
+    match only_the_chief(tx, added_by) {
+        Ok(()) => Ok(None),
+        Err(error) if error.kind() == Kind::Refused => Ok(Some(error.code().to_owned())),
+        Err(error) => Err(error),
+    }
+}
+
 pub(super) fn send_changes(
     tx: &Tx<'_>,
     caller_seat: &str,
@@ -207,6 +225,9 @@ pub(super) fn send_changes(
     verdicts: &[(&str, ProbeVerdict)],
     now: i64,
 ) -> Result<bool, Error> {
+    if admiral_delivery_refusal(tx, recipient, added_by)?.is_some() {
+        return Ok(false);
+    }
     let (new_items, new_failures) = collect_changes(tx, recipient, verdicts, now)?;
     let mut entries = Vec::with_capacity(new_items.len() + new_failures.len());
     entries.extend(new_items.into_iter().map(MailEntry::Item));
