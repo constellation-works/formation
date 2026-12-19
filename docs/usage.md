@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the chief, 
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-17
+updated_date: 2026-12-19
 last_validated: 2026-12-16
 ---
 
