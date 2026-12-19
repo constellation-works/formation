@@ -27,7 +27,7 @@ The built-in catalog contains these classes:
 | `credentials` | Credentials and sign-ins | Admiral; never granted |
 | `grant` | Giving or taking back authority | Admiral; never granted |
 
-Version 1 is the legacy grants format: it holds standing withholds and may add authority classes. Version 2 first accepts declared subjects and standing rules. Version 3 first accepts shared seat procedure steps and role/phase/scope procedure bindings. Version 1 grants files remain supported for compatibility.
+Version 1 is the legacy grants format: it holds standing withholds and may add authority classes. Version 2 first accepts declared subjects and standing rules. Version 3 has the version 2 shape; its former procedure sections are refused. Version 1 grants files remain supported for compatibility.
 
 All versions reject positive grants and rank holders on custom classes with
 `standing_grant_removed`. Remove positive entries, change custom holders to

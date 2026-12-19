@@ -28,31 +28,15 @@ pub(crate) fn house_check(checked: &CheckedHouse, mode: Mode) -> ExitCode {
     if mode == Mode::Json {
         return super::common::json::write_json(&checked_house_payload(checked));
     }
-    let result = if checked.version >= 3 || checked.procedure_steps > 0 || checked.procedures > 0 {
-        writeln!(
-            io::stdout().lock(),
-            "version {}: {} classes, {} subjects, {} grants, {} rules, \
-             {} procedure steps, {} procedures",
-            checked.version,
-            checked.classes,
-            checked.subjects,
-            checked.grants,
-            checked.rules,
-            checked.procedure_steps,
-            checked.procedures
-        )
-    } else {
-        writeln!(
-            io::stdout().lock(),
-            "version {}: {} classes, {} subjects, {} grants, {} rules",
-            checked.version,
-            checked.classes,
-            checked.subjects,
-            checked.grants,
-            checked.rules
-        )
-    };
-    super::common::stdout_result(result)
+    super::common::stdout_result(writeln!(
+        io::stdout().lock(),
+        "version {}: {} classes, {} subjects, {} grants, {} rules",
+        checked.version,
+        checked.classes,
+        checked.subjects,
+        checked.grants,
+        checked.rules
+    ))
 }
 
 /// Render `formation house load` (and `grant load`) JSON output and any seat-list size warnings.
@@ -123,10 +107,6 @@ pub(super) fn checked_house_payload(checked: &CheckedHouse) -> Value {
     map.insert("subjects".to_owned(), json!(checked.subjects));
     map.insert("grants".to_owned(), json!(checked.grants));
     map.insert("rules".to_owned(), json!(checked.rules));
-    if checked.version >= 3 || checked.procedure_steps > 0 || checked.procedures > 0 {
-        map.insert("procedure_steps".to_owned(), json!(checked.procedure_steps));
-        map.insert("procedures".to_owned(), json!(checked.procedures));
-    }
     Value::Object(map)
 }
 
@@ -151,23 +131,6 @@ pub(super) fn loaded_payload(loaded: &Loaded) -> Value {
     map.insert("rules".to_owned(), json!(loaded.rules));
     map.insert("replaced".to_owned(), json!(loaded.replaced));
     map.insert("rules_replaced".to_owned(), json!(loaded.rules_replaced));
-    if loaded.version >= 3
-        || loaded.procedure_steps > 0
-        || loaded.procedures > 0
-        || loaded.procedure_steps_replaced > 0
-        || loaded.procedures_replaced > 0
-    {
-        map.insert("procedure_steps".to_owned(), json!(loaded.procedure_steps));
-        map.insert("procedures".to_owned(), json!(loaded.procedures));
-        map.insert(
-            "procedure_steps_replaced".to_owned(),
-            json!(loaded.procedure_steps_replaced),
-        );
-        map.insert(
-            "procedures_replaced".to_owned(),
-            json!(loaded.procedures_replaced),
-        );
-    }
     map.insert("unchanged".to_owned(), json!(loaded.unchanged));
     map.insert("notified".to_owned(), json!(loaded.notified));
     map.insert(

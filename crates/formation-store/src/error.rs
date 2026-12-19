@@ -34,8 +34,6 @@ pub(crate) enum Failure {
     RequestEncode(#[source] serde_json::Error),
     #[error("cannot encode rule: {0}")]
     RuleEncode(#[source] serde_json::Error),
-    #[error("cannot encode procedure record: {0}")]
-    ProcedureEncode(#[source] serde_json::Error),
     #[error("invalid procedure persistence state: {0}")]
     ProcedureState(&'static str),
     #[error(transparent)]
@@ -60,7 +58,6 @@ impl From<Failure> for Error {
             Failure::Encode(_) => (Kind::Internal, "audit_encode"),
             Failure::RequestEncode(_) => (Kind::Internal, "request_encode"),
             Failure::RuleEncode(_) => (Kind::Internal, "rule_encode"),
-            Failure::ProcedureEncode(_) => (Kind::Internal, "procedure_encode"),
             Failure::ProcedureState(_) => (Kind::Refused, "procedure_state"),
             Failure::RequestTimestamp(_) => (Kind::Internal, "request_timestamp"),
             Failure::Scaffold(source) => (source.kind(), "init_file"),
@@ -76,10 +73,6 @@ pub(crate) fn sql(error: cw_sqlite::rusqlite::Error) -> Error {
 
 pub(crate) fn rule_encode(error: serde_json::Error) -> Error {
     Failure::RuleEncode(error).into()
-}
-
-pub(crate) fn procedure_encode(error: serde_json::Error) -> Error {
-    Failure::ProcedureEncode(error).into()
 }
 
 pub(crate) fn procedure_state(message: &'static str) -> Error {

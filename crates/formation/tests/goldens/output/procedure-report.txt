@@ -1,1 +1,0 @@
-room shift: cap reported for cap/note (start, attempt 1), satisfied

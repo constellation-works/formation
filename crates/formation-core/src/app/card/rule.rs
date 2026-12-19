@@ -25,7 +25,6 @@ const RESERVED: &[&str] = &[
     "commands",
     "settles",
     "rules",
-    "procedures",
     "home",
 ];
 
@@ -61,7 +60,7 @@ pub(super) fn parse(input: &[u8]) -> Result<Vec<Edit<'_>>, Failure> {
         let (label, text) = line.split_once(':').ok_or(Failure::Malformed(index + 1))?;
         let text = text.strip_prefix(' ').unwrap_or(text);
         let text = if text.trim().is_empty() { "" } else { text };
-        if RESERVED.contains(&label) && !(label == "procedures" && text.is_empty()) {
+        if RESERVED.contains(&label) {
             return Err(Failure::Reserved(label.to_owned()));
         }
         if label.len() > 24

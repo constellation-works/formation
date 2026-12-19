@@ -2,8 +2,8 @@
 title: Seat procedures — Design
 owner: codex
 created_date: 2026-12-13
-updated_date: 2026-12-17
-status: Draft
+updated_date: 2026-12-19
+status: Deprecated
 feature: seat-procedures
 doc_role: design
 type: design

@@ -44,12 +44,6 @@ pub struct Close {
     pub closed_at: String,
     /// Closing seat.
     pub closed_by: String,
-    /// `clean`, or `incomplete` when the close recorded a handoff.
-    pub outcome: &'static str,
-    /// Owner of the incomplete close's unresolved duties.
-    pub handoff_owner: Option<String>,
-    /// Duties handed off by an incomplete close.
-    pub unresolved: usize,
 }
 
 /// Counts for the list's seats column.
@@ -131,10 +125,7 @@ impl From<Failure> for Error {
     }
 }
 
-pub(super) fn close(
-    ctx: &Ctx<'_>,
-    handoff: Option<&crate::app::procedure::Handoff>,
-) -> Result<Close, Error> {
+pub(super) fn close(ctx: &Ctx<'_>) -> Result<Close, Error> {
     ctx.audit_write.set(false);
     let mail = ctx.mail()?;
     // A prior close can be reported without opening a writer. The transaction
@@ -146,7 +137,7 @@ pub(super) fn close(
     } else {
         mail.store.write(|tx| {
             if let Some(stamp) = tx.closure()? {
-                return Ok(Ok(stamp));
+                return Ok(stamp);
             }
             ctx.audit_write.set(true);
             let seat = if matches!(mail.caller, composition::Caller::Admiral) {
@@ -168,35 +159,16 @@ pub(super) fn close(
             if !tx.watch().list()?.is_empty() {
                 return Err(Failure::WatchesActive(mail.room.clone()).into());
             }
-            // The terminal admiral has no session to bind. Room authority has already admitted it
-            // above as the room's fallback keeper, so the procedure gate treats its call as
-            // authenticated. Duty and handoff checks still run in `procedure::close`.
-            let authenticated = matches!(
-                mail.caller,
-                composition::Caller::Session(_) | composition::Caller::Admiral
-            );
-            let now = (ctx.clock)();
-            Ok(
-                crate::app::procedure::close(tx, &seat, authenticated, now, handoff)?
-                    .map(|()| (now.unix_timestamp(), seat)),
-            )
-        })??
+            let now = (ctx.clock)().unix_timestamp();
+            tx.close_room(now, &seat)?;
+            Ok((now, seat))
+        })?
     };
     let closed_at = rfc3339(at).ok_or_else(|| Failure::InvalidCloseTime(mail.room.clone()))?;
-    // A handoff is only ever recorded together with the room's close.
-    let handoff = mail.store.read()?.procedures().latest_handoff()?;
-    let unresolved = handoff.as_ref().map_or(0, |row| row.unresolved_items.len());
     Ok(Close {
         room: mail.room.clone(),
         closed_at,
         closed_by,
-        outcome: if handoff.is_some() {
-            "incomplete"
-        } else {
-            "clean"
-        },
-        handoff_owner: handoff.map(|row| row.owner),
-        unresolved,
     })
 }
 

@@ -29,7 +29,6 @@ const TEMPLATE: &[&str] = &[
     "attention",
     "settles",
     "rules",
-    "procedures",
     "handoff",
     "open items",
 ];
@@ -179,39 +178,13 @@ pub(super) fn show(ctx: &Ctx<'_>, name: &str) -> Result<Shown, Error> {
         )),
     );
 
-    let plan = crate::app::procedure::resolve(&snapshot.procedures(), seat)?;
-    if plan.start.revision.is_some() || plan.close.revision.is_some() {
-        let mut text = plan.description();
-        if let Some(handoff) = snapshot.procedures().latest_handoff()? {
-            for item in handoff
-                .unresolved_items
-                .iter()
-                .filter(|item| item.seat == name)
-            {
-                let scope = if item.missing_assignment {
-                    "@missing-workspace"
-                } else {
-                    item.workspace.as_deref().unwrap_or("seat")
-                };
-                text.push_str(&format!(
-                    ", {} ({}) to {} ({}), next {}",
-                    item.step_id, scope, handoff.owner, handoff.reason, item.next_action
-                ));
-            }
-        }
-        lines.room("procedures", Some(text));
-    }
     let card = snapshot
         .cards()
         .get(name)?
         .filter(|card| !card.lines.is_empty());
     let (filed_at, filed_by) = if let Some(card) = card {
         lines.0.extend(card.lines.into_iter().map(|line| Line {
-            label: if line.label == "procedures" {
-                "procedures (legacy filed)".to_owned()
-            } else {
-                line.label
-            },
+            label: line.label,
             source: Source::Filed,
             text: line.text,
         }));

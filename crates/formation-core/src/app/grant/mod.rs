@@ -228,11 +228,7 @@ enum Change<'a> {
         self_entered: bool,
     },
     /// The house grants file was loaded.
-    Load {
-        entries: usize,
-        classes: usize,
-        notices: &'a std::collections::HashMap<String, String>,
-    },
+    Load { entries: usize, classes: usize },
 }
 
 struct GrantApp<'a>(std::marker::PhantomData<&'a ()>);
@@ -903,12 +899,7 @@ fn notify_changed(
         };
         let after_effective =
             rule::effective_for_seat(roster_seat, audience.roster, after_grants, audience.classes);
-        let notice = match change {
-            Change::Load { notices, .. } => notices.get(seat_name),
-            Change::Grant { .. } => None,
-        };
-        let grants_changed = *before_effective != after_effective;
-        if !grants_changed && notice.is_none() {
+        if *before_effective == after_effective {
             continue;
         }
 
@@ -921,23 +912,10 @@ fn notify_changed(
                 rule::format_change_mail(seat_name, action, grant, *self_entered, &after_effective),
                 format!("grant-{}-{action}", grant.id),
             ),
-            Change::Load {
-                entries, classes, ..
-            } => {
-                let mut lines = Vec::new();
-                if grants_changed {
-                    lines.push(rule::format_load_mail(
-                        seat_name,
-                        *entries,
-                        *classes,
-                        &after_effective,
-                    ));
-                }
-                if let Some(text) = notice {
-                    lines.push(text.clone());
-                }
-                (lines.join("\n"), "grants-load".to_owned())
-            }
+            Change::Load { entries, classes } => (
+                rule::format_load_mail(seat_name, *entries, *classes, &after_effective),
+                "grants-load".to_owned(),
+            ),
         };
         let message_id = runtime::reserve_envelope_id(tx, sender, &mut next_seq, &label)?;
 

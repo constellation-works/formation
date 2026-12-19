@@ -6,8 +6,7 @@
 )]
 
 use cw_base::Error;
-use formation_store::contract::{ProcedureEvidenceMode, ProcedurePhase, ProcedureScope};
-use formation_store::{Role, RosterSeat, Store};
+use formation_store::{RosterSeat, Store};
 use serde_json::{Value, json};
 
 use crate::Env;
@@ -121,94 +120,11 @@ fn site_capt_remains_valid_offline_and_with_an_applied_roster() {
 }
 
 #[test]
-fn v3_catalog_accepts_json_and_toml_with_procedures_and_empty_omitted_sections() {
-    let json_doc = json!({
-        "version": 3,
-        "procedure_steps": [
-            {
-                "id": "inspect-workspace",
-                "instructions": "Inspect the assigned workspace.",
-                "evidence": "independent_reader",
-                "reader": "workspace-health"
-            },
-            {
-                "id": "handoff",
-                "instructions": "Record the remaining work.",
-                "evidence": "self_report"
-            },
-            {
-                "id": "peer-signoff",
-                "instructions": "Confirm close evidence independently.",
-                "evidence": "peer_review"
-            }
-        ],
-        "procedures": [
-            {
-                "role": "captain",
-                "phase": "start",
-                "scope": "assigned_workspaces",
-                "steps": ["inspect-workspace"]
-            },
-            {
-                "role": "chief",
-                "phase": "close",
-                "scope": "seat",
-                "steps": ["handoff", "peer-signoff"]
-            },
-            {
-                "role": "captain",
-                "phase": "start",
-                "scope": "seat",
-                "steps": ["handoff"]
-            }
-        ]
-    });
-    let checked = house::check(&bytes(&json_doc)).expect("valid v3 JSON");
-    assert_eq!(checked.version, 3);
-    assert_eq!(checked.procedure_steps, 3);
-    assert_eq!(checked.procedures, 3);
-
-    let toml_doc = r#"
-version = 3
-
-[[procedure_steps]]
-id = "inspect-workspace"
-instructions = "Inspect the assigned workspace."
-evidence = "independent_reader"
-reader = "workspace-health"
-
-[[procedure_steps]]
-id = "handoff"
-instructions = "Record the remaining work."
-evidence = "self_report"
-
-[[procedures]]
-role = "captain"
-phase = "start"
-scope = "assigned_workspaces"
-steps = ["inspect-workspace"]
-
-[[procedures]]
-role = "chief"
-phase = "close"
-scope = "seat"
-steps = ["handoff"]
-"#;
-    let checked_toml = house::check(toml_doc.as_bytes()).expect("valid v3 TOML");
-    assert_eq!(checked_toml.version, 3);
-    assert_eq!(checked_toml.procedure_steps, 2);
-    assert_eq!(checked_toml.procedures, 2);
-
+fn v3_catalog_reads_as_v2_and_refuses_removed_procedure_sections() {
     let empty_v3 = house::check(br#"{"version": 3}"#).expect("empty v3 valid");
     assert_eq!(empty_v3.version, 3);
-    assert_eq!(empty_v3.procedure_steps, 0);
-    assert_eq!(empty_v3.procedures, 0);
-}
 
-#[test]
-fn v3_validation_rejects_unknown_fields_command_fields_bad_roles_dups_and_unknown_refs() {
     let cases: Vec<(Value, &str)> = vec![
-        // Unknown and arbitrary command/script execution fields on top-level, step and procedure.
         (
             json!({"version": 3, "command": "echo nope"}),
             "invalid_grants_file",
@@ -217,199 +133,19 @@ fn v3_validation_rejects_unknown_fields_command_fields_bad_roles_dups_and_unknow
             json!({
                 "version": 3,
                 "procedure_steps": [{
-                    "id": "s1", "instructions": "Check.", "evidence": "self_report",
-                    "command": "rm -rf /"
-                }]
-            }),
-            "invalid_grants_file",
-        ),
-        (
-            json!({
-                "version": 3,
-                "procedure_steps": [{
-                    "id": "s1", "instructions": "Check.", "evidence": "self_report",
-                    "script": "echo hi"
-                }]
-            }),
-            "invalid_grants_file",
-        ),
-        (
-            json!({
-                "version": 3,
-                "procedure_steps": [{
                     "id": "s1", "instructions": "Check.", "evidence": "self_report"
-                }],
-                "procedures": [{
-                    "role": "chief", "phase": "start", "scope": "seat",
-                    "steps": ["s1"], "exec": "sh"
                 }]
             }),
             "invalid_grants_file",
         ),
-        // Invalid step id, duplicate step id, empty instructions, bad evidence, bad reader.
         (
             json!({
                 "version": 3,
-                "procedure_steps": [{
-                    "id": "bad id!", "instructions": "Check.", "evidence": "self_report"
+                "procedures": [{
+                    "role": "chief", "phase": "start", "scope": "seat", "steps": ["s1"]
                 }]
             }),
-            "invalid_procedure_step",
-        ),
-        (
-            json!({
-                "version": 3,
-                "procedure_steps": [
-                    {"id": "dup", "instructions": "One.", "evidence": "self_report"},
-                    {"id": "dup", "instructions": "Two.", "evidence": "self_report"}
-                ]
-            }),
-            "procedure_step_exists",
-        ),
-        (
-            json!({
-                "version": 3,
-                "procedure_steps": [{
-                    "id": "empty-inst", "instructions": "   ", "evidence": "self_report"
-                }]
-            }),
-            "invalid_procedure_step",
-        ),
-        (
-            json!({
-                "version": 3,
-                "procedure_steps": [{
-                    "id": "bad-ev", "instructions": "Check.", "evidence": "magic"
-                }]
-            }),
-            "invalid_procedure_step",
-        ),
-        (
-            json!({
-                "version": 3,
-                "procedure_steps": [{
-                    "id": "no-reader", "instructions": "Check.", "evidence": "independent_reader"
-                }]
-            }),
-            "invalid_procedure_step",
-        ),
-        (
-            json!({
-                "version": 3,
-                "procedure_steps": [{
-                    "id": "shell-reader", "instructions": "Check.",
-                    "evidence": "independent_reader", "reader": "sh -c id"
-                }]
-            }),
-            "invalid_procedure_step",
-        ),
-        (
-            json!({
-                "version": 3,
-                "procedure_steps": [{
-                    "id": "unexpected-reader", "instructions": "Check.",
-                    "evidence": "self_report", "reader": "workspace-health"
-                }]
-            }),
-            "invalid_procedure_step",
-        ),
-        // Invalid role (including admiral), phase, scope, empty steps, unknown ref, duplicates.
-        (
-            json!({
-                "version": 3,
-                "procedure_steps": [
-                    {"id": "s1", "instructions": "Check.", "evidence": "self_report"}
-                ],
-                "procedures": [
-                    {"role": "admiral", "phase": "start", "scope": "seat", "steps": ["s1"]}
-                ]
-            }),
-            "invalid_procedure",
-        ),
-        (
-            json!({
-                "version": 3,
-                "procedure_steps": [
-                    {"id": "s1", "instructions": "Check.", "evidence": "self_report"}
-                ],
-                "procedures": [
-                    {"role": "boss", "phase": "start", "scope": "seat", "steps": ["s1"]}
-                ]
-            }),
-            "invalid_procedure",
-        ),
-        (
-            json!({
-                "version": 3,
-                "procedure_steps": [
-                    {"id": "s1", "instructions": "Check.", "evidence": "self_report"}
-                ],
-                "procedures": [
-                    {"role": "chief", "phase": "middle", "scope": "seat", "steps": ["s1"]}
-                ]
-            }),
-            "invalid_procedure",
-        ),
-        (
-            json!({
-                "version": 3,
-                "procedure_steps": [
-                    {"id": "s1", "instructions": "Check.", "evidence": "self_report"}
-                ],
-                "procedures": [
-                    {"role": "chief", "phase": "start", "scope": "room", "steps": ["s1"]}
-                ]
-            }),
-            "invalid_procedure",
-        ),
-        (
-            json!({
-                "version": 3,
-                "procedure_steps": [
-                    {"id": "s1", "instructions": "Check.", "evidence": "self_report"}
-                ],
-                "procedures": [
-                    {"role": "chief", "phase": "start", "scope": "seat", "steps": []}
-                ]
-            }),
-            "invalid_procedure",
-        ),
-        (
-            json!({
-                "version": 3,
-                "procedure_steps": [
-                    {"id": "s1", "instructions": "Check.", "evidence": "self_report"}
-                ],
-                "procedures": [
-                    {"role": "chief", "phase": "start", "scope": "seat", "steps": ["missing"]}
-                ]
-            }),
-            "unknown_procedure_step",
-        ),
-        (
-            json!({
-                "version": 3,
-                "procedure_steps": [
-                    {"id": "s1", "instructions": "Check.", "evidence": "self_report"}
-                ],
-                "procedures": [
-                    {"role": "chief", "phase": "start", "scope": "seat", "steps": ["s1", "s1"]}
-                ]
-            }),
-            "duplicate_procedure_obligation",
-        ),
-        (
-            json!({
-                "version": 3,
-                "procedure_steps": [
-                    {"id": "s1", "instructions": "Check.", "evidence": "self_report"}
-                ],
-                "procedures": [
-                    {"role": "chief", "phase": "start", "scope": "seat", "steps": ["s1"]},
-                    {"role": "chief", "phase": "start", "scope": "seat", "steps": ["s1"]}
-                ]
-            }),
-            "duplicate_procedure_obligation",
+            "invalid_grants_file",
         ),
     ];
     let roster = site_capt_roster();
@@ -426,17 +162,15 @@ fn v3_validation_rejects_unknown_fields_command_fields_bad_roles_dups_and_unknow
         );
     }
 
-    // TOML command execution field is also refused.
-    let toml_cmd = concat!(
+    let toml_steps = concat!(
         "version = 3\n",
         "[[procedure_steps]]\n",
         "id = \"s1\"\n",
         "instructions = \"Check.\"\n",
         "evidence = \"self_report\"\n",
-        "command = \"id\"\n",
     );
     assert_eq!(
-        error_code(house::check(toml_cmd.as_bytes())).as_deref(),
+        error_code(house::check(toml_steps.as_bytes())).as_deref(),
         Some("invalid_grants_file")
     );
 }
@@ -474,18 +208,6 @@ fn v3_house_load_is_atomic_idempotent_and_rolls_back_on_error() {
             "to": "chief",
             "class": "direction",
             "source": "unit test"
-        }],
-        "procedure_steps": [{
-            "id": "inspect-workspace",
-            "instructions": "Inspect assigned workspace.",
-            "evidence": "independent_reader",
-            "reader": "workspace-health"
-        }],
-        "procedures": [{
-            "role": "captain",
-            "phase": "start",
-            "scope": "assigned_workspaces",
-            "steps": ["inspect-workspace"]
         }]
     });
 
@@ -495,29 +217,18 @@ fn v3_house_load_is_atomic_idempotent_and_rolls_back_on_error() {
         panic!("expected Loaded outcome");
     };
     assert_eq!(first_loaded.version, 3);
-    assert_eq!(first_loaded.procedure_steps, 1);
-    assert_eq!(first_loaded.procedures, 1);
+    assert_eq!(first_loaded.grants, 1);
     assert!(!first_loaded.unchanged);
 
-    // Reloading the exact same catalog is a no-op and does not advance catalog_revision.
+    // Reloading the exact same catalog is a no-op.
     let (second, _) = load::load(&store, &caller, 120, 0, &bytes(&catalog_a), "house load")
         .expect("second identical v3 load");
     let Outcome::Loaded(second_loaded) = second else {
         panic!("expected Loaded outcome");
     };
     assert!(second_loaded.unchanged);
-    assert_eq!(
-        store
-            .read()
-            .expect("read")
-            .procedures()
-            .latest_catalog()
-            .expect("latest")
-            .map(|cat| cat.revision),
-        Some(1)
-    );
 
-    // Invalid v3 catalog (valid procedure + unknown grant seat) rolls back atomically.
+    // An invalid v3 catalog (unknown grant seat) rolls back atomically.
     let invalid = json!({
         "version": 3,
         "grants": [{
@@ -525,36 +236,13 @@ fn v3_house_load_is_atomic_idempotent_and_rolls_back_on_error() {
             "to": "missing-seat",
             "class": "direction",
             "source": "unit test"
-        }],
-        "procedure_steps": [{
-            "id": "other",
-            "instructions": "Other.",
-            "evidence": "self_report"
-        }],
-        "procedures": [{
-            "role": "chief",
-            "phase": "close",
-            "scope": "seat",
-            "steps": ["other"]
         }]
     });
     let rejected = load::load(&store, &caller, 130, 0, &bytes(&invalid), "house load");
     assert_eq!(error_code(rejected).as_deref(), Some("unknown_holder"));
 
-    // Prior grants and procedures remain completely untouched.
+    // The prior standing withhold remains untouched.
     let snap = store.read().expect("read after rollback");
-    let steps = snap.procedures().active_steps().expect("active steps");
-    assert_eq!(steps.len(), 1);
-    assert_eq!(steps[0].id, "inspect-workspace");
-    assert_eq!(steps[0].evidence, ProcedureEvidenceMode::IndependentReader);
-    let bindings = snap
-        .procedures()
-        .active_bindings()
-        .expect("active bindings");
-    assert_eq!(bindings.len(), 1);
-    assert_eq!(bindings[0].role, Role::Captain);
-    assert_eq!(bindings[0].phase, ProcedurePhase::Start);
-    assert_eq!(bindings[0].scope, ProcedureScope::AssignedWorkspaces);
     assert_eq!(snap.grants().active().expect("active grants").len(), 1);
 }
 

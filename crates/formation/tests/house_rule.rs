@@ -360,7 +360,6 @@ fn closed_room_refuses_house_and_grant_load_without_changes_or_mail() {
         &root,
         &["rule", "list", "--room", &room, "--retired", "--json"],
     );
-    let procedures_before = ok_json(&root, &["procedure", "list", "--room", &room, "--json"]);
     let seats = [
         "0-chief",
         "orbit-capt",
@@ -423,10 +422,6 @@ fn closed_room_refuses_house_and_grant_load_without_changes_or_mail() {
             &["rule", "list", "--room", &room, "--retired", "--json"]
         ),
         retired_before
-    );
-    assert_eq!(
-        ok_json(&root, &["procedure", "list", "--room", &room, "--json"]),
-        procedures_before
     );
     let inboxes_after: Vec<_> = seats
         .iter()
@@ -1519,123 +1514,58 @@ fn toml_and_json_catalogs_share_check_load_and_refusal_semantics() {
 }
 
 #[test]
-fn house_check_and_load_accept_version_three_toml_and_json() {
+fn house_check_and_load_read_version_three_and_refuse_procedure_sections() {
     let (root, room) = setup_room();
-    let toml_v3 = concat!(
-        "version = 3\n",
-        "[[procedure_steps]]\n",
-        "id = \"inspect-workspace\"\n",
-        "instructions = \"Inspect the assigned workspace.\"\n",
-        "evidence = \"independent_reader\"\n",
-        "reader = \"workspace-health\"\n",
-        "[[procedure_steps]]\n",
-        "id = \"handoff\"\n",
-        "instructions = \"Record remaining work.\"\n",
-        "evidence = \"self_report\"\n",
-        "[[procedures]]\n",
-        "role = \"captain\"\n",
-        "phase = \"start\"\n",
-        "scope = \"assigned_workspaces\"\n",
-        "steps = [\"inspect-workspace\"]\n",
-        "[[procedures]]\n",
-        "role = \"chief\"\n",
-        "phase = \"close\"\n",
-        "scope = \"seat\"\n",
-        "steps = [\"handoff\"]\n",
-    );
+    let mut v3 = catalog_v2();
+    v3["version"] = json!(3);
+    let v3_bytes = serde_json::to_vec(&v3).unwrap();
 
-    let check_human = run(&root, &["house", "check"], Some(toml_v3.as_bytes()));
+    let check_human = run(&root, &["house", "check"], Some(&v3_bytes));
     assert!(check_human.status.success());
     assert_eq!(
         String::from_utf8(check_human.stdout).unwrap(),
-        "version 3: 0 classes, 0 subjects, 0 grants, 0 rules, 2 procedure steps, 2 procedures\n"
+        "version 3: 1 classes, 3 subjects, 1 grants, 6 rules\n"
     );
-
-    let check_json = run(
-        &root,
-        &["house", "check", "--json"],
-        Some(toml_v3.as_bytes()),
-    );
+    let check_json = run(&root, &["house", "check", "--json"], Some(&v3_bytes));
     assert!(check_json.status.success());
-    let checked: Value = serde_json::from_slice(&check_json.stdout).unwrap();
     assert_eq!(
-        checked,
-        json!({
-            "version": 3,
-            "classes": 0,
-            "subjects": 0,
-            "grants": 0,
-            "rules": 0,
-            "procedure_steps": 2,
-            "procedures": 2
-        })
+        serde_json::from_slice::<Value>(&check_json.stdout).unwrap(),
+        json!({"version": 3, "classes": 1, "subjects": 3, "grants": 1, "rules": 6})
     );
 
-    let loaded_out = run(
-        &root,
-        &["house", "load", "--room", &room, "--as", "0-chief"],
-        Some(toml_v3.as_bytes()),
-    );
+    let loaded_out = house_load(&root, &room, &v3);
     assert!(loaded_out.status.success());
     let loaded: Value = serde_json::from_slice(&loaded_out.stdout).unwrap();
     assert_eq!(loaded["version"], 3);
-    assert_eq!(loaded["procedure_steps"], 2);
-    assert_eq!(loaded["procedures"], 2);
-    assert_eq!(loaded["replaced"], 0);
-    assert_eq!(loaded["rules_replaced"], 0);
-    assert_eq!(loaded["procedure_steps_replaced"], 0);
-    assert_eq!(loaded["procedures_replaced"], 0);
     assert_eq!(loaded["unchanged"], false);
-
-    // Reloading identical JSON catalog is unchanged.
-    let json_v3 = json!({
-        "version": 3,
-        "procedure_steps": [
-            {
-                "id": "inspect-workspace",
-                "instructions": "Inspect the assigned workspace.",
-                "evidence": "independent_reader",
-                "reader": "workspace-health"
-            },
-            {
-                "id": "handoff",
-                "instructions": "Record remaining work.",
-                "evidence": "self_report"
-            }
-        ],
-        "procedures": [
-            {
-                "role": "captain",
-                "phase": "start",
-                "scope": "assigned_workspaces",
-                "steps": ["inspect-workspace"]
-            },
-            {
-                "role": "chief",
-                "phase": "close",
-                "scope": "seat",
-                "steps": ["handoff"]
-            }
-        ]
-    });
-    let reload = house_load(&root, &room, &json_v3);
-    assert!(reload.status.success());
-    let reloaded: Value = serde_json::from_slice(&reload.stdout).unwrap();
+    assert!(loaded.get("procedures").is_none(), "{loaded}");
+    let reloaded: Value = serde_json::from_slice(&house_load(&root, &room, &v3).stdout).unwrap();
     assert_eq!(reloaded["unchanged"], true);
-    assert_eq!(reloaded["replaced"], 0);
-    assert_eq!(reloaded["rules_replaced"], 0);
-    assert_eq!(reloaded["procedure_steps_replaced"], 0);
-    assert_eq!(reloaded["procedures_replaced"], 0);
 
-    // Changing the v3 procedure catalog reports both previous section lengths.
-    let mut changed_v3 = json_v3;
-    changed_v3["procedure_steps"][0]["instructions"] = json!("Inspect and report.");
-    let changed_out = house_load(&root, &room, &changed_v3);
-    assert!(changed_out.status.success());
-    let changed: Value = serde_json::from_slice(&changed_out.stdout).unwrap();
-    assert_eq!(changed["unchanged"], false);
-    assert_eq!(changed["replaced"], 0);
-    assert_eq!(changed["rules_replaced"], 0);
-    assert_eq!(changed["procedure_steps_replaced"], 2);
-    assert_eq!(changed["procedures_replaced"], 2);
+    // A catalog that still carries the removed procedure sections is refused whole.
+    let grants = ok_json(&root, &["grant", "list", "--room", &room, "--json"]);
+    let mut with_steps = v3;
+    with_steps["procedure_steps"] = json!([
+        {"id": "handoff", "instructions": "Record remaining work.", "evidence": "self_report"}
+    ]);
+    let with_steps = serde_json::to_vec(&with_steps).unwrap();
+    for args in [
+        vec!["house", "check"],
+        vec!["house", "load", "--room", &room, "--as", "0-chief"],
+    ] {
+        assert_eq!(
+            err_code(&root, &args, Some(&with_steps)),
+            "invalid_grants_file",
+            "{args:?}"
+        );
+    }
+    let toml = "version = 3\n[[procedures]]\nrole = \"chief\"\nphase = \"close\"\nscope = \"seat\"\nsteps = [\"handoff\"]\n";
+    assert_eq!(
+        err_code(&root, &["house", "check"], Some(toml.as_bytes())),
+        "invalid_grants_file"
+    );
+    assert_eq!(
+        ok_json(&root, &["grant", "list", "--room", &room, "--json"]),
+        grants
+    );
 }

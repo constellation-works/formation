@@ -16,7 +16,6 @@ mod grant;
 mod hook;
 mod init;
 mod mail;
-mod procedure;
 mod request;
 mod roster;
 mod rule;
@@ -46,7 +45,6 @@ pub(crate) use init::write as init;
 pub(crate) use mail::{
     failure as mail_failure, result as mail_result, room_conflict as mail_room_conflict,
 };
-pub(crate) use procedure::result as procedure_result;
 pub(crate) use request::{Format as RequestFormat, write as request};
 pub(crate) use roster::input_failure as roster_input_failure;
 pub(crate) use roster::result as roster_result;

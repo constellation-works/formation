@@ -13,9 +13,9 @@ const MAX_BYTES: u64 = 256 * 1024;
 /// Load the house catalog from standard input, replacing the room's house entries together.
 #[derive(Args)]
 #[command(after_help = "\
-Reads a version 1 grants file or a version 2 or 3 house catalog (classes, subjects, withholds,
-rules and procedures) in TOML or JSON from standard input. Loading replaces the room's earlier
-house classes, subjects, withholds, rules and procedures together and leaves its day grants alone;
+Reads a version 1 grants file or a version 2 or 3 house catalog (classes, subjects, withholds
+and rules) in TOML or JSON from standard input. Loading replaces the room's earlier
+house classes, subjects, withholds and rules together and leaves its day grants alone;
 loading the same catalog again changes nothing.
 A grant, a rank holder or a malformed record rejects the entire file without changing the room.
 

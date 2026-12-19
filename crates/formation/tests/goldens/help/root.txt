@@ -6,7 +6,6 @@ Shift:
   status       Show a read-only overview of the room
   roster       Inspect a shift roster
   card         File and read seat cards
-  procedure    Inspect and record seats' startup and closing procedure duties
 
 Communication:
   mail         Exchange messages in a private local room

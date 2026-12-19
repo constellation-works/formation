@@ -63,22 +63,13 @@ fn close_output(close: &Close, mode: Mode) -> ExitCode {
     if mode == Mode::Json {
         return super::common::json::write_json(&serde_json::json!(close));
     }
-    let mut line = format!(
+    super::common::stdout_result(writeln!(
+        io::stdout().lock(),
         "room {} closed {} by {}",
-        close.room, close.closed_at, close.closed_by
-    );
-    if let Some(owner) = &close.handoff_owner {
-        let noun = if close.unresolved == 1 {
-            "duty"
-        } else {
-            "duties"
-        };
-        line.push_str(&format!(
-            ", incomplete: {} {noun} handed to {owner}",
-            close.unresolved
-        ));
-    }
-    super::common::stdout_result(writeln!(io::stdout().lock(), "{line}"))
+        close.room,
+        close.closed_at,
+        close.closed_by
+    ))
 }
 
 fn list_output(list: &Listing, mode: Mode) -> ExitCode {

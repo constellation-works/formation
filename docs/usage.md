@@ -24,7 +24,6 @@ For other Formation topics, see the [documentation map](https://github.com/const
 - [Room status](#room-status)
 - [Local inbox](#local-inbox)
 - [Requests and authority](#requests-and-authority)
-- [Seat procedures](#seat-procedures)
 - [Seat cards](#seat-cards)
 - [Watching](#watching)
 - [Hooks](#hooks)
@@ -245,7 +244,7 @@ A grant's **recorded** workspace is the one it was entered for (a catalog defaul
 
 ### Standing restrictions and house rules
 
-House files use TOML or JSON. Version 1 is the legacy grants format: it holds standing withholds and may add authority classes. Version 2 first accepts declared subjects and standing rules. Version 3 first accepts optional seat procedures: `procedure_steps` (shared human-readable step definitions with `self_report`, `independent_reader` or `peer_review` evidence; never executable commands) and `procedures` (role, `start`/`close` phase, `seat`/`assigned_workspaces` scope and ordered step IDs). Your [house file](first-shift.md#the-house-file) (your prose preferences document) may point to the catalog. You approve changes to it as a diff; the chief never adds standing entries by command. Rules and procedures describe how a seat works and grant no authority.
+House files use TOML or JSON. Version 1 is the legacy grants format: it holds standing withholds and may add authority classes. Version 2 first accepts declared subjects and standing rules. Version 3 has the same shape as version 2; its former `procedure_steps` and `procedures` sections are refused with `invalid_grants_file`. Your [house file](first-shift.md#the-house-file) (your prose preferences document) may point to the catalog. You approve changes to it as a diff; the chief never adds standing entries by command. Rules describe how a seat works and grant no authority.
 
 All versions reject positive grants and rank holders on custom classes with
 `standing_grant_removed`. Remove positive entries, change custom holders to
@@ -290,34 +289,7 @@ formation rule list --seat 0-chief
 Both room load commands refuse with `room_closed` after the room closes.
 `formation house check` remains available because it only checks the catalog offline.
 
-## Seat procedures
-
-A house catalog of version 3 can give each role **startup** and **closing duties** (procedure steps). A duty scoped to `assigned_workspaces` applies once per workspace on the roster seat, so a captain paired with two workspaces has two. Without procedures, nothing changes: each phase reads `no_steps`, which is distinct from `complete` and claims no evidence.
-
-`formation status` adds one `procedure` line per rostered seat once a catalog applies, including seats that never joined (`absent`): readiness, each phase's state and satisfied/total count, and the assigned workspaces. An unfinished startup makes a seat `not_ready`; mail, recovery and evidence still work. `--json` carries every duty under `procedures` and the latest incomplete-close handoff under `handoff`.
-
-| You want | What to type |
-| --- | --- |
-| See every duty, one row per duty | `formation procedure list` (filter with `--seat`, `--phase start\|close`, `--workspace`; add `--history` for attempts) |
-| See one seat | `formation procedure show <seat>` (`--history` lists every attempt across occupants) |
-| Report your own self-report duty | `formation procedure report <step> --evidence-ref <ref>` |
-| Review another seat's duty | `formation procedure verify <step> --seat <seat> --target <source> --revision <version> --evidence-ref <ref>` (add `--empty` when the complete scoped review found nothing) |
-| Mark your duty blocked or waived | `formation procedure block <step> --reason <text>`, or `waive` |
-| Close with duties unresolved | `formation roster close --handoff-owner <owner> --handoff-reason <text> --unresolved <item> --next-action <text>`, repeating the last pair for each unresolved duty; `formation procedure handoff` takes the same flags |
-
-Run the writes from the seat's own session. Add `--phase` or `--workspace` when a step names more than one open duty. Only the outcome a duty requires satisfies it: `reported` for `self_report`, `verified` for `independent_reader` or `peer_review`. A reviewer must be a different joined seat. Blocks, waivers and reader failures stay unsatisfied. `verify --reader` asks the step's registered reader; this build registers none, so it is refused.
-
-When closing duties apply, the first `roster close` from the opening chief's session opens them, and so does the admiral's terminal close when the room has no opening chief. A clean close needs every closing duty satisfied; otherwise `closing_duties_pending` lists each unresolved item as `SEAT/STEP` or `SEAT/WORKSPACE/STEP`; an assigned-workspace duty without an assignment is `SEAT/@missing-workspace/STEP`. To close anyway, name an owner, a reason and a next action for every listed item. The handoff and the `incomplete` close outcome are recorded together, and `formation status` keeps showing them.
-
-```sh
-formation procedure list --phase close
-formation roster close --handoff-owner next-chief --handoff-reason "board outage" \
-  --unresolved orbit-capt/app/board --next-action "rerun the board check"
-```
-
 ## Seat cards
-
-With a procedure catalog, cards show the seat's startup and closing progress.
 
 A **seat card** prints a seat's current briefing from the room's applied roster, grants and rules, plus any lines filed for that seat. Read any seat's card before joining or returning to a session:
 
@@ -346,8 +318,7 @@ printf 'handoff:\n' | formation card set orbit-0-capt --room g-15
 - **Labels:** At most 24 characters, using lowercase ASCII letters and single spaces between words. Supply one `label: text` pair per line.
 - **Partial updates:** Supplying an empty value removes that line; omitted lines keep their values.
 - **Limits:** Each update is atomic, accepting up to 64 KiB on stdin and 8 KiB of filed text after the update.
-- **Reserved labels:** Room labels (`skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `commands`, `settles`, `rules`, `procedures` and `home`) are read from the room and refused by `card set`.
-- **Older procedures text:** A previously filed `procedures` line appears as `procedures (legacy filed)`, distinct from the room summary. Copy its text to another filed label if needed, then remove it with `procedures:` in `card set`. A nonempty `procedures` value remains reserved.
+- **Reserved labels:** Room labels (`skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `commands`, `settles`, `rules` and `home`) are read from the room and refused by `card set`.
 - **Change notice:** Updating a joined seat's card stores one mail notice naming the changed labels. Use `formation card set --json` to see which labels changed and whether a notice was stored.
 
 ## Watching
@@ -492,9 +463,6 @@ After any of these, open a new chat so the refreshed hooks load.
 | `no_roster` | No roster has been applied to the room yet: ask the chief to apply one |
 | `room_closed` | The room is closed and read-only. Open a new room or inspect it with read-only commands; `grant add`, `grant withhold`, `grant revoke`, `formation house load`, `formation grant load`, `request open`, `advise`, `settle`, `pass`, `reopen`, `request carry` into it, and `formation watch add`, `pause`, `resume`, `remove`, `stop`, `run` and `wait` are refused, while `formation house check`, `formation watch list` and `formation watch check` remain available. Pending requests stay open and move on with `request carry --from`. A day grant ends when the room closes, so `grant check` and a delegated `request settle` no longer take one |
 | `watches_active` | Stop the reader with `formation watch stop`, then remove every watch with `formation watch remove <name> --to <seat>` before closing |
-| `closing_duties_pending` | Closing duties remain. Satisfy the items the refusal lists with `formation procedure report` or `verify`, or close incomplete with `--handoff-owner`, `--handoff-reason` and one `--unresolved <item> --next-action <text>` pair per item |
-| `handoff_mismatch` | The handoff must name every unresolved closing duty exactly once with a nonblank next action. Compare it with `formation procedure list --phase close` |
-| `ambiguous_duty` | The step names several open duties. Rerun with `--phase` or `--workspace` as the refusal lists |
 | `not_authorized` | The seat lacks the authority class; settle it yourself or grant it with `formation grant add` |
 | `room_wide_binding` from `formation request settle <request>` | A seat cannot settle a binding of `all`. The existing request remains open and unchanged; ask the admiral to settle it |
 | `room_wide_binding` from `formation request open --settle` | A seat cannot settle a binding of `all`, so the one-step open stores no request. Retry `formation request open` without `--settle` to create an open request under normal holder rules (a captain's chief may hold it); the admiral can settle it. For delegated settlement, retry with `--binds <workspace>` for each concrete workspace in the intended scope |
@@ -510,5 +478,5 @@ When `unknown_seat` comes from a grant command, note that a seat can be in the r
 - Text a seat wrote is shown so a terminal cannot act on it. Human output writes control characters, line and paragraph separators and bidirectional marks as escapes such as `\u{1b}`; a message body keeps its line breaks and tabs, and a one-line field such as a room path or a grant limit writes them as `\n` and `\t`. JSON output writes DEL, C1 and those marks as `\u` escapes, so a decoded value is unchanged.
 - `formation <command> --help` documents every subcommand, flag and output format.
 - [Mail](../plugin/skills/formation/references/mail.md) and [running the shift](../plugin/skills/formation/references/run.md) document the agents' side.
-- Design specs for exact behavior: [setup and update](design/setup/2_design.md), [admiral seat](design/admiral-seat/2_design.md), [mail log](design/mail-log/2_design.md), [watch](design/watch/2_design.md), [delegated authority](design/delegated-authority/2_design.md), [seat cards](design/seat-card/2_design.md), [rule catalog](design/rule-catalog/2_design.md) and [seat procedures](design/seat-procedures/2_design.md).
+- Design specs for exact behavior: [setup and update](design/setup/2_design.md), [admiral seat](design/admiral-seat/2_design.md), [mail log](design/mail-log/2_design.md), [watch](design/watch/2_design.md), [delegated authority](design/delegated-authority/2_design.md), [seat cards](design/seat-card/2_design.md) and [rule catalog](design/rule-catalog/2_design.md).
 - A minimal version 1 roster example is in [the example roster](../examples/roster.json); `formation roster check < roster.json` validates a draft offline (`formation roster apply` requires version 2 or 3).

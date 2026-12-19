@@ -4,7 +4,7 @@ summary: Application workflows, domain rules, composition and shared runtime in 
 reader: a contributor adding or changing a subject workflow, domain rule, environment lookup or runtime check
 question: what does formation-core own, how are its apps and runtime structured, and what are its public entry points?
 created_date: 2026-12-08
-updated_date: 2026-12-16
+updated_date: 2026-12-19
 ---
 
 # formation-core
@@ -31,29 +31,6 @@ composition.rs
 runtime/
 ```
 
-### Seat procedures
-
-Join opens startup in the binding transaction. A replacement gets a new incarnation.
-Status and cards resolve the current catalog against all declared workspaces.
-The latest attempt for each exact obligation determines progress. A self-report satisfies
-only a report requirement. A peer must use a different bound session and seat.
-The trusted runtime supplies a `ReaderRegistry` that authorizes the configured reader
-for the room and target and performs a fresh scoped read outside the write transaction.
-The app checks the binding and plan again before appending the result.
-
-House load combines procedure changes with existing grant notices in one transaction.
-Retired evidence stays readable. Reintroducing an old key records a stale result.
-Startup readiness can change until room close. A refused close leaves shutdown open.
-A successful close pins both phases and saves any incomplete handoff with the room stamp.
-The handoff names each pending duty by seat, workspace and step; the close transaction
-fills its occupant, revision and status from the plan and refuses an omitted, unknown or
-repeated item.
-
-`app::procedure::run` serves the CLI: `List` and `Show` read a strict snapshot and never
-write. `Submit` resolves a named step to the one open duty of the current occupant, then
-records through the same exact-target checks. This build supplies no registered reader, so
-a reader request is refused; `run_with` takes an explicit registry.
-
 ### Subject applications
 
 Each subject under `app/` keeps its command and outcome types beside its workflow. Subjects with pure validation or routing rules isolate them in `rule.rs`. Operators supply organization-specific policy externally in TOML or JSON house catalogs; `app/grant/` validates and applies those catalogs generically.
@@ -65,7 +42,6 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | `app/hook.rs` | Mail delivery into client **hooks** (Claude Code, Codex and Antigravity callbacks), including Claude waiter leases |
 | `app/init/` | Offline installation and reconciliation of the embedded skill, provider hooks and the init receipt |
 | `app/mail/` | **Room** (local mailbox) join for each **seat** (participant), **presence** (`who`), send, inbox polling, sent history, log, threads and acknowledgements |
-| `app/procedure/` | Resolves startup and close obligations from roster assignments, checks session evidence and reader observations, reconciles reloads and gates close |
 | `app/request/` | Opening, advising, passing, settling, reopening, carrying and listing delegated-authority requests. Known workspaces and settlement membership read the store's borrowed `RosterSeat` workspace view; routing policy stays here |
 | `app/roster/` | Offline **roster** (planned seat list) validation (`check`), applying rosters, room views, room listing and closing rooms, and **room authority** (`keeper.rs`: the admiral or the room's opening chief), which `app/grant/` and `app/request/` call for house loads, grant revocation and carry-over |
 | `app/status/` | Read-only single-snapshot overview combining roster, inbox, requests, watch state and recent mail |
@@ -120,7 +96,6 @@ Public `exec` entry points per subject app:
 | `hook` | `app::hook::exec` |
 | `init` | `app::init::exec` |
 | `mail` | `app::mail::exec` |
-| `procedure` | `app::procedure::exec`, `app::procedure::run`, `app::procedure::run_with` |
 | `request` | `app::request::exec` |
 | `roster` | `app::roster::exec` |
 | `status` | `app::status::exec` |

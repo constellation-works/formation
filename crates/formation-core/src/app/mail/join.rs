@@ -30,12 +30,6 @@ pub(super) fn run(
         None => None,
     };
     let bound = store.write(|tx| {
-        crate::app::procedure::join(
-            tx,
-            &name,
-            session,
-            time::OffsetDateTime::now_utc().unix_timestamp(),
-        )?;
         let replaced = tx.seats().bind(&name, session)?;
         if let Some((claim, room)) = &mut claimed {
             claim.record(room)?;

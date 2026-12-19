@@ -7,10 +7,8 @@ mod rule;
 use cw_base::Kind;
 use formation_store::Tx;
 use formation_store::contract::{ADMIRAL, AuditInput};
-use std::collections::{HashMap, HashSet};
 
 use crate::Env;
-use crate::app::procedure::reload;
 use crate::composition::Caller;
 use crate::runtime;
 use crate::runtime::App;
@@ -34,8 +32,6 @@ pub enum Command {
     List(Option<Status>),
     /// Mark an existing room closed.
     Close,
-    /// Close with a handoff covering all unresolved obligations.
-    CloseIncomplete(super::procedure::Handoff),
 }
 
 /// A successful roster command.
@@ -107,17 +103,13 @@ impl App for Roster {
         match cmd {
             Command::Check(_) | Command::List(_) => RoomAccess::None,
             Command::Show => RoomAccess::OptionalSeat,
-            Command::Apply(_) | Command::Close | Command::CloseIncomplete(_) => {
-                RoomAccess::OptionalMember
-            }
+            Command::Apply(_) | Command::Close => RoomAccess::OptionalMember,
         }
     }
 
     fn audit(cmd: &Command) -> Option<AuditAction> {
         match cmd {
-            Command::Close | Command::CloseIncomplete(_) => {
-                Some(AuditAction::new("roster close", []))
-            }
+            Command::Close => Some(AuditAction::new("roster close", [])),
             Command::Check(_) | Command::Show | Command::List(_) => None,
             Command::Apply(_) => Some(AuditAction::new(
                 "roster apply",
@@ -132,10 +124,7 @@ impl App for Roster {
             Command::Apply(bytes) => apply(ctx, &bytes).map(Outcome::Summary),
             Command::Show => show(ctx).map(Outcome::View),
             Command::List(status) => lifecycle::list(ctx, status).map(Outcome::Listed),
-            Command::Close => lifecycle::close(ctx, None).map(Outcome::Closed),
-            Command::CloseIncomplete(handoff) => {
-                lifecycle::close(ctx, Some(&handoff)).map(Outcome::Closed)
-            }
+            Command::Close => lifecycle::close(ctx).map(Outcome::Closed),
         }
     }
 }
@@ -178,51 +167,10 @@ fn apply(ctx: &Ctx<'_>, bytes: &[u8]) -> Result<Summary, cw_base::Error> {
             let claimant = keeper::Claimant::of(&mail.caller, seat.as_deref());
             keeper::require(tx, claimant, "roster apply", keeper::Disclose::Holder)?;
         }
-        let now = (ctx.clock)().unix_timestamp();
-        let before = reload::plans(tx, &current)?;
-        tx.roster().apply(&roster, now, seat.as_deref())?;
-        let notices = reload::changes(
-            tx,
-            &before,
-            &tx.roster().seats()?,
-            seat.as_deref().unwrap_or("roster"),
-            now,
-        )?;
-        let sender = seat.as_deref().unwrap_or(ADMIRAL);
-        let terminal = matches!(mail.caller, Caller::Admiral);
-        notify_joined(tx, sender, terminal, &notices, now)?;
+        tx.roster()
+            .apply(&roster, (ctx.clock)().unix_timestamp(), seat.as_deref())?;
         Ok(summary)
     })
-}
-
-/// Mail each joined seat whose procedure duties the roster change altered.
-fn notify_joined(
-    tx: &Tx<'_>,
-    sender: &str,
-    terminal: bool,
-    notices: &HashMap<String, String>,
-    now: i64,
-) -> Result<(), cw_base::Error> {
-    if notices.is_empty() {
-        return Ok(());
-    }
-    let joined: HashSet<String> = tx.seats().all_names()?.into_iter().collect();
-    let mut recipients: Vec<_> = notices
-        .keys()
-        .filter(|name| joined.contains(*name))
-        .collect();
-    recipients.sort();
-    let mut next_seq = tx.messages().next_receipt()?;
-    for name in recipients {
-        let id = runtime::reserve_envelope_id(tx, sender, &mut next_seq, "roster-apply")?;
-        let receipt = tx
-            .messages()
-            .insert(sender, name, &id, &notices[name], now)?;
-        if terminal {
-            tx.messages().mark_terminal(receipt)?;
-        }
-    }
-    Ok(())
 }
 
 fn caller_seat(tx: &Tx<'_>, caller: &Caller) -> Result<Option<String>, cw_base::Error> {

@@ -89,7 +89,3 @@ pub(crate) fn has_request_binds(version: u32) -> bool {
 pub(crate) fn has_roster_seat_workspace(version: u32) -> bool {
     version >= schema::ROSTER_SEAT_WORKSPACE_SCHEMA_VERSION
 }
-
-pub(crate) fn has_procedure(version: u32) -> bool {
-    version >= schema::PROCEDURE_SCHEMA_VERSION
-}

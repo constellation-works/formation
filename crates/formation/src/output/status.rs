@@ -1,6 +1,5 @@
 //! Status output in text and JSON.
 
-use formation_core::app::procedure::{Progress, Summary, obligation_item};
 use formation_core::app::status::View;
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -99,7 +98,6 @@ fn render(
             joined.join(", ")
         )?;
     }
-    procedures(out, view)?;
     writeln!(
         out,
         "inbox     {} waiting on {}",
@@ -124,78 +122,6 @@ fn render(
     };
     writeln!(out, "watches   reader {}, {} on", state, view.watches_on)?;
     render_recent(out, view, width, full, color)?;
-    Ok(())
-}
-
-/// One line per rostered seat once a procedure catalog applies, then any durable handoff.
-fn procedures(out: &mut impl Write, view: &View) -> io::Result<()> {
-    let shown = view
-        .procedures
-        .iter()
-        .any(|seat| seat.start.revision.is_some() || seat.close.revision.is_some());
-    let phase = |progress: &Progress| {
-        format!(
-            "{} {}/{}",
-            progress.state.as_str(),
-            progress.satisfied,
-            progress.total
-        )
-    };
-    let width = |text: fn(&Summary) -> String| {
-        view.procedures
-            .iter()
-            .map(|seat| UnicodeWidthStr::width(text(seat).as_str()))
-            .max()
-            .unwrap_or(0)
-    };
-    let seat_width = width(|seat| seat.seat.clone());
-    let start_width = width(|seat| {
-        format!(
-            "{} {}/{}",
-            seat.start.state.as_str(),
-            seat.start.satisfied,
-            seat.start.total
-        )
-    });
-    for (index, seat) in view.procedures.iter().enumerate().filter(|_| shown) {
-        let label = if index == 0 {
-            "procedure "
-        } else {
-            "          "
-        };
-        let mut line = format!(
-            "{label}{}  {:<9}  start {}  close {}",
-            padded(&seat.seat, seat_width),
-            seat.readiness,
-            padded(&phase(&seat.start), start_width),
-            phase(&seat.close),
-        );
-        if !seat.workspaces.is_empty() {
-            line.push_str(&format!("  workspaces {}", seat.workspaces.join(", ")));
-        }
-        writeln!(out, "{}", cw_cli::escape(line.trim_end()))?;
-    }
-    if let Some(handoff) = &view.handoff {
-        let line = format!(
-            "handoff   incomplete close to {}: {} (recorded by {})",
-            handoff.owner, handoff.reason, handoff.recorded_by
-        );
-        writeln!(out, "{}", cw_cli::escape(&line))?;
-        for row in &handoff.unresolved_items {
-            let line = format!(
-                "          {} ({}), next: {}",
-                obligation_item(
-                    &row.seat,
-                    row.workspace.as_deref(),
-                    &row.step_id,
-                    row.missing_assignment
-                ),
-                row.status,
-                row.next_action
-            );
-            writeln!(out, "{}", cw_cli::escape(&line))?;
-        }
-    }
     Ok(())
 }
 

@@ -56,12 +56,11 @@ env -u FORMATION_ROOM formation mail who
    - Formation Rule 1 still applies: the roster and stored routes grant no routes or authority. Antigravity wake and notification limits are in [Antigravity mechanics](provider-antigravity.md).
    - If a seat or unit is added later, edit this file and apply the full roster again.
 6. Load the house file's TOML or JSON catalog after roster apply: `FORMATION_FORMAT=json formation house load --room "$group" < <house catalog>` (versions 1–3; alias `grant load`). Operators supply house policy; Formation validates and applies it generically.
-   - A reload replaces classes, subjects, withholds, rules and procedures together. Day grants survive.
+   - A reload replaces classes, subjects, withholds and rules together. Day grants survive.
    - A standing withhold or rule changes only through that catalog, which the admiral approves as a diff.
    - Reject grants, rank holders, changes to built-ins, unknown versions, malformed rules and undeclared subjects. A nonempty `remove_classes` list is refused whole, even one naming a house class: omit the class to withdraw it. A refusal is JSON on stderr; report its `code` and continue without the catalog.
    - House classes are not fixed: a class the catalog omits leaves the catalog on that load, and one it lists again takes its new definition, so its holder can change. Omission does not end a day grant: a day grant that names the class still covers it.
    - Check the load output for any `unstaffed_workspaces` and any `warnings` (a seat's rule list passing 32 rules or 8 KB).
-   - Report startup duties per [seat procedures](procedures.md#start).
 7. Carry open requests from the previous formation: `formation request carry --from <previous group id>`. It copies open requests with id and history, skips settled ones, and keeps holders still on the new roster; a missing holder goes to the asker's division chief, or `admiral`. Then `formation request list --waiting admiral` gives the queue to report in step 10.
    - Only the admiral from a terminal, one session that is the opening chief of both rooms, or `--as <seat>` with no session naming that chief, runs it; each room judges by its own records.
 8. Run `formation grant list` and record each active grant or withhold (`class`, `effect`, `target`, `workspace`, `limit`, `entered_by`, `source`) and loaded rule count on the shift assignment.
