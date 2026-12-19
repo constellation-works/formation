@@ -116,10 +116,9 @@ pub(crate) fn write(out: &Outcome, mode: Mode) -> ExitCode {
                 grant.class,
                 grant.to,
                 grant.workspace,
-                grant
-                    .limit
-                    .as_ref()
-                    .map_or(String::new(), |limit| format!("; limit: {limit}"))
+                grant.limit.as_ref().map_or(String::new(), |limit| {
+                    format!("; limit: {}", super::common::text::display_line(limit))
+                })
             )),
             Outcome::Revoked { id, .. } => Some(format!("Revoked grant {id}.")),
             Outcome::Checked { seat, entry, .. } => Some(format!(
@@ -128,10 +127,9 @@ pub(crate) fn write(out: &Outcome, mode: Mode) -> ExitCode {
                 entry.workspace,
                 entry.from_kind(),
                 entry.grant_id.map_or(String::new(), |id| format!(" {id}")),
-                entry
-                    .limit
-                    .as_ref()
-                    .map_or(String::new(), |limit| format!("; limit: {limit}"))
+                entry.limit.as_ref().map_or(String::new(), |limit| {
+                    format!("; limit: {}", super::common::text::display_line(limit))
+                })
             )),
             Outcome::Loaded(_)
             | Outcome::CheckedHouse(_)

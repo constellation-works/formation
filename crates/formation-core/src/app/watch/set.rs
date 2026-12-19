@@ -1,14 +1,15 @@
 //! Manage and list the room's watch set, and stop its reader.
 
 use formation_store::contract::{
-    AuditInput, NewWatch, WatchEntry, WatchLeaseStatus, WatchParticipant, WatchState, rfc3339,
+    ADMIRAL, AuditInput, NewWatch, WatchEntry, WatchLeaseStatus, WatchParticipant, WatchState,
+    rfc3339,
 };
 use formation_store::{Snapshot, Store, Tx};
 use std::time::Duration;
 
 use super::{Error, SeatRef, caller_ref, refused, rule};
 use crate::Env;
-use crate::app::mail::send::unknown_recipient;
+use crate::app::mail::send::{only_the_chief, unknown_recipient};
 use crate::runtime;
 use crate::runtime::{App, AuditAction, Ctx, RoomAccess};
 
@@ -296,6 +297,11 @@ fn add(
         }
         let caller = caller_in(tx, seat)?;
         let recipient = recipient_in(tx, &caller, request.to.clone())?;
+        // A watch delivers mail as its reader, so only a seat that may mail the admiral adds
+        // one for him; removing it stays open to the admiral's terminal.
+        if recipient == ADMIRAL {
+            only_the_chief(tx, &caller)?;
+        }
         let replaced = tx.watch().put(&NewWatch {
             recipient: &recipient,
             name: &request.name,

@@ -2,7 +2,7 @@
 title: Formation — Admiral seat design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-10
+updated_date: 2026-12-19
 status: Accepted
 feature: admiral-seat
 doc_role: design
@@ -44,7 +44,7 @@ A home belongs to one user, so every room in it is already the admiral's. That i
 | A request passed to the admiral | `request pass` from the chief makes the admiral's seat the holder and stores one envelope naming the request |
 | Mail from the chief | `mail send admiral` by the seat that holds the chief's rank |
 
-- **Only the chief mails the admiral.** A send to `admiral` from any other seat is refused with `admiral_via_chief`, and the refusal says to open a request. A room with no applied roster has no known chief and refuses the send with `no_roster`. Without this rule the mailbox would hold every captain's asks, which is the several queues the request routing removed, in one inbox.
+- **Only the chief mails the admiral.** A send to `admiral` from any other seat, or a watch it adds for `admiral`, is refused with `admiral_via_chief`, and the refusal says to open a request. A room with no applied roster has no known chief and refuses the send with `no_roster`. Without this rule the mailbox would hold every captain's asks, which is the several queues the request routing removed, in one inbox.
 - **He reads it with `formation mail inbox`.** `formation request list --waiting admiral` shows the same requests with their options. Both read one record.
 - **He answers in place.** `formation request settle <request> --option a` from the terminal is the admiral's answer. It needs no grant and no `--source`, and settling acknowledges the request's envelope. `request reopen` and the `grant` commands work the same way, and a grant he enters is never marked `self-entered`.
 - **`--admiral --source` stays** for one case: a seat recording an answer he gave in a chat.

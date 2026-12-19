@@ -543,7 +543,7 @@ pub(super) fn format_change_mail(
     }
     lines.push(header);
     if let Some(limit) = &grant.limit {
-        lines.push(format!("Limit: {limit}"));
+        lines.push(format!("Limit: {}", super::binding::escape_control(limit)));
     }
     lines.extend(settle_lines(seat, after));
     lines.join("\n")

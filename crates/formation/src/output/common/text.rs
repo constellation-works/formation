@@ -33,6 +33,15 @@ pub(in crate::output) fn display(text: &str) -> Cow<'_, str> {
     Cow::Owned(shown)
 }
 
+/// `text` through [`display`] for a one-line field: a line break and a tab are written as
+/// `\n` and `\t` too, so the text cannot start a row of its own.
+pub(in crate::output) fn display_line(text: &str) -> Cow<'_, str> {
+    if !text.contains(['\n', '\t']) {
+        return display(text);
+    }
+    Cow::Owned(display(text).replace('\t', "\\t").replace('\n', "\\n"))
+}
+
 /// A line or paragraph separator, or a mark that changes the direction of the text after it.
 pub(in crate::output) fn invisible(character: char) -> bool {
     matches!(
