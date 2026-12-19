@@ -2,9 +2,9 @@
 title: Formation — Seat protocol design
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-08
+updated_date: 2026-12-19
 last_validated: 2026-12-08
-status: Draft
+status: Deprecated
 feature: seat-protocol
 doc_role: design
 type: design
@@ -56,7 +56,7 @@ The Orbit column is from its design documents, not from a run.
 
 ## 2. One vocabulary for authority
 
-**A class is the only word for authority.** Formation's catalog already names the classes ([authority reference](../../../plugin/skills/formation/references/authority.md)). A tracker's rights are groups of its own operations, and each group falls under a class. The tracker declares, for each operation it governs, the class that operation needs. A seat that holds the class in a workspace may reach the operation there.
+**A class is the only word for authority.** Formation's catalog already names the classes ([authority reference](../../../../plugin/skills/formation/references/authority.md)). A tracker's rights are groups of its own operations, and each group falls under a class. The tracker declares, for each operation it governs, the class that operation needs. A seat that holds the class in a workspace may reach the operation there.
 
 | Orbit right | What it reaches in Orbit | Class | Note |
 | --- | --- | --- | --- |
@@ -325,8 +325,8 @@ The protocol addresses a seat. Today the two ways of filling one are treated dif
 
 | Record | Today | After |
 | --- | --- | --- |
-| [Delegated authority, overview](../delegated-authority/1_overview.md) | A resident's authority is Orbit's, not Formation's | The vocabulary, the standing holders and the routes are Formation's. Enforcement is Orbit's |
-| [Delegated authority, goal](../delegated-authority/1_overview.md#goal) | Formation reads nothing from a tracker and changes nothing a tracker permits | Formation still reads nothing from a tracker. A tracker now loads Formation's standing record |
+| [Delegated authority, overview](../../delegated-authority/1_overview.md) | A resident's authority is Orbit's, not Formation's | The vocabulary, the standing holders and the routes are Formation's. Enforcement is Orbit's |
+| [Delegated authority, goal](../../delegated-authority/1_overview.md#goal) | Formation reads nothing from a tracker and changes nothing a tracker permits | Formation still reads nothing from a tracker. A tracker now loads Formation's standing record |
 | Orbit, `resident-consensus` decision 1 and §14 | The gate, the lists and the ballots live in Orbit; an outside tool that decides was rejected | The guard, the store, the wake, the queue and the log stay. The lists become a loaded document. No outside tool is asked at run time, which is what was rejected |
 | Orbit, `decision-routing.md` §9 and §10 | Orbit reads only its own authority records, never a coordination layer's files | Orbit loads the document by its own operator-only command and reads its own copy. It still reads none of Formation's files at run time. This reverses a line approved the day before, and needs the operator's word |
 | Orbit, `decision-routing.md` §1 | Three kinds are added to the answer's risk field | The kinds are classes, and the field keeps only the undo cost. Its stages that add kinds and readers build on classes |

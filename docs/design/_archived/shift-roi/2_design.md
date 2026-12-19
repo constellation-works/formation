@@ -2,9 +2,9 @@
 title: Formation — Shift ROI telemetry and baseline — Design
 owner: codex
 created_date: 2026-12-10
-updated_date: 2026-12-12
+updated_date: 2026-12-19
 last_validated: 2026-12-10
-status: Draft
+status: Deprecated
 feature: shift-roi
 doc_role: design
 type: design
@@ -17,7 +17,7 @@ related_artifacts: []
 
 # Formation — Shift ROI telemetry and baseline — Design
 
-This document specifies how Formation measures a staffed shift at close-out and compares it against the solo-plus-residents baseline defined in the [Formation overview](../0-formation/1_overview.md#how-we-know-it-works). It covers the collection boundary across Formation, Orbit and Scribe, the exact metric contract, cohort matching across seven-day windows, a deterministic fixture walkthrough, and the pilot plan that precedes any CLI or skill change.
+This document specifies how Formation measures a staffed shift at close-out and compares it against the solo-plus-residents baseline defined in the [Formation overview](../../0-formation/1_overview.md#how-we-know-it-works). It covers the collection boundary across Formation, Orbit and Scribe, the exact metric contract, cohort matching across seven-day windows, a deterministic fixture walkthrough, and the pilot plan that precedes any CLI or skill change.
 
 ## Contents
 
@@ -115,7 +115,7 @@ An escalation passed upward (`sergeant -> captain -> chief -> admiral`) incremen
 Track one continuous episode per owner selector, kind and stable subject (task, run, friction, host or branch). Keep an occurrence number for recurrences after confirmed closure. Fingerprint, severity or wording changes only increment `mutations`. Record coverage by owner, kind, filters, permissions and time span.
 
 - **Opening.** Prefer the source timestamp for the transition into the condition. Otherwise bracket the opening between the last complete absence and first presence. A first presence without an earlier bound is left-censored. Report unknown age and the first observation time. Count a new opening only when the event or its entire bracket belongs to the window.
-- **Resolution.** Prefer a matching source event that ends the condition, such as a clean repilot or green run on the affected branch head. Otherwise require two consecutive successful, complete, untruncated snapshots that omit the subject with the same owner, kinds, filters and visibility as the last presence. Verify all pages and source health. A delta can omit unchanged items. A delta, gap, degraded or partial read, changed scope or reappearance breaks the omission streak. A change of visibility alone cannot prove resolution. This follows the [watch rule](../watch/2_design.md) for two clean reads, applied to the underlying subject.
+- **Resolution.** Prefer a matching source event that ends the condition, such as a clean repilot or green run on the affected branch head. Otherwise require two consecutive successful, complete, untruncated snapshots that omit the subject with the same owner, kinds, filters and visibility as the last presence. Verify all pages and source health. A delta can omit unchanged items. A delta, gap, degraded or partial read, changed scope or reappearance breaks the omission streak. A change of visibility alone cannot prove resolution. This follows the [watch rule](../../watch/2_design.md) for two clean reads, applied to the underlying subject.
 - **Bounds.** After confirmation, clearance lies in `(last presence, first clean absence]`. The second omission confirms the first and supplies no event time. A gap before the pair widens the bracket. Mark widths over 300 seconds as `interval_censored`. Keep an unresolved episode right-censored at close. Report intervals crossing a window boundary as unattributed unless a source event locates them. Count confirmed opens and clears independently, including clears of carry-ins, and disclose missed coverage.
 - **Durations.** For known bounds, subtract latest possible opening from earliest possible clearance (floor at zero), and earliest opening from latest clearance, to get lower and upper duration bounds. Report `median_exact_seconds` and its sample size using only pairs of source timestamps. Separately, `median_estimate_seconds` uses those exact durations plus midpoints of bounded durations at most 300 seconds wide, with sample size and maximum half-width. Label it an estimate whenever any midpoint enters. Report wider intervals, left- and right-censored episodes separately. An empty sample is `not_measured`. Use the mean of the middle two values for even samples.
 
@@ -154,7 +154,7 @@ Coordination cost is tracked separately from drain worker execution cost and kep
 
 ## 3. Matched seven-day baseline comparison
 
-The [Formation overview](../0-formation/1_overview.md#how-we-know-it-works) sets a one-week rule: a formation that does not lower the questions reaching the operator per task shipped after a week of use is changed or dropped. This design preserves the **seven-day (`168h` UTC) window** per cohort because single-day shifts suffer severe carryover variance and weekday/weekend skew, while adding explicit matching guards so an invalid week is flagged rather than misread.
+The [Formation overview](../../0-formation/1_overview.md#how-we-know-it-works) sets a one-week rule: a formation that does not lower the questions reaching the operator per task shipped after a week of use is changed or dropped. This design preserves the **seven-day (`168h` UTC) window** per cohort because single-day shifts suffer severe carryover variance and weekday/weekend skew, while adding explicit matching guards so an invalid week is flagged rather than misread.
 
 ### 3.1 Cohort definitions and matching criteria
 

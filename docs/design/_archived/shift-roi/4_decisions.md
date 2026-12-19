@@ -2,9 +2,9 @@
 title: Formation — Shift ROI telemetry and baseline — Decisions
 owner: codex
 created_date: 2026-12-10
-updated_date: 2026-12-10
+updated_date: 2026-12-19
 last_validated: 2026-12-10
-status: Draft
+status: Deprecated
 feature: shift-roi
 doc_role: decisions
 type: design
@@ -17,7 +17,7 @@ related_artifacts: []
 
 # Formation — Shift ROI telemetry and baseline — Decisions
 
-Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §3](../CONVENTIONS.md#3-what-earns-a-decision-entry) for the admission rule and required `Cost:` line.
+Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §3](../../CONVENTIONS.md#3-what-earns-a-decision-entry) for the admission rule and required `Cost:` line.
 
 The four entries below are proposed with the [shift-roi design](2_design.md) as standing rules governing how Formation measures shift efficiency and compares against unattended baselines.
 

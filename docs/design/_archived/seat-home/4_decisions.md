@@ -2,9 +2,9 @@
 title: Formation — Seat home decisions
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-08
+updated_date: 2026-12-19
 last_validated: 2026-12-08
-status: Accepted
+status: Deprecated
 feature: seat-home
 doc_role: decisions
 type: design
@@ -17,7 +17,7 @@ related_artifacts: []
 
 # Formation — Seat home decisions
 
-Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §3](../CONVENTIONS.md#3-what-earns-a-decision-entry) for the admission rule and required `Cost:` line.
+Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §3](../../CONVENTIONS.md#3-what-earns-a-decision-entry) for the admission rule and required `Cost:` line.
 
 The operator approved the five entries below with the [design](2_design.md) on 2026-12-08. Each is a standing rule: it settles cases the design has not seen.
 

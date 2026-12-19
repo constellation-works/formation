@@ -2,9 +2,9 @@
 title: Formation — Seat protocol decisions
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-08
+updated_date: 2026-12-19
 last_validated: 2026-12-08
-status: Draft
+status: Deprecated
 feature: seat-protocol
 doc_role: decisions
 type: design
@@ -17,7 +17,7 @@ related_artifacts: []
 
 # Formation — Seat protocol decisions
 
-Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §3](../CONVENTIONS.md#3-what-earns-a-decision-entry) for the admission rule and required `Cost:` line.
+Record non-obvious decisions here by title. Task references carry provenance; superseded decisions remain in place so their original reasoning stays legible. See [CONVENTIONS.md §3](../../CONVENTIONS.md#3-what-earns-a-decision-entry) for the admission rule and required `Cost:` line.
 
 The five entries below are proposed with the [design](2_design.md). None is approved. Each is a standing rule: it settles cases the design has not seen.
 
