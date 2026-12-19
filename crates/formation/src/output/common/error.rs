@@ -1,6 +1,7 @@
 //! Shared error formatting and stderr output for Formation commands.
 
 use serde_json::Value;
+use std::error::Error as StdError;
 use std::fmt::Display;
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -30,10 +31,25 @@ pub(crate) fn write_usage_error(value: &Value) -> ExitCode {
     ExitCode::from(2)
 }
 
+/// Render an error's sentence followed by each distinct cause in its source chain.
+pub(crate) fn message(error: &formation_core::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = StdError::source(error);
+    while let Some(cause) = source {
+        let part = cause.to_string();
+        if !part.is_empty() && !text.contains(&part) {
+            text.push_str(": ");
+            text.push_str(&part);
+        }
+        source = cause.source();
+    }
+    text
+}
+
 fn error_payload(error: &formation_core::Error) -> Value {
     serde_json::json!({
         "code": error.code(),
-        "error": error.to_string(),
+        "error": message(error),
     })
 }
 
