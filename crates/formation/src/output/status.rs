@@ -43,7 +43,12 @@ fn render(
     color: bool,
 ) -> io::Result<()> {
     let roster = &view.roster;
-    write!(out, "room {}, {}", roster.room, roster.status.as_str())?;
+    write!(
+        out,
+        "room {}, {}",
+        display(&roster.room),
+        roster.status.as_str()
+    )?;
     if roster.roster_applied {
         write!(
             out,

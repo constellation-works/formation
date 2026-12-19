@@ -1719,8 +1719,19 @@ fn human_mail_shows_control_characters_as_escapes_and_json_keeps_them() {
             "plain\nlines\there",
         ],
     );
+    // A line separator and a direction mark are shown as escapes, never acted on.
+    let marks = "a\u{2028}b\u{202e}c\u{2066}d";
+    room.ok(
+        "chief",
+        &["send", "captain", "--id", "c-3", "--body", marks],
+    );
 
-    for args in [&["inbox"][..], &["show", "1"], &["log", "--full"]] {
+    for args in [
+        &["inbox"][..],
+        &["show", "1"],
+        &["log", "--full"],
+        &["log", "--threads", "--full"],
+    ] {
         let out = piped_with(&room, "captain", Some("human"), args);
         assert!(out.status.success(), "{args:?}: {}", text(&out.stderr));
         let shown = text(&out.stdout);
@@ -1729,16 +1740,37 @@ fn human_mail_shows_control_characters_as_escapes_and_json_keeps_them() {
             "{args:?}: {shown:?}"
         );
         assert!(!shown.contains(['\u{1b}', '\u{7}', '\r', '\u{7f}', '\u{9b}']));
+        assert!(
+            !shown.contains(['\u{2028}', '\u{202e}', '\u{2066}']),
+            "{args:?}: {shown:?}"
+        );
+        if args[0] == "show" {
+            continue; // `show 1` holds only the first thread.
+        }
+        assert!(
+            shown.contains(r"a\u{2028}b\u{202e}c\u{2066}d"),
+            "{args:?}: {shown:?}"
+        );
+        // Every body line is indented under its header, so none can pass for one.
+        assert!(
+            shown.contains("\n  plain\n  lines\there\n"),
+            "{args:?}: {shown:?}"
+        );
     }
-    // Ordinary multiline text keeps its line breaks and tabs.
-    let inbox = piped_with(&room, "captain", Some("human"), &["inbox"]);
-    assert!(text(&inbox.stdout).contains("\n  plain\n  lines\there\n"));
-    // The stored record and JSON output are unchanged.
+    // The stored record and decoded JSON are unchanged; the raw JSON writes DEL, C1 and the
+    // marks as `\u` escapes, so a terminal shown it cannot act on them.
     for verb in ["inbox", "log"] {
         let json = room.ok("captain", &[verb, "--json"]);
         let sent = json["messages"].as_array().unwrap();
         let stored = sent.iter().find(|message| message["id"] == "c-1").unwrap();
         assert_eq!(stored["body"], CONTROL_BODY, "{verb}");
+        let stored = sent.iter().find(|message| message["id"] == "c-3").unwrap();
+        assert_eq!(stored["body"], marks, "{verb}");
+        let raw = text(&piped_with(&room, "captain", None, &[verb, "--json"]).stdout);
+        assert!(
+            !raw.contains(['\u{7f}', '\u{9b}', '\u{2028}', '\u{202e}', '\u{2066}']),
+            "{verb}: {raw:?}"
+        );
     }
 }
 

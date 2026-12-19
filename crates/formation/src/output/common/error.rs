@@ -20,17 +20,13 @@ pub(crate) fn failure(error: &dyn Display) -> ExitCode {
 
 pub(crate) fn write_json_error(value: &Value) -> ExitCode {
     let mut err = io::stderr().lock();
-    let _ = serde_json::to_writer(&mut err, value)
-        .map_err(io::Error::from)
-        .and_then(|()| writeln!(err));
+    let _ = super::json::to_writer(&mut err, value).and_then(|()| writeln!(err));
     ExitCode::FAILURE
 }
 
 pub(crate) fn write_usage_error(value: &Value) -> ExitCode {
     let mut err = io::stderr().lock();
-    let _ = serde_json::to_writer(&mut err, value)
-        .map_err(io::Error::from)
-        .and_then(|()| writeln!(err));
+    let _ = super::json::to_writer(&mut err, value).and_then(|()| writeln!(err));
     ExitCode::from(2)
 }
 

@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the chief, 
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-17
+updated_date: 2026-12-19
 last_validated: 2026-12-16
 ---
 
@@ -507,6 +507,7 @@ When `unknown_seat` comes from a grant command, note that a seat can be in the r
 
 ## Reference
 
+- Text a seat wrote is shown so a terminal cannot act on it. Human output writes control characters, line and paragraph separators and bidirectional marks as escapes such as `\u{1b}`. JSON output writes DEL, C1 and those marks as `\u` escapes, so a decoded value is unchanged.
 - `formation <command> --help` documents every subcommand, flag and output format.
 - [Mail](../plugin/skills/formation/references/mail.md) and [running the shift](../plugin/skills/formation/references/run.md) document the agents' side.
 - Design specs for exact behavior: [setup and update](design/setup/2_design.md), [admiral seat](design/admiral-seat/2_design.md), [mail log](design/mail-log/2_design.md), [watch](design/watch/2_design.md), [delegated authority](design/delegated-authority/2_design.md), [seat cards](design/seat-card/2_design.md), [rule catalog](design/rule-catalog/2_design.md) and [seat procedures](design/seat-procedures/2_design.md).

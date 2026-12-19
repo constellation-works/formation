@@ -11,7 +11,7 @@ use crate::output::common::text::wrap;
 use crate::output::common::time::short_time;
 
 /// The columns a body is indented by.
-const INDENT: &str = "  ";
+pub(super) const INDENT: &str = "  ";
 
 /// What a header line and body say about one envelope.
 pub(super) struct Envelope<'a> {
