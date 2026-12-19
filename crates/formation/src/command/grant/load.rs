@@ -28,7 +28,11 @@ Every joined seat whose effective authority changes receives one mail envelope.
 
 Example:
   formation grant load --room g-12 < grants.toml")]
-pub(super) struct Load;
+pub(super) struct Load {
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    pub(super) room_pos: Option<String>,
+}
 
 pub(super) fn run(env: &Env, queue: &dyn Fn(&str) -> bool) -> ExitCode {
     let mode = output::resolve_mode(false);
@@ -41,7 +45,7 @@ pub(super) fn run(env: &Env, queue: &dyn Fn(&str) -> bool) -> ExitCode {
                 queue,
             },
             |result| match result {
-                Ok(out) => output::grant_write(&out),
+                Ok(out) => output::grant_write(&out, mode),
                 Err(error) => output::grant_refusal(&error, mode),
             },
         ),

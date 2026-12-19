@@ -1,10 +1,13 @@
 Report your own self-report duty as done. A report never counts as verified
 
-Usage: formation procedure report [OPTIONS] --evidence-ref <REF> <STEP>
+Usage: formation procedure report [OPTIONS] --evidence-ref <REF> <STEP> [ROOM]
 
 Arguments:
   <STEP>
           Step name, as `formation procedure list` prints it
+
+  [ROOM]
+          Room name or directory path
 
 Options:
       --phase <PHASE>

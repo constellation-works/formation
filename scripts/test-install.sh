@@ -25,7 +25,7 @@ awk -v key="$fixture/key.pub" '
     !skipping
 ' install.sh > "$fixture/install.sh"
 manifest="$fixture/assets/formation-checksums.txt"
-printf '%s  %s\n' "$(cat "$artifact.sha256")" "$asset" > "$manifest"
+printf '# release %s\n%s  %s\n' "$version" "$(cat "$artifact.sha256")" "$asset" > "$manifest"
 openssl dgst -sha256 -sign "$fixture/key.pem" -out "$manifest.sig" "$manifest"
 
 cat > "$fixture/bin/curl" <<'FETCH'
@@ -63,6 +63,17 @@ sh "$fixture/install.sh" "$version"
 installed="$FORMATION_INSTALL_DIR/formation"
 test "$("$installed" --version)" = "formation ${version#v}"
 cmp "$artifact" "$installed"
+
+cp "$manifest" "$fixture/valid"
+for header in '' '# release v99.88.77'; do
+    { if [ -n "$header" ]; then echo "$header"; fi; tail -n +2 "$fixture/valid"; } > "$manifest"
+    openssl dgst -sha256 -sign "$fixture/key.pem" -out "$manifest.sig" "$manifest"
+    if sh "$fixture/install.sh" "$version" > "$fixture/error" 2>&1; then exit 1; fi
+    grep -F 'missing or invalid signed' "$fixture/error"
+    cmp "$artifact" "$installed"
+done
+cp "$fixture/valid" "$manifest"
+openssl dgst -sha256 -sign "$fixture/key.pem" -out "$manifest.sig" "$manifest"
 
 # A bad download must fail before replacing the previously installed binary.
 printf 'damaged\n' >> "$fixture/assets/$asset"

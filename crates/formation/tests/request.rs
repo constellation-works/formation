@@ -163,6 +163,15 @@ impl Room {
         serde_json::from_str(&out.stdout).unwrap()
     }
 
+    /// Close `room` from its opening chief's session, as the chief does at the end of a shift.
+    fn close_as_chief(&self, room: &str) {
+        let mut command = self.command();
+        command
+            .env("CLAUDE_CODE_SESSION_ID", format!("session-{CHIEF}"))
+            .args(["roster", "close", "--room", room, "--json"]);
+        success(support::SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(30)));
+    }
+
     fn json(&self, seat: Option<&str>, args: &[&str]) -> Value {
         let mut args = args.to_vec();
         args.push("--json");
@@ -523,7 +532,32 @@ fn advice_pass_and_settlement_track_authority_and_send_mail() {
     assert_eq!(passed["holder"], "admiral");
     assert_eq!(passed["advice"][0]["note"], "Needs a decision");
 
-    room.grant("add", CHIEF, "other-workspace");
+    // A grant write for a workspace no seat is staffed in is refused, so no
+    // covering grant exists yet and the settlement still fails.
+    let mut rejected_cmd = room.command();
+    rejected_cmd.args([
+        "grant",
+        "add",
+        "--room",
+        "trial",
+        "--as",
+        CAPTAIN,
+        "--to",
+        CHIEF,
+        "--class",
+        "design",
+        "--workspace",
+        "other-workspace",
+        "--limit",
+        "reversible settings",
+        "--source",
+        "operator chat",
+    ]);
+    let rejected =
+        support::SpawnedChild::spawn(&mut rejected_cmd).wait_within(Duration::from_secs(30));
+    assert_eq!(rejected.status.code(), Some(1));
+    let rejected: Value = serde_json::from_slice(&rejected.stderr).unwrap();
+    assert_eq!(rejected["code"], "unknown_workspace");
     room.refuse(
         Some(CHIEF),
         &["settle", first_id, "--option", "a"],
@@ -738,6 +772,109 @@ fn carry_requires_a_destination_roster_and_leaves_both_rooms_unchanged() {
 }
 
 #[test]
+fn a_closed_room_refuses_every_request_write_and_still_reads() {
+    let room = Room::new(&[CHIEF, CAPTAIN]);
+    room.apply_roster();
+    let pending = room.json(Some(CAPTAIN), OPEN);
+    let pending_id = pending["id"].as_str().unwrap();
+    let settled = room.json(Some(CAPTAIN), &open_on("settled-ref", &[]));
+    let settled_id = settled["id"].as_str().unwrap();
+    admiral_settle(&room, settled_id, "a");
+
+    let listed = room.json(None, &["list"]);
+    let shown_pending = room.json(None, &["show", pending_id]);
+    let shown_settled = room.json(None, &["show", settled_id]);
+    let pending_before = room.request_debug("trial", pending_id);
+    let settled_before = room.request_debug("trial", settled_id);
+    let mail_before = (room.inbox(CHIEF), room.inbox(CAPTAIN));
+    room.close_as_chief("trial");
+
+    // Each write refuses before it stores, settles or mails anything.
+    let refusals: Vec<(Option<&str>, Vec<&str>)> = vec![
+        (Some(CAPTAIN), OPEN.to_vec()),
+        (
+            Some(CHIEF),
+            vec!["advise", pending_id, "--recommend", "b", "--note", "why"],
+        ),
+        // A delegated settlement: the closed-room check runs before any authority check.
+        (Some(CHIEF), vec!["settle", pending_id, "--option", "a"]),
+        (
+            Some(CHIEF),
+            vec![
+                "settle",
+                pending_id,
+                "--option",
+                "a",
+                "--admiral",
+                "--source",
+                "operator chat",
+            ],
+        ),
+        (Some(CHIEF), vec!["pass", pending_id]),
+        (Some(CHIEF), vec!["reopen", settled_id, "--admiral"]),
+    ];
+    for (seat, args) in &refusals {
+        room.refuse(*seat, args, "room_closed");
+    }
+    refuse_on_terminal(
+        &room,
+        &["settle", pending_id, "--option", "a", "--json"],
+        "room_closed",
+    );
+    refuse_on_terminal(&room, &["reopen", settled_id, "--json"], "room_closed");
+
+    // The readable verbs keep working on the closed room's record, unchanged.
+    assert_eq!(room.json(None, &["list"]), listed);
+    assert_eq!(room.json(None, &["show", pending_id]), shown_pending);
+    assert_eq!(room.json(None, &["show", settled_id]), shown_settled);
+    assert_eq!(room.request_debug("trial", pending_id), pending_before);
+    assert_eq!(room.request_debug("trial", settled_id), settled_before);
+    assert_eq!((room.inbox(CHIEF), room.inbox(CAPTAIN)), mail_before);
+}
+
+#[test]
+fn carry_takes_a_closed_rooms_open_requests_and_refuses_a_closed_destination() {
+    let room = Room::new(&[CHIEF, CAPTAIN]);
+    room.apply_roster();
+    let pending = room.json(Some(CAPTAIN), OPEN);
+    let pending_id = pending["id"].as_str().unwrap();
+    room.close_as_chief("trial");
+    let source_before = room.request_debug("trial", pending_id);
+
+    // A closed source carries its open request into an open destination, and stays unchanged.
+    room.join_in(CHIEF, "tomorrow");
+    room.apply_in("tomorrow", &room.default_roster());
+    let carried = room.carry_as_admiral("tomorrow");
+    assert_eq!(carried.as_array().unwrap().len(), 1, "{carried}");
+    assert_eq!(carried[0]["id"], pending_id);
+    assert_eq!(room.request_debug("trial", pending_id), source_before);
+
+    // A closed destination refuses the carry, even with an open source, and stores nothing.
+    room.join_in(CHIEF, "later");
+    room.apply_in("later", &room.default_roster());
+    room.close_as_chief("later");
+    let mut carry = room.command();
+    carry.args([
+        "request", "carry", "--room", "later", "--from", "trial", "--json",
+    ]);
+    let out = support::on_terminal(carry);
+    assert_eq!(out.status.code(), Some(1), "{}", out.stderr);
+    assert!(out.stdout.is_empty(), "{}", out.stdout);
+    let error: Value = serde_json::from_str(&out.stderr).unwrap();
+    assert_eq!(error["code"], "room_closed", "{error}");
+    assert!(
+        room.store("later")
+            .read()
+            .unwrap()
+            .requests()
+            .list()
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(room.request_debug("trial", pending_id), source_before);
+}
+
+#[test]
 fn unauthorized_settlement_names_the_default_admiral_holder() {
     let room = Room::new(&[CHIEF, CAPTAIN]);
     room.apply_roster();
@@ -810,6 +947,79 @@ fn admiral_answers_and_overturns_delegated_settlements() {
     assert_eq!(listed[0]["overturned"][0]["seat"], CHIEF);
     room.assert_mail(CHIEF, "admiral", id2);
     room.assert_mail(CAPTAIN, "admiral", id2);
+    let boundary = reopened["overturned"][0]["at"].as_str().unwrap();
+    let at_boundary = room.json(None, &["list", "--settled-by", CHIEF, "--since", boundary]);
+    assert_eq!(at_boundary.as_array().unwrap().len(), 1);
+    assert_eq!(at_boundary[0]["id"], id2);
+    assert_eq!(
+        room.json(
+            None,
+            &["list", "--settled-by", CAPTAIN, "--since", boundary]
+        ),
+        json!([])
+    );
+    assert_eq!(
+        room.json(
+            None,
+            &[
+                "list",
+                "--settled-by",
+                CHIEF,
+                "--since",
+                "9999-01-01T00:00:00Z"
+            ]
+        ),
+        json!([])
+    );
+    let settled_again = room.json(
+        Some(CHIEF),
+        &[
+            "settle",
+            id2,
+            "--option",
+            "b",
+            "--admiral",
+            "--source",
+            "operator chat",
+        ],
+    );
+    let prior = room.json(None, &["list", "--settled-by", CHIEF, "--since", boundary]);
+    assert_eq!(prior.as_array().unwrap().len(), 1);
+    assert_eq!(prior[0]["id"], id2);
+    for seat in [CHIEF, "admiral"] {
+        assert_eq!(
+            room.json(
+                None,
+                &[
+                    "list",
+                    "--settled-by",
+                    seat,
+                    "--since",
+                    "9999-01-01T00:00:00Z"
+                ]
+            ),
+            json!([])
+        );
+    }
+    let current = settled_again["settlement"]["at"].as_str().unwrap();
+    let current_list = room.json(
+        None,
+        &["list", "--settled-by", "admiral", "--since", current],
+    );
+    assert!(
+        current_list
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == id2)
+    );
+    assert_eq!(
+        room.json(
+            None,
+            &["list", "--waiting", "admiral", "--settled-by", CHIEF]
+        ),
+        json!([])
+    );
 }
 
 #[test]
@@ -1457,6 +1667,15 @@ fn terminal_request(
     support::on_terminal(cmd)
 }
 
+/// Refuse a terminal call with `code`: exit 1, nothing on stdout, the error as JSON on stderr.
+fn refuse_on_terminal(room: &Room, args: &[&str], code: &str) {
+    let out = terminal_request(room, None, None, args);
+    assert_eq!(out.status.code(), Some(1), "{}", out.stderr);
+    assert!(out.stdout.is_empty(), "{}", out.stdout);
+    let error: Value = serde_json::from_str(&out.stderr).unwrap();
+    assert_eq!(error["code"], code, "{error}");
+}
+
 #[test]
 fn piped_format_json_selects_the_json_document_and_refusal() {
     let room = Room::new(&[CHIEF, CAPTAIN]);
@@ -1841,13 +2060,23 @@ fn room_wide_bindings_require_the_admiral_even_with_a_room_grant() {
     // A record predating binding lists falls back to its room-wide target.
     let legacy = room.json(Some(ADVISOR), OPEN);
     let legacy_id = legacy["id"].as_str().unwrap();
-    room.store("trial")
-        .write(|tx| {
-            let mut request = tx.requests().get(legacy_id)?.unwrap();
-            request.binds.clear();
-            tx.requests().update(&request)
-        })
-        .unwrap();
+    // The store never writes `binds` on update, so the pre-binding row is
+    // written directly and read back raw.
+    let mut python = room.0.command("python3");
+    python
+        .args([
+            "-c",
+            "import sqlite3 as s,sys,json; c=s.connect(sys.argv[1]); \
+             c.execute(\"UPDATE room_request SET binds='[]' WHERE id=?\",(sys.argv[2],)); \
+             c.commit(); print(json.dumps(c.execute(\
+             'SELECT workspace, binds FROM room_request WHERE id=?',(sys.argv[2],)).fetchone()))",
+        ])
+        .arg(room.0.path().join("rooms/trial/inbox.sqlite3"))
+        .arg(legacy_id);
+    let out = support::SpawnedChild::spawn(&mut python).wait_within(Duration::from_secs(30));
+    assert!(out.status.success(), "{out:?}");
+    let raw: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(raw, json!(["all", "[]"]));
     room.refuse(
         Some(CHIEF),
         &["settle", legacy_id, "--option", "a"],

@@ -1,6 +1,9 @@
 Close the room incomplete, handing every unresolved closing duty to a named owner
 
-Usage: formation procedure handoff [OPTIONS]
+Usage: formation procedure handoff [OPTIONS] [ROOM]
+
+Arguments:
+  [ROOM]  Room name or directory path
 
 Options:
       --handoff-owner <OWNER>  Seat or person who owns the unresolved duties next

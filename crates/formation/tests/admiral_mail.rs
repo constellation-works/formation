@@ -176,7 +176,7 @@ fn mail_from_the_terminal_is_the_admirals_and_the_hook_says_it_came_from_a_termi
     let stamp = mail["sent"].as_str().unwrap();
     assert!(
         text.contains(&format!(
-            "\nFrom admiral, sent from a terminal at {stamp}, receipt {}, id go-1:\nGo ahead.",
+            "\nFrom admiral, sent from a terminal at {stamp}, receipt {}, id go-1:\n> Go ahead.",
             sent["receipt"]
         )),
         "{text}"
@@ -185,7 +185,7 @@ fn mail_from_the_terminal_is_the_admirals_and_the_hook_says_it_came_from_a_termi
     assert!(
         text.ends_with(&format!(
             "\nFrom admiral, sent from a terminal at {reply_stamp}, receipt {}, id go-2:\n\
-             In reply to receipt {original}\nStart now.",
+             In reply to receipt {original}\n> Start now.",
             reply["receipt"]
         )),
         "{text}"

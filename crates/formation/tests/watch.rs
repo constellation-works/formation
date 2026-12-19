@@ -11,10 +11,13 @@ mod support;
 use cw_testkit::TempRoot;
 use serde_json::Value;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 #[cfg(unix)]
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Output};
+#[cfg(unix)]
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use support::SpawnedChild;
@@ -154,6 +157,130 @@ impl Room {
         }
         path
     }
+}
+
+#[cfg(unix)]
+fn bounded_utf8(bytes: &[u8], max_bytes: usize) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    if text.len() <= max_bytes {
+        return text.into_owned();
+    }
+    let mut end = max_bytes;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...(truncated {} bytes)", &text[..end], text.len() - end)
+}
+
+#[cfg(unix)]
+fn describe_exit_status(status: ExitStatus) -> String {
+    if let Some(code) = status.code() {
+        return format!("exit code {code}");
+    }
+    if let Some(signal) = status.signal() {
+        return format!("signal {signal}");
+    }
+    format!("{status:?}")
+}
+
+#[cfg(unix)]
+fn assert_reader_exited_cleanly(output: Output) {
+    if output.status.success() {
+        return;
+    }
+    const MAX_BOUNDED_BYTES: usize = 2048;
+    let stderr = bounded_utf8(&output.stderr, MAX_BOUNDED_BYTES);
+    let stdout = bounded_utf8(&output.stdout, MAX_BOUNDED_BYTES);
+    panic!(
+        "reader exited unsuccessfully ({}); stderr: {stderr:?}; stdout: {stdout:?}",
+        describe_exit_status(output.status),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn refusals_follow_the_output_mode() {
+    let room = Room::new();
+    room.join("sentry");
+    let missing = room.path().join("missing-room");
+    let cases: &[(&[&str], &str, &str)] = &[
+        (&["list"], "seat_required", "room"),
+        (&["stop"], "seat_required", "room"),
+        (&["run"], "seat_required", "room"),
+        (&["add", "ci", "--", "true"], "seat_required", "room"),
+        (&["remove", "ci"], "seat_required", "room"),
+        (&["pause", "ci"], "seat_required", "room"),
+        (&["resume", "ci"], "seat_required", "room"),
+        (&["check", "--", "true"], "seat_required", "room"),
+        (
+            &["wait", "--probe", "ci=true", "--timeout", "0"],
+            "seat_required",
+            "room",
+        ),
+        (&["list", "--as", "ghost"], "unknown_seat", "room"),
+        (&["list", "--as", "sentry"], "room_not_found", "missing"),
+        (&["list"], "room_required", "none"),
+    ];
+    for &(args, code, location) in cases {
+        let command = || {
+            let mut cmd = room.0.command(env!("CARGO_BIN_EXE_formation"));
+            cmd.env_remove("FORMATION_FORMAT")
+                .env_remove("FORMATION_ROOM")
+                .env("CODEX_THREAD_ID", "unjoined-session");
+            cmd.arg("watch");
+            match location {
+                "room" => {
+                    cmd.arg("--room").arg(room.path());
+                }
+                "missing" => {
+                    cmd.arg("--room").arg(&missing);
+                }
+                _ => {}
+            }
+            cmd.args(args);
+            cmd
+        };
+        let piped = SpawnedChild::spawn(&mut command()).wait_within(Duration::from_secs(10));
+        assert_eq!(piped.status.code(), Some(1), "{args:?}");
+        assert!(piped.stdout.is_empty());
+        let payload: Value = serde_json::from_slice(&piped.stderr).unwrap();
+        assert_eq!(payload["code"], code, "{args:?}");
+        let expected = format!("error: {}\n", payload["error"].as_str().unwrap());
+        let mut human = command();
+        human.env("FORMATION_FORMAT", "human");
+        let human = SpawnedChild::spawn(&mut human).wait_within(Duration::from_secs(10));
+        assert_eq!(human.status.code(), Some(1), "{args:?}");
+        assert!(human.stdout.is_empty());
+        assert_eq!(
+            String::from_utf8(human.stderr).unwrap(),
+            expected,
+            "{args:?}"
+        );
+        let terminal = support::on_terminal(command());
+        assert_eq!(terminal.status.code(), Some(1), "{args:?}");
+        assert!(terminal.stdout.is_empty());
+        assert_eq!(terminal.stderr, expected, "{args:?}");
+        let mut json = command();
+        json.env("FORMATION_FORMAT", "json");
+        let json = support::on_terminal(json);
+        assert_eq!(json.status.code(), Some(1), "{args:?}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&json.stderr).unwrap(),
+            payload
+        );
+    }
+    let mut flag = room.0.command(env!("CARGO_BIN_EXE_formation"));
+    flag.env("CODEX_THREAD_ID", "unjoined-session")
+        .env("FORMATION_FORMAT", "human")
+        .args(["watch", "--room"])
+        .arg(room.path())
+        .args(["list", "--json"]);
+    let flagged = support::on_terminal(flag);
+    assert_eq!(flagged.status.code(), Some(1));
+    assert_eq!(
+        serde_json::from_str::<Value>(&flagged.stderr).unwrap()["code"],
+        "seat_required"
+    );
 }
 
 #[cfg(unix)]
@@ -393,7 +520,7 @@ fn a_reader_mail_takes_the_last_free_envelope_identifier() {
     );
 
     room.set_ok("captain", &["stop"]);
-    assert!(reader.wait_within(Duration::from_secs(5)).status.success());
+    assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
 }
 
 #[cfg(unix)]
@@ -413,7 +540,7 @@ fn reader_mails_lines_and_chunks_25_items_into_20_and_5() {
         (inbox["messages"].as_array().unwrap().len() == 2).then_some(inbox)
     });
     room.set_ok("captain", &["stop"]);
-    assert!(reader.wait_within(Duration::from_secs(5)).status.success());
+    assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
 
     let messages = inbox["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 2);
@@ -567,7 +694,7 @@ fn concurrent_long_probes_keep_the_reader_lease_and_enforce_the_timeout() {
     );
 
     reader.terminate().unwrap();
-    assert!(reader.wait_within(Duration::from_secs(5)).status.success());
+    assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
     let stopped = room.listing("sentry");
     assert_eq!(stopped["reader"]["state"], "none");
     assert!(stopped["reader"]["since"].is_string());
@@ -653,6 +780,40 @@ fn same_name_watches_are_scoped_to_each_recipient() {
     room.set_ok("beta", &["remove", "ci"]);
     room.set_ok("alpha", &["remove", "rel"]);
     assert_eq!(rows(&room.watches("beta")), [("ci", "alpha", "on")]);
+}
+
+#[test]
+fn watch_mutations_refuse_a_closed_room_and_reads_stay_available() {
+    let room = Room::new();
+    room.join("alpha");
+    let marker = room.path().join("probe-ran");
+    let probe = format!("touch {}", marker.display());
+    room.set_ok("alpha", &["add", "ci", "--every", "10", "--", &probe]);
+    // The marker `roster close` writes; closing through the command needs a roster and a session.
+    let closed = room.sql_fixture(
+        "import sqlite3 as s,sys; s.connect(sys.argv[1]).executescript(sys.argv[2])",
+        "INSERT INTO room_close VALUES (1, 1, 'alpha');",
+    );
+    assert!(closed.status.success(), "{closed:?}");
+
+    let before = room.listing("alpha");
+    let wait_probe = format!("ci={probe}");
+    let cases: &[&[&str]] = &[
+        &["add", "late", "--every", "10", "--", "true"],
+        &["pause", "ci"],
+        &["resume", "ci"],
+        &["remove", "ci"],
+        &["stop"],
+        &["run"],
+        &["wait", "--probe", &wait_probe, "--timeout", "0"],
+    ];
+    for args in cases {
+        let body = room.set_refused_body("alpha", args);
+        assert_eq!(body["code"], "room_closed", "{args:?}");
+        assert_eq!(room.listing("alpha"), before, "{args:?}");
+    }
+    assert!(!marker.exists());
+    room.watch_ok("alpha", &["check", "--", "true"]);
 }
 
 #[test]
@@ -887,7 +1048,7 @@ fn replacing_a_failed_watch_mails_the_new_failure_once() {
         (room.watches("alpha")[0]["last_read"] != first_read).then_some(())
     });
     room.set_ok("alpha", &["stop"]);
-    assert!(reader.wait_within(Duration::from_secs(5)).status.success());
+    assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
 
     let inbox = room.inbox("alpha");
     let messages = inbox["messages"].as_array().unwrap();
@@ -1018,7 +1179,11 @@ fn live_reader_picks_up_edits_and_honors_each_watch_schedule() {
     assert_eq!(reads(&slow).len(), 1);
     assert_eq!(room.inbox("alpha")["messages"].as_array().unwrap().len(), 1);
     room.set_ok("reader", &["stop"]);
-    assert!(reader.wait_within(Duration::from_secs(5)).status.success());
+    assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
+    let post_stop = room.listing("reader");
+    assert_eq!(post_stop["reader"]["state"], "stopped");
+    assert!(post_stop["reader"]["active"].is_null());
+    assert_eq!(post_stop["reader"]["standbys"], serde_json::json!([]));
 }
 
 #[cfg(unix)]
@@ -1099,13 +1264,8 @@ fn standby_takes_over_after_kill_and_stop_exits_all_invocations() {
         (listing["reader"]["standbys"][0]["pid"] == replacement_pid).then_some(())
     });
     room.set_ok("recipient", &["stop"]);
-    assert!(standby.wait_within(Duration::from_secs(5)).status.success());
-    assert!(
-        replacement
-            .wait_within(Duration::from_secs(5))
-            .status
-            .success()
-    );
+    assert_reader_exited_cleanly(standby.wait_within(Duration::from_secs(5)));
+    assert_reader_exited_cleanly(replacement.wait_within(Duration::from_secs(5)));
     let listing = room.listing("recipient");
     assert_eq!(listing["reader"]["state"], "stopped");
     assert!(listing["reader"]["active"].is_null());
@@ -1121,12 +1281,7 @@ fn standby_takes_over_after_kill_and_stop_exits_all_invocations() {
         (listing["reader"]["active"]["pid"] == restarted_pid).then_some(())
     });
     room.set_ok("recipient", &["stop"]);
-    assert!(
-        restarted
-            .wait_within(Duration::from_secs(5))
-            .status
-            .success()
-    );
+    assert_reader_exited_cleanly(restarted.wait_within(Duration::from_secs(5)));
 }
 
 /// Run `check` on a command that must fail: exit 1, nothing on stdout, and the error document.
@@ -1196,7 +1351,7 @@ fn check_prints_parsed_items_and_the_first_real_read_sends_them_once() {
     assert_eq!(watches[0]["last_result"], "ok, 2 items");
 
     room.set_ok("captain", &["stop"]);
-    assert!(reader.wait_within(Duration::from_secs(5)).status.success());
+    assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
 }
 
 #[cfg(unix)]
@@ -1615,7 +1770,7 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
     });
 
     room.set_ok("sentry", &["stop"]);
-    assert!(reader.wait_within(Duration::from_secs(5)).status.success());
+    assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
 
     let alpha_bodies: Vec<String> = room.inbox("alpha")["messages"]
         .as_array()
@@ -1740,7 +1895,7 @@ fn returning_condition_reuses_persisted_absence_across_reader_takeover() {
 
     // Gracefully release the first reader so the standby takes over immediately.
     holder.terminate().unwrap();
-    assert!(holder.wait_within(Duration::from_secs(5)).status.success());
+    assert_reader_exited_cleanly(holder.wait_within(Duration::from_secs(5)));
     let standby_pid = standby.pid();
     standby.until(Duration::from_secs(5), || {
         (room.listing("recipient")["reader"]["active"]["pid"] == standby_pid).then_some(())
@@ -1752,7 +1907,7 @@ fn returning_condition_reuses_persisted_absence_across_reader_takeover() {
         (inbox["messages"].as_array().unwrap().len() == 2).then_some(())
     });
     room.set_ok("recipient", &["stop"]);
-    assert!(standby.wait_within(Duration::from_secs(5)).status.success());
+    assert_reader_exited_cleanly(standby.wait_within(Duration::from_secs(5)));
 
     let inbox = room.inbox("recipient");
     let messages = inbox["messages"].as_array().unwrap();
@@ -1761,4 +1916,246 @@ fn returning_condition_reuses_persisted_absence_across_reader_takeover() {
     assert_eq!(messages[0]["body"], "ci | takeover alert");
     assert_eq!(messages[1]["sender"], standby_seat);
     assert_eq!(messages[1]["body"], "ci | takeover alert");
+}
+
+#[cfg(unix)]
+#[test]
+fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
+    use formation_core::app::watch::{ProbeLimits, ProbeOutput, ProbeRunner, reader, set};
+
+    /// Which half of the stop race the second probe pass exercises.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Mode {
+        /// The probe stops the room, then must observe its own cancellation.
+        CancelInFlight,
+        /// The probe finishes first; the room is stopped from the reader's own thread after the
+        /// completed result is available but before the transactional commit, so the commit must
+        /// be refused by the lease fence rather than by the reader's earlier lease check.
+        LateResult,
+    }
+
+    /// Bound the whole reader run: a regression that keeps the reader alive after the stop
+    /// would otherwise loop forever, since the probe-local waits below only bound the worker.
+    const FIXTURE_DEADLINE: Duration = Duration::from_secs(20);
+
+    /// Flags its owner when dropped. Parked in a thread-local, it fires when the probe worker
+    /// thread exits, which is after the worker has sent its result to the reader.
+    struct ExitSignal(Arc<AtomicBool>);
+
+    impl Drop for ExitSignal {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    thread_local! {
+        static WORKER_EXIT: std::cell::RefCell<Option<ExitSignal>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    struct SecondPassStop {
+        env: formation_core::Env,
+        mode: Mode,
+        passes: AtomicUsize,
+        worker_done: AtomicBool,
+        worker_exited: Arc<AtomicBool>,
+        exit_wait_timed_out: AtomicBool,
+        calls_after_done: AtomicUsize,
+        stopped_after_result: AtomicBool,
+        saw_cancelled: AtomicBool,
+        cancel_timed_out: AtomicBool,
+        deadline: Instant,
+        deadline_hit: AtomicBool,
+    }
+
+    impl SecondPassStop {
+        fn stop_room(&self) {
+            set::exec(&self.env, set::Command::Stop, |result| {
+                result.unwrap();
+            });
+        }
+    }
+
+    impl ProbeRunner for SecondPassStop {
+        fn run(
+            &self,
+            _: &str,
+            _: Option<&Path>,
+            _: ProbeLimits,
+            cancelled: &dyn Fn() -> bool,
+        ) -> ProbeOutput {
+            let pass = self.passes.fetch_add(1, Ordering::SeqCst) + 1;
+            if pass == 1 {
+                return ProbeOutput::Success { stdout: Vec::new() };
+            }
+            match self.mode {
+                Mode::CancelInFlight => {
+                    self.stop_room();
+                    // Production turns a probe panic into a failed probe, so record the timeout
+                    // for the test body instead of asserting here.
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    while !cancelled() {
+                        if Instant::now() >= deadline {
+                            self.cancel_timed_out.store(true, Ordering::SeqCst);
+                            return ProbeOutput::Cancelled;
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    self.saw_cancelled.store(true, Ordering::SeqCst);
+                    ProbeOutput::Cancelled
+                }
+                Mode::LateResult => {
+                    // The worker publishes its result only after `run` returns. Its thread
+                    // exiting is the one signal the result is already in the reader's channel.
+                    WORKER_EXIT.with(|slot| {
+                        *slot.borrow_mut() = Some(ExitSignal(Arc::clone(&self.worker_exited)));
+                    });
+                    self.worker_done.store(true, Ordering::SeqCst);
+                    ProbeOutput::Success {
+                        stdout: b"late\tshould not commit after stop\n".to_vec(),
+                    }
+                }
+            }
+        }
+
+        fn stopped(&self) -> bool {
+            if Instant::now() >= self.deadline {
+                self.deadline_hit.store(true, Ordering::SeqCst);
+                return true;
+            }
+            // The worker publishes after `run` returns, so a poll count from the return cannot say
+            // whether the reader has the result yet. Hold each poll that follows the return until
+            // the worker thread has exited: the result is then in the channel. Stop on the
+            // second such poll. The worker returns instantly while passes are a second apart,
+            // so the first poll is the next pass head (before that pass's `pulse`) and the
+            // second is the same pass's drain-time check (after `pulse`, before `commit`).
+            // Stopping there keeps the revoked-lease `commit` as the reader's next step even
+            // when a heartbeat is due: stopping on the first poll would revoke the lease before
+            // `pulse`, and a due heartbeat would then exit through `pulse` without draining,
+            // leaving the transactional fence unexercised while the state assertions still pass.
+            if self.mode == Mode::LateResult && self.worker_done.load(Ordering::SeqCst) {
+                let wait_until = Instant::now() + Duration::from_secs(5);
+                while !self.worker_exited.load(Ordering::SeqCst) {
+                    if Instant::now() >= wait_until {
+                        self.exit_wait_timed_out.store(true, Ordering::SeqCst);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                if self.worker_exited.load(Ordering::SeqCst) {
+                    let poll = self.calls_after_done.fetch_add(1, Ordering::SeqCst) + 1;
+                    if poll == 2 && !self.stopped_after_result.swap(true, Ordering::SeqCst) {
+                        self.stop_room();
+                    }
+                }
+            }
+            false
+        }
+    }
+
+    for mode in [Mode::CancelInFlight, Mode::LateResult] {
+        let room = Room::new();
+        room.join("reader");
+        room.set_ok("reader", &["add", "control", "--every", "10", "--", "true"]);
+        let env = formation_core::Env::default().with_mail_options(
+            Some(room.path().to_string_lossy().into_owned()),
+            Some("reader".to_owned()),
+        );
+        // Backdate the first pass once it completes so the second pass runs immediately without
+        // waiting 10 seconds, then trigger `watch stop` on the second pass.
+        let runner = SecondPassStop {
+            env: env.clone(),
+            mode,
+            passes: AtomicUsize::new(0),
+            worker_done: AtomicBool::new(false),
+            worker_exited: Arc::new(AtomicBool::new(false)),
+            exit_wait_timed_out: AtomicBool::new(false),
+            calls_after_done: AtomicUsize::new(0),
+            stopped_after_result: AtomicBool::new(false),
+            saw_cancelled: AtomicBool::new(false),
+            cancel_timed_out: AtomicBool::new(false),
+            deadline: Instant::now() + FIXTURE_DEADLINE,
+            deadline_hit: AtomicBool::new(false),
+        };
+        let (outcome, backdated_read) = std::thread::scope(|scope| {
+            let backdate = scope.spawn(|| {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while Instant::now() < deadline {
+                    if !room.watches("reader")[0]["last_read"].is_null() {
+                        let out = room.sql_fixture(
+                            "import sqlite3 as s,sys; c=s.connect(sys.argv[1]); \
+                             c.execute(sys.argv[2]); c.commit()",
+                            "UPDATE watch_set SET last_read = last_read - 20 \
+                             WHERE last_read IS NOT NULL",
+                        );
+                        assert!(out.status.success(), "{out:?}");
+                        return room.watches("reader")[0]["last_read"].clone();
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Value::Null
+            });
+            let outcome = reader::exec(
+                &env,
+                reader::Command {
+                    pid: 4242,
+                    runner: &runner,
+                    queue: &|_| panic!("a fenced late result must not wake the recipient"),
+                },
+                |result| result,
+            );
+            (outcome, backdate.join().unwrap())
+        });
+        assert!(
+            !runner.deadline_hit.load(Ordering::SeqCst),
+            "reader outlived the fixture deadline after watch stop ({mode:?})"
+        );
+        let outcome =
+            outcome.unwrap_or_else(|error| panic!("reader::exec failed ({mode:?}): {error}"));
+        assert!(!outcome.room.is_empty());
+        assert!(runner.passes.load(Ordering::SeqCst) >= 2, "{mode:?}");
+        match mode {
+            Mode::CancelInFlight => {
+                assert!(
+                    !runner.cancel_timed_out.load(Ordering::SeqCst),
+                    "in-flight probe was not cancelled after watch stop"
+                );
+                assert!(runner.saw_cancelled.load(Ordering::SeqCst));
+            }
+            Mode::LateResult => {
+                assert!(
+                    !runner.exit_wait_timed_out.load(Ordering::SeqCst),
+                    "the probe worker never published its late result"
+                );
+                assert!(
+                    runner.calls_after_done.load(Ordering::SeqCst) >= 2,
+                    "the reader exited before the revoked-lease commit boundary"
+                );
+                assert!(
+                    runner.stopped_after_result.load(Ordering::SeqCst),
+                    "the room was never stopped after the late result was published"
+                );
+                assert!(!runner.saw_cancelled.load(Ordering::SeqCst));
+            }
+        }
+        let listing = room.listing("reader");
+        assert_eq!(listing["reader"]["state"], "stopped", "{mode:?}");
+        assert!(listing["reader"]["active"].is_null(), "{mode:?}");
+        assert_eq!(
+            listing["reader"]["standbys"],
+            serde_json::json!([]),
+            "{mode:?}"
+        );
+        // The first pass committed; the revoked second pass wrote neither probe state nor mail.
+        let watches = room.watches("reader");
+        assert!(!backdated_read.is_null(), "first pass never committed");
+        assert_eq!(watches[0]["last_read"], backdated_read, "{mode:?}");
+        assert_eq!(watches[0]["last_result"], "ok, 0 items", "{mode:?}");
+        assert_eq!(watches[0]["sent"], 0, "{mode:?}");
+        assert_eq!(
+            room.inbox("reader")["messages"],
+            serde_json::json!([]),
+            "{mode:?}"
+        );
+    }
 }

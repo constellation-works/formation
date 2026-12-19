@@ -1,9 +1,10 @@
 Drop a watch and forget its remembered fingerprints
 
-Usage: formation watch remove [OPTIONS] <NAME>
+Usage: formation watch remove [OPTIONS] <NAME> [ROOM]
 
 Arguments:
   <NAME>  Watch name
+  [ROOM]  Room name or directory path
 
 Options:
       --room <NAME|PATH>  Room name or directory path (default: $FORMATION_ROOM or session file)

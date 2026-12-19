@@ -1,6 +1,9 @@
 Grant an authority class to a rank or seat for the day
 
-Usage: formation grant add [OPTIONS] --to <RANK|SEAT> --class <CLASS>
+Usage: formation grant add [OPTIONS] --to <RANK|SEAT> --class <CLASS> [ROOM]
+
+Arguments:
+  [ROOM]  Room name or directory path
 
 Options:
       --room <NAME|PATH>           Room name or directory path (default: $FORMATION_ROOM or session file)
@@ -11,6 +14,7 @@ Options:
       --limit <TEXT>               Optional condition in words narrowing this grant
       --for <LIFETIME>             Lifetime of the grant (`day` only) [default: day]
       --source <TEXT>              Where the admiral gave this direction (required from a seat; optional from a terminal)
+      --json                       Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json)
   -h, --help                       Print help
 
 Classes `grant` and `credentials` stay with the admiral and are never granted.

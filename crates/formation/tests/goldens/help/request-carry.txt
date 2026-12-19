@@ -1,6 +1,9 @@
 Copy open requests from an earlier room
 
-Usage: formation request carry [OPTIONS] --from <ROOM>
+Usage: formation request carry [OPTIONS] --from <ROOM> [ROOM]
+
+Arguments:
+  [ROOM]  Room name or directory path
 
 Options:
       --from <ROOM>       Source room name or path

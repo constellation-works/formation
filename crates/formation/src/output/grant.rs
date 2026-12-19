@@ -103,9 +103,52 @@ impl Field {
     }
 }
 
-pub(crate) fn write(out: &Outcome) -> ExitCode {
+pub(crate) fn write(out: &Outcome, mode: Mode) -> ExitCode {
     if let Outcome::Loaded(loaded) = out {
         return super::rule::house_load(loaded);
+    }
+    if mode == Mode::Human {
+        let text = match out {
+            Outcome::Recorded { grant, .. } => Some(format!(
+                "{} {}: {} to {} in {}{}",
+                grant.effect.as_str(),
+                grant.id,
+                grant.class,
+                grant.to,
+                grant.workspace,
+                grant
+                    .limit
+                    .as_ref()
+                    .map_or(String::new(), |limit| format!("; limit: {limit}"))
+            )),
+            Outcome::Revoked { id, .. } => Some(format!("Revoked grant {id}.")),
+            Outcome::Checked { seat, entry, .. } => Some(format!(
+                "{seat} may settle {} in {} ({}{}){}",
+                entry.class,
+                entry.workspace,
+                entry.from_kind(),
+                entry.grant_id.map_or(String::new(), |id| format!(" {id}")),
+                entry
+                    .limit
+                    .as_ref()
+                    .map_or(String::new(), |limit| format!("; limit: {limit}"))
+            )),
+            Outcome::Loaded(_)
+            | Outcome::CheckedHouse(_)
+            | Outcome::RoomList(_)
+            | Outcome::SeatList(_)
+            | Outcome::AuthorityList(_)
+            | Outcome::RuleRoomList { .. }
+            | Outcome::RuleSeatList(_)
+            | Outcome::RuleShown(_) => None,
+        };
+        if let Some(text) = text {
+            let mut sink = Sink::stdio(terminal::decide(Mode::Human));
+            let written = sink.emit_text(&text, |text| {
+                super::common::text::display(text).into_owned()
+            });
+            return terminal::finish(sink, written);
+        }
     }
     super::common::json::write_json(&payload(out))
 }

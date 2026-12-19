@@ -56,7 +56,7 @@ The repository confirms the local manifests, workflow gating and command behavio
 
 ## Release signing keys
 
-The release workflow signs `formation-checksums.txt` with RSA PKCS#1 v1.5 and SHA-256. It verifies the detached signature against [release-signing.pub](release-signing.pub) before publishing. The current key is `formation-release-key-1` (RSA 3072-bit). The SHA-256 fingerprint of the DER public key is `ae30be8ba059e1c2975d8a2de5439c0e41850a0022193656060137bea084bd06`.
+The release workflow signs `formation-checksums.txt` with RSA PKCS#1 v1.5 and SHA-256. It verifies the detached signature against [release-signing.pub](release-signing.pub) before publishing. The current key is `formation-release-key-2` (RSA 3072-bit), from release 0.6.0. The SHA-256 fingerprint of the DER public key is `5dcd1704b271140cff6995995bac8cb2753e5d512f1b60bf94c3c609ce1e80c7`. Releases up to 0.5.0 were signed with `formation-release-key-1` (`ae30be8ba059e1c2975d8a2de5439c0e41850a0022193656060137bea084bd06`).
 
 ### Set up the key and secret
 
@@ -190,7 +190,7 @@ Work from the same clean checkout of the merged preparation commit. **Never move
     Pre-publication validation runs before the step that makes the release visible:
     - `build` compiles all four native targets (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-gnu`), verifies that `formation --version` matches the tag, writes `.sha256` sidecars and runs `scripts/test-install.sh` offline on every target.
     - `publish` runs only on an authorized `v*` tag push in `constellation-works/formation` after all four builds succeed, and waits in the `release` environment until the operator approves the deployment in the run. Pull requests, branch pushes (including `main`) and manual `workflow_dispatch` runs never publish.
-    - `scripts/publish-release.sh --sign` checks the four binaries against their sidecars. It writes the `sha256sum`-format manifest for `install.sh`, the four binaries and the four sidecars and verifies the detached signature with the committed public key.
+    - `scripts/publish-release.sh --sign` checks the four binaries against their sidecars. It signs the exact tag in the first line (`# release vX.Y.Z`) together with the following `sha256sum` rows for `install.sh`, the four binaries and the four sidecars and verifies the detached signature with the committed public key.
     - The publish step verifies the signature and checks the manifest against those nine files before calling GitHub. It extracts the version notes from [CHANGELOG.md](CHANGELOG.md), stages all eleven assets, checks that they are attached and makes the GitHub Release public.
 
     Post-publication validation runs after the release is already public, so it cannot keep the release from becoming visible:
@@ -278,7 +278,9 @@ See [usage](docs/usage.md#plugin-package) for provider requirements and limits.
 
 ### The CLI only, from the release
 
-Download `install.sh` from the release and run it with the release tag. It uses `openssl` to verify the checksum manifest signature with the embedded key, then checks the version-pinned binary against its signed SHA-256.
+The standalone installer, npm installer, updater and generated recovery command share the signed manifest. Verify that the first line names the exact release once. Manifests through v0.5.0 lack this binding. New clients refuse those manifests. Older clients cannot enforce the new check.
+
+For recovery, obtain the current `install.sh` from an independently verified checkout. Run it with a version-bound tag and a fresh `FORMATION_INSTALL_DIR`. Check the staged binary with `--version` before switching paths. Keep the existing installation until verification succeeds. The installer uses `openssl` to verify the checksum manifest signature with the embedded key, then checks the version-pinned binary against its signed SHA-256.
 
 ```sh
 sh install.sh vX.Y.Z

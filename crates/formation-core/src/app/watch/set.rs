@@ -189,7 +189,7 @@ impl App for Set {
     }
 
     fn room_access(_: &Command) -> RoomAccess<'_> {
-        RoomAccess::Existing
+        RoomAccess::Member
     }
 
     fn audit(cmd: &Command) -> Option<AuditAction> {
@@ -224,6 +224,7 @@ impl App for Set {
                 command,
             } => add(
                 store,
+                &mail.room,
                 seat,
                 now,
                 Request {
@@ -234,12 +235,19 @@ impl App for Set {
                     cwd: rule::watch_cwd(ctx.cwd)?.to_owned(),
                 },
             ),
-            Command::Remove { name, to } => remove(store, seat, name, to),
-            Command::Pause { name, to } => set_state(store, seat, name, to, WatchState::Paused),
-            Command::Resume { name, to } => set_state(store, seat, name, to, WatchState::On),
+            Command::Remove { name, to } => remove(store, &mail.room, seat, name, to),
+            Command::Pause { name, to } => {
+                set_state(store, &mail.room, seat, name, to, WatchState::Paused)
+            }
+            Command::Resume { name, to } => {
+                set_state(store, &mail.room, seat, name, to, WatchState::On)
+            }
             Command::List => list(store, seat, now),
             Command::Stop => store.write(|tx| {
-                caller_in(tx, seat)?;
+                ensure_open(tx, &mail.room)?;
+                if !matches!(seat, SeatRef::Admiral) {
+                    caller_in(tx, seat)?;
+                }
                 tx.watch_reader().stop((ctx.clock)().unix_timestamp())?;
                 Ok(Outcome::Stopped {
                     room: mail.room.clone(),
@@ -272,11 +280,20 @@ fn audit_watch_target(command: &'static str, has_recipient: bool) -> AuditAction
     )
 }
 
-fn add(store: &Store, seat: SeatRef<'_>, now: i64, request: Request) -> Result<Outcome, Error> {
+fn add(
+    store: &Store,
+    room: &str,
+    seat: SeatRef<'_>,
+    now: i64,
+    request: Request,
+) -> Result<Outcome, Error> {
     let every = request.every.as_secs();
     let stored_every =
         i64::try_from(every).map_err(|_| refused("invalid_interval", "--every is too large"))?;
     store.write(|tx| {
+        if tx.closure()?.is_some() {
+            return Err(refused("room_closed", format!("room {room} is closed")));
+        }
         let caller = caller_in(tx, seat)?;
         let recipient = recipient_in(tx, &caller, request.to.clone())?;
         let replaced = tx.watch().put(&NewWatch {
@@ -301,13 +318,17 @@ fn add(store: &Store, seat: SeatRef<'_>, now: i64, request: Request) -> Result<O
 
 fn remove(
     store: &Store,
+    room: &str,
     seat: SeatRef<'_>,
     name: String,
     to: Option<String>,
 ) -> Result<Outcome, Error> {
     store.write(|tx| {
-        let caller = caller_in(tx, seat)?;
-        let recipient = recipient_in(tx, &caller, to)?;
+        ensure_open(tx, room)?;
+        let recipient = match seat {
+            SeatRef::Admiral => recipient_in(tx, "", Some(to.ok_or_else(|| unjoined(seat))?))?,
+            SeatRef::Name(_) | SeatRef::Session(_) => recipient_in(tx, &caller_in(tx, seat)?, to)?,
+        };
         let forgotten = tx
             .watch()
             .remove(&recipient, &name)?
@@ -322,12 +343,14 @@ fn remove(
 
 fn set_state(
     store: &Store,
+    room: &str,
     seat: SeatRef<'_>,
     name: String,
     to: Option<String>,
     state: WatchState,
 ) -> Result<Outcome, Error> {
     store.write(|tx| {
+        ensure_open(tx, room)?;
         let caller = caller_in(tx, seat)?;
         let recipient = recipient_in(tx, &caller, to)?;
         let changed = tx
@@ -345,7 +368,9 @@ fn set_state(
 
 fn list(store: &Store, seat: SeatRef<'_>, now: i64) -> Result<Outcome, Error> {
     let snapshot = store.read()?;
-    caller_in_snapshot(&snapshot, seat)?;
+    if !matches!(seat, SeatRef::Admiral) {
+        caller_in_snapshot(&snapshot, seat)?;
+    }
     Ok(Outcome::Listed {
         reader: reader_snapshot(&snapshot, now)?,
         watches: snapshot.watch().list()?.into_iter().map(entry).collect(),
@@ -354,6 +379,7 @@ fn list(store: &Store, seat: SeatRef<'_>, now: i64) -> Result<Outcome, Error> {
 
 pub(super) fn caller_in_snapshot(snapshot: &Snapshot, seat: SeatRef<'_>) -> Result<String, Error> {
     match seat {
+        SeatRef::Admiral => Err(unjoined(seat)),
         SeatRef::Name(name) if snapshot.seats().contains(name)? => Ok(name.to_owned()),
         SeatRef::Name(_) => Err(unjoined(seat)),
         SeatRef::Session(session) => snapshot
@@ -407,6 +433,7 @@ fn entry(watch: WatchEntry) -> Entry {
 
 pub(super) fn caller_in(tx: &Tx<'_>, seat: SeatRef<'_>) -> Result<String, Error> {
     match seat {
+        SeatRef::Admiral => Err(unjoined(seat)),
         SeatRef::Name(name) => match tx.seats().seen(name)? {
             Some(_) => Ok(name.to_owned()),
             None => Err(unjoined(seat)),
@@ -434,7 +461,7 @@ fn unjoined(seat: SeatRef<'_>) -> Error {
             "unknown_seat",
             "seat has not joined this room; run `formation mail join` first",
         ),
-        SeatRef::Session(_) => refused(
+        SeatRef::Admiral | SeatRef::Session(_) => refused(
             "seat_required",
             "seat required: pass --as <seat> or join this room from your session",
         ),
@@ -460,4 +487,11 @@ pub(crate) fn enabled_count(snapshot: &Snapshot) -> Result<usize, Error> {
         .iter()
         .filter(|watch| watch.state == WatchState::On)
         .count())
+}
+
+pub(super) fn ensure_open(tx: &Tx<'_>, room: &str) -> Result<(), Error> {
+    if tx.closure()?.is_some() {
+        return Err(refused("room_closed", format!("room {room} is closed")));
+    }
+    Ok(())
 }

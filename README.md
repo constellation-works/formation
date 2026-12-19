@@ -2,7 +2,7 @@
   <a href="https://github.com/constellation-works/formation"><img src="assets/logo.svg" alt="Formation" width="96" height="96"></a>
   <h1>Formation</h1>
   <p>Coordinate AI coding sessions across providers and workspaces.</p>
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/version-0.5.0-blue" alt="Current version"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/version-0.6.0-blue" alt="Current version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <a href="https://github.com/constellation-works/formation/actions/workflows/ci.yml"><img src="https://github.com/constellation-works/formation/actions/workflows/ci.yml/badge.svg?branch=agent-main" alt="CI"></a>
 </div>
@@ -60,6 +60,26 @@ make install && formation init
 ```
 
 `make update-plugins` installs the CLI and plugins for Codex and Claude Code together. Both must be on `PATH`; Antigravity's `agy` is optional. Rerun it after pulling.
+</details>
+
+<details>
+<summary>Shell completions</summary>
+
+`formation completions bash`, `formation completions zsh` and `formation completions fish` print a completion script for that shell. To load the zsh script, save it as `_formation` in a directory on `fpath`:
+
+```sh
+mkdir -p ~/.zfunc
+formation completions zsh > ~/.zfunc/_formation
+```
+
+Add these two lines to `~/.zshrc` before `compinit` runs, then start a new shell:
+
+```sh
+fpath=(~/.zfunc $fpath)
+autoload -Uz compinit && compinit
+```
+
+If `formation <Tab>` still does not complete, remove the cached `~/.zcompdump` and start a new shell. Bash and fish read their scripts from `~/.local/share/bash-completion/completions/formation` and `~/.config/fish/completions/formation.fish`.
 </details>
 
 ## Features

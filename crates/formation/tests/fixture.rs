@@ -12,11 +12,20 @@
 mod support;
 
 use cw_testkit::TempRoot;
+use std::io::Write;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use support::SpawnedChild;
 use support::process_guard::{ProcessGuard, ProcessState};
+
+struct WriterCleanup<'a>(&'a std::cell::RefCell<Option<SpawnedChild>>);
+
+impl Drop for WriterCleanup<'_> {
+    fn drop(&mut self) {
+        self.0.borrow_mut().take();
+    }
+}
 
 /// A fixture process that stays up until the owning `SpawnedChild` stops it.
 fn sleeper() -> SpawnedChild {
@@ -164,4 +173,126 @@ fn output_over_the_capture_limit_names_its_stream_and_cleans_up_within_a_bound()
         );
         assert_child_reaped(pid);
     }
+}
+
+#[test]
+fn terminal_capture_collects_remaining_writer_output_after_leader_exits() {
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", "printf 'leader\\n'"]);
+    let mut wrote = false;
+    let start = Instant::now();
+    let output =
+        support::on_terminal_with_extra_writer(cmd, Duration::from_secs(5), |captured, extra| {
+            if !wrote {
+                wrote = true;
+                extra
+                    .as_mut()
+                    .unwrap()
+                    .write_all(b"remaining-writer\n")
+                    .unwrap();
+            } else if captured
+                .windows(b"remaining-writer".len())
+                .any(|window| window == b"remaining-writer")
+            {
+                // Close only after the collector has read the late output, so macOS cannot
+                // discard unread bytes when the last child-side descriptor closes.
+                extra.take();
+            }
+        });
+    assert!(output.status.success(), "{:?}", output.status);
+    assert_eq!(output.stdout, "leader\nremaining-writer\n");
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "terminal capture took too long: {:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn terminal_capture_fails_boundedly_when_a_remaining_writer_holds_stdout_open() {
+    use std::cell::{Cell, RefCell};
+
+    // Exercise both normal timeout handling and an assertion unwinding at the checkpoint.
+    for unwind in [false, true] {
+        let writer = RefCell::new(None::<SpawnedChild>);
+        let writer_pid = Cell::new(0);
+        let checkpoint = Cell::new(false);
+        let mut leader = Command::new("sh");
+        leader.args(["-c", "printf 'leader\\n'"]);
+        let start = Instant::now();
+        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // Own the writer inside the unwind boundary, including setup failures.
+            let _cleanup = WriterCleanup(&writer);
+            support::terminal_with_owned_writer(
+                leader,
+                |slave| {
+                    let child = SpawnedChild::spawn_with_terminal_stdout(
+                        Command::new("sleep").arg("30"),
+                        slave,
+                    );
+                    writer_pid.set(child.pid());
+                    *writer.borrow_mut() = Some(child);
+                },
+                |exited, stdout_open, stderr_open| {
+                    assert!(exited && stdout_open && !stderr_open);
+                    assert!(writer.borrow_mut().as_mut().unwrap().is_running());
+                    checkpoint.set(true);
+                    assert!(!unwind, "intentional checkpoint assertion");
+                },
+            );
+        }));
+        let Err(failure) = failure else {
+            panic!("open writer must prevent completion");
+        };
+        let expected = if unwind {
+            "intentional checkpoint assertion"
+        } else {
+            "child or output did not finish within"
+        };
+        assert!(panic_message(failure.as_ref()).contains(expected));
+        assert!(
+            checkpoint.get(),
+            "collector returned before the timeout checkpoint"
+        );
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_child_reaped(writer_pid.get());
+    }
+}
+
+#[test]
+fn terminal_capture_retains_stdout_for_ordinary_exiting_children() {
+    let start = Instant::now();
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", "printf 'first line\\nsecond line\\n'"]);
+    let output = support::on_terminal(cmd);
+    assert!(output.status.success(), "{:?}", output.status);
+    assert_eq!(output.stdout, "first line\nsecond line\n");
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+
+    let mut empty_cmd = Command::new("sh");
+    empty_cmd.args(["-c", "exit 0"]);
+    let empty = support::on_terminal(empty_cmd);
+    assert!(empty.status.success(), "{:?}", empty.status);
+    assert!(empty.stdout.is_empty(), "{:?}", empty.stdout);
+    assert!(empty.stderr.is_empty(), "{:?}", empty.stderr);
+
+    let mut multi_chunk = Command::new(support::process_guard::python3());
+    multi_chunk.args([
+        "-I",
+        "-S",
+        "-c",
+        "import sys; sys.stdout.write(''.join(f'row-{i:04}\\n' for i in range(1500)))",
+    ]);
+    let large = support::on_terminal(multi_chunk);
+    assert!(large.status.success(), "{:?}", large.status);
+    assert_eq!(large.stdout.lines().count(), 1500);
+    assert!(large.stdout.starts_with("row-0000\n"));
+    assert!(large.stdout.ends_with("row-1499\n"));
+    assert!(large.stderr.is_empty(), "{:?}", large.stderr);
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "ordinary terminal captures were not bounded: {:?}",
+        start.elapsed()
+    );
 }

@@ -2,7 +2,7 @@
 title: Formation — Seat card from the room — Design
 owner: claude
 created_date: 2026-12-10
-updated_date: 2026-12-13
+updated_date: 2026-12-17
 last_validated: 2026-12-10
 status: Accepted
 feature: seat-card
@@ -51,14 +51,14 @@ order:        stand by for the chief's asks
 
 | Line | Source | Read from |
 | --- | --- | --- |
-| The two opening sentences | Room | The seat's name, role and workspace on the applied roster, and the room's name. The role names the role file |
+| The two opening sentences | Room | The seat's name, role and assigned workspaces on the applied roster, and the room's name. The role names the role file. The workspaces are the roster's `workspace` first, then the seat's `workspaces` list in order, duplicates dropped, comma separated |
 | `group / room` | Room | The room's name |
 | `skill`, `house rules` | Room | The roster's `skill` and `house_rules`, one pair for the room |
 | `record` | Room | The roster's `record` |
 | `crew` | Room | The seat's `crew` on the roster |
 | `model` | Room | The roster's `model` and `effort` |
-| `workspace` | Room | The roster's `workspace` |
-| `repo` | Room | The roster's `workspaces` entry for that workspace: repository, base branch and selector |
+| `workspace` | Room | The seat's assigned workspaces: the roster's `workspace` first, then the seat's `workspaces` list in order, duplicates dropped, comma separated. Left out when the seat has none |
+| `repo` | Room | The roster's `workspaces` entry for the seat's primary `workspace` only: repository, base branch and selector |
 | `reports to` | Room | The roster's `reports_to`; `admiral` when it is empty |
 | `may message` | Room | The roster's `routes` from this seat, as seat names in name order |
 | `commands` | Room | A chief's card only: the `workspace` of every roster seat whose `reports_to` chain reaches this chief, each once, in name order, comma separated. Printed after `may message`. A chief with none staffed beneath it has no line, and no other role's card has one. Nothing is filed |
@@ -180,8 +180,8 @@ Formation has released version 2 of the roster format, and the format refuses un
 One noun with two verbs (STD-01@6 §R1). `card` is the resource; `set` writes a seat's filed lines and `show` returns one card by its seat (§R2).
 
 ```sh
-formation card set <seat> [--room <room>] [--json] < lines
-formation card show <seat> [--room <room>] [--json]
+formation card set <seat> [ROOM | --room <room>] [--json] < lines
+formation card show <seat> [ROOM | --room <room>] [--json]
 ```
 
 ### `card set`

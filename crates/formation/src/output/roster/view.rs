@@ -56,7 +56,7 @@ fn table(view: &View, today: Date) -> Table {
         return table;
     }
     // A narrow terminal loses `RECORD`, then `EFFORT`, `MODEL` and `WORKSPACE`; `--json` carries
-    // all four.
+    // the complete seat data.
     let mut table = Table::new([
         Column::new("SEAT"),
         Column::new("RANK"),
@@ -126,7 +126,7 @@ fn children(
                 seat.name
             )),
             Cell::new(&seat.role),
-            Cell::from(seat.workspace.clone()),
+            Cell::from((!seat.workspaces.is_empty()).then(|| seat.workspaces.join(", "))),
             Cell::from(seat.model.clone()),
             Cell::from(seat.effort.clone()),
             Cell::from(seat.record.clone()),

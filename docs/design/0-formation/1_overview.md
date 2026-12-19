@@ -3,7 +3,7 @@ title: "Overview: session formations"
 id: DS-00
 owner: claude
 created_date: 2026-11-15
-updated_date: 2026-12-13
+updated_date: 2026-12-16
 status: Accepted
 feature: 0-formation
 doc_role: overview
@@ -61,6 +61,7 @@ of its own, mapped here once. Stage and next step are on the
 | How seats talk | [shift-messaging](../shift-messaging/1_overview.md) | Durable seat mail between providers, delivered by host hooks | 2026-11-24 |
 | | [watch](../watch/1_overview.md) | The watch set a room keeps, one reader with standbys | 2026-11-26 |
 | | [mail-log](../mail-log/1_overview.md) | Reading every envelope in a room, threads and one status screen | 2026-11-27 |
+| | [commitments](../commitments/1_overview.md) | What a chief promised the admiral, when it looks again, and what wakes it (proposal) | 2026-12-16 |
 | How it is shown and installed | [terminal-output](../terminal-output/1_overview.md) | One table writer for every read command | 2026-11-28 |
 | | [setup](../setup/1_overview.md) | `formation init` and `formation update` | 2026-12-05 |
 | How a shift is measured | [shift-roi](../shift-roi/1_overview.md) | Questions reaching the operator per verified task shipped over matched staffed and solo weeks | 2026-12-10 |

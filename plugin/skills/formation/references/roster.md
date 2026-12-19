@@ -58,11 +58,15 @@ and the latest presence. Unreadable rooms are reported on stderr.
 ## Close a room
 
 Run `formation roster close [--room <room>]` from the opening chief's session
-(or the admiral's terminal) after the formation has ended; any other caller is
-refused with `opening_chief_required`. It records the seat and time, defaults to the joined
-room and reports the original stamp on subsequent calls. `roster show`
-reports closure and last presence. Closed rooms still take mail and keep
-their watches. `roster apply` refuses with `room_closed`.
+(or the admiral's terminal) after the formation has ended; any other caller
+is refused with `opening_chief_required`. It records the seat and time,
+defaults to the joined room and reports the original stamp on subsequent
+calls. `roster show` reports closure and last presence. Closed rooms still
+take mail but have no watches.
+
+A nonempty watch set makes `roster close`
+refuse with `watches_active`; stop the reader and remove every watch before
+retrying. `roster apply` refuses with `room_closed`.
 
 If the procedure catalog gives a roster seat a close check that is not yet
 satisfied, a close attempt writes no stamp. It first opens the close checks of

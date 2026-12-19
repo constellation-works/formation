@@ -23,11 +23,14 @@ pub(crate) struct Status {
     /// Print JSON, overriding $FORMATION_FORMAT.
     #[arg(long)]
     json: bool,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    room_pos: Option<String>,
 }
 
 pub(crate) fn run(env: Env, args: Status) -> ExitCode {
     let mode = crate::output::resolve_mode(args.json);
-    let env = env.with_mail_options(args.room, args.seat);
+    let env = env.with_mail_options(args.room.or(args.room_pos), args.seat);
     status::exec(&env, args.recent, |result| {
         crate::output::status(result, mode, args.full)
     })
