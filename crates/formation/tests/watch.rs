@@ -2179,22 +2179,25 @@ fn role_watch_snippet(doc: &str) -> String {
     block.join("\n") + "\n"
 }
 
-/// A role file's watch snippet reads the card's values as data, so a branch holding `$`, quotes
-/// or backticks, or one named like the block's end marker, reaches the probe as the same argument
-/// after `watch add` stores it.
+/// A role file's watch snippet reads the card's values as data: a value holding `$`, quotes or
+/// backticks, equal to the block's end marker, or starting with a colon reaches the probe as the
+/// same argument after `watch add` stores it. The roster checks only that each is one line.
 #[cfg(unix)]
 #[test]
 fn role_watch_snippets_pass_card_values_to_the_probe_unchanged() {
-    for (doc, recipient, branch) in [
-        (
-            "role-captain.md",
-            "<watch_recipient>",
-            r#"release/$HOME`id`'x"y"#,
-        ),
-        ("role-sentry.md", "<reader>", r#"release/$HOME`id`'x"y"#),
-        ("role-captain.md", "<watch_recipient>", "CARD"),
-        ("role-sentry.md", "<reader>", "CARD"),
-    ] {
+    let cards = [
+        ("hm_1/ws_app", "owner/app", r#"release/$HOME`id`'x"y"#),
+        ("CARD", "CARD", "CARD"),
+        ("CARD:", ":CARD", "::x"),
+    ];
+    let docs = [
+        ("role-captain.md", "<watch_recipient>"),
+        ("role-sentry.md", "<reader>"),
+    ];
+    for ((doc, recipient), (selector, repo, branch)) in docs
+        .into_iter()
+        .flat_map(|doc| cards.into_iter().map(move |card| (doc, card)))
+    {
         let room = Room::new();
         room.join("captain");
         std::fs::create_dir_all(room.path().join("skill/scripts")).unwrap();
@@ -2217,8 +2220,8 @@ fn role_watch_snippets_pass_card_values_to_the_probe_unchanged() {
         .unwrap();
         let snippet = role_watch_snippet(&text)
             .replace(recipient, "captain")
-            .replace("<ws_selector>", "hm_1/ws_app")
-            .replace("<repo>", "owner/app")
+            .replace("<ws_selector>", selector)
+            .replace("<repo>", repo)
             .replace("<base_branch>", branch)
             .replace("formation watch run\n", "");
 
@@ -2242,8 +2245,8 @@ fn role_watch_snippets_pass_card_values_to_the_probe_unchanged() {
 
         let watches = room.watches("captain");
         for (name, expected) in [
-            ("attention", "hm_1/ws_app|".to_owned()),
-            ("ci", format!("owner/app|{branch}|")),
+            ("attention", format!("{selector}|")),
+            ("ci", format!("{repo}|{branch}|")),
         ] {
             let watch = watches
                 .iter()
