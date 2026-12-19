@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use super::common::text::display;
+use super::common::text::{display, display_line};
 use super::common::time::{short_time, today};
 use super::common::{Mode, terminal};
 
@@ -276,7 +276,7 @@ fn write_settlement(
         grant(settlement)
     )?;
     if let Some(source) = &settlement.source {
-        writeln!(out, "source    {}", display(source))?;
+        writeln!(out, "source    {}", display_line(source))?;
         if let Some(entered_by) = &settlement.entered_by {
             writeln!(out, "entered   {entered_by}")?;
         } else if !settlement.terminal {
@@ -286,7 +286,7 @@ fn write_settlement(
     if let Some(limit) = &settlement.limit
         && settlement.workspaces.is_empty()
     {
-        writeln!(out, "limit     {}", display(limit))?;
+        writeln!(out, "limit     {}", display_line(limit))?;
     }
     for entry in &settlement.workspaces {
         writeln!(

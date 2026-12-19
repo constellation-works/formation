@@ -413,13 +413,25 @@ fn subordinates_keep_their_parent_and_a_chief_request_escalates_to_the_admiral()
 }
 
 /// A request's text and notes cannot hold a control character, but a grant's limit is free text
-/// that a settlement carries, so it is what reaches the screen.
+/// that a settlement carries, so it is what reaches the screen. It is one field, so a line
+/// break in it is shown as `\n` and cannot start a row of its own.
 #[test]
 fn request_text_shows_control_characters_as_escapes_and_json_keeps_them() {
     let room = Room::new(&[CHIEF, CAPTAIN]);
     room.apply_roster();
     let limit = format!("{CONTROLS}\nsecond line\tafter a tab");
     room.grant_with_limit("add", CHIEF, "app", &limit);
+    let notice = room.inbox(CHIEF);
+    let body = notice.last().unwrap()["body"].as_str().unwrap();
+    let limit_lines: Vec<&str> = body
+        .lines()
+        .filter(|line| line.contains("second line"))
+        .collect();
+    assert_eq!(
+        limit_lines,
+        [r"Limit: a\u{1b}[31mred\u{1b}]0;title\u{7}b\rc\u{7f}d\u{9b}2Je\nsecond line\tafter a tab"],
+        "{body:?}"
+    );
     let opened = room.json(Some(CAPTAIN), OPEN);
     let id = opened["id"].as_str().unwrap();
     room.json(Some(CHIEF), &["settle", id, "--option", "a"]);
@@ -427,7 +439,7 @@ fn request_text_shows_control_characters_as_escapes_and_json_keeps_them() {
     let shown = room.text(None, &["show", id]);
     assert!(
         shown.contains(&format!(
-            "limit     {CONTROLS_SHOWN}\nsecond line\tafter a tab\n"
+            "limit     {CONTROLS_SHOWN}\\nsecond line\\tafter a tab\n"
         )),
         "{shown:?}"
     );
