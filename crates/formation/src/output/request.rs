@@ -299,7 +299,7 @@ fn write_settlement(
             entry
                 .limit
                 .as_deref()
-                .map(|limit| format!(", limit {}", display(limit)))
+                .map(|limit| format!(", limit {}", display_line(limit)))
                 .unwrap_or_default()
         )?;
     }

@@ -2174,14 +2174,15 @@ fn settle_requires_covering_grant_in_every_bound_workspace() {
     );
     assert_eq!(room.json(None, &["show", id])["state"], "open");
 
-    // Once covered in `web` too, the chief settles it and both limits are recorded.
-    room.grant_with_limit("add", CHIEF, "web", "web limit");
+    // Once covered in `web` too, the chief settles it and both limits are recorded. A limit is
+    // one field: a line break or tab in it cannot start a row of its own.
+    room.grant_with_limit("add", CHIEF, "web", "web limit\nsecond line\tend");
     let settled = room.json(Some(CHIEF), &["settle", id, "--option", "a"]);
     assert_eq!(settled["state"], "settled");
     assert_eq!(settled["settlement"]["seat"], CHIEF);
     assert_eq!(
         settled["settlement"]["limit"],
-        "reversible settings; web limit"
+        "reversible settings; web limit\nsecond line\tend"
     );
     let workspaces = settled["settlement"]["workspaces"].as_array().unwrap();
     assert_eq!(workspaces.len(), 2, "{settled}");
@@ -2190,7 +2191,7 @@ fn settle_requires_covering_grant_in_every_bound_workspace() {
     assert_eq!(workspaces[0]["limit"], "reversible settings");
     assert_eq!(workspaces[1]["workspace"], "web");
     assert_eq!(workspaces[1]["grant_id"], 2);
-    assert_eq!(workspaces[1]["limit"], "web limit");
+    assert_eq!(workspaces[1]["limit"], "web limit\nsecond line\tend");
     assert_eq!(settled["settlement"]["grant_id"], 1);
 
     let shown = room.text(None, &["show", id]);
@@ -2200,7 +2201,7 @@ fn settle_requires_covering_grant_in_every_bound_workspace() {
         "{shown}"
     );
     assert!(
-        shown.contains("authority web: grant 2, limit web limit"),
+        shown.contains("authority web: grant 2, limit web limit\\nsecond line\\tend\n"),
         "{shown}"
     );
 }
