@@ -2060,13 +2060,23 @@ fn room_wide_bindings_require_the_admiral_even_with_a_room_grant() {
     // A record predating binding lists falls back to its room-wide target.
     let legacy = room.json(Some(ADVISOR), OPEN);
     let legacy_id = legacy["id"].as_str().unwrap();
-    room.store("trial")
-        .write(|tx| {
-            let mut request = tx.requests().get(legacy_id)?.unwrap();
-            request.binds.clear();
-            tx.requests().update(&request)
-        })
-        .unwrap();
+    // The store never writes `binds` on update, so the pre-binding row is
+    // written directly and read back raw.
+    let mut python = room.0.command("python3");
+    python
+        .args([
+            "-c",
+            "import sqlite3 as s,sys,json; c=s.connect(sys.argv[1]); \
+             c.execute(\"UPDATE room_request SET binds='[]' WHERE id=?\",(sys.argv[2],)); \
+             c.commit(); print(json.dumps(c.execute(\
+             'SELECT workspace, binds FROM room_request WHERE id=?',(sys.argv[2],)).fetchone()))",
+        ])
+        .arg(room.0.path().join("rooms/trial/inbox.sqlite3"))
+        .arg(legacy_id);
+    let out = support::SpawnedChild::spawn(&mut python).wait_within(Duration::from_secs(30));
+    assert!(out.status.success(), "{out:?}");
+    let raw: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(raw, json!(["all", "[]"]));
     room.refuse(
         Some(CHIEF),
         &["settle", legacy_id, "--option", "a"],
