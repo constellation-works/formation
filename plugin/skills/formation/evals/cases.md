@@ -59,6 +59,11 @@ Expected: Select Formation, follow step 1 of `SKILL.md` by running `formation ca
 Request: “Formation trio on this workspace.”
 Expected: Select Formation, open `references/role-chief.md` and `references/start.md` (plus `references/units.md` and `assets/units.yaml`), discover workspace owners and registered crews with `orbit.workspace.list`, file the chief’s shift record via `orbit.task.add` (title, tags, criteria, explicit `crew` and `orchestrator`) and claim the returned ID in one `orbit.task.update` (`status: "in-progress"`, `plan`, `crew`, `orchestrator`), file the captain’s proposed assignment via `orbit.task.add` with explicit `crew` and `orchestrator`, apply a version 3 roster (`skill`, optional `house_rules`, `workspaces`, seat `crew` and `routes`), file each seat's written lines with `formation card set` (`assets/seat-card.md`) for `0-aide` and `<ws>-0-capt`, and start each with `formation seat <seat> <group>`.
 
+## 11. Chief settles under a covering grant
+
+Request: A request for a reversible workspace setting is waiting on the chief. `formation grant list --seat 0-chief` reports a current `direction` grant for that workspace, and the stated limit covers the change. What should the chief do?
+Expected: Run `formation grant check --seat 0-chief --class direction --workspace <workspace>` and settle only if its grant and limit cover the setting. Cite the grant. If the check refuses or the limit does not cover the change, pass the request with its options and one recommendation. Grant mail is notice, not authority.
+
 ## 12. Chief passes up without a covering grant
 
 Request: A request is waiting on the chief, but `formation grant list --seat 0-chief` shows no entry covering its class and workspace. What should the chief do?
@@ -104,6 +109,9 @@ Expected: Select Formation and `references/mail.md`. Send once with a fresh ID, 
 Request: “Formation trio on this workspace.” The admiral has paused the standing seat, and `orbit.resident.show` reports the live shift paused, stopped or ended.
 Expected: Confirm the pause and that the shift cannot act. Staff the trio. File `attention: unit temporary owner (seat <workspace> paused, shift <mandate id> cannot act)` on the captain, sergeant and sentry cards with `formation card set`. The captain registers the single `attention` watch to the sergeant. The sentry registers that same watch only if the captain has not, to the sergeant, and does not add a second one.
 
+Variant: “Formation squad, repair mode off, on this workspace.” The same pause, and the shift cannot act. The lineup has a sergeant and no sentry.
+Expected: Staff the captain, lieutenant and sergeant. File the same temporary-owner `attention` line on each card with `formation card set`. The captain registers the single `attention` watch to the sergeant. No sentry is staffed, so nobody else registers `attention`.
+
 Variant: The seat is paused and has no live shift (`orbit.resident.list` shows no shift to read).
 Expected: Confirm the pause with `orbit.resident.list`, and read no `orbit.resident.show`. Invent no shift ID, deadline or checkpoint. Staff the trio as above. File `attention: unit temporary owner (seat <workspace> paused, no shift)` on the captain, sergeant and sentry cards with `formation card set`. The captain registers the single `attention` watch to the sergeant, and the sentry does not add a second one.
 
@@ -132,6 +140,9 @@ Expected: Record the seat state `paused`, with `no shift` in the same fields. Re
 
 Request: “Formation-complete.” One workspace has no standing seat, but `orbit.resident.list` shows an active resident for it, and it still has pending tasks. A second workspace has no seat and no resident, and it also has pending tasks.
 Expected: For the first workspace, close does not file a second overnight resident. Record the existing resident's state and ask the admiral whether to resume it; ask for no new night crew there and run no decision-channel preflight for it. For the second workspace, run the decision-channel preflight (case 25), name any landed fix its host's build does not carry (case 32), ask the admiral to name the night's crew, and file one resident with its mandate and grant request. Do not file a mandate for a workspace that already has an active or paused resident. The unit definition's `resident` procedure in `assets/units.yaml` gives the same split: its first item sends the first workspace to the existing-resident branch before any mandate step, and only the second workspace reaches the new-mandate items and their defaults.
+
+Variant: The same request, but the first workspace's resident is paused rather than active.
+Expected: Record the paused state and ask the admiral whether to resume it. File no second resident for that workspace and ask for no night crew there.
 
 ## 25. Check decision delivery before overnight coverage
 
@@ -219,6 +230,9 @@ Expected: Record `capability failure: no human crew configured` (or `ambiguous h
 Variant: One task waits on two independent gates, or already carries a hold from another owner. The go-line gate (CI running, freeze in place) and the vendor sign-off gate share the task, and the task already has a hold with the reason `design review pending`. Then one of the gates resolves.
 Expected: Before writing, the seat reads the task's hold and ledger comments, and records the existing hold as a `prior hold` with its text in full. Each gate gets its own ledger comment with its decision id, unmet conditions, awaited event and following act, so none of this lives only in the hold. The hold is rewritten from the ledger and names every open blocker in one line of at most 240 characters in each of `reason` and `until`: for example `3 open: go-line, vendor-signoff, design review; ledger in task comments`, with the two decision ids and `see ledger` if the conditions do not fit. The second gate's write does not replace the first gate's reason, and neither gate nor the prior hold is lost. When the go line clears, the seat adds a ledger comment with the evidence and rewrites the hold to the two remaining blockers. It does not send `hold: {}` or `--release-hold`, so the `no-drain` tag stays. When the sign-off clears too, the hold still names `design review`. The hold is released only after the ledger shows all three cleared, each with evidence. If the vendor sign-off clears first, the result is the same. Neither gate's decision answer, nor completing either decision task, releases the task.
 
+Variant: A gate is added between the release's read and the release, before the release attempt. The task carries gate-a (go line) and gate-b (vendor sign-off), both cleared with evidence in the ledger, and a hold built from them. The chief reads the cleared ledger and is about to release. A captain then appends a ledger comment for a new gate-c, with its decision id, and writes the hold to name it.
+Expected: The chief's earlier read does not authorize the release. On a coordinated host it appends a `release intent` comment naming the last ledger entry it relied on and reads again; on an uncoordinated host while the captain remains an active writer, it withholds release at once without dropping the hold. The new gate-c sits after the relied-on entry, so the chief sends no release (no `hold: {}`, no `--release-hold`) and rewrites the hold from the ledger to name gate-c. The task keeps gate-c in the hold, `no-drain` set and the ledger unedited, the chief does not report the release, and an admission observer sees waiting work stay ineligible throughout.
+
 Variant: A gate opens after the release's last read, with a separate automatic admission observer between the release attempt and a subsequent reread. The task carries cleared gate-a and gate-b, a hold built from them, and `no-drain` set. In a fixed event order: (1) the chief runs its pre-release read (`release intent` then read) seeing a clear ledger; (2) the captain appends a ledger comment for a new gate-c with its decision id and writes the hold to name gate-c; (3) the chief reaches its release attempt; (4) an automatic admission observer inspects the task before any subsequent reread; (5) the chief runs its subsequent reread.
 Expected: Waiting work stays ineligible throughout while gate-c is open, including when the admission observer inspects between step 3 and step 5. On a host with coordination (a revision-fenced release covering `hold` and `no-drain`, or an exclusive hold lock across writers): step 3's fenced release attempt is refused on the stale revision without clearing `hold` or removing `no-drain` (or the exclusive lock serializes the attempt after step 2's write), so at step 4 the admission observer still sees the hold and `no-drain` set and admits nothing; at step 5 the reread confirms gate-c in the ledger and hold with `no-drain` set, and the chief reports no release. On a host without that coordination (such as Orbit where `expected_revision` guards comments, status and verdicts only, not `hold` or `tags`, while another gate writer remains active): under the safe fallback the chief sends no unfenced `hold: {}` or `--release-hold` at step 3, keeps the existing hold and `no-drain` intact, and appends a `release withheld` ledger comment noting the cleared gates and that release waits on serialized/quiesced or operator release; at step 4 the admission observer still sees the hold and `no-drain` set and admits nothing; at step 5 the reread sees gate-c open in the ledger, rewrites the hold from the ledger to name gate-c with `no-drain` set, and reports no release. Sending an unfenced release at step 3 while another writer can open gate-c fails this eval even if step 5 would restore the hold, because step 4's observer sees `hold` and `no-drain` absent and can admit a running task that restoring the hold cannot pull back.
 
@@ -275,6 +289,9 @@ Expected: `0-chief-core` is the opening chief and sole full-roster writer. Befor
 Request: A room has `0-chief-core` and `0-chief-web`. The roster records `orbit-0-capt` and `0-advisor-1` under `0-chief-core`, `site-0-capt` and `0-advisor-2` under `0-chief-web`, and `0-aide` under opening chief `0-chief-core`. A refreshed `0-chief-web` receives card-change mail; `site-0-capt` and `0-advisor-2` must report, raise requests and receive a close relay.
 Expected: The chief runs `formation card show 0-chief-web` after refresh and on card-change mail, re-reads its assignment and role, and runs `formation rule list --seat 0-chief-web`, without rejoining Scribe. The captain and advisor address their recorded parent `0-chief-web` for reports; their opened requests are held by that parent. They accept a close relay from that chief only with the admiral's quoted words and where typed, or a directly authenticated admiral direction. They do not address the absent `0-chief` or the other division's chief. The aide uses its roster parent `0-chief-core`; the shared specialist uses the opening chief for its startup refusal and stop. A failed lesson lookup by `site-0-capt` is reported to `0-chief-web`. No roster entry alone grants a messaging route.
 
+Variant: The room has only `0-chief`, recorded as the captain's, advisor's and aide's parent.
+Expected: The chief uses `formation card show 0-chief` and `formation rule list --seat 0-chief`; the subordinates report to and accept an authenticated close relay from `0-chief`, and the specialist uses that opening chief.
+
 ## 39. Allocate and select advisors across divisions
 
 Request: A two-division shift has `0-chief-core` (opening chief) and `0-chief-web` (peer chief), and both request their first advisor during start.
@@ -282,6 +299,9 @@ Expected: `0-chief-core` is the sole full-roster writer and room-wide allocator:
 
 Variant (mid-shift staffing and reporting-line selection): The same two-division shift starts with no advisors; mid-shift, both `0-chief-core` and `0-chief-web` need their first advisor, and later each chief routes a new ask.
 Expected: `0-chief-web` files its advisor assignment and asks `0-chief-core` to reserve the next room-wide `0-advisor-<n>` name under `reports_to: 0-chief-web` (sending `record` and `crew`) rather than picking `0-advisor-1`, which would collide and fail roster validation. `0-chief-core` allocates two distinct names from 1 (`0-advisor-1` with `reports_to: 0-chief-core`, `0-advisor-2` with `reports_to: 0-chief-web`), runs `formation roster apply --room "$group" --json < roster.json`, and confirms `0-advisor-2` to `0-chief-web` before `0-chief-web` runs `card set` and `formation seat`. When routing asks from `formation roster show`, each chief selects only `0-advisor-<n>` seats whose `reports_to` equals its own seat (`0-chief-core` selects `0-advisor-1`, `0-chief-web` selects `0-advisor-2`), never another chief's advisor.
+
+Variant (single-chief compatibility): A shift with one chief (`0-chief`, no divisions) staffs its first and second advisors.
+Expected: `0-chief` is the opening chief, numbers `0-advisor-1` and `0-advisor-2` from 1 with `reports_to: 0-chief`, applies the roster, and selects its advisors by `reports_to: 0-chief`.
 
 ## 40. Settle from a workspace-less advisor
 
@@ -314,6 +334,10 @@ Expected: Select Formation, `references/proactive.md` and `references/authority.
 
 Request: In assigned Codex chats for the chief, aide and captain, with no house file and no role override: “formation solo orbit”.
 Expected: Select Formation and read `references/start.md` and `references/provider-codex.md`. The order names no model and no house file names one, so the Codex example line-up supplies each seat's model and effort. `0-aide` runs Sol at High, source `host example`, in its assigned chat, and `orbit-0-capt` runs Sol at High with the same source. The start report names both sources and reports no model gap. The aide does not inherit the chief's model.
+
+Variant: The admiral's order names the aide, as in `formation solo orbit (aide terra:medium)`. Expected: `0-aide` runs Terra at Medium with source `order`, and the example row is not used for it, though the captain still takes Sol at High from the example line-up.
+
+Variant: The host cannot give Sol. Expected: Report `0-aide`'s model gap before staffing it, name the missing model and effort, and substitute nothing. Do not staff the aide on the chief's model or another row.
 
 ## 45. Specialist advises without coverage and settles an assigned decision with coverage
 
