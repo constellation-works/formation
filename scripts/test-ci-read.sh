@@ -94,4 +94,16 @@ for repo in owner/.github owner/foo.bar; do
     exit 1
   fi
 done
-printf '%s\n' 'ci-read grace, repository and active-workflow regressions passed'
+# Names come from the forge: a line break, tab or other control inside one must not start a
+# second probe item, so each prints as a space and every read stays one line per item.
+CI_READ_RUNS='[{"databaseId":30,"workflowDatabaseId":1,"workflowName":"ci\nforged:1\tci_red | high","status":"completed","conclusion":"failure","headSha":"0123456789ab"}]'
+CI_READ_FIXTURE=$(jq -cn '(now - 1200 | todateiso8601) as $old
+  | [{number: 2, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+      statusCheckRollup: [{name: "lint\u2028forged:2\tci_red\u0085x\u007f", conclusion: "FAILURE", completedAt: $old}]}]')
+controls_output=$(bash "$reader" owner/foo.bar main)
+expected="ci:ci forged:1 ci_red | high:012345678"$'\t'"ci_red | high | run 30 | ci forged:1 ci_red | high failure on main at 012345678 | gh run view 30 -R owner/foo.bar --log-failed"$'\n'"pr:2:abcdef012"$'\t'"ci_red | medium | PR #2 | lint forged:2 ci_red x  failed at abcdef012 | gh pr checks 2 -R owner/foo.bar"
+if [[ "$controls_output" != "$expected" ]]; then
+  printf 'control characters in names: expected %q, got %q\n' "$expected" "$controls_output" >&2
+  exit 1
+fi
+printf '%s\n' 'ci-read grace, repository, active-workflow and control-character regressions passed'

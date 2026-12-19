@@ -23,8 +23,8 @@ Contents:
    - When the line names neither a standing seat nor a temporary owner, check the room's watch set with `formation watch list`.
      When your captain owns attention and has not yet registered the unit's watches, add them for your reader (add `attention` only when your card has a workspace selector and no resident or standing seat owns attention; without Orbit, add `ci` alone) and start `formation watch run` in the background if `reader` is `none`:
    ```sh
-   formation watch add attention --to <reader> -- "$formation_skill/scripts/attention-read.sh" <ws_selector>
-   formation watch add ci --every 300 --to <reader> -- "$formation_skill/scripts/ci-read.sh" <repo> <base_branch>
+   formation watch add attention --to <reader> -- "$formation_skill/scripts/attention-read.sh" "<ws_selector>"
+   formation watch add ci --every 300 --to <reader> -- "$formation_skill/scripts/ci-read.sh" "<repo>" "<base_branch>"
    formation watch run
    ```
 

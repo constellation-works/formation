@@ -51,6 +51,7 @@ workflows=$(gh api "repos/$repo/actions/workflows?per_page=100")
 gh run list -R "$repo" --branch "$base" --limit 40 \
   --json databaseId,workflowDatabaseId,workflowName,status,conclusion,headSha |
   jq -r --arg base "$base" --arg repo "$repo" --argjson workflows "$workflows" '
+    def clean: gsub("[\u0000-\u001f\u007f-\u009f\u2028\u2029]"; " ");
     if $workflows.total_count > ($workflows.workflows | length)
     then error("more workflows than one page: \($workflows.total_count)") else . end
     | [$workflows.workflows[] | select(.state == "active") | .id] as $active
@@ -58,7 +59,7 @@ gh run list -R "$repo" --branch "$base" --limit 40 \
            | select(.workflowDatabaseId as $id | $active | index($id))]
     | group_by(.workflowDatabaseId) | map(max_by(.databaseId)) | .[]
     | select(.conclusion != "success" and .conclusion != "neutral")
-    | "ci:\(.workflowName):\(.headSha[0:9])\tci_red | high | run \(.databaseId) | \(.workflowName) \(.conclusion) on \($base) at \(.headSha[0:9]) | gh run view \(.databaseId) -R \($repo) --log-failed"'
+    | "ci:\(.workflowName | clean):\(.headSha[0:9])\tci_red | high | run \(.databaseId) | \(.workflowName | clean) \(.conclusion | clean) on \($base | clean) at \(.headSha[0:9]) | gh run view \(.databaseId) -R \($repo) --log-failed"'
 
 [ "$base_only" -eq 1 ] && exit 0
 
@@ -70,15 +71,16 @@ gh run list -R "$repo" --branch "$base" --limit 40 \
 gh pr list -R "$repo" --state open --limit 100 \
   --json number,headRefOid,baseRefName,mergeable,statusCheckRollup |
   jq -r --arg repo "$repo" --argjson grace_seconds "$grace_seconds" '
+    def clean: gsub("[\u0000-\u001f\u007f-\u009f\u2028\u2029]"; " ");
     .[]
-    | { n: .number, h: .headRefOid[0:9], b: .baseRefName, m: .mergeable,
+    | { n: .number, h: .headRefOid[0:9], b: (.baseRefName | clean), m: .mergeable,
         f: [ .statusCheckRollup[]?
              | select((.conclusion // .state) as $c
                       | ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"] | index($c))
              | select((((.completedAt // "") | if . == "" then null else . end) // .createdAt // ""
                        | if . == "" then 0 else fromdateiso8601 end)
                       < (now - $grace_seconds))
-             | (.name // .context) ] }
+             | (.name // .context | clean) ] }
     | ( select(.f | length > 0)
         | "pr:\(.n):\(.h)\tci_red | medium | PR #\(.n) | \(.f | unique | join(", ") | .[0:100]) failed at \(.h) | gh pr checks \(.n) -R \($repo)" ),
       ( select(.m == "CONFLICTING")
