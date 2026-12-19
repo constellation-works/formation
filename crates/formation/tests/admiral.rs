@@ -588,9 +588,11 @@ fn admiral_watch_verbs_observe_the_seat_boundary() {
     let mut reader_cmd = home.command(Some(CHIEF));
     reader_cmd.args(["watch", "--room", "trial", "run"]);
     let mut reader = support::SpawnedChild::spawn(&mut reader_cmd);
+    // The reader holds its lease before its first pass records `last_read`; wait for both, so
+    // the snapshot each refusal is compared against is not overtaken by that first pass.
     reader.until(Duration::from_secs(10), || {
-        seat(&["list"])["reader"]["active"]
-            .is_object()
+        let list = seat(&["list"]);
+        (list["reader"]["active"].is_object() && !list["watches"][0]["last_read"].is_null())
             .then_some(())
     });
     let before = seat(&["list"]);
