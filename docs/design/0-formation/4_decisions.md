@@ -2,7 +2,7 @@
 title: Formation decisions
 owner: codex
 created_date: 2026-11-24
-updated_date: 2026-12-14
+updated_date: 2026-12-19
 status: Draft
 feature: 0-formation
 doc_role: decisions
@@ -381,3 +381,46 @@ Day grants, withholds, rules and procedures survive. Upgrade every client of a
 shared room together to prevent an older client from applying the previous policy.
 
 Cost: a seat that held authority through a standing grant loses it at upgrade and must be given a day grant, which has a lifetime; every client of a shared room must upgrade together.
+
+Superseded in part, 2026-12-19: seat procedures were removed, so a house file no longer
+defines procedures and a version 3 catalog that carries them is refused. The rest of this
+decision stands. See [Seat procedures are removed at once](#seat-procedures-are-removed-at-once-deviating-from-std-017-r35)
+and the archived [seat procedures design](../_archived/seat-procedures/1_overview.md).
+
+## Seat procedures are removed at once, deviating from STD-01@7 §R35
+
+**Code anchors:** `crates/formation/src/command/roster/close.rs` and
+`crates/formation-core/src/app/grant/house.rs::decode`.
+
+### Context
+
+STD-01@7 §R35 keeps a removed flag or config key accepted for one release, as an
+alias or a warned no-op, before it becomes a usage error. Release 0.6.0 shipped the
+`formation procedure` command group, four `roster close` flags (`--handoff-owner`,
+`--handoff-reason`, `--unresolved`, `--next-action`), the version 3 house catalog keys
+`procedure_steps` and `procedures`, and the procedure fields of `status`, `roster close`
+and `house check`/`house load` JSON (STD-01@7 §R10). Formation is in maintenance mode,
+and the admiral approved removing seat procedures on 2026-12-19. Every recorded room
+(g-18 to g-22) has zero audited procedure actions.
+
+A warned no-op `--handoff-owner` would close a room whose caller meant to record an
+incomplete handoff as a clean close. A no-op catalog key would drop duty definitions
+the operator thinks are loaded.
+
+### Decision
+
+0-chief settled `req-g-22-a6bf193711c019902fa4163a2d70c4a6` (option `deviate`, under
+the day design grant, 2026-12-19). The removal happens in one release, without the
+warned no-op period. Each removed surface is refused, never silently ignored. The
+command and flags exit 2 as usage errors. A catalog carrying either key is refused
+whole with `invalid_grants_file`. The JSON fields are dropped. The release notes
+state the removal and its migration.
+
+### Consequences
+
+- A script that passes the removed flags or calls `formation procedure` fails
+  loudly at once instead of warning for one release.
+- A house catalog with procedure sections must have them deleted before the
+  next `house load`.
+- The procedure tables stay in the room schema, inert, because migrations
+  are append-only.

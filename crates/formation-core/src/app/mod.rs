@@ -7,7 +7,6 @@ pub mod grant;
 pub mod hook;
 pub mod init;
 pub mod mail;
-pub mod procedure;
 pub mod request;
 pub mod roster;
 pub mod status;

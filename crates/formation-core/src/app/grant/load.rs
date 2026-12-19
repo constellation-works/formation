@@ -3,9 +3,8 @@
 use cw_base::{Error, Kind};
 use formation_store::Store;
 use formation_store::contract::{
-    GrantLifetime, GrantOrigin, GrantRecord, NewGrant, NewRule, ProcedureBindingInput,
-    ProcedureBindingRecord, ProcedureCatalogUpdate, ProcedureStepInput, ProcedureStepRecord,
-    RuleLifetime, RuleOrigin, RuleRecord,
+    GrantLifetime, GrantOrigin, GrantRecord, NewGrant, NewRule, RuleLifetime, RuleOrigin,
+    RuleRecord,
 };
 use std::collections::HashSet;
 
@@ -15,7 +14,6 @@ use super::{
     Audience, Change, Notifier, Outcome, catalog, notify_changed, require_joined_caller_tx,
     require_room_authority_tx, require_roster_tx, snapshot_effective,
 };
-use crate::app::procedure::reload;
 use crate::composition::Caller;
 
 /// What a `house load` / `grant load` changed.
@@ -31,18 +29,10 @@ pub struct Loaded {
     pub grants: usize,
     /// Standing rules the catalog holds.
     pub rules: usize,
-    /// Shared procedure steps the catalog holds (version 3).
-    pub procedure_steps: usize,
-    /// Role/phase/scope procedure bindings the catalog holds (version 3).
-    pub procedures: usize,
     /// Earlier house grant entries this load replaced.
     pub replaced: usize,
     /// Earlier house rules this load replaced.
     pub rules_replaced: usize,
-    /// Earlier procedure steps this load replaced.
-    pub procedure_steps_replaced: usize,
-    /// Earlier procedure bindings this load replaced.
-    pub procedures_replaced: usize,
     /// Whether the catalog matched what the room already held, so nothing changed.
     pub unchanged: bool,
     /// Joined seats mailed because their effective authority list changed.
@@ -102,16 +92,8 @@ pub(super) fn load(
         let before_grants = tx.grants().active()?;
         let before_subjects = tx.rules().subjects()?;
         let before_rules = tx.rules().active()?;
-        let before_steps = tx.procedures().active_steps()?;
-        let before_bindings = tx.procedures().active_bindings()?;
         let (grants_unchanged, held_grants) = unchanged_grants(&file.entries, &before_grants);
         let (rules_unchanged, held_rules) = unchanged_rules(&file.rules, &before_rules);
-        let procedures_unchanged = unchanged_procedures(
-            &file.procedure_steps,
-            &file.procedures,
-            &before_steps,
-            &before_bindings,
-        );
         let unstaffed = binding::unstaffed_workspaces(&roster, &file.rules);
         let mut loaded = Loaded {
             version: file.version,
@@ -119,20 +101,8 @@ pub(super) fn load(
             subjects: file.subjects.len(),
             grants: file.entries.len(),
             rules: file.rules.len(),
-            procedure_steps: file.procedure_steps.len(),
-            procedures: file.procedures.len(),
             replaced: if grants_unchanged { 0 } else { held_grants },
             rules_replaced: if rules_unchanged { 0 } else { held_rules },
-            procedure_steps_replaced: if procedures_unchanged {
-                0
-            } else {
-                before_steps.len()
-            },
-            procedures_replaced: if procedures_unchanged {
-                0
-            } else {
-                before_bindings.len()
-            },
             unchanged: false,
             notified: Vec::new(),
             unstaffed_workspaces: unstaffed,
@@ -140,7 +110,6 @@ pub(super) fn load(
         };
         if grants_unchanged
             && rules_unchanged
-            && procedures_unchanged
             && file.classes == before_house
             && file.subjects == before_subjects
         {
@@ -204,20 +173,6 @@ pub(super) fn load(
             tx.rules()
                 .replace_house_rules(&new_rules, Some(loaded_by.as_str()), now_sec)?;
         }
-        let mut notices = std::collections::HashMap::new();
-        if !procedures_unchanged {
-            let plans = reload::plans(tx, &roster)?;
-            tx.procedures().replace_catalog(&ProcedureCatalogUpdate {
-                catalog_version: file.version,
-                steps: &file.procedure_steps,
-                bindings: &file.procedures,
-                loaded_by: Some(loaded_by.as_str()),
-                loaded_at: now_sec,
-                loaded_at_ns: now_ns,
-            })?;
-            notices = reload::changes(tx, &plans, &roster, &loaded_by, now_sec)?;
-        }
-
         let after_grants = tx.grants().active()?;
         let after_rules = tx.rules().active()?;
         loaded.warnings = binding::seat_size_warnings(&roster, &after_rules);
@@ -235,7 +190,6 @@ pub(super) fn load(
             &Change::Load {
                 entries: loaded.grants,
                 classes: loaded.classes,
-                notices: &notices,
             },
             Notifier {
                 seat: loaded_by.as_str(),
@@ -272,38 +226,6 @@ fn unchanged_rules(rules: &[RuleEntry], active_rules: &[RuleRecord]) -> (bool, u
     let held_count = held_rules.len();
     let wanted_rules: Vec<_> = rules.iter().map(rule_entry_key).collect();
     (held_rules == wanted_rules, held_count)
-}
-
-/// Whether the active procedure steps and bindings match the requested entries in catalog order.
-fn unchanged_procedures(
-    steps: &[ProcedureStepInput],
-    bindings: &[ProcedureBindingInput],
-    active_steps: &[ProcedureStepRecord],
-    active_bindings: &[ProcedureBindingRecord],
-) -> bool {
-    if steps.len() != active_steps.len() || bindings.len() != active_bindings.len() {
-        return false;
-    }
-    let steps_match = steps.iter().zip(active_steps).all(|(wanted, held)| {
-        wanted.id == held.id
-            && wanted.instructions == held.instructions
-            && wanted.evidence == held.evidence
-            && wanted.reader == held.reader
-    });
-    if !steps_match {
-        return false;
-    }
-    bindings.iter().zip(active_bindings).all(|(wanted, held)| {
-        wanted.role == held.role
-            && wanted.phase == held.phase
-            && wanted.scope == held.scope
-            && wanted.steps.len() == held.steps.len()
-            && wanted
-                .steps
-                .iter()
-                .zip(&held.steps)
-                .all(|(step_id, step_ref)| step_id == &step_ref.step_id)
-    })
 }
 
 fn grant_record_key(grant: &GrantRecord) -> GrantKey<'_> {

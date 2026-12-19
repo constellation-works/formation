@@ -6,21 +6,9 @@ Arguments:
   [ROOM]  Room name or directory path
 
 Options:
-      --room <ROOM>            Room name or directory path. Defaults to the joined session room
-      --json                   Print the result as JSON
-      --handoff-owner <OWNER>  Seat or person who owns the unresolved duties next
-      --handoff-reason <TEXT>  Why the room closes with duties unresolved
-      --unresolved <ITEM>      An unresolved closing duty as SEAT/STEP, SEAT/WORKSPACE/STEP or SEAT/@missing-workspace/STEP (repeat for each)
-      --next-action <TEXT>     The next action for the --unresolved in the same position (repeat for each)
-  -h, --help                   Print help
-
-When closing duties apply, the first close from the opening chief's session opens them and
-a clean close needs every one satisfied. To close with duties unresolved, name a handoff
-owner and reason and give one --unresolved ITEM --next-action TEXT pair per unresolved
-duty; `formation procedure list --phase close` prints the items. The handoff and an
-incomplete close are recorded together and shown by `formation status`.
+      --room <ROOM>  Room name or directory path. Defaults to the joined session room
+      --json         Print the result as JSON
+  -h, --help         Print help
 
 Examples:
   formation roster close
-  formation roster close --handoff-owner next-chief --handoff-reason "source outage" \
-    --unresolved orbit-capt/app/board --next-action "rerun the board check"

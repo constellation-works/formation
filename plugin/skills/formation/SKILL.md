@@ -47,7 +47,6 @@ A role names a duty and binds no model; nothing refuses, renames or ranks a seat
 - Open [proactive suggestions](references/proactive.md) when ordinary conversation reveals a recurring coordination need without naming Formation.
 - Open [decisions and issues](references/records.md) when something awaits an admiral decision, sets standing policy or repeats.
 - Open [lessons](references/records.md#lessons) when a session learns a practice from work, records a lesson or passes one down to a subordinate. A first lesson from a single incident qualifies; it needs no admiral decision or repetition.
-- Open [seat procedures](references/procedures.md) when the house catalog gives seats startup or closing duties, or a close refuses with `closing_duties_pending`.
 - Open [handoff and replacement](references/continuity.md) when a seat approaches its context limit, refreshes or changes hands.
 - Open [Claude mechanics](references/provider-claude.md) when staffing, waking, refreshing or archiving Claude sessions.
 - Open [Codex mechanics](references/provider-codex.md) when staffing, waking, refreshing or archiving Codex sessions.

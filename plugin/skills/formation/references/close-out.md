@@ -48,7 +48,6 @@ Accept formation-complete from the admiral in the chief’s or captain’s chat,
    - Group close can call a model. Report refusal or missing authority and
      leave the group identifiable. Follow the provider’s close procedure for
      roster IDs. Report anything still open, including the admiral’s aide.
-   - With seat procedures, a clean close needs every closing duty satisfied. Follow [seat procedures](procedures.md#close): close incomplete only with an explicit handoff owner, reason and next action for every unresolved item, and record that handoff on your assignment.
 
 The chief records the requests passed to the admiral, how many could have been settled lower, decisions per tier, attention opened/cleared and median clearance time, tasks shipped, staffed seats, reinforcements, usage, specialist answers and wakes with no action. Write “not measured” for missing evidence.
 

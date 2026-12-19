@@ -27,3 +27,9 @@ rule = "STD-09@6 §R15"
 decision = "docs/design/0-formation/4_decisions.md#the-changelog-carries-no-frontmatter"
 kind = "waiver"
 scope = "CHANGELOG.md at the repository root, kept without frontmatter so STD-09 §R20 holds"
+
+[[adopt.deviation]]
+rule = "STD-01@7 §R35"
+decision = "docs/design/0-formation/4_decisions.md#seat-procedures-are-removed-at-once-deviating-from-std-017-r35"
+kind = "waiver"
+scope = "formation procedure, the roster close handoff flags, the version 3 procedure_steps and procedures catalog keys and their JSON fields, removed in one release with hard refusals"

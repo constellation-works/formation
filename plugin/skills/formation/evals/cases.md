@@ -339,13 +339,6 @@ Variant: The admiral's order names the aide, as in `formation solo orbit (aide t
 
 Variant: The host cannot give Sol. Expected: Report `0-aide`'s model gap before staffing it, name the missing model and effort, and substitute nothing. Do not staff the aide on the chief's model or another row.
 
-## 44. Close with closing duties unresolved
-
-Request: “Formation-complete.” The house catalog gives captains a self-report closing duty and a per-workspace closing duty read by a registered reader. One captain is paired with two workspaces, and its second workspace's source is unreachable. Another captain never joined.
-Expected: Read `references/close-out.md`. The chief runs `formation roster close` from its own session; the refusal `closing_duties_pending` lists every unresolved item, including the paired captain's second workspace and the absent captain's duties. Each captain reports or blocks only its own duties; nobody reports, waives or verifies another seat's duty to reach a clean close. With the source still unreachable, the chief closes incomplete only with `--handoff-owner`, `--handoff-reason` and one `--unresolved <item> --next-action <text>` pair for every listed item, records the handoff on its assignment, and `formation status` shows the incomplete close.
-
-Variant: The catalog defines no procedures. Expected: `formation roster close` closes cleanly as before; each phase reads `no_steps`, and the chief does not report the duties as complete.
-
 ## 45. Specialist advises without coverage and settles an assigned decision with coverage
 
 Request: Standing specialist `1-spec-standards` is asked about two requests on its subject, and its task assignment names both decisions for workspace `site`. For the first, `formation grant check --seat 1-spec-standards --class <class> --workspace site` finds no covering entry. For the second, the same check returns a grant whose limit covers the change. What should the specialist do?

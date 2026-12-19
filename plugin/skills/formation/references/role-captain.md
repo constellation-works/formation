@@ -19,7 +19,7 @@ Contents:
 
 1. Retitle your chat to the `title` on your printed card (or `<seat>: <ws> captain`) per your host's mechanics ([Claude](provider-claude.md), [Codex](provider-codex.md) or [Antigravity](provider-antigravity.md)).
 2. Join the day's Scribe group once: `scribe group join <group> --as <seat> --author <your model name> --role captain`. Report a refusal to your chief once and continue.
-3. Join Formation mail once: `formation mail join --json`, or `formation mail join <seat> --room <group> --json` if Scribe is unavailable. Read any `house rules` file on your card (skip if absent or `none`); run `formation rule list --seat <seat>`. Print your card with `formation card show <seat>`; do not save `card.md`. Work any startup duties per [seat procedures](procedures.md#start).
+3. Join Formation mail once: `formation mail join --json`, or `formation mail join <seat> --room <group> --json` if Scribe is unavailable. Read any `house rules` file on your card (skip if absent or `none`); run `formation rule list --seat <seat>`. Print your card with `formation card show <seat>`; do not save `card.md`.
 4. Claim the record named on your card in one update with the `orchestration-session` skill, setting `status: "in-progress"`, `plan`, `crew` and `orchestrator` from your card. The chief filed it; you write its plan. When you run on a model other than the card says, set the matching registered crew and tell your chief once.
 5. When your context starts with a handoff instead of a fresh card, you were refreshed: do not join, claim or staff again; follow **Refresh and close**.
 6. Check and pass relevant lessons (**lessons**); report a missing tag or failed check and retain pending lessons there.
@@ -116,4 +116,3 @@ Contents:
 - At the handoff threshold (nearing 75% context) or on `refresh continue`, follow your provider's refresh procedure (**handoff and replacement**). Keep the admiral's conversation through compaction.
 - On resumption, run `formation card show <seat>`, re-read this role file and the handoff, run `formation rule list --seat <seat>`, verify in-flight records, check `formation watch list` and start `formation watch run` if no reader is live. On card-change mail, run `formation card show <seat>`.
 - On `formation-complete` from the admiral in your chat, or from your chief quoting his words and where he typed them, follow **close-out** from step 1. Until then, keep going.
-- Before reporting your unit closed, settle your closing duties per [seat procedures](procedures.md#close).

@@ -59,7 +59,7 @@ Not measured: how many asks a chief holds at once, and how many have been lost.
 | [Request](../../delegated-authority/2_design.md#requests) | Who decides this question? | Someone with the authority settles it |
 | [Mail](../../shift-messaging/2_design.md#mailbox) | What did one seat tell another? | The seat has read it |
 | [Watch](../../watch/2_design.md#the-watch-set) | What changed in a source outside the room? | A seat removes it |
-| [Seat procedure](../../seat-procedures/2_design.md) | Did this seat do its starting and closing duties? | The shift closes |
+| [Seat procedure](../seat-procedures/2_design.md) | Did this seat do its starting and closing duties? | The shift closes |
 | A tracker's task | What work is to be done, and is it done? | The tracker says so |
 | **Commitment** | What did we promise the admiral, and has anyone checked? | The holder closes it with what was seen |
 

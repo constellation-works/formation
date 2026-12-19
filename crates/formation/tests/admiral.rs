@@ -19,82 +19,24 @@ use support::admiral::{
 
 #[test]
 fn terminal_close_audits_writes_and_preserves_closed_lookups() {
-    for handoff_command in ["roster", "procedure"] {
-        let home = Home::new();
-        home.apply_roster("trial");
-        let catalog = json!({"version": 3,
-            "procedure_steps": [{"id": "handoff", "instructions": "Record work.",
-                "evidence": "self_report"}],
-            "procedures": [{"role": "captain", "phase": "close", "scope": "seat",
-                "steps": ["handoff"]}]});
-        let mut command = home.command(Some(CHIEF));
-        command.args(["house", "load", "--room", "trial"]);
-        let loaded = support::output_with_input(
-            &mut command,
-            home.database().parent().unwrap(),
-            &serde_json::to_vec(&catalog).unwrap(),
-        );
-        assert!(loaded.status.success(), "{loaded:?}");
-
-        let failed = home.terminal_cmd(None, &["roster", "close", "--room", "trial", "--json"]);
-        terminal_refused(&failed, "closing_duties_pending");
-        let event = home.audit().pop().unwrap();
-        assert_eq!(event["command"], "roster close");
-        assert_eq!(event["caller"], "admiral");
-        assert_eq!(event["terminal"], true);
-        assert_eq!(event["status"], "failure");
-        assert_eq!(event["error_code"], "closing_duties_pending");
-
-        let verb = if handoff_command == "roster" {
-            "close"
-        } else {
-            "handoff"
-        };
-        let args = [
-            handoff_command,
-            verb,
-            "--room",
-            "trial",
-            "--json",
-            "--handoff-owner",
-            "next",
-            "--handoff-reason",
-            "outage",
-            "--unresolved",
-            "captain/handoff",
-            "--next-action",
-            "finish work",
-        ];
-        let closed = home.terminal_cmd(None, &args);
-        assert_eq!(json_of(&closed)["outcome"], "incomplete");
-        let event = home.audit().pop().unwrap();
-        assert_eq!(event["command"], "roster close");
-        assert_eq!(event["caller"], "admiral");
-        assert_eq!(event["terminal"], true);
-        assert_eq!(event["status"], "success");
-        json_of(&home.terminal_cmd(None, &args));
-        json_of(&home.terminal_cmd(None, &["roster", "close", "--room", "trial", "--json"]));
-        let before = home.snapshot();
-        json_of(&home.terminal_cmd(None, &args));
-        json_of(&home.terminal_cmd(None, &["roster", "close", "--room", "trial", "--json"]));
-        home.assert_unchanged(&before);
-    }
+    let home = Home::new();
+    home.apply_roster("trial");
+    let close = ["roster", "close", "--room", "trial", "--json"];
+    let closed = json_of(&home.terminal_cmd(None, &close));
+    assert_eq!(closed["closed_by"], "admiral");
+    // A repeated close reports the first stamp and writes nothing. Snapshot before
+    // the audit read: its sqlite3 client may remove the WAL companions on close.
+    let before = home.snapshot();
+    assert_eq!(json_of(&home.terminal_cmd(None, &close)), closed);
+    home.assert_unchanged(&before);
+    let event = home.audit().pop().unwrap();
+    assert_eq!(event["command"], "roster close");
+    assert_eq!(event["caller"], "admiral");
+    assert_eq!(event["terminal"], true);
+    assert_eq!(event["status"], "success");
 
     let home = Home::new();
     home.apply_roster("trial");
-    let catalog = json!({"version": 3,
-        "procedure_steps": [{"id": "handoff", "instructions": "Record work.",
-            "evidence": "self_report"}],
-        "procedures": [{"role": "captain", "phase": "close", "scope": "seat",
-            "steps": ["handoff"]}]});
-    let mut command = home.command(Some(CHIEF));
-    command.args(["house", "load", "--room", "trial"]);
-    let loaded = support::output_with_input(
-        &mut command,
-        home.database().parent().unwrap(),
-        &serde_json::to_vec(&catalog).unwrap(),
-    );
-    assert!(loaded.status.success(), "{loaded:?}");
     let mut watch = home.command(Some(CHIEF));
     watch.args([
         "watch", "add", "ci", "--room", "trial", "--every", "10", "--", "true",
@@ -126,6 +68,45 @@ fn terminal_close_audits_writes_and_preserves_closed_lookups() {
         (Some("roster close"), Some("admiral"), Some("success"))
     );
     assert_eq!(event["terminal"], true);
+}
+
+#[test]
+fn a_room_left_with_pending_closing_duties_still_reads_mails_and_closes() {
+    let home = Home::new();
+    home.apply_roster("trial");
+    // The rows release 0.6.0 left for a captain closing duty nobody satisfied.
+    home.sql(
+        "INSERT INTO procedure_catalog(catalog_version, content_hash, loaded_by, loaded_at)
+             VALUES (3, 'hash', 'chief', 1);
+         INSERT INTO procedure_step_def(id, revision, instructions, evidence, entered_at)
+             VALUES ('handoff', 'r1', 'Record work.', 'self_report', 1);
+         INSERT INTO procedure_step(catalog_revision, position, step_id, step_revision)
+             VALUES (1, 0, 'handoff', 'r1');
+         INSERT INTO procedure_binding(catalog_revision, position, role, phase, scope, steps,
+                                       entered_at)
+             VALUES (1, 0, 'captain', 'close', 'seat', '[\"handoff\"]', 1);
+         INSERT INTO seat_incarnation(seat, incarnation, opened_at) VALUES ('captain', 1, 1);
+         INSERT INTO procedure_phase_run(seat, incarnation, phase, state, opened_at)
+             VALUES ('captain', 1, 'close', 'open', 1);",
+    );
+    // Restore the WAL companions that a Formation writer leaves in place.
+    let database = home.database();
+    let store = formation_store::Store::open(database.parent().unwrap()).unwrap();
+    store.read().unwrap();
+
+    let status = json_of(&home.terminal_cmd(None, &["status", "--room", "trial", "--json"]));
+    assert!(status.get("procedures").is_none(), "{status}");
+    home.ok(
+        CHIEF,
+        &["send", "captain", "--id", "after", "--body", "still here"],
+    );
+    let closed =
+        json_of(&home.terminal_cmd(None, &["roster", "close", "--room", "trial", "--json"]));
+    assert_eq!(
+        closed.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["closed_at", "closed_by", "room"]
+    );
+    assert_eq!(closed["closed_by"], "admiral");
 }
 
 #[test]

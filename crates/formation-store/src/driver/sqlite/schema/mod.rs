@@ -53,8 +53,6 @@ pub(crate) const REQUEST_BINDS_SCHEMA_VERSION: u32 = 28;
 
 pub(crate) const ROSTER_SEAT_WORKSPACE_SCHEMA_VERSION: u32 = 29;
 
-pub(crate) const PROCEDURE_SCHEMA_VERSION: u32 = 30;
-
 pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[
     seat::CREATE,
     message::CREATE,

@@ -1162,14 +1162,10 @@ fn a_release_twenty_eight_room_reads_without_migrating_and_backfills_seat_worksp
     db.execute_batch("PRAGMA user_version = 28;")?;
     drop(db);
 
-    // Read-only access at version 28 does not migrate, returns empty procedures and preserves
-    // the single-workspace roster view.
+    // Read-only access at version 28 does not migrate and preserves the single-workspace
+    // roster view.
     let before = std::fs::read(&path)?;
     let snapshot = store.read()?;
-    assert!(snapshot.procedures().latest_catalog()?.is_none());
-    assert!(snapshot.procedures().active_steps()?.is_empty());
-    assert!(snapshot.procedures().active_bindings()?.is_empty());
-    assert!(snapshot.procedures().handoffs()?.is_empty());
     let seats = snapshot.roster().seats()?;
     assert_eq!(seats.len(), 2);
     assert_eq!(seats[1].name, "orbit-capt");
@@ -1182,6 +1178,5 @@ fn a_release_twenty_eight_room_reads_without_migrating_and_backfills_seat_worksp
     let upgraded = store.read()?;
     let seats_after = upgraded.roster().seats()?;
     assert_eq!(seats_after[1].workspaces, ["orbit"]);
-    assert!(upgraded.procedures().active_steps()?.is_empty());
     Ok(())
 }

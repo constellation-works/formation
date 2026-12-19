@@ -51,13 +51,12 @@ Any extra filed labels (`order`, `task`, `done`, `subject`, `sources`, `speciali
 | `commands` | Room | A chief's card only: the `workspace` of every roster seat whose `reports_to` chain reaches this chief, each once, in name order. Read from the roster and never filed. Omitted when none are staffed beneath it |
 | `settles` | Room | Effective list from `formation grant list --seat <seat>` (`nothing` when empty) |
 | `rules` | Room | `formation rule list --seat <seat>` and the live rule count |
-| `procedures` | Room | Readiness, startup and close counts and any incomplete handoff when a procedure catalog applies |
 | `title`, `unit`, `repair mode`, `attention`, `handoff`, `open items` | Filed | Seat's card record (`formation card set`) |
 | Extra labels (`order`, `task`, `done`, `subject`, `sources`, `specialists`, `roster`, `background`) | Filed | Seat's card record (`formation card set`) |
 
 ## Filing lines with `card set`
 
-A seat sets only cards below it on the roster's `reports_to` chain (no seat sets its own card; a terminal admiral call sets any). Room labels (`skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `commands`, `settles`, `rules`, `procedures`, and `home`) are reserved and refused by `card set`.
+A seat sets only cards below it on the roster's `reports_to` chain (no seat sets its own card; a terminal admiral call sets any). Room labels (`skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `commands`, `settles`, `rules`, and `home`) are reserved and refused by `card set`.
 
 ```sh
 formation card set <seat> --room <room> <<'EOF'
@@ -73,4 +72,3 @@ EOF
 
 - Format: `<label>: <text>`, one line per label (lowercase ASCII letters and single spaces, at most 24 characters; blank lines skipped; max 64 KiB stdin, 8 KiB filed text).
 - Partial updates: only the supplied labels change; a label with nothing after `:` removes that line; omitted labels keep their stored values.
-- Older cards may show `procedures (legacy filed)` with text filed before `procedures` became room-owned. Copy the text to another filed label if needed, then remove the old line with `procedures:`. New nonempty `procedures` values are refused.

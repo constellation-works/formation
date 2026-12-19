@@ -4,7 +4,7 @@ summary: CLI argument parsing, command dispatch, host process ports and output r
 reader: a contributor adding or changing a CLI command, subprocess adapter or output renderer
 question: what does the formation binary crate own, how are its modules arranged, and where does execution enter?
 created_date: 2026-12-08
-updated_date: 2026-12-16
+updated_date: 2026-12-19
 ---
 
 # formation
@@ -47,9 +47,8 @@ output/
 | `house` | Validate and load the house catalog of grants, classes, subjects and rules |
 | `init` | Install the embedded Formation skill and provider hooks |
 | `mail` | Join a **room** (local mailbox), check presence, send, read, log and acknowledge mail |
-| `procedure` | List and show seats' startup and closing duties, record reports, reviews, blocks and waivers, and close incomplete with a handoff |
 | `request` | Open, advise, pass, settle, reopen, carry and list decision requests |
-| `roster` | Validate, apply, show, list and close **rosters** (planned seat assignments) and rooms, including an incomplete close with handoff flags shared with `procedure` |
+| `roster` | Validate, apply, show, list and close **rosters** (planned seat assignments) and rooms |
 | `rule` | List and inspect standing rules in a room |
 | `status` | Show a read-only overview of a room |
 | `update` | Install a published release and refresh the skill and hooks |
@@ -67,7 +66,7 @@ Shared host adapters in `command/common/`:
 
 `output/` owns Formation command-result rendering: JSON payloads, human tables and application diagnostics. Helpers in `output/common/` resolve the output mode (`--json`, `FORMATION_FORMAT` or terminal attachment), configure `tracing-subscriber` on stderr, map core errors to diagnostics and exit codes, and read width and colour from `cw-cli` and `cw-app`. Clap handles help and parser errors through its parser exit path, except that `formation::run` routes hook parse errors to `output::hook_usage`. After parsing, Formation renders application usage diagnostics through the command's output module; for example, `formation update --version bogus --json` writes a structured `update_version` diagnostic to stderr and exits 2 through `output::update::write`.
 
-Per-command modules render tables and JSON payloads for each subject, including the seat card renderer in `card.rs` and the procedure duty table, seat detail and recorded-attempt line in `procedure.rs`. `status.rs` adds one procedure line per rostered seat and any incomplete-close handoff.
+Per-command modules render tables and JSON payloads for each subject, including the seat card renderer in `card.rs`.
 
 ## Dependencies
 
