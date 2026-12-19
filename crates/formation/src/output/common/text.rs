@@ -29,6 +29,15 @@ pub(in crate::output) fn display(text: &str) -> Cow<'_, str> {
     Cow::Owned(shown)
 }
 
+/// `text` through [`display`] for a one-line field: a line break and a tab are written as
+/// `\n` and `\t` too, so the text cannot start a row of its own.
+pub(in crate::output) fn display_line(text: &str) -> Cow<'_, str> {
+    if !text.contains(['\n', '\t']) {
+        return display(text);
+    }
+    Cow::Owned(display(text).replace('\t', "\\t").replace('\n', "\\n"))
+}
+
 /// The longest start of `text` that fits `width` display columns.
 pub(in crate::output) fn take_width(text: &str, width: usize) -> String {
     let mut used = 0;

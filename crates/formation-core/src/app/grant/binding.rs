@@ -175,7 +175,7 @@ pub fn format_rule_line(rule: &RuleView) -> String {
 
 /// Render stored text with every control character as a visible escape, matching the surface
 /// display helper: `\n`, `\t`, `\r`, else `\u{hex}`. Borrows when nothing needs escaping.
-fn escape_control(value: &str) -> Cow<'_, str> {
+pub(super) fn escape_control(value: &str) -> Cow<'_, str> {
     if !value.chars().any(|ch| ch.is_control()) {
         return Cow::Borrowed(value);
     }
