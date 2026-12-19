@@ -40,9 +40,7 @@ pub(crate) fn input_failure(error: &dyn Display, mode: Mode) -> ExitCode {
 fn summary_output(summary: &Summary, mode: Mode) -> ExitCode {
     let mut out = io::stdout().lock();
     let result = if mode == Mode::Json {
-        serde_json::to_writer(&mut out, summary)
-            .map_err(io::Error::from)
-            .and_then(|()| writeln!(out))
+        super::common::json::to_writer(&mut out, summary).and_then(|()| writeln!(out))
     } else {
         writeln!(
             out,

@@ -14,7 +14,7 @@ use time::Date;
 
 use super::common::Mode;
 use super::common::terminal;
-use super::common::text::wrap;
+use super::common::text::{display, wrap};
 use super::common::time::{short_time, today};
 use envelope::Envelope;
 
@@ -295,7 +295,7 @@ fn log_table(messages: &[LogMessage], today: Date) -> Table {
                     .map(|receipt| receipt.to_string())
                     .or_else(|| message.request_id.clone()),
             ),
-            Cell::new(first_line(message)),
+            Cell::new(display(first_line(message)).into_owned()),
         ]);
     }
     table
@@ -324,7 +324,7 @@ fn thread_table(threads: &[ThreadView<'_>], today: Date) -> Table {
             Cell::new(thread.seats.join(", ")),
             Cell::new(thread.count.to_string()),
             Cell::new(thread.state),
-            Cell::new(thread.first_line),
+            Cell::new(display(thread.first_line).into_owned()),
         ]);
     }
     table
@@ -334,18 +334,25 @@ fn first_line(message: &LogMessage) -> &str {
     message.body.lines().next().unwrap_or("")
 }
 
-/// Each whole body after the table, under its receipt, wrapped at word boundaries to the
-/// terminal's width and kept whole when no width is known.
+/// Each whole body after the table, under its receipt and indented like an envelope body, so
+/// no body line can pass for a receipt line. Wrapped at word boundaries to the terminal's width
+/// less the indent, and kept whole when no width is known. A blank line carries no indent.
 fn write_bodies<'a>(
     sink: &mut Sink,
     messages: impl Iterator<Item = &'a LogMessage>,
 ) -> cw_cli::Result<()> {
-    let width = sink.terminal().width();
+    let width = sink
+        .terminal()
+        .width()
+        .map(|width| width.saturating_sub(envelope::INDENT.len()));
     let mut text = String::new();
     for message in messages {
         text.push_str(&format!("\nReceipt {}:\n", message.receipt));
         for line in wrap(&message.body, width) {
-            text.push_str(&line);
+            if !line.is_empty() {
+                text.push_str(envelope::INDENT);
+                text.push_str(&line);
+            }
             text.push('\n');
         }
     }

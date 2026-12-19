@@ -8,7 +8,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::Mode;
 use super::common::terminal;
-use super::common::text::{display, take_width, wrap};
+use super::common::text::{display, display_line, take_width, wrap};
 use super::common::time::{short_time, today};
 
 pub(crate) fn write(
@@ -43,7 +43,12 @@ fn render(
     color: bool,
 ) -> io::Result<()> {
     let roster = &view.roster;
-    write!(out, "room {}, {}", roster.room, roster.status.as_str())?;
+    write!(
+        out,
+        "room {}, {}",
+        display_line(&roster.room),
+        roster.status.as_str()
+    )?;
     if roster.roster_applied {
         write!(
             out,
