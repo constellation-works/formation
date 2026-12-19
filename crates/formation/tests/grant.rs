@@ -86,7 +86,7 @@ fn apply_roster_from(root: &TempRoot, room: &str, roster: &Value, env: &[(&str, 
 
 fn load_house_file(root: &TempRoot, room: &str, file: &Value) {
     let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
-    command.args(["grant", "load", "--room", room, "--as", "0-chief"]);
+    command.args(["house", "load", "--room", room, "--as", "0-chief"]);
     let out = support::output_with_input(
         &mut command,
         root.path(),
@@ -94,7 +94,7 @@ fn load_house_file(root: &TempRoot, room: &str, file: &Value) {
     );
     assert!(
         out.status.success(),
-        "grant load failed: {}",
+        "house load failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
 }

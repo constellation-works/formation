@@ -105,7 +105,7 @@ The grants file becomes the house catalog at version 2. Version 1 and 2 catalogs
 - **A rule's `workspace`** is a list of 1 to 32 workspace names, or `all`. Left out, it is `all`. The first three rules above hold in every workspace. The fourth holds in two, where it replaces the first for captains; the chief and every other captain keep the first. The stage-1 load stores the `instead_of` and `beside` links above; their reference and overlap checks were stage 2 work and won't be built (§11).
 - **A subject** has a `name` and `covers`, with an optional `class` planned for stage 3, which won't be built (§11). Naming a class shows the subject's rules wherever that class is listed for a seat (§5). An unknown subject in a rule is refused, so a misspelling fails instead of hiding a rule from the overlap check.
 - **The skill ships no subjects and no rules.** Both are the house's. A house with no catalog has no rules, and every command reports an empty list.
-- **One load.** `formation house load --room <room>` reads the file from standard input and replaces the room's house withholds, classes, subjects and rules together. `formation grant load` remains as a compatibility alias for the same command.
+- **One load.** `formation house load --room <room>` reads the file from standard input and replaces the room's house withholds, classes, subjects and rules together.
 - **Refused whole, changing nothing:** everything a grants file is refused for today, and for rules: a duplicate id (`rule_exists`), an unknown subject or rank (`unknown_subject`, `unknown_rank`), a `rule` over 240 characters or spanning lines (`rule_too_long`), a `supersedes`, `instead_of` or `beside` naming an id the file does not explain (§6), a replacement whose scope does not fit its word (`rule_scope_mismatch`, §6), and an unresolved overlap (`rule_overlap_unresolved`). The §6 reference, scope and overlap refusals among them are stage 2 work and won't be built (§11); the stage 1 load stores the links without running those checks.
 
 ```sh
@@ -126,7 +126,7 @@ formation house check < catalog.json
 | --- | --- |
 | Two files, one for grants and one for rules | Two diffs, two loads and two start steps for one subject. A direction that changes a grant and adds a rule would land in two places |
 | A rule as a third grant effect beside `grant` and `withhold` | A grant is resolved to one answer per seat, class and workspace. Rules are a list, with several in force on one subject. One table would carry two meanings |
-| Keep `grant load` and have it load rules too | A command named for grants that changes rules is a surprise at the call site |
+| Keep the alias and have it load rules too | A command named for grants that changes rules is a surprise at the call site |
 | Rules as paragraphs in the house file with ids added by hand | Still unscoped and unqueryable, and the overlap check has nothing to read |
 
 ## 4. Which rules bind a seat
@@ -231,7 +231,7 @@ The migration is the operator's change in his own repository: the catalog gains 
 
 ## 10. Compatibility
 
-- Version 1 grants files remain supported through `formation house load` and its `formation grant load` compatibility alias for standing withholds and allowed custom classes (whose holder is `admiral` or `nobody`). A positive grant or a rank holder on a custom class is refused with `standing_grant_removed`; use `formation grant add` for an explicit day grant. See the [usage guide](../../usage.md#standing-restrictions-and-house-rules) for the current compatibility contract.
+- Version 1 grants files remain supported through `formation house load` for standing withholds and allowed custom classes (whose holder is `admiral` or `nobody`). A positive grant or a rank holder on a custom class is refused with `standing_grant_removed`; use `formation grant add` for an explicit day grant. See the [usage guide](../../usage.md#standing-restrictions-and-house-rules) for the current compatibility contract.
 - Rules, subjects and the retired list are new tables added by append-only schema steps. An older room file upgrades in place.
 - A room with no applied roster refuses `rule` commands with `no_roster`, as it refuses `grant`.
 - A day's formation closes with its room, so no running seat holds a card from before the change.

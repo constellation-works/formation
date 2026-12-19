@@ -2,7 +2,7 @@
 title: Formation — Delegated authority
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-12-05
+updated_date: 2026-12-19
 status: Accepted
 feature: delegated-authority
 doc_role: overview
@@ -13,7 +13,7 @@ next: Move the thirteen directions to the operator's grants file, link it and ve
 
 # Formation — Delegated authority
 
-The operator approved this design on 2026-11-27 ([Decided](2_design.md#decided)). Phases 0, 1, 2 and 4 are built: the authority and request commands, the public skill's request rule, and the notice rule in the chief and provider references. Phase 3 is built in this repository: the grants file, `formation grant load` and the start and close-out steps. What is left before `shipped` is the operator's part, writing the file and naming it in the house file.
+The operator approved this design on 2026-11-27 ([Decided](2_design.md#decided)). Phases 0, 1, 2 and 4 are built: the authority and request commands, the public skill's request rule, and the notice rule in the chief and provider references. Phase 3 is built in this repository: the grants file, `formation house load` and the start and close-out steps. What is left before `shipped` is the operator's part, writing the file and naming it in the house file.
 
 The notice rule is written as not available on both Claude and Codex: no run has exercised a host notification from a chief's session, so each provider reference sends the chief to its next turn's list.
 

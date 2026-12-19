@@ -71,8 +71,6 @@ pub enum Command<'a> {
     Load {
         /// The house catalog (version 1, 2 or 3), a TOML or JSON document.
         bytes: Vec<u8>,
-        /// Whether invoked as `house load` (true) or the `grant load` alias (false).
-        house: bool,
         /// Queue a fixed wake for an idle Codex session.
         queue: &'a dyn Fn(&str) -> bool,
     },
@@ -279,11 +277,10 @@ impl<'a> App for GrantApp<'a> {
                 "grant revoke",
                 [("id", AuditInput::Integer(*id))],
             )),
-            Command::Load { house, .. } => {
-                let name = if *house { "house load" } else { "grant load" };
-                let field = if *house { "catalog" } else { "grants" };
-                Some(AuditAction::new(name, [(field, AuditInput::Redacted)]))
-            }
+            Command::Load { .. } => Some(AuditAction::new(
+                "house load",
+                [("catalog", AuditInput::Redacted)],
+            )),
             Command::CheckHouse { .. }
             | Command::List { .. }
             | Command::Check { .. }
@@ -336,14 +333,9 @@ impl<'a> App for GrantApp<'a> {
                 wake_notified(ctx, &notified, queue);
                 Ok(outcome)
             }
-            Command::Load {
-                bytes,
-                house,
-                queue,
-            } => {
-                let action = if house { "house load" } else { "grant load" };
+            Command::Load { bytes, queue } => {
                 let (outcome, notified) =
-                    load::load(store, &mail.caller, now_sec, now_ns, &bytes, action)?;
+                    load::load(store, &mail.caller, now_sec, now_ns, &bytes, "house load")?;
                 wake_notified(ctx, &notified, queue);
                 Ok(outcome)
             }

@@ -36,7 +36,7 @@ explicit day grants. Back up the room and upgrade all clients together. Existing
 standing grants stop authorizing actions immediately. The first write upgrades
 to schema 32 and retires those grants without deleting their history.
 
-- Load it at start with the primary command `formation house load`; it accepts version 1 grants files and version 2 and 3 house catalogs. `formation grant load` is a compatibility alias that accepts the same formats. House entries list with `origin: house_file` and `for: standing`.
+- Load it at start with the primary command `formation house load`; it accepts version 1 grants files and version 2 and 3 house catalogs. House entries list with `origin: house_file` and `for: standing`.
 - A house class is granted, checked and listed like a catalog class. Its holder must be `admiral` or `nobody`.
 - A file cannot remove or change a catalog class, grant `grant` or `credentials`, or name an unknown version; the load is refused whole. A nonempty `remove_classes` list is refused the same way, even one naming a house class: omit the class from the file to withdraw it. Omission does not end a day grant that names the class; the day grant still covers it.
 - `formation grant add` makes day grants only, and `grant revoke` refuses a house entry: change the file and load it again.
