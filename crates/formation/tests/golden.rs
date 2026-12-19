@@ -3537,8 +3537,8 @@ fn status_shows_control_characters_as_escapes_and_json_keeps_them() {
         .unwrap();
     assert_eq!(stored["body"], body);
 
-    // A room given by path is shown with its controls escaped too.
-    let path = root.path().join("path\u{1b}[31m\u{202e}room");
+    // A room given by path is shown with its controls escaped too, on the header's one line.
+    let path = root.path().join("path\u{1b}[31m\u{202e}room\npart\tleaf");
     let path = path.to_str().unwrap();
     in_room(&root, &cwd, &["mail", "join", "chief", "--room", path]);
     let out = in_room_env(
@@ -3549,8 +3549,12 @@ fn status_shows_control_characters_as_escapes_and_json_keeps_them() {
     );
     assert!(out.status.success(), "{out:?}");
     let shown = String::from_utf8(out.stdout).unwrap();
-    assert!(shown.contains(r"path\u{1b}[31m\u{202e}room"), "{shown:?}");
-    assert!(!shown.contains(['\u{1b}', '\u{202e}']), "{shown:?}");
+    let header = shown.lines().next().unwrap();
+    assert!(
+        header.contains(r"path\u{1b}[31m\u{202e}room\npart\tleaf, "),
+        "{shown:?}"
+    );
+    assert!(!header.contains(['\u{1b}', '\u{202e}', '\t']), "{shown:?}");
 }
 
 /// The recent-mail rows, one per message: the lines after the watches line.
