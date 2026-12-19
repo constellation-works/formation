@@ -98,7 +98,7 @@ fn deliver(
 
 /// Only the seat holding the chief's rank in the applied roster mails the admiral; every other
 /// seat reaches the admiral through a request.
-fn only_the_chief(tx: &Tx<'_>, sender: &str) -> Result<(), Error> {
+pub(in crate::app) fn only_the_chief(tx: &Tx<'_>, sender: &str) -> Result<(), Error> {
     let roster = tx.roster().seats()?;
     if roster.is_empty() {
         return Err(refused(

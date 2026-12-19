@@ -6,11 +6,15 @@
     reason = "test fixtures run the built binary"
 )]
 
-#[allow(dead_code, reason = "this crate needs only the terminal helper")]
+#[allow(
+    dead_code,
+    reason = "this crate needs only the terminal and child helpers"
+)]
 mod support;
 
 use serde_json::{Value, json};
 use std::process::Stdio;
+use std::time::Duration;
 
 use support::admiral::{
     CAPTAIN, CHIEF, DROP_CARD_SCHEMA, Home, admiral_row, empty_admiral, json_of, refused,
@@ -37,6 +41,18 @@ fn only_the_chief_mails_the_admiral_and_he_reads_and_acknowledges_it() {
     refused(&out, "admiral_via_chief");
     assert!(String::from_utf8_lossy(&out.stderr).contains("formation request open"));
     assert_eq!(home.ok(CAPTAIN, &["sent"])["total"], 0);
+    // A watch mails as its reader, so the captain cannot reach the admiral through one either.
+    let watch = |seat| {
+        let mut command = home.command(Some(seat));
+        command
+            .args([
+                "watch", "add", "relay", "--room", "trial", "--to", "admiral",
+            ])
+            .args(["--", "true"]);
+        support::SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(30))
+    };
+    refused(&watch(CAPTAIN), "admiral_via_chief");
+    assert!(watch(CHIEF).status.success());
 
     let sent = home.ok(CHIEF, &send);
     let inbox = json_of(&home.terminal(None, &["inbox"]));
