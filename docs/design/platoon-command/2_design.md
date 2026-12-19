@@ -1,0 +1,346 @@
+---
+title: Formation — Platoon command design
+owner: codex
+created_date: 2026-12-19
+updated_date: 2026-12-19
+status: Draft
+feature: platoon-command
+doc_role: design
+type: design
+summary: How a colonel staffs a group, switches between manual work and drains, moves platoons and migrates existing sessions safely.
+tags: [platoon-command]
+paths: ["crates/formation/**", "crates/formation-core/**", "crates/formation-store/**", "plugin/skills/formation/**"]
+related_features: [0-formation, formation-scale, roster, seat-card, delegated-authority, watch, shift-messaging]
+related_artifacts: []
+---
+
+# Formation — Platoon command design
+
+This proposal covers staffing, reporting, work ownership and the public CLI.
+The [overview](1_overview.md) shows the starting tree. Commands below describe
+the proposed interface. [Usage](../../usage.md) remains authoritative for the
+installed version.
+
+## Contents
+
+- [1. From an order to a group](#1-from-an-order-to-a-group)
+- [2. Units, ranks and authority](#2-units-ranks-and-authority)
+- [3. Changing who does the work](#3-changing-who-does-the-work)
+- [4. When to add a captain](#4-when-to-add-a-captain)
+- [5. Command surface](#5-command-surface)
+- [6. Migration and verification](#6-migration-and-verification)
+- [7. Concerns & Honest Limitations](#7-concerns--honest-limitations)
+- [Task References](#task-references)
+
+## 1. From an order to a group
+
+The operator can give the skill a single order in ordinary language.
+
+> Start a formation with Orbit and Formation in attack mode and Scribe and
+> Canon in defend mode. Put Orbit and Scribe on Codex and the others on Claude.
+> Add an architecture advisor.
+
+1. Resolve each repository to its owner, provider and mode. Report ambiguous
+   assignments before staffing the affected platoon. Read the prior handoff,
+   active claims, resident coverage and drain state. Preserve deliberate holds.
+2. The opening chat takes the colonel seat. Open one group for the entire order.
+   With Scribe, reuse its returned group ID. Without Scribe, allocate a unique
+   local ID. A retry resumes the recorded opening attempt. Never guess the next
+   number or combine two histories on an ID collision.
+3. Create one battalion, the requested major and four platoons. Create an initial
+   squad in each attack platoon. A squad can await its first assignment.
+   Each platoon starts directly under the colonel. The operator can specify
+   companies at opening.
+4. Validate the plan, bind explicit grants and procedures, then start the
+   authorized seats. Confirm actual host, provider, model, effort, session ID
+   and pickup. Distinguish planned, starting, online and failed seats. An
+   unavailable launch capability leaves a pending start with its required
+   operator action. Retry only the missing start.
+5. Report the tree, unfilled seats, outstanding ownership conflicts and decisions
+   needing the general. A healthy start in this example has four lieutenants,
+   two sergeants, one major and one colonel. No captain or private is required.
+
+Each visible chat uses `[<group>] <seat>: <short scope>`. The opening chat
+retitles once the group ID exists. Other seats use their roster title on first
+turn. For example, `[g-23] 0-colonel: orbit, formation, scribe, canon` and
+`[g-23] orbit-sgt-1: scheduler` remain searchable together after a transfer.
+Keep exactly one prefix on rename or replacement. Report an unavailable host
+rename once. Headless workers have no sidebar duty. A title is display text.
+Authenticate the session against the seat binding.
+
+## 2. Units, ranks and authority
+
+An echelon here means a position in the unit hierarchy. The general commands
+the army group. The colonel runs its only battalion and administers the group
+on the general's behalf.
+
+| Echelon | Unit | Commander | Scope and limit |
+| --- | --- | --- | --- |
+| 5 | Army group | General | Human operator, one group per session |
+| 4 | Battalion | Colonel | One per group, companies and independent platoons |
+| 3 | Company | Captain | Optional, one to five platoons, may mix providers |
+| 2 | Platoon | Lieutenant | One repository, one provider family, zero or more squads |
+| 1 | Squad | Sergeant | One feature or worktree, up to three members including the sergeant |
+
+A major advises the colonel on a subject such as architecture or research.
+Several majors can serve concurrently. Advice confers no operational command.
+There is no aide. Automated watches feed the responsible lieutenant. The
+existing [watch reader](../watch/2_design.md) and standby leases still apply.
+
+A lieutenant owns repository health and represents the platoon up the chain.
+Each sergeant directs at most two concurrent private subagents. A private has
+no Formation seat, mailbox, grant or independent assignment. Count it toward
+the squad limit and apply the platoon's provider constraint to it. A sergeant
+verifies its results and remains accountable for the write scope. If the host
+cannot enforce the scope, the sergeant works alone.
+
+**Staffing policy.** The operator's order takes precedence over the house
+lineup, then host examples. A possible lineup uses Sol, Opus or Neon at high
+effort for colonels and captains, medium to high for lieutenants and medium for
+sergeants. A major takes a reasoning model suited to the assignment. Privates
+can use Luna, Terra, Haiku or Sonnet within family. Keep these examples in
+policy. The core checks the provider constraint without hardcoding model
+rankings. A missing requested model leaves a visible vacancy.
+
+**Routing.** A private reports to its sergeant. Seat requests pass from sergeant
+to lieutenant to captain if present, then colonel and finally general. A major
+reports directly to the colonel. A captain consolidates shared issues and
+settles only decisions covered by a checked grant. Only the colonel brings new
+unresolved decisions to the general. Direct questions from the general may be
+answered in place. Keep the [authority checks](../delegated-authority/2_design.md)
+on actor, class, workspace, limits and withholds at settlement. Rank, assignment,
+provider and message delivery confer no permissions.
+
+## 3. Changing who does the work
+
+| Responsibility | Attack | Defend |
+| --- | --- | --- |
+| Starting seats | Lieutenant and one sergeant | Lieutenant alone |
+| Backlog | Sergeant implements claimed work with optional privates | Orbit or equivalent automation runs eligible tasks |
+| Exceptions | Lieutenant manages blockers and integration | Lieutenant repairs red base CI, stuck drains, blocked tasks and stalled PRs |
+| Extra work | Request another squad for a separate scope | Request temporary help if exceptions exceed capacity |
+
+In both modes the lieutenant checks the base branch, notices, pilot warnings,
+holds and outstanding reviews. Maintain one attention owner per repository.
+Coordinate with a standing resident before taking over a watch. Preserve the
+owner's existing drain start and resume policy. A defend platoon with an idle
+drain reports that gap. It cannot assume the backlog is moving.
+
+**Reinforce.** The lieutenant sends the current superior a reason, proposed
+scope and exit condition. A captain consolidates the request when present.
+The colonel creates a distinct squad and sergeant seat under the lieutenant,
+verifies disjoint writers and confirms pickup. A repeated request for the same
+assignment returns its existing seat. Release temporary help after its evidence
+and remaining work have been accepted. Privates require no colonel action.
+
+**Switch modes.** Keep the lieutenant and record a requested mode separately
+from the effective mode until the handoff succeeds.
+
+1. Stop new pickups for the affected scope. Reconcile task IDs, active claims,
+   candidate branches, PR heads, worktrees, holds and the current attention owner.
+2. For attack, reserve the selected tasks against drain admission and verify
+   the existing worker has finished or handed off before a squad writes. For
+   defend, finish or hand back each manual claim with evidence and confirm the
+   receiving owner. Remove only holds created for this handoff. Preserve other
+   restrictions and any active worker's claim.
+3. Verify the new owner, routes and watch coverage. Publish the mode and retire
+   unneeded squads after their handoffs. On refusal or interruption, keep
+   unresolved scopes held, show who owns each one and resume from the last
+   verified step. Never infer a successful transfer from a sent message.
+
+For example, a switch to defend while a scheduler PR awaits CI keeps that PR
+with its sergeant until the lieutenant accepts the branch, checks and next
+action. The drain must not start a second candidate for that task.
+
+## 4. When to add a captain
+
+Up to five platoons normally report directly to the colonel. At six, review
+the load. Six quiet defensive platoons can stay independent. Three busy attack
+platoons can justify a company sooner. Consider the age of unresolved requests,
+missed follow-ups, repeated interventions and cross-repository decisions that
+require the colonel to relay the same information several times.
+
+For six busy repositories, a possible arrangement is three companies of two,
+grouped by shared work. Keep a quiet platoon independent if that is simpler.
+Never place a sixth platoon in a company. Give each captain a concrete
+coordination duty and review whether it reduced the original delays. Dissolve
+a company when its work can return to the colonel. Record the reason either way.
+
+**Move a platoon.** The colonel owns structural changes. Prepare the receiving
+captain and verify pickup before cutover. Check the expected group revision,
+capacity, parent types, unique repository ownership, live requests and grants.
+Reject cycles and stale plans. In one local transaction update the parent,
+reporting and mail routes, affected watch destinations and revision. Recompute
+effective reach and require explicit authorization for any wider authority.
+Keep seat IDs, host sessions, worktrees, mail history and task claims intact.
+
+Requests already held stay with a still-authorized holder. Transfer the others
+with their original IDs and history to a verified successor before removing
+the old holder. If that cannot be done, refuse the move. Recheck authority
+on every later action. Deliver the resulting change notices after commit and
+retry failures by revision. A missed notice leaves pickup pending. Keep the
+committed tree authoritative. Moving the last platoon out of a company must
+retire that company in the same change or leave the old tree intact.
+
+**Close.** Stop new work, reconcile private results and retire from the leaves
+up. Check active claims, reader leases, open requests, startup and closing
+duties and outstanding handoffs. Preserve the existing distinction between
+verified completion and an explicitly incomplete close with named successors.
+Archive the group with its final roster and evidence. Never reuse a retired
+seat ID for a different assignment.
+
+## 5. Command surface
+
+Use one global `--group <id>` for contextual operations. Resolve an explicit
+group first, then a verified joined session, then a unique active group for
+a terminal. Refuse ambiguous targets and conflicting selectors before writes.
+Group history and global definitions remain readable without joining.
+Use full rank names in commands and short forms in seat IDs. For example,
+`rank show sergeant` describes the job held by `orbit-sgt-1`.
+
+| Resource | Proposed verbs | Contract |
+| --- | --- | --- |
+| `group` | `add list show update check apply close` | Open a session, inspect its tree, change metadata or suspend and resume an open group, and record closure |
+| `status` | top-level command | Keep the operational overview, including mail, reader, watches, requests and degraded sources |
+| `roster` | `add list show update retire` | Manage individual seats, including the brief formerly on a card. Filter by group, rank, unit and active state |
+| `unit` | `add list show update move retire` | Inspect unit definitions or manage deployed units, modes and parents |
+| `rank` | `list show` | Read duties and eligible commands for a rank |
+| `procedure` | `list show update` | Browse and revise standing procedures by rank or shared scope |
+| `procedure` | `report verify block waive handoff` | Record evidence against a seat's assigned duty within a group |
+
+Group membership is derived from roster entries. A group update cannot bypass
+the seat lifecycle. Suspension blocks new assignments and preserves existing
+claims. Closing is final. Inactive and offline are different states.
+
+Reserve unit kind names for definitions. `unit list` lists kinds and
+`unit list --deployed` lists instances in the selected group. `unit show platoon`
+explains a kind. `unit show orbit` resolves an instance. Rank names are
+repeatable, so `roster show` takes a unique seat ID. List filters accept
+`--active true` and `--active false`. The default includes retired seats.
+A terminal can list across groups with `roster list --all-groups`.
+
+`procedure show all` returns shared duties. A rank view includes shared
+and rank-specific duties with their source. `procedure list` enumerates
+definitions. With `--assigned`, list duties for the group or show one seat's
+assigned version. Authorized updates create a revision for future assignments.
+Preserve prior reports, blocks, waivers and independent verification with the
+revision they addressed. Reassignment requires an explicit recorded change.
+
+### Example session
+
+The following is an alternative to the opening order, using one repository.
+Here the allocator returns `g-23`. A host starts the planned seats and confirms
+pickup between changes. Unit creation plans the required commander seats,
+including a first squad for attack. The examples assume valid authority.
+
+```sh
+formation group add
+formation unit add platoon orbit --provider codex --mode attack --group g-23
+formation roster list --rank lieutenant --active true --group g-23
+formation roster show orbit-lt --group g-23
+formation unit add squad dashboard --parent orbit --group g-23
+formation unit update orbit --mode defend --group g-23
+formation status --group g-23
+formation procedure show lieutenant
+formation procedure show orbit-lt --assigned --group g-23
+formation group show g-23
+```
+
+Creating a company must name at least one existing platoon. A captain can
+prepare before transfer. Its company becomes active only with the first
+successful move. Here Scribe and Canon start as independent platoons.
+
+```sh
+formation unit add company tools --platoon scribe --group g-23
+formation unit move canon --parent tools --group g-23
+formation unit list --deployed --group g-23
+```
+
+Bulk changes preview the affected seats and require `--confirm` to apply.
+Retirement and close require confirmation. Keep validation and bulk application
+of a full plan available through `group check` and `group apply`. Offline
+validation confers no routes. Preserve the remaining mail, watch, request,
+grant, rule, house and setup operations.
+
+### Records and readers
+
+The CLI maps arguments and outcomes, the core checks intent and owns transitions,
+and the store owns snapshots, transactions and compatibility readers per
+[Architecture](../../../ARCHITECTURE.md). Keep host starts, renames and external
+task effects outside database locks. Persist pending work before invoking a
+host. If pickup is uncertain, reconcile by session identity before retrying.
+
+Proposed size budgets below are targets to test with fixtures. They exclude
+existing mail and task bodies. Retain evidence by reference and page history
+without silently dropping records.
+
+| Reader and purpose | Steady state | After 24 checks with unchanged staffing |
+| --- | --- | --- |
+| General and colonel inspect status | One summary and one row per platoon, four rows in the opening example | Same four rows, no appended reports |
+| Colonel and captains inspect group and roster | One current entry per unit and seat, eight agent seats in the example | Same entries. Read-only checks produce zero events |
+| Seat reads its assignment and duties | One current brief within the existing 8 KiB filed-text budget plus references to duties | Same brief. Retrieve earlier revisions separately |
+| Reviewers reconstruct a change | One event with actor, reason, revision, affected IDs and evidence references per committed change | Zero events for polls. With one change per cycle, 24 events plus any separate duty evidence |
+
+## 6. Migration and verification
+
+Keep the new hierarchy distinct from the historical meaning of a rank.
+
+| Existing surface | Target for new groups |
+| --- | --- |
+| Room and `--room` | Group and `--group` |
+| Roster list, show, check, apply and close | Corresponding group operations |
+| Card show and set | Roster show and update |
+| Procedure list and show for a seat | Assigned duty views |
+| Admiral, chief, advisor | General, colonel, major |
+| Workspace captain and division coordination | Repository lieutenant and optional company captain |
+| Solo, duo, trio and squad sizes | Explicit platoon mode and actual squad membership |
+| Aide, dedicated sentry and repair toggle | No aide, watch coverage and explicit duties in both modes |
+
+1. Introduce group reads, schema versioning and a compatibility reader first.
+   Preserve historical IDs, original role labels, transcripts, grants, decisions
+   and closure state. Let active legacy shifts finish under their existing rules.
+   Never infer new authority from an old rank or convert a live room in place.
+2. In a transition release keep existing command meanings, including bare
+   `roster list`. Warn on stderr and publish replacements. Introduce new
+   meanings behind a global `--cli-version 2` for updated clients. The version
+   selects the command contract independently of the stored group schema.
+   Accept renamed flags and config keys for at least one release with warnings
+   per [STD-01 §R35](../../standards/STD-01-cli-surface/STD-01.md#rules).
+   Reject incompatible selectors. Preserve old JSON shapes for legacy callers.
+3. Ship matching skill, host hooks, completion scripts, usage, help, changelog,
+   routing tables and golden fixtures before switching defaults at an announced
+   breaking release. Require explicit version selection for ambiguous legacy
+   invocations during cutover. Old clients must reject unfamiliar writable
+   schemas. Keep archived groups readable after legacy writes retire.
+4. Trial one mixed-mode group with real host pickup and a controlled handoff.
+   Compare request age, overdue follow-ups and operator interventions before
+   and after delegation. Record missed notices and duplicate pickups. If the
+   trial fails, stop opening new groups, finish or hand off existing ones
+   with a compatible binary and preserve all history.
+
+### Acceptance scenarios
+
+| Exercise | Evidence required before rollout |
+| --- | --- |
+| Repeat the opening order after a partial launch | Same group and eight planned agent seats. Retry fills only the vacancy. Visible titles have one group prefix |
+| Ask for a third private or a different provider within a platoon | Refusal leaves assignments unchanged. Two same-family privates add zero seats |
+| Request reinforcement twice, then retire it | One new sergeant. No abandoned worktree, active claim or lost evidence |
+| Switch modes while a drain worker owns a candidate | No second writer. Retry after handoff preserves the branch and unrelated holds |
+| Compare six quiet platoons with three busy ones | No automatic split. A captain can be introduced early. A sixth member platoon is refused |
+| Move a platoon with an open decision, then replay a stale move | One current holder, stable session IDs, no wider grant, stale revision refused |
+| Remove the last company member or lose the receiving host | No empty active company or orphaned route. Pending pickup remains visible |
+| Change a procedure after a waiver, then close | Original duty and waiver remain distinct from verified completion |
+| Read an archived divided shift with both CLI generations | Historical labels, outputs and decisions survive. Legacy writes cannot change a new group |
+
+## 7. Concerns & Honest Limitations
+
+The colonel remains a single point of escalation. A captain helps only when
+authorized to resolve meaningful work. Measure that during the trial before
+setting numerical staffing thresholds. Host support for starting and renaming
+chats varies. A planned seat may need operator help. A local transaction cannot
+prove remote ownership or wake a session. Keep those gaps explicit in status
+until the receiving side confirms them.
+
+## Task References
+
+- Pending public reference for the initial design review.
