@@ -1960,6 +1960,7 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
         worker_done: AtomicBool,
         worker_exited: Arc<AtomicBool>,
         exit_wait_timed_out: AtomicBool,
+        calls_after_done: AtomicUsize,
         stopped_after_result: AtomicBool,
         saw_cancelled: AtomicBool,
         cancel_timed_out: AtomicBool,
@@ -2023,11 +2024,15 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
                 return true;
             }
             // The worker publishes after `run` returns, so a poll count from the return cannot say
-            // whether the reader has the result yet. Hold the first poll that follows the return
-            // until the worker thread has exited: the result is then in the channel whether that
-            // poll is a pass head or the drain-time check. Stopping the room there leaves the
-            // reader's next step to be the drain and its commit, so only the commit
-            // transaction's lease check can refuse the late write.
+            // whether the reader has the result yet. Hold each poll that follows the return until
+            // the worker thread has exited: the result is then in the channel. Stop on the
+            // second such poll. The worker returns instantly while passes are a second apart,
+            // so the first poll is the next pass head (before that pass's `pulse`) and the
+            // second is the same pass's drain-time check (after `pulse`, before `commit`).
+            // Stopping there keeps the revoked-lease `commit` as the reader's next step even
+            // when a heartbeat is due: stopping on the first poll would revoke the lease before
+            // `pulse`, and a due heartbeat would then exit through `pulse` without draining,
+            // leaving the transactional fence unexercised while the state assertions still pass.
             if self.mode == Mode::LateResult && self.worker_done.load(Ordering::SeqCst) {
                 let wait_until = Instant::now() + Duration::from_secs(5);
                 while !self.worker_exited.load(Ordering::SeqCst) {
@@ -2037,8 +2042,11 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
                     }
                     std::thread::sleep(Duration::from_millis(1));
                 }
-                if !self.stopped_after_result.swap(true, Ordering::SeqCst) {
-                    self.stop_room();
+                if self.worker_exited.load(Ordering::SeqCst) {
+                    let poll = self.calls_after_done.fetch_add(1, Ordering::SeqCst) + 1;
+                    if poll == 2 && !self.stopped_after_result.swap(true, Ordering::SeqCst) {
+                        self.stop_room();
+                    }
                 }
             }
             false
@@ -2062,6 +2070,7 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
             worker_done: AtomicBool::new(false),
             worker_exited: Arc::new(AtomicBool::new(false)),
             exit_wait_timed_out: AtomicBool::new(false),
+            calls_after_done: AtomicUsize::new(0),
             stopped_after_result: AtomicBool::new(false),
             saw_cancelled: AtomicBool::new(false),
             cancel_timed_out: AtomicBool::new(false),
@@ -2117,6 +2126,10 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
                 assert!(
                     !runner.exit_wait_timed_out.load(Ordering::SeqCst),
                     "the probe worker never published its late result"
+                );
+                assert!(
+                    runner.calls_after_done.load(Ordering::SeqCst) >= 2,
+                    "the reader exited before the revoked-lease commit boundary"
                 );
                 assert!(
                     runner.stopped_after_result.load(Ordering::SeqCst),
