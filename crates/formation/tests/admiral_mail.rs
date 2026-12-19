@@ -53,6 +53,14 @@ fn only_the_chief_mails_the_admiral_and_he_reads_and_acknowledges_it() {
     };
     refused(&watch(CAPTAIN), "admiral_via_chief");
     assert!(watch(CHIEF).status.success());
+    // Only adding is the chief's: the admiral's terminal still removes a watch addressed to him.
+    let removed = home.terminal_cmd(
+        None,
+        &[
+            "watch", "remove", "relay", "--room", "trial", "--to", "admiral",
+        ],
+    );
+    assert!(removed.status.success(), "{}", removed.stderr);
 
     let sent = home.ok(CHIEF, &send);
     let inbox = json_of(&home.terminal(None, &["inbox"]));

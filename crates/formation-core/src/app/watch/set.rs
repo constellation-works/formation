@@ -297,6 +297,11 @@ fn add(
         }
         let caller = caller_in(tx, seat)?;
         let recipient = recipient_in(tx, &caller, request.to.clone())?;
+        // A watch delivers mail as its reader, so only a seat that may mail the admiral adds
+        // one for him; removing or pausing it stays open to the admiral's terminal.
+        if recipient == ADMIRAL {
+            only_the_chief(tx, &caller)?;
+        }
         let replaced = tx.watch().put(&NewWatch {
             recipient: &recipient,
             name: &request.name,
@@ -450,10 +455,6 @@ fn recipient_in(tx: &Tx<'_>, caller: &str, to: Option<String>) -> Result<String,
     let Some(to) = to else {
         return Ok(caller.to_owned());
     };
-    // A watch delivers mail as its reader, so it may reach the admiral only when mail could.
-    if to == ADMIRAL {
-        only_the_chief(tx, caller)?;
-    }
     if tx.seats().seen(&to)?.is_none() {
         return Err(unknown_recipient(tx, &to));
     }
