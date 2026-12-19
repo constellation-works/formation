@@ -37,18 +37,14 @@ const TERMINAL_COLUMNS: u16 = 60;
 
 fn run(args: &[&str], input: &[u8]) -> Output {
     let root = TempRoot::new("FORMATION").unwrap();
-    let mut child = root
-        .command(env!("CARGO_BIN_EXE_formation"))
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    if !args.iter().any(|arg| matches!(*arg, "-h" | "--help")) {
-        child.stdin.take().unwrap().write_all(input).unwrap();
-    }
-    child.wait_with_output().unwrap()
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command.args(args);
+    let input = if args.iter().any(|arg| matches!(*arg, "-h" | "--help")) {
+        &[]
+    } else {
+        input
+    };
+    support::output_with_input(&mut command, root.path(), input)
 }
 
 /// Run a help-only command without a stdin payload.

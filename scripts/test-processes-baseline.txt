@@ -11,7 +11,7 @@ admiral.rs 2
 admiral_grant.rs 2
 admiral_mail.rs 3
 admiral_request.rs 2
-golden.rs 24
+golden.rs 22
 grant.rs 4
 grant_load.rs 5
 hook.rs 32
