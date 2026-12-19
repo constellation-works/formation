@@ -1,4 +1,4 @@
-//! `house load` (and its alias `grant load`): replace the room's house catalog together.
+//! `house load`: replace the room's house catalog together.
 
 use cw_base::{Error, Kind};
 use formation_store::Store;
@@ -16,7 +16,7 @@ use super::{
 };
 use crate::composition::Caller;
 
-/// What a `house load` / `grant load` changed.
+/// What a `house load` changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Loaded {
     /// The catalog version that was read (1, 2 or 3).

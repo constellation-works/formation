@@ -215,7 +215,7 @@ fn house_load(root: &TempRoot, room: &str, doc: &Value) -> Output {
 }
 
 #[test]
-fn house_load_replaces_all_four_and_supports_v1_and_grant_load_alias() {
+fn house_load_replaces_all_four_and_supports_v1_and_v2() {
     let (root, room) = setup_room();
 
     // No catalog loaded yet: rule list reports an empty list cleanly.
@@ -270,7 +270,7 @@ fn house_load_replaces_all_four_and_supports_v1_and_grant_load_alias() {
     assert_eq!(again_json["replaced"], 0);
     assert_eq!(again_json["rules_replaced"], 0);
 
-    // Replace with a v1 grants file via `formation grant load` alias: clears v2 rules & subjects
+    // Replace with a v1 grants file via `formation house load`: clears v2 rules & subjects
     // and replaces house grants/classes while keeping day grants intact.
     let v1 = json!({
         "version": 1,
@@ -287,7 +287,7 @@ fn house_load_replaces_all_four_and_supports_v1_and_grant_load_alias() {
     let v1_bytes = serde_json::to_vec(&v1).unwrap();
     let v1_out = run(
         &root,
-        &["grant", "load", "--room", &room, "--as", "0-chief"],
+        &["house", "load", "--room", &room, "--as", "0-chief"],
         Some(&v1_bytes),
     );
     assert!(v1_out.status.success());
@@ -320,11 +320,11 @@ fn house_load_replaces_all_four_and_supports_v1_and_grant_load_alias() {
         "unknown_class"
     );
 
-    // `formation grant load` also loads a version 2 catalog as an alias.
+    // `formation house load` also loads a version 2 catalog again.
     let v2_bytes = serde_json::to_vec(&catalog_v2()).unwrap();
     let alias_out = run(
         &root,
-        &["grant", "load", "--room", &room, "--as", "0-chief"],
+        &["house", "load", "--room", &room, "--as", "0-chief"],
         Some(&v2_bytes),
     );
     assert!(alias_out.status.success());
@@ -334,7 +334,7 @@ fn house_load_replaces_all_four_and_supports_v1_and_grant_load_alias() {
 }
 
 #[test]
-fn closed_room_refuses_house_and_grant_load_without_changes_or_mail() {
+fn closed_room_refuses_house_load_without_changes_or_mail() {
     let (root, room) = setup_room();
     assert!(house_load(&root, &room, &catalog_v2()).status.success());
 
@@ -389,17 +389,15 @@ fn closed_room_refuses_house_and_grant_load_without_changes_or_mail() {
         2
     );
 
-    for command in ["house", "grant"] {
-        assert_eq!(
-            err_code(
-                &root,
-                &[command, "load", "--room", &room, "--as", "0-chief"],
-                Some(&replacement),
-            ),
-            "room_closed",
-            "{command} load must refuse a closed room",
-        );
-    }
+    assert_eq!(
+        err_code(
+            &root,
+            &["house", "load", "--room", &room, "--as", "0-chief"],
+            Some(&replacement),
+        ),
+        "room_closed",
+        "house load must refuse a closed room",
+    );
 
     assert_eq!(
         ok_json(&root, &["grant", "list", "--room", &room, "--json"]),
@@ -1444,7 +1442,7 @@ fn toml_and_json_catalogs_share_check_load_and_refusal_semantics() {
         let rules = ok_json(&root, &["rule", "list", "--room", &room, "--json"]);
         let reload = run(
             &root,
-            &["grant", "load", "--room", &room, "--as", "0-chief"],
+            &["house", "load", "--room", &room, "--as", "0-chief"],
             Some(toml.as_bytes()),
         );
         assert!(reload.status.success(), "{:?}", reload);
@@ -1497,7 +1495,6 @@ fn toml_and_json_catalogs_share_check_load_and_refusal_semantics() {
         for args in [
             vec!["house", "check", "--json"],
             vec!["house", "load", "--room", &room, "--as", "0-chief"],
-            vec!["grant", "load", "--room", &room, "--as", "0-chief"],
         ] {
             let out = run(&root, &args, Some(input));
             assert!(!out.status.success(), "{args:?}");

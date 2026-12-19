@@ -119,7 +119,6 @@ fn help_and_roster_output() {
             vec!["grant", "withhold", "--help"],
         ),
         ("help/grant-revoke.txt", vec!["grant", "revoke", "--help"]),
-        ("help/grant-load.txt", vec!["grant", "load", "--help"]),
         ("help/grant-list.txt", vec!["grant", "list", "--help"]),
         ("help/grant-check.txt", vec!["grant", "check", "--help"]),
         ("help/house.txt", vec!["house", "--help"]),
@@ -1176,7 +1175,7 @@ fn grant_list_output() {
     });
     let mut load = root
         .command(env!("CARGO_BIN_EXE_formation"))
-        .args(["grant", "load", "--room", &room, "--as", "0-chief"])
+        .args(["house", "load", "--room", &room, "--as", "0-chief"])
         .current_dir(&cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1192,7 +1191,7 @@ fn grant_list_output() {
     assert!(loaded.status.success());
     goldens
         .check(
-            "output/grant-load.json",
+            "output/house-load-v1.json",
             &String::from_utf8(loaded.stdout).unwrap(),
         )
         .unwrap();
@@ -4361,7 +4360,6 @@ fn room_positionals_and_conflicts_cover_room_scoped_parsers() {
             "grant", "withhold", "trial", "--to", "chief", "--class", "design",
         ],
         &["grant", "revoke", "1", "trial"],
-        &["grant", "load", "trial"],
         &["grant", "list", "trial"],
         &[
             "grant", "check", "trial", "--seat", "chief", "--class", "design",

@@ -1,4 +1,4 @@
-//! Integration tests for `formation grant load`: the house grants file in a room.
+//! Integration tests for `formation house load`: the house grants file in a room.
 #![allow(
     clippy::unwrap_used,
     reason = "integration tests panic on unexpected setup errors"
@@ -117,7 +117,7 @@ fn setup_room() -> (TempRoot, String) {
 }
 
 fn load_args(room: &str) -> Vec<&str> {
-    vec!["grant", "load", "--room", room, "--as", "0-chief"]
+    vec!["house", "load", "--room", room, "--as", "0-chief"]
 }
 
 fn load(root: &TempRoot, room: &str, file: &Value) -> Output {
@@ -686,7 +686,7 @@ fn load_refuses_a_room_with_no_roster_and_a_caller_with_no_seat() {
 
     let (root, room) = setup_room();
     let bytes = serde_json::to_vec(&file()).unwrap();
-    let out = run(&root, &["grant", "load", "--room", &room], Some(&bytes));
+    let out = run(&root, &["house", "load", "--room", &room], Some(&bytes));
     assert_eq!(out.status.code(), Some(1));
     assert!(grants(&root, &room).is_empty());
 }
@@ -752,8 +752,8 @@ fn grants_file_read_refusals_follow_output_mode() {
     assert_eq!(machine.status.code(), Some(1));
     assert!(machine.stdout.is_empty());
     let doc: Value = serde_json::from_slice(&machine.stderr).unwrap();
-    assert_eq!(doc["code"], "grant_input");
-    assert_eq!(doc["error"], "grants file exceeds 256 KiB");
+    assert_eq!(doc["code"], "house_input");
+    assert_eq!(doc["error"], "house catalog exceeds 256 KiB");
 
     // FORMATION_FORMAT=human gives the readable first line.
     let human = run_with_format(&root, &args, &oversized, "human");
@@ -761,7 +761,7 @@ fn grants_file_read_refusals_follow_output_mode() {
     assert!(human.stdout.is_empty());
     assert_eq!(
         String::from_utf8(human.stderr).unwrap(),
-        "error: grants file exceeds 256 KiB\n"
+        "error: house catalog exceeds 256 KiB\n"
     );
 
     // Unreadable stdin, here a directory, is coded in machine mode too.
@@ -777,7 +777,7 @@ fn grants_file_read_refusals_follow_output_mode() {
     assert_eq!(unreadable.status.code(), Some(1));
     assert!(unreadable.stdout.is_empty());
     let doc: Value = serde_json::from_slice(&unreadable.stderr).unwrap();
-    assert_eq!(doc["code"], "grant_input");
+    assert_eq!(doc["code"], "house_input");
     assert!(!doc["error"].as_str().unwrap().is_empty());
 }
 

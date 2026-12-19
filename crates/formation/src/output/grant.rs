@@ -6,7 +6,6 @@ use formation_core::app::grant::{
     GrantOrigin, GrantView, GroupBy, Outcome,
 };
 use serde_json::{Value, json};
-use std::fmt::Display;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -163,17 +162,6 @@ pub(crate) fn refusal(refused: &formation_core::Error, mode: Mode) -> ExitCode {
         return super::common::error::plain_error(refused);
     }
     super::common::error::error(refused)
-}
-
-/// Render a grants file that could not be read, in the resolved output mode.
-pub(crate) fn input_failure(error: &dyn Display, mode: Mode) -> ExitCode {
-    if mode == Mode::Human {
-        return super::common::error::plain_error(error);
-    }
-    super::common::error::write_json_error(&json!({
-        "code": "grant_input",
-        "error": error.to_string(),
-    }))
 }
 
 pub(crate) fn room_list(grants: &[GrantView], mode: Mode) -> ExitCode {

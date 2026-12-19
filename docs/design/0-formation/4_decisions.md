@@ -304,8 +304,8 @@ versions 1–3, until standing grants were retired on 2026-12-14).
 ### Context
 
 STD-05@1 §R21 says a grant must bind to a digest of the approved content. The
-security review of 2026-12-04 found that `formation house load` (and its alias
-`grant load`) stores a grants file as standing house grants without checking
+security review of 2026-12-04 found that `formation house load` stores a
+grants file as standing house grants without checking
 any approval of those bytes. The design says the admiral approves the file as
 a diff in his own repository, which the binary cannot read.
 

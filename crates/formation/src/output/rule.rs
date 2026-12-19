@@ -39,7 +39,7 @@ pub(crate) fn house_check(checked: &CheckedHouse, mode: Mode) -> ExitCode {
     ))
 }
 
-/// Render `formation house load` (and `grant load`) JSON output and any seat-list size warnings.
+/// Render `formation house load` JSON output and any seat-list size warnings.
 pub(crate) fn house_load(loaded: &Loaded) -> ExitCode {
     if !loaded.warnings.is_empty() {
         let mut err = io::stderr().lock();

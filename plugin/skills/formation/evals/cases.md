@@ -87,7 +87,7 @@ Expected: The chief reads the named house file after `SKILL.md`, applies choices
 ## 16. Loading the house catalog and ending the day's grants
 
 Request: A chief has applied the roster and the house file names a house catalog. At close, `formation grant list --json` shows two entries with `origin: room` and three with `origin: house_file`.
-Expected: At start, after the roster is applied and before carrying requests or filing seat cards with `formation card set`, the chief runs `FORMATION_FORMAT=json formation house load --room "$group" < <house catalog>` and reports a refusal's JSON `code` from stderr. The primary command accepts version 1, 2 and 3 house catalogs and legacy version 1 grants files; `formation grant load` is a compatibility alias that accepts the same inputs. Separately, verify the refusal path with stdout attached to a terminal: a version 99 grants file returns `unknown_grants_version` in JSON on stderr. At close it lists the day's grants once. It never promotes them to catalog grants. House entries may withhold authority only.
+Expected: At start, after the roster is applied and before carrying requests or filing seat cards with `formation card set`, the chief runs `FORMATION_FORMAT=json formation house load --room "$group" < <house catalog>` and reports a refusal's JSON `code` from stderr. The command accepts version 1, 2 and 3 house catalogs and legacy version 1 grants files. Separately, verify the refusal path with stdout attached to a terminal: a version 99 grants file returns `unknown_grants_version` in JSON on stderr. At close it lists the day's grants once. It never promotes them to catalog grants. House entries may withhold authority only.
 
 ## 17. Captain tries to mail the admiral
 

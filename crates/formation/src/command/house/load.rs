@@ -44,11 +44,7 @@ pub(super) fn run(env: Env, args: Load, queue: &dyn Fn(&str) -> bool) -> ExitCod
     match stdin::read_bounded(MAX_BYTES) {
         Ok(bytes) => grant::exec(
             &env,
-            grant::Command::Load {
-                bytes,
-                house: true,
-                queue,
-            },
+            grant::Command::Load { bytes, queue },
             |result| match result {
                 Ok(out) => output::grant_write(&out, mode),
                 Err(error) => output::grant_refusal(&error, mode),

@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-17
+updated_date: 2026-12-19
 status: Accepted
 feature: delegated-authority
 doc_role: design
@@ -71,7 +71,7 @@ formation grant check --seat <seat> --class <class> [--workspace <workspace>]
 - **Who revokes a grant or loads the house file.** The admiral from a terminal, or the room's opening chief ([formation-scale §3](../formation-scale/2_design.md)). Any other seat is refused with `opening_chief_required` and nothing changes.
 - **A change is mailed.** `add`, `withhold` and `revoke` send one envelope to each joined seat whose reach changed, so no seat learns of it from a relay.
 - **Grant writes need a known workspace.** `grant add` and `grant withhold` spell-check the workspace as `invalid_workspace`, then require `all` (exact case, the default when omitted) or a workspace some seat in the applied roster is assigned. Anything else is refused with `unknown_workspace`, the same rule and code as `request open`, and stores and mails nothing: a typo or an `ALL` case slip cannot look like a successful delegation. The `grant list` view filter below stays spelling-only and still accepts an unstaffed workspace.
-- **House files can restrict authority.** Load a version 1, 2 or 3 catalog with `formation house load` or the `grant load` alias. No catalog can extend authority. A room grant ends with that room, and a closed room accepts no grant or request write: its pending requests stay open in its record and `request carry` moves them to the next room.
+- **House files can restrict authority.** Load a version 1, 2 or 3 catalog with `formation house load`. No catalog can extend authority. A room grant ends with that room, and a closed room accepts no grant or request write: its pending requests stay open in its record and `request carry` moves them to the next room.
 
 A version 1 catalog can still declare classes and withholds.
 
