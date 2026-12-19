@@ -16,6 +16,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output};
 #[cfg(unix)]
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -1937,12 +1938,29 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
     /// would otherwise loop forever, since the probe-local waits below only bound the worker.
     const FIXTURE_DEADLINE: Duration = Duration::from_secs(20);
 
+    /// Flags its owner when dropped. Parked in a thread-local, it fires when the probe worker
+    /// thread exits, which is after the worker has sent its result to the reader.
+    struct ExitSignal(Arc<AtomicBool>);
+
+    impl Drop for ExitSignal {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    thread_local! {
+        static WORKER_EXIT: std::cell::RefCell<Option<ExitSignal>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
     struct SecondPassStop {
         env: formation_core::Env,
         mode: Mode,
         passes: AtomicUsize,
         worker_done: AtomicBool,
-        calls_after_done: AtomicUsize,
+        worker_exited: Arc<AtomicBool>,
+        exit_wait_timed_out: AtomicBool,
+        stopped_after_result: AtomicBool,
         saw_cancelled: AtomicBool,
         cancel_timed_out: AtomicBool,
         deadline: Instant,
@@ -1986,6 +2004,11 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
                     ProbeOutput::Cancelled
                 }
                 Mode::LateResult => {
+                    // The worker publishes its result only after `run` returns. Its thread
+                    // exiting is the one signal the result is already in the reader's channel.
+                    WORKER_EXIT.with(|slot| {
+                        *slot.borrow_mut() = Some(ExitSignal(Arc::clone(&self.worker_exited)));
+                    });
                     self.worker_done.store(true, Ordering::SeqCst);
                     ProbeOutput::Success {
                         stdout: b"late\tshould not commit after stop\n".to_vec(),
@@ -1999,15 +2022,22 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
                 self.deadline_hit.store(true, Ordering::SeqCst);
                 return true;
             }
-            // The reader polls this at each pass head and again, after it has drained a completed
-            // probe result, immediately before the commit. Counting from the worker's return, the
-            // second poll is the drain-time poll when the first pass head already saw the result,
-            // and the next pass head, now guaranteed to find the result, otherwise. Either way the
-            // room is stopped after the result is in hand and before `Reader::commit` runs, so
-            // only the commit transaction's lease check can refuse the late write.
+            // The worker publishes after `run` returns, so a poll count from the return cannot say
+            // whether the reader has the result yet. Hold the first poll that follows the return
+            // until the worker thread has exited: the result is then in the channel whether that
+            // poll is a pass head or the drain-time check. Stopping the room there leaves the
+            // reader's next step to be the drain and its commit, so only the commit
+            // transaction's lease check can refuse the late write.
             if self.mode == Mode::LateResult && self.worker_done.load(Ordering::SeqCst) {
-                let poll = self.calls_after_done.fetch_add(1, Ordering::SeqCst) + 1;
-                if poll == 2 {
+                let wait_until = Instant::now() + Duration::from_secs(5);
+                while !self.worker_exited.load(Ordering::SeqCst) {
+                    if Instant::now() >= wait_until {
+                        self.exit_wait_timed_out.store(true, Ordering::SeqCst);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                if !self.stopped_after_result.swap(true, Ordering::SeqCst) {
                     self.stop_room();
                 }
             }
@@ -2030,7 +2060,9 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
             mode,
             passes: AtomicUsize::new(0),
             worker_done: AtomicBool::new(false),
-            calls_after_done: AtomicUsize::new(0),
+            worker_exited: Arc::new(AtomicBool::new(false)),
+            exit_wait_timed_out: AtomicBool::new(false),
+            stopped_after_result: AtomicBool::new(false),
             saw_cancelled: AtomicBool::new(false),
             cancel_timed_out: AtomicBool::new(false),
             deadline: Instant::now() + FIXTURE_DEADLINE,
@@ -2083,8 +2115,12 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
             }
             Mode::LateResult => {
                 assert!(
-                    runner.calls_after_done.load(Ordering::SeqCst) >= 2,
-                    "the room was never stopped between the late result and its commit"
+                    !runner.exit_wait_timed_out.load(Ordering::SeqCst),
+                    "the probe worker never published its late result"
+                );
+                assert!(
+                    runner.stopped_after_result.load(Ordering::SeqCst),
+                    "the room was never stopped after the late result was published"
                 );
                 assert!(!runner.saw_cancelled.load(Ordering::SeqCst));
             }
