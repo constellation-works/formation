@@ -2,9 +2,9 @@
 title: Formation — Commitments decisions
 owner: claude
 created_date: 2026-12-16
-updated_date: 2026-12-16
+updated_date: 2026-12-19
 last_validated: 2026-12-16
-status: Draft
+status: Deprecated
 feature: commitments
 doc_role: decisions
 type: design

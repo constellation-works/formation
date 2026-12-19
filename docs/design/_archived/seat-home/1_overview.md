@@ -2,9 +2,9 @@
 title: Formation — Seat home
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-08
+updated_date: 2026-12-19
 last_validated: 2026-12-08
-status: Accepted
+status: Deprecated
 feature: seat-home
 doc_role: overview
 stage: designing
@@ -19,6 +19,8 @@ related_artifacts: []
 
 # Formation — Seat home
 
+Won't build: Formation is in maintenance mode (admiral, 2026-12-19).
+
 A **seat home** is the folder a seat's session is launched in: one per rank per workspace, kept from shift to shift. It holds the host's own configuration for that seat: which commands run without a prompt, which MCP servers it has, and its role instructions with the house rules written in. The operator renders every home from the house catalog with one terminal command. No session writes a home.
 
 The operator asked for this design and approved it on 2026-12-08. Nothing here is built.
@@ -27,7 +29,7 @@ The operator asked for this design and approved it on 2026-12-08. Nothing here i
 
 ## 1. Motivation
 
-A grant records who may decide. It changes nothing on the host ([authority reference](../../../plugin/skills/formation/references/authority.md)). The host's permission settings are a second record of the same thing, kept by hand in files that every seat in a checkout shares.
+A grant records who may decide. It changes nothing on the host ([authority reference](../../../../plugin/skills/formation/references/authority.md)). The host's permission settings are a second record of the same thing, kept by hand in files that every seat in a checkout shares.
 
 | Observed on 2026-12-08, in one shift | Cause |
 | --- | --- |
@@ -48,7 +50,7 @@ On 2026-11-23 the operator chose to allow or run each refused command himself an
 | Server | A house catalog record: one MCP server definition, for the ranks that get it |
 | Home apply | The operator's terminal command that renders every home from the catalog. It prints the changes and writes only with `--confirm` |
 | Home check | A read-only command any seat may run. It reports each home as `current`, `stale`, `drifted` or `missing` |
-| Seat folder | A different thing, already built: the seat's own files for one room ([seat folder](../seat-folder/1_overview.md)). The seat writes it. Formation writes the home |
+| Seat folder | A different thing, already built: the seat's own files for one room ([seat folder](../../seat-folder/1_overview.md)). The seat writes it. Formation writes the home |
 
 ## 3. At a Glance
 

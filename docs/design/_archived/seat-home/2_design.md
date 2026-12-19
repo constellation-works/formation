@@ -2,9 +2,9 @@
 title: Formation — Seat home design
 owner: claude
 created_date: 2026-12-08
-updated_date: 2026-12-10
+updated_date: 2026-12-19
 last_validated: 2026-12-08
-status: Accepted
+status: Deprecated
 feature: seat-home
 doc_role: design
 type: design
@@ -19,7 +19,7 @@ related_artifacts: []
 
 [Overview](1_overview.md) · [Decisions](4_decisions.md)
 
-The operator approved this design on 2026-12-08. Nothing in it is built. Each section answers one question, gives one recommendation and says what was passed over. It extends the house catalog of the [rule catalog](../rule-catalog/2_design.md) and the grants of [delegated authority](../delegated-authority/2_design.md).
+The operator approved this design on 2026-12-08. Nothing in it is built. Each section answers one question, gives one recommendation and says what was passed over. It extends the house catalog of the [rule catalog](../../rule-catalog/2_design.md) and the grants of [delegated authority](../../delegated-authority/2_design.md).
 
 Facts about the two providers are from their public documentation, read on 2026-12-08. None was confirmed by a run. Each one the design depends on is listed in [§11 stage 0](#11-build) as something the trial checks.
 
@@ -135,14 +135,14 @@ A version 2 catalog still loads. `homes`, `permits` and `servers` are new in ver
 
 ## 4. What Formation writes
 
-Every file below is written only by `home apply`, whole, with owner-only modes and no symlink followed ([STD-05](../../standards/STD-05-security-boundaries/STD-05.md) R7, R8).
+Every file below is written only by `home apply`, whole, with owner-only modes and no symlink followed ([STD-05](../../../standards/STD-05-security-boundaries/STD-05.md) R7, R8).
 
 | File in a home | Content | Read by |
 | --- | --- | --- |
 | `.claude/settings.json` | `permissions.allow` from the home's permits and `permissions.additionalDirectories` from its `dirs`. No other key | Claude Code |
 | `.mcp.json` | The home's servers | Claude Code |
 | `AGENTS.md` | The generated role instructions (§6) | Both |
-| `CLAUDE.md` | One line importing `AGENTS.md` ([STD-11](../../standards/STD-11-agent-context/STD-11.md) R20) | Claude Code |
+| `CLAUDE.md` | One line importing `AGENTS.md` ([STD-11](../../../standards/STD-11-agent-context/STD-11.md) R20) | Claude Code |
 | `.codex/rules/formation.rules` | One allow rule per command prefix | Codex |
 | `.codex/config.toml` | The home's servers, and no other table | Codex |
 
@@ -170,11 +170,11 @@ formation home check [--room <room>] [--catalog <path>] [--seat <seat>] [--json]
 **`home apply` is the operator's.** He runs it from a terminal after a catalog change, not at every start: nothing a home holds depends on the day.
 
 - It validates the catalog with the refusals of `house check`.
-- Without `--confirm` it prints, per home and file, each line it would add and remove, and writes nothing ([STD-01](../../standards/STD-01-cli-surface/STD-01.md) R5).
+- Without `--confirm` it prints, per home and file, each line it would add and remove, and writes nothing ([STD-01](../../../standards/STD-01-cli-surface/STD-01.md) R5).
 - With `--confirm` it writes each file and the receipt. Applying the same catalog again changes nothing and says so.
 - A generated file that was changed outside Formation is shown with its foreign lines as removals, and `--confirm` replaces it.
 - A permit removed from the catalog leaves the file at the next apply. A home removed from `homes` loses its generated files. The folder and everything else in it stay.
-- It refuses to run inside a provider session (`home_apply_in_session`). That is an accident guard, not a boundary ([STD-05](../../standards/STD-05-security-boundaries/STD-05.md) R5): a session that clears its variables passes it.
+- It refuses to run inside a provider session (`home_apply_in_session`). That is an accident guard, not a boundary ([STD-05](../../../standards/STD-05-security-boundaries/STD-05.md) R5): a session that clears its variables passes it.
 
 **`home check` is read-only and any seat may run it.** It renders the catalog (the one loaded in the room, or a file). For each home it compares the rendering with the files on disk and with the digests the receipt holds for the last apply, and gives one state:
 
@@ -218,7 +218,7 @@ Before working in a checkout, read its own instruction file: `<dir>/AGENTS.md`.
 
 - **What goes in.** The standing rules that bind the rank in the workspace, as `rule list` resolves them, with each id. For a home under `all`, the rules are grouped by workspace as the list shows them. Nothing else: the role file is the skill's and arrives by the seat card.
 - **What stays out.** Day rules, and rules addressed to one seat by name. The file does not carry them, so the seat reads them by `rule list`, at its first turn and after each compaction or refresh (the first-turn step below). A rule of either kind recorded before the seat is staffed produces no change mail, so the list is the only way the seat learns it.
-- **Size.** The budget is the aggregate one provider loads from the home ([STD-11](../../standards/STD-11-agent-context/STD-11.md) R25): the rendered `AGENTS.md` bytes plus that provider's import file bytes (`CLAUDE.md`, and any second-provider import file), including any managed blocks in both. Each provider aggregate is at most 8,000 bytes. Apply refuses a rendering over the budget and names the rank and the provider (`home_instructions_over_budget`). Nothing is cut to fit.
+- **Size.** The budget is the aggregate one provider loads from the home ([STD-11](../../../standards/STD-11-agent-context/STD-11.md) R25): the rendered `AGENTS.md` bytes plus that provider's import file bytes (`CLAUDE.md`, and any second-provider import file), including any managed blocks in both. Each provider aggregate is at most 8,000 bytes. Apply refuses a rendering over the budget and names the rank and the provider (`home_instructions_over_budget`). Nothing is cut to fit.
 - **Freshness.** A catalog change that alters a file of this home makes it `stale`, and the seat is not started there until the operator applies. A change that alters only another home, or a field no file renders, leaves a `current` home `current` (§5). Within a shift, a changed rule reaches the seat by mail, as for any rule, once change mail for rules is built (rule-catalog §11, stage 2). Until then it reaches the seat by the next `rule list` the seat runs.
 - **The first-turn step.** A seat in a `current` home keeps the listing its role file gives it. At its first turn and after every compaction or refresh it runs `formation rule list --seat <seat>`, and its card's `rules:` line keeps that command and the count. The instruction file gives the seat its standing rules; it does not replace the list, which also carries the day rules and the rules naming the seat. Dropping the standing rules from the list needs both prerequisites verified: the instruction file carries every standing rule the list shows, and change mail reaches the seat for each rule that changes. Only then may the list narrow, which is stage 2's work and is not designed here. Until both are verified, the list runs in full.
 
@@ -247,7 +247,7 @@ What a home does accumulate is the provider's own, by launch folder: the seat's 
 
 ## 8. How a seat's permissions could widen
 
-Every session on the host runs as the operator, so no file is beyond a session's reach ([STD-05](../../standards/STD-05-security-boundaries/STD-05.md) R1). The design removes every sanctioned way and makes the remaining one visible.
+Every session on the host runs as the operator, so no file is beyond a session's reach ([STD-05](../../../standards/STD-05-security-boundaries/STD-05.md) R1). The design removes every sanctioned way and makes the remaining one visible.
 
 | Way | What stops or shows it |
 | --- | --- |
