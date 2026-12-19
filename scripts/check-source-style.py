@@ -2,7 +2,7 @@
 """The STD-12 source-style checks that stable rustfmt cannot make.
 
 Run through scripts/check-source-style.sh (R12, R13, R16, R19, R21, R22, R26, R27) and
-scripts/check-singular-names.sh (R1); each passes its mode as the first
+python3 -I scripts/check-source-style.py names (R1); each passes its mode as the first
 argument. Every tracked or new `.rs` file is read, apart from a file whose
 leading comment block says `@generated`, which STD-12 exempts. Each breach is
 printed as file:line: rule: message, and any breach exits 1.
@@ -851,9 +851,9 @@ def plural(name):
     return name.endswith("s") and name not in ALLOWED_SINGULARS
 
 
-def check_names(paths, report):
+def check_names(sources, report):
     seen = set()
-    for path in paths:
+    for path, lines, _ in sources:
         root = crate_root(path)
         if root is None:
             continue
@@ -871,8 +871,6 @@ def check_names(paths, report):
             if index > 0 and not is_file and name == "tests" and parts[0] == "src":
                 continue
             report(shown, 0, "R1", "name it in the singular")
-        with open(path, encoding="utf-8") as handle:
-            lines, _ = lex(handle.read())
         for row, line in enumerate(lines):
             head = strip_attributes(line.code_text)
             declared = MOD_HEAD.match(head)
@@ -924,7 +922,7 @@ def main():
         sources.append((path, lines, literals))
 
     if mode == "names":
-        check_names([path for path, _, _ in sources], report)
+        check_names(sources, report)
         label = "singular-names"
         rules = "R1"
     else:

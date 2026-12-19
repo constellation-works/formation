@@ -10,7 +10,9 @@ use crate::{Env, composition};
 pub(crate) enum RoomAccess<'a> {
     None,
     Join(&'a str),
-    Existing,
+    /// An existing room whose caller must be a session bound to a joined seat. Its refusal
+    /// names no `--as`, for a command that takes none.
+    ExistingSession,
     /// An existing room whose caller may also be the admiral.
     Member,
     OptionalSeat,
@@ -54,31 +56,17 @@ pub(crate) fn exec<A: App, R>(
         return finish(Err(error));
     }
     let mail = match A::room_access(&cmd) {
-        RoomAccess::None => None,
-        RoomAccess::Join(seat) => match composition::compose_join(env, seat) {
-            Ok(ctx) => Some(ctx),
-            Err(error) => return finish(Err(error)),
-        },
-        RoomAccess::Existing => match composition::compose_existing(env, false) {
-            Ok(ctx) => Some(ctx),
-            Err(error) => return finish(Err(error)),
-        },
-        RoomAccess::Member => match composition::compose_existing(env, true) {
-            Ok(ctx) => Some(ctx),
-            Err(error) => return finish(Err(error)),
-        },
-        RoomAccess::OptionalSeat => match composition::compose_optional_seat(env) {
-            Ok(ctx) => Some(ctx),
-            Err(error) => return finish(Err(error)),
-        },
-        RoomAccess::OptionalMember => match composition::compose_optional_member(env) {
-            Ok(ctx) => Some(ctx),
-            Err(error) => return finish(Err(error)),
-        },
-        RoomAccess::Hook(session) => match composition::compose_hook(env, session) {
-            Ok(ctx) => ctx,
-            Err(error) => return finish(Err(error)),
-        },
+        RoomAccess::None => Ok(None),
+        RoomAccess::Join(seat) => composition::compose_join(env, seat).map(Some),
+        RoomAccess::ExistingSession => composition::compose_existing_session(env).map(Some),
+        RoomAccess::Member => composition::compose_existing(env, true).map(Some),
+        RoomAccess::OptionalSeat => composition::compose_optional_seat(env).map(Some),
+        RoomAccess::OptionalMember => composition::compose_optional_member(env).map(Some),
+        RoomAccess::Hook(session) => composition::compose_hook(env, session),
+    };
+    let mail = match mail {
+        Ok(mail) => mail,
+        Err(error) => return finish(Err(error)),
     };
     let ctx = Ctx {
         env,

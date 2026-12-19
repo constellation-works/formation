@@ -4,7 +4,7 @@ summary: How to run a first shift, from the setup it needs to the one line you t
 reader: someone who has installed Formation and has never run a shift
 question: how do I run my first shift?
 created_date: 2026-12-10
-updated_date: 2026-12-14
+updated_date: 2026-12-16
 ---
 
 # Your first shift
@@ -57,7 +57,7 @@ The chief or a captain starts these, most of them when the work calls for them. 
 | Sentry (`<workspace>-1-sentry`) | Watches CI and the task board and tells the seat above it only what is new | A workspace needs watching but little clearing |
 | Advisor (`0-advisor-<n>`) | Advises the chief on design, standards and rules for the shift | You want a second opinion on how the shift itself should work |
 | Aide (`0-aide`) | Briefs you, relays your quoted words to the right captain and keeps the Scribe record on instruction | Always: the chief starts one with the shift, so your questions stay off the chief |
-| Specialist (`1-spec-<subject>`) | Answers questions on one subject you name, and never acts | Seats keep asking about one subject that takes a lot of context to load |
+| Specialist (`1-spec-<subject>`) | Answers questions on one subject you name. It advises, and settles a request only when a grant covers it | Seats keep asking about one subject that takes a lot of context to load |
 
 ### Solo, duo, trio and squad
 

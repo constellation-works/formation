@@ -25,15 +25,15 @@ const MAX_CHECKSUM_BYTES = 16 * 1024;
 const MANIFEST = 'formation-checksums.txt';
 // Keep this trust anchor in sync with release-signing.pub.
 const RELEASE_KEY = `-----BEGIN PUBLIC KEY-----
-MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAsJLQ0v9H+bxoOkUweHnQ
-Ytrc6BwxUKEi2VtURhRPkJE1NV4vB0lFU3E21O9gyzDLIDGh7K3xQxZBzYQuyHAY
-ejIQJcUslyw36ijD9EgTGCH1BKh7ChI8EcPaZ+xdzzdeX5M+MmGviSBaX3Lb63jB
-+IOP25aH4igo9oejPjPIUomKHjpImJhES9I2iABTs/TFqSJZYhLnoP5wUfQwqKRm
-IeyzXX4ddTay8EKR6Op50o6GvkfwsCBy9k8zlZaQKZa5VYj+VvmP4bddwI2qkZ7f
-WFv2DGzx0Mkh7HJhc6Oz5wP/KxbOhATbUcsHjhk4XXnWkiP5I0eLSF54I7IXrOWR
-LnI8p14fppLsztdiZGewSorVHYXh5KdJiINWHHo/kUsQig7IbRv7Pd8EO6ERxeiD
-PzJso+pj8W4mTRiK5U8K2NK9fOfXWDh7I6Q0Ek5C4KeZOhotDflj1pKNC2biZOMb
-Z2L0TXKCEmh3LnSMCW52Vp0bF5G22dbdKaad90GMmwylAgMBAAE=
+MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAoVIRPEj4rzgBViTkdNhD
+iUWbU+0sgVPb0vXyqZcSAO59ZU2HMgc0Hc4wPt2MZJbK48FUkV/nFWxp4DXTji8b
+u0zLtCxWyu0Bpu67zRZkEJqpxot3H+lA9Q6KgKKG2Tp9qGSl5PgfxIXuf3zSKbMC
+8UHbMrwH4FfjdFidoNsdNh/nReUuynk4twZGv6HY75Oyj2i407YIJrosdGYJ3/gr
+LVTOYtUex5krgAnkb2msUagyPw2FWf4fHU+FH9LfOhwjaQBtHfP21gmWAy8xZjS1
+mksa0Qbi1UuZCjDbhLkpYNdHWcj+oQmOXA2U5uYo7wPPDeE3fK0BD2posd2UlFiF
+bI63vg/INyR4K9mS99dem3aYoE0WoclXTaXDoLcQlwYCZeWFjW67aJgJ3BsduBJX
+xLDqhOWA8WJSRp8lq0numb51RgEGWguHHYgYy4vA/dOrkVj77Cdwfx+9EbVOJoCc
+DVb8xb/uo3Tz6OsmXwvcX0N6/ydw2SCRztTxlQemoqj5AgMBAAE=
 -----END PUBLIC KEY-----
 `;
 const RETRY_DELAYS_MS = [4000, 8000, 16000];
@@ -207,7 +207,12 @@ async function install({
   }, signature)) {
     throw new Error(`invalid release checksum signature for ${version}`);
   }
-  const expected = parseChecksum(manifest.toString('utf8'), asset);
+  const text = manifest.toString('utf8');
+  const [header, ...rows] = text.split('\n');
+  if (header !== '# release ' + version || rows.some(row => row.startsWith('# release '))) {
+    throw new Error('invalid signed release identity for ' + version);
+  }
+  const expected = parseChecksum(text, asset);
 
   let binary;
   try {

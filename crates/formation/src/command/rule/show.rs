@@ -21,6 +21,9 @@ pub(super) struct Show {
     /// Print a JSON document.
     #[arg(long)]
     json: bool,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(env: &Env, args: Show) -> ExitCode {
@@ -30,7 +33,7 @@ pub(super) fn run(env: &Env, args: Show) -> ExitCode {
         grant::Command::ShowRule { id: args.id },
         |result| match result {
             Ok(grant::Outcome::RuleShown(rule)) => output::rule_show(&rule, mode),
-            Ok(out) => output::grant_write(&out),
+            Ok(out) => output::grant_write(&out, mode),
             Err(error) => output::grant_refusal(&error, mode),
         },
     )

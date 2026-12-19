@@ -29,7 +29,14 @@ For authorized headless work, resolve the model named for the seat to an availab
 - For shared watches, join the room (`formation mail join`); an attention-owning Codex captain registers `attention` and `ci` via `formation watch add` and starts `formation watch run` in a background shell, while other captains join as standbys. The reader persists watch mail before queueing a wake (`codex queue`), and `UserPromptSubmit`/`Stop` deliver it on the next turn.
 - Inspect reader/standby state and failures with `formation watch list [--json]` (`live`, `none`, `stopped`; `read failed` on probe error). If all readers end with the session or shell without `formation watch stop`, affected seats receive a one-time `watch: nothing has read...` hook notice; start `formation watch run` again. Use `formation watch check -- <command>` to dry-run a probe; a background `watch wait` does not wake an idle Codex parent on exit.
 - Preserve user conversation through host compaction. If context usage or self-clear is unavailable, checkpoint on the record and continue from it. Replace a worker only after the old writer has stood down. For a desktop handoff, use the host’s supported user-authorized chat operation. Keep its visible chat distinct from any replacement child.
-- At close, finish or hand back work, collect child evidence, run `formation watch stop` on a full shift close (or pause/remove only the closing unit’s watches on a single-unit close), and end any remaining wait. Interrupt only a worker whose stop is authorized and whose running work is accounted for. Report which chats remain open. Desktop archiving requires the applicable admiral instruction and host support. A completed subagent has no sidebar chat to archive.
+- At close, finish or hand back work and collect child evidence. End any
+  remaining wait. Interrupt only a worker whose stop is authorized and whose
+  running work is accounted for. Report which chats remain open. Desktop
+  archiving requires the applicable admiral instruction and host support. A
+  completed subagent has no sidebar chat to archive.
+- On a full shift close, run `formation watch stop`, then remove each watch with
+  `formation watch remove <name> --to <seat>` before `formation roster close`.
+- On a single-unit close, pause or remove only that unit’s watches.
 
 ## Announce a blocking request
 

@@ -53,6 +53,12 @@ impl Shift {
         support::output_with_input(&mut cmd, self.0.path(), input)
     }
 
+    fn human(&self, session: Option<&str>, args: &[&str], input: &[u8]) -> Output {
+        let mut cmd = self.command(session);
+        cmd.env("FORMATION_FORMAT", "human").args(args);
+        support::output_with_input(&mut cmd, self.0.path(), input)
+    }
+
     fn ok(&self, session: Option<&str>, args: &[&str], input: &[u8]) -> Value {
         let out = self.run(session, args, input);
         assert!(out.status.success(), "{args:?}: {out:?}");
@@ -66,6 +72,29 @@ impl Shift {
         let error: Value = serde_json::from_slice(&out.stderr).unwrap();
         assert_eq!(error["code"], code, "{args:?}: {error}");
         out
+    }
+
+    fn audit(&self) -> Vec<Value> {
+        let mut command = self.0.command("python3");
+        command
+            .args([
+                "-c",
+                "import sqlite3 as s,sys,json; print(json.dumps([json.loads(r[0]) for r in \
+                 s.connect(sys.argv[1]).execute('SELECT event FROM audit ORDER BY seq')]))",
+            ])
+            .arg(self.0.path().join("rooms/trial/inbox.sqlite3"));
+        let out = support::output_with_input(&mut command, self.0.path(), b"");
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    fn assert_close_audit_failure(&self, before: usize, expected: &str) {
+        let events = self.audit();
+        assert_eq!(events.len(), before + 1, "{events:?}");
+        let event = events.last().unwrap();
+        assert_eq!(event["command"], "roster close");
+        assert_eq!(event["status"], "failure");
+        assert_eq!(event["error_code"], expected);
     }
 
     /// Run `args` as the admiral: a terminal call with no session and no seat named.
@@ -226,6 +255,63 @@ fn kept_shift() -> Shift {
 }
 
 #[test]
+fn roster_views_show_every_assigned_workspace() {
+    let shift = Shift::new();
+    let mut version_two = roster();
+    version_two["seats"][1]["workspace"] = json!("orbit");
+    version_two["seats"][1]["workspaces"] = json!(["orbit", "scribe"]);
+    let applied = shift.apply(Some(CHIEF), "trial", &version_two);
+    assert!(applied.status.success(), "{applied:?}");
+
+    let shown = shift.ok(None, &["roster", "show", "trial", "--json"], b"");
+    let captain = shown["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seat| seat["name"] == "captain")
+        .unwrap();
+    assert_eq!(captain["workspace"], "orbit");
+    assert_eq!(captain["workspaces"], json!(["orbit", "scribe"]));
+    let text = shift.human(None, &["roster", "show", "trial"], b"");
+    assert!(text.status.success(), "{text:?}");
+    assert!(
+        String::from_utf8(text.stdout)
+            .unwrap()
+            .contains("orbit, scribe")
+    );
+    let listed = shift.ok(None, &["roster", "list", "--json"], b"");
+    let trial = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|room| room["room"] == "trial")
+        .unwrap();
+    assert_eq!(trial["workspaces"], json!(["orbit", "scribe"]));
+
+    let mut version_three = version_two;
+    version_three["version"] = json!(3);
+    version_three["seats"][1]["workspaces"] = json!(["scribe", "orbit", "canon"]);
+    let applied = shift.apply(Some(CHIEF), "trial", &version_three);
+    assert!(applied.status.success(), "{applied:?}");
+    let shown = shift.ok(None, &["roster", "show", "trial", "--json"], b"");
+    let captain = shown["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seat| seat["name"] == "captain")
+        .unwrap();
+    assert_eq!(captain["workspaces"], json!(["orbit", "scribe", "canon"]));
+    let listed = shift.ok(None, &["roster", "list", "--json"], b"");
+    let trial = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|room| room["room"] == "trial")
+        .unwrap();
+    assert_eq!(trial["workspaces"], json!(["canon", "orbit", "scribe"]));
+}
+
+#[test]
 fn house_load_and_grant_revoke_need_the_opening_chief_or_the_admiral() {
     let shift = kept_shift();
     let first = catalog("Keep scratch files in the workspace.");
@@ -311,6 +397,33 @@ fn a_roster_replacement_needs_the_opening_chief_once_the_first_is_applied() {
     let admiral_bytes = serde_json::to_vec(&admiral_changed).unwrap();
     shift.admiral(&apply, &admiral_bytes);
     assert_ne!(shift.room_view("trial"), replaced);
+    assert_eq!(shift.room_view("trial").0["applied_by"], "admiral");
+    let text = shift.human(None, &["roster", "show", "trial"], b"");
+    assert!(text.status.success(), "{text:?}");
+    assert!(
+        String::from_utf8(text.stdout)
+            .unwrap()
+            .contains(" by admiral")
+    );
+    // The sole chief still keeps a room after the admiral replaces its roster.
+    shift.ok(Some(CHIEF), &apply, &bytes);
+}
+
+#[test]
+fn terminal_admiral_is_recorded_when_first_applying_a_roster() {
+    let shift = Shift::new();
+    let bytes = serde_json::to_vec(&roster()).unwrap();
+    let apply = ["roster", "apply", "--room", "trial", "--json"];
+    shift.admiral(&apply, &bytes);
+    assert_eq!(shift.room_view("trial").0["applied_by"], "admiral");
+    let text = shift.human(None, &["roster", "show", "trial"], b"");
+    assert!(text.status.success(), "{text:?}");
+    assert!(
+        String::from_utf8(text.stdout)
+            .unwrap()
+            .contains(" by admiral")
+    );
+    shift.ok(Some(CHIEF), &apply, &bytes);
 }
 
 #[test]
@@ -345,8 +458,12 @@ fn roster_close_is_kept_by_the_opening_chief() {
     let close = ["roster", "close", "--room", "trial", "--json"];
     let status = || shift.ok(None, &["roster", "show", "trial", "--json"], b"")["status"].clone();
 
+    let audit_count = shift.audit().len();
     shift.refused(Some(CAPTAIN), &close, b"", REFUSED);
+    shift.assert_close_audit_failure(audit_count, REFUSED);
+    let audit_count = shift.audit().len();
     shift.refused(None, &close, b"", "seat_required");
+    shift.assert_close_audit_failure(audit_count, "seat_required");
     assert_eq!(status(), "active");
 
     let closed = shift.ok(Some(CHIEF), &close, b"");

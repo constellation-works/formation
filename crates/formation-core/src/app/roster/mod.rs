@@ -6,7 +6,8 @@ mod rule;
 
 use cw_base::Kind;
 use formation_store::Tx;
-use formation_store::contract::AuditInput;
+use formation_store::contract::{ADMIRAL, AuditInput};
+use std::collections::{HashMap, HashSet};
 
 use crate::Env;
 use crate::app::procedure::reload;
@@ -56,8 +57,10 @@ pub struct ViewSeat {
     pub name: String,
     /// Rank.
     pub role: String,
-    /// Workspace.
+    /// Primary workspace.
     pub workspace: Option<String>,
+    /// Ordered, deduplicated workspaces assigned to the seat.
+    pub workspaces: Vec<String>,
     /// Reporting parent.
     pub reports_to: Option<String>,
     /// Model.
@@ -112,26 +115,14 @@ impl App for Roster {
 
     fn audit(cmd: &Command) -> Option<AuditAction> {
         match cmd {
-            Command::Check(_)
-            | Command::Show
-            | Command::List(_)
-            | Command::Close
-            | Command::CloseIncomplete(_) => None,
+            Command::Close | Command::CloseIncomplete(_) => {
+                Some(AuditAction::new("roster close", []))
+            }
+            Command::Check(_) | Command::Show | Command::List(_) => None,
             Command::Apply(_) => Some(AuditAction::new(
                 "roster apply",
                 [("roster", AuditInput::Redacted)],
             )),
-        }
-    }
-
-    fn admiral_audit(cmd: &Command) -> Option<AuditAction> {
-        match cmd {
-            Command::Close | Command::CloseIncomplete(_) => {
-                Some(AuditAction::new("roster close", []))
-            }
-            Command::Check(_) | Command::Apply(_) | Command::Show | Command::List(_) => {
-                Self::audit(cmd)
-            }
         }
     }
 
@@ -190,22 +181,56 @@ fn apply(ctx: &Ctx<'_>, bytes: &[u8]) -> Result<Summary, cw_base::Error> {
         let now = (ctx.clock)().unix_timestamp();
         let before = reload::plans(tx, &current)?;
         tx.roster().apply(&roster, now, seat.as_deref())?;
-        reload::changes(
+        let notices = reload::changes(
             tx,
             &before,
             &tx.roster().seats()?,
             seat.as_deref().unwrap_or("roster"),
             now,
         )?;
+        let sender = seat.as_deref().unwrap_or(ADMIRAL);
+        let terminal = matches!(mail.caller, Caller::Admiral);
+        notify_joined(tx, sender, terminal, &notices, now)?;
         Ok(summary)
     })
+}
+
+/// Mail each joined seat whose procedure duties the roster change altered.
+fn notify_joined(
+    tx: &Tx<'_>,
+    sender: &str,
+    terminal: bool,
+    notices: &HashMap<String, String>,
+    now: i64,
+) -> Result<(), cw_base::Error> {
+    if notices.is_empty() {
+        return Ok(());
+    }
+    let joined: HashSet<String> = tx.seats().all_names()?.into_iter().collect();
+    let mut recipients: Vec<_> = notices
+        .keys()
+        .filter(|name| joined.contains(*name))
+        .collect();
+    recipients.sort();
+    let mut next_seq = tx.messages().next_receipt()?;
+    for name in recipients {
+        let id = runtime::reserve_envelope_id(tx, sender, &mut next_seq, "roster-apply")?;
+        let receipt = tx
+            .messages()
+            .insert(sender, name, &id, &notices[name], now)?;
+        if terminal {
+            tx.messages().mark_terminal(receipt)?;
+        }
+    }
+    Ok(())
 }
 
 fn caller_seat(tx: &Tx<'_>, caller: &Caller) -> Result<Option<String>, cw_base::Error> {
     match caller {
         Caller::Session(id) => tx.seats().by_session(id),
         Caller::Explicit(name) if !name.is_empty() => Ok(Some(name.clone())),
-        Caller::Join { .. } | Caller::Explicit(_) | Caller::None | Caller::Admiral => Ok(None),
+        Caller::Admiral => Ok(Some(ADMIRAL.to_owned())),
+        Caller::Join { .. } | Caller::Explicit(_) | Caller::None => Ok(None),
     }
 }
 
@@ -214,7 +239,11 @@ fn roster_error(error: Error) -> cw_base::Error {
         Error::UnknownParent => "unknown_parent",
         Error::ParentCycle => "roster_cycle",
         Error::ReservedSeat => "reserved_seat",
-        Error::Decode(_) | Error::Invalid(_) => "invalid_roster",
+        Error::Decode(_)
+        | Error::Invalid(_)
+        | Error::InvalidSeatName { .. }
+        | Error::SeatNameTooLong { .. }
+        | Error::DuplicateSeat { .. } => "invalid_roster",
     };
     cw_base::Error::new(cw_base::Kind::Usage, code, error)
 }
@@ -245,6 +274,7 @@ pub(crate) fn view_snapshot(
     let seats = roster
         .into_iter()
         .map(|seat| {
+            let workspaces = seat.assigned_workspaces();
             let state = live
                 .iter()
                 .position(|item| item.name == seat.name)
@@ -253,6 +283,7 @@ pub(crate) fn view_snapshot(
                 name: seat.name,
                 role: seat.role,
                 workspace: seat.workspace,
+                workspaces,
                 reports_to: seat.reports_to,
                 model: seat.model,
                 effort: seat.effort,

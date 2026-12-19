@@ -462,6 +462,19 @@ fn subjects(wire: Vec<WireSubject>) -> Result<Vec<HouseSubject>, Error> {
     Ok(list)
 }
 
+fn resolve_catalog_holder(
+    to: &str,
+    roster: &[RosterSeat],
+) -> Result<(GrantTargetKind, String), Error> {
+    rule::resolve_holder(to, roster).map_err(|error| {
+        if error.code() == "unknown_seat" {
+            rule::refused("unknown_holder", error.to_string())
+        } else {
+            error
+        }
+    })
+}
+
 fn entries(
     wire: Vec<WireGrant>,
     known: &[ClassSpec<'_>],
@@ -483,8 +496,8 @@ fn entries(
             ));
         }
         let (target_kind, target) = match roster {
-            Some(seats) => rule::resolve_holder(&grant.to, seats)?,
-            None => match rule::resolve_holder(&grant.to, &[]) {
+            Some(seats) => resolve_catalog_holder(&grant.to, seats)?,
+            None => match resolve_catalog_holder(&grant.to, &[]) {
                 Ok(holder) => holder,
                 Err(_) if bounded_identifier(&grant.to) => {
                     (GrantTargetKind::Seat, grant.to.clone())

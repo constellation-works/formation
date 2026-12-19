@@ -1,9 +1,10 @@
 Read a paused watch again
 
-Usage: formation watch resume [OPTIONS] <NAME>
+Usage: formation watch resume [OPTIONS] <NAME> [ROOM]
 
 Arguments:
   <NAME>  Watch name
+  [ROOM]  Room name or directory path
 
 Options:
       --room <NAME|PATH>  Room name or directory path (default: $FORMATION_ROOM or session file)

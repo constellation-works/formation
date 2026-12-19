@@ -115,7 +115,7 @@ fn target(plan: &Summary, phase: Phase, index: usize) -> Target {
 }
 
 #[test]
-fn closed_legacy_room_does_not_gain_duties_from_later_catalogs() -> Test {
+fn closed_legacy_room_refuses_catalog_loads_and_stays_without_duties() -> Test {
     let root = TempRoot::new("FORMATION")?;
     let chief = Env::test_session(root.path(), "chief-session");
     join(&chief, "chief")?;
@@ -134,7 +134,10 @@ fn closed_legacy_room_does_not_gain_duties_from_later_catalogs() -> Test {
     store.write(|tx| tx.close_room(123, "chief"))?;
     let before = plan(&chief, "cap")?;
     assert_eq!(before.start.total, 0);
-    load(&chief, &catalog())?;
+    assert_eq!(
+        load(&chief, &catalog()).err().map(|error| error.code()),
+        Some("room_closed")
+    );
     for name in ["cap", "away"] {
         let summary = plan(&chief, name)?;
         for phase in [&summary.start, &summary.close] {
@@ -146,11 +149,14 @@ fn closed_legacy_room_does_not_gain_duties_from_later_catalogs() -> Test {
     }
     let mut replacement = catalog();
     replacement["procedure_steps"][0]["instructions"] = json!("Changed later");
-    load(&chief, &replacement)?;
+    assert_eq!(
+        load(&chief, &replacement).err().map(|error| error.code()),
+        Some("room_closed")
+    );
     assert_eq!(plan(&chief, "cap")?.start.total, 0);
     let snapshot = Store::open(&root.path().join("rooms/room"))?.read_strict()?;
     assert_eq!(snapshot.closure()?, Some((123, "chief".into())));
-    assert!(snapshot.procedures().catalog(1)?.is_some());
+    assert!(snapshot.procedures().catalog(1)?.is_none());
     Ok(())
 }
 
@@ -443,7 +449,10 @@ fn close_refusal_opens_phase_and_only_exact_handoff_pins_history() -> Test {
             .iter()
             .any(|item| item.status == "absent")
     );
-    assert!(load(&chief, &catalog())?.is_empty());
+    assert_eq!(
+        load(&chief, &catalog()).err().map(|error| error.code()),
+        Some("room_closed")
+    );
     let pinned = plan(&chief, "cap")?;
     assert_eq!(pinned.close.state, State::Incomplete);
     assert_eq!(pinned.close.revision, updated.close.revision);

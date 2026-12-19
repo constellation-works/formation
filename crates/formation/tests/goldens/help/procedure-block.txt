@@ -1,10 +1,13 @@
 Mark your own duty blocked with a reason. A block never satisfies the duty
 
-Usage: formation procedure block [OPTIONS] --reason <TEXT> <STEP>
+Usage: formation procedure block [OPTIONS] --reason <TEXT> <STEP> [ROOM]
 
 Arguments:
   <STEP>
           Step name, as `formation procedure list` prints it
+
+  [ROOM]
+          Room name or directory path
 
 Options:
       --phase <PHASE>

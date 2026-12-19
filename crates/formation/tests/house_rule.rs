@@ -334,6 +334,108 @@ fn house_load_replaces_all_four_and_supports_v1_and_grant_load_alias() {
 }
 
 #[test]
+fn closed_room_refuses_house_and_grant_load_without_changes_or_mail() {
+    let (root, room) = setup_room();
+    assert!(house_load(&root, &room, &catalog_v2()).status.success());
+
+    let closed = run_env(
+        &root,
+        &["roster", "close", "--room", &room],
+        None,
+        &[CHIEF_SESSION],
+    );
+    assert!(
+        closed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&closed.stderr)
+    );
+
+    let grants_before = ok_json(&root, &["grant", "list", "--room", &room, "--json"]);
+    let classes_before = ok_json(
+        &root,
+        &["grant", "list", "--room", &room, "--by", "class", "--json"],
+    );
+    let rules_before = ok_json(&root, &["rule", "list", "--room", &room, "--json"]);
+    let retired_before = ok_json(
+        &root,
+        &["rule", "list", "--room", &room, "--retired", "--json"],
+    );
+    let procedures_before = ok_json(&root, &["procedure", "list", "--room", &room, "--json"]);
+    let seats = [
+        "0-chief",
+        "orbit-capt",
+        "site-capt",
+        "docs-capt",
+        "orbit-1-sgt",
+    ];
+    let inboxes_before: Vec<_> = seats
+        .iter()
+        .map(|seat| ok_json(&root, &["mail", "inbox", "--room", &room, "--as", seat]))
+        .collect();
+
+    let mut replacement = catalog_v2();
+    replacement["classes"][0]["name"] = json!("renamed");
+    replacement["subjects"][0]["covers"] = json!("Changed subject description");
+    replacement["grants"][0]["class"] = json!("release");
+    replacement["rules"][0]["rule"] = json!("A replacement rule.");
+    let replacement = serde_json::to_vec(&replacement).unwrap();
+    let checked = run(&root, &["house", "check", "--json"], Some(&replacement));
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&checked.stdout).unwrap()["version"],
+        2
+    );
+
+    for command in ["house", "grant"] {
+        assert_eq!(
+            err_code(
+                &root,
+                &[command, "load", "--room", &room, "--as", "0-chief"],
+                Some(&replacement),
+            ),
+            "room_closed",
+            "{command} load must refuse a closed room",
+        );
+    }
+
+    assert_eq!(
+        ok_json(&root, &["grant", "list", "--room", &room, "--json"]),
+        grants_before
+    );
+    assert_eq!(
+        ok_json(
+            &root,
+            &["grant", "list", "--room", &room, "--by", "class", "--json"]
+        ),
+        classes_before
+    );
+    assert_eq!(
+        ok_json(&root, &["rule", "list", "--room", &room, "--json"]),
+        rules_before
+    );
+    assert_eq!(
+        ok_json(
+            &root,
+            &["rule", "list", "--room", &room, "--retired", "--json"]
+        ),
+        retired_before
+    );
+    assert_eq!(
+        ok_json(&root, &["procedure", "list", "--room", &room, "--json"]),
+        procedures_before
+    );
+    let inboxes_after: Vec<_> = seats
+        .iter()
+        .map(|seat| ok_json(&root, &["mail", "inbox", "--room", &room, "--as", seat]))
+        .collect();
+    assert_eq!(inboxes_after, inboxes_before);
+}
+
+#[test]
 fn partial_reload_preserves_other_sections_and_notifies_only_for_authority_changes() {
     let (root, room) = setup_room();
     let mut catalog = catalog_v2();
@@ -475,6 +577,7 @@ fn house_check_and_load_share_structural_refusals() {
     // Load a valid catalog first so we can verify every refused load leaves the room unchanged.
     assert!(house_load(&root, &room, &catalog_v2()).status.success());
     let before = ok_json(&root, &["rule", "list", "--room", &room, "--json"]);
+    let grants_before = ok_json(&root, &["grant", "list", "--room", &room, "--json"]);
 
     let long_text = "z".repeat(241);
     let over_workspaces: Vec<String> = (1..=MAX_RULE_WORKSPACES + 1)
@@ -660,7 +763,37 @@ fn house_check_and_load_share_structural_refusals() {
             ok_json(&root, &["rule", "list", "--room", &room, "--json"]),
             before
         );
+        assert_eq!(
+            ok_json(&root, &["grant", "list", "--room", &room, "--json"]),
+            grants_before
+        );
     }
+
+    let missing_holder = json!({"version": 1, "grants": [{
+        "effect": "withhold", "to": "nobody-here", "class": "direction", "source": "s"
+    }]});
+    let bytes = serde_json::to_vec(&missing_holder).unwrap();
+    assert!(
+        run(&root, &["house", "check"], Some(&bytes))
+            .status
+            .success()
+    );
+    assert_eq!(
+        err_code(
+            &root,
+            &["house", "load", "--room", &room, "--as", "0-chief"],
+            Some(&bytes)
+        ),
+        "unknown_holder"
+    );
+    assert_eq!(
+        ok_json(&root, &["rule", "list", "--room", &room, "--json"]),
+        before
+    );
+    assert_eq!(
+        ok_json(&root, &["grant", "list", "--room", &room, "--json"]),
+        grants_before
+    );
 
     // Oversized stdin is refused with `house_input`.
     let oversized = vec![b' '; 256 * 1024 + 1];
@@ -1448,6 +1581,10 @@ fn house_check_and_load_accept_version_three_toml_and_json() {
     assert_eq!(loaded["version"], 3);
     assert_eq!(loaded["procedure_steps"], 2);
     assert_eq!(loaded["procedures"], 2);
+    assert_eq!(loaded["replaced"], 0);
+    assert_eq!(loaded["rules_replaced"], 0);
+    assert_eq!(loaded["procedure_steps_replaced"], 0);
+    assert_eq!(loaded["procedures_replaced"], 0);
     assert_eq!(loaded["unchanged"], false);
 
     // Reloading identical JSON catalog is unchanged.
@@ -1485,4 +1622,20 @@ fn house_check_and_load_accept_version_three_toml_and_json() {
     assert!(reload.status.success());
     let reloaded: Value = serde_json::from_slice(&reload.stdout).unwrap();
     assert_eq!(reloaded["unchanged"], true);
+    assert_eq!(reloaded["replaced"], 0);
+    assert_eq!(reloaded["rules_replaced"], 0);
+    assert_eq!(reloaded["procedure_steps_replaced"], 0);
+    assert_eq!(reloaded["procedures_replaced"], 0);
+
+    // Changing the v3 procedure catalog reports both previous section lengths.
+    let mut changed_v3 = json_v3;
+    changed_v3["procedure_steps"][0]["instructions"] = json!("Inspect and report.");
+    let changed_out = house_load(&root, &room, &changed_v3);
+    assert!(changed_out.status.success());
+    let changed: Value = serde_json::from_slice(&changed_out.stdout).unwrap();
+    assert_eq!(changed["unchanged"], false);
+    assert_eq!(changed["replaced"], 0);
+    assert_eq!(changed["rules_replaced"], 0);
+    assert_eq!(changed["procedure_steps_replaced"], 2);
+    assert_eq!(changed["procedures_replaced"], 2);
 }

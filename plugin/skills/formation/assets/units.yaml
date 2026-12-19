@@ -173,4 +173,4 @@ notes:
   - Start order under a captain is sergeant, then sentry, so the sentry's first report has a reader.
   - A cross-workspace ask is an Orbit task in the workspace that must act, plus a message pointing at it.
   - "A lineup that would register an attention watch replaces a resident in that workspace; never run both. A solo may sit beside one without registering an attention watch. While a standing seat owns attention it is not replaced: solo or no unit. After the admiral pauses it and no live shift can act, the authorized lineup is the temporary owner."
-  - Attention-owning captains register attention and ci watches and start `formation watch run` in the shared room; close-out issues `formation watch stop`.
+  - Attention-owning captains register attention and ci watches and start `formation watch run` in the shared room; at full shift close, the opening chief runs `formation watch stop`, removes every watch, then runs `formation roster close`.

@@ -137,7 +137,9 @@ pub(super) fn show(ctx: &Ctx<'_>, name: &str) -> Result<Shown, Error> {
         .collect::<Vec<_>>()
         .join(", ");
     lines.room("model", Some(model));
-    lines.room("workspace", seat.workspace.clone());
+    let assigned = seat.assigned_workspaces();
+    let workspace_text = (!assigned.is_empty()).then(|| assigned.join(", "));
+    lines.room("workspace", workspace_text.clone());
     if let Some(workspace) = details.workspace {
         let repo = workspace.repo.filter(|value| !value.trim().is_empty());
         let base = workspace.base.filter(|value| !value.trim().is_empty());
@@ -222,7 +224,7 @@ pub(super) fn show(ctx: &Ctx<'_>, name: &str) -> Result<Shown, Error> {
         room: mail.room.clone(),
         seat: name.to_owned(),
         role: seat.role.clone(),
-        workspace: seat.workspace.clone(),
+        workspace: workspace_text,
         filed_at,
         filed_by,
         lines: lines.ordered(),

@@ -33,6 +33,7 @@ fn grants_from_the_terminal_use_admiral_without_self_entered_and_sessions_cannot
             "direction",
             "--workspace",
             "all",
+            "--json",
         ],
     ));
     let grant_id = added["id"].as_i64().unwrap();
@@ -68,6 +69,7 @@ fn grants_from_the_terminal_use_admiral_without_self_entered_and_sessions_cannot
             "land",
             "--workspace",
             "site",
+            "--json",
         ],
     ));
     assert_eq!(withheld["entered_by"], "admiral");
@@ -75,8 +77,10 @@ fn grants_from_the_terminal_use_admiral_without_self_entered_and_sessions_cannot
     assert_eq!(withheld["self_entered"], false);
 
     let id_text = grant_id.to_string();
-    let revoked =
-        json_of(&home.terminal_cmd(None, &["grant", "revoke", &id_text, "--room", "trial"]));
+    let revoked = json_of(&home.terminal_cmd(
+        None,
+        &["grant", "revoke", &id_text, "--room", "trial", "--json"],
+    ));
     assert_eq!(revoked["revoked"], true);
     assert_eq!(revoked["revoked_by"], "admiral");
 
@@ -143,4 +147,99 @@ fn grants_from_the_terminal_use_admiral_without_self_entered_and_sessions_cannot
         ),
         "reserved_seat",
     );
+}
+
+#[test]
+fn grant_success_output_obeys_terminal_environment_and_json_flag() {
+    for (terminal, setting, flag, human) in [
+        (true, "auto", false, true),
+        (true, "human", true, false),
+        (false, "human", false, true),
+        (false, "human", true, false),
+        (false, "json", false, false),
+        (false, "auto", false, false),
+    ] {
+        let home = Home::new();
+        home.apply_roster("trial");
+        let cases: [(&[&str], &str, &str); 4] = [
+            (
+                &[
+                    "add",
+                    "--to",
+                    "captain",
+                    "--class",
+                    "design",
+                    "--workspace",
+                    "site",
+                    "--limit",
+                    "review only",
+                ],
+                "grant 1: design to captain in site; limit: review only",
+                "effect",
+            ),
+            (
+                &[
+                    "withhold",
+                    "--to",
+                    "captain",
+                    "--class",
+                    "land",
+                    "--workspace",
+                    "site",
+                ],
+                "withhold 2: land to captain in site",
+                "effect",
+            ),
+            (
+                &[
+                    "check",
+                    "--seat",
+                    "captain",
+                    "--class",
+                    "design",
+                    "--workspace",
+                    "site",
+                ],
+                "captain may settle design in site (grant 1); limit: review only",
+                "allowed",
+            ),
+            (&["revoke", "1"], "Revoked grant 1.", "revoked"),
+        ];
+        for (args, expected, json_key) in cases {
+            let mut cmd = home.command(Some(CHIEF));
+            cmd.env("FORMATION_FORMAT", setting)
+                .args(["grant"])
+                .args(args)
+                .args(["--room", "trial"]);
+            if args[0] != "check" {
+                cmd.args(["--as", "chief"]);
+                if args[0] != "revoke" {
+                    cmd.args(["--source", "test"]);
+                }
+            }
+            if flag {
+                cmd.arg("--json");
+            }
+            let stdout = if terminal {
+                let out = support::on_terminal(cmd);
+                assert!(out.status.success(), "{}", out.stderr);
+                out.stdout
+            } else {
+                let out = support::SpawnedChild::spawn(&mut cmd)
+                    .wait_within(std::time::Duration::from_secs(10));
+                assert!(
+                    out.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                String::from_utf8(out.stdout).unwrap()
+            };
+            if human {
+                assert_eq!(stdout.trim(), expected, "{args:?}");
+            } else {
+                let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+                assert!(!value[json_key].is_null(), "{args:?}: {value}");
+            }
+        }
+    }
 }

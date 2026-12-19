@@ -51,6 +51,19 @@ fn run(args: &[&str], input: &[u8]) -> Output {
     child.wait_with_output().unwrap()
 }
 
+/// Run a help-only command without a stdin payload.
+///
+/// Help exits without reading stdin, so the child starts with stdin closed:
+/// an early exit cannot fail the collection with `BrokenPipe`. The child is
+/// owned through the panic-safe [`SpawnedChild`] guard with a wall-clock
+/// deadline (STD-03 §R18, §R22).
+fn run_help(args: &[&str]) -> Output {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.args(args);
+    SpawnedChild::spawn(&mut cmd).wait_within(support::CHILD_DEADLINE)
+}
+
 fn run_with_format(args: &[&str], input: &[u8], format: &str) -> Output {
     let root = TempRoot::new("FORMATION").unwrap();
     let mut child = root
@@ -69,7 +82,7 @@ fn run_with_format(args: &[&str], input: &[u8], format: &str) -> Output {
 #[test]
 fn help_and_roster_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
-    for (name, args) in [
+    let captures: Vec<(&str, String)> = [
         ("help/root.txt", vec!["--help"]),
         ("help/init.txt", vec!["init", "--help"]),
         ("help/update.txt", vec!["update", "--help"]),
@@ -166,15 +179,169 @@ fn help_and_roster_output() {
         ("help/request-pass.txt", vec!["request", "pass", "--help"]),
         ("help/request-list.txt", vec!["request", "list", "--help"]),
         ("help/request-show.txt", vec!["request", "show", "--help"]),
+        ("help/completions.txt", vec!["completions", "--help"]),
         ("output/roster.txt", vec!["roster", "check"]),
         ("output/roster.json", vec!["roster", "check", "--json"]),
-    ] {
+    ]
+    .into_iter()
+    .map(|(name, args)| {
         let result = run(&args, EXAMPLE);
         assert!(result.status.success(), "{:?}", result.stderr);
         assert!(result.stderr.is_empty());
-        goldens
-            .check(name, std::str::from_utf8(&result.stdout).unwrap())
-            .unwrap();
+        (name, String::from_utf8(result.stdout).unwrap())
+    })
+    .collect();
+    // Checked on these live captures, never on the stored help files: a regeneration run
+    // rewrites those one at a time, so a read here could pair a new root with an old command.
+    root_help_matches_subcommands(&captures);
+    for (name, text) in &captures {
+        goldens.check(name, text).unwrap();
+    }
+}
+
+#[test]
+fn root_help_aliases_and_usage_errors() {
+    let expected = run_help(&["--help"]);
+    assert!(expected.status.success());
+    assert!(expected.stderr.is_empty());
+    for args in [["-h"], ["help"]] {
+        let result = run_help(&args);
+        assert!(result.status.success(), "{args:?}: {:?}", result.stderr);
+        assert_eq!(result.stdout, expected.stdout, "{args:?}");
+        assert_eq!(result.stderr, expected.stderr, "{args:?}");
+    }
+
+    let bare = run_help(&[]);
+    assert_eq!(bare.status.code(), Some(2));
+    assert!(bare.stdout.is_empty());
+    assert_eq!(bare.stderr, expected.stdout);
+
+    for command in ["not-a-command", "Shift"] {
+        let result = run_help(&[command]);
+        assert_eq!(
+            result.status.code(),
+            Some(2),
+            "{command}: {:?}",
+            result.stderr
+        );
+        assert!(result.stdout.is_empty(), "{command}: {:?}", result.stdout);
+    }
+}
+
+/// Root help names each visible command and repeats that subcommand's own
+/// `--help` description, so a positional mix-up or a diverged summary fails.
+///
+/// It reads the live captures `help_and_roster_output` pins, never the stored
+/// files, which a regeneration run rewrites one at a time. Only the distinct
+/// `help help` invocation runs here, through the input-free bounded guard; the
+/// overlapping `--help` outputs are not launched again (STD-04 §R31).
+fn root_help_matches_subcommands(captures: &[(&str, String)]) {
+    const COMMANDS: [&str; 15] = [
+        "status",
+        "roster",
+        "card",
+        "procedure",
+        "mail",
+        "watch",
+        "hook",
+        "grant",
+        "house",
+        "rule",
+        "request",
+        "init",
+        "update",
+        "completions",
+        "help",
+    ];
+    let body = capture(captures, "help/root.txt")
+        .split("Options:")
+        .next()
+        .unwrap();
+    let mut entries = Vec::new();
+    for line in body.lines() {
+        let Some(rest) = line.strip_prefix("  ") else {
+            continue;
+        };
+        if rest.trim().is_empty() || rest.ends_with(':') || rest.starts_with('-') {
+            continue;
+        }
+        let mut parts = rest.splitn(2, char::is_whitespace);
+        let name = parts.next().unwrap_or("").to_owned();
+        let about = parts.next().unwrap_or("").trim().to_owned();
+        assert!(!name.is_empty() && !about.is_empty(), "{line:?}");
+        entries.push((name, about));
+    }
+    let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, COMMANDS);
+    for (name, about) in &entries {
+        let first = if name == "help" {
+            let help = run_help(&["help", "help"]);
+            assert!(help.status.success(), "{name}: {:?}", help.stderr);
+            assert!(help.stderr.is_empty(), "{name}: {:?}", help.stderr);
+            std::str::from_utf8(&help.stdout)
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_owned()
+        } else {
+            capture(captures, &format!("help/{name}.txt"))
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_owned()
+        };
+        assert_eq!(&first, about, "{name}");
+    }
+}
+
+/// The live capture `help_and_roster_output` made under `name`.
+fn capture<'a>(captures: &'a [(&str, String)], name: &str) -> &'a str {
+    captures
+        .iter()
+        .find(|(captured, _)| *captured == name)
+        .map(|(_, text)| text.as_str())
+        .unwrap()
+}
+
+/// Each shell's script names every top-level command, in the form that shell uses for one.
+#[test]
+fn completions_name_every_command_for_each_shell() {
+    const COMMANDS: [&str; 13] = [
+        "init",
+        "update",
+        "status",
+        "roster",
+        "card",
+        "mail",
+        "hook",
+        "watch",
+        "grant",
+        "house",
+        "rule",
+        "procedure",
+        "request",
+    ];
+    for shell in ["bash", "zsh", "fish"] {
+        let result = run(&["completions", shell], &[]);
+        assert!(result.status.success(), "{shell}: {:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{shell}: {:?}", result.stderr);
+        let script = std::str::from_utf8(&result.stdout).unwrap();
+        assert!(
+            script.contains(if shell == "fish" { "-l room" } else { "--room" }),
+            "{shell}: missing room option"
+        );
+        if shell == "zsh" {
+            assert!(script.contains("::room_pos -- Room name or directory path"));
+        }
+        for command in COMMANDS {
+            let form = match shell {
+                "bash" => format!("formation,{command})"),
+                "zsh" => format!("'{command}:"),
+                _ => format!("-a \"{command}\""),
+            };
+            assert!(script.contains(&form), "{shell}: no {command}");
+        }
     }
 }
 
@@ -595,6 +762,11 @@ fn invalid_drafts_fail_before_reporting_success() {
     for (pointer, replacement, diagnostic) in [
         ("/version", serde_json::json!(4), "version"),
         ("/seats/1/name", serde_json::json!("chief"), "unique"),
+        (
+            "/seats/1/name",
+            serde_json::json!("bad.name"),
+            "invalid seat name",
+        ),
         ("/seats/2/workspace", serde_json::Value::Null, "workspace"),
         ("/routes/0/to", serde_json::json!("missing"), "unknown seat"),
         ("/routes/0/to", serde_json::json!("chief"), "distinct"),
@@ -621,6 +793,47 @@ fn duplicate_workspace_ownership_fails() {
     let result = run(&["roster", "check"], &serde_json::to_vec(&roster).unwrap());
     assert_eq!(result.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&result.stderr).contains("more than one captain"));
+}
+
+#[test]
+fn overlong_seat_name_fails_roster_check() {
+    let roster = |name: &str| {
+        serde_json::json!({
+            "version": 2,
+            "seats": [
+                {"name": "0-chief", "role": "chief", "host": "headless"},
+                {"name": name, "role": "aide", "host": "headless", "reports_to": "0-chief"},
+            ],
+            "routes": [],
+        })
+    };
+    let encode = |name: &str| serde_json::to_vec(&roster(name)).unwrap();
+    assert!(
+        run(
+            &["roster", "check"],
+            &encode(&format!("x{}", "a".repeat(95)))
+        )
+        .status
+        .success()
+    );
+    let result = run(
+        &["roster", "check"],
+        &encode(&format!("x{}", "a".repeat(96))),
+    );
+    assert_eq!(result.status.code(), Some(1));
+    let human = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        human.contains("is longer than 96 bytes; shorten it to 96 bytes or fewer"),
+        "{human}"
+    );
+    assert!(!human.contains("unique"), "{human}");
+    let machine = run(
+        &["roster", "check", "--json"],
+        &encode(&format!("x{}", "a".repeat(96))),
+    );
+    assert_eq!(machine.status.code(), Some(1));
+    let machine_error: serde_json::Value = serde_json::from_slice(&machine.stderr).unwrap();
+    assert_eq!(machine_error["code"], "invalid_roster");
 }
 
 #[test]
@@ -1577,18 +1790,55 @@ fn request_output() {
             .unwrap();
     }
     let shown = run(&["request", "show", id, "--room", room], b"");
-    goldens
-        .check(
-            "output/request-show.txt",
-            &redact_short_times(&normalize(shown)),
-        )
-        .unwrap();
+    let shown = redact_short_times(&normalize(shown));
+    assert!(
+        shown.contains("settled   a, by app-captain at 00:00 (grant catalog)"),
+        "{shown}"
+    );
+    goldens.check("output/request-show.txt", &shown).unwrap();
     // With no width the list is its tab-separated rows, every field of them.
     let piped = run(&["request", "list", "--room", room], b"");
     let piped = String::from_utf8(piped.stdout).unwrap();
     assert_eq!(piped.lines().next().unwrap().split('\t').count(), 11);
     #[cfg(unix)]
     request_list_drops_optional_columns_in_order(&root, room);
+    // The settled request supplies the reopen check: the reopen runs at the end of
+    // this fixture, so the overturned text and JSON coverage needs no duplicate
+    // joins, roster apply or self-settlement (STD-04 §R31).
+    let reopened = run(
+        &[
+            "request",
+            "reopen",
+            id,
+            "--room",
+            room,
+            "--as",
+            "chief",
+            "--admiral",
+            "--json",
+        ],
+        b"",
+    );
+    assert!(reopened.status.success(), "{reopened:?}");
+    let shown = run(&["request", "show", id, "--room", room], b"");
+    let shown = redact_short_times(&normalize(shown));
+    assert!(
+        shown.contains("overturned a, by app-captain at 00:00 (grant catalog)"),
+        "{shown}"
+    );
+    goldens
+        .check("output/request-show-overturned.txt", &shown)
+        .unwrap();
+    let shown_json = run(&["request", "show", id, "--room", room, "--json"], b"");
+    let shown_json_redacted = normalize(shown_json);
+    goldens
+        .check("output/request-show-overturned.json", &shown_json_redacted)
+        .unwrap();
+    let shown_json: serde_json::Value = serde_json::from_str(&shown_json_redacted).unwrap();
+    assert_eq!(shown_json["state"], "open");
+    assert_eq!(shown_json["overturned"].as_array().unwrap().len(), 1);
+    assert_eq!(shown_json["overturned"][0]["option"], "a");
+    assert_eq!(shown_json["overturned"][0]["seat"], "app-captain");
 }
 
 /// A second request, settled under a grant with a limit, gives every optional column a value. They
@@ -1996,16 +2246,18 @@ fn roster_close_and_list_preserve_the_first_close_and_mail() {
         })
         .unwrap();
 
+    let database = rooms.join("earlier/inbox.sqlite3");
+    let audit_before_close = audit_count(&root, &database);
     let close = in_room_env(&root, cwd, &session, &["roster", "close"]);
     assert!(close.status.success(), "{close:?}");
     let close_text = String::from_utf8(close.stdout).unwrap();
     goldens
         .check("output/roster-close.txt", &redact_timestamps(&close_text))
         .unwrap();
-    let after_close = room_files(&rooms.join("earlier"));
+    let audit_after_close = audit_count(&root, &database);
+    assert_eq!(audit_after_close, audit_before_close + 1);
     let repeat = in_room(&root, cwd, &["roster", "close", "--room", "earlier"]);
     assert_eq!(repeat, close_text);
-    assert_eq!(after_close, room_files(&rooms.join("earlier")));
     let close_json = in_room(
         &root,
         cwd,
@@ -2016,6 +2268,7 @@ fn roster_close_and_list_preserve_the_first_close_and_mail() {
         .unwrap();
     let closed: serde_json::Value = serde_json::from_str(&close_json).unwrap();
     assert_eq!(closed["closed_by"], "chief");
+    assert_eq!(audit_count(&root, &database), audit_after_close);
 
     let show = in_room(&root, cwd, &["roster", "show", "earlier"]);
     assert!(
@@ -2087,7 +2340,7 @@ fn roster_close_and_list_preserve_the_first_close_and_mail() {
     );
     assert_eq!(
         list[1]["seats"],
-        serde_json::json!({"held":1,"planned":2,"joined":2})
+        serde_json::json!({"held":0,"planned":2,"joined":2})
     );
     assert_eq!(
         list[1]["last_seen"],
@@ -2304,6 +2557,24 @@ fn room_files(root: &std::path::Path) -> std::collections::BTreeMap<std::path::P
         }
     }
     files
+}
+
+fn audit_count(root: &TempRoot, database: &std::path::Path) -> usize {
+    let mut command = root.command("python3");
+    command
+        .args([
+            "-c",
+            "import sqlite3 as s,sys; print(s.connect(sys.argv[1]).execute(\
+             'SELECT COUNT(*) FROM audit').fetchone()[0])",
+        ])
+        .arg(database);
+    let output = support::output_with_input(&mut command, root.path(), b"");
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap()
 }
 
 #[cfg(unix)]
@@ -2747,9 +3018,35 @@ fn mail_log_threads_keep_links_through_filtered_envelopes() {
     );
 }
 
-/// Each `HH:MM` in `text` replaced with `00:00`, which keeps a short time's width.
+/// Every short time in `text` replaced with `00:00`: `HH:MM` for today,
+/// `MM-DD HH:MM` for another day of its year, and `YYYY-MM-DD` for another
+/// year. The date forms only replace a short stamp: `MM-DD HH:MM` anywhere,
+/// and `YYYY-MM-DD` after ` at ` or on an `opened`/`updated` line, so a
+/// literal such as `chief chat 2026-12-07` stays. `HH:MM` keeps its width;
+/// the date forms collapse to `00:00` so the golden is stable across UTC
+/// midnight and New Year.
 fn redact_short_times(text: &str) -> String {
     let bytes = text.as_bytes();
+    let is_mmdd_hhmm = |at: usize| {
+        bytes.get(at..at + 11).is_some_and(|window| {
+            window[..2].iter().all(u8::is_ascii_digit)
+                && window[2] == b'-'
+                && window[3..5].iter().all(u8::is_ascii_digit)
+                && window[5] == b' '
+                && window[6..8].iter().all(u8::is_ascii_digit)
+                && window[8] == b':'
+                && window[9..].iter().all(u8::is_ascii_digit)
+        })
+    };
+    let is_ymd = |at: usize| {
+        bytes.get(at..at + 10).is_some_and(|window| {
+            window[..4].iter().all(u8::is_ascii_digit)
+                && window[4] == b'-'
+                && window[5..7].iter().all(u8::is_ascii_digit)
+                && window[7] == b'-'
+                && window[8..].iter().all(u8::is_ascii_digit)
+        })
+    };
     let is_time = |at: usize| {
         bytes.get(at..at + 5).is_some_and(|window| {
             window[..2].iter().all(u8::is_ascii_digit)
@@ -2757,10 +3054,28 @@ fn redact_short_times(text: &str) -> String {
                 && window[3..].iter().all(u8::is_ascii_digit)
         })
     };
+    let is_short_ymd = |at: usize| {
+        if !is_ymd(at) {
+            return false;
+        }
+        // `settled ... at YYYY-MM-DD` and `entered ... at YYYY-MM-DD`: the
+        // leading space keeps `chat YYYY-MM-DD` out.
+        if text[..at].ends_with(" at ") {
+            return true;
+        }
+        let line_start = text[..at].rfind('\n').map_or(0, |index| index + 1);
+        text[line_start..].starts_with("opened") || text[line_start..].starts_with("updated")
+    };
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     while let Some(character) = text[at..].chars().next() {
-        if is_time(at) {
+        if is_mmdd_hhmm(at) {
+            out.push_str("00:00");
+            at += 11;
+        } else if is_short_ymd(at) {
+            out.push_str("00:00");
+            at += 10;
+        } else if is_time(at) {
             out.push_str("00:00");
             at += 5;
         } else {
@@ -2769,6 +3084,52 @@ fn redact_short_times(text: &str) -> String {
         }
     }
     out
+}
+
+/// Short stamps stay `00:00` when settlement precedes the text view across
+/// UTC midnight (same year) or New Year: one table-driven guard for the
+/// three shapes `short_time` prints, which the `request_output` boundary
+/// cannot prove without controlling the clock (STD-04 §R23).
+#[test]
+fn short_time_redaction_survives_utc_rollover() {
+    for (before, after) in [
+        // Same-year rollover: `MM-DD HH:MM` for another day of its year.
+        (
+            "opened    12-16 23:59, updated 12-16 23:59",
+            "opened    00:00, updated 00:00",
+        ),
+        (
+            "overturned a, by app-captain at 12-16 23:59 (grant catalog)",
+            "overturned a, by app-captain at 00:00 (grant catalog)",
+        ),
+        (
+            "settled   a, by app-captain at 12-16 00:00 (grant catalog)",
+            "settled   a, by app-captain at 00:00 (grant catalog)",
+        ),
+        // Year-end rollover: `YYYY-MM-DD` for another year.
+        (
+            "opened    2026-12-31, updated 2026-12-31",
+            "opened    00:00, updated 00:00",
+        ),
+        (
+            "overturned a, by app-captain at 2026-12-31 (grant catalog)",
+            "overturned a, by app-captain at 00:00 (grant catalog)",
+        ),
+        (
+            "settled   a, by app-captain at 2025-12-31 (grant catalog)",
+            "settled   a, by app-captain at 00:00 (grant catalog)",
+        ),
+        // Today stays `HH:MM`, collapsed to the same placeholder.
+        (
+            "opened    23:59, updated 00:01",
+            "opened    00:00, updated 00:00",
+        ),
+    ] {
+        assert_eq!(redact_short_times(before), after, "{before}");
+    }
+    // A literal date outside a short stamp is not a clock effect and stays.
+    let literal = "source       chief chat 2026-12-07";
+    assert_eq!(redact_short_times(literal), literal, "{literal}");
 }
 
 #[cfg(unix)]
@@ -3120,6 +3481,61 @@ fn status_recent_rows_fit_the_width() {
             )
             .unwrap();
     }
+}
+
+#[test]
+fn status_shows_control_characters_as_escapes_and_json_keeps_them() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let cwd = std::fs::canonicalize(root.home()).unwrap();
+    let room = "control-room";
+    for seat in ["chief", "worker"] {
+        in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
+    }
+    let body = "a\u{1b}[31mred\u{1b}]0;title\u{7}b\rc\u{7f}d\u{9b}2Je\nsecond line";
+    let shown = "a\\u{1b}[31mred\\u{1b}]0;title\\u{7}b\\rc\\u{7f}d\\u{9b}2Je";
+    for (id, body) in [("controls", body), ("plain", "ordinary\nmultiline")] {
+        in_room(
+            &root,
+            &cwd,
+            &[
+                "mail", "send", "worker", "--room", room, "--as", "chief", "--id", id, "--body",
+                body,
+            ],
+        );
+    }
+    let status = |extra: &[&str]| {
+        let mut args = vec!["status", "--room", room, "--as", "worker"];
+        args.extend_from_slice(extra);
+        let out = in_room_env(&root, &cwd, &HUMAN, &args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let full = status(&["--full"]);
+    // The escapes stay on the first row; the second line of the body sits under it.
+    let rows = recent_rows(&full);
+    assert!(rows[0].ends_with("ordinary"), "{full:?}");
+    assert!(rows[1].ends_with("multiline  #2"), "{full:?}");
+    assert!(rows[2].ends_with(shown), "{full:?}");
+    assert!(rows[3].ends_with("second line  #1"), "{full:?}");
+    assert!(!full.contains(['\u{1b}', '\u{7}', '\r', '\u{7f}', '\u{9b}']));
+    // Without `--full` the first line carries the escapes, and a marker says more follows.
+    let brief = status(&[]);
+    assert!(brief.contains(&format!("{shown}…")), "{brief:?}");
+    assert!(!brief.contains(['\u{1b}', '\u{7}', '\r', '\u{7f}', '\u{9b}']));
+    // JSON output keeps the stored text.
+    let json: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &["status", "--room", room, "--as", "worker", "--json"],
+    ))
+    .unwrap();
+    let stored = json["recent"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["id"] == "controls")
+        .unwrap();
+    assert_eq!(stored["body"], body);
 }
 
 /// The recent-mail rows, one per message: the lines after the watches line.
@@ -3850,6 +4266,75 @@ fn chief_card_commands_follow_the_roster() {
 }
 
 #[test]
+fn card_show_lists_all_assigned_workspaces() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let invoke = |args: &[&str], input: &[u8]| card_command(&root, args, input);
+    join_card_chief(&root);
+    let roster = serde_json::json!({
+        "version": 3,
+        "seats": [
+            {"name": "chief", "role": "chief", "host": "headless"},
+            {"name": "orbit-capt", "role": "captain", "host": "headless",
+             "workspace": "orbit", "reports_to": "chief"},
+            {"name": "orbit-sgt", "role": "sergeant", "host": "headless",
+             "workspace": "orbit", "workspaces": ["sites", "orbit", "api"],
+             "reports_to": "orbit-capt"},
+            {"name": "flex", "role": "worker", "host": "headless",
+             "workspaces": ["sites", "api"], "reports_to": "orbit-capt"},
+        ],
+        "routes": []
+    });
+    card_ok(apply_card_roster(
+        &root,
+        &["roster", "apply", "--room", "shift"],
+        &serde_json::to_vec(&roster).unwrap(),
+    ));
+    let workspace_line = |card: &serde_json::Value| {
+        card["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|line| line["label"] == "workspace")
+            .unwrap_or_else(|| panic!("no workspace line: {card}"))
+            .clone()
+    };
+    let sgt = card_json(invoke(
+        &["card", "show", "orbit-sgt", "--room", "shift", "--json"],
+        b"",
+    ));
+    let line = workspace_line(&sgt);
+    assert_eq!(line["source"], "room");
+    assert_eq!(line["text"], "orbit, sites, api");
+    assert!(
+        sgt["text"]
+            .as_str()
+            .unwrap()
+            .contains("of `orbit, sites, api`"),
+        "{}",
+        sgt["text"]
+    );
+    let rendered = card_ok(invoke(
+        &["card", "show", "orbit-sgt", "--room", "shift"],
+        b"",
+    ));
+    assert!(
+        rendered.contains("workspace:    orbit, sites, api"),
+        "{rendered}"
+    );
+
+    let flex = card_json(invoke(
+        &["card", "show", "flex", "--room", "shift", "--json"],
+        b"",
+    ));
+    assert_eq!(workspace_line(&flex)["text"], "sites, api");
+    assert!(
+        flex["text"].as_str().unwrap().contains("of `sites, api`"),
+        "{}",
+        flex["text"]
+    );
+}
+
+#[test]
 fn card_show_names_unassigned_handoff_items_apart_from_seat_items() {
     let root = TempRoot::new("FORMATION").unwrap();
     let cwd = root.home();
@@ -4105,6 +4590,13 @@ fn procedure_commands_status_and_controlled_close_output() {
         ],
     );
     assert_eq!(reader.status.code(), Some(1), "{reader:?}");
+    let reader_stderr = String::from_utf8_lossy(&reader.stderr);
+    assert!(
+        reader_stderr
+            .contains("no registered reader may observe this step; the duty stays unsatisfied"),
+        "{reader_stderr}"
+    );
+    assert!(!reader_stderr.contains("peer review"), "{reader_stderr}");
     goldens
         .check(
             "output/procedure-show.txt",
@@ -4233,4 +4725,136 @@ fn procedure_commands_status_and_controlled_close_output() {
             .len(),
         2
     );
+}
+
+#[test]
+fn room_positionals_and_conflicts_cover_room_scoped_parsers() {
+    let cases: &[&[&str]] = &[
+        &["status", "trial"],
+        &["roster", "show", "trial"],
+        &["roster", "apply", "trial"],
+        &["roster", "close", "trial"],
+        &["house", "load", "trial"],
+        &["card", "set", "chief", "trial"],
+        &["card", "show", "chief", "trial"],
+        &["mail", "join", "chief", "trial"],
+        &["mail", "who", "trial"],
+        &[
+            "mail", "send", "chief", "trial", "--id", "id", "--body", "body",
+        ],
+        &["mail", "inbox", "trial"],
+        &["mail", "sent", "trial"],
+        &["mail", "log", "trial"],
+        &["mail", "show", "42", "trial"],
+        &["mail", "ack", "42", "trial"],
+        &["watch", "add", "ci", "trial", "--", "true"],
+        &["watch", "remove", "ci", "trial"],
+        &["watch", "pause", "ci", "trial"],
+        &["watch", "resume", "ci", "trial"],
+        &["watch", "list", "trial"],
+        &["watch", "run", "trial"],
+        &["watch", "stop", "trial"],
+        &["watch", "check", "trial", "--", "true"],
+        &[
+            "watch",
+            "wait",
+            "trial",
+            "--probe",
+            "ci=true",
+            "--timeout",
+            "0",
+        ],
+        &[
+            "grant", "add", "trial", "--to", "chief", "--class", "design",
+        ],
+        &[
+            "grant", "withhold", "trial", "--to", "chief", "--class", "design",
+        ],
+        &["grant", "revoke", "1", "trial"],
+        &["grant", "load", "trial"],
+        &["grant", "list", "trial"],
+        &[
+            "grant", "check", "trial", "--seat", "chief", "--class", "design",
+        ],
+        &["rule", "list", "trial"],
+        &["rule", "show", "id", "trial"],
+        &[
+            "request",
+            "open",
+            "trial",
+            "--class",
+            "design",
+            "--record",
+            "r",
+            "--ask",
+            "a",
+            "--option",
+            "a: yes",
+            "--recommend",
+            "a",
+        ],
+        &[
+            "request",
+            "advise",
+            "id",
+            "trial",
+            "--recommend",
+            "a",
+            "--note",
+            "n",
+        ],
+        &["request", "settle", "id", "trial", "--option", "a"],
+        &["request", "reopen", "id", "trial"],
+        &["request", "carry", "trial", "--from", "old"],
+        &["request", "pass", "id", "trial"],
+        &["request", "list", "trial"],
+        &["request", "show", "id", "trial"],
+        &["procedure", "list", "trial"],
+        &["procedure", "show", "chief", "trial"],
+        &[
+            "procedure",
+            "report",
+            "step",
+            "trial",
+            "--evidence-ref",
+            "ref",
+        ],
+        &["procedure", "verify", "step", "trial", "--reader"],
+        &["procedure", "block", "step", "trial", "--reason", "reason"],
+        &["procedure", "waive", "step", "trial", "--reason", "reason"],
+        &[
+            "procedure",
+            "handoff",
+            "trial",
+            "--handoff-owner",
+            "chief",
+            "--handoff-reason",
+            "reason",
+            "--unresolved",
+            "chief/step",
+            "--next-action",
+            "finish",
+        ],
+    ];
+    for &args in cases {
+        let out = run(args, b"");
+        assert_ne!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        let insert = args
+            .iter()
+            .position(|arg| *arg == "--")
+            .unwrap_or(args.len());
+        let mut duplicate = args.to_vec();
+        duplicate.splice(insert..insert, ["--room", "trial"]);
+        let out = run(&duplicate, b"");
+        assert_eq!(out.status.code(), Some(2), "{duplicate:?}: {out:?}");
+        if matches!(
+            args[0],
+            "card" | "mail" | "watch" | "grant" | "rule" | "request" | "procedure"
+        ) {
+            let mut parent = args.to_vec();
+            parent.splice(1..1, ["--room", "trial"]);
+            let out = run(&parent, b"");
+            assert_eq!(out.status.code(), Some(2), "{parent:?}: {out:?}");
+        }
+    }
 }

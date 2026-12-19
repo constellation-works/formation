@@ -18,9 +18,9 @@ hook.rs 32
 init.rs 3
 mail.rs 26
 request.rs 18
-script.rs 15
+script.rs 14
 # support/admiral.rs: the Home fixture's bare spawns, moved here from admiral.rs.
-support/admiral.rs 7
+support/admiral.rs 6
 # support/process_guard.rs: the non-Linux `ps` probe that reads a PID's start time.
 support/process_guard.rs 1
 watch.rs 12

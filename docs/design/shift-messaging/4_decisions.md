@@ -2,7 +2,7 @@
 title: Formation — Shift messaging decisions
 owner: claude
 created_date: 2026-11-25
-updated_date: 2026-12-06
+updated_date: 2026-12-17
 status: Draft
 feature: shift-messaging
 doc_role: decisions
@@ -21,7 +21,9 @@ The first build proved a seat with a key file that the caller named on every com
 
 ### Decision
 
-A seat is a name. A hook takes it from the session id the host puts in the hook's input. A command takes it from the session recorded at `mail join`, or from `--as`. Nothing in Formation grants or checks authority by seat name, and no later feature may: a sender's name on an envelope is a claim, and a message stays a request. This is how the feature meets STD-05 §R1 and §R5: the name is documented as an accident guard, and no control is relaxed because of it.
+A seat is a name. A hook takes it from the session id the host puts in the hook's input. A command takes it from the session recorded at `mail join`, or from `--as`. A sender's name on an envelope is a claim, and a message stays a request. This is how the feature meets STD-05 §R1 and §R5: the name is documented as an accident guard, and no control is relaxed because of it.
+
+**Corrected 2026-12-17.** This decision first said that nothing in Formation grants or checks authority by seat name and that no later feature may. That no longer holds: grants are held by seat, and room administration checks the caller's seat in `crates/formation-core/src/app/roster/keeper.rs`. Those checks rest on the same name, so they inherit its limit; [same-user trust](#seat-claims-are-same-user-trust) records what they do and do not stop.
 
 The alternative was to keep a key per seat. It would have to stay private to one session to mean anything, and one OS account cannot give it that.
 
@@ -29,6 +31,27 @@ The alternative was to keep a key per seat. It would have to stay private to one
 
 - A seat that needs proof of who wrote to it gets that from the record the mail points at, as [the session network](../0-formation/references/network.md#rules) already requires.
 - Cost: any process under the account can send as any seat and read any mailbox, and Formation cannot tell. A room must never be shared across accounts or machines on this design.
+
+## Seat claims are same-user trust
+
+**Recorded:** 2026-12-17 · The admiral settled `req-g-19-4cfbe8abb6f72ae8d8d9ec459adc8bdd` with option c ("Approve c").
+
+### Context
+
+Room administration (roster replacement, house loads, grant revocation, closing and carry-over) refuses with `opening_chief_required` unless the caller is the admiral or the room's opening chief. A session can rebind any seat, the opening chief's included, with `mail join`, and any call can name a seat with `--as`. Guarding join alone would close nothing, since `--as` passes the same check. Rebinding is also how a chief's new session takes its seat back after a clear.
+
+### Decision
+
+A session that rebinds a seat with `mail join`, or acts with `--as`, is trusted as one of the cooperating sessions under one OS account. Formation does not treat either as a breach and does not require room authority to rebind a seat.
+
+`opening_chief_required` stops a seat from acting on the room by mistake. It does not stop a session that claims the chief's name through join or `--as`.
+
+The alternative was to refuse `mail join` onto an opening chief seat held by another session unless the admiral runs it. That leaves `--as` open and would need the admiral at every chief refresh.
+
+### Consequences
+
+- Sessions at different trust levels need separate OS accounts or separate Formation homes. A room never mixes them.
+- A seat-keyed check, in room administration or in grants, guards against accidents among cooperating sessions. It is not a boundary between sessions.
 
 ## Remove `--identity` and `FORMATION_IDENTITY` without a deprecation window
 

@@ -1,9 +1,10 @@
 Keep a watch but stop reading it
 
-Usage: formation watch pause [OPTIONS] <NAME>
+Usage: formation watch pause [OPTIONS] <NAME> [ROOM]
 
 Arguments:
   <NAME>  Watch name
+  [ROOM]  Room name or directory path
 
 Options:
       --room <NAME|PATH>  Room name or directory path (default: $FORMATION_ROOM or session file)

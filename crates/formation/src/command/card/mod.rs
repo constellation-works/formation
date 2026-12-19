@@ -39,6 +39,9 @@ struct Set {
     /// Act as this seat (defaults to the session seat or terminal admiral).
     #[arg(long = "as", value_name = "SEAT")]
     as_seat: Option<String>,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    room_pos: Option<String>,
 }
 
 /// Print a seat's current card without joining the room.
@@ -51,13 +54,23 @@ struct Set {
 struct Show {
     /// Seat whose card to print.
     seat: String,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    room_pos: Option<String>,
 }
 
 pub(crate) fn run(env: Env, args: Card) -> ExitCode {
+    let positional_room = match &args.verb {
+        Verb::Set(value) => value.room_pos.clone(),
+        Verb::Show(value) => value.room_pos.clone(),
+    };
+    if super::duplicate_room(&args.room, &positional_room) {
+        return ExitCode::from(2);
+    }
     let mode = output::resolve_mode(args.json);
     match args.verb {
         Verb::Set(set) => {
-            let env = env.with_mail_options(args.room, set.as_seat);
+            let env = env.with_mail_options(args.room.or(positional_room), set.as_seat);
             let bytes = match stdin::read_bounded(MAX_INPUT_BYTES) {
                 Ok(bytes) => bytes,
                 Err(error) => {
@@ -75,7 +88,7 @@ pub(crate) fn run(env: Env, args: Card) -> ExitCode {
             })
         }
         Verb::Show(show) => {
-            let env = env.with_mail_options(args.room, None);
+            let env = env.with_mail_options(args.room.or(positional_room), None);
             card::exec(&env, Command::Show(show.seat), |result| {
                 output::card_result(result, mode)
             })

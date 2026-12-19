@@ -35,7 +35,16 @@ Inspect context with `get_usage` if available. The chief and any captain in acti
 
 If the app refuses the clear because of live work, queued input, pinning or permissions, honor that refusal. The admiral can type /clear or /scribe continue with the handoff ID where applicable.
 
-Before archiving a replaced captain, have it detach lieutenants it started. At authorized shift close, issue `formation watch stop` before archiving roster sessions so readers exit cleanly, read session records and leave the aide to the admiral. If pinned, on screen or busy, report the session. A visible chief or captain can ask the admiral to archive it when self-archive is refused.
+Before archiving a replaced captain, have it detach lieutenants it started.
+
+At authorized shift close, capture the watch list, issue `formation watch stop`,
+then remove each captured watch with `formation watch remove <name> --to <seat>`
+before `formation roster close`. Do this before archiving roster sessions so
+readers exit cleanly.
+
+Read session records and leave the aide to the admiral. If pinned, on screen or
+busy, report the session. A visible chief or captain can ask the admiral to
+archive it when self-archive is refused.
 
 ## Announce a blocking request
 

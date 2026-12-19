@@ -1,6 +1,9 @@
 Read unacknowledged messages or wait for up to 900 seconds
 
-Usage: formation mail inbox [OPTIONS]
+Usage: formation mail inbox [OPTIONS] [ROOM]
+
+Arguments:
+  [ROOM]  Room name or directory path
 
 Options:
       --room <NAME|PATH>  Room name or directory path (default: $FORMATION_ROOM or session file)

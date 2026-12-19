@@ -2,7 +2,7 @@
 title: Design Doc Conventions
 owner: claude
 created_date: 2026-11-24
-updated_date: 2026-12-08
+updated_date: 2026-12-15
 status: Accepted
 type: design
 summary: How feature design docs under docs/design are laid out, named and tracked.
@@ -10,7 +10,7 @@ summary: How feature design docs under docs/design are laid out, named and track
 
 # Design Doc Conventions
 
-Formation follows [STD-06@6](../standards/STD-06-design-docs-and-feature-tracking/STD-06.md)
+Formation follows [STD-06@7](../standards/STD-06-design-docs-and-feature-tracking/STD-06.md)
 for design docs and feature tracking.
 
 ## 1. Folder layout
@@ -94,7 +94,7 @@ A decision enters `4_decisions.md` through one of two doors:
 
 Either way it names a real alternative and a non-trivial `Cost:`. Each entry
 also has a `**Principles:**` line naming the canon principles that decided it
-and any trade-off, as required by STD-06@6 §R16. Everything else is design
+and any trade-off, as required by STD-06@7 §R16. Everything else is design
 prose in `2_design.md`. A departure from an adopted
 constellation standard is always a decision entry, citing `STD-nn@<version> §Rn`.
 
