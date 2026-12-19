@@ -35,13 +35,8 @@ fn only_the_chief_mails_the_admiral_and_he_reads_and_acknowledges_it() {
         &home.piped(Some(CHIEF), &[&["--room", "trial"][..], &send].concat()),
         "no_roster",
     );
-
-    home.apply_roster("trial");
-    let out = home.piped(Some(CAPTAIN), &[&["--room", "trial"][..], &send].concat());
-    refused(&out, "admiral_via_chief");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("formation request open"));
-    assert_eq!(home.ok(CAPTAIN, &["sent"])["total"], 0);
-    // A watch mails as its reader, so the captain cannot reach the admiral through one either.
+    // A watch mails as its reader, so the chief cannot register one for the admiral either
+    // until an applied roster names him chief.
     let watch = |seat| {
         let mut command = home.command(Some(seat));
         command
@@ -51,6 +46,14 @@ fn only_the_chief_mails_the_admiral_and_he_reads_and_acknowledges_it() {
             .args(["--", "true"]);
         support::SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(30))
     };
+    refused(&watch(CHIEF), "no_roster");
+
+    home.apply_roster("trial");
+    let out = home.piped(Some(CAPTAIN), &[&["--room", "trial"][..], &send].concat());
+    refused(&out, "admiral_via_chief");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("formation request open"));
+    assert_eq!(home.ok(CAPTAIN, &["sent"])["total"], 0);
+    // A watch mails as its reader, so the captain cannot reach the admiral through one either.
     refused(&watch(CAPTAIN), "admiral_via_chief");
     assert!(watch(CHIEF).status.success());
     // Only adding is the chief's: the admiral's terminal still removes a watch addressed to him.
@@ -90,6 +93,195 @@ fn only_the_chief_mails_the_admiral_and_he_reads_and_acknowledges_it() {
         (&ack_event["caller"], &ack_event["terminal"]),
         (&json!("admiral"), &json!(true))
     );
+}
+
+#[test]
+fn stored_admiral_watches_require_current_chief_authority_on_delivery() {
+    let home = Home::new();
+    let cwd = home
+        .database()
+        .parent()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .replace('\'', "''");
+    // Seed persisted watches directly to match a room upgraded from before `watch add --to
+    // admiral` checked `only_the_chief`.
+    home.sql(&format!(
+        "INSERT INTO watch_set
+            (recipient, name, command, cwd, every, state, added_by, added_at, revision)
+         VALUES
+            ('admiral', 'cap-item', 'printf ''cap-1\\tfrom-captain\\n''', '{cwd}', 10, 'on',
+             'captain', 1, 0),
+            ('admiral', 'cap-fail', 'printf ''boom\\n'' >&2; exit 1', '{cwd}', 10, 'on',
+             'captain', 1, 0),
+            ('admiral', 'chief-item', 'printf ''chief-1\\tfrom-chief\\n''', '{cwd}', 10, 'on',
+             'chief', 1, 0);"
+    ));
+
+    let watch_list = || {
+        let mut command = home.command(Some(CAPTAIN));
+        command.args(["watch", "list", "--room", "trial", "--json"]);
+        let out = support::SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(30));
+        assert!(out.status.success(), "{out:?}");
+        let listing: Value = serde_json::from_slice(&out.stdout).unwrap();
+        listing["watches"].as_array().unwrap().clone()
+    };
+    let find_watch = |watches: &[Value], name: &str| {
+        watches
+            .iter()
+            .find(|watch| watch["name"] == name && watch["to"] == "admiral")
+            .unwrap()
+            .clone()
+    };
+    let run_pass = |seat: &str, expected: &[&str]| {
+        let mut command = home.command(Some(seat));
+        command.args(["watch", "run", "--room", "trial"]);
+        let mut reader = support::SpawnedChild::spawn(&mut command);
+        let watches = reader.until(Duration::from_secs(30), || {
+            let watches = watch_list();
+            expected
+                .iter()
+                .all(|name| !find_watch(&watches, name)["last_read"].is_null())
+                .then_some(watches)
+        });
+        let mut stop_cmd = home.command(Some(seat));
+        stop_cmd.args(["watch", "stop", "--room", "trial"]);
+        let stop = support::SpawnedChild::spawn(&mut stop_cmd).wait_within(Duration::from_secs(30));
+        assert!(stop.status.success(), "{stop:?}");
+        let finished = reader.wait_within(Duration::from_secs(30));
+        assert!(finished.status.success(), "{finished:?}");
+        watches
+    };
+    let failure_count = || {
+        let mut command = std::process::Command::new("python3");
+        command
+            .args([
+                "-c",
+                "import sqlite3 as s,sys; \
+                 print(s.connect(sys.argv[1]).execute('SELECT count(*) FROM watch_failure')\
+                 .fetchone()[0])",
+            ])
+            .arg(home.database());
+        let out = support::SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(30));
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .trim()
+            .parse::<i64>()
+            .unwrap()
+    };
+
+    // Without an applied roster, no stored admiral watch can deliver mail.
+    let watches = run_pass(CAPTAIN, &["cap-item", "cap-fail", "chief-item"]);
+    for name in ["cap-item", "cap-fail", "chief-item"] {
+        let watch = find_watch(&watches, name);
+        assert_eq!(watch["last_result"], "refused: no_roster", "{watch}");
+        assert_eq!(watch["sent"], 0, "{watch}");
+    }
+    assert_eq!(
+        json_of(&home.terminal(None, &["inbox"]))["messages"],
+        json!([])
+    );
+    assert_eq!(failure_count(), 0);
+
+    // Once the roster applies, a captain-run reader blocks non-chief item and failure watches
+    // while still delivering the chief-authored watch.
+    home.apply_roster("trial");
+    home.sql("UPDATE watch_set SET last_read = NULL, last_result = NULL;");
+    let watches = run_pass(CAPTAIN, &["cap-item", "cap-fail", "chief-item"]);
+    for name in ["cap-item", "cap-fail"] {
+        let watch = find_watch(&watches, name);
+        assert_eq!(
+            watch["last_result"], "refused: admiral_via_chief",
+            "{watch}"
+        );
+        assert_eq!(watch["sent"], 0, "{watch}");
+    }
+    let chief_watch = find_watch(&watches, "chief-item");
+    assert_eq!(chief_watch["last_result"], "ok, 1 item", "{chief_watch}");
+    assert_eq!(chief_watch["sent"], 1, "{chief_watch}");
+    assert_eq!(failure_count(), 0);
+    let messages = json_of(&home.terminal(None, &["inbox"]))["messages"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert_eq!(messages[0]["sender"], "captain");
+    assert_eq!(messages[0]["body"], "chief-item | from-chief");
+
+    // Running the reader as the chief still enforces authority on the watch's recorded author.
+    home.sql(
+        "UPDATE watch_set SET last_read = NULL, last_result = NULL \
+          WHERE recipient = 'admiral' AND name IN ('cap-item', 'cap-fail');",
+    );
+    let watches = run_pass(CHIEF, &["cap-item", "cap-fail"]);
+    for name in ["cap-item", "cap-fail"] {
+        let watch = find_watch(&watches, name);
+        assert_eq!(
+            watch["last_result"], "refused: admiral_via_chief",
+            "{watch}"
+        );
+        assert_eq!(watch["sent"], 0, "{watch}");
+    }
+    assert_eq!(failure_count(), 0);
+    assert_eq!(
+        json_of(&home.terminal(None, &["inbox"]))["messages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Demoting the former chief in a newer roster stops its stored watch from delivering too.
+    home.apply_roster_value(
+        "trial",
+        &json!({
+            "version": 2,
+            "seats": [
+                {"name": "captain", "role": "chief", "host": "codex-desktop"},
+                {
+                    "name": "chief",
+                    "role": "captain",
+                    "workspace": "site",
+                    "host": "claude-desktop",
+                    "reports_to": "captain"
+                }
+            ],
+            "routes": []
+        }),
+    );
+    home.sql(
+        "UPDATE watch_set SET command = 'printf ''chief-2\\tafter-demotion\\n''',
+                              last_read = NULL, last_result = NULL
+          WHERE recipient = 'admiral' AND name = 'chief-item';",
+    );
+    let watches = run_pass(CAPTAIN, &["chief-item"]);
+    let demoted = find_watch(&watches, "chief-item");
+    assert_eq!(
+        demoted["last_result"], "refused: admiral_via_chief",
+        "{demoted}"
+    );
+    assert_eq!(demoted["sent"], 1, "{demoted}");
+    assert_eq!(
+        json_of(&home.terminal(None, &["inbox"]))["messages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // The admiral's terminal can still remove watches addressed to him.
+    for name in ["cap-item", "cap-fail", "chief-item"] {
+        let removed = home.terminal_cmd(
+            None,
+            &[
+                "watch", "remove", name, "--room", "trial", "--to", "admiral",
+            ],
+        );
+        assert!(removed.status.success(), "{}", removed.stderr);
+    }
+    assert!(watch_list().is_empty());
 }
 
 #[test]

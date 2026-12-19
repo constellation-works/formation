@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread::Scope;
 use std::time::{Duration, Instant};
 
-use super::poll::{ProbeVerdict, send_changes};
+use super::poll::{ProbeVerdict, admiral_delivery_refusal, send_changes};
 use super::{ProbeLimits, ProbeRunner, rule, set};
 use crate::Env;
 use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
@@ -122,9 +122,15 @@ impl<'a> Reader<'a> {
     fn commit(&self, watch: &WatchEntry, verdict: ProbeVerdict) -> Result<(), Error> {
         let inserted = self.store.write(|tx| {
             let now = (self.ctx.clock)().unix_timestamp();
-            if tx.watch_reader().holds_lease(self.id, now)?
-                && tx.watch().record_read(watch, now, &verdict.summary())?
-            {
+            if !tx.watch_reader().holds_lease(self.id, now)? {
+                return Ok(false);
+            }
+            if let Some(code) = admiral_delivery_refusal(tx, &watch.recipient, &watch.added_by)? {
+                tx.watch()
+                    .record_read(watch, now, &format!("refused: {code}"))?;
+                return Ok(false);
+            }
+            if tx.watch().record_read(watch, now, &verdict.summary())? {
                 return send_changes(
                     tx,
                     &self.seat,
