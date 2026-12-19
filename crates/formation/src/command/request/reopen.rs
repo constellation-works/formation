@@ -16,6 +16,9 @@ pub(super) struct Reopen {
     /// Record the admiral's action from a joined seat (not needed at a terminal).
     #[arg(long)]
     admiral: bool,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(

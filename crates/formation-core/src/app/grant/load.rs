@@ -1,6 +1,6 @@
 //! `house load` (and its alias `grant load`): replace the room's house catalog together.
 
-use cw_base::Error;
+use cw_base::{Error, Kind};
 use formation_store::Store;
 use formation_store::contract::{
     GrantLifetime, GrantOrigin, GrantRecord, NewGrant, NewRule, ProcedureBindingInput,
@@ -86,6 +86,13 @@ pub(super) fn load(
 ) -> Result<(Outcome, Vec<String>), Error> {
     let decoded = house::decode(bytes)?;
     store.write(|tx| {
+        if tx.closure()?.is_some() {
+            return Err(Error::new(
+                Kind::Refused,
+                "room_closed",
+                std::io::Error::other("room is closed; its house catalog is pinned"),
+            ));
+        }
         let roster = require_roster_tx(tx)?;
         let loaded_by = require_joined_caller_tx(tx, caller, &roster)?;
         require_room_authority_tx(tx, caller, &loaded_by, action)?;
@@ -97,16 +104,14 @@ pub(super) fn load(
         let before_rules = tx.rules().active()?;
         let before_steps = tx.procedures().active_steps()?;
         let before_bindings = tx.procedures().active_bindings()?;
-        let held_grants = before_grants
-            .iter()
-            .filter(|grant| grant.origin == GrantOrigin::HouseFile)
-            .count();
-        let held_rules = before_rules
-            .iter()
-            .filter(|rule| rule.origin == RuleOrigin::House)
-            .count();
-        let held_steps = before_steps.len();
-        let held_procedures = before_bindings.len();
+        let (grants_unchanged, held_grants) = unchanged_grants(&file.entries, &before_grants);
+        let (rules_unchanged, held_rules) = unchanged_rules(&file.rules, &before_rules);
+        let procedures_unchanged = unchanged_procedures(
+            &file.procedure_steps,
+            &file.procedures,
+            &before_steps,
+            &before_bindings,
+        );
         let unstaffed = binding::unstaffed_workspaces(&roster, &file.rules);
         let mut loaded = Loaded {
             version: file.version,
@@ -116,33 +121,23 @@ pub(super) fn load(
             rules: file.rules.len(),
             procedure_steps: file.procedure_steps.len(),
             procedures: file.procedures.len(),
-            replaced: held_grants,
-            rules_replaced: held_rules,
-            procedure_steps_replaced: held_steps,
-            procedures_replaced: held_procedures,
+            replaced: if grants_unchanged { 0 } else { held_grants },
+            rules_replaced: if rules_unchanged { 0 } else { held_rules },
+            procedure_steps_replaced: if procedures_unchanged {
+                0
+            } else {
+                before_steps.len()
+            },
+            procedures_replaced: if procedures_unchanged {
+                0
+            } else {
+                before_bindings.len()
+            },
             unchanged: false,
             notified: Vec::new(),
             unstaffed_workspaces: unstaffed,
             warnings: Vec::new(),
         };
-        let grants_unchanged = unchanged_grants(&file.entries, &before_grants);
-        let rules_unchanged = unchanged_rules(&file.rules, &before_rules);
-        let procedures_unchanged = unchanged_procedures(
-            &file.procedure_steps,
-            &file.procedures,
-            &before_steps,
-            &before_bindings,
-        );
-        if grants_unchanged {
-            loaded.replaced = 0;
-        }
-        if rules_unchanged {
-            loaded.rules_replaced = 0;
-        }
-        if procedures_unchanged {
-            loaded.procedure_steps_replaced = 0;
-            loaded.procedures_replaced = 0;
-        }
         if grants_unchanged
             && rules_unchanged
             && procedures_unchanged
@@ -253,28 +248,30 @@ pub(super) fn load(
     })
 }
 
-/// Whether the standing withholds match the requested entries.
-fn unchanged_grants(entries: &[Entry], active_grants: &[GrantRecord]) -> bool {
+/// Returns whether standing withholds match and the count of prior house grant entries.
+fn unchanged_grants(entries: &[Entry], active_grants: &[GrantRecord]) -> (bool, usize) {
     let mut held_grants: Vec<_> = active_grants
         .iter()
         .filter(|grant| grant.origin == GrantOrigin::HouseFile)
         .map(grant_record_key)
         .collect();
+    let held_count = held_grants.len();
     let mut wanted_grants: Vec<_> = entries.iter().map(grant_entry_key).collect();
     held_grants.sort();
     wanted_grants.sort();
-    held_grants == wanted_grants
+    (held_grants == wanted_grants, held_count)
 }
 
-/// Whether the standing house rules match the requested entries.
-fn unchanged_rules(rules: &[RuleEntry], active_rules: &[RuleRecord]) -> bool {
+/// Returns whether standing house rules match and the count of prior house rules.
+fn unchanged_rules(rules: &[RuleEntry], active_rules: &[RuleRecord]) -> (bool, usize) {
     let held_rules: Vec<_> = active_rules
         .iter()
         .filter(|rule| rule.origin == RuleOrigin::House)
         .map(rule_record_key)
         .collect();
+    let held_count = held_rules.len();
     let wanted_rules: Vec<_> = rules.iter().map(rule_entry_key).collect();
-    held_rules == wanted_rules
+    (held_rules == wanted_rules, held_count)
 }
 
 /// Whether the active procedure steps and bindings match the requested entries in catalog order.

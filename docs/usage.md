@@ -4,8 +4,8 @@ summary: How an operator runs a shift in practice — what to say to the chief, 
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-14
-last_validated: 2026-12-13
+updated_date: 2026-12-17
+last_validated: 2026-12-16
 ---
 
 # Using Formation
@@ -60,7 +60,20 @@ formation status
 watch -n 5 formation status   # keep it open in a pane
 ```
 
-When exactly one active, readable room exists on your machine and no room is unreadable, terminal commands for status, mail, cards, requests and grants find it on their own. Otherwise pass `--room <name>` or set `FORMATION_ROOM`. Run `formation roster list` to list active and closed rooms.
+When exactly one active, readable room exists on your machine and no room is unreadable, terminal commands for status, mail, cards, requests and grants find it on their own. Otherwise pass `--room <name>` or set `FORMATION_ROOM`. Run `formation roster list` to list active and closed rooms. Use `formation roster show <room>` to inspect its planned seats and presence; text shows each seat's ordered, deduplicated assigned workspaces, and JSON carries them in `workspaces` while retaining `workspace` as the primary assignment.
+
+Room-scoped commands accept a trailing room name or path after their existing positional operands,
+for example `formation mail inbox g-21`, `formation mail show 42 g-21`,
+`formation mail send captain g-21 --id note-1 --body ready`, and
+`formation watch add ci g-21 -- ./check.sh`. The room precedes `--`; everything after it is
+literal command input. `--room NAME|PATH` remains available, but cannot be combined with a
+positional room. `formation roster apply ROOM` requires one explicit room (or `--room NAME|PATH`),
+even in a joined session or with `FORMATION_ROOM`; `roster show` accepts either or neither.
+A single positional to `formation mail join` is always the seat: to discover the seat while
+selecting a room use `formation mail join --room g-21`. A named seat can use
+`formation mail join captain g-21`. `request carry --from SOURCE ROOM` selects the destination
+with ROOM; `--from` remains the source. Selection affects the invocation and does not change
+the session binding, except that `mail join` intentionally binds its session.
 
 ## Local inbox
 
@@ -101,7 +114,9 @@ formation grant list
 formation grant revoke 3
 ```
 
-Here `--to` accepts a rank (such as `chief` or `captain`) or a specific seat name from the applied roster.
+Here `--to` accepts a rank (such as `chief` or `captain`) or a specific seat name from the applied roster. A grant or withhold `--workspace` must be `all` (exact case, the default when omitted) or a workspace some seat is assigned through `workspace` or `workspaces`; any other well-formed name, including the `ALL` case slip, is refused with `unknown_workspace` and stores nothing.
+
+`grant add`, `withhold`, `revoke` and `check` print a readable result on a terminal or with `FORMATION_FORMAT=human`. Pass `--json` or set `FORMATION_FORMAT=json` for JSON; automatic output through a pipe also keeps the JSON object. The flag takes precedence over the environment.
 
 Any joined seat may record a grant or withhold you gave it, but only the room's **opening chief** (the chief that applied the roster, or the sole chief) or you from a terminal revoke one. The same holds for replacing the roster, loading the house catalog, closing the room and carrying requests over; anyone else is refused with `opening_chief_required`.
 
@@ -142,22 +157,24 @@ When a room has more than one chief, `request list` adds a `CHIEF` column after 
 formation request list --waiting admiral --chief 0-chief-web
 ```
 
-`formation request carry --from <room>` copies open requests from an earlier room into the new room, keeping each ID and history. It runs as the admiral from a terminal, as the opening chief from one session holding each room's opening-chief seat by its local binding there (the seat names may differ), or headless with `--as <seat>` and no session. Each room judges the caller by its own records, so the caller must hold room authority in both the room carried from and the room carried into: the admiral, or the opening chief joined to that room.
+`formation request carry --from <room>` copies open requests from an earlier room into the new room, keeping each ID and history. It runs as the admiral from a terminal, as the opening chief from one session holding each room's opening-chief seat by its local binding there (the seat names may differ), or from a no-session script with a nonreserved `--as <seat>` naming an opening chief joined to both rooms. Each room judges the caller by its own records, so the caller must hold room authority in both the room carried from and the room carried into: the admiral, or the opening chief joined to that room.
 
-For a headless call, pass the destination with `--room <destination-room>` or set `FORMATION_ROOM` to the destination. The `--as <seat>` value must name an opening chief joined to both rooms:
+For a no-session script without a terminal, pass the destination with `--room <destination-room>` or set `FORMATION_ROOM` to the destination. Its nonreserved `--as <seat>` value must name an opening chief joined to both rooms:
 
 ```sh
 formation request carry --from <source-room> --room <destination-room> --as <seat>
 ```
 
-A session is judged by its recorded binding in each room: a session with no seat in a room, or another seat there, is refused. Inside a session the recorded bindings decide and a valid nonreserved `--as` does not replace them — even naming the chief, it changes no binding — while an invalid seat name or `--as admiral` there is refused during argument validation before room authority is checked. With no session, the `--as` seat is the seat judged in each room, so a scripted handoff names the opening chief joined to both rooms instead of needing a terminal.
+A session is judged by its recorded binding in each room: a session with no seat in a room, or another seat there, is refused. Inside a session the recorded bindings decide and a valid nonreserved `--as` does not replace them — even naming the chief, it changes no binding — while an invalid seat name or `--as admiral` there is refused during argument validation before room authority is checked. With no session, a nonreserved explicit `--as <seat>` is judged in each room and must name the opening chief joined to both. On a terminal, `--as admiral` is equivalent to omitting `--as`, so the caller is the admiral.
 
 | Request in earlier room | What `request carry` does |
 | --- | --- |
 | Settled | Skips it |
 | Held by `admiral`, or by a seat on the new roster | Keeps the holder |
-| Holder missing from new roster; asker has a chief | Routes to the asker's division chief (or sole chief) |
-| Holder missing; asker gone or has no chief | Routes to `admiral` and puts a notice in your inbox |
+| Holder missing from new roster; asker still on it | Routes to the asker's division chief: the sole chief in a one-chief room, otherwise the asker itself when it is a chief, otherwise the chief above it |
+| Holder missing; asker gone, or not a chief and no chief above it | Routes to `admiral` and puts a notice in your inbox |
+
+A closed room is read-only for requests. `request open`, `advise`, `settle` (from a seat or the terminal), `pass` and `reopen` refuse there with `room_closed` and store and mail nothing. Closing a room settles none of its requests: the ones still open stay open in its record, and `request carry --from <closed room>` copies them into the next open room. `request list` and `request show` still read a closed room. A carry into a closed room refuses with `room_closed` and writes nothing.
 
 ### Multi-chief reach
 
@@ -177,7 +194,7 @@ Every `grant list` form uses the flags below to ask either what is entered or wh
 
 | Command | What it shows |
 | --- | --- |
-| `formation grant list` | Every active day grant or **withhold** (an explicit removal of authority) |
+| `formation grant list` | Every active day grant or **withhold** (an explicit removal of authority). A day grant ends when the room closes: a closed room still lists it, but it no longer authorizes |
 | `formation grant list --seat <seat>` | Briefing view of what one seat settles and what is withheld |
 | `formation grant list --class <class>` | Every seat that settles or is withheld `<class>`, and under which entry |
 | `formation grant list --by class` | Every authority class, with the seats that settle it |
@@ -266,8 +283,12 @@ Check a house catalog offline or load it into a room from a terminal (or as the 
 ```sh
 formation house check < catalog.toml
 formation house load --room <room> < catalog.toml
+formation grant load --room <room> < catalog.toml
 formation rule list --seat 0-chief
 ```
+
+Both room load commands refuse with `room_closed` after the room closes.
+`formation house check` remains available because it only checks the catalog offline.
 
 ## Seat procedures
 
@@ -333,17 +354,18 @@ printf 'handoff:\n' | formation card set orbit-0-capt --room g-15
 
 A **watch** is a small script that a **watch reader** runs on a timer. When the script reports something new, the reader mails it to a seat. Captains set up watches for CI and the Orbit board.
 
-`formation status` shows whether a reader is live and how many watches are on. Watch commands have no admiral default and do not find a single active room on their own, so pass `--room <name>` (or set `FORMATION_ROOM`) and `--as <seat>` from a terminal:
+`formation status` shows whether a reader is live and how many watches are on. Pass `--room <name>` (or set `FORMATION_ROOM`); a terminal admiral can also use the sole active room by default. From a terminal, the admiral may run `list`, `check`, `stop`, and `remove` with `--to <seat>`. The admiral must use a joined seat for `add`, `pause`, `resume`, `run`, and `wait`; these verbs and `remove` without `--to` refuse with `seat_required`. For example:
 
 ```sh
 formation watch list --room <name> --as 0-chief
 ```
 
-`watch list` requires an exact joined seat name such as `0-chief`; there is no `chief` alias.
+When using `--as`, supply an exact joined seat name such as `0-chief`; there is no `chief` alias.
 
 - **Failed probes:** The `RESULT` column prints `read failed` when a probe breaks, and the seat the watch reports to gets one mail about it.
 - **Stopped reader:** If watches are on and no reader is running, the reporting seat and the seat that added the watch each get one notice. Ask a live seat to start `formation watch run` in a background shell.
-- **Shift close:** At close, the chief runs `formation watch stop`, which stops the reader and any standby readers waiting to take over without sending a notice; the watches stay in the set.
+- **Shift close:** Before close, capture `formation watch list --json`, run `formation watch stop`, then remove each watch with `formation watch remove <name> --to <seat>`. A nonempty watch set refuses `roster close` with `watches_active`; reader and standby leases alone do not.
+- **Closed room:** `formation watch add`, `pause`, `resume`, `remove`, `stop`, `run` and `wait` refuse with `room_closed`. `watch list` and `watch check` remain available.
 
 ## Hooks
 
@@ -355,13 +377,17 @@ Hooks deliver mail into each chat on your next message and, where supported, whi
 | Codex | On prompt submit (`UserPromptSubmit`) and `Stop` | Queues a wake for an idle chat (qualified only on the tested desktop build) |
 | Antigravity | On prompt submit (`PreInvocation`) and `Stop` | No idle wake; mail waits for the next turn or stop |
 
+If `formation` is absent from `PATH`, both installed hooks for Claude Code and Codex exit successfully without writing to stdout. This is an intentional no-op: [Claude Code treats blank output with exit 0 as success](https://code.claude.com/docs/en/hooks#exit-code-0), and [Codex treats exit 0 with no output as success and continues](https://developers.openai.com/codex/hooks). Codex's `Stop` event expects JSON when a hook returns output, but no output is a valid success; `{}` is not required.
+
+Each delivery opens with one line saying that a message is a request, never approval. Each message then starts with a header line that Formation writes: `From <seat>, sent <time>, receipt <n>, id <id>:`, or `From admiral, sent from a terminal at <time>, …` for the operator's terminal, or `Watch <name>, added by <seat>: probe output, not a seat's request (…)`. An `In reply to receipt <n>` or `Request <id>` line can follow it. Every line of the message text starts with `> `, so text a seat wrote never starts a header line, and control characters, line separators and bidirectional marks in it appear as escapes such as `\u{1b}`.
+
 Each delivery carries as many whole messages as fit the client's budget, oldest first. When mail stays pending, the delivery ends with a count such as `2 messages waiting.`; a delivery that carries everything pending has no count.
 
 To read the waiting messages, run `formation mail inbox` in that chat. It lists the 32 oldest unacknowledged envelopes and no more. With more than 32 unacknowledged, later envelopes stay unlisted until earlier ones are acknowledged. Run `formation mail ack <receipt>` after you read an envelope, so later deliveries do not repeat it.
 
 Reading an envelope does not deliver or acknowledge it, so the next prompt still hands over any envelope no hook has delivered, including those past the first 32. To reach a later envelope that a hook has already delivered, acknowledge the envelopes you have handled, then run `formation mail inbox` again. Each reread lists the oldest 32 that remain unacknowledged.
 
-An envelope too large for the budget is never split. While it is the oldest pending, the delivery carries none of the messages behind it and says `Read the oldest envelope with formation mail inbox.` Read it there, then acknowledge it with `formation mail ack <receipt>`.
+An envelope too long for the budget is never split. When it is the oldest pending, the delivery shows its header line and then `Message text too long to show here; read it with formation mail inbox.` in place of the text, and the messages behind it follow. Read it there, then acknowledge it with `formation mail ack <receipt>`.
 
 ## Plugin package
 
@@ -434,6 +460,8 @@ When the installed executable still reports the requested target, the rerun keep
 
 The refresh is only attempted: check the update report and the table below. An unreadable init receipt leaves convergence pending, no recorded providers means nothing is refreshed, and the new binary's `formation init` can still fail, leaving hooks as the previous `init` wrote them. The replacement takes the advisory lock `.formation.update.lock` beside the executable; the lock file stays after the update.
 
+The installer and updater require a signed release tag matching the selected version. Manifests through v0.5.0 lack that tag. If either version fails this check, keep the existing installation. From an independently verified current checkout, run `FORMATION_INSTALL_DIR="$HOME/.local/formation-stage" sh install.sh vX.Y.Z` with a release that signs its tag. Use a fresh staging directory. Confirm `"$HOME/.local/formation-stage/formation" --version` before switching your PATH and running `formation init`.
+
 `--check` reports `would_replace` once both signed checksums verify, or `target_unverified` if the target has no signed checksum for this platform; it leaves the installation unchanged.
 
 In the `--json` report, `owner` is `npm` for a binary inside `@orbit-tools/formation`, `release` for another release binary, `unrecognized` for one that does not match its signed release, and `unchecked` when nothing was checked. `action` is `current`, `would_replace`, `target_unverified`, `replaced` or `report`. An npm install reports `would_replace` or `replaced` with `owner: "npm"`; earlier versions reported `would_npm_install` or `npm_installed`, which no longer occur. `command` is never an `npm install` line, and the error codes `update_npm` and `update_npm_verify` no longer occur.
@@ -454,15 +482,16 @@ After any of these, open a new chat so the refreshed hooks load.
 | Error or symptom | What to do |
 | --- | --- |
 | `room_required` | Several rooms are active, none are active, or one is unreadable: pass `--room <name>` (see `formation roster list`) |
-| `seat_required` | The command needs a seat: run it from the seat's chat, or pass `--as <seat>` (for watch commands) |
-| `unknown_seat` from a grant command, such as `grant list --seat` or `grant check` | The seat is not in the applied roster. Check the exact seat name in `formation roster show` and rerun with it |
+| `seat_required` | The command needs a seat: run it from the seat's chat, or pass `--as <seat>` (for watch commands). The admiral gets this for seat-only watch verbs and `watch remove` without `--to` |
+| `unknown_seat` from a grant command | If the seat named in the error is your explicit `--as` value, replace it with a joined seat from `formation roster show` and retry. For a bad `--to`, use a known rank or exact roster seat; for a bad `--seat`, use an exact roster seat. Check the applied roster with `formation roster show` and retry |
 | `unknown_recipient` | The recipient has not joined the room. Name the exact joined seat that the refusal lists, such as `0-chief` or `0-chief-<division>`, not `chief` |
 | `unknown_seat` from a mail, watch or request command | The seat has not joined the room. Run `formation mail join` first, then retry |
 | `seat_dir_unavailable` | The seat folder is too open: run the `chmod -- 700` command printed in the error |
 | `admiral_via_chief` | Only a chief mails `admiral`. Other seats must open a request with `formation request open` |
 | `opening_chief_required` | Only the room's opening chief (the chief that applied its roster, or the sole chief) or the admiral from a terminal may replace the roster, load the house catalog, revoke a grant, close the room or carry requests over. Carrying needs room authority in both rooms, each judged by its own records: the admiral, or each room's opening chief joined to that room — from one session holding each room's opening-chief seat by its local binding there (the seat names may differ), or headless with `--as <seat>` and no session naming that room's opening chief. Inside a session the recorded bindings decide and a valid nonreserved `--as` does not replace them (an invalid seat name or `--as admiral` there is refused during argument validation before room authority is checked); a refusal from the earlier room names nothing from it. Ask the chief the refusal names, run the command yourself from a terminal, or retry headless with `formation request carry --from <source-room> --room <destination-room> --as <seat>` (or `FORMATION_ROOM=<destination-room> formation request carry --from <source-room> --as <seat>`); `<seat>` must be the opening chief joined to both rooms |
 | `no_roster` | No roster has been applied to the room yet: ask the chief to apply one |
-| `room_closed` | The room is already closed; open a new room or inspect read-only with `show`/`list` |
+| `room_closed` | The room is closed and read-only. Open a new room or inspect it with read-only commands; `grant add`, `grant withhold`, `grant revoke`, `formation house load`, `formation grant load`, `request open`, `advise`, `settle`, `pass`, `reopen`, `request carry` into it, and `formation watch add`, `pause`, `resume`, `remove`, `stop`, `run` and `wait` are refused, while `formation house check`, `formation watch list` and `formation watch check` remain available. Pending requests stay open and move on with `request carry --from`. A day grant ends when the room closes, so `grant check` and a delegated `request settle` no longer take one |
+| `watches_active` | Stop the reader with `formation watch stop`, then remove every watch with `formation watch remove <name> --to <seat>` before closing |
 | `closing_duties_pending` | Closing duties remain. Satisfy the items the refusal lists with `formation procedure report` or `verify`, or close incomplete with `--handoff-owner`, `--handoff-reason` and one `--unresolved <item> --next-action <text>` pair per item |
 | `handoff_mismatch` | The handoff must name every unresolved closing duty exactly once with a nonblank next action. Compare it with `formation procedure list --phase close` |
 | `ambiguous_duty` | The step names several open duties. Rerun with `--phase` or `--workspace` as the refusal lists |

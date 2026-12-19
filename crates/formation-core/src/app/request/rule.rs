@@ -134,43 +134,36 @@ impl ListFilter {
     }
 
     pub(super) fn matches(&self, request: &Request) -> bool {
+        let overturned_by = |seat: &String| {
+            request.overturned.iter().any(|entry| {
+                &entry.seat == seat && self.since.is_none_or(|since| entry.at >= since)
+            })
+        };
         match &request.state {
             RequestState::Open { holder } => {
-                if self.settled_by.as_ref().is_some_and(|seat| {
-                    !request.overturned.iter().any(|entry| {
-                        &entry.seat == seat && self.since.is_none_or(|since| entry.at >= since)
-                    })
-                }) || self.waiting.as_ref().is_some_and(|name| {
-                    if name == ADMIRAL {
-                        holder.as_deref().is_some_and(|seat| seat != ADMIRAL)
-                    } else {
-                        holder.as_deref() != Some(name.as_str())
-                    }
-                }) {
-                    return false;
-                }
-            }
-            RequestState::Settled(settlement) => {
-                if self.waiting.is_some()
-                    || self.settled_by.as_ref().is_some_and(|seat| {
-                        seat != &settlement.seat
-                            && !request.overturned.iter().any(|prior| {
-                                &prior.seat == seat
-                                    && self.since.is_none_or(|since| prior.at >= since)
-                            })
+                if self
+                    .settled_by
+                    .as_ref()
+                    .is_some_and(|seat| !overturned_by(seat))
+                    || self.waiting.as_ref().is_some_and(|name| {
+                        if name == ADMIRAL {
+                            holder.as_deref().is_some_and(|seat| seat != ADMIRAL)
+                        } else {
+                            holder.as_deref() != Some(name.as_str())
+                        }
                     })
                 {
                     return false;
                 }
-                if self.settled_by.is_some() {
-                    return self.settled_by.as_ref().is_some_and(|seat| {
-                        (seat == &settlement.seat
-                            && self.since.is_none_or(|since| settlement.at >= since))
-                            || request.overturned.iter().any(|prior| {
-                                seat == &prior.seat
-                                    && self.since.is_none_or(|since| prior.at >= since)
-                            })
-                    });
+            }
+            RequestState::Settled(settlement) => {
+                if self.waiting.is_some() {
+                    return false;
+                }
+                if let Some(seat) = &self.settled_by {
+                    return (seat == &settlement.seat
+                        && self.since.is_none_or(|since| settlement.at >= since))
+                        || overturned_by(seat);
                 }
             }
         }

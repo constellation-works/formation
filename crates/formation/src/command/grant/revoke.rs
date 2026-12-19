@@ -18,6 +18,12 @@ pub(super) struct Revoke {
     /// Grant identifier printed by `grant add`, `grant withhold` or `grant list`.
     #[arg(value_name = "GRANT", value_parser = clap::value_parser!(i64).range(1..))]
     grant: i64,
+    /// Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json).
+    #[arg(long)]
+    json: bool,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(env: &Env, args: Revoke, queue: &dyn Fn(&str) -> bool) -> ExitCode {
@@ -25,9 +31,9 @@ pub(super) fn run(env: &Env, args: Revoke, queue: &dyn Fn(&str) -> bool) -> Exit
         id: args.grant,
         queue,
     };
-    let mode = output::resolve_mode(false);
+    let mode = output::resolve_mode(args.json);
     grant::exec(env, cmd, |result| match result {
-        Ok(out) => output::grant_write(&out),
+        Ok(out) => output::grant_write(&out, mode),
         Err(error) => output::grant_refusal(&error, mode),
     })
 }

@@ -32,6 +32,9 @@ pub(super) struct Add {
         value_parser = clap::value_parser!(u64).range(watch::MIN_EVERY_SECONDS..),
     )]
     every: u64,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    pub(super) room_pos: Option<String>,
     /// Command to run through `sh -c` from the current directory.
     #[arg(last = true, required = true, value_name = "COMMAND")]
     command: Vec<String>,

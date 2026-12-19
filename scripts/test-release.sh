@@ -351,6 +351,16 @@ if any(
     sys.exit("GH_TOKEN must remain scoped to the GitHub release step")
 secret = "${{ secrets.FORMATION_RELEASE_SIGNING_KEY_PEM }}"
 assert publish_job.count(secret) == 1
+if workflow_text.count(secret) != 1:
+    sys.exit("only the publish job may read the signing secret")
+if not any(re.fullmatch(r"\s*environment:\s*release\s*", line) for line in publish_lines):
+    sys.exit("publish job must run in the release environment")
+for job in ("build", "publish", "smoke-published"):
+    for step in job_steps(job_block(workflow_text, job), job):
+        if re.match(r"      - uses: actions/checkout@", step[0]) and not any(
+            re.fullmatch(r"\s+persist-credentials:\s*false\s*", line) for line in step
+        ):
+            sys.exit(f"{job} checkout must set persist-credentials: false")
 assert (
     publish_job.index(secret)
     < publish_job.index("scripts/publish-release.sh --sign ")
@@ -637,6 +647,7 @@ try:
         cwd=published, check=True, capture_output=True,
     )
     with open(os.path.join(published, manifest_name), encoding="utf-8") as manifest:
+        assert next(manifest) == "# release v0.5.0\n"
         entries = dict(line.rstrip("\n").split("  ")[::-1] for line in manifest)
     assert set(entries) == set(meta["assets"]) - {manifest_name, signature_name}
     for name, digest in entries.items():

@@ -211,6 +211,43 @@ fn init_scaffolds_each_provider_and_preserves_edits() {
     assert_eq!(preserved[1]["path"], "<home>/.codex/hooks.json");
 }
 
+/// Installed Claude Code and Codex hooks treat a missing Formation binary as a silent success.
+#[test]
+fn init_installs_silent_hooks_when_formation_is_missing() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    init(&root, &["--provider", "claude", "--provider", "codex"]);
+
+    let home = root.home();
+    let claude: Value =
+        serde_json::from_slice(&std::fs::read(home.join(".claude/settings.json")).unwrap())
+            .unwrap();
+    let codex: Value =
+        serde_json::from_slice(&std::fs::read(home.join(".codex/hooks.json")).unwrap()).unwrap();
+    let empty_path = root.path().join("empty-bin");
+    make_dir(&empty_path, 0o700);
+
+    for (provider, hooks) in [("Claude Code", &claude), ("Codex", &codex)] {
+        for event in ["UserPromptSubmit", "Stop"] {
+            let command = hooks["hooks"][event][0]["hooks"][0]["command"]
+                .as_str()
+                .unwrap();
+            let output = SpawnedChild::spawn(
+                std::process::Command::new("/bin/sh")
+                    .current_dir(root.path())
+                    .env("PATH", &empty_path)
+                    .args(["-c", command]),
+            )
+            .wait_within(Duration::from_secs(10));
+            assert!(output.status.success(), "{provider} {event}: {output:?}");
+            assert!(
+                output.stdout.is_empty(),
+                "{provider} {event} should be a silent success: {output:?}"
+            );
+            assert!(output.stderr.is_empty(), "{provider} {event}: {output:?}");
+        }
+    }
+}
+
 /// A provider whose Formation plugin is installed is left to the plugin.
 #[test]
 fn init_skips_a_provider_with_the_plugin_installed() {

@@ -1,9 +1,10 @@
 Show an envelope and its thread in full
 
-Usage: formation mail show [OPTIONS] <RECEIPT>
+Usage: formation mail show [OPTIONS] <RECEIPT> [ROOM]
 
 Arguments:
   <RECEIPT>  Durable receipt number
+  [ROOM]     Room name or directory path
 
 Options:
       --room <NAME|PATH>  Room name or directory path (default: $FORMATION_ROOM or session file)

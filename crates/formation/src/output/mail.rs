@@ -60,6 +60,14 @@ pub(crate) fn failure(error: &formation_core::Error, mode: Mode) -> ExitCode {
     }
 }
 
+/// Render a room-selector conflict found after mail's output mode was resolved.
+pub(crate) fn room_conflict() -> ExitCode {
+    super::common::error::write_usage_error(&json!({
+        "code": "room_selector_conflict",
+        "error": "ROOM cannot be used with --room; choose one room selector",
+    }))
+}
+
 fn payload(out: &Outcome) -> Value {
     match out {
         Outcome::Joined {

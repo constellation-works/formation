@@ -1,4 +1,4 @@
-//! Owns Formation stdout, stderr and diagnostic rendering and may import formation-core,
+//! Owns command-result rendering and diagnostics and may import formation-core,
 //! cw-app, cw-cli, clap, serde, serde_json, time, tracing-subscriber and unicode-width.
 //!
 //! This layer alone writes the standard streams, asks whether one is a terminal
@@ -11,6 +11,7 @@
 
 mod card;
 mod common;
+mod completion;
 mod grant;
 mod hook;
 mod init;
@@ -30,6 +31,7 @@ pub(crate) use common::error;
 pub(crate) use common::failure;
 pub(crate) use common::init_logging;
 pub(crate) use common::mode::resolve as resolve_mode;
+pub(crate) use completion::write as completions;
 pub(crate) use grant::{
     authority_list as grant_authority_list, input_failure as grant_input_failure,
     refusal as grant_refusal, room_list as grant_room_list, seat_list as grant_seat_list,
@@ -41,7 +43,9 @@ pub(crate) use hook::{
     prompt as hook_prompt, stop as hook_stop,
 };
 pub(crate) use init::write as init;
-pub(crate) use mail::{failure as mail_failure, result as mail_result};
+pub(crate) use mail::{
+    failure as mail_failure, result as mail_result, room_conflict as mail_room_conflict,
+};
 pub(crate) use procedure::result as procedure_result;
 pub(crate) use request::{Format as RequestFormat, write as request};
 pub(crate) use roster::input_failure as roster_input_failure;

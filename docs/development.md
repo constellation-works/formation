@@ -4,7 +4,7 @@ summary: The one command to run before handoff, and what to run after a change t
 reader: a contributor who is about to hand off a change to Formation
 question: what must I run before handoff, and what else does my kind of change need?
 created_date: 2026-11-24
-updated_date: 2026-12-15
+updated_date: 2026-12-16
 last_validated: 2026-12-12
 ---
 
@@ -16,7 +16,7 @@ Before you hand off a change, run `make ci` from the repository root and make it
 make ci
 ```
 
-A **gate** is a check that must pass before handoff. `make ci` runs every gate, and full CI runs it. Cargo commands in the Makefile use `--locked`, so a stale `Cargo.lock` fails the gate instead of being rewritten.
+A **gate** is a check that must pass before handoff. `make ci` runs every gate, and full CI runs it. The Cargo build, test and clippy commands in the Makefile use `--locked`, so a stale `Cargo.lock` fails the gate instead of being rewritten.
 
 Changes integrate on `agent-main`. Publishing a release is a separate decision by the operator; see [Releasing Formation](../RELEASING.md).
 
@@ -138,7 +138,11 @@ The package version must equal the workspace version in `Cargo.toml`. Both comma
 
 ## What CI adds
 
-On a pull request or an `agent-main` push, the Linux CI job runs documentation and standards checks without compiling when the entire diff qualifies under [the prose allowlist](../.github/ci_docs.py). Examples include design notes and the documentation index. The check inspects both sides of moves and rejects binary files, symlinks and executable modes. A push also needs a successful push run of the same workflow at the previous branch tip. Missing evidence keeps the full push checks. Documentation runs skip native builds and any minimum Rust version job. Manual runs keep full coverage. Before tagging, verify both platforms on the exact candidate, dispatching full CI if necessary. A closed pull request runs no job.
+On a pull request or an `agent-main` push, the Linux CI job runs documentation and standards checks without compiling when the entire diff qualifies under [the prose allowlist](../.github/ci_docs.py). Examples include design notes and the documentation index. The check inspects both sides of moves and rejects binary files, symlinks and executable modes.
+
+A push also needs a successful push run of the same workflow at the previous branch tip. Missing evidence keeps the full push checks. Documentation runs skip native builds and any minimum Rust version job. Manual runs keep full coverage. A closed pull request runs no job.
+
+Before tagging, verify both platforms on the exact candidate, dispatching full CI if necessary.
 
 The workflow's `changes` job decides for a pull request. It compares the pull request's base commit with the commit CI checks out, and it prints `portable=true` only when every changed path is one of:
 

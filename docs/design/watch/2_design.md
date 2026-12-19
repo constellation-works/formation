@@ -2,7 +2,7 @@
 title: Formation — Watch set design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-06
+updated_date: 2026-12-17
 status: Accepted
 feature: watch
 doc_role: design
@@ -21,6 +21,8 @@ summary: The room watch set, leased reader and standbys, probe contract, notices
 | Reader | One process that runs whichever watches are due and mails what is new. A second one waits as standby |
 | List | One command that prints the set, each watch's last read and the reader's state |
 | Check | A dry run of a probe that hands nothing over |
+
+The admiral at a terminal may list and check watches, stop the reader, and remove a watch with an explicit `--to <seat>`. Add, pause, resume, run and wait require a joined seat; the admiral receives `seat_required`. Removing without `--to` also returns `seat_required`.
 
 ### The watch set
 
@@ -110,7 +112,7 @@ A watch's mail carries text from outside the formation: a check's name, an atten
 - **Start.** A captain that owns its workspace's attention adds the unit's two watches and starts a reader. The chief adds its own probes when the [seat network](../0-formation/references/network.md#watch-and-dispatch) design settles their recipient.
 - **Any seat, any time.** The skill says a seat may add a watch for something it waits on and removes it when it is done.
 - **Orders.** A sentry's `rest` and `watch` orders become `pause` and `resume` on the unit's watches.
-- **Close.** The close-out runs `formation watch stop`.
+- **Close.** Before close, capture `formation watch list --json`, run `formation watch stop`, then remove each watch before `formation roster close`. A nonempty watch set, including paused watches, makes close refuse `watches_active`; leases alone do not prevent close. After close, add, pause, resume, remove, stop, run and wait refuse `room_closed`; list and check remain available.
 
 ### Passed over
 

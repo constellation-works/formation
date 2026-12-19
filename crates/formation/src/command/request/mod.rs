@@ -48,7 +48,20 @@ pub(crate) fn run(env: Env, args: Request, queue: &dyn Fn(&str) -> bool) -> Exit
         output::Mode::Json => RequestFormat::Json,
         output::Mode::Human | output::Mode::Piped => RequestFormat::Human,
     };
-    let env = env.with_mail_options(args.room, args.as_seat);
+    let positional_room = match &args.verb {
+        Verb::Open(value) => value.room_pos.clone(),
+        Verb::Advise(value) => value.room_pos.clone(),
+        Verb::Settle(value) => value.room_pos.clone(),
+        Verb::Reopen(value) => value.room_pos.clone(),
+        Verb::Carry(value) => value.room_pos.clone(),
+        Verb::Pass(value) => value.room_pos.clone(),
+        Verb::List(value) => value.room_pos.clone(),
+        Verb::Show(value) => value.room_pos.clone(),
+    };
+    if super::duplicate_room(&args.room, &positional_room) {
+        return ExitCode::from(2);
+    }
+    let env = env.with_mail_options(args.room.or(positional_room), args.as_seat);
     match args.verb {
         Verb::Open(args) => open::run(&env, args, queue, format),
         Verb::Advise(args) => advise::run(&env, args, queue, format),

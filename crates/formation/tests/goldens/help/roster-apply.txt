@@ -1,8 +1,13 @@
 Apply a version 2 or 3 JSON roster to an existing room
 
-Usage: formation roster apply [OPTIONS] --room <ROOM>
+Usage: formation roster apply [OPTIONS] [ROOM]
+
+Arguments:
+  [ROOM]  Room name or directory path
 
 Options:
-      --room <ROOM>  Room name or directory path
-      --json         Print the result as JSON
-  -h, --help         Print help
+      --room <NAME|PATH>  Room name or directory path
+      --json              Print the result as JSON
+  -h, --help              Print help
+
+Exactly one ROOM or --room NAME|PATH is required, even in a joined session.

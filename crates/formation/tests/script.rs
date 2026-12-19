@@ -48,15 +48,7 @@ fn copy_script(name: &str, dest_root: &Path) -> PathBuf {
 /// Runs a script the test just wrote. Another test thread may fork while the file is still open
 /// for writing, which makes the first `exec` fail with "Text file busy"; the file frees at once.
 fn run_script(script: &Path) -> std::process::Output {
-    for _ in 0..20 {
-        match Command::new(script).output() {
-            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
-                std::thread::sleep(std::time::Duration::from_millis(25));
-            }
-            result => return result.unwrap(),
-        }
-    }
-    Command::new(script).output().unwrap()
+    support::retry_busy(|| Command::new(script).output()).unwrap()
 }
 
 #[test]

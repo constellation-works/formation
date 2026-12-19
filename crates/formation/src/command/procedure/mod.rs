@@ -73,6 +73,9 @@ struct List {
     /// Include every attempt recorded for each duty by the current occupant.
     #[arg(long)]
     history: bool,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    room_pos: Option<String>,
 }
 
 /// Show one seat's readiness, startup and closing duties.
@@ -88,6 +91,9 @@ struct Show {
     /// Include every attempt the seat has recorded, across occupants.
     #[arg(long)]
     history: bool,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    room_pos: Option<String>,
 }
 
 /// Where a duty is: needed only when the step name alone matches more than one open duty.
@@ -117,6 +123,9 @@ struct Report {
     /// Where the evidence for the claim can be found.
     #[arg(long, value_name = "REF")]
     evidence_ref: String,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    room_pos: Option<String>,
 }
 
 /// Verify a duty: review another seat's duty, or ask the step's registered reader.
@@ -154,6 +163,9 @@ struct Verify {
     /// The complete scoped review found an empty set, such as no open items.
     #[arg(long)]
     empty: bool,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    room_pos: Option<String>,
 }
 
 /// Mark your own duty blocked with a reason. A block never satisfies the duty.
@@ -170,6 +182,9 @@ struct Block {
     /// Why the duty cannot proceed.
     #[arg(long, value_name = "TEXT")]
     reason: String,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    room_pos: Option<String>,
 }
 
 /// Waive your own duty with a reason. A waiver is an exception, never counted as verified.
@@ -187,6 +202,9 @@ struct Waive {
     /// Why the duty is waived.
     #[arg(long, value_name = "TEXT")]
     reason: String,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    room_pos: Option<String>,
 }
 
 /// Handoff flags for an incomplete close. Each --unresolved pairs with the --next-action
@@ -261,6 +279,9 @@ impl HandoffArgs {
 struct HandoffCmd {
     #[command(flatten)]
     handoff: HandoffArgs,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    room_pos: Option<String>,
 }
 
 fn usage(message: &str) -> Error {
@@ -281,8 +302,20 @@ fn selector(step: String, seat: Option<String>, scope: Scope) -> Selector {
 }
 
 pub(crate) fn run(env: Env, args: Procedure) -> ExitCode {
+    let positional_room = match &args.verb {
+        Verb::List(value) => value.room_pos.clone(),
+        Verb::Show(value) => value.room_pos.clone(),
+        Verb::Report(value) => value.room_pos.clone(),
+        Verb::Verify(value) => value.room_pos.clone(),
+        Verb::Block(value) => value.room_pos.clone(),
+        Verb::Waive(value) => value.room_pos.clone(),
+        Verb::Handoff(value) => value.room_pos.clone(),
+    };
+    if super::duplicate_room(&args.room, &positional_room) {
+        return ExitCode::from(2);
+    }
     let mode = output::resolve_mode(args.json);
-    let env = env.with_mail_options(args.room, None);
+    let env = env.with_mail_options(args.room.or(positional_room), None);
     let cmd = match args.verb {
         Verb::List(list) => Command::List(Query {
             seat: list.seat,

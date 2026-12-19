@@ -1,9 +1,10 @@
 File or remove card lines from stdin (maximum 64 KiB input and 8 KiB of filed text)
 
-Usage: formation card set [OPTIONS] <SEAT>
+Usage: formation card set [OPTIONS] <SEAT> [ROOM]
 
 Arguments:
   <SEAT>  Seat whose card to change
+  [ROOM]  Room name or directory path
 
 Options:
       --as <SEAT>         Act as this seat (defaults to the session seat or terminal admiral)

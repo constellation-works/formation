@@ -108,6 +108,10 @@ pub(super) enum Failure {
     RoomClosed(String),
     #[error("join room {0} from your session before closing it")]
     SeatRequired(String),
+    #[error(
+        "room {0} still has watches; run `formation watch stop`, then `formation watch remove <name>` for each watch"
+    )]
+    WatchesActive(String),
     #[error("room {0} has an out-of-range close timestamp")]
     InvalidCloseTime(String),
     #[error("room {0} has an invalid opening timestamp")]
@@ -119,6 +123,7 @@ impl From<Failure> for Error {
         let (kind, code) = match &error {
             Failure::RoomClosed(_) => (Kind::Refused, "room_closed"),
             Failure::SeatRequired(_) => (Kind::Refused, "seat_required"),
+            Failure::WatchesActive(_) => (Kind::Refused, "watches_active"),
             Failure::InvalidCloseTime(_) => (Kind::Io, "invalid_close_time"),
             Failure::InvalidOpenTime(..) => (Kind::Io, "invalid_open_time"),
         };
@@ -160,6 +165,9 @@ pub(super) fn close(
                 )?;
                 seat
             };
+            if !tx.watch().list()?.is_empty() {
+                return Err(Failure::WatchesActive(mail.room.clone()).into());
+            }
             // The terminal admiral has no session to bind. Room authority has already admitted it
             // above as the room's fallback keeper, so the procedure gate treats its call as
             // authenticated. Duty and handoff checks still run in `procedure::close`.
@@ -244,12 +252,18 @@ fn summarize(room: &str, store: &Store, now: i64) -> Result<(Option<OffsetDateTi
     let planned = (application.is_some() || !roster.is_empty()).then_some(roster.len());
     let mut presence = snapshot.seats().presence()?;
     presence.retain(|(name, _)| name != formation_store::contract::ADMIRAL);
-    let held = presence
-        .iter()
-        .filter(|(name, seen)| {
-            held(*seen, now) && roster.binary_search_by(|seat| seat.name.cmp(name)).is_ok()
-        })
-        .count();
+    // A closed room reports no held seats: `roster show` and `status` already
+    // render last presence in place of held once `closure` is set.
+    let held = if closure.is_some() {
+        0
+    } else {
+        presence
+            .iter()
+            .filter(|(name, seen)| {
+                held(*seen, now) && roster.binary_search_by(|seat| seat.name.cmp(name)).is_ok()
+            })
+            .count()
+    };
     let last_seen = presence
         .iter()
         .map(|(_, seen)| *seen)
@@ -257,8 +271,8 @@ fn summarize(room: &str, store: &Store, now: i64) -> Result<(Option<OffsetDateTi
         .filter(|seen| *seen > 0)
         .and_then(rfc3339);
     let workspaces: BTreeSet<_> = roster
-        .into_iter()
-        .filter_map(|seat| seat.workspace)
+        .iter()
+        .flat_map(|seat| seat.assigned_workspaces())
         .collect();
     let (closed_at, closed_by) = closure_fields(closure);
     Ok((

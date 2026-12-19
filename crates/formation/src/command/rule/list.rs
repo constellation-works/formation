@@ -36,6 +36,9 @@ pub(super) struct List {
     /// Print a JSON document.
     #[arg(long)]
     json: bool,
+    /// Room name or directory path.
+    #[arg(value_name = "ROOM", conflicts_with = "room")]
+    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(env: &Env, args: List) -> ExitCode {
@@ -53,7 +56,7 @@ pub(super) fn run(env: &Env, args: List) -> ExitCode {
                 output::rule_room_list(&rules, retired, mode)
             }
             Ok(grant::Outcome::RuleSeatList(list)) => output::rule_seat_list(&list, mode),
-            Ok(out) => output::grant_write(&out),
+            Ok(out) => output::grant_write(&out, mode),
             Err(error) => output::grant_refusal(&error, mode),
         },
     )

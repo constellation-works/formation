@@ -46,7 +46,7 @@ function scratch(t, prefix = 'formation-npm-') {
 // A fetch stand-in serving one release: raw binary plus its signed checksum manifest.
 function releaseAssets(target, contents = `binary for ${target}`) {
   const { asset, binaryUrl, checksumUrl, signatureUrl } = releaseUrls(REPO, BINARY_VERSION, target);
-  const checksums = Buffer.from(`${sha256(Buffer.from(contents))}  ${asset}\n`);
+  const checksums = Buffer.from(`# release ${BINARY_VERSION}\n${sha256(Buffer.from(contents))}  ${asset}\n`);
   const assets = new Map([
     [binaryUrl, Buffer.from(contents)],
     [checksumUrl, checksums],
@@ -129,6 +129,24 @@ test('install refuses damaged bytes and keeps the previous binary', async (t) =>
   );
   assert.equal(fs.readFileSync(path.join(binDir, 'formation'), 'utf8'), 'previous binary');
   assert.deepEqual(fs.readdirSync(binDir), ['formation']);
+});
+
+test('install requires the selected release before fetching the binary', async (t) => {
+  const binDir = scratch(t);
+  const binary = path.join(binDir, 'formation');
+  fs.writeFileSync(binary, 'original');
+  for (const header of ['', '# release v99.88.77\n']) {
+    const { assets, requested, fetch, checksumUrl, signatureUrl } = releaseAssets('aarch64-apple-darwin');
+    const bytes = Buffer.from(header + assets.get(checksumUrl).toString().split('\n').slice(1).join('\n'));
+    assets.set(checksumUrl, bytes);
+    assets.set(signatureUrl, sign(bytes));
+    await assert.rejects(
+      install({ platform: 'darwin', arch: 'arm64', repo: REPO, binDir, fetch, publicKey }),
+      /release identity/
+    );
+    assert.deepEqual(requested, [checksumUrl, signatureUrl]);
+    assert.equal(fs.readFileSync(binary, 'utf8'), 'original');
+  }
 });
 
 test('install refuses a modified manifest before downloading the binary', async (t) => {
@@ -255,7 +273,7 @@ global.setTimeout = (fn, delay, ...args) =>
 function serveRelease(target, contents, { tamper, redirect } = {}) {
   const asset = `formation-${target}`;
   const prefix = `/github.com/${REPO}/releases/download/v${pkg.version}/`;
-  const checksums = Buffer.from(`${sha256(Buffer.from(contents))}  ${asset}\n`);
+  const checksums = Buffer.from(`# release ${BINARY_VERSION}\n${sha256(Buffer.from(contents))}  ${asset}\n`);
   const signature = sign(checksums);
   return (req, res) => {
     if (req.url === `${prefix}${MANIFEST}`) return res.end(checksums);

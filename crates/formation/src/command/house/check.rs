@@ -32,7 +32,7 @@ pub(super) fn run(env: &Env, args: Check) -> ExitCode {
             grant::Command::CheckHouse { bytes },
             |result| match result {
                 Ok(grant::Outcome::CheckedHouse(checked)) => output::house_check(&checked, mode),
-                Ok(out) => output::grant_write(&out),
+                Ok(out) => output::grant_write(&out, mode),
                 Err(error) => output::grant_refusal(&error, mode),
             },
         ),

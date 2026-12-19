@@ -76,6 +76,24 @@ impl Shift {
         assert!(stderr.contains(needle), "{args:?}: {stderr}");
     }
 
+    /// Assert a `seat_required` refusal, as JSON, that points to the session bound to a seat
+    /// and names no `--as`: procedure commands take no seat flag.
+    fn bound_session_refusal(&self, session: Option<&str>, args: &[&str]) {
+        let mut args = args.to_vec();
+        args.push("--json");
+        let out = self.run(session, &args, None);
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {stderr}");
+        let body: Value = serde_json::from_str(stderr.trim()).unwrap();
+        assert_eq!(body["code"], "seat_required", "{args:?}: {stderr}");
+        let message = body["error"].as_str().unwrap();
+        assert!(
+            message.contains("run it from the session bound to a seat in this room"),
+            "{args:?}: {message}"
+        );
+        assert!(!message.contains("--as"), "{args:?}: {message}");
+    }
+
     fn join(&self, session: &str, seat: &str) {
         self.ok(Some(session), &["mail", "join", seat]);
     }
@@ -293,9 +311,10 @@ fn self_reports_and_false_receipts_never_count_as_verified() {
         );
     }
 
-    // No reader is registered in this build: asking one is refused and records nothing.
+    // No reader is registered in this build: asking one is refused with accurate guidance that
+    // names no peer-review fallback, and records nothing.
     let before = shift.duty("start", "cap/web/board");
-    shift.refused(
+    let out = shift.run(
         Some("cap-s"),
         &[
             "procedure",
@@ -305,11 +324,18 @@ fn self_reports_and_false_receipts_never_count_as_verified() {
             "web",
             "--reader",
         ],
-        1,
-        "no registered reader",
+        None,
     );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("no registered reader may observe this step; the duty stays unsatisfied"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("peer review"), "{stderr}");
     assert_eq!(shift.duty("start", "cap/web/board"), before);
     assert_eq!(before["status"], Value::Null);
+    assert_eq!(before["satisfied"], false);
 
     // Blank evidence is no receipt at all.
     shift.refused(
@@ -610,7 +636,7 @@ fn rejoining_resumes_and_replacement_starts_a_fresh_incarnation() {
     assert_eq!(history[0]["incarnation"], 1);
     assert_eq!(history[0]["status"], "verified");
     // The replaced session no longer speaks for the seat.
-    shift.refused(
+    shift.bound_session_refusal(
         Some("cap-s"),
         &[
             "procedure",
@@ -621,12 +647,57 @@ fn rejoining_resumes_and_replacement_starts_a_fresh_incarnation() {
             "--reason",
             "x",
         ],
-        1,
-        "join this room from your session",
     );
     shift.review("chief-s", "cap", "health", &["--workspace", "app"]);
     assert_eq!(shift.summary("cap")["start"]["satisfied"], 1);
     assert_eq!(shift.history("cap").len(), 2);
+}
+
+#[test]
+fn unbound_callers_get_session_advice_and_record_nothing() {
+    let shift = staffed();
+    shift.load_json(&trust_catalog());
+    let before = shift.duties();
+    let before_history = shift.history("cap");
+
+    // From a terminal with no session, a report and a verify both need the seat's session.
+    shift.bound_session_refusal(
+        None,
+        &["procedure", "report", "note", "--evidence-ref", "log"],
+    );
+    shift.bound_session_refusal(
+        None,
+        &[
+            "procedure",
+            "verify",
+            "review",
+            "--seat",
+            "cap",
+            "--target",
+            "notes",
+            "--revision",
+            "r1",
+            "--evidence-ref",
+            "mine",
+        ],
+    );
+    // A session that never joined the room holds no seat, so it is refused the same way.
+    shift.bound_session_refusal(
+        Some("stranger-s"),
+        &["procedure", "report", "note", "--evidence-ref", "log"],
+    );
+    assert_eq!(shift.duties(), before);
+    assert_eq!(shift.history("cap"), before_history);
+
+    // A replaced session is unbound too; the new occupant's own report still records.
+    shift.join("cap-new", "cap");
+    let before = shift.duties();
+    shift.bound_session_refusal(
+        Some("cap-s"),
+        &["procedure", "report", "note", "--evidence-ref", "late"],
+    );
+    assert_eq!(shift.duties(), before);
+    assert_eq!(shift.report("cap-new", "note", &[])["satisfied"], true);
 }
 
 fn reload_catalog() -> Value {
@@ -721,6 +792,108 @@ fn live_reload_keeps_unchanged_evidence_and_opens_new_or_revised_duties() {
 }
 
 #[test]
+fn a_roster_change_that_opens_duties_mails_the_impacted_joined_seat() {
+    let mut single = paired_roster();
+    single["seats"][1] = json!({"name": "cap", "role": "captain", "host": "headless",
+        "workspace": "app"});
+    let shift = staffed_with(&single);
+    shift.load_json(&per_workspace_catalog());
+    assert_eq!(shift.summary("cap")["start"]["total"], 2);
+    let loaded = shift.inbox("cap-s");
+    assert_eq!(
+        loaded
+            .matches("changed start and close duties for cap")
+            .count(),
+        1,
+        "{loaded}"
+    );
+    let chief_before = shift.inbox("chief-s");
+
+    // Replacing the roster gives cap a second workspace and opens new start duties.
+    let out = shift.run(
+        Some("chief-s"),
+        &["roster", "apply"],
+        Some(&serde_json::to_vec(&paired_roster()).unwrap()),
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(shift.has_duty("start", "cap/web/health"));
+    assert_eq!(shift.summary("cap")["readiness"], "not_ready");
+    let inbox = shift.inbox("cap-s");
+    assert_eq!(
+        inbox.matches("changed start duties for cap").count(),
+        1,
+        "{inbox}"
+    );
+    // Seats whose duties did not change hear nothing.
+    assert_eq!(shift.inbox("chief-s"), chief_before);
+}
+
+#[test]
+fn close_refuses_watches_before_opening_duties_and_accepts_a_live_reader() {
+    let shift = staffed();
+    shift.load_json(&reload_catalog());
+    shift.ok(
+        Some("chief-s"),
+        &["watch", "add", "ci", "--every", "10", "--", "true"],
+    );
+    for state in ["on", "paused"] {
+        if state == "paused" {
+            shift.ok(Some("chief-s"), &["watch", "pause", "ci"]);
+        }
+        let out = shift.run(Some("chief-s"), &["roster", "close", "--json"], None);
+        assert_eq!(out.status.code(), Some(1));
+        let body: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(body["code"], "watches_active");
+        let message = body["error"].as_str().unwrap();
+        assert!(message.contains("formation watch stop"));
+        assert!(message.contains("formation watch remove"));
+        assert_eq!(shift.room_status()["roster"]["status"], "active");
+        assert!(
+            !shift
+                .duties()
+                .iter()
+                .any(|duty| duty["phase"] == "close" && duty["status"] != Value::Null)
+        );
+    }
+    shift.ok(Some("chief-s"), &["watch", "remove", "ci"]);
+    let mut cmd = shift.root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.args(["watch", "run", "--room", ROOM])
+        .env("CLAUDE_CODE_SESSION_ID", "chief-s");
+    let mut reader = SpawnedChild::spawn(&mut cmd);
+    let pid = reader.pid();
+    reader.until(Duration::from_secs(10), || {
+        (shift.json(Some("chief-s"), &["watch", "list"])["reader"]["active"]["pid"] == pid)
+            .then_some(())
+    });
+    // Closing duties still apply; the reader lease itself is not a close refusal.
+    shift.refused(
+        Some("chief-s"),
+        &["roster", "close"],
+        1,
+        "closing_duties_pending",
+    );
+    reader.kill().unwrap();
+    reader.wait_within(Duration::from_secs(10));
+
+    let clean = staffed();
+    let mut cmd = clean.root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.args(["watch", "run", "--room", ROOM])
+        .env("CLAUDE_CODE_SESSION_ID", "chief-s");
+    let mut reader = SpawnedChild::spawn(&mut cmd);
+    let pid = reader.pid();
+    reader.until(Duration::from_secs(10), || {
+        (clean.json(Some("chief-s"), &["watch", "list"])["reader"]["active"]["pid"] == pid)
+            .then_some(())
+    });
+    assert_eq!(
+        clean.json(Some("chief-s"), &["roster", "close"])["outcome"],
+        "clean"
+    );
+    reader.kill().unwrap();
+    reader.wait_within(Duration::from_secs(10));
+}
+
+#[test]
 fn reload_during_close_requires_fresh_evidence_and_closed_phases_stay_pinned() {
     // No absent seat, so a clean close is possible once every closing duty is satisfied.
     let mut roster = paired_roster();
@@ -783,6 +956,7 @@ fn reload_during_close_requires_fresh_evidence_and_closed_phases_stay_pinned() {
     assert_eq!(cap["start"]["revision"], start_revision);
     assert_eq!(cap["close"]["revision"], start_revision);
     let pinned = shift.duties();
+    let inboxes_before = [shift.inbox("chief-s"), shift.inbox("cap-s")];
     shift.refused(
         Some("cap-s"),
         &["procedure", "report", "note", "--evidence-ref", "late"],
@@ -791,10 +965,17 @@ fn reload_during_close_requires_fresh_evidence_and_closed_phases_stay_pinned() {
     );
     let mut later = reload_catalog();
     later["procedure_steps"][0]["instructions"] = "Write a longer note.".into();
-    // A later catalog still loads, but the pinned phases neither move nor notify anyone.
-    assert!(shift.load_json(&later).is_empty());
+    // A closed room refuses later catalog writes; its pinned phases and mail stay unchanged.
+    let refused = shift.load_output(&serde_json::to_vec(&later).unwrap());
+    assert_eq!(refused.status.code(), Some(1));
+    let error: Value = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(error["code"], "room_closed");
     assert_eq!(shift.duties(), pinned);
     assert_eq!(shift.summary("cap")["start"]["revision"], start_revision);
+    assert_eq!(
+        [shift.inbox("chief-s"), shift.inbox("cap-s")],
+        inboxes_before
+    );
 }
 
 #[test]

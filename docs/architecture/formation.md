@@ -4,12 +4,12 @@ summary: CLI argument parsing, command dispatch, host process ports and output r
 reader: a contributor adding or changing a CLI command, subprocess adapter or output renderer
 question: what does the formation binary crate own, how are its modules arranged, and where does execution enter?
 created_date: 2026-12-08
-updated_date: 2026-12-13
+updated_date: 2026-12-16
 ---
 
 # formation
 
-`formation` is the CLI surface crate: it declares arguments in `cli.rs`, translates subcommands and supervises host subprocesses in `command/`, renders all stdout, stderr and diagnostics in `output/`, and enters through `main`, `formation::run` and `command::dispatch`.
+`formation` is the CLI surface crate: it declares arguments in `cli.rs`, translates subcommands and supervises host subprocesses in `command/`, renders command results in `output/`, and enters through `main`, `formation::run` and `command::dispatch`.
 
 ## What it owns
 
@@ -23,7 +23,7 @@ The crate defines the `clap` command grammar, adapts **host ports** (supervised 
 | --- | --- |
 | `cli.rs` | Owns the root command declaration and may import `command`, `clap` and `cw-cli`. |
 | `command/` | Owns translation of CLI arguments into Formation app commands and may import `formation-core`, `output`, `clap`, `serde_json`, `tempfile` and (on Unix) `libc`. |
-| `output/` | Owns Formation stdout, stderr and diagnostic rendering and may import `formation-core`, `cw-app`, `cw-cli`, `clap`, `serde`, `serde_json`, `time`, `tracing-subscriber` and `unicode-width`. |
+| `output/` | Owns command-result rendering and diagnostics and may import `formation-core`, `cw-app`, `cw-cli`, `clap`, `serde`, `serde_json`, `time`, `tracing-subscriber` and `unicode-width`. |
 
 ```
 cli.rs
@@ -65,7 +65,7 @@ Shared host adapters in `command/common/`:
 
 ### Output rendering
 
-`output/` owns all terminal and machine output. Helpers in `output/common/` resolve the output mode (`--json`, `FORMATION_FORMAT` or terminal attachment), configure `tracing-subscriber` on stderr, map core errors to diagnostics and exit codes, and read width and colour from `cw-cli` and `cw-app`.
+`output/` owns Formation command-result rendering: JSON payloads, human tables and application diagnostics. Helpers in `output/common/` resolve the output mode (`--json`, `FORMATION_FORMAT` or terminal attachment), configure `tracing-subscriber` on stderr, map core errors to diagnostics and exit codes, and read width and colour from `cw-cli` and `cw-app`. Clap handles help and parser errors through its parser exit path, except that `formation::run` routes hook parse errors to `output::hook_usage`. After parsing, Formation renders application usage diagnostics through the command's output module; for example, `formation update --version bogus --json` writes a structured `update_version` diagnostic to stderr and exits 2 through `output::update::write`.
 
 Per-command modules render tables and JSON payloads for each subject, including the seat card renderer in `card.rs` and the procedure duty table, seat detail and recorded-attempt line in `procedure.rs`. `status.rs` adds one procedure line per rostered seat and any incomplete-close handoff.
 
@@ -85,7 +85,7 @@ Per-command modules render tables and JSON payloads for each subject, including 
 | Boundary | Rule |
 | --- | --- |
 | `command/` | Translates arguments and runs host ports without opening a `Store`, `Runtime` or `Ctx` |
-| `output/` | Sole layer allowed to write stdout or stderr, probe terminal attachment, read `FORMATION_FORMAT` or install the log subscriber; never imports `cli.rs` or `command/` |
+| `output/` | Sole layer allowed to write stdout or stderr for command results, probe terminal attachment, read `FORMATION_FORMAT` or install the log subscriber; never imports `cli.rs` or `command/` |
 | Child processes | Only `command/common/probe.rs` may spawn a child process in production code |
 
 ## Entry points

@@ -64,7 +64,7 @@ pub(crate) fn write(value: &Value) -> ExitCode {
     super::common::json::write_json(value)
 }
 
-/// Render a watch set result: a mutation's JSON line, the room list, or the JSON error.
+/// Render a watch set result: a mutation's JSON line, the room list, or a refusal.
 pub(crate) fn set_result(
     result: Result<SetOutcome, formation_core::Error>,
     format: SetListFormat,
@@ -72,7 +72,10 @@ pub(crate) fn set_result(
     match result {
         Ok(SetOutcome::Listed { reader, watches }) => list(&reader, &watches, format),
         Ok(out) => write(&set_payload(&out)),
-        Err(error) => super::common::error::error(&error),
+        Err(error) => super::mail::failure(
+            &error,
+            super::common::mode::resolve(matches!(format, SetListFormat::Json)),
+        ),
     }
 }
 

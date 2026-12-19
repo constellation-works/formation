@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-15
+updated_date: 2026-12-17
 status: Accepted
 feature: delegated-authority
 doc_role: design
@@ -61,16 +61,17 @@ formation grant check --seat <seat> --class <class> [--workspace <workspace>]
 | Field | Meaning |
 | --- | --- |
 | `--to` | A rank or one seat. Any rank can hold a grant, the advisor and the aide included |
-| `--class`, `--workspace` | What it covers. `all` means every workspace in the room |
+| `--class`, `--workspace` | What it covers. `all` (exact case) means every workspace in the room; any other name must be a workspace some seat is assigned through `workspace` or `workspaces` |
 | `--limit` | A condition in words. The holder judges whether a request meets it, and the settlement shows the limit beside the choice |
-| `--for` | `day` ends with the room. Persistent delegation is unavailable. |
+| `--for` | `day` ends with the room: once `formation roster close` closes it, the day grant stops authorizing, so `grant check` answers `not_authorized`; `add`, `withhold` and `revoke` refuse with `room_closed`, and so do the request writes (`request open`, `advise`, `settle`, `pass`, `reopen`). Persistent delegation is unavailable. |
 | `--source` | Where the admiral said it. The words themselves stay in the private store or the house file, never in this skill |
 
 - **`withhold` narrows a default.** It is how a direction that takes a default away is recorded, such as one that leaves landing in a workspace to the admiral for a day: the same record as a grant, with the opposite effect.
 - **Who enters a grant.** The admiral from a terminal, or the seat in whose chat he said it. A grant entered by the seat that gains from it is marked `self-entered` in every list.
 - **Who revokes a grant or loads the house file.** The admiral from a terminal, or the room's opening chief ([formation-scale §3](../formation-scale/2_design.md)). Any other seat is refused with `opening_chief_required` and nothing changes.
 - **A change is mailed.** `add`, `withhold` and `revoke` send one envelope to each joined seat whose reach changed, so no seat learns of it from a relay.
-- **House files can restrict authority.** Load a version 1, 2 or 3 catalog with `formation house load` or the `grant load` alias. No catalog can extend authority. A room grant ends with that room.
+- **Grant writes need a known workspace.** `grant add` and `grant withhold` spell-check the workspace as `invalid_workspace`, then require `all` (exact case, the default when omitted) or a workspace some seat in the applied roster is assigned. Anything else is refused with `unknown_workspace`, the same rule and code as `request open`, and stores and mails nothing: a typo or an `ALL` case slip cannot look like a successful delegation. The `grant list` view filter below stays spelling-only and still accepts an unstaffed workspace.
+- **House files can restrict authority.** Load a version 1, 2 or 3 catalog with `formation house load` or the `grant load` alias. No catalog can extend authority. A room grant ends with that room, and a closed room accepts no grant or request write: its pending requests stay open in its record and `request carry` moves them to the next room.
 
 A version 1 catalog can still declare classes and withholds.
 
@@ -205,7 +206,7 @@ Each row is one seat. `reports_to` is that seat's parent in the applied roster: 
 - **The asker reads the state, not the mail.** A message from another session stays a request and never an approval. A request in state `settled` is the approval: it names either the admiral's answer and its source, or a seat and a grant that `grant check` confirms.
 - **A grant permits and never obliges.** A holder that is unsure passes the request up with what it found.
 - **`--blocking`** means the asker's work has stopped. Everything else waits for the next batch.
-- **A request's id names its room,** so one still open at close keeps its id when `formation request carry --from <room>` copies it into the next day's room; the admiral from a terminal, one session bound to the opening chief in both rooms, or `--as <seat>` with no session naming the opening chief joined to both rooms, runs it. Each room judges the caller by its own records and keeps its own keeper check, so the caller must be the admiral or the opening chief joined to that room in both the room carried from and the room carried into: a session that keeps the new room under the old chief's seat name but holds no seat in the old room is refused, and `--as` naming a seat inside a session does not change that, while with no session the `--as` seat is the seat judged in each room. A holder still on the new roster keeps it; if the holder left, it goes to the chief of the asker's division in the new roster (walking `reports_to`, or the sole chief in a one-chief room for an asker still on the roster), and to the admiral when the asker is gone too or has no chief above it.
+- **A request's id names its room,** so one still open at close keeps its id when `formation request carry --from <room>` copies it into the next day's room. From a terminal, the admiral runs it. In a session, each room checks that session's local binding, which must hold that room's opening-chief seat; the seat names may differ between rooms. A valid nonreserved `--as <seat>` inside the session does not replace those bindings, while an invalid seat name or `--as admiral` is refused during argument validation before room authority is checked. With no session, a nonreserved explicit `--as <seat>` names the caller judged in each room and must name the opening chief joined to both. On a terminal, `--as admiral` is equivalent to omitting `--as`, so the caller is the admiral in both rooms. Each room keeps its own keeper check, and a refusal from the earlier room names nothing from it. A holder still on the new roster keeps it; if the holder left, it goes to the chief of the asker's division in the new roster (walking `reports_to`, or the sole chief in a one-chief room for an asker still on the roster). An asker who is now a chief counts as its own division chief, so the request stays with it even though no chief sits above it. It goes to the admiral when the asker is gone too or sits under no chief and is not one itself.
 
 ### Routing
 

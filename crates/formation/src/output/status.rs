@@ -8,7 +8,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::Mode;
 use super::common::terminal;
-use super::common::text::{take_width, wrap};
+use super::common::text::{display, take_width, wrap};
 use super::common::time::{short_time, today};
 
 pub(crate) fn write(
@@ -251,20 +251,10 @@ fn render_recent(
             } else {
                 (prefix, natural)
             };
-        let body = message
-            .body
-            .chars()
-            .map(|character| {
-                if character == '\n' || !character.is_control() {
-                    character
-                } else {
-                    ' '
-                }
-            })
-            .collect::<String>();
+        let body = display(&message.body);
         if full {
             let body_width = width.map(|width| width.saturating_sub(prefix_width).max(1));
-            let lines = wrap(&body, body_width);
+            let lines = wrap(body.as_ref(), body_width);
             for (line_index, line) in lines.iter().enumerate() {
                 if line_index == 0 {
                     write!(out, "{shown_prefix}{line}")?;
