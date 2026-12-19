@@ -55,8 +55,12 @@ pub(crate) fn run(env: Env, args: Mail, queue: &dyn Fn(&str) -> bool) -> ExitCod
         Action::Show(value) => value.room_pos.clone(),
         Action::Ack(value) => value.room_pos.clone(),
     };
-    if super::duplicate_room(&args.room, &positional_room) {
-        return ExitCode::from(2);
+    if args.room.is_some() && positional_room.is_some() {
+        if mode == output::Mode::Human {
+            super::duplicate_room(&args.room, &positional_room);
+            return ExitCode::from(2);
+        }
+        return output::mail_room_conflict();
     }
     let explicit_room = args.room.is_some() || positional_room.is_some();
     let env = env.with_mail_options(args.room.or(positional_room), args.seat);

@@ -43,7 +43,9 @@ pub(crate) use hook::{
     prompt as hook_prompt, stop as hook_stop,
 };
 pub(crate) use init::write as init;
-pub(crate) use mail::{failure as mail_failure, result as mail_result};
+pub(crate) use mail::{
+    failure as mail_failure, result as mail_result, room_conflict as mail_room_conflict,
+};
 pub(crate) use procedure::result as procedure_result;
 pub(crate) use request::{Format as RequestFormat, write as request};
 pub(crate) use roster::input_failure as roster_input_failure;

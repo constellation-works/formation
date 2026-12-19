@@ -362,7 +362,7 @@ fn positional_rooms_select_only_the_invocation() {
         (vec!["roster", "show", "second", "--room", "second"], None),
     ] {
         let mut command = home.command(Some(CHIEF));
-        command.args(&args);
+        command.env("FORMATION_FORMAT", "human").args(&args);
         let out = support::SpawnedChild::spawn(&mut command)
             .wait_within(std::time::Duration::from_secs(10));
         assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
@@ -372,6 +372,63 @@ fn positional_rooms_select_only_the_invocation() {
             assert!(stderr.ends_with('\n'), "{args:?}: {stderr:?}");
         }
     }
+    for (format, json_flag) in [
+        ("auto", true),
+        ("json", false),
+        ("auto", false),
+        ("human", true),
+    ] {
+        let mut command = home.command(Some(CHIEF));
+        command.env("FORMATION_FORMAT", format).args([
+            "mail",
+            "--room",
+            "second",
+            "send",
+            "chief",
+            "second",
+            "--id",
+            "duplicate",
+            "--body",
+            "x",
+        ]);
+        if json_flag {
+            command.arg("--json");
+        }
+        let out = support::SpawnedChild::spawn(&mut command)
+            .wait_within(std::time::Duration::from_secs(10));
+        assert_eq!(out.status.code(), Some(2), "{format}: {out:?}");
+        assert!(out.stdout.is_empty(), "{format}: {out:?}");
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "room_selector_conflict");
+        assert_eq!(
+            error["error"],
+            "ROOM cannot be used with --room; choose one room selector"
+        );
+        assert!(out.stderr.ends_with(b"\n"));
+    }
+    let mut command = home.command(Some(CHIEF));
+    command.args([
+        "mail",
+        "--room",
+        "second",
+        "send",
+        "chief",
+        "--room=trial",
+        "--json",
+        "--id",
+        "duplicate",
+        "--body",
+        "x",
+    ]);
+    let out =
+        support::SpawnedChild::spawn(&mut command).wait_within(std::time::Duration::from_secs(10));
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .contains("--room cannot be used multiple times")
+    );
     home.assert_unchanged(&before);
 }
 
