@@ -32,11 +32,11 @@ const LIEUTENANT: &str = "orbit-lt-session";
 /// A fake host adapter for both provider families. It appends each request to
 /// `~/fake-host/ledger`, starts sessions named `<provider>-<seat>-<n>`, answers status queries by
 /// start token or session ID, and renames chats. Files under `~/fake-host/` steer one request:
-/// `<seat>.reply` replaces the start reply, `<seat>.fail` makes one start exit non-zero before
-/// any session exists, `<seat>.kill` records the session and then kills Formation mid-launch,
-/// `<seat>.hook` runs one shell snippet inside the in-flight start request before replying,
-/// `<seat>.headless` reports a headless session and `<provider>.rename-unsupported` refuses
-/// renames.
+/// `<seat>.reply` replaces the start reply, `<seat>.status-reply` replaces the status reply,
+/// `<seat>.fail` makes one start exit non-zero before any session exists, `<seat>.kill` records
+/// the session and then kills Formation mid-launch, `<seat>.hook` runs one shell snippet inside
+/// the in-flight start request before replying, `<seat>.headless` reports a headless session and
+/// `<provider>.rename-unsupported` refuses renames.
 const FAKE_HOST: &str = r#"#!/bin/sh
 provider=${0##*/formation-host-}
 dir="$HOME/fake-host"
@@ -89,6 +89,10 @@ start)
   printf '%s\n' "$reply"
   ;;
 status)
+  if [ -f "$dir/$seat.status-reply" ]; then
+    cat "$dir/$seat.status-reply"
+    exit 0
+  fi
   if [ -n "$session" ]; then
     for file in "$dir"/sessions/*; do
       if grep -q "\"session_id\":\"$session\"" "$file" 2>/dev/null; then
@@ -1426,6 +1430,57 @@ fn an_interrupted_launch_retries_only_the_missing_start_across_eight_agent_seats
         assert_eq!(seat_json(&staffing, seat)["start"], "online", "{seat}");
     }
     home.assert_no_pointer_or_lock_files();
+}
+
+#[test]
+fn unrecognized_status_replies_leave_an_uncertain_start_untouched_until_an_explicit_negative() {
+    let home = Home::new();
+    home.open_staffed();
+    // The first launch exits non-zero before any session exists, leaving a starting token
+    // whose outcome is unknown.
+    home.steer("orbit-lt.fail", "");
+    let failed = home.start_as(None, &["--seat", "orbit-lt"]);
+    let entry = pickup(&failed, "orbit-lt");
+    assert_eq!(entry["outcome"], "uncertain", "{entry}");
+    assert_eq!(entry["start"], "starting", "{entry}");
+    let token = stored_start(&stored_starts(&home.path()), "orbit-lt")
+        .token
+        .clone()
+        .unwrap();
+    assert_eq!(home.requests("start", "orbit-lt").len(), 1);
+
+    // Only the explicit {"session_id":null} negative proves no session started. An empty
+    // or otherwise unrecognized status object must not authorize a second start: the seat
+    // stays uncertain and keeps its token.
+    for reply in ["{}", r#"{"unrelated":true}"#, r#"{"provider":"codex"}"#] {
+        home.steer("orbit-lt.status-reply", reply);
+        let retried = home.start_as(None, &["--seat", "orbit-lt"]);
+        let entry = pickup(&retried, "orbit-lt");
+        assert_eq!(entry["outcome"], "uncertain", "{reply}: {entry}");
+        assert_eq!(entry["start"], "starting", "{reply}: {entry}");
+        assert_eq!(
+            stored_start(&stored_starts(&home.path()), "orbit-lt")
+                .token
+                .as_deref(),
+            Some(token.as_str()),
+            "{reply}"
+        );
+        assert_eq!(home.requests("start", "orbit-lt").len(), 1, "{reply}");
+    }
+    assert_eq!(home.requests("status", "orbit-lt").len(), 3);
+
+    // With the explicit negative restored, the retry supersedes the token and relaunches.
+    home.unsteer("orbit-lt.status-reply");
+    let relaunched = home.start_as(None, &["--seat", "orbit-lt"]);
+    let entry = pickup(&relaunched, "orbit-lt");
+    assert_eq!(entry["outcome"], "launched", "{entry}");
+    assert_eq!(home.requests("start", "orbit-lt").len(), 2);
+    assert_ne!(
+        stored_start(&stored_starts(&home.path()), "orbit-lt")
+            .token
+            .as_deref(),
+        Some(token.as_str())
+    );
 }
 
 #[test]
