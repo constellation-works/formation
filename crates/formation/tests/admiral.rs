@@ -14,7 +14,8 @@ use std::io::Write;
 use std::process::Stdio;
 
 use support::admiral::{
-    CAPTAIN, CHIEF, Home, admiral_row, code, empty_admiral, json_of, refused, terminal_refused,
+    CAPTAIN, CHIEF, Home, admiral_row, code, empty_admiral, json_of, refused,
+    terminal_readable_refused, terminal_refused,
 };
 
 #[test]
@@ -183,6 +184,35 @@ fn ambiguous_and_missing_active_rooms_are_named_in_room_required_refusals() {
     terminal_refused(&none, "room_required");
     let message = &none.stderr;
     assert!(message.contains("no room is active"), "{message}");
+}
+
+#[test]
+fn a_terminal_join_defaults_to_the_sole_active_room_and_names_the_selector_when_none_is_active() {
+    let home = Home::new();
+    home.apply_roster("trial");
+
+    // Exactly one active room: a terminal join with no selector joins it.
+    let joined = home.terminal_cmd(None, &["mail", "join", "worker", "--json"]);
+    assert_eq!(json_of(&joined)["seat"], "worker", "{}", joined.stdout);
+    let who = json_of(&home.terminal_default(None, &["who"]));
+    assert!(who.to_string().contains("worker"), "{who}");
+
+    // No active room: the refusal says how to name or create the room.
+    home.close_room("trial");
+    let none = home.terminal_cmd(None, &["mail", "join", "worker"]);
+    terminal_readable_refused(
+        &none,
+        "room required: no room is active; pass --room NAME|PATH to create one",
+    );
+    let none = home.terminal_cmd(None, &["--cli-version", "2", "mail", "join", "worker"]);
+    terminal_readable_refused(
+        &none,
+        "group required: no group is active; pass --group NAME|PATH to create one",
+    );
+
+    // Naming the room creates it.
+    let created = home.terminal_cmd(None, &["mail", "join", "worker", "--room", "fresh"]);
+    assert!(created.status.success(), "{}", created.stderr);
 }
 
 #[test]

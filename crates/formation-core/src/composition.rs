@@ -178,8 +178,13 @@ struct ResolvedRoom {
 
 #[derive(Clone, Copy)]
 enum TargetPolicy {
+    /// Only an explicit selector or environment names the target.
     ExplicitOnly,
+    /// A selector, the environment, a joined session or the sole active room names it.
     Contextual,
+    /// As `Contextual`, for a call that may create the room: with no active room to default
+    /// to, the refusal says how to name one.
+    Joining,
 }
 
 /// The directories `formation init` writes under.
@@ -301,7 +306,7 @@ pub(crate) fn compose_join(env: &Env, seat: &str) -> Result<MailContext, Error> 
         return Err(ComposeError::ConflictingSeat.into());
     }
 
-    let room = resolve_target(env, session.as_ref(), TargetPolicy::Contextual)?;
+    let room = resolve_target(env, session.as_ref(), TargetPolicy::Joining)?;
     let sessions_dir = match &session {
         Some(_) => Some(formation_home(env)?.join("sessions")),
         None => None,
@@ -408,7 +413,9 @@ pub(crate) fn compose_existing(env: &Env, admiral: bool) -> Result<MailContext, 
     })
 }
 
-fn resolve_admiral_room(env: &Env) -> Result<ResolvedRoom, Error> {
+/// The sole active room, for a terminal call that named none. With `creates`, the call can
+/// make the room, so the refusal for none active says to name one.
+fn resolve_admiral_room(env: &Env, creates: bool) -> Result<ResolvedRoom, Error> {
     let mut active = Vec::new();
     let mut unreadable = Vec::new();
     for candidate in discover_rooms(env)? {
@@ -430,12 +437,23 @@ fn resolve_admiral_room(env: &Env) -> Result<ResolvedRoom, Error> {
         return parse_room_spec(env, &active[0]);
     }
 
-    let (noun, plural, hint) = if env.cli_v2 {
-        ("group", "groups", "pass --group NAME|PATH")
+    let (noun, plural, hint, create_hint) = if env.cli_v2 {
+        (
+            "group",
+            "groups",
+            "pass --group NAME|PATH",
+            "pass --group NAME|PATH to create one",
+        )
     } else {
-        ("room", "rooms", "pass ROOM or --room NAME|PATH")
+        (
+            "room",
+            "rooms",
+            "pass ROOM or --room NAME|PATH",
+            "pass --room NAME|PATH to create one",
+        )
     };
     let message = match (active.is_empty(), active.len(), unreadable.is_empty()) {
+        (true, _, true) if creates => format!("no {noun} is active; {create_hint}"),
         (true, _, true) => format!("no {noun} is active"),
         (true, _, false) => format!(
             "cannot determine active {plural}; unreadable {plural}: {}",
@@ -562,7 +580,7 @@ fn resolve_target(
     }
 
     if env.terminal && env.seat.as_deref().is_none_or(|seat| seat == ADMIRAL) {
-        return resolve_admiral_room(env);
+        return resolve_admiral_room(env, matches!(policy, TargetPolicy::Joining));
     }
 
     Err(missing_target_error(env))
@@ -715,7 +733,7 @@ pub(crate) fn resolve_admiral_room_in(home: &Path) -> Result<String, Error> {
         home: Some(home.as_os_str().to_owned()),
         ..Env::default()
     };
-    resolve_admiral_room(&env).map(|room| room.record)
+    resolve_admiral_room(&env, false).map(|room| room.record)
 }
 
 /// Test seam: construct a hermetic [`Env`] without mutating process environment variables.

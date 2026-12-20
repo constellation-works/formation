@@ -76,7 +76,9 @@ positional room. `formation roster apply` requires one explicit `--group NAME|PA
 even in a joined session or with `FORMATION_GROUP` or `FORMATION_ROOM`; `roster show` accepts either or neither.
 A single positional to `formation mail join` is always the seat: to discover the seat while
 selecting a group use `formation mail join --group g-21` (or `--room g-21`). A named seat can use
-`formation mail join captain g-21`. `request carry --from SOURCE` selects the destination
+`formation mail join captain g-21`. From a terminal, `formation mail join <seat>` with no selector joins the sole
+active room; with none active it refuses and says to pass `--room NAME|PATH` (`--group NAME|PATH` under
+`--cli-version 2`), which also creates the room. `request carry --from SOURCE` selects the destination
 with `--group`, `--room`, or trailing `ROOM`; `--from` remains the source. Selection affects the invocation and does not change
 the session binding, except that `mail join` intentionally binds its session.
 
