@@ -957,9 +957,21 @@ impl Run<'_> {
 
     /// Rename the online seat's chat once per title; report an unavailable rename once.
     fn refresh_title(&mut self, seat: &ExpandedSeat, start: &SeatStart) -> Result<(), Error> {
+        if start.headless || start.title_state == Some(TitleState::Unavailable) {
+            return Ok(());
+        }
         match self.program(seat) {
             Some(program) => self.rename(seat, &program, start, Some(Authority::Start)),
-            None => self.record_rename(seat, start, Reply::Unsupported, Some(Authority::Start)),
+            None => {
+                let title = self.title(seat)?;
+                self.record_rename(
+                    seat,
+                    start,
+                    &title,
+                    Reply::Unsupported,
+                    Some(Authority::Start),
+                )
+            }
         }
     }
 
@@ -990,16 +1002,17 @@ impl Run<'_> {
             "--session".to_owned(),
             session.as_str().to_owned(),
             "--title".to_owned(),
-            title,
+            title.clone(),
         ];
         let reply = decode(self.host.run(program, &args, QUERY_TIMEOUT));
-        self.record_rename(seat, start, reply, authority)
+        self.record_rename(seat, start, &title, reply, authority)
     }
 
     fn record_rename(
         &mut self,
         seat: &ExpandedSeat,
         start: &SeatStart,
+        title: &str,
         reply: Reply,
         authority: Option<Authority<'_>>,
     ) -> Result<(), Error> {
@@ -1009,7 +1022,6 @@ impl Run<'_> {
         let Some(generation) = start.generation else {
             return Ok(());
         };
-        let title = self.title(seat)?;
         let (state, detail) = match reply {
             Reply::Renamed => (TitleState::Renamed, String::new()),
             Reply::Unsupported => (TitleState::Unavailable, "cannot rename chats".to_owned()),
@@ -1024,10 +1036,10 @@ impl Run<'_> {
         };
         let first_notice = match authority {
             Some(authority) => self.write_admitted(authority, |tx| {
-                tx.record_title(&seat.name, generation, &title, state, self.now())
+                tx.record_title(&seat.name, generation, title, state, self.now())
             })?,
             None => self.store.write_group(self.id, |tx| {
-                tx.record_title(&seat.name, generation, &title, state, self.now())
+                tx.record_title(&seat.name, generation, title, state, self.now())
             })?,
         };
         if first_notice {
