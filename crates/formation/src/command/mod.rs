@@ -26,7 +26,7 @@ use common::contract::{self, CliVersion, GlobalOptions};
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
-    /// Inspect groups and historical shifts.
+    /// Open, inspect and staff groups and read historical shifts.
     Group(roster::Group),
     /// Show a read-only overview of the room.
     Status(status::Status),

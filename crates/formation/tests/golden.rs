@@ -97,8 +97,12 @@ fn help_and_roster_output() {
         ("help/card-set.txt", vec!["card", "set", "--help"]),
         ("help/card-show.txt", vec!["card", "show", "--help"]),
         ("help/group.txt", vec!["group", "--help"]),
+        ("help/group-add.txt", vec!["group", "add", "--help"]),
         ("help/group-list.txt", vec!["group", "list", "--help"]),
         ("help/group-show.txt", vec!["group", "show", "--help"]),
+        ("help/group-update.txt", vec!["group", "update", "--help"]),
+        ("help/group-check.txt", vec!["group", "check", "--help"]),
+        ("help/group-apply.txt", vec!["group", "apply", "--help"]),
         ("help/roster.txt", vec!["roster", "--help"]),
         ("help/roster-check.txt", vec!["roster", "check", "--help"]),
         ("help/roster-apply.txt", vec!["roster", "apply", "--help"]),
@@ -245,6 +249,73 @@ fn group_join_output() {
     assert!(!home.join("groups").exists());
     Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
         .check("output/group-join.json", &text)
+        .unwrap();
+}
+
+/// `group apply --confirm` reinforcing the example opening with a second orbit squad: the
+/// committed seats, the pending start for the new sergeant and the duty snapshot pinned at opening.
+#[test]
+fn group_apply_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        home.join("duty.toml"),
+        include_bytes!("../../../examples/duty.toml"),
+    )
+    .unwrap();
+    for (path, mode) in [(home.clone(), 0o700), (home.join("duty.toml"), 0o600)] {
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    }
+    let plan = include_bytes!("../../../examples/plan.json");
+    let mut reinforced: serde_json::Value = serde_json::from_slice(plan).unwrap();
+    let units = reinforced["units"].as_array_mut().unwrap();
+    units.push(serde_json::json!({"id": "orbit-squad-1", "kind": "squad", "parent": "orbit"}));
+    units.push(serde_json::json!({"id": "dashboard", "kind": "squad", "parent": "orbit"}));
+    let reinforced = serde_json::to_vec(&reinforced).unwrap();
+    let steps: [(&[&str], &[u8]); 2] = [
+        (
+            &[
+                "--cli-version",
+                "2",
+                "group",
+                "add",
+                "--attempt",
+                "opening-1",
+                "--scribe-id",
+                "g-23",
+                "--json",
+            ],
+            plan,
+        ),
+        (
+            &[
+                "--cli-version",
+                "2",
+                "group",
+                "apply",
+                "g-23",
+                "--revision",
+                "1",
+                "--confirm",
+                "--json",
+            ],
+            &reinforced,
+        ),
+    ];
+    let mut text = String::new();
+    for (args, input) in steps {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.args(args);
+        let result = support::output_with_input(&mut command, root.path(), input);
+        assert!(result.status.success(), "{args:?}: {:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{args:?}: {:?}", result.stderr);
+        text = String::from_utf8(result.stdout).unwrap();
+    }
+    assert!(!home.join("groups").exists());
+    let text = redact_timestamps(&text.replace(root.home().to_str().unwrap(), "<home>"));
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+        .check("output/group-apply.json", &text)
         .unwrap();
 }
 

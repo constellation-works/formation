@@ -1,14 +1,20 @@
-//! `formation group` read-only subcommands (`list`, `show`).
+//! `formation group` subcommands: open, read, change and staff groups.
 
-use clap::{Args, Subcommand, ValueEnum};
+use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 use formation_core::Env;
-use formation_core::app::roster::{self, Command, GroupStatus};
+use formation_core::app::roster::{
+    self, ApplyRequest, Command, GroupStatus, OpenRequest, UpdateChange, UpdateRequest,
+};
 use std::process::ExitCode;
 
 use crate::command::common::contract::{self, GlobalOptions, TargetInput};
+use crate::command::common::stdin;
 use crate::output;
 
-/// Inspect groups and historical shifts.
+/// Largest platoon plan read from stdin.
+const MAX_PLAN_BYTES: u64 = 256 * 1024;
+
+/// Open, inspect and staff groups and read historical shifts.
 #[derive(Args)]
 pub(crate) struct Group {
     #[command(subcommand)]
@@ -17,10 +23,46 @@ pub(crate) struct Group {
 
 #[derive(Subcommand)]
 enum Action {
+    /// Open a group from a platoon plan on stdin, or resume its opening attempt.
+    Add(Add),
     /// List groups in the Formation home and unimported legacy rooms, newest first.
     List(List),
     /// Show a group or historical room without joining or writing events.
     Show(Show),
+    /// Change a group's title, or suspend or resume it, at an expected revision.
+    Update(Update),
+    /// Validate a platoon plan on stdin offline; grants no routes.
+    Check(Check),
+    /// Preview a full platoon plan against a group; --confirm applies it.
+    Apply(Apply),
+}
+
+#[derive(Args)]
+#[command(after_help = "\
+Reads one JSON platoon plan on stdin (maximum 256 KiB) and validates it and one complete read of
+duty.toml before anything is written. One transaction then records the group, its opening attempt,
+the exact duty.toml text and digest, the planned seats and their pending host starts. Formation
+starts no host and binds no session: each pending start names the join that completes it. It creates
+no room database, session pointer or group directory.
+
+Repeating the same --attempt resumes the group it opened, from the pinned duty snapshot, without
+reading duty.toml again. A different plan, title or group ID under that attempt is refused.
+
+Example:
+  formation --cli-version 2 group add --attempt opening-1 --json < examples/plan.json")]
+struct Add {
+    /// Opening-attempt key, unique within the Formation home; reuse it to retry.
+    #[arg(long, value_name = "KEY")]
+    attempt: String,
+    /// Group ID returned by Scribe. Without it a unique local ID is allocated.
+    #[arg(long, value_name = "ID")]
+    scribe_id: Option<String>,
+    /// Scope title.
+    #[arg(long, value_name = "TEXT")]
+    title: Option<String>,
+    /// Print the result as JSON.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Args)]
@@ -75,59 +117,249 @@ struct Show {
     json: bool,
 }
 
+#[derive(Args)]
+#[command(
+    group(
+        ArgGroup::new("change")
+            .required(true)
+            .args(["title", "clear_title", "suspend", "resume"])
+    ),
+    after_help = "\
+Exactly one GROUP or --group is required. Each change commits one revision against --revision
+and is refused when the group has moved on. Suspension blocks new assignments and keeps every
+seat, session, claim and history entry; resume restores assignment. Membership comes from the
+roster: a group update never adds, removes or reassigns a seat.
+
+Examples:
+  formation --cli-version 2 group update g-23 --revision 2 --suspend --reason \"host upgrade\"
+  formation --cli-version 2 group update g-23 --revision 3 --resume"
+)]
+struct Update {
+    /// Group ID.
+    #[arg(value_name = "GROUP")]
+    group_pos: Option<String>,
+    /// Revision the change was prepared against.
+    #[arg(long, value_name = "N")]
+    revision: u64,
+    /// Replace the title.
+    #[arg(long, value_name = "TEXT")]
+    title: Option<String>,
+    /// Remove the title.
+    #[arg(long)]
+    clear_title: bool,
+    /// Suspend an active group.
+    #[arg(long)]
+    suspend: bool,
+    /// Resume a suspended group.
+    #[arg(long)]
+    resume: bool,
+    /// Reason recorded with --suspend or --resume.
+    #[arg(long, value_name = "TEXT")]
+    reason: Option<String>,
+    /// Print the result as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+#[command(after_help = "\
+Reads one JSON platoon plan on stdin (maximum 256 KiB) and expands its seats without opening the
+Formation home. A valid plan grants no routes or authority.
+
+Example:
+  formation --cli-version 2 group check --json < examples/plan.json")]
+struct Check {
+    /// Print the result as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+#[command(after_help = "\
+Exactly one GROUP or --group is required. Reads one JSON platoon plan on stdin (maximum 256 KiB)
+and previews the seats it adds, changes and removes at --revision; nothing is written until
+--confirm. The plan keeps the group's battalion and opening colonel, and cannot remove or reassign
+a seat a session has held. A suspended or closed group takes no new assignments. New seats use the
+duty.toml snapshot pinned when the group opened.
+
+Examples:
+  formation --cli-version 2 group apply g-23 --revision 1 < plan.json
+  formation --cli-version 2 group apply g-23 --revision 1 --confirm --json < plan.json")]
+struct Apply {
+    /// Group ID.
+    #[arg(value_name = "GROUP")]
+    group_pos: Option<String>,
+    /// Revision the plan was prepared against.
+    #[arg(long, value_name = "N")]
+    revision: u64,
+    /// Apply the previewed change.
+    #[arg(long)]
+    confirm: bool,
+    /// Print the result as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
 pub(crate) fn run(env: &Env, global: &GlobalOptions, args: Group) -> ExitCode {
     match args.action {
+        Action::Add(args) => {
+            let mode = output::resolve_mode(args.json);
+            if global.group.is_some() {
+                return output::contract_usage_error(
+                    "group_not_supported",
+                    "--group cannot be used with group add; pass --scribe-id for a Scribe group ID",
+                    mode,
+                );
+            }
+            with_plan(mode, |plan| {
+                Command::OpenGroup(OpenRequest {
+                    attempt: args.attempt,
+                    scribe_id: args.scribe_id,
+                    title: args.title,
+                    plan,
+                })
+            })
+            .map_or_else(|code| code, |command| exec(env, command, mode))
+        }
         Action::List(args) => {
             let mode = output::resolve_mode(args.json);
             if global.group.is_some() {
                 return contract::reject_group_for_command("group list", mode);
             }
-            roster::exec(
-                env,
-                Command::ListGroups(args.status.map(Into::into)),
-                |result| output::roster_result(result, mode),
-            )
+            exec(env, Command::ListGroups(args.status.map(Into::into)), mode)
         }
-        Action::Show(args) => {
+        Action::Show(args) => show(env, global, args),
+        Action::Update(args) => {
             let mode = output::resolve_mode(args.json);
-            let target = if let Some(group_pos) = args.group_pos {
-                if global.group.is_some() {
-                    return output::contract_usage_error(
-                        "group_selector_conflict",
-                        "GROUP cannot be used with --group; choose one group selector",
-                        mode,
-                    );
-                }
-                if args.room_flag.is_some() {
-                    return output::contract_usage_error(
-                        "group_selector_conflict",
-                        "GROUP cannot be used with --room; choose one group selector",
-                        mode,
-                    );
-                }
-                Some(group_pos)
-            } else {
-                match contract::resolve_target(
-                    env,
-                    global,
-                    TargetInput {
-                        room_flag: args.room_flag,
-                        room_pos: None,
-                        require_explicit: false,
-                        command_name: "group show",
-                        legacy_mail_conflict: false,
-                        uses_env_default: true,
-                        mode,
-                    },
-                ) {
-                    Ok(target) => target,
-                    Err(code) => return code,
-                }
+            let group = match target(global, args.group_pos, "group update", mode) {
+                Ok(group) => group,
+                Err(code) => return code,
             };
-            let env = env.clone().with_mail_options(target, None);
-            roster::exec(&env, Command::ShowGroup, |result| {
-                output::roster_result(result, mode)
+            let lifecycle = args.suspend || args.resume;
+            if args.reason.is_some() && !lifecycle {
+                return output::contract_usage_error(
+                    "reason_requires_lifecycle",
+                    "--reason is recorded only with --suspend or --resume",
+                    mode,
+                );
+            }
+            let change = if args.suspend {
+                UpdateChange::Suspend(args.reason)
+            } else if args.resume {
+                UpdateChange::Resume(args.reason)
+            } else if args.clear_title {
+                UpdateChange::Title(None)
+            } else {
+                UpdateChange::Title(args.title)
+            };
+            let request = UpdateRequest {
+                group,
+                revision: args.revision,
+                change,
+            };
+            exec(env, Command::UpdateGroup(request), mode)
+        }
+        Action::Check(args) => {
+            let mode = output::resolve_mode(args.json);
+            if global.group.is_some() {
+                return contract::reject_group_for_command("group check", mode);
+            }
+            with_plan(mode, Command::CheckPlan)
+                .map_or_else(|code| code, |command| exec(env, command, mode))
+        }
+        Action::Apply(args) => {
+            let mode = output::resolve_mode(args.json);
+            let group = match target(global, args.group_pos, "group apply", mode) {
+                Ok(group) => group,
+                Err(code) => return code,
+            };
+            with_plan(mode, |plan| {
+                Command::ApplyGroupPlan(ApplyRequest {
+                    group,
+                    revision: args.revision,
+                    confirm: args.confirm,
+                    plan,
+                })
             })
+            .map_or_else(|code| code, |command| exec(env, command, mode))
         }
     }
+}
+
+fn exec(env: &Env, command: Command, mode: output::Mode) -> ExitCode {
+    roster::exec(env, command, |result| output::roster_result(result, mode))
+}
+
+/// Read the bounded plan on stdin and build the command that carries it.
+fn with_plan(
+    mode: output::Mode,
+    command: impl FnOnce(Vec<u8>) -> Command,
+) -> Result<Command, ExitCode> {
+    stdin::read_bounded(MAX_PLAN_BYTES)
+        .map(command)
+        .map_err(|error| {
+            output::roster_input_failure(&error.into_io(MAX_PLAN_BYTES, "platoon plan"), mode)
+        })
+}
+
+/// The one explicit group a write names, as GROUP or --group.
+fn target(
+    global: &GlobalOptions,
+    group_pos: Option<String>,
+    command: &str,
+    mode: output::Mode,
+) -> Result<String, ExitCode> {
+    match (group_pos, global.group.clone()) {
+        (Some(_), Some(_)) => Err(output::contract_usage_error(
+            "group_selector_conflict",
+            "GROUP cannot be used with --group; choose one group selector",
+            mode,
+        )),
+        (Some(group), None) | (None, Some(group)) => Ok(group),
+        (None, None) => Err(output::contract_usage_error(
+            "group_selector_required",
+            &format!("one of GROUP or --group is required for {command}"),
+            mode,
+        )),
+    }
+}
+
+fn show(env: &Env, global: &GlobalOptions, args: Show) -> ExitCode {
+    let mode = output::resolve_mode(args.json);
+    let target = if let Some(group_pos) = args.group_pos {
+        if global.group.is_some() {
+            return output::contract_usage_error(
+                "group_selector_conflict",
+                "GROUP cannot be used with --group; choose one group selector",
+                mode,
+            );
+        }
+        if args.room_flag.is_some() {
+            return output::contract_usage_error(
+                "group_selector_conflict",
+                "GROUP cannot be used with --room; choose one group selector",
+                mode,
+            );
+        }
+        Some(group_pos)
+    } else {
+        match contract::resolve_target(
+            env,
+            global,
+            TargetInput {
+                room_flag: args.room_flag,
+                room_pos: None,
+                require_explicit: false,
+                command_name: "group show",
+                legacy_mail_conflict: false,
+                uses_env_default: true,
+                mode,
+            },
+        ) {
+            Ok(target) => target,
+            Err(code) => return code,
+        }
+    };
+    let env = env.clone().with_mail_options(target, None);
+    exec(&env, Command::ShowGroup, mode)
 }
