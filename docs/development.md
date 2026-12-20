@@ -4,7 +4,7 @@ summary: The one command to run before handoff, and what to run after a change t
 reader: a contributor who is about to hand off a change to Formation
 question: what must I run before handoff, and what else does my kind of change need?
 created_date: 2026-11-24
-updated_date: 2026-12-16
+updated_date: 2026-12-19
 last_validated: 2026-12-12
 ---
 
@@ -73,6 +73,7 @@ See [What CI adds](#what-ci-adds) for hosted check selection.
 - The test-process guard counts bare child spawns in `crates/formation/tests/*.rs` and in the helpers under `crates/formation/tests/support/` (except the owner, `support/mod.rs`) against the per-file baseline in `scripts/test-processes-baseline.txt`.
 - The source-style checks cover what rustfmt cannot: line width, imports and singular module names.
 - No Orbit task ID, `ORB-` followed by digits, appears in a tracked file outside `docs/standards/`.
+- The self-tests of the CI and release helpers, such as `scripts/test-release.sh` and `scripts/test-nextest.sh`.
 
 ## After a change to help or output
 
@@ -98,7 +99,7 @@ Request routing decides which seat a request goes to. Its table in the [delegate
 
 ## After a change to docs
 
-Every Markdown file in `docs/` and at the repository root, apart from the README, the agent files, `CHANGELOG.md`, the generated `docs/design/FEATURES.md`, the feature folders and templates under `docs/design/`, and the vendored `docs/standards/`, opens with YAML frontmatter carrying `type` and a one-sentence `summary`. For each kind of edit, do what its row says:
+Every Markdown file in `docs/` and at the repository root, apart from the root `README.md`, the agent files, `CHANGELOG.md`, the generated `docs/design/FEATURES.md`, the feature folders and templates under `docs/design/`, and the vendored `docs/standards/`, opens with YAML frontmatter carrying `type` and a one-sentence `summary`. For each kind of edit, do what its row says:
 
 | Edit | What to do |
 | --- | --- |
