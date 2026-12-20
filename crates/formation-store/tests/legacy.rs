@@ -236,7 +236,7 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
     let home_conn = Connection::open(root.path().join("home").join(HOME_DB_FILENAME))?;
     assert_eq!(
         home_conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
-        3
+        4
     );
     let mut home_tables = home_conn.prepare(
         "SELECT name FROM sqlite_schema
@@ -249,6 +249,7 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
     assert_eq!(
         names,
         vec![
+            "group_artifact",
             "group_audit",
             "group_grant",
             "group_history",
@@ -414,6 +415,8 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
     assert!(group_snap.rules().active()?.is_empty());
     assert!(group_snap.watch().list()?.is_empty());
     assert!(group_snap.audit().list()?.is_empty());
+    assert!(group_snap.artifacts().list()?.is_empty());
+    assert!(snap.artifacts().list_ready()?.is_empty());
     assert!(
         !group_snap
             .hook_waiter()
@@ -421,7 +424,7 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
     );
     drop(snap);
 
-    // First write upgrades schema v1 -> v3, preserves v1 group rows and persists coordination data.
+    // First write upgrades schema v1 -> v4, preserves v1 group rows and persists coordination data.
     home.write_group(&g_v1, |tx| {
         let bound = tx.seats().bind("captain", Some(&session))?;
         assert_eq!(bound.seat.generation, 1);
@@ -437,7 +440,7 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 3,
+            schema_version: 4,
         }
     );
     let after_group = after.group(&g_v1)?;
@@ -480,6 +483,7 @@ fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_artifact;
          DROP TABLE group_session_route;
          DROP TABLE group_seat_history;
          INSERT INTO group_record(
@@ -545,14 +549,14 @@ fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
     );
     drop(before);
 
-    // First write migrates v2 -> v3 and backfills group_session_route and group_seat_history.
+    // First write migrates v2 -> v4 and backfills group_session_route and group_seat_history.
     home.write(|_| Ok(()))?;
     let after = home.read()?;
     assert_eq!(
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 3,
+            schema_version: 4,
         }
     );
     assert!(after.verify_session_route(&g_active, "captain", 2, &live_sess)?);
@@ -570,6 +574,110 @@ fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
     let closed_hist = after.group(&g_closed)?.seats().history("chief")?;
     assert_eq!(closed_hist.len(), 1);
     assert_eq!(closed_hist[0].event, SeatHistoryEvent::GroupClose);
+    Ok(())
+}
+
+#[test]
+fn upgrade_v3_home_database_enables_artifacts_without_modifying_existing_groups()
+-> Result<(), Box<dyn std::error::Error>> {
+    use formation_store::HomeStore;
+    use formation_store::contract::{
+        ArtifactAccess, ArtifactAuthorRequest, ArtifactOperationId, ArtifactSource,
+        ArtifactVisibility, GroupId, HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo,
+        SaveArtifact,
+    };
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home_dir = root.path().join("home-v3");
+    let home = HomeStore::create(&home_dir)?;
+    let g_v3 = GroupId::try_new("g-v3")?;
+    let sess = SessionId::try_new("sess-v3")?;
+    home.write(|_| Ok(()))?;
+    drop(home);
+
+    // Strip v4 group_artifact table and rewind PRAGMA user_version = 3.
+    let db_path = home_dir.join(HOME_DB_FILENAME);
+    let conn = Connection::open(&db_path)?;
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         DROP TABLE group_artifact;
+         INSERT INTO group_record(
+             group_id, id_origin, format_version, revision, opening_attempt, lifecycle, title,
+             opened_at, opened_by, updated_at, updated_by, close_successors
+         ) VALUES (
+             'g-v3', 'local', 2, 1, 'att-v3', 'active', 'carried from v3',
+             100, '0-colonel', 100, '0-colonel', '[]'
+         );
+         INSERT INTO opening_attempt(
+             attempt_id, group_id, id_origin, format_version, title, reason, affected_ids,
+             evidence_refs, opened_at, opened_by
+         ) VALUES (
+             'att-v3', 'g-v3', 'local', 2, 'carried from v3', 'open', '[]', '[]',
+             100, '0-colonel'
+         );
+         INSERT INTO group_seat(group_id, name, generation, session_id, seen, retired_at)
+         VALUES ('g-v3', 'orbit-sgt-1', 1, 'sess-v3', 100, NULL);
+         INSERT INTO group_session_route(session_id, group_id, seat, generation, bound_at)
+         VALUES ('sess-v3', 'g-v3', 'orbit-sgt-1', 1, 100);
+         PRAGMA user_version = 3;",
+    )?;
+    drop(conn);
+
+    // Read against schema v3 degrades artifact views cleanly without migrating.
+    let home = HomeStore::open(&home_dir)?;
+    let before = home.read()?;
+    assert_eq!(
+        before.info()?,
+        HomeStoreInfo {
+            format_version: HOME_FORMAT_VERSION,
+            schema_version: 3,
+        }
+    );
+    assert!(before.group(&g_v3)?.artifacts().list()?.is_empty());
+    assert!(before.artifacts().list_ready()?.is_empty());
+    assert!(!home_dir.join("groups").exists());
+    drop(before);
+
+    // Saving an artifact migrates v3 -> v4, lazily creates groups/g-v3/artifacts/ and verifies.
+    let src = root.path().join("v3-evidence.log");
+    std::fs::write(&src, b"upgrade evidence ok\n")?;
+    let op = ArtifactOperationId::try_new("op-v3-upgrade")?;
+    let saved = home.save_artifact(&SaveArtifact {
+        group_id: &g_v3,
+        operation_id: &op,
+        source: ArtifactSource::File {
+            path: &src,
+            file_name: None,
+            max_bytes: None,
+        },
+        attribution: ArtifactAuthorRequest::VerifiedSeat {
+            seat_id: "orbit-sgt-1",
+            occupant_generation: 1,
+            session_id: Some(&sess),
+        },
+        visibility: ArtifactVisibility::Handoff,
+        task_ref: None,
+        group_revision: Some(1),
+        at: 200,
+    })?;
+    let after = home.read()?;
+    assert_eq!(
+        after.info()?,
+        HomeStoreInfo {
+            format_version: HOME_FORMAT_VERSION,
+            schema_version: 4,
+        }
+    );
+    assert_eq!(
+        after.group(&g_v3)?.record().title.as_deref(),
+        Some("carried from v3")
+    );
+    assert_eq!(after.group(&g_v3)?.artifacts().list_ready()?.len(), 1);
+    drop(after);
+
+    let verified =
+        home.verify_artifact(&g_v3, &saved.record().artifact_id, ArtifactAccess::Operator)?;
+    assert_eq!(verified.verified_byte_size, Some(20));
     Ok(())
 }
 

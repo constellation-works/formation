@@ -6,13 +6,15 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use crate::contract::{
-    CompatRoomEntry, GroupId, GroupIdentityRequest, HOME_DB_FILENAME, OpenGroup, OpenGroupOutcome,
-    SessionId, StoreFormat, bounded_identifier,
+    ArtifactAccess, ArtifactFileName, ArtifactId, ArtifactRecord, ArtifactVerification,
+    CompatRoomEntry, GroupId, GroupIdentityRequest, HOME_DB_FILENAME, HomeBackupManifest,
+    HomeRestoreReport, OpenGroup, OpenGroupOutcome, SaveArtifact, SaveArtifactOutcome, SessionId,
+    StoreFormat, bounded_identifier,
 };
 use crate::driver::sqlite;
 use crate::error::Failure;
 use crate::repository::{
-    GroupTx, HomeSnapshot, HomeTx, SessionRoute, Snapshot, Tx, group, home, room,
+    GroupTx, HomeSnapshot, HomeTx, SessionRoute, Snapshot, Tx, artifact, group, home, room,
 };
 
 const DEFAULT_HOME_LOCK_WAIT: Duration = Duration::from_secs(5);
@@ -259,6 +261,13 @@ impl HomeStore {
         })
     }
 
+    /// Restore a Formation home database and its durable artifact files from a single consistent
+    /// backup manifest in `backup_dir` into an empty `destination` directory, verifying every
+    /// checksum and restored reference before returning.
+    pub fn restore_home(backup_dir: &Path, destination: &Path) -> Result<HomeRestoreReport, Error> {
+        artifact::restore_home(backup_dir, destination, DEFAULT_HOME_LOCK_WAIT)
+    }
+
     /// Override the bounded SQLite write-lock wait duration on this handle.
     #[must_use]
     pub fn with_lock_wait(mut self, wait: Duration) -> Self {
@@ -357,6 +366,65 @@ impl HomeStore {
             let group = tx.group(id)?;
             apply(&group)
         })
+    }
+
+    /// Persist an immutable verification artifact (or restricted external reference) for a group.
+    ///
+    /// Lazily creates `<home>/groups/<group_id>/artifacts/<artifact_id>/` on the first file-backed
+    /// save only. Records a pending intent in `formation.sqlite3`, stages and atomically publishes
+    /// a private owner-read-only (`0400`) copy outside SQLite write locks, verifies the read-back
+    /// byte count and SHA-256, and marks the record ready only after verification succeeds.
+    pub fn save_artifact(&self, request: &SaveArtifact<'_>) -> Result<SaveArtifactOutcome, Error> {
+        artifact::save(self, request)
+    }
+
+    /// Verify one persisted artifact's caller authorization, visibility, private permissions,
+    /// regular-file status, byte size and SHA-256 digest.
+    pub fn verify_artifact(
+        &self,
+        group_id: &GroupId,
+        artifact_id: &ArtifactId,
+        access: ArtifactAccess<'_>,
+    ) -> Result<ArtifactVerification, Error> {
+        artifact::verify(self, group_id, artifact_id, access)
+    }
+
+    /// Verify every ready artifact in `group_id` visible to `access`.
+    pub fn verify_group_artifacts(
+        &self,
+        group_id: &GroupId,
+        access: ArtifactAccess<'_>,
+    ) -> Result<Vec<ArtifactVerification>, Error> {
+        artifact::verify_group(self, group_id, access)
+    }
+
+    /// Read and verify the private bytes of one file-backed artifact after enforcing `access` and
+    /// visibility rules. Refuses restricted external references and missing or tampered files.
+    pub fn read_artifact_bytes(
+        &self,
+        group_id: &GroupId,
+        artifact_id: &ArtifactId,
+        access: ArtifactAccess<'_>,
+    ) -> Result<(ArtifactRecord, Vec<u8>), Error> {
+        artifact::read_bytes(self, group_id, artifact_id, access)
+    }
+
+    /// Compute the canonical private path of a file-backed artifact under
+    /// `<home>/groups/<group_id>/artifacts/<artifact_id>/<file_name>`.
+    #[must_use]
+    pub fn artifact_path(
+        &self,
+        group_id: &GroupId,
+        artifact_id: &ArtifactId,
+        file_name: &ArtifactFileName,
+    ) -> PathBuf {
+        artifact::artifact_file_path(&self.root, group_id, artifact_id, file_name)
+    }
+
+    /// Back up `formation.sqlite3` and every ready durable artifact file together into an empty
+    /// private `destination` directory against one consistent `manifest.json`.
+    pub fn backup_home(&self, destination: &Path, at: i64) -> Result<HomeBackupManifest, Error> {
+        artifact::backup_home(self, destination, self.lock_wait, at)
     }
 
     /// Read-only compatibility classification of one legacy room or interim singleton group under

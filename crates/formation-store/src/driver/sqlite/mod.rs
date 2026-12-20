@@ -111,3 +111,7 @@ pub(crate) fn has_home_coordination(version: u32) -> bool {
 pub(crate) fn has_home_session_routing(version: u32) -> bool {
     version >= schema::HOME_SESSION_ROUTING_SCHEMA_VERSION
 }
+
+pub(crate) fn has_home_artifact(version: u32) -> bool {
+    version >= schema::HOME_ARTIFACT_SCHEMA_VERSION
+}

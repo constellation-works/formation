@@ -25,6 +25,7 @@ use crate::contract::{
 use crate::driver::sqlite;
 use crate::error;
 use crate::error::Failure;
+use crate::repository::artifact::{GroupArtifactRead, HomeArtifactRead};
 use crate::repository::group;
 
 pub use audit::{GroupAudit, GroupAuditRead};
@@ -67,6 +68,7 @@ impl HomeSnapshot {
             record,
             has_coordination: sqlite::has_home_coordination(version),
             has_session_routing: sqlite::has_home_session_routing(version),
+            has_artifact: sqlite::has_home_artifact(version),
         })
     }
 
@@ -116,6 +118,14 @@ impl HomeSnapshot {
         HomeTransferRead {
             conn: &self.reader,
             available: sqlite::has_home_coordination(self.reader.version()),
+        }
+    }
+
+    /// Access-checked artifact metadata visible across groups in this snapshot.
+    pub fn artifacts(&self) -> HomeArtifactRead<'_> {
+        HomeArtifactRead {
+            snapshot: self,
+            available: sqlite::has_home_artifact(self.reader.version()),
         }
     }
 }
@@ -180,6 +190,7 @@ pub struct GroupSnapshot<'a> {
     record: GroupRecord,
     has_coordination: bool,
     has_session_routing: bool,
+    has_artifact: bool,
 }
 
 impl GroupSnapshot<'_> {
@@ -309,6 +320,15 @@ impl GroupSnapshot<'_> {
             group_id: &self.record.id,
             available: self.has_coordination,
             has_session_routing: self.has_session_routing,
+        }
+    }
+
+    /// Durable verification artifact metadata scoped to this group.
+    pub fn artifacts(&self) -> GroupArtifactRead<'_> {
+        GroupArtifactRead {
+            conn: self.conn,
+            group_id: &self.record.id,
+            available: self.has_artifact,
         }
     }
 }

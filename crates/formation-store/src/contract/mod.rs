@@ -1,5 +1,6 @@
 //! Owns Formation record shapes and may import only std, serde, serde_json and time.
 
+mod artifact;
 mod audit;
 mod card;
 mod grant;
@@ -11,8 +12,18 @@ pub mod roster;
 mod rule;
 mod watch;
 
+use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
 
+pub use artifact::{
+    ARTIFACT_BACKUP_MANIFEST_VERSION, ArtifactAccess, ArtifactAttribution, ArtifactAuthorRequest,
+    ArtifactFileName, ArtifactId, ArtifactOperationId, ArtifactRecord, ArtifactRef, ArtifactSource,
+    ArtifactStatus, ArtifactVerification, ArtifactVisibility, BackupArtifactEntry, BackupFileEntry,
+    DEFAULT_MAX_ARTIFACT_BYTES, HomeBackupManifest, HomeRestoreReport, InvalidArtifactFileName,
+    InvalidArtifactId, InvalidArtifactOperationId, MAX_ARTIFACT_FILE_NAME_LEN,
+    MAX_ARTIFACT_OPERATION_ID_LEN, SaveArtifact, SaveArtifactOutcome, artifact_file_name,
+    artifact_id, artifact_operation_id, is_valid_sha256_hex,
+};
 pub use audit::{AuditEvent, AuditInput, AuditStatus};
 pub use card::{CardLine, FiledCard};
 pub use grant::{
@@ -72,7 +83,8 @@ impl fmt::Display for InvalidSessionId {
 impl std::error::Error for InvalidSessionId {}
 
 /// Validated caller session identifier safe to use as a filename.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
 pub struct SessionId(String);
 
 impl SessionId {
@@ -94,6 +106,16 @@ impl SessionId {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for SessionId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Self::try_new(raw).map_err(serde::de::Error::custom)
     }
 }
 
