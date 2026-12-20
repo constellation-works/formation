@@ -581,6 +581,39 @@ impl GroupRosterSeats<'_> {
     }
 }
 
+/// Load the deduplicated primary and additional workspace assignments for one seat from this
+/// group's applied roster. Returns `None` when the seat is absent from the roster.
+pub(super) fn seat_assigned_workspaces(
+    conn: &Connection,
+    group_id: &GroupId,
+    seat: &str,
+) -> Result<Option<Vec<String>>, Error> {
+    let primary: Option<Option<String>> = conn
+        .query_row(
+            "SELECT workspace FROM group_roster_seat WHERE group_id = ?1 AND name = ?2",
+            params![group_id.as_str(), seat],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(error::sql)?;
+    let Some(primary) = primary else {
+        return Ok(None);
+    };
+    let mut stmt = conn
+        .prepare(
+            "SELECT workspace FROM group_roster_seat_workspace
+              WHERE group_id = ?1 AND seat = ?2
+              ORDER BY position ASC",
+        )
+        .map_err(error::sql)?;
+    let extra: Vec<String> = stmt
+        .query_map(params![group_id.as_str(), seat], |row| row.get(0))
+        .map_err(error::sql)?
+        .collect::<Result<_, _>>()
+        .map_err(error::sql)?;
+    Ok(Some(merge_workspaces(primary.as_deref(), Some(&extra))))
+}
+
 fn load_seat_workspaces(
     conn: &Connection,
     group_id: &GroupId,

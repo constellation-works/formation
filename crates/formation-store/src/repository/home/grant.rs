@@ -10,6 +10,8 @@ use crate::contract::{
 use crate::error;
 use crate::error::Failure;
 
+const ALL_WORKSPACES: &str = "all";
+
 const SELECT_COLUMNS: &str = "id, effect, target_kind, target, class, workspace, limit_text, \
     lifetime, source, entered_by, entered_at, entered_at_ns, revoked_at, revoked_by, origin";
 
@@ -195,12 +197,15 @@ impl GroupGrantMut<'_> {
     }
 }
 
-/// Verify that `grant_id` is an active, un-withheld day grant in `group_id` covering `actor`.
+/// Verify that `grant_id` is an active, un-withheld day grant in `group_id` covering `actor`,
+/// `required_class`, and every workspace in `target_workspaces`.
 pub(super) fn verify_active_grant_for_actor(
     conn: &Connection,
     group_id: &GroupId,
     grant_id: i64,
     actor: &str,
+    required_class: &str,
+    target_workspaces: &[&str],
 ) -> Result<GrantRecord, Error> {
     let grant = conn
         .query_row(
@@ -225,6 +230,43 @@ pub(super) fn verify_active_grant_for_actor(
         .into());
     }
 
+    if target_workspaces.is_empty() {
+        return Err(Failure::TransferUnauthorized(
+            "no target workspaces to authorize in this group",
+        )
+        .into());
+    }
+    if grant.class != required_class {
+        return Err(Failure::TransferUnauthorized(
+            "grant does not cover the required authority class in this group",
+        )
+        .into());
+    }
+    if grant.workspace != ALL_WORKSPACES
+        && !target_workspaces
+            .iter()
+            .all(|target| *target == grant.workspace)
+    {
+        return Err(Failure::TransferUnauthorized(
+            "grant does not cover all target workspaces in this group",
+        )
+        .into());
+    }
+
+    let actor_retired: bool = conn
+        .query_row(
+            "SELECT EXISTS (
+                SELECT 1 FROM group_seat
+                 WHERE group_id = ?1 AND name = ?2 AND retired_at IS NOT NULL
+             )",
+            params![group_id.as_str(), actor],
+            |row| row.get(0),
+        )
+        .map_err(error::sql)?;
+    if actor_retired {
+        return Err(Failure::TransferUnauthorized("acting seat is retired in this group").into());
+    }
+
     let actor_role: Option<String> = conn
         .query_row(
             "SELECT role FROM group_roster_seat WHERE group_id = ?1 AND name = ?2",
@@ -245,32 +287,36 @@ pub(super) fn verify_active_grant_for_actor(
         .into());
     }
 
-    let withheld: bool = conn
-        .query_row(
-            "SELECT EXISTS (
-                SELECT 1 FROM group_grant
-                 WHERE group_id = ?1
-                   AND revoked_at IS NULL
-                   AND effect = 'withhold'
-                   AND class = ?2
-                   AND (workspace = 'all' OR workspace = ?3)
-                   AND (
-                       (target_kind = 'seat' AND target = ?4)
-                       OR (?5 IS NOT NULL AND target_kind = 'rank' AND target = ?5)
-                   )
-             )",
-            params![
-                group_id.as_str(),
-                grant.class,
-                grant.workspace,
-                actor,
-                actor_role,
-            ],
-            |row| row.get(0),
+    let mut stmt = conn
+        .prepare(
+            "SELECT workspace FROM group_grant
+              WHERE group_id = ?1
+                AND revoked_at IS NULL
+                AND effect = 'withhold'
+                AND class = ?2
+                AND (
+                    (target_kind = 'seat' AND target = ?3)
+                    OR (?4 IS NOT NULL AND target_kind = 'rank' AND target = ?4)
+                )",
         )
         .map_err(error::sql)?;
-    if withheld {
-        return Err(Failure::TransferUnauthorized("authority is withheld in this group").into());
+    let withholds = stmt
+        .query_map(
+            params![group_id.as_str(), required_class, actor, actor_role],
+            |row| row.get::<_, String>(0),
+        )
+        .map_err(error::sql)?;
+    for row in withholds {
+        let withheld_workspace = row.map_err(error::sql)?;
+        if withheld_workspace == ALL_WORKSPACES
+            || target_workspaces
+                .iter()
+                .any(|&target| target == ALL_WORKSPACES || target == withheld_workspace)
+        {
+            return Err(
+                Failure::TransferUnauthorized("authority is withheld in this group").into(),
+            );
+        }
     }
 
     Ok(grant)

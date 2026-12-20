@@ -2019,6 +2019,8 @@ fn stale_generation_rejection_and_explicit_cross_group_transfer_boundaries()
     let (alpha_grant_id, beta_grant_id) = home.write(|tx| {
         let g_a = tx.group(&alpha)?;
         let g_b = tx.group(&beta)?;
+        g_a.roster()
+            .apply(&sample_roster("repo-alpha"), 150, Some("0-colonel"))?;
         g_b.roster()
             .apply(&sample_roster("repo-beta"), 150, Some("0-colonel"))?;
         let alpha_grant = g_a.grants().insert(&NewGrant {
@@ -2026,7 +2028,7 @@ fn stale_generation_rejection_and_explicit_cross_group_transfer_boundaries()
             target_kind: GrantTargetKind::Seat,
             target: "captain",
             class: "transfer",
-            workspace: "orbit",
+            workspace: "all",
             limit: None,
             lifetime: GrantLifetime::Day,
             origin: GrantOrigin::Room,
@@ -2041,7 +2043,7 @@ fn stale_generation_rejection_and_explicit_cross_group_transfer_boundaries()
             target_kind: GrantTargetKind::Rank,
             target: "captain",
             class: "transfer",
-            workspace: "orbit",
+            workspace: "all",
             limit: None,
             lifetime: GrantLifetime::Day,
             origin: GrantOrigin::Room,
@@ -2241,6 +2243,803 @@ fn stale_generation_rejection_and_explicit_cross_group_transfer_boundaries()
     assert_eq!(snap.transfers().list()?.len(), 2);
     assert_eq!(snap.transfers().for_group(&alpha)?.len(), 2);
     assert_eq!(snap.transfers().for_group(&beta)?.len(), 2);
+    Ok(())
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor()
+-> Result<(), Box<dyn std::error::Error>> {
+    fn seat_def(name: &str, role: Role, primary: Option<&str>, extra: &[&str]) -> RosterSeatDef {
+        RosterSeatDef {
+            name: name.to_owned(),
+            role,
+            workspace: primary.map(str::to_owned),
+            workspaces: (!extra.is_empty())
+                .then(|| extra.iter().map(|ws| (*ws).to_owned()).collect()),
+            model: Some("neon".to_owned()),
+            effort: Some("high".to_owned()),
+            record: None,
+            reports_to: None,
+            crew: None,
+            host: Host::CodexDesktop,
+        }
+    }
+
+    fn roster_with(seats: Vec<RosterSeatDef>) -> Roster {
+        Roster {
+            version: 2,
+            skill: None,
+            house_rules: None,
+            workspaces: BTreeMap::new(),
+            seats,
+            routes: Vec::new(),
+        }
+    }
+
+    fn insert_entry(
+        home: &HomeStore,
+        group: &GroupId,
+        effect: GrantEffect,
+        target: &str,
+        class: &str,
+        workspace: &str,
+        at: i64,
+    ) -> Result<i64, Box<dyn std::error::Error>> {
+        Ok(home.write_group(group, |tx| {
+            Ok(tx
+                .grants()
+                .insert(&NewGrant {
+                    effect,
+                    target_kind: GrantTargetKind::Seat,
+                    target,
+                    class,
+                    workspace,
+                    limit: None,
+                    lifetime: GrantLifetime::Day,
+                    origin: GrantOrigin::Room,
+                    source: "delegated transfer regression test",
+                    entered_by: Some("admiral"),
+                    entered_at: at,
+                    entered_at_ns: 0,
+                })?
+                .id)
+        })?)
+    }
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home = HomeStore::create(&root.path().join("home"))?;
+    let alpha = open_scribe_group(&home, "g-alpha", "open-alpha", 100)?;
+    let beta = open_scribe_group(&home, "g-beta", "open-beta", 101)?;
+    let sess_multi = SessionId::try_new("sess-multi")?;
+    let sess_single = SessionId::try_new("sess-single")?;
+    let sess_unscoped = SessionId::try_new("sess-unscoped")?;
+    let sess_ghost = SessionId::try_new("sess-ghost")?;
+
+    home.write(|tx| {
+        let g_a = tx.group(&alpha)?;
+        let g_b = tx.group(&beta)?;
+        g_a.roster().apply(
+            &roster_with(vec![
+                seat_def("mover", Role::Captain, Some("orbit"), &["orbit", "canon"]),
+                seat_def("single", Role::Captain, Some("orbit"), &[]),
+                seat_def("unscoped", Role::Sergeant, None, &[]),
+                seat_def("actor", Role::Captain, Some("orbit"), &[]),
+                seat_def("ret_src", Role::Captain, Some("orbit"), &[]),
+                seat_def("ret_dst", Role::Captain, Some("orbit"), &[]),
+            ]),
+            110,
+            Some("0-colonel"),
+        )?;
+        g_b.roster().apply(
+            &roster_with(vec![
+                seat_def("receiver", Role::Captain, Some("docs"), &["docs", "infra"]),
+                seat_def("single", Role::Captain, Some("docs"), &[]),
+                seat_def("unscoped", Role::Sergeant, None, &[]),
+                seat_def("actor", Role::Captain, Some("docs"), &[]),
+                seat_def("ret_src", Role::Captain, Some("docs"), &[]),
+                seat_def("ret_dst", Role::Captain, Some("docs"), &[]),
+            ]),
+            110,
+            Some("0-colonel"),
+        )?;
+        let _ = g_a.seats().bind("mover", Some(&sess_multi))?;
+        let _ = g_a.seats().bind("single", Some(&sess_single))?;
+        let _ = g_a.seats().bind("unscoped", Some(&sess_unscoped))?;
+        let _ = g_a.seats().bind("ghost", Some(&sess_ghost))?;
+        let _ = g_a.seats().retire_planned("ret_src", 111)?;
+        let _ = g_b.seats().retire_planned("ret_dst", 111)?;
+
+        let mut req_bound = sample_request("req-bound", "Bound request", "mover", 112);
+        req_bound.class = "release".to_owned();
+        req_bound.workspace = "orbit".to_owned();
+        req_bound.binds = vec!["orbit".to_owned(), "canon".to_owned()];
+        g_a.requests().insert(&req_bound)?;
+
+        let mut req_single = sample_request("req-single", "Single request", "mover", 113);
+        req_single.class = "release".to_owned();
+        req_single.workspace = "orbit".to_owned();
+        req_single.binds = vec!["orbit".to_owned()];
+        g_a.requests().insert(&req_single)?;
+
+        let mut req_all = sample_request("req-all", "All request", "mover", 114);
+        req_all.class = "release".to_owned();
+        req_all.workspace = "all".to_owned();
+        req_all.binds = vec!["all".to_owned()];
+        g_a.requests().insert(&req_all)?;
+        Ok(())
+    })?;
+
+    // Grants for `actor` in alpha and beta.
+    let a_tr_all = insert_entry(
+        &home,
+        &alpha,
+        GrantEffect::Grant,
+        "actor",
+        "transfer",
+        "all",
+        120,
+    )?;
+    let b_tr_all = insert_entry(
+        &home,
+        &beta,
+        GrantEffect::Grant,
+        "actor",
+        "transfer",
+        "all",
+        120,
+    )?;
+    let a_tr_orbit = insert_entry(
+        &home,
+        &alpha,
+        GrantEffect::Grant,
+        "actor",
+        "transfer",
+        "orbit",
+        120,
+    )?;
+    let a_tr_docs = insert_entry(
+        &home,
+        &alpha,
+        GrantEffect::Grant,
+        "actor",
+        "transfer",
+        "docs",
+        120,
+    )?;
+    let b_tr_docs = insert_entry(
+        &home,
+        &beta,
+        GrantEffect::Grant,
+        "actor",
+        "transfer",
+        "docs",
+        120,
+    )?;
+    let b_tr_orbit = insert_entry(
+        &home,
+        &beta,
+        GrantEffect::Grant,
+        "actor",
+        "transfer",
+        "orbit",
+        120,
+    )?;
+    let a_wrong_cls = insert_entry(
+        &home,
+        &alpha,
+        GrantEffect::Grant,
+        "actor",
+        "deploy",
+        "all",
+        120,
+    )?;
+    let b_wrong_cls = insert_entry(
+        &home,
+        &beta,
+        GrantEffect::Grant,
+        "actor",
+        "deploy",
+        "all",
+        120,
+    )?;
+
+    let a_rel_all = insert_entry(
+        &home,
+        &alpha,
+        GrantEffect::Grant,
+        "actor",
+        "release",
+        "all",
+        120,
+    )?;
+    let b_rel_all = insert_entry(
+        &home,
+        &beta,
+        GrantEffect::Grant,
+        "actor",
+        "release",
+        "all",
+        120,
+    )?;
+    let a_rel_orbit = insert_entry(
+        &home,
+        &alpha,
+        GrantEffect::Grant,
+        "actor",
+        "release",
+        "orbit",
+        120,
+    )?;
+    let b_rel_orbit = insert_entry(
+        &home,
+        &beta,
+        GrantEffect::Grant,
+        "actor",
+        "release",
+        "orbit",
+        120,
+    )?;
+    let a_rel_docs = insert_entry(
+        &home,
+        &alpha,
+        GrantEffect::Grant,
+        "actor",
+        "release",
+        "docs",
+        120,
+    )?;
+    let b_rel_docs = insert_entry(
+        &home,
+        &beta,
+        GrantEffect::Grant,
+        "actor",
+        "release",
+        "docs",
+        120,
+    )?;
+
+    // Unrevoked broad grants for seats retired in one group each.
+    let a_ret_src_tr = insert_entry(
+        &home,
+        &alpha,
+        GrantEffect::Grant,
+        "ret_src",
+        "transfer",
+        "all",
+        121,
+    )?;
+    let b_ret_src_tr = insert_entry(
+        &home,
+        &beta,
+        GrantEffect::Grant,
+        "ret_src",
+        "transfer",
+        "all",
+        121,
+    )?;
+    let a_ret_dst_tr = insert_entry(
+        &home,
+        &alpha,
+        GrantEffect::Grant,
+        "ret_dst",
+        "transfer",
+        "all",
+        121,
+    )?;
+    let b_ret_dst_tr = insert_entry(
+        &home,
+        &beta,
+        GrantEffect::Grant,
+        "ret_dst",
+        "transfer",
+        "all",
+        121,
+    )?;
+    let a_ret_src_rel = insert_entry(
+        &home,
+        &alpha,
+        GrantEffect::Grant,
+        "ret_src",
+        "release",
+        "all",
+        121,
+    )?;
+    let b_ret_src_rel = insert_entry(
+        &home,
+        &beta,
+        GrantEffect::Grant,
+        "ret_src",
+        "release",
+        "all",
+        121,
+    )?;
+    let a_ret_dst_rel = insert_entry(
+        &home,
+        &alpha,
+        GrantEffect::Grant,
+        "ret_dst",
+        "release",
+        "all",
+        121,
+    )?;
+    let b_ret_dst_rel = insert_entry(
+        &home,
+        &beta,
+        GrantEffect::Grant,
+        "ret_dst",
+        "release",
+        "all",
+        121,
+    )?;
+
+    let assert_session_refused = |label: &str,
+                                  source_seat: &str,
+                                  dest_seat: &str,
+                                  session: &SessionId,
+                                  actor: &str,
+                                  src_grant: i64,
+                                  dst_grant: i64|
+     -> Result<(), Box<dyn std::error::Error>> {
+        let err = home
+            .write(|tx| {
+                tx.transfer().transfer_session(&TransferSession {
+                    source_group: &alpha,
+                    source_seat,
+                    expected_source_generation: 1,
+                    destination_group: &beta,
+                    destination_seat: dest_seat,
+                    expected_destination_generation: None,
+                    session,
+                    authorization: TransferAuthorization::Delegated {
+                        actor,
+                        source_grant_id: src_grant,
+                        destination_grant_id: dst_grant,
+                    },
+                    reason: label,
+                    at: 130,
+                })
+            })
+            .err()
+            .ok_or_else(|| format!("{label}: expected transfer_unauthorized"))?;
+        assert_eq!(err.kind(), Kind::Refused, "{label}");
+        assert_eq!(err.code(), "transfer_unauthorized", "{label}");
+        let snap = home.read_strict()?;
+        assert!(
+            snap.verify_session_route(&alpha, source_seat, 1, session)?,
+            "{label}: source session route changed"
+        );
+        assert!(
+            snap.group(&beta)?.seats().get(dest_seat)?.is_none(),
+            "{label}: destination seat mutated"
+        );
+        assert!(
+            snap.transfers().list()?.is_empty(),
+            "{label}: transfer log mutated"
+        );
+        Ok(())
+    };
+
+    // Session transfer refusal table.
+    let session_refusals = [
+        (
+            "src class mismatch",
+            "mover",
+            "receiver",
+            &sess_multi,
+            "actor",
+            a_wrong_cls,
+            b_tr_all,
+        ),
+        (
+            "dst class mismatch",
+            "mover",
+            "receiver",
+            &sess_multi,
+            "actor",
+            a_tr_all,
+            b_wrong_cls,
+        ),
+        (
+            "src workspace mismatch",
+            "mover",
+            "receiver",
+            &sess_multi,
+            "actor",
+            a_tr_docs,
+            b_tr_all,
+        ),
+        (
+            "dst workspace mismatch",
+            "mover",
+            "receiver",
+            &sess_multi,
+            "actor",
+            a_tr_all,
+            b_tr_orbit,
+        ),
+        (
+            "src uncovered extra workspace",
+            "mover",
+            "receiver",
+            &sess_multi,
+            "actor",
+            a_tr_orbit,
+            b_tr_all,
+        ),
+        (
+            "dst uncovered extra workspace",
+            "mover",
+            "receiver",
+            &sess_multi,
+            "actor",
+            a_tr_all,
+            b_tr_docs,
+        ),
+        (
+            "src seat absent from roster",
+            "ghost",
+            "receiver",
+            &sess_ghost,
+            "actor",
+            a_tr_all,
+            b_tr_all,
+        ),
+        (
+            "dst seat absent from roster",
+            "mover",
+            "ghost",
+            &sess_multi,
+            "actor",
+            a_tr_all,
+            b_tr_all,
+        ),
+        (
+            "src seat unscoped in roster",
+            "unscoped",
+            "receiver",
+            &sess_unscoped,
+            "actor",
+            a_tr_all,
+            b_tr_all,
+        ),
+        (
+            "dst seat unscoped in roster",
+            "mover",
+            "unscoped",
+            &sess_multi,
+            "actor",
+            a_tr_all,
+            b_tr_all,
+        ),
+        (
+            "retired actor in source",
+            "mover",
+            "receiver",
+            &sess_multi,
+            "ret_src",
+            a_ret_src_tr,
+            b_ret_src_tr,
+        ),
+        (
+            "retired actor in destination",
+            "mover",
+            "receiver",
+            &sess_multi,
+            "ret_dst",
+            a_ret_dst_tr,
+            b_ret_dst_tr,
+        ),
+    ];
+    for (label, src_seat, dst_seat, session, actor, src_grant, dst_grant) in session_refusals {
+        assert_session_refused(
+            label, src_seat, dst_seat, session, actor, src_grant, dst_grant,
+        )?;
+    }
+
+    // Workspace-specific withhold overrides an `all` grant for session transfers at either end.
+    for (label, group, workspace) in [
+        ("src primary withhold blocks all grant", &alpha, "orbit"),
+        ("src extra withhold blocks all grant", &alpha, "canon"),
+        ("dst primary withhold blocks all grant", &beta, "docs"),
+        ("dst extra withhold blocks all grant", &beta, "infra"),
+    ] {
+        let withhold = insert_entry(
+            &home,
+            group,
+            GrantEffect::Withhold,
+            "actor",
+            "transfer",
+            workspace,
+            131,
+        )?;
+        assert_session_refused(
+            label,
+            "mover",
+            "receiver",
+            &sess_multi,
+            "actor",
+            a_tr_all,
+            b_tr_all,
+        )?;
+        home.write_group(group, |tx| {
+            let _ = tx.grants().revoke(withhold, Some("admiral"), 132)?;
+            Ok(())
+        })?;
+    }
+
+    let assert_request_refused = |label: &str,
+                                  request_id: &str,
+                                  actor: &str,
+                                  src_grant: i64,
+                                  dst_grant: i64|
+     -> Result<(), Box<dyn std::error::Error>> {
+        let err = home
+            .write(|tx| {
+                tx.transfer().transfer_request(&TransferRequest {
+                    source_group: &alpha,
+                    destination_group: &beta,
+                    request_id,
+                    destination_holder: Some("receiver"),
+                    authorization: TransferAuthorization::Delegated {
+                        actor,
+                        source_grant_id: src_grant,
+                        destination_grant_id: dst_grant,
+                    },
+                    reason: label,
+                    at: 140,
+                })
+            })
+            .err()
+            .ok_or_else(|| format!("{label}: expected transfer_unauthorized"))?;
+        assert_eq!(err.kind(), Kind::Refused, "{label}");
+        assert_eq!(err.code(), "transfer_unauthorized", "{label}");
+        let snap = home.read_strict()?;
+        assert!(
+            snap.group(&alpha)?.requests().get(request_id)?.is_some(),
+            "{label}: request disappeared from source"
+        );
+        assert!(
+            snap.group(&beta)?.requests().get(request_id)?.is_none(),
+            "{label}: request appeared in destination"
+        );
+        assert!(
+            snap.transfers().list()?.is_empty(),
+            "{label}: transfer log mutated"
+        );
+        Ok(())
+    };
+
+    // Request transfer refusal table.
+    let request_refusals = [
+        (
+            "req src class mismatch",
+            "req-bound",
+            "actor",
+            a_wrong_cls,
+            b_rel_all,
+        ),
+        (
+            "req dst class mismatch",
+            "req-bound",
+            "actor",
+            a_rel_all,
+            b_wrong_cls,
+        ),
+        (
+            "req src workspace mismatch",
+            "req-bound",
+            "actor",
+            a_rel_docs,
+            b_rel_all,
+        ),
+        (
+            "req dst workspace mismatch",
+            "req-bound",
+            "actor",
+            a_rel_all,
+            b_rel_docs,
+        ),
+        (
+            "req src uncovered bind",
+            "req-bound",
+            "actor",
+            a_rel_orbit,
+            b_rel_all,
+        ),
+        (
+            "req dst uncovered bind",
+            "req-bound",
+            "actor",
+            a_rel_all,
+            b_rel_orbit,
+        ),
+        (
+            "req retired actor in source",
+            "req-bound",
+            "ret_src",
+            a_ret_src_rel,
+            b_ret_src_rel,
+        ),
+        (
+            "req retired actor in destination",
+            "req-bound",
+            "ret_dst",
+            a_ret_dst_rel,
+            b_ret_dst_rel,
+        ),
+    ];
+    for (label, req_id, actor, src_grant, dst_grant) in request_refusals {
+        assert_request_refused(label, req_id, actor, src_grant, dst_grant)?;
+    }
+
+    // Workspace-specific withhold overrides an `all` grant for request transfers (including `all`
+    // target requests).
+    for (label, group, req_id, workspace) in [
+        (
+            "req src bound withhold blocks all grant",
+            &alpha,
+            "req-bound",
+            "canon",
+        ),
+        (
+            "req dst primary withhold blocks all grant",
+            &beta,
+            "req-bound",
+            "orbit",
+        ),
+        (
+            "req specific withhold blocks all-workspace request",
+            &alpha,
+            "req-all",
+            "orbit",
+        ),
+    ] {
+        let withhold = insert_entry(
+            &home,
+            group,
+            GrantEffect::Withhold,
+            "actor",
+            "release",
+            workspace,
+            141,
+        )?;
+        assert_request_refused(label, req_id, "actor", a_rel_all, b_rel_all)?;
+        home.write_group(group, |tx| {
+            let _ = tx.grants().revoke(withhold, Some("admiral"), 142)?;
+            Ok(())
+        })?;
+    }
+
+    // An unrelated workspace withhold does not block properly scoped transfers.
+    let _ = insert_entry(
+        &home,
+        &alpha,
+        GrantEffect::Withhold,
+        "actor",
+        "transfer",
+        "unrelated",
+        145,
+    )?;
+    let _ = insert_entry(
+        &home,
+        &beta,
+        GrantEffect::Withhold,
+        "actor",
+        "release",
+        "unrelated",
+        145,
+    )?;
+
+    // Allow with exact single-workspace grants on both ends for both transfer kinds.
+    let single_session = home.write(|tx| {
+        tx.transfer().transfer_session(&TransferSession {
+            source_group: &alpha,
+            source_seat: "single",
+            expected_source_generation: 1,
+            destination_group: &beta,
+            destination_seat: "single",
+            expected_destination_generation: None,
+            session: &sess_single,
+            authorization: TransferAuthorization::Delegated {
+                actor: "actor",
+                source_grant_id: a_tr_orbit,
+                destination_grant_id: b_tr_docs,
+            },
+            reason: "allow exact scoped session transfer",
+            at: 150,
+        })
+    })?;
+    assert_eq!(single_session.transfer.kind, TransferKind::Session);
+    assert_eq!(
+        single_session.destination.session_id.as_ref(),
+        Some(&sess_single)
+    );
+
+    let multi_session = home.write(|tx| {
+        tx.transfer().transfer_session(&TransferSession {
+            source_group: &alpha,
+            source_seat: "mover",
+            expected_source_generation: 1,
+            destination_group: &beta,
+            destination_seat: "receiver",
+            expected_destination_generation: None,
+            session: &sess_multi,
+            authorization: TransferAuthorization::Delegated {
+                actor: "actor",
+                source_grant_id: a_tr_all,
+                destination_grant_id: b_tr_all,
+            },
+            reason: "allow multi-workspace session transfer under all grants",
+            at: 151,
+        })
+    })?;
+    assert_eq!(multi_session.transfer.kind, TransferKind::Session);
+
+    // Direct operator path remains allowed even for a seat absent from the applied roster.
+    let operator_session = home.write(|tx| {
+        tx.transfer().transfer_session(&TransferSession {
+            source_group: &alpha,
+            source_seat: "ghost",
+            expected_source_generation: 1,
+            destination_group: &beta,
+            destination_seat: "ghost",
+            expected_destination_generation: None,
+            session: &sess_ghost,
+            authorization: TransferAuthorization::Operator {
+                actor: "admiral",
+                source: "direct operator order",
+            },
+            reason: "operator bypasses delegated roster scope",
+            at: 152,
+        })
+    })?;
+    assert_eq!(operator_session.transfer.auth_kind, "operator");
+
+    let single_req = home.write(|tx| {
+        tx.transfer().transfer_request(&TransferRequest {
+            source_group: &alpha,
+            destination_group: &beta,
+            request_id: "req-single",
+            destination_holder: Some("receiver"),
+            authorization: TransferAuthorization::Delegated {
+                actor: "actor",
+                source_grant_id: a_rel_orbit,
+                destination_grant_id: b_rel_orbit,
+            },
+            reason: "allow exact scoped request transfer",
+            at: 153,
+        })
+    })?;
+    assert_eq!(single_req.kind, TransferKind::Request);
+    assert_eq!(single_req.source_grant_id, Some(a_rel_orbit));
+    assert_eq!(single_req.destination_grant_id, Some(b_rel_orbit));
+
+    let bound_req = home.write(|tx| {
+        tx.transfer().transfer_request(&TransferRequest {
+            source_group: &alpha,
+            destination_group: &beta,
+            request_id: "req-bound",
+            destination_holder: Some("receiver"),
+            authorization: TransferAuthorization::Delegated {
+                actor: "actor",
+                source_grant_id: a_rel_all,
+                destination_grant_id: b_rel_all,
+            },
+            reason: "allow bound request transfer under all grants",
+            at: 154,
+        })
+    })?;
+    assert_eq!(bound_req.kind, TransferKind::Request);
+    assert_eq!(bound_req.source_grant_id, Some(a_rel_all));
+    assert_eq!(bound_req.destination_grant_id, Some(b_rel_all));
+
+    let snap = home.read_strict()?;
+    assert_eq!(snap.transfers().list()?.len(), 5);
+    assert!(snap.group(&alpha)?.requests().get("req-single")?.is_none());
+    assert!(snap.group(&beta)?.requests().get("req-single")?.is_some());
+    assert!(snap.group(&alpha)?.requests().get("req-bound")?.is_none());
+    assert!(snap.group(&beta)?.requests().get("req-bound")?.is_some());
     Ok(())
 }
 

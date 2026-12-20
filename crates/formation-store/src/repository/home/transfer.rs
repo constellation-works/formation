@@ -6,6 +6,7 @@ use time::OffsetDateTime;
 
 use super::grant;
 use super::request;
+use super::roster;
 use super::seat;
 use crate::contract::{
     GroupId, GroupLifecycle, Request, RequestState, SeatHistoryEvent, SessionTransferOutcome,
@@ -14,6 +15,8 @@ use crate::contract::{
 };
 use crate::error;
 use crate::error::Failure;
+
+const SESSION_TRANSFER_CLASS: &str = "transfer";
 
 const TRANSFER_COLUMNS: &str = "transfer_id, kind, source_group_id, destination_group_id, \
     subject, actor, auth_kind, auth_source, source_grant_id, destination_grant_id, reason, at";
@@ -82,6 +85,10 @@ impl HomeTransferMut<'_> {
             req.source_group,
             req.destination_group,
             req.authorization,
+            TransferScope::Session {
+                source_seat: req.source_seat,
+                destination_seat: req.destination_seat,
+            },
         )?;
 
         let _ = seat::verify_occupant(
@@ -161,13 +168,6 @@ impl HomeTransferMut<'_> {
                 Failure::GroupState("destination group must be active for transfer").into(),
             );
         }
-        let verified_auth = verify_authorization(
-            self.conn,
-            req.source_group,
-            req.destination_group,
-            req.authorization,
-        )?;
-
         let Some(existing) = request::load_request(self.conn, req.source_group, req.request_id)?
         else {
             return Err(Failure::RequestNotFound(req.request_id.to_owned()).into());
@@ -178,6 +178,17 @@ impl HomeTransferMut<'_> {
             )
             .into());
         }
+        let target_workspaces = request_target_workspaces(&existing);
+        let verified_auth = verify_authorization(
+            self.conn,
+            req.source_group,
+            req.destination_group,
+            req.authorization,
+            TransferScope::Request {
+                class: &existing.class,
+                workspaces: &target_workspaces,
+            },
+        )?;
         if request::load_request(self.conn, req.destination_group, req.request_id)?.is_some() {
             return Err(
                 Failure::RequestConflict("request id already exists in destination group").into(),
@@ -206,6 +217,17 @@ impl HomeTransferMut<'_> {
             req.at,
         )
     }
+}
+
+enum TransferScope<'a> {
+    Session {
+        source_seat: &'a str,
+        destination_seat: &'a str,
+    },
+    Request {
+        class: &'a str,
+        workspaces: &'a [&'a str],
+    },
 }
 
 struct VerifiedAuth<'a> {
@@ -248,11 +270,38 @@ fn validate_endpoints(
     Ok(())
 }
 
+fn request_target_workspaces(request: &Request) -> Vec<&str> {
+    let mut workspaces = Vec::with_capacity(1 + request.binds.len());
+    workspaces.push(request.workspace.as_str());
+    for bound in &request.binds {
+        if !workspaces.contains(&bound.as_str()) {
+            workspaces.push(bound.as_str());
+        }
+    }
+    workspaces
+}
+
+fn required_seat_workspaces(
+    conn: &Connection,
+    group_id: &GroupId,
+    seat: &str,
+    missing_reason: &'static str,
+    unscoped_reason: &'static str,
+) -> Result<Vec<String>, Error> {
+    let workspaces = roster::seat_assigned_workspaces(conn, group_id, seat)?
+        .ok_or(Failure::TransferUnauthorized(missing_reason))?;
+    if workspaces.is_empty() {
+        return Err(Failure::TransferUnauthorized(unscoped_reason).into());
+    }
+    Ok(workspaces)
+}
+
 fn verify_authorization<'a>(
     conn: &Connection,
     source_group: &GroupId,
     destination_group: &GroupId,
     authorization: TransferAuthorization<'a>,
+    scope: TransferScope<'_>,
 ) -> Result<VerifiedAuth<'a>, Error> {
     match authorization {
         TransferAuthorization::Operator { actor, source } => {
@@ -285,14 +334,65 @@ fn verify_authorization<'a>(
                     Failure::InvalidTransfer("transfer actor must be a valid identifier").into(),
                 );
             }
-            let _ =
-                grant::verify_active_grant_for_actor(conn, source_group, source_grant_id, actor)?;
-            let _ = grant::verify_active_grant_for_actor(
-                conn,
-                destination_group,
-                destination_grant_id,
-                actor,
-            )?;
+            match scope {
+                TransferScope::Session {
+                    source_seat,
+                    destination_seat,
+                } => {
+                    let source_workspaces = required_seat_workspaces(
+                        conn,
+                        source_group,
+                        source_seat,
+                        "source seat is absent from the applied roster",
+                        "source seat has no assigned workspaces in the applied roster",
+                    )?;
+                    let destination_workspaces = required_seat_workspaces(
+                        conn,
+                        destination_group,
+                        destination_seat,
+                        "destination seat is absent from the applied roster",
+                        "destination seat has no assigned workspaces in the applied roster",
+                    )?;
+                    let source_refs: Vec<&str> =
+                        source_workspaces.iter().map(String::as_str).collect();
+                    let dest_refs: Vec<&str> =
+                        destination_workspaces.iter().map(String::as_str).collect();
+                    let _ = grant::verify_active_grant_for_actor(
+                        conn,
+                        source_group,
+                        source_grant_id,
+                        actor,
+                        SESSION_TRANSFER_CLASS,
+                        &source_refs,
+                    )?;
+                    let _ = grant::verify_active_grant_for_actor(
+                        conn,
+                        destination_group,
+                        destination_grant_id,
+                        actor,
+                        SESSION_TRANSFER_CLASS,
+                        &dest_refs,
+                    )?;
+                }
+                TransferScope::Request { class, workspaces } => {
+                    let _ = grant::verify_active_grant_for_actor(
+                        conn,
+                        source_group,
+                        source_grant_id,
+                        actor,
+                        class,
+                        workspaces,
+                    )?;
+                    let _ = grant::verify_active_grant_for_actor(
+                        conn,
+                        destination_group,
+                        destination_grant_id,
+                        actor,
+                        class,
+                        workspaces,
+                    )?;
+                }
+            }
             Ok(VerifiedAuth {
                 actor,
                 auth_kind: "delegated",
