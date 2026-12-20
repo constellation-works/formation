@@ -80,6 +80,18 @@ fn payload(out: &Outcome) -> Value {
             "replaced_session": replaced_session,
             "seat_dir": seat_dir,
         }),
+        Outcome::JoinedGroup {
+            group,
+            seat,
+            generation,
+            replaced_session,
+        } => json!({
+            "group": group,
+            "seat": seat,
+            "generation": generation,
+            "rebound": replaced_session.is_some(),
+            "replaced_session": replaced_session,
+        }),
         Outcome::Seats(seats) => json!({"seats": seats
             .iter()
             .map(|seat| json!({
@@ -122,6 +134,18 @@ fn write_human(out: &mut impl Write, outcome: &Outcome) -> io::Result<()> {
             }
             writeln!(out, "Seat folder: {}", seat_dir.display())
         }
+        Outcome::JoinedGroup {
+            group,
+            seat,
+            replaced_session,
+            ..
+        } => match replaced_session {
+            Some(session) => writeln!(
+                out,
+                "Rebound seat {seat} in group {group} (replaced session {session})"
+            ),
+            None => writeln!(out, "Joined group {group} as {seat}"),
+        },
         Outcome::Seats(_) => unreachable!("rendered with the seat table"),
         Outcome::Sent { id, receipt, held } => writeln!(
             out,

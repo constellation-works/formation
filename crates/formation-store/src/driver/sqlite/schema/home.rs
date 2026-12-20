@@ -385,3 +385,58 @@ pub(super) const COORDINATION: cw_sqlite::Step = cw_sqlite::Step::sql(
             REFERENCES group_grant(group_id, id)
     ) STRICT;",
 );
+
+/// Indexed host-session routing table and immutable occupant generation history.
+pub(super) const SESSION_ROUTING: cw_sqlite::Step = cw_sqlite::Step::sql(
+    "CREATE TABLE group_session_route(
+        session_id TEXT PRIMARY KEY,
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        seat TEXT NOT NULL,
+        generation INTEGER NOT NULL CHECK(generation >= 1),
+        bound_at INTEGER NOT NULL DEFAULT 0,
+        UNIQUE (group_id, seat),
+        FOREIGN KEY (group_id, seat) REFERENCES group_seat(group_id, name)
+    ) STRICT;
+    CREATE INDEX group_session_route_group_seat
+        ON group_session_route(group_id, seat, generation);
+    CREATE TABLE group_seat_history(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        seat TEXT NOT NULL,
+        generation INTEGER NOT NULL CHECK(generation >= 1),
+        event TEXT NOT NULL CHECK(event IN (
+            'join', 'rebind', 'unbind', 'transfer_out', 'transfer_in', 'retire', 'group_close'
+        )),
+        session_id TEXT,
+        replaced_session_id TEXT,
+        at INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (group_id, seat, generation),
+        FOREIGN KEY (group_id, seat) REFERENCES group_seat(group_id, name)
+    ) STRICT;
+    CREATE INDEX group_seat_history_session
+        ON group_seat_history(session_id, group_id, seat, generation)
+        WHERE session_id IS NOT NULL;
+    INSERT INTO group_session_route(session_id, group_id, seat, generation, bound_at)
+    SELECT s.session_id, s.group_id, s.name, s.generation, s.seen
+      FROM group_seat AS s
+      JOIN group_record AS g ON g.group_id = s.group_id
+     WHERE s.session_id IS NOT NULL
+       AND s.retired_at IS NULL
+       AND g.lifecycle != 'closed';
+    INSERT INTO group_seat_history(
+        group_id, seat, generation, event, session_id, replaced_session_id, at
+    )
+    SELECT s.group_id,
+           s.name,
+           s.generation,
+           CASE
+               WHEN s.retired_at IS NOT NULL THEN 'retire'
+               WHEN g.lifecycle = 'closed' THEN 'group_close'
+               WHEN s.generation = 1 THEN 'join'
+               ELSE 'rebind'
+           END,
+           s.session_id,
+           NULL,
+           COALESCE(s.retired_at, s.seen, 0)
+      FROM group_seat AS s
+      JOIN group_record AS g ON g.group_id = s.group_id;",
+);

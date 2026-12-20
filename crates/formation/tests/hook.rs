@@ -1860,3 +1860,317 @@ fn antigravity_idle_stop_does_not_queue_a_codex_wake() {
     let prompt = room.hook("antigravity", "user-prompt", &input);
     assert!(rendered("antigravity", "user-prompt", &prompt).contains("No wake."));
 }
+
+#[cfg(unix)]
+#[test]
+fn v2_home_hooks_deliver_by_indexed_route_and_never_deliver_when_stale_or_ambiguous() {
+    use formation_store::contract::{CloseGroup, GroupCloseKind};
+    use formation_store::{GroupId, HomeStore, SessionId, Store};
+
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.path().join("formation-home");
+
+    let run_cli = |session: Option<&str>, args: &[&str], stdin_bytes: &[u8]| {
+        let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+        cmd.env("FORMATION_HOME", &home)
+            .env_remove("FORMATION_ROOM")
+            .env_remove("FORMATION_GROUP")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("CODEX_THREAD_ID")
+            .env_remove("ANTIGRAVITY_CONVERSATION_ID");
+        if let Some(session) = session {
+            cmd.env("CODEX_THREAD_ID", session);
+        }
+        cmd.args(args);
+        support::output_with_input(&mut cmd, root.path(), stdin_bytes)
+    };
+
+    // 1. Join v2 seats purely in formation.sqlite3 (no rooms/, seats/, or sessions/ files).
+    for (sess, seat) in [("v2-chief", "chief"), ("v2-cap-1", "captain")] {
+        let out = run_cli(
+            Some(sess),
+            &[
+                "--cli-version",
+                "2",
+                "mail",
+                "join",
+                seat,
+                "--group",
+                "g-23",
+            ],
+            b"",
+        );
+        assert!(out.status.success(), "{out:?}");
+    }
+    assert!(home.join("formation.sqlite3").is_file());
+    assert!(!home.join("sessions").exists());
+    assert!(!home.join("rooms").exists());
+
+    // Queue mail in g-23 for captain and deliver via Codex user-prompt hook.
+    let g23 = GroupId::try_new("g-23").unwrap();
+    HomeStore::open(&home)
+        .unwrap()
+        .write_group(&g23, |tx| {
+            let _ = tx.messages().insert(
+                "chief",
+                "captain",
+                "v2-m1",
+                "Indexed delivery.",
+                1_700_000_000,
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    let prompt_in = serde_json::to_vec(&fixture("user-prompt", "v2-cap-1")).unwrap();
+    let delivered = run_cli(
+        None,
+        &["hook", "--provider", "codex", "--event", "user-prompt"],
+        &prompt_in,
+    );
+    let text = rendered("codex", "user-prompt", &delivered);
+    assert!(text.contains("Indexed delivery."), "{text}");
+    assert!(!home.join("sessions").exists());
+    assert!(!home.join("rooms").exists());
+    // Second hook call is silent once delivered.
+    silent(&run_cli(
+        None,
+        &["hook", "--provider", "codex", "--event", "user-prompt"],
+        &prompt_in,
+    ));
+
+    // 2. Stale Claude Stop waiter resumes after seat rebind (generation 1 -> 2): never delivers.
+    let mut stop_cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    stop_cmd.env("FORMATION_HOME", &home).args([
+        "hook",
+        "--provider",
+        "claude",
+        "--event",
+        "stop",
+        "--hold",
+        "30",
+    ]);
+    let mut stale_waiter = HookProcess::spawn_command(&mut stop_cmd, &fixture("stop", "v2-cap-1"));
+    let sess_cap_1 = SessionId::try_new("v2-cap-1").unwrap();
+    stale_waiter.until(
+        "v2 claude waiter claims generation-1 lease",
+        Duration::from_secs(5),
+        || {
+            let snap = HomeStore::open(&home).ok()?.read().ok()?;
+            let group = snap.group(&g23).ok()?;
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            group
+                .hook_waiter()
+                .holds_lease_for_generation("captain", 1, 1, &sess_cap_1, now)
+                .ok()?
+                .then_some(())
+        },
+    );
+    stale_waiter.signal(libc::SIGSTOP);
+
+    // Rebind captain to v2-cap-2 (generation 2) and queue new mail.
+    let rebound = run_cli(
+        Some("v2-cap-2"),
+        &[
+            "--cli-version",
+            "2",
+            "mail",
+            "join",
+            "captain",
+            "--group",
+            "g-23",
+        ],
+        b"",
+    );
+    assert!(rebound.status.success(), "{rebound:?}");
+    HomeStore::open(&home)
+        .unwrap()
+        .write_group(&g23, |tx| {
+            let _ = tx.messages().insert(
+                "chief",
+                "captain",
+                "v2-m2",
+                "For generation 2 only.",
+                1_700_000_010,
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    // Resumed stale waiter exits silently and leaves the message undelivered for generation 2.
+    stale_waiter.signal(libc::SIGCONT);
+    silent(&stale_waiter.wait_within("stale v2 waiter exits silently", Duration::from_secs(5)));
+    assert!(
+        HomeStore::open(&home)
+            .unwrap()
+            .read()
+            .unwrap()
+            .group(&g23)
+            .unwrap()
+            .messages()
+            .has_undelivered("captain")
+            .unwrap()
+    );
+    let gen2_stop = run_cli(
+        None,
+        &["hook", "--provider", "codex", "--event", "stop"],
+        &serde_json::to_vec(&fixture("stop", "v2-cap-2")).unwrap(),
+    );
+    assert!(rendered("codex", "stop", &gen2_stop).contains("For generation 2 only."));
+
+    // 3. Retired seat and closed group hooks never deliver.
+    HomeStore::open(&home)
+        .unwrap()
+        .write_group(&g23, |tx| {
+            let _ = tx.messages().insert(
+                "chief",
+                "captain",
+                "v2-m3",
+                "After retire.",
+                1_700_000_020,
+            )?;
+            let _ = tx.seats().retire("captain", 2, 1_700_000_021)?;
+            Ok(())
+        })
+        .unwrap();
+    silent(&run_cli(
+        None,
+        &["hook", "--provider", "codex", "--event", "user-prompt"],
+        &serde_json::to_vec(&fixture("user-prompt", "v2-cap-2")).unwrap(),
+    ));
+    assert!(
+        HomeStore::open(&home)
+            .unwrap()
+            .read()
+            .unwrap()
+            .group(&g23)
+            .unwrap()
+            .messages()
+            .has_undelivered("captain")
+            .unwrap()
+    );
+
+    // Close g-23 while chief still has undelivered mail -> chief hook is silent, mail undelivered.
+    HomeStore::open(&home)
+        .unwrap()
+        .write(|tx| {
+            let _ = tx.group(&g23)?.messages().insert(
+                "captain",
+                "chief",
+                "v2-m4",
+                "After close.",
+                1_700_000_025,
+            )?;
+            let rev = tx.groups().get(&g23)?.unwrap().revision;
+            let _ = tx.groups().close(
+                &g23,
+                &CloseGroup {
+                    expected_revision: rev,
+                    kind: GroupCloseKind::Verified,
+                    actor: Some("chief"),
+                    reason: "done",
+                    at: 1_700_000_030,
+                    affected_ids: &[],
+                    evidence_refs: &[],
+                    successors: &[],
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    silent(&run_cli(
+        None,
+        &["hook", "--provider", "codex", "--event", "user-prompt"],
+        &serde_json::to_vec(&fixture("user-prompt", "v2-chief")).unwrap(),
+    ));
+    assert!(
+        HomeStore::open(&home)
+            .unwrap()
+            .read()
+            .unwrap()
+            .group(&g23)
+            .unwrap()
+            .messages()
+            .has_undelivered("chief")
+            .unwrap()
+    );
+
+    // 4. Ambiguous hook (session bound in BOTH formation.sqlite3 and an active legacy room)
+    //    refuses and delivers in NEITHER store.
+    let g24 = GroupId::try_new("g-24").unwrap();
+    let join_g24 = run_cli(
+        Some("ambig-sess"),
+        &[
+            "--cli-version",
+            "2",
+            "mail",
+            "join",
+            "ambig",
+            "--group",
+            "g-24",
+        ],
+        b"",
+    );
+    assert!(join_g24.status.success(), "{join_g24:?}");
+    HomeStore::open(&home)
+        .unwrap()
+        .write_group(&g24, |tx| {
+            let _ = tx.messages().insert(
+                "chief",
+                "ambig",
+                "v2-ambig",
+                "Ambiguous v2 mail.",
+                1_700_000_040,
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    let ambig_sess = SessionId::try_new("ambig-sess").unwrap();
+    let legacy = Store::create(&home.join("rooms/legacy-conflict")).unwrap();
+    legacy
+        .write(|tx| {
+            let _ = tx.seats().bind("ambig", Some(&ambig_sess))?;
+            let _ = tx.messages().insert(
+                "chief",
+                "ambig",
+                "legacy-ambig",
+                "Ambiguous legacy mail.",
+                1_700_000_041,
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let pointer = Store::lock_session(&home.join("sessions"), &ambig_sess).unwrap();
+    pointer.record("legacy-conflict").unwrap();
+    drop(pointer);
+
+    let ambig_out = run_cli(
+        None,
+        &["hook", "--provider", "codex", "--event", "user-prompt"],
+        &serde_json::to_vec(&fixture("user-prompt", "ambig-sess")).unwrap(),
+    );
+    assert_eq!(ambig_out.status.code(), Some(1), "{ambig_out:?}");
+    assert!(ambig_out.stdout.is_empty(), "{ambig_out:?}");
+    let err: Value = serde_json::from_slice(&ambig_out.stderr).unwrap();
+    assert_eq!(err["code"], "ambiguous_session_route");
+    assert!(
+        HomeStore::open(&home)
+            .unwrap()
+            .read()
+            .unwrap()
+            .group(&g24)
+            .unwrap()
+            .messages()
+            .has_undelivered("ambig")
+            .unwrap()
+    );
+    assert!(
+        legacy
+            .read()
+            .unwrap()
+            .messages()
+            .has_undelivered("ambig")
+            .unwrap()
+    );
+}

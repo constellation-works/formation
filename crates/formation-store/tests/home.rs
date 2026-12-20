@@ -16,8 +16,8 @@ use formation_store::contract::{
     GroupLifecycleState, GroupTransition, GroupUpdate, HOME_DB_FILENAME, HOME_FORMAT_VERSION,
     HomeStoreInfo, HookProvider, HouseClass, HouseSubject, NewGrant, NewRule, NewWatch, OpenGroup,
     OpenGroupOutcome, OpeningAttempt, Request, RequestOption, RequestSettlement, RequestState,
-    RevokeStatus, RuleLifetime, RuleOrigin, StoreFormat, TransferAuthorization, TransferKind,
-    TransferRequest, TransferSession, WatchRole, WatchState,
+    RevokeStatus, RuleLifetime, RuleOrigin, SeatHistoryEvent, StoreFormat, TransferAuthorization,
+    TransferKind, TransferRequest, TransferSession, WatchRole, WatchState,
 };
 use formation_store::{HomeStore, LogQuery, Role, Roster, SessionId, Store};
 use std::collections::BTreeMap;
@@ -94,7 +94,7 @@ fn open_two_groups_and_replay_crashed_open_against_one_private_home_db()
         snap.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 2,
+            schema_version: 3,
         }
     );
     assert!(snap.groups().list()?.is_empty());
@@ -2382,5 +2382,284 @@ fn long_polls_and_host_work_run_outside_write_locks_with_bounded_contention()
 
     // Once the holder commits and releases the lock, retrying the idempotent write succeeds.
     assert!(contender.write_group(&beta, |tx| tx.seats().touch("captain", 132))?);
+    Ok(())
+}
+
+#[test]
+fn indexed_session_routing_history_races_and_mid_transfer_failure_rollback()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::sync::{Arc, Barrier};
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home_dir = root.path().join("home");
+    let home = HomeStore::create(&home_dir)?;
+
+    let alpha = open_scribe_group(&home, "g-route-alpha", "att-route-alpha", 100)?;
+    let beta = open_scribe_group(&home, "g-route-beta", "att-route-beta", 100)?;
+
+    let s1 = SessionId::try_new("sess-route-1")?;
+    let s2 = SessionId::try_new("sess-route-2")?;
+    let s3 = SessionId::try_new("sess-route-3")?;
+
+    // 1. Join, idempotent re-join, conditional rebind, in-group move, and retirement record
+    //    atomic generation bumps, indexed routes, and full occupant history.
+    home.write_group(&alpha, |tx| {
+        let joined = tx.seats().bind_at("captain", Some(&s1), 101)?;
+        assert_eq!(joined.seat.generation, 1);
+        assert_eq!(joined.replaced_session, None);
+        assert!(tx.seats().verify_session_route("captain", 1, &s1)?);
+
+        let same = tx.seats().bind_at("captain", Some(&s1), 102)?;
+        assert_eq!(same.seat.generation, 1);
+        assert_eq!(same.replaced_session, None);
+
+        let rebound = tx
+            .seats()
+            .bind_if_generation_at("captain", 1, Some(&s2), 110)?;
+        assert_eq!(rebound.seat.generation, 2);
+        assert_eq!(rebound.replaced_session.as_deref(), Some("sess-route-1"));
+        assert!(!tx.seats().verify_session_route("captain", 1, &s1)?);
+        assert!(tx.seats().verify_session_route("captain", 2, &s2)?);
+
+        // Stale generation refuses rebind without mutating seat or route.
+        let stale = tx
+            .seats()
+            .bind_if_generation_at("captain", 1, Some(&s3), 111)
+            .err()
+            .ok_or_else(|| test_err("stale generation rebind must fail"))?;
+        assert_eq!(stale.code(), "stale_seat_generation");
+
+        // Moving s2 to lieutenant in the same group atomically unbinds captain (gen 3).
+        let moved = tx.seats().bind_at("lieutenant", Some(&s2), 120)?;
+        assert_eq!(moved.seat.generation, 1);
+        assert_eq!(
+            tx.seats()
+                .get("captain")?
+                .map(|seat| (seat.generation, seat.session_id)),
+            Some((3, None))
+        );
+
+        // Retire lieutenant atomically with generation bump and route removal.
+        let retired = tx.seats().retire("lieutenant", 1, 130)?;
+        assert_eq!(retired.generation, 2);
+        assert_eq!(retired.retired_at, Some(130));
+        assert_eq!(retired.session_id, None);
+        assert!(!tx.seats().verify_session_route("lieutenant", 1, &s2)?);
+        let reuse = tx
+            .seats()
+            .bind_at("lieutenant", Some(&s3), 131)
+            .err()
+            .ok_or_else(|| test_err("retired seat cannot be reused"))?;
+        assert_eq!(reuse.code(), "seat_retired");
+        Ok(())
+    })?;
+
+    let snap = home.read()?;
+    assert_eq!(snap.session_route(&s1)?, None);
+    assert_eq!(snap.session_route(&s2)?, None);
+    let cap_history = snap.group(&alpha)?.seats().history("captain")?;
+    assert_eq!(
+        cap_history
+            .iter()
+            .map(|entry| (entry.generation, entry.event))
+            .collect::<Vec<_>>(),
+        vec![
+            (1, SeatHistoryEvent::Join),
+            (2, SeatHistoryEvent::Rebind),
+            (3, SeatHistoryEvent::Unbind),
+        ]
+    );
+    let lt_history = snap.group(&alpha)?.seats().history("lieutenant")?;
+    assert_eq!(
+        lt_history
+            .iter()
+            .map(|entry| (entry.generation, entry.event))
+            .collect::<Vec<_>>(),
+        vec![(1, SeatHistoryEvent::Join), (2, SeatHistoryEvent::Retire)]
+    );
+    assert_eq!(snap.session_history(&s2)?.len(), 4);
+    drop(snap);
+
+    // 2. Mid-transfer failure rolls back source route, seat generation, waiter lease and history.
+    home.write_group(&alpha, |tx| {
+        let bound = tx.seats().bind_at("mover", Some(&s3), 200)?;
+        assert_eq!(bound.seat.generation, 1);
+        let token = tx
+            .hook_waiter()
+            .claim_for_generation("mover", 1, &s3, 42, 200, 245)?
+            .ok_or_else(|| test_err("mover waiter claim must succeed"))?;
+        assert_eq!(token, 1);
+        Ok(())
+    })?;
+
+    let raw = Connection::open(home.db_path())?;
+    raw.execute_batch(
+        "CREATE TRIGGER fail_transfer_midway BEFORE INSERT ON group_transfer
+         BEGIN
+             SELECT RAISE(ABORT, 'simulated mid-transfer failure');
+         END;",
+    )?;
+    let failed_transfer = home.write(|tx| {
+        tx.transfer().transfer_session(&TransferSession {
+            source_group: &alpha,
+            source_seat: "mover",
+            expected_source_generation: 1,
+            destination_group: &beta,
+            destination_seat: "receiver",
+            expected_destination_generation: None,
+            session: &s3,
+            authorization: TransferAuthorization::Operator {
+                actor: "0-colonel",
+                source: "operator-order",
+            },
+            reason: "mid-transfer rollback check",
+            at: 210,
+        })
+    });
+    assert!(failed_transfer.is_err());
+
+    // Source seat, indexed route, waiter lease, history, and destination must be completely intact.
+    let after_abort = home.read()?;
+    assert!(after_abort.verify_session_route(&alpha, "mover", 1, &s3)?);
+    assert!(
+        after_abort
+            .group(&alpha)?
+            .hook_waiter()
+            .holds_lease_for_generation("mover", 1, 1, &s3, 210)?
+    );
+    assert_eq!(
+        after_abort.group(&alpha)?.seats().history("mover")?.len(),
+        1
+    );
+    assert_eq!(after_abort.group(&beta)?.seats().get("receiver")?, None);
+    assert!(after_abort.transfers().list()?.is_empty());
+    drop(after_abort);
+
+    // Removing the fault lets the exact transfer commit atomically.
+    raw.execute_batch("DROP TRIGGER fail_transfer_midway;")?;
+    let outcome = home.write(|tx| {
+        tx.transfer().transfer_session(&TransferSession {
+            source_group: &alpha,
+            source_seat: "mover",
+            expected_source_generation: 1,
+            destination_group: &beta,
+            destination_seat: "receiver",
+            expected_destination_generation: None,
+            session: &s3,
+            authorization: TransferAuthorization::Operator {
+                actor: "0-colonel",
+                source: "operator-order",
+            },
+            reason: "retry transfer after fault clears",
+            at: 220,
+        })
+    })?;
+    assert_eq!(outcome.source.generation, 2);
+    assert_eq!(outcome.source.session_id, None);
+    assert_eq!(outcome.destination.generation, 1);
+    assert_eq!(outcome.destination.session_id.as_ref(), Some(&s3));
+    let after_commit = home.read()?;
+    assert!(!after_commit.verify_session_route(&alpha, "mover", 1, &s3)?);
+    assert!(after_commit.verify_session_route(&beta, "receiver", 1, &s3)?);
+    assert_eq!(
+        after_commit
+            .group(&alpha)?
+            .seats()
+            .history("mover")?
+            .last()
+            .map(|entry| entry.event),
+        Some(SeatHistoryEvent::TransferOut)
+    );
+    assert_eq!(
+        after_commit
+            .group(&beta)?
+            .seats()
+            .history("receiver")?
+            .last()
+            .map(|entry| entry.event),
+        Some(SeatHistoryEvent::TransferIn)
+    );
+    drop(after_commit);
+
+    // 3. Stale indexed route (divergent generation) is rejected by session_route and waiter checks.
+    raw.execute(
+        "UPDATE group_seat SET generation = 9 WHERE group_id = ?1 AND name = 'receiver'",
+        [beta.as_str()],
+    )?;
+    let stale_snap = home.read()?;
+    assert_eq!(stale_snap.session_route(&s3)?, None);
+    assert!(!stale_snap.verify_session_route(&beta, "receiver", 1, &s3)?);
+    assert!(!stale_snap.verify_session_route(&beta, "receiver", 9, &s3)?);
+    drop(stale_snap);
+    raw.execute(
+        "UPDATE group_seat SET generation = 1 WHERE group_id = ?1 AND name = 'receiver'",
+        [beta.as_str()],
+    )?;
+    drop(raw);
+
+    // 4. Deterministic concurrent join race on the same seat serializes atomically with no files.
+    let racers = 4usize;
+    let barrier = Arc::new(Barrier::new(racers));
+    let mut handles = Vec::with_capacity(racers);
+    for idx in 0..racers {
+        let dir = home_dir.clone();
+        let group = alpha.clone();
+        let gate = Arc::clone(&barrier);
+        handles.push(thread::spawn(move || -> Result<u64, cw_base::Error> {
+            let worker = HomeStore::open(&dir)?;
+            let sess = SessionId::try_new(format!("racer-sess-{idx}"))
+                .map_err(|err| cw_base::Error::new(Kind::Usage, "invalid_session_id", err))?;
+            gate.wait();
+            worker.write_group(&group, |tx| {
+                let res = tx.seats().bind_at(
+                    "contested",
+                    Some(&sess),
+                    300 + i64::try_from(idx).unwrap_or(0),
+                )?;
+                Ok(res.seat.generation)
+            })
+        }));
+    }
+    let mut generations = Vec::with_capacity(racers);
+    for handle in handles {
+        generations.push(handle.join().map_err(|_| "racer thread panicked")??);
+    }
+    generations.sort_unstable();
+    assert_eq!(generations, vec![1, 2, 3, 4]);
+
+    let final_snap = home.read()?;
+    let contested = final_snap
+        .group(&alpha)?
+        .seats()
+        .get("contested")?
+        .ok_or("contested seat missing")?;
+    assert_eq!(contested.generation, 4);
+    let winner_session = contested
+        .session_id
+        .as_ref()
+        .ok_or("contested seat must hold winning session")?;
+    assert!(final_snap.verify_session_route(&alpha, "contested", 4, winner_session)?);
+    assert_eq!(
+        final_snap
+            .group(&alpha)?
+            .seats()
+            .history("contested")?
+            .len(),
+        4
+    );
+    for idx in 0..racers {
+        let sess = SessionId::try_new(format!("racer-sess-{idx}"))?;
+        let routed = final_snap.session_route(&sess)?;
+        if &sess == winner_session {
+            assert_eq!(routed.as_ref().map(|seat| seat.generation), Some(4));
+        } else {
+            assert_eq!(routed, None);
+        }
+    }
+
+    // Zero legacy session files, lock files, rooms, or per-seat directories were created.
+    assert!(!home_dir.join("sessions").exists());
+    assert!(!home_dir.join("rooms").exists());
+    assert!(!home_dir.join("groups").exists());
     Ok(())
 }

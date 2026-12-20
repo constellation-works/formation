@@ -211,6 +211,40 @@ fn duty_show_output() {
         .unwrap();
 }
 
+/// V2 `mail join` returns group and seat IDs with occupant generation and no `seat_dir`,
+/// creating only `formation.sqlite3` with no per-seat directory or session pointer files.
+#[test]
+fn group_join_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command
+        .env("CODEX_THREAD_ID", "golden-group-join-sess")
+        .args([
+            "--cli-version",
+            "2",
+            "mail",
+            "join",
+            "chief",
+            "--group",
+            "g-23",
+            "--json",
+        ]);
+    let result = support::output_with_input(&mut command, root.path(), b"");
+    assert!(result.status.success(), "{:?}", result.stderr);
+    assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+    let text = String::from_utf8(result.stdout).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(parsed.get("seat_dir").is_none(), "{parsed}");
+    assert!(home.join("formation.sqlite3").is_file());
+    assert!(!home.join("rooms").exists());
+    assert!(!home.join("sessions").exists());
+    assert!(!home.join("groups").exists());
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+        .check("output/group-join.json", &text)
+        .unwrap();
+}
+
 #[test]
 fn root_help_aliases_and_usage_errors() {
     let expected = run_help(&["--help"]);

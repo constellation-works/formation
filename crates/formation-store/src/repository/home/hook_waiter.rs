@@ -12,6 +12,7 @@ pub struct GroupHookWaiterRead<'a> {
     pub(crate) conn: &'a Connection,
     pub(crate) group_id: &'a GroupId,
     pub(crate) available: bool,
+    pub(crate) has_session_routing: bool,
 }
 
 impl GroupHookWaiterRead<'_> {
@@ -34,6 +35,7 @@ impl GroupHookWaiterRead<'_> {
             None,
             session,
             now,
+            self.has_session_routing,
         )
     }
 
@@ -58,6 +60,7 @@ impl GroupHookWaiterRead<'_> {
             Some(expected_generation),
             session,
             now,
+            self.has_session_routing,
         )
     }
 }
@@ -82,7 +85,18 @@ impl GroupHookWaiter<'_> {
         let Some(current) = seat::load_seat(self.conn, self.group_id, seat_name)? else {
             return Ok(None);
         };
-        if current.retired_at.is_some() || current.session_id.as_ref() != Some(session) {
+        if current.retired_at.is_some()
+            || current.session_id.as_ref() != Some(session)
+            || !seat::verify_session_route(
+                self.conn,
+                self.group_id,
+                seat_name,
+                current.generation,
+                session,
+                true,
+                true,
+            )?
+        {
             return Ok(None);
         }
         claim_at_generation(
@@ -115,6 +129,17 @@ impl GroupHookWaiter<'_> {
             expected_generation,
             session,
         )?;
+        if !seat::verify_session_route(
+            self.conn,
+            self.group_id,
+            seat_name,
+            current.generation,
+            session,
+            true,
+            true,
+        )? {
+            return Ok(None);
+        }
         claim_at_generation(
             self.conn,
             self.group_id,
@@ -186,6 +211,7 @@ impl GroupHookWaiter<'_> {
             None,
             session,
             now,
+            true,
         )
     }
 
@@ -206,6 +232,7 @@ impl GroupHookWaiter<'_> {
             Some(expected_generation),
             session,
             now,
+            true,
         )
     }
 
@@ -293,12 +320,16 @@ fn renew_lease(
             AND (?7 IS NULL OR generation = ?7)
             AND EXISTS (
                 SELECT 1
-                  FROM group_seat AS s
+                  FROM group_session_route AS r
+                  JOIN group_seat AS s
+                    ON s.group_id = r.group_id AND s.name = r.seat
                   JOIN group_record AS g ON g.group_id = s.group_id
-                 WHERE s.group_id = ?1
-                   AND s.name = ?2
-                   AND s.session_id = ?4
-                   AND s.generation = group_hook_waiter.generation
+                 WHERE r.session_id = ?4
+                   AND r.group_id = ?1
+                   AND r.seat = ?2
+                   AND r.generation = group_hook_waiter.generation
+                   AND s.session_id = r.session_id
+                   AND s.generation = r.generation
                    AND s.retired_at IS NULL
                    AND g.lifecycle != 'closed'
             )",
@@ -316,6 +347,7 @@ fn renew_lease(
     .map_err(error::sql)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn holds_lease(
     conn: &Connection,
     group_id: &GroupId,
@@ -324,11 +356,36 @@ fn holds_lease(
     expected_generation: Option<u64>,
     session: &SessionId,
     now: i64,
+    has_session_routing: bool,
 ) -> Result<bool, Error> {
     let expected_sql = expected_generation
         .map(seat::generation_to_sql)
         .transpose()?;
-    conn.query_row(
+    let query = if has_session_routing {
+        "SELECT EXISTS (
+            SELECT 1
+              FROM group_hook_waiter AS waiter
+              JOIN group_session_route AS r
+                ON r.group_id = waiter.group_id
+               AND r.seat = waiter.seat
+               AND r.session_id = waiter.session_id
+              JOIN group_seat AS s
+                ON s.group_id = waiter.group_id AND s.name = waiter.seat
+              JOIN group_record AS g
+                ON g.group_id = s.group_id
+             WHERE waiter.group_id = ?1
+               AND waiter.seat = ?2
+               AND waiter.token = ?3
+               AND waiter.session_id = ?4
+               AND s.session_id = ?4
+               AND waiter.generation = s.generation
+               AND r.generation = s.generation
+               AND (?6 IS NULL OR waiter.generation = ?6)
+               AND s.retired_at IS NULL
+               AND g.lifecycle != 'closed'
+               AND waiter.expires_at > ?5
+         )"
+    } else {
         "SELECT EXISTS (
             SELECT 1
               FROM group_hook_waiter AS waiter
@@ -346,7 +403,10 @@ fn holds_lease(
                AND s.retired_at IS NULL
                AND g.lifecycle != 'closed'
                AND waiter.expires_at > ?5
-         )",
+         )"
+    };
+    conn.query_row(
+        query,
         params![
             group_id.as_str(),
             seat_name,

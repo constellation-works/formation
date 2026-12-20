@@ -8,8 +8,9 @@ use super::grant;
 use super::request;
 use super::seat;
 use crate::contract::{
-    GroupId, GroupLifecycle, Request, RequestState, SessionTransferOutcome, TransferAuthorization,
-    TransferKind, TransferRecord, TransferRequest, TransferSession, bounded_identifier,
+    GroupId, GroupLifecycle, Request, RequestState, SeatHistoryEvent, SessionTransferOutcome,
+    TransferAuthorization, TransferKind, TransferRecord, TransferRequest, TransferSession,
+    bounded_identifier,
 };
 use crate::error;
 use crate::error::Failure;
@@ -110,14 +111,21 @@ impl HomeTransferMut<'_> {
             return Err(Failure::SeatNotFound(req.destination_seat.to_owned()).into());
         }
 
-        let source_after =
-            seat::unbind_seat_in_group(self.conn, req.source_group, req.source_seat)?;
+        let source_after = seat::unbind_seat_in_group(
+            self.conn,
+            req.source_group,
+            req.source_seat,
+            SeatHistoryEvent::TransferOut,
+            req.at,
+        )?;
         let dest_bind = seat::bind_seat(
             self.conn,
             req.destination_group,
             req.destination_seat,
             req.expected_destination_generation,
             Some(req.session),
+            Some(SeatHistoryEvent::TransferIn),
+            req.at,
         )?;
         let transfer = insert_transfer(
             self.conn,
