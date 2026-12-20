@@ -174,7 +174,11 @@ impl Home {
     }
 
     fn command(&self, session: Option<&str>) -> Command {
-        let mut command = self.root.command(env!("CARGO_BIN_EXE_formation"));
+        self.command_for(PathBuf::from(env!("CARGO_BIN_EXE_formation")), session)
+    }
+
+    fn command_for(&self, binary: PathBuf, session: Option<&str>) -> Command {
+        let mut command = self.root.command(binary);
         command
             .env_remove("FORMATION_HOME")
             .env_remove("FORMATION_GROUP")
@@ -190,6 +194,9 @@ impl Home {
 
     fn run_as(&self, session: Option<&str>, args: &[&str], input: &[u8]) -> Output {
         let mut command = self.command(session);
+        if args.starts_with(&["group", "close"]) {
+            command = self.command_for(support::close_binary(&self.root), session);
+        }
         command.args(["--cli-version", "2"]).args(args);
         support::output_with_input(&mut command, self.root.path(), input)
     }
@@ -6414,12 +6421,29 @@ fn group_close_checks_authority_leases_and_durable_evidence_before_a_retryable_a
     std::fs::rename(&saved, &retained).unwrap();
     home.refused_as(Some(OPENING), &close, b"", "group_close_refused");
     std::fs::rename(&retained, &saved).unwrap();
-    // A close inventory is not itself proof of a live fence.
-    home.refused_as(Some(OPENING), &close, b"", "group_close_refused");
+    // A matching report on the invoking caller's PATH cannot attest the external lease.
+    let caller_bin = home.root.bin();
+    std::fs::create_dir_all(&caller_bin).unwrap();
+    let forged = json!({
+        "id": "close-fence", "owner": "external-owner", "group": "g-23",
+        "revision": 2, "active": true, "valid_until": i64::MAX, "active_writers": [],
+    });
+    let forged = format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", forged);
+    support::write_executable(&caller_bin.join("formation-close-fence"), forged.as_bytes());
+    let output = home.run_as(Some(OPENING), &close, b"");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("trusted close fence configuration"));
     support::close_fence(&home.root, true, 1);
     home.refused_as(Some(OPENING), &close, b"", "group_close_refused");
     support::close_fence(&home.root, false, i64::MAX);
     home.refused_as(Some(OPENING), &close, b"", "group_close_refused");
+    support::close_fence(&home.root, true, i64::MAX);
+    let tool = support::close_binary(&home.root);
+    let owner_file = tool.parent().unwrap().join("formation-close-fence-owner");
+    std::fs::write(&owner_file, "different-owner").unwrap();
+    let output = home.run_as(Some(OPENING), &close, b"");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("host configuration"));
     support::close_fence(&home.root, true, i64::MAX);
     let archived = home.ok_as(Some(OPENING), &close, b"");
     assert_eq!(archived["revision"], 3);

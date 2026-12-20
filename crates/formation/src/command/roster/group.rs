@@ -7,6 +7,7 @@ use formation_core::app::roster::{
     UpdateChange, UpdateRequest,
 };
 use std::ffi::OsString;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use crate::command::common::contract::{self, GlobalOptions, TargetInput};
@@ -283,6 +284,7 @@ pub(crate) fn run(
     global: &GlobalOptions,
     args: Group,
     host_env: &[(&'static str, OsString)],
+    executable: Option<PathBuf>,
 ) -> ExitCode {
     match args.action {
         Action::Add(args) => {
@@ -362,7 +364,8 @@ pub(crate) fn run(
                     revision: args.revision,
                     inventory: args.inventory,
                     incomplete: args.incomplete,
-                    host: Box::new(Host::new(host_env)),
+                    host: Box::new(Host::fence()),
+                    executable,
                 }),
                 mode,
             )

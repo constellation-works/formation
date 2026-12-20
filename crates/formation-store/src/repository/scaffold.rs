@@ -588,3 +588,70 @@ fn io_error(action: &'static str, path: &Path, source: io::Error) -> Error {
 fn refused(path: &Path, why: &'static str) -> Error {
     Failure::ScaffoldRefused(path.to_path_buf(), why).into()
 }
+
+/// Resolve an administrator-provisioned close verifier and owner beside the running executable.
+///
+/// The installed program and owner declaration must share the executable's owner. A relative
+/// command, a symlink at either verifier file, or mutable shared installation paths are refused.
+#[cfg(unix)]
+pub fn close_fence_config(executable: &Path) -> Result<(std::path::PathBuf, String), Error> {
+    use std::os::unix::fs::MetadataExt;
+
+    let executable = canonical(executable)?;
+    let directory = executable
+        .parent()
+        .ok_or_else(|| refused(&executable, "has no install parent"))?;
+    let binary = std::fs::symlink_metadata(&executable)
+        .map_err(|source| io_error("inspect", &executable, source))?;
+    if !binary.is_file() || mode_of(&binary) & 0o022 != 0 {
+        return Err(refused(
+            &executable,
+            "is not a protected installed executable",
+        ));
+    }
+    for path in directory.ancestors() {
+        let meta =
+            std::fs::symlink_metadata(path).map_err(|source| io_error("inspect", path, source))?;
+        let mode = mode_of(&meta);
+        let shared_writable = mode & 0o022 != 0;
+        let sticky_ancestor = path != directory && meta.mode() & 0o1000 != 0;
+        if !meta.is_dir()
+            || path == directory && meta.uid() != binary.uid()
+            || shared_writable && !sticky_ancestor
+        {
+            return Err(refused(path, "is not a protected installation directory"));
+        }
+    }
+    let path = directory.join("formation-close-fence");
+    let owner_file = directory.join("formation-close-fence-owner");
+    for file in [&path, &owner_file] {
+        let meta =
+            std::fs::symlink_metadata(file).map_err(|source| io_error("inspect", file, source))?;
+        if !meta.is_file() || meta.uid() != binary.uid() || mode_of(&meta) & 0o022 != 0 {
+            return Err(refused(
+                file,
+                "must be a protected file owned by the installer",
+            ));
+        }
+    }
+    if !is_executable(&path) {
+        return Err(refused(&path, "is not executable"));
+    }
+    let bytes = read(&owner_file, 128)?;
+    let owner = std::str::from_utf8(&bytes)
+        .map_err(|_| refused(&owner_file, "is not UTF-8"))?
+        .trim();
+    if !crate::contract::bounded_identifier(owner) {
+        return Err(refused(&owner_file, "does not name a valid owner"));
+    }
+    Ok((path, owner.to_owned()))
+}
+
+/// Refuse verification when file ownership guarantees are unavailable.
+#[cfg(not(unix))]
+pub fn close_fence_config(executable: &Path) -> Result<(std::path::PathBuf, String), Error> {
+    Err(refused(
+        executable,
+        "host verifier ownership is unavailable on this platform",
+    ))
+}

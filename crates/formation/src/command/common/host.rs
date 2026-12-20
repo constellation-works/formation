@@ -24,11 +24,23 @@ pub(crate) const CHILD_ENV: &[&str] = &[
 /// Host adapter port backed by supervised child processes.
 pub(crate) struct Host {
     env: Vec<(&'static str, OsString)>,
+    fixed_directory: bool,
 }
 
 impl Host {
     pub(crate) fn new(env: &[(&'static str, OsString)]) -> Self {
-        Self { env: env.to_vec() }
+        Self {
+            env: env.to_vec(),
+            fixed_directory: false,
+        }
+    }
+
+    /// Run a host-provisioned fence provider with a fixed PATH and working directory.
+    pub(crate) fn fence() -> Self {
+        Self {
+            env: vec![("PATH", OsString::from("/usr/bin:/bin:/usr/sbin:/sbin"))],
+            fixed_directory: true,
+        }
     }
 }
 
@@ -39,6 +51,9 @@ impl HostPort for Host {
             .args(args)
             .env_clear()
             .envs(self.env.iter().map(|(name, value)| (*name, value)));
+        if self.fixed_directory {
+            process.current_dir("/");
+        }
         let limits = ProbeLimits {
             probe_timeout: timeout,
             command_remaining: None,

@@ -758,24 +758,46 @@ fn open_terminal_fds() -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd) {
     (master, slave)
 }
 
-/// Install a read-only fence adapter fixture and seed its external observation.
+/// Give close commands a private installed executable for their host configuration.
+#[allow(dead_code, reason = "only group close fixtures use this installation")]
+pub(crate) fn close_binary(root: &cw_testkit::TempRoot) -> std::path::PathBuf {
+    let directory = root.path().join("installed");
+    std::fs::create_dir_all(&directory).unwrap();
+    let tool = directory.join("formation");
+    if !tool.exists() {
+        let source = env!("CARGO_BIN_EXE_formation");
+        if std::fs::hard_link(source, &tool).is_err() {
+            std::fs::copy(source, &tool).unwrap();
+        }
+    }
+    tool
+}
+
+/// Install a read-only fence provider and trusted owner declaration beside the executable.
 #[allow(dead_code, reason = "only group close fixtures use this adapter")]
 pub(crate) fn close_fence(root: &cw_testkit::TempRoot, active: bool, valid_until: i64) {
-    let bin = root.bin();
-    std::fs::create_dir_all(&bin).unwrap();
+    let tool = close_binary(root);
+    let directory = tool.parent().unwrap();
     let script = br#"#!/bin/sh
 [ "$1" = status ] && [ "$2" = --group ] && [ "$3" = g-23 ] &&
 [ "$4" = --revision ] && [ "$5" = 2 ] && [ "$6" = --fence ] &&
 [ "$7" = close-fence ] || exit 1
-cat "$HOME/fence-observation.json"
+cat "${0%/*}/fence-observation.json"
 "#;
-    write_executable(&bin.join("formation-close-fence"), script);
+    if !directory.join("formation-close-fence").exists() {
+        write_executable(&directory.join("formation-close-fence"), script);
+    }
+    std::fs::write(
+        directory.join("formation-close-fence-owner"),
+        "external-owner\n",
+    )
+    .unwrap();
     let observation = serde_json::json!({
         "id": "close-fence", "owner": "external-owner", "group": "g-23",
         "revision": 2, "active": active, "valid_until": valid_until, "active_writers": []
     });
     std::fs::write(
-        root.home().join("fence-observation.json"),
+        directory.join("fence-observation.json"),
         observation.to_string(),
     )
     .unwrap();

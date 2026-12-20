@@ -136,7 +136,7 @@ pub(crate) fn dispatch(
             }
             update::run(&env, args, current_exe, children.update)
         }
-        Command::Group(args) => roster::run_group(&env, &global, args, children.host),
+        Command::Group(args) => roster::run_group(&env, &global, args, children.host, current_exe),
         Command::Status(args) => status::run(env, &global, args),
         Command::Roster(args) => roster::run(&env, &global, args),
         Command::Unit(args) => roster::run_unit(&env, &global, args),

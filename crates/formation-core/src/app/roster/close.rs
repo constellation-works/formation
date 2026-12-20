@@ -12,6 +12,7 @@ use formation_store::contract::{
 use formation_store::{GroupSnapshot, HomeStore, SessionId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use super::{HostPort, staffing, unit};
@@ -34,6 +35,8 @@ pub struct CloseRequest {
     pub incomplete: Option<String>,
     /// Read-only host port for the external admission fence.
     pub host: Box<dyn HostPort>,
+    /// Current installed executable resolved by the CLI composition root.
+    pub executable: Option<PathBuf>,
 }
 
 /// Final archive identity and its close evidence.
@@ -188,6 +191,7 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
     )?;
     let fence_until = inventory.admission_fence.verify(
         request.host.as_ref(),
+        request.executable.as_deref(),
         id.as_str(),
         request.revision,
         (ctx.clock)().unix_timestamp(),

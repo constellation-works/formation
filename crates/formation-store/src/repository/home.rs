@@ -1274,21 +1274,6 @@ impl HomeGroupMut<'_> {
     }
 }
 
-fn load_mode_checkpoint(
-    conn: &Connection,
-    group: &GroupId,
-    unit: &str,
-) -> Result<Option<String>, Error> {
-    conn.query_row(
-        "SELECT checkpoint FROM group_mode WHERE group_id=?1 AND unit_id=?2
-         ORDER BY revision DESC LIMIT 1",
-        params![group.as_str(), unit],
-        |row| row.get(0),
-    )
-    .optional()
-    .map_err(error::sql)
-}
-
 struct RawAttemptRow {
     attempt_id: String,
     group_id: String,
@@ -1761,6 +1746,21 @@ fn load_history_for(
         rows.push(group::validate_raw_history(raw)?);
     }
     Ok(rows)
+}
+
+fn load_mode_checkpoint(
+    conn: &Connection,
+    group: &GroupId,
+    unit: &str,
+) -> Result<Option<String>, Error> {
+    conn.query_row(
+        "SELECT checkpoint FROM group_mode WHERE group_id=?1 AND unit_id=?2
+         ORDER BY revision DESC LIMIT 1",
+        params![group.as_str(), unit],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(error::sql)
 }
 
 fn next_receipt(conn: &Connection, group_id: &GroupId) -> Result<i64, Error> {
