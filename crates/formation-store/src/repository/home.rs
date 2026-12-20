@@ -29,7 +29,8 @@ use crate::contract::{
     HomeStoreInfo, HomeWalFileBytes, NewGroupUnit, NewGroupUnitPrivate, NewSeatStart, OpenGroup,
     OpenGroupOutcome, OpeningAttempt, OpeningAttemptRecord, PinnedDuty, RetireGroupUnit,
     SeatBindResult, SeatHistoryEntry, SeatStart, SessionId, StageOpening, TitleState,
-    WalCheckpointFrames, WalCheckpointMode, WalMaintenanceOutcome, WalMaintenanceReport,
+    UpdateGroupUnit, UpdateGroupUnitPrivate, WalCheckpointFrames, WalCheckpointMode,
+    WalMaintenanceOutcome, WalMaintenanceReport,
 };
 use crate::driver::sqlite;
 use crate::error;
@@ -682,6 +683,29 @@ impl GroupTx<'_> {
     /// Insert one temporary private helper record under a squad inside this write transaction.
     pub fn insert_unit_private(&self, helper: &NewGroupUnitPrivate<'_>) -> Result<(), Error> {
         unit::insert_private(self.conn, &self.record.id, helper)
+    }
+
+    /// Update plan-owned fields on an active deployed unit record; returns `false` when missing
+    /// or retired.
+    pub fn update_unit(&self, record: &UpdateGroupUnit<'_>) -> Result<bool, Error> {
+        unit::update_unit(self.conn, &self.record.id, record)
+    }
+
+    /// Delete an active planned unit with no remaining privates and no `group_seat` row; returns
+    /// `false` when missing, retired, occupied, or still referenced by a private helper.
+    pub fn delete_planned_unit(&self, unit_id: &str) -> Result<bool, Error> {
+        unit::delete_planned_unit(self.conn, &self.record.id, unit_id)
+    }
+
+    /// Update plan-owned fields on an active private helper record; returns `false` when missing
+    /// or reconciled.
+    pub fn update_unit_private(&self, helper: &UpdateGroupUnitPrivate<'_>) -> Result<bool, Error> {
+        unit::update_private(self.conn, &self.record.id, helper)
+    }
+
+    /// Delete an active private helper record; returns `false` when missing or reconciled.
+    pub fn delete_active_unit_private(&self, private_id: &str) -> Result<bool, Error> {
+        unit::delete_active_private(self.conn, &self.record.id, private_id)
     }
 
     /// Mark an active unit retired with confirmed pickup fields and reconcile its active privates.

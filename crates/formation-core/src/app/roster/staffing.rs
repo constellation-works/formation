@@ -302,16 +302,22 @@ struct Diff {
     refresh_starts: Vec<String>,
     invalidated: Vec<String>,
     removed: Vec<String>,
+    unit_changes: Vec<String>,
     unchanged: usize,
 }
 
 impl Diff {
-    fn of(current: &[ExpandedSeat], proposed: &[ExpandedSeat]) -> Self {
+    fn of(current: &ExpandedPlan, proposed: &ExpandedPlan) -> Self {
         let before: BTreeMap<&str, &ExpandedSeat> = current
+            .seats
             .iter()
             .map(|seat| (seat.name.as_str(), seat))
             .collect();
-        let after: BTreeSet<&str> = proposed.iter().map(|seat| seat.name.as_str()).collect();
+        let after: BTreeSet<&str> = proposed
+            .seats
+            .iter()
+            .map(|seat| seat.name.as_str())
+            .collect();
         let mut diff = Self {
             added: Vec::new(),
             changed: Vec::new(),
@@ -319,9 +325,10 @@ impl Diff {
             refresh_starts: Vec::new(),
             invalidated: Vec::new(),
             removed: Vec::new(),
+            unit_changes: super::unit::unit_diff_ids(current, proposed),
             unchanged: 0,
         };
-        for seat in proposed {
+        for seat in &proposed.seats {
             match before.get(seat.name.as_str()) {
                 None => diff.added.push(seat.name.clone()),
                 Some(old) if same_assignment(old, seat) => diff.unchanged += 1,
@@ -340,6 +347,7 @@ impl Diff {
             }
         }
         diff.removed = current
+            .seats
             .iter()
             .filter(|seat| !after.contains(seat.name.as_str()))
             .map(|seat| seat.name.clone())
@@ -349,7 +357,10 @@ impl Diff {
     }
 
     fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.changed.is_empty() && self.removed.is_empty()
+        self.added.is_empty()
+            && self.changed.is_empty()
+            && self.removed.is_empty()
+            && self.unit_changes.is_empty()
     }
 
     fn affected(&self) -> Vec<String> {
@@ -358,9 +369,11 @@ impl Diff {
             .iter()
             .chain(&self.changed)
             .chain(&self.removed)
+            .chain(&self.unit_changes)
             .cloned()
             .collect();
         affected.sort_unstable();
+        affected.dedup();
         affected
     }
 
@@ -530,7 +543,7 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
     check_revision(request.revision, group.record().revision)?;
     check_assignable(group.record())?;
     let seats = group.seats().list()?;
-    let diff = Diff::of(&current.expanded.seats, &checked.expanded.seats);
+    let diff = Diff::of(&current.expanded, &checked.expanded);
     guard_membership(&diff, |name| {
         Ok(seats.iter().find(|seat| seat.name == name).cloned())
     })?;
@@ -576,7 +589,7 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
         let group = tx.group(&id)?;
         let current = decode_staffed_plan(group.group_id(), group.plan()?)?;
         keep_command(&current, &checked)?;
-        let diff = Diff::of(&current.expanded.seats, &checked.expanded.seats);
+        let diff = Diff::of(&current.expanded, &checked.expanded);
         guard_membership(&diff, |name| group.seats().get(name))?;
         let existing_seats = roster_seat_map(group.roster().seats()?);
         guard_roster_collisions(&diff, |name| Ok(existing_seats.contains_key(name)))?;
@@ -649,7 +662,13 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
             })
             .collect();
         group.plan_starts(&starts, updated.revision, now)?;
-        super::unit::seed_units_from_expanded(&group, &checked.expanded, now, Some(&actor))?;
+        super::unit::sync_units_from_expanded(
+            &group,
+            &current.expanded,
+            &checked.expanded,
+            now,
+            Some(&actor),
+        )?;
         Ok(diff)
     })?;
     let snapshot = store.read()?;

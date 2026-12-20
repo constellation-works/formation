@@ -6,7 +6,7 @@ use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
 use crate::contract::roster::{PlatoonMode, UnitKind};
 use crate::contract::{
     GroupId, GroupUnitPrivateRecord, GroupUnitRecord, NewGroupUnit, NewGroupUnitPrivate,
-    PrivateStatus, RetireGroupUnit,
+    PrivateStatus, RetireGroupUnit, UpdateGroupUnit, UpdateGroupUnitPrivate,
 };
 use crate::error;
 use crate::error::Failure;
@@ -210,6 +210,109 @@ pub(super) fn insert_private(
     )
     .map_err(error::sql)?;
     Ok(())
+}
+
+pub(super) fn update_unit(
+    conn: &Connection,
+    group_id: &GroupId,
+    unit: &UpdateGroupUnit<'_>,
+) -> Result<bool, Error> {
+    let changed = conn
+        .execute(
+            "UPDATE group_unit
+                SET kind = ?3,
+                    parent_id = ?4,
+                    commander_seat = ?5,
+                    repo = ?6,
+                    provider = ?7,
+                    mode = ?8
+              WHERE group_id = ?1 AND unit_id = ?2 AND retired_at IS NULL",
+            params![
+                group_id.as_str(),
+                unit.unit_id,
+                unit.kind.as_str(),
+                unit.parent_id,
+                unit.commander_seat,
+                unit.repo,
+                unit.provider,
+                unit.mode.map(|mode| mode.as_str()),
+            ],
+        )
+        .map_err(error::sql)?;
+    Ok(changed > 0)
+}
+
+pub(super) fn delete_planned_unit(
+    conn: &Connection,
+    group_id: &GroupId,
+    unit_id: &str,
+) -> Result<bool, Error> {
+    let changed = conn
+        .execute(
+            "DELETE FROM group_unit
+              WHERE group_id = ?1 AND unit_id = ?2 AND retired_at IS NULL
+                AND NOT EXISTS (
+                    SELECT 1 FROM group_unit_private p
+                     WHERE p.group_id = group_unit.group_id
+                       AND p.squad_id = group_unit.unit_id
+                )
+                AND (
+                    commander_seat IS NULL
+                    OR NOT EXISTS (
+                        SELECT 1 FROM group_seat s
+                         WHERE s.group_id = group_unit.group_id
+                           AND s.name = group_unit.commander_seat
+                    )
+                )",
+            params![group_id.as_str(), unit_id],
+        )
+        .map_err(error::sql)?;
+    Ok(changed > 0)
+}
+
+pub(super) fn update_private(
+    conn: &Connection,
+    group_id: &GroupId,
+    helper: &UpdateGroupUnitPrivate<'_>,
+) -> Result<bool, Error> {
+    let changed = conn
+        .execute(
+            "UPDATE group_unit_private
+                SET squad_id = ?3,
+                    platoon_id = ?4,
+                    reports_to = ?5,
+                    provider = ?6,
+                    model = ?7,
+                    effort = ?8
+              WHERE group_id = ?1 AND private_id = ?2 AND status = 'active'",
+            params![
+                group_id.as_str(),
+                helper.private_id,
+                helper.squad_id,
+                helper.platoon_id,
+                helper.reports_to,
+                helper.provider,
+                helper.model,
+                helper.effort,
+            ],
+        )
+        .map_err(error::sql)?;
+    Ok(changed > 0)
+}
+
+pub(super) fn delete_active_private(
+    conn: &Connection,
+    group_id: &GroupId,
+    private_id: &str,
+) -> Result<bool, Error> {
+    let changed = conn
+        .execute(
+            "DELETE FROM group_unit_private
+              WHERE group_id = ?1 AND private_id = ?2 AND status = 'active'",
+            params![group_id.as_str(), private_id],
+        )
+        .map_err(error::sql)?;
+    Ok(changed > 0)
 }
 
 pub(super) fn retire_unit(
