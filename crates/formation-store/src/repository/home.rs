@@ -507,7 +507,8 @@ impl GroupTx<'_> {
         staffing::replace_plan(self.conn, &self.record.id, digest, plan, revision)
     }
 
-    /// Persist planned host starts for new seats at `revision`; existing starts are kept.
+    /// Persist planned host starts for new seats at `revision`, and refresh still-planned starts
+    /// whose action changed; non-planned starts and unchanged actions are kept.
     pub fn plan_starts(
         &self,
         starts: &[NewSeatStart<'_>],
