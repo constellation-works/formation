@@ -52,7 +52,7 @@ pub(super) struct List {
     origin: Option<Origin>,
     /// Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json).
     #[arg(long)]
-    json: bool,
+    pub(super) json: bool,
     /// Room name or directory path.
     #[arg(value_name = "ROOM", conflicts_with = "room")]
     pub(super) room_pos: Option<String>,

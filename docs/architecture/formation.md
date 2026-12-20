@@ -37,7 +37,7 @@ output/
 
 ### Command handlers and host adapters
 
-`command/` defines the `Command` enum, `dispatch` routing, thirteen subcommand modules and the shared host adapters under `command/common/`.
+`command/` defines the `Command` enum, `dispatch` routing, twelve subcommand modules and the shared host adapters under `command/common/`.
 
 | Subcommand | Role |
 | --- | --- |

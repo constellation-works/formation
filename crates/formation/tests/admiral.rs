@@ -723,3 +723,652 @@ fn admiral_watch_run_and_wait_resolve_the_default_room() {
         assert!(!out.stderr.contains("pass --room"), "{}", out.stderr);
     }
 }
+
+#[test]
+fn cli_version_and_group_flags_work_in_both_positions_and_with_joined_sessions() {
+    use std::time::Duration;
+
+    let home = Home::new();
+    home.apply_roster("trial");
+    let joined = home.piped(
+        Some("second-chief"),
+        &["join", "chief", "--group", "second"],
+    );
+    assert!(joined.status.success(), "{joined:?}");
+    let roster = json!({
+        "version": 2,
+        "seats": [
+            {"name": "chief", "role": "chief", "host": "claude-desktop"},
+            {
+                "name": "captain",
+                "role": "captain",
+                "workspace": "site",
+                "host": "codex-desktop",
+                "reports_to": "chief"
+            }
+        ],
+        "routes": []
+    });
+    // `--group` satisfies `roster apply`'s explicit target requirement in both flag positions.
+    for args in [
+        vec!["--group", "second", "roster", "apply", "--json"],
+        vec!["roster", "apply", "--group", "second", "--json"],
+    ] {
+        let mut command = home.command(Some("second-chief"));
+        command.args(&args);
+        let out = support::output_with_input(
+            &mut command,
+            home.database().parent().unwrap(),
+            &serde_json::to_vec(&roster).unwrap(),
+        );
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
+    let trial_msg = home.send_to_admiral(CHIEF, "trial", "t-1", "Trial note.");
+    let second_msg = home.send_to_admiral("second-chief", "second", "s-1", "Second note.");
+
+    let before_status = home.snapshot();
+
+    // Exercise both flag positions for `--cli-version 2` and `--group` across existing commands,
+    // independent of the legacy room storage format.
+    let expected_status =
+        json_of(&home.terminal_cmd(None, &["status", "--room", "second", "--json"]));
+    for args in [
+        vec![
+            "--cli-version",
+            "2",
+            "--group",
+            "second",
+            "status",
+            "--json",
+        ],
+        vec![
+            "status",
+            "--cli-version",
+            "2",
+            "--group",
+            "second",
+            "--json",
+        ],
+        vec!["--group", "second", "status", "--cli-version=2", "--json"],
+        vec!["--cli-version=2", "status", "--group=second", "--json"],
+    ] {
+        let out = home.terminal_cmd(None, &args);
+        assert!(out.status.success(), "{args:?}: {}", out.stderr);
+        assert!(out.stderr.is_empty(), "{args:?}: {}", out.stderr);
+        assert_eq!(json_of(&out), expected_status, "{args:?}");
+    }
+    home.assert_unchanged(&before_status);
+
+    for args in [
+        vec![
+            "--cli-version",
+            "2",
+            "--group",
+            "second",
+            "watch",
+            "list",
+            "--json",
+        ],
+        vec![
+            "watch",
+            "list",
+            "--cli-version",
+            "2",
+            "--group",
+            "second",
+            "--json",
+        ],
+        vec![
+            "--cli-version",
+            "2",
+            "--group",
+            "second",
+            "grant",
+            "list",
+            "--json",
+        ],
+        vec![
+            "grant",
+            "list",
+            "--cli-version",
+            "2",
+            "--group",
+            "second",
+            "--json",
+        ],
+        vec![
+            "--cli-version",
+            "2",
+            "--group",
+            "second",
+            "rule",
+            "list",
+            "--json",
+        ],
+        vec![
+            "rule",
+            "list",
+            "--cli-version",
+            "2",
+            "--group",
+            "second",
+            "--json",
+        ],
+        vec![
+            "--cli-version",
+            "2",
+            "--group",
+            "second",
+            "request",
+            "list",
+            "--json",
+        ],
+        vec![
+            "request",
+            "list",
+            "--cli-version",
+            "2",
+            "--group",
+            "second",
+            "--json",
+        ],
+    ] {
+        let out = home.terminal_cmd(None, &args);
+        assert!(out.status.success(), "{args:?}: {}", out.stderr);
+        assert!(!out.stderr.contains("warning:"), "{args:?}: {}", out.stderr);
+        let _: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+    }
+
+    for args in [
+        vec![
+            "--cli-version",
+            "2",
+            "--group",
+            "second",
+            "mail",
+            "inbox",
+            "--json",
+        ],
+        vec![
+            "mail",
+            "--cli-version",
+            "2",
+            "--group",
+            "second",
+            "inbox",
+            "--json",
+        ],
+        vec![
+            "mail",
+            "inbox",
+            "--cli-version",
+            "2",
+            "--group",
+            "second",
+            "--json",
+        ],
+    ] {
+        let out = home.terminal_cmd(None, &args);
+        assert!(out.status.success(), "{args:?}: {}", out.stderr);
+        assert!(out.stderr.is_empty(), "{args:?}: {}", out.stderr);
+        assert_eq!(
+            json_of(&out)["messages"][0]["receipt"],
+            second_msg["receipt"]
+        );
+    }
+
+    // Joined session resolves its bound group under both v1 and v2; explicit `--group` overrides
+    // only the invocation and leaves the session binding untouched.
+    for args in [
+        vec!["mail", "who", "--json"],
+        vec!["--cli-version", "2", "mail", "who", "--json"],
+        vec!["mail", "who", "--cli-version", "2", "--json"],
+        vec!["--cli-version", "2", "status", "--json"],
+    ] {
+        let mut command = home.command(Some(CHIEF));
+        command.args(&args);
+        let out = support::SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(10));
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+        let parsed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        if args.contains(&"status") {
+            assert_eq!(parsed["roster"]["room"], "trial");
+        }
+    }
+
+    let before_override = home.snapshot();
+    let mut override_cmd = home.command(Some(CHIEF));
+    override_cmd.args([
+        "--cli-version",
+        "2",
+        "--group",
+        "second",
+        "status",
+        "--as",
+        "chief",
+        "--json",
+    ]);
+    let overridden =
+        support::SpawnedChild::spawn(&mut override_cmd).wait_within(Duration::from_secs(10));
+    assert!(overridden.status.success(), "{overridden:?}");
+    let overridden_json: serde_json::Value = serde_json::from_slice(&overridden.stdout).unwrap();
+    assert_eq!(overridden_json["roster"]["room"], "second");
+
+    // Read-only `--group` override wrote nothing to the legacy store or session files.
+    home.assert_unchanged(&before_override);
+
+    // Close `second` so `trial` is the sole active group; terminal resolution works centrally
+    // across existing commands including `roster show` (v1) and v2 commands.
+    home.close_room("second");
+    let before_sole = home.snapshot();
+    for args in [
+        vec!["status", "--json"],
+        vec!["--cli-version", "2", "status", "--json"],
+    ] {
+        let out = home.terminal_cmd(None, &args);
+        assert!(out.status.success(), "{args:?}: {}", out.stderr);
+        assert!(out.stderr.is_empty(), "{args:?}: {}", out.stderr);
+        assert_eq!(json_of(&out)["roster"]["room"], "trial", "{args:?}");
+    }
+
+    // An unjoined agent session on a terminal must not fall back to the sole active terminal group.
+    let unjoined = home.terminal_cmd(
+        Some("unjoined-session"),
+        &["--cli-version", "2", "status", "--json"],
+    );
+    terminal_refused(&unjoined, "room_required");
+    assert!(unjoined.stderr.contains("--group"), "{}", unjoined.stderr);
+    home.assert_unchanged(&before_sole);
+
+    for args in [
+        vec!["roster", "show", "--json"],
+        vec!["--cli-version", "2", "watch", "list", "--json"],
+        vec!["--cli-version", "2", "grant", "list", "--json"],
+        vec!["--cli-version", "2", "rule", "list", "--json"],
+        vec!["--cli-version", "2", "request", "list", "--json"],
+    ] {
+        let out = home.terminal_cmd(None, &args);
+        assert!(out.status.success(), "{args:?}: {}", out.stderr);
+        assert!(!out.stderr.contains("warning:"), "{args:?}: {}", out.stderr);
+        let parsed = json_of(&out);
+        if args == vec!["roster", "show", "--json"] {
+            assert_eq!(parsed["room"], "trial");
+        }
+    }
+
+    let sole_inbox = home.terminal_cmd(None, &["--cli-version", "2", "mail", "inbox", "--json"]);
+    assert!(sole_inbox.status.success(), "{}", sole_inbox.stderr);
+    assert!(sole_inbox.stderr.is_empty(), "{}", sole_inbox.stderr);
+    assert_eq!(
+        json_of(&sole_inbox)["messages"][0]["receipt"],
+        trial_msg["receipt"]
+    );
+}
+
+#[test]
+fn conflicting_selectors_ambiguous_targets_and_unsupported_versions_reject_before_access() {
+    use std::time::Duration;
+
+    let home = Home::new();
+    home.apply_roster("trial");
+    let joined = home.piped(
+        Some("second-chief"),
+        &["join", "chief", "--group", "second"],
+    );
+    assert!(joined.status.success(), "{joined:?}");
+
+    let before = home.snapshot();
+
+    // Conflicting CLI selectors, duplicate global flags, and unsupported CLI versions refuse
+    // with exit 2 before reading stdin or opening storage.
+    for args in [
+        vec!["--group", "trial", "status", "--room", "second", "--json"],
+        vec!["--group", "trial", "status", "--room", "trial", "--json"],
+        vec!["status", "--group", "trial", "--room", "trial", "--json"],
+        vec!["--group", "trial", "status", "second", "--json"],
+        vec!["--group", "trial", "mail", "inbox", "trial", "--json"],
+        vec!["--group", "trial", "status", "--group", "second", "--json"],
+        vec![
+            "--group",
+            "trial",
+            "mail",
+            "inbox",
+            "--group=trial",
+            "--json",
+        ],
+        vec![
+            "--cli-version",
+            "1",
+            "status",
+            "--cli-version",
+            "2",
+            "--json",
+        ],
+        vec!["--cli-version", "2", "status", "--cli-version=2", "--json"],
+        vec!["--cli-version", "0", "status", "--json"],
+        vec!["--cli-version", "3", "status", "--json"],
+        vec!["status", "--cli-version", "3", "--json"],
+        vec!["--cli-version", "v2", "status", "--json"],
+        vec!["--cli-version", "abc", "mail", "inbox", "--json"],
+        vec!["--group", "trial", "roster", "apply", "--room", "trial"],
+        vec!["--group", "trial", "roster", "apply", "trial"],
+        vec![
+            "--group", "trial", "card", "set", "captain", "--room", "trial",
+        ],
+        vec!["--group", "trial", "house", "load", "--room", "trial"],
+        // Non-group commands reject explicit `--group` before reading stdin or touching disk.
+        vec!["--group", "trial", "init", "--json"],
+        vec!["init", "--group", "trial", "--json"],
+        vec!["--group", "trial", "update", "--check", "--json"],
+        vec!["--group", "trial", "completions", "bash"],
+        vec!["completions", "bash", "--group", "trial"],
+        vec!["--group", "trial", "roster", "check", "--json"],
+        vec!["--group", "trial", "roster", "list", "--json"],
+        vec!["--group", "trial", "house", "check", "--json"],
+    ] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        let mut command = home.command(Some(CHIEF));
+        command.args(&args);
+        let out = support::SpawnedChild::spawn_with_stdin(&mut command, Stdio::from(reader))
+            .wait_within(Duration::from_secs(10));
+        drop(writer);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+    }
+
+    // Hook invocations with unsupported `--cli-version` or `--group` emit `hook_usage` JSON
+    // without reading stdin (preserving Claude Stop hook exit-code protocol).
+    for args in [
+        vec![
+            "--cli-version",
+            "3",
+            "hook",
+            "--provider",
+            "claude",
+            "--event",
+            "stop",
+        ],
+        vec![
+            "--group",
+            "trial",
+            "hook",
+            "--provider",
+            "claude",
+            "--event",
+            "stop",
+        ],
+    ] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        let mut command = home.command(None);
+        command.args(&args);
+        let out = support::SpawnedChild::spawn_with_stdin(&mut command, Stdio::from(reader))
+            .wait_within(Duration::from_secs(10));
+        drop(writer);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "hook_usage", "{args:?}: {error}");
+    }
+
+    // Conflicting `FORMATION_GROUP` + `FORMATION_ROOM` refuse before stdin/store access; an
+    // explicit `--group` overrides them cleanly.
+    for (g_env, r_env) in [("trial", "second"), ("trial", "trial")] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        let mut command = home.command(None);
+        command
+            .env("FORMATION_GROUP", g_env)
+            .env("FORMATION_ROOM", r_env)
+            .args(["--cli-version", "2", "house", "load"]);
+        let out = support::SpawnedChild::spawn_with_stdin(&mut command, Stdio::from(reader))
+            .wait_within(Duration::from_secs(10));
+        drop(writer);
+        assert_eq!(out.status.code(), Some(2), "{g_env}/{r_env}: {out:?}");
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "group_selector_conflict");
+    }
+
+    let mut env_override = home.command(None);
+    env_override
+        .env("FORMATION_GROUP", "trial")
+        .env("FORMATION_ROOM", "second")
+        .args([
+            "--cli-version",
+            "2",
+            "--group",
+            "trial",
+            "status",
+            "--as",
+            "chief",
+            "--json",
+        ]);
+    let ok_override =
+        support::SpawnedChild::spawn(&mut env_override).wait_within(Duration::from_secs(10));
+    assert!(ok_override.status.success(), "{ok_override:?}");
+    assert!(ok_override.stderr.is_empty(), "{ok_override:?}");
+
+    // Ambiguous terminal targets (two active rooms) refuse before access with zero fallback writes,
+    // including `roster show`, `mail join`, and v2 `status`.
+    for args in [
+        vec!["roster", "show", "--json"],
+        vec!["status", "--json"],
+        vec!["--cli-version", "2", "status", "--json"],
+        vec!["--cli-version", "2", "mail", "join", "observer", "--json"],
+    ] {
+        let out = home.terminal_cmd(None, &args);
+        terminal_refused(&out, "room_required");
+        assert!(out.stderr.contains("trial"), "{args:?}: {}", out.stderr);
+        assert!(out.stderr.contains("second"), "{args:?}: {}", out.stderr);
+    }
+
+    home.assert_unchanged(&before);
+}
+
+#[test]
+fn bare_roster_list_stays_legacy_v2_blocks_unsupported_actions_and_warns_to_stderr() {
+    use std::time::Duration;
+
+    let home = Home::new();
+    home.apply_roster("trial");
+    let before = home.snapshot();
+
+    // Bare `roster list` (and explicit `--cli-version 1`) keeps its legacy room/group result with
+    // intact JSON and no deprecation noise.
+    for args in [
+        vec!["roster", "list", "--json"],
+        vec!["--cli-version", "1", "roster", "list", "--json"],
+        vec!["roster", "list", "--cli-version", "1", "--json"],
+    ] {
+        let mut command = home.command(None);
+        command.args(&args);
+        let out = support::SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(10));
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+        let listed: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(listed.len(), 1, "{args:?}: {listed:?}");
+        assert_eq!(listed[0]["room"], "trial");
+        assert_eq!(listed[0]["status"], "active");
+    }
+
+    let bare_human = home.terminal_cmd(None, &["roster", "list"]);
+    assert!(bare_human.status.success(), "{}", bare_human.stderr);
+    assert!(bare_human.stderr.is_empty(), "{}", bare_human.stderr);
+    assert!(bare_human.stdout.contains("ROOM"), "{}", bare_human.stdout);
+    assert!(bare_human.stdout.contains("trial"), "{}", bare_human.stdout);
+
+    // Unsupported v2 actions (`roster *` and `card *`) cannot fall through to v1 in either flag
+    // position and refuse before reading stdin or opening the store.
+    for args in [
+        vec!["--cli-version", "2", "roster", "list", "--json"],
+        vec!["roster", "list", "--cli-version", "2", "--json"],
+        vec![
+            "--cli-version",
+            "2",
+            "roster",
+            "list",
+            "--group",
+            "trial",
+            "--json",
+        ],
+        vec![
+            "--cli-version",
+            "2",
+            "roster",
+            "show",
+            "--group",
+            "trial",
+            "--json",
+        ],
+        vec![
+            "roster",
+            "show",
+            "--cli-version",
+            "2",
+            "--group",
+            "trial",
+            "--json",
+        ],
+        vec!["--cli-version", "2", "roster", "check", "--json"],
+        vec![
+            "--cli-version",
+            "2",
+            "roster",
+            "apply",
+            "--group",
+            "trial",
+            "--json",
+        ],
+        vec![
+            "--cli-version",
+            "2",
+            "roster",
+            "close",
+            "--group",
+            "trial",
+            "--json",
+        ],
+        vec![
+            "--cli-version",
+            "2",
+            "card",
+            "show",
+            "captain",
+            "--group",
+            "trial",
+            "--json",
+        ],
+        vec![
+            "card",
+            "show",
+            "captain",
+            "--cli-version",
+            "2",
+            "--group",
+            "trial",
+            "--json",
+        ],
+        vec![
+            "--cli-version",
+            "2",
+            "card",
+            "set",
+            "captain",
+            "--group",
+            "trial",
+            "--json",
+        ],
+    ] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        let mut command = home.command(Some(CHIEF));
+        command.args(&args);
+        let out = support::SpawnedChild::spawn_with_stdin(&mut command, Stdio::from(reader))
+            .wait_within(Duration::from_secs(10));
+        drop(writer);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+        let error: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(
+            error["code"], "unsupported_cli_version_action",
+            "{args:?}: {error}"
+        );
+    }
+
+    // Under `--cli-version 2`, legacy `--room`, positional `ROOM`, and `FORMATION_ROOM` emit
+    // warnings on stderr while leaving stdout machine payloads intact and identical to `--group`.
+    let canonical = home.terminal_cmd(
+        None,
+        &["--cli-version", "2", "--group", "trial", "status", "--json"],
+    );
+    assert!(canonical.status.success(), "{}", canonical.stderr);
+    assert!(canonical.stderr.is_empty(), "{}", canonical.stderr);
+    let canonical_json = json_of(&canonical);
+
+    for (args, expected_old, expected_new) in [
+        (
+            vec!["--cli-version", "2", "status", "--room", "trial", "--json"],
+            "--room",
+            "--group",
+        ),
+        (
+            vec!["--cli-version", "2", "status", "trial", "--json"],
+            "ROOM",
+            "--group",
+        ),
+    ] {
+        let out = home.terminal_cmd(None, &args);
+        assert!(out.status.success(), "{args:?}: {}", out.stderr);
+        assert!(out.stderr.contains("warning:"), "{args:?}: {}", out.stderr);
+        assert!(
+            out.stderr.contains(expected_old),
+            "{args:?}: {}",
+            out.stderr
+        );
+        assert!(
+            out.stderr.contains(expected_new),
+            "{args:?}: {}",
+            out.stderr
+        );
+        assert_eq!(json_of(&out), canonical_json, "{args:?}");
+    }
+
+    let mut env_room = home.command(None);
+    env_room.env("FORMATION_ROOM", "trial").args([
+        "--cli-version",
+        "2",
+        "status",
+        "--as",
+        "chief",
+        "--json",
+    ]);
+    let env_room_out =
+        support::SpawnedChild::spawn(&mut env_room).wait_within(Duration::from_secs(10));
+    assert!(env_room_out.status.success(), "{env_room_out:?}");
+    let env_room_stderr = String::from_utf8(env_room_out.stderr).unwrap();
+    assert!(env_room_stderr.contains("warning:"), "{env_room_stderr}");
+    assert!(
+        env_room_stderr.contains("FORMATION_ROOM"),
+        "{env_room_stderr}"
+    );
+    assert!(
+        env_room_stderr.contains("FORMATION_GROUP"),
+        "{env_room_stderr}"
+    );
+    let env_room_json: serde_json::Value = serde_json::from_slice(&env_room_out.stdout).unwrap();
+
+    let mut env_group = home.command(None);
+    env_group.env("FORMATION_GROUP", "trial").args([
+        "--cli-version",
+        "2",
+        "status",
+        "--as",
+        "chief",
+        "--json",
+    ]);
+    let env_group_out =
+        support::SpawnedChild::spawn(&mut env_group).wait_within(Duration::from_secs(10));
+    assert!(env_group_out.status.success(), "{env_group_out:?}");
+    assert!(env_group_out.stderr.is_empty(), "{env_group_out:?}");
+    let env_group_json: serde_json::Value = serde_json::from_slice(&env_group_out.stdout).unwrap();
+    assert_eq!(env_room_json, env_group_json);
+
+    home.assert_unchanged(&before);
+}

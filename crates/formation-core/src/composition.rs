@@ -17,7 +17,10 @@ use std::path::{Path, PathBuf};
 /// Overrides the base Formation directory (default: `~/.formation`).
 const ENV_FORMATION_HOME: &str = "FORMATION_HOME";
 
-/// Default room name or path (overridden by `--room`).
+/// Default group name or path (overridden by `--group` or `--room`).
+const ENV_FORMATION_GROUP: &str = "FORMATION_GROUP";
+
+/// Legacy default room name or path (overridden by `--group` or `--room`).
 const ENV_FORMATION_ROOM: &str = "FORMATION_ROOM";
 
 /// Claude Code session identifier.
@@ -48,7 +51,9 @@ const ENV_PATH: &str = "PATH";
 pub struct Env {
     home: Option<OsString>,
     user_home: Option<PathBuf>,
-    room: Option<OsString>,
+    explicit_group: Option<OsString>,
+    env_group: Option<OsString>,
+    env_room: Option<OsString>,
     seat: Option<String>,
     claude_session: Option<OsString>,
     codex_session: Option<OsString>,
@@ -57,6 +62,7 @@ pub struct Env {
     codex_home: Option<PathBuf>,
     search_path: Option<OsString>,
     terminal: bool,
+    cli_v2: bool,
     pub(crate) actor: Option<String>,
     pub(crate) cwd: Option<PathBuf>,
 }
@@ -67,7 +73,9 @@ impl Env {
         Self {
             home: std::env::var_os(ENV_FORMATION_HOME),
             user_home: std::env::var_os(ENV_HOME).map(PathBuf::from),
-            room: std::env::var_os(ENV_FORMATION_ROOM),
+            explicit_group: None,
+            env_group: std::env::var_os(ENV_FORMATION_GROUP),
+            env_room: std::env::var_os(ENV_FORMATION_ROOM),
             seat: None,
             claude_session: std::env::var_os(ENV_CLAUDE_SESSION),
             codex_session: std::env::var_os(ENV_CODEX_SESSION),
@@ -80,6 +88,7 @@ impl Env {
                 .map(PathBuf::from),
             search_path: std::env::var_os(ENV_PATH),
             terminal: false,
+            cli_v2: false,
             actor: std::env::var("USER")
                 .or_else(|_| std::env::var("USERNAME"))
                 .ok(),
@@ -97,15 +106,32 @@ impl Env {
         self
     }
 
-    /// Apply explicit command-line mail options over the captured environment.
+    /// Record whether the caller selected CLI contract version 2.
+    #[must_use]
+    pub fn with_cli_v2(mut self, enabled: bool) -> Self {
+        self.cli_v2 = enabled;
+        self
+    }
+
+    /// Apply explicit command-line group/room and seat options over the captured environment.
     pub fn with_mail_options(mut self, room: Option<String>, seat: Option<String>) -> Self {
         if let Some(room) = room {
-            self.room = Some(room.into());
+            self.explicit_group = Some(room.into());
         }
         if let Some(seat) = seat {
             self.seat = Some(seat);
         }
         self
+    }
+
+    /// Whether both `FORMATION_GROUP` and `FORMATION_ROOM` are set with no explicit CLI selector.
+    pub fn has_conflicting_group_env(&self) -> bool {
+        self.explicit_group.is_none() && self.env_group.is_some() && self.env_room.is_some()
+    }
+
+    /// Whether target selection falls back to the legacy `FORMATION_ROOM` variable.
+    pub fn uses_legacy_room_env(&self) -> bool {
+        self.explicit_group.is_none() && self.env_group.is_none() && self.env_room.is_some()
     }
 
     /// Resolve an unnamed join from the caller's open Scribe group.
@@ -120,7 +146,7 @@ impl Env {
         let session = resolve_session(&self)?.ok_or(ComposeError::SeatRequired)?;
         let (group, seat) = lookup_scribe_seat(session.as_str(), run)?;
         if !explicit_room {
-            self.room = Some(group.into());
+            self.explicit_group = Some(group.into());
         }
         Ok((self, seat))
     }
@@ -150,6 +176,12 @@ struct ResolvedRoom {
     record: String,
 }
 
+#[derive(Clone, Copy)]
+enum TargetPolicy {
+    ExplicitOnly,
+    Contextual,
+}
+
 /// The directories `formation init` writes under.
 pub(crate) struct InitRoots {
     /// The Formation home (`$FORMATION_HOME` or `~/.formation`).
@@ -173,8 +205,14 @@ pub(crate) struct DiscoveredRoom {
 enum ComposeError {
     #[error("room required: pass --room or set FORMATION_ROOM")]
     RoomRequired,
+    #[error("group required: pass --group or set FORMATION_GROUP")]
+    GroupRequired,
     #[error("room required: {0}")]
     ActiveRoomRequired(String),
+    #[error("group required: {0}")]
+    ActiveGroupRequired(String),
+    #[error("FORMATION_GROUP cannot be used with FORMATION_ROOM; set one or pass --group")]
+    ConflictingGroupEnv,
     #[error("seat required: pass --as <seat> or join this room from your session")]
     SeatRequired,
     #[error("no scribe seat found; join the scribe group first or pass the seat")]
@@ -209,9 +247,11 @@ impl From<ComposeError> for Error {
             ComposeError::NoScribeSeat => (Kind::Refused, "no_scribe_seat"),
             ComposeError::AmbiguousScribeSeat(_) => (Kind::Refused, "ambiguous_scribe_seat"),
             ComposeError::ScribeUnavailable(_) => (Kind::Refused, "scribe_unavailable"),
-            ComposeError::RoomRequired | ComposeError::ActiveRoomRequired(_) => {
-                (Kind::Refused, "room_required")
-            }
+            ComposeError::RoomRequired
+            | ComposeError::GroupRequired
+            | ComposeError::ActiveRoomRequired(_)
+            | ComposeError::ActiveGroupRequired(_) => (Kind::Refused, "room_required"),
+            ComposeError::ConflictingGroupEnv => (Kind::Refused, "group_selector_conflict"),
             ComposeError::SeatRequired => (Kind::Refused, "seat_required"),
             ComposeError::InvalidRoom | ComposeError::UnsupportedTilde => {
                 (Kind::Refused, "invalid_room")
@@ -261,7 +301,7 @@ pub(crate) fn compose_join(env: &Env, seat: &str) -> Result<MailContext, Error> 
         return Err(ComposeError::ConflictingSeat.into());
     }
 
-    let room = resolve_room(env, session.as_ref())?;
+    let room = resolve_target(env, session.as_ref(), TargetPolicy::Contextual)?;
     let sessions_dir = match &session {
         Some(_) => Some(formation_home(env)?.join("sessions")),
         None => None,
@@ -279,7 +319,7 @@ pub(crate) fn compose_join(env: &Env, seat: &str) -> Result<MailContext, Error> 
 }
 
 pub(crate) fn compose_room(env: &Env) -> Result<MailContext, Error> {
-    let room = resolve_room(env, None)?;
+    let room = resolve_target(env, None, TargetPolicy::ExplicitOnly)?;
     let store = Store::open(&room.path)?;
     Ok(MailContext {
         room: room.record,
@@ -327,11 +367,7 @@ fn compose_optional_caller(env: &Env, admiral: bool) -> Result<MailContext, Erro
     } else {
         Caller::None
     };
-    let room = if matches!(caller, Caller::Admiral) && env.room.is_none() {
-        resolve_admiral_room(env)?
-    } else {
-        resolve_room(env, session.as_ref())?
-    };
+    let room = resolve_target(env, session.as_ref(), TargetPolicy::Contextual)?;
     let store = Store::open(&room.path)?;
 
     Ok(MailContext {
@@ -347,17 +383,7 @@ fn compose_optional_caller(env: &Env, admiral: bool) -> Result<MailContext, Erro
 /// admiral's. That is a signal, not proof of the person: see the admiral-seat scope.
 pub(crate) fn compose_existing(env: &Env, admiral: bool) -> Result<MailContext, Error> {
     let session = resolve_session(env)?;
-    let is_admiral = admiral
-        && env.terminal
-        && session.is_none()
-        && env.seat.as_deref().is_none_or(|seat| seat == ADMIRAL);
-    let room = if env.room.is_some() || session.is_some() {
-        resolve_room(env, session.as_ref())?
-    } else if is_admiral {
-        resolve_admiral_room(env)?
-    } else {
-        return Err(ComposeError::RoomRequired.into());
-    };
+    let room = resolve_target(env, session.as_ref(), TargetPolicy::Contextual)?;
     let store = Store::open(&room.path)?;
 
     let caller = if let Some(seat) = named_seat(env, session.as_ref())? {
@@ -404,29 +430,38 @@ fn resolve_admiral_room(env: &Env) -> Result<ResolvedRoom, Error> {
         return parse_room_spec(env, &active[0]);
     }
 
+    let (noun, plural, hint) = if env.cli_v2 {
+        ("group", "groups", "pass --group NAME|PATH")
+    } else {
+        ("room", "rooms", "pass ROOM or --room NAME|PATH")
+    };
     let message = match (active.is_empty(), active.len(), unreadable.is_empty()) {
-        (true, _, true) => "no room is active".to_owned(),
+        (true, _, true) => format!("no {noun} is active"),
         (true, _, false) => format!(
-            "cannot determine active rooms; unreadable rooms: {}",
+            "cannot determine active {plural}; unreadable {plural}: {}",
             unreadable.join(", ")
         ),
         (false, 1, false) => format!(
-            "cannot confirm there is exactly one active room; active room: {}; unreadable rooms: {}",
+            "cannot confirm there is exactly one active {noun}; active {noun}: {}; unreadable {plural}: {}",
             active[0],
             unreadable.join(", ")
         ),
         (false, _, _) => {
             let mut message = format!(
-                "multiple rooms are active: {}; pass ROOM or --room NAME|PATH",
+                "multiple {plural} are active: {}; {hint}",
                 active.join(", ")
             );
             if !unreadable.is_empty() {
-                message.push_str(&format!("; unreadable rooms: {}", unreadable.join(", ")));
+                message.push_str(&format!("; unreadable {plural}: {}", unreadable.join(", ")));
             }
             message
         }
     };
-    Err(ComposeError::ActiveRoomRequired(message).into())
+    if env.cli_v2 {
+        Err(ComposeError::ActiveGroupRequired(message).into())
+    } else {
+        Err(ComposeError::ActiveRoomRequired(message).into())
+    }
 }
 
 pub(crate) fn compose_hook(env: &Env, session: &str) -> Result<Option<MailContext>, Error> {
@@ -488,12 +523,34 @@ fn resolve_session(env: &Env) -> Result<Option<SessionId>, Error> {
     Ok(Some(session))
 }
 
-fn resolve_room(env: &Env, session: Option<&SessionId>) -> Result<ResolvedRoom, Error> {
-    if let Some(raw) = env.room.as_ref() {
+/// Resolve the invocation's target group/room centrally: explicit CLI selector first, then
+/// `FORMATION_GROUP` or `FORMATION_ROOM` (refusing both together), then a verified joined session,
+/// then a unique active group for a terminal without an agent session or non-admiral `--as`.
+fn resolve_target(
+    env: &Env,
+    session: Option<&SessionId>,
+    policy: TargetPolicy,
+) -> Result<ResolvedRoom, Error> {
+    if let Some(raw) = env.explicit_group.as_ref() {
         let text = raw
             .to_str()
             .ok_or_else(|| Error::from(ComposeError::InvalidRoom))?;
         return parse_room_spec(env, text);
+    }
+
+    if env.env_group.is_some() && env.env_room.is_some() {
+        return Err(ComposeError::ConflictingGroupEnv.into());
+    }
+
+    if let Some(raw) = env.env_group.as_ref().or(env.env_room.as_ref()) {
+        let text = raw
+            .to_str()
+            .ok_or_else(|| Error::from(ComposeError::InvalidRoom))?;
+        return parse_room_spec(env, text);
+    }
+
+    if matches!(policy, TargetPolicy::ExplicitOnly) {
+        return Err(missing_target_error(env));
     }
 
     if let Some(session_id) = session {
@@ -501,9 +558,22 @@ fn resolve_room(env: &Env, session: Option<&SessionId>) -> Result<ResolvedRoom, 
         if let Some(recorded) = Store::session_room(&sessions_dir, session_id)? {
             return parse_room_spec(env, &recorded);
         }
+        return Err(missing_target_error(env));
     }
 
-    Err(ComposeError::RoomRequired.into())
+    if env.terminal && env.seat.as_deref().is_none_or(|seat| seat == ADMIRAL) {
+        return resolve_admiral_room(env);
+    }
+
+    Err(missing_target_error(env))
+}
+
+fn missing_target_error(env: &Env) -> Error {
+    if env.cli_v2 {
+        ComposeError::GroupRequired.into()
+    } else {
+        ComposeError::RoomRequired.into()
+    }
 }
 
 fn parse_room_spec(env: &Env, raw: &str) -> Result<ResolvedRoom, Error> {
@@ -646,4 +716,27 @@ pub(crate) fn resolve_admiral_room_in(home: &Path) -> Result<String, Error> {
         ..Env::default()
     };
     resolve_admiral_room(&env).map(|room| room.record)
+}
+
+/// Test seam: construct a hermetic [`Env`] without mutating process environment variables.
+#[cfg(test)]
+pub(crate) fn test_env(
+    home: &Path,
+    explicit_group: Option<&str>,
+    env_group: Option<&str>,
+    env_room: Option<&str>,
+    session: Option<&str>,
+    terminal: bool,
+    cli_v2: bool,
+) -> Env {
+    Env {
+        home: Some(home.as_os_str().to_owned()),
+        explicit_group: explicit_group.map(OsString::from),
+        env_group: env_group.map(OsString::from),
+        env_room: env_room.map(OsString::from),
+        codex_session: session.map(OsString::from),
+        terminal,
+        cli_v2,
+        ..Env::default()
+    }
 }

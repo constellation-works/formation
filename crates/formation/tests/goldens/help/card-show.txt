@@ -7,9 +7,11 @@ Arguments:
   [ROOM]  Room name or directory path
 
 Options:
-      --room <NAME|PATH>  Room name or directory path (defaults to the joined room or the sole active terminal room)
-      --json              Print machine-readable JSON
-  -h, --help              Print help
+      --room <NAME|PATH>       Room name or directory path (defaults to the joined room or the sole active terminal room)
+      --json                   Print machine-readable JSON
+      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                   Print help
 
 Examples:
   formation card show orbit-capt --room g-15

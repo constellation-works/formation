@@ -4,10 +4,11 @@
 mod audit;
 mod card;
 mod grant;
+pub(crate) mod group;
 mod hook_waiter;
 mod message;
 mod request;
-mod room;
+pub(crate) mod room;
 mod roster;
 mod rule;
 pub mod scaffold;
@@ -23,6 +24,7 @@ use crate::driver::sqlite;
 
 pub(crate) use audit::Audit;
 pub use grant::{GrantMut, GrantRead};
+pub use group::{GroupMut, GroupRead};
 pub use hook_waiter::{HookWaiter, HookWaiterRead};
 pub use message::{LogQuery, PriorDelivery};
 pub(crate) use message::{Messages, MessagesMut};
@@ -54,6 +56,17 @@ impl Snapshot {
             return Ok(None);
         }
         room::closure(&self.reader)
+    }
+
+    /// Versioned group record, compatibility format and history visible at the snapshot.
+    pub fn group(&self) -> GroupRead<'_> {
+        let version = self.reader.version();
+        GroupRead {
+            conn: &self.reader,
+            schema_version: version,
+            has_group: sqlite::has_group(version),
+            has_room_close: sqlite::has_room_close(version),
+        }
     }
 
     /// Applied roster visible at the snapshot.
@@ -158,6 +171,11 @@ impl Tx<'_> {
     /// Record the first and only close of this room.
     pub fn close_room(&self, at: i64, seat: &str) -> Result<(), cw_base::Error> {
         room::close(self.conn, at, seat)
+    }
+
+    /// Versioned group record and transaction history inside this write transaction.
+    pub fn group(&self) -> GroupMut<'_> {
+        GroupMut { conn: self.conn }
     }
 
     /// Applied roster records in this transaction.

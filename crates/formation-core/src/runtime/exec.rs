@@ -7,13 +7,20 @@ use super::audit::{AuditAction, AuditGuard};
 use crate::composition::Caller;
 use crate::{Env, composition};
 
+/// Group/room target access required by an app command.
+///
+/// Contextual variants (`Join`, `Member`, `OptionalSeat`, `OptionalMember`) resolve the target
+/// centrally through `composition`: explicit CLI/env selector first, then a verified joined
+/// session, then a unique active group for a terminal without an agent session or non-admiral
+/// `--as`. Conflicting selectors and ambiguous targets refuse before any store is opened.
 pub(crate) enum RoomAccess<'a> {
     None,
     Join(&'a str),
-    /// An existing room whose caller may also be the admiral.
+    /// An existing group/room whose caller must be resolved (or the terminal admiral).
     Member,
+    /// An existing group/room whose caller is optional and not treated as admiral.
     OptionalSeat,
-    /// An existing room whose caller is optional and may be the admiral.
+    /// An existing group/room whose caller is optional and may be the terminal admiral.
     OptionalMember,
     Hook(&'a str),
 }

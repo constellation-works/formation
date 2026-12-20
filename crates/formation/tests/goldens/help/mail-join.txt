@@ -21,5 +21,14 @@ Options:
       --json
           Print JSON, overriding $FORMATION_FORMAT (auto, human or json)
 
+      --cli-version <VERSION>
+          CLI contract version (independent of stored format)
+          
+          [default: 1]
+          [possible values: 1, 2]
+
+      --group <NAME|PATH>
+          Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+
   -h, --help
           Print help (see a summary with '-h')

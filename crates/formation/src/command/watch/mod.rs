@@ -15,6 +15,9 @@ use clap::{Args, Subcommand};
 use formation_core::Env;
 use std::process::ExitCode;
 
+use crate::command::common::contract::{self, GlobalOptions, TargetInput};
+use crate::output;
+
 #[derive(Args)]
 pub(crate) struct Watch {
     /// Room name or directory path (default: $FORMATION_ROOM or session file).
@@ -40,7 +43,12 @@ enum Action {
     Wait(wait::Wait),
 }
 
-pub(crate) fn run(env: Env, args: Watch, queue: &dyn Fn(&str) -> bool) -> ExitCode {
+pub(crate) fn run(
+    env: Env,
+    global: &GlobalOptions,
+    args: Watch,
+    queue: &dyn Fn(&str) -> bool,
+) -> ExitCode {
     let positional_room = match &args.action {
         Action::Add(value) => value.room_pos.clone(),
         Action::Remove(value) => value.room_pos.clone(),
@@ -52,10 +60,25 @@ pub(crate) fn run(env: Env, args: Watch, queue: &dyn Fn(&str) -> bool) -> ExitCo
         Action::Check(value) => value.room_pos.clone(),
         Action::Wait(value) => value.room_pos.clone(),
     };
-    if super::duplicate_room(&args.room, &positional_room) {
-        return ExitCode::from(2);
-    }
-    let env = env.with_mail_options(args.room.or(positional_room), args.seat);
+    let json = matches!(&args.action, Action::List(value) if value.json);
+    let mode = output::resolve_mode(json);
+    let target = match contract::resolve_target(
+        &env,
+        global,
+        TargetInput {
+            room_flag: args.room,
+            room_pos: positional_room,
+            require_explicit: false,
+            command_name: "watch",
+            legacy_mail_conflict: false,
+            uses_env_default: true,
+            mode,
+        },
+    ) {
+        Ok(target) => target,
+        Err(code) => return code,
+    };
+    let env = env.with_mail_options(target, args.seat);
     match args.action {
         Action::Add(args) => add::run(&env, args),
         Action::Remove(args) => remove::run(&env, args),

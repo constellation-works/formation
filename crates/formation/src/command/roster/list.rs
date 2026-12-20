@@ -15,7 +15,7 @@ pub(super) struct List {
     status: Option<StatusArg>,
     /// Print the result as JSON.
     #[arg(long)]
-    json: bool,
+    pub(super) json: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]

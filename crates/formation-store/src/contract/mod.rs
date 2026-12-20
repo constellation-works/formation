@@ -3,6 +3,7 @@
 mod audit;
 mod card;
 mod grant;
+mod group;
 mod message;
 mod request;
 pub mod roster;
@@ -16,6 +17,13 @@ pub use card::{CardLine, FiledCard};
 pub use grant::{
     GrantEffect, GrantLifetime, GrantOrigin, GrantRecord, GrantTargetKind, HouseClass, NewGrant,
     RevokeStatus,
+};
+pub use group::{
+    CloseGroup, GROUP_FORMAT_VERSION, GroupChange, GroupChangeKind, GroupCloseKind, GroupClosure,
+    GroupId, GroupIdOrigin, GroupIdentityRequest, GroupLifecycle, GroupLifecycleState, GroupRecord,
+    GroupSuspension, GroupTransition, GroupUpdate, InvalidGroupId, InvalidOpeningAttempt,
+    LEGACY_ROOM_FORMAT_VERSION, MAX_OPENING_ATTEMPT_LEN, OpenGroup, OpenGroupOutcome,
+    OpeningAttempt, StoreFormat, group_id, opening_attempt,
 };
 pub use message::{DeliveryState, LogMessage, Mailbox, Message, SentMessage, ThreadLink, rfc3339};
 pub use request::{

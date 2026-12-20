@@ -5,6 +5,8 @@ use formation_core::Env;
 use formation_core::app::status;
 use std::process::ExitCode;
 
+use super::common::contract::{self, GlobalOptions, TargetInput};
+
 /// Show a read-only overview of the room.
 #[derive(Args)]
 pub(crate) struct Status {
@@ -28,9 +30,25 @@ pub(crate) struct Status {
     room_pos: Option<String>,
 }
 
-pub(crate) fn run(env: Env, args: Status) -> ExitCode {
+pub(crate) fn run(env: Env, global: &GlobalOptions, args: Status) -> ExitCode {
     let mode = crate::output::resolve_mode(args.json);
-    let env = env.with_mail_options(args.room.or(args.room_pos), args.seat);
+    let target = match contract::resolve_target(
+        &env,
+        global,
+        TargetInput {
+            room_flag: args.room,
+            room_pos: args.room_pos,
+            require_explicit: false,
+            command_name: "status",
+            legacy_mail_conflict: false,
+            uses_env_default: true,
+            mode,
+        },
+    ) {
+        Ok(target) => target,
+        Err(code) => return code,
+    };
+    let env = env.with_mail_options(target, args.seat);
     status::exec(&env, args.recent, |result| {
         crate::output::status(result, mode, args.full)
     })

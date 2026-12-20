@@ -12,6 +12,7 @@ use std::process::ExitCode;
 
 use command::Command;
 use command::common::codex_wake;
+use command::common::contract::{CliVersion, GlobalOptions};
 
 /// Run Formation using one snapshot of its environment.
 #[expect(
@@ -20,33 +21,47 @@ use command::common::codex_wake;
 )]
 pub fn run(env: formation_core::Env) -> ExitCode {
     let argv: Vec<_> = std::env::args_os().collect();
+    let hook_invocation = is_hook_invocation(&argv);
     let matches = match cli::root().try_get_matches_from(&argv) {
         Ok(matches) => matches,
-        Err(error) if error.use_stderr() && argv.get(1).is_some_and(|arg| arg == "hook") => {
+        Err(error) if error.use_stderr() && hook_invocation => {
             return output::hook_usage(&error);
         }
         Err(error) => error.exit(),
     };
-    if matches.subcommand_name() == Some("completions") {
-        return output::completions(&matches, &cli::completion_root());
-    }
     // Clap propagates global options after validation, so one occurrence on each
     // side of a subcommand otherwise silently replaces the first value.
-    let room_options = argv
-        .iter()
-        .skip(1)
-        .take_while(|arg| *arg != "--")
-        .filter(|arg| {
-            let bytes = arg.as_encoded_bytes();
-            bytes == b"--room" || bytes.starts_with(b"--room=")
-        })
-        .count();
-    if room_options > 1 {
-        clap::Error::raw(
-            clap::error::ErrorKind::ArgumentConflict,
+    for (flag, message) in [
+        (
+            b"--cli-version".as_slice(),
+            "--cli-version cannot be used multiple times\n",
+        ),
+        (
+            b"--group".as_slice(),
+            "--group cannot be used multiple times\n",
+        ),
+        (
+            b"--room".as_slice(),
             "--room cannot be used multiple times\n",
-        )
-        .exit();
+        ),
+    ] {
+        if count_option(&argv, flag) > 1 {
+            let error = clap::Error::raw(clap::error::ErrorKind::ArgumentConflict, message);
+            if hook_invocation {
+                return output::hook_usage(&error);
+            }
+            error.exit();
+        }
+    }
+    if matches.subcommand_name() == Some("completions") {
+        if matches.get_one::<String>("group").is_some() {
+            return output::contract_usage_error(
+                "group_not_supported",
+                "--group cannot be used with completions",
+                output::resolve_mode(false),
+            );
+        }
+        return output::completions(&matches, &cli::completion_root());
     }
     let args = match cli::Cli::from_arg_matches(&matches) {
         Ok(args) => args,
@@ -55,7 +70,13 @@ pub fn run(env: formation_core::Env) -> ExitCode {
     if !matches!(args.command, Command::Hook(_)) {
         output::init_logging();
     }
-    let env = env.with_terminal(output::attached_to_terminal());
+    let global = GlobalOptions {
+        cli_version: args.cli_version,
+        group: args.group,
+    };
+    let env = env
+        .with_terminal(output::attached_to_terminal())
+        .with_cli_v2(global.cli_version == CliVersion::V2);
     let snapshot = |names: &[&'static str]| -> Vec<(&'static str, OsString)> {
         names
             .iter()
@@ -67,9 +88,48 @@ pub fn run(env: formation_core::Env) -> ExitCode {
     let update_env = snapshot(command::update::CHILD_ENV);
     command::dispatch(
         args.command,
+        global,
         env,
         &queue,
         &update_env,
         std::env::current_exe().ok(),
     )
+}
+
+fn count_option(argv: &[OsString], flag: &[u8]) -> usize {
+    let mut prefix = Vec::with_capacity(flag.len() + 1);
+    prefix.extend_from_slice(flag);
+    prefix.push(b'=');
+    argv.iter()
+        .skip(1)
+        .take_while(|arg| *arg != "--")
+        .filter(|arg| {
+            let bytes = arg.as_encoded_bytes();
+            bytes == flag || bytes.starts_with(&prefix)
+        })
+        .count()
+}
+
+/// Whether `argv` invokes `formation hook`, ignoring leading root options.
+fn is_hook_invocation(argv: &[OsString]) -> bool {
+    let mut index = 1;
+    while let Some(arg) = argv.get(index) {
+        let bytes = arg.as_encoded_bytes();
+        if bytes == b"--" {
+            return false;
+        }
+        if bytes == b"--cli-version" || bytes == b"--group" {
+            index += 2;
+            continue;
+        }
+        if bytes.starts_with(b"--cli-version=") || bytes.starts_with(b"--group=") {
+            index += 1;
+            continue;
+        }
+        if bytes.starts_with(b"-") {
+            return false;
+        }
+        return arg == "hook";
+    }
+    false
 }

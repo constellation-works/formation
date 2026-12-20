@@ -10,6 +10,9 @@ use clap::{Args, Subcommand};
 use formation_core::Env;
 use std::process::ExitCode;
 
+use crate::command::common::contract::{self, GlobalOptions, TargetInput};
+use crate::output;
+
 #[derive(Args)]
 pub(crate) struct Grant {
     /// Room name or directory path (default: $FORMATION_ROOM or session file).
@@ -32,18 +35,37 @@ enum Action {
     Check(check::Check),
 }
 
-pub(crate) fn run(env: Env, args: Grant, queue: &dyn Fn(&str) -> bool) -> ExitCode {
-    let positional_room = match &args.action {
-        Action::Add(value) => value.room_pos.clone(),
-        Action::Withhold(value) => value.room_pos.clone(),
-        Action::Revoke(value) => value.room_pos.clone(),
-        Action::List(value) => value.room_pos.clone(),
-        Action::Check(value) => value.room_pos.clone(),
+pub(crate) fn run(
+    env: Env,
+    global: &GlobalOptions,
+    args: Grant,
+    queue: &dyn Fn(&str) -> bool,
+) -> ExitCode {
+    let (positional_room, json) = match &args.action {
+        Action::Add(value) => (value.room_pos.clone(), value.json),
+        Action::Withhold(value) => (value.room_pos.clone(), value.json),
+        Action::Revoke(value) => (value.room_pos.clone(), value.json),
+        Action::List(value) => (value.room_pos.clone(), value.json),
+        Action::Check(value) => (value.room_pos.clone(), value.json),
     };
-    if super::duplicate_room(&args.room, &positional_room) {
-        return ExitCode::from(2);
-    }
-    let env = env.with_mail_options(args.room.or(positional_room), args.as_seat);
+    let mode = output::resolve_mode(json);
+    let target = match contract::resolve_target(
+        &env,
+        global,
+        TargetInput {
+            room_flag: args.room,
+            room_pos: positional_room,
+            require_explicit: false,
+            command_name: "grant",
+            legacy_mail_conflict: false,
+            uses_env_default: true,
+            mode,
+        },
+    ) {
+        Ok(target) => target,
+        Err(code) => return code,
+    };
+    let env = env.with_mail_options(target, args.as_seat);
     match args.action {
         Action::Add(args) => add::run(&env, args, queue),
         Action::Withhold(args) => withhold::run(&env, args, queue),

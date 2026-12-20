@@ -5,6 +5,7 @@ use formation_core::Env;
 use formation_core::app::card::{self, Command, MAX_INPUT_BYTES};
 use std::process::ExitCode;
 
+use crate::command::common::contract::{self, GlobalOptions, TargetInput};
 use crate::command::common::stdin;
 use crate::output;
 
@@ -18,6 +19,19 @@ pub(crate) struct Card {
     json: bool,
     #[command(subcommand)]
     verb: Verb,
+}
+
+impl Card {
+    pub(crate) fn verb_name(&self) -> &'static str {
+        match self.verb {
+            Verb::Set(_) => "card set",
+            Verb::Show(_) => "card show",
+        }
+    }
+
+    pub(crate) fn json(&self) -> bool {
+        self.json
+    }
 }
 
 #[derive(Subcommand)]
@@ -59,18 +73,32 @@ struct Show {
     room_pos: Option<String>,
 }
 
-pub(crate) fn run(env: Env, args: Card) -> ExitCode {
+pub(crate) fn run(env: Env, global: &GlobalOptions, args: Card) -> ExitCode {
+    let command_name = args.verb_name();
     let positional_room = match &args.verb {
         Verb::Set(value) => value.room_pos.clone(),
         Verb::Show(value) => value.room_pos.clone(),
     };
-    if super::duplicate_room(&args.room, &positional_room) {
-        return ExitCode::from(2);
-    }
     let mode = output::resolve_mode(args.json);
+    let target = match contract::resolve_target(
+        &env,
+        global,
+        TargetInput {
+            room_flag: args.room,
+            room_pos: positional_room,
+            require_explicit: false,
+            command_name,
+            legacy_mail_conflict: false,
+            uses_env_default: true,
+            mode,
+        },
+    ) {
+        Ok(target) => target,
+        Err(code) => return code,
+    };
     match args.verb {
         Verb::Set(set) => {
-            let env = env.with_mail_options(args.room.or(positional_room), set.as_seat);
+            let env = env.with_mail_options(target, set.as_seat);
             let bytes = match stdin::read_bounded(MAX_INPUT_BYTES) {
                 Ok(bytes) => bytes,
                 Err(error) => {
@@ -88,7 +116,7 @@ pub(crate) fn run(env: Env, args: Card) -> ExitCode {
             })
         }
         Verb::Show(show) => {
-            let env = env.with_mail_options(args.room.or(positional_room), None);
+            let env = env.with_mail_options(target, None);
             card::exec(&env, Command::Show(show.seat), |result| {
                 output::card_result(result, mode)
             })

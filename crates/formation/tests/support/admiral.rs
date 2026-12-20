@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 pub(crate) const DROP_CARD_SCHEMA: &str = "
+    DROP TABLE group_history;
+    DROP TABLE group_record;
     DROP TABLE procedure_handoff;
     DROP TABLE procedure_attempt;
     DROP TABLE procedure_phase_run;
@@ -68,6 +70,7 @@ impl Home {
     pub(crate) fn command(&self, session: Option<&str>) -> Command {
         let mut cmd = self.0.command(env!("CARGO_BIN_EXE_formation"));
         cmd.env("FORMATION_HOME", self.0.path())
+            .env_remove("FORMATION_GROUP")
             .env_remove("FORMATION_ROOM")
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("CODEX_THREAD_ID")

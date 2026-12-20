@@ -82,6 +82,12 @@ pub(crate) struct Update {
     json: bool,
 }
 
+impl Update {
+    pub(crate) fn json(&self) -> bool {
+        self.json
+    }
+}
+
 /// Run curl, openssl and the new binary as supervised children with fixed arguments and an
 /// allowlisted environment.
 struct Children<'e> {

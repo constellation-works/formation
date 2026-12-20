@@ -3,6 +3,7 @@
 mod audit;
 mod card;
 mod grant;
+mod group;
 mod message;
 mod procedure;
 mod request;
@@ -53,6 +54,8 @@ pub(crate) const REQUEST_BINDS_SCHEMA_VERSION: u32 = 28;
 
 pub(crate) const ROSTER_SEAT_WORKSPACE_SCHEMA_VERSION: u32 = 29;
 
+pub(crate) const GROUP_SCHEMA_VERSION: u32 = 33;
+
 pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[
     seat::CREATE,
     message::CREATE,
@@ -86,4 +89,5 @@ pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[
     procedure::CREATE,
     procedure::FAILED,
     grant::RETIRE_STANDING,
+    group::CREATE,
 ];

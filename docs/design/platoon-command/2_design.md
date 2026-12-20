@@ -2,7 +2,7 @@
 title: Formation — Platoon command design
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-19
+updated_date: 2026-12-20
 status: Draft
 feature: platoon-command
 doc_role: design
@@ -184,8 +184,13 @@ retire that company in the same change or leave the old tree intact.
 
 **Close.** Stop new work, reconcile private results and retire from the leaves
 up. Check active claims, reader leases, open requests, startup and closing
-duties and outstanding handoffs. Preserve the existing distinction between
-verified completion and an explicitly incomplete close with named successors.
+duties and outstanding handoffs. For new group close, distinguish verified
+completion from an explicitly incomplete close with named successors. Current
+`formation roster close` records only the room closure, with no such gate or
+handoff fields; that distinction was part of the removed seat-procedures
+contract (see the [archived seat-procedures
+overview](../_archived/seat-procedures/1_overview.md)), so this proposal adds
+it as new behavior rather than preserving it.
 Archive the group with its final roster and evidence. Never reuse a retired
 seat ID for a different assignment.
 
@@ -364,11 +369,16 @@ Keep the new hierarchy distinct from the historical meaning of a rank.
 | Room and `--room` | Group and `--group` |
 | Roster list, show, check, apply and close | Corresponding group operations |
 | Card show and set | Roster show and update |
-| Procedure list and show for a seat | Assigned duty views |
 | Admiral, chief, advisor | General, colonel, major |
 | Workspace captain and division coordination | Repository lieutenant and optional company captain |
 | Solo, duo, trio and squad sizes | Explicit platoon mode and actual squad membership |
 | Aide, dedicated sentry and repair toggle | No aide, watch coverage and explicit duties in both modes |
+
+`formation procedure` is not an existing surface to migrate: it was removed
+and archived in the [seat-procedures
+overview](../_archived/seat-procedures/1_overview.md). The proposed
+`procedure` views in §5 are new group behavior, not a migration of a current
+command.
 
 1. Introduce group reads, schema versioning and a compatibility reader first.
    Preserve historical IDs, original role labels, transcripts, grants, decisions
