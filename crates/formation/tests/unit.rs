@@ -1227,6 +1227,68 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
         b"",
         "seat_obligations",
     );
+    // The negator reaches every item of a three-item list, including a last
+    // item that holds an abandonment word.
+    for worktree in [
+        "No pending cleanup, unresolved claims, or lost commits.",
+        "No pending cleanup, unresolved claims, or dirty files.",
+        "No conflicts, unresolved claims, and pending work.",
+        "No conflicts, clean worktree, or lost commits.",
+    ] {
+        home.refused_v2(
+            Some("sess-colonel"),
+            &[
+                "unit",
+                "retire",
+                "squad",
+                "dashboard",
+                "--confirm",
+                "--claims",
+                "all claims closed",
+                "--evidence",
+                "ci-log-1",
+                "--worktree",
+                worktree,
+                "--helper-results",
+                "dash-h1 and dash-h2 merged",
+                "--group",
+                "g-33",
+                "--json",
+            ],
+            b"",
+            "seat_obligations",
+        );
+    }
+    // A list outside the negated one, or an affirmative item, still refuses.
+    for worktree in [
+        "No conflicts, unresolved claims, or cleanup pending.",
+        "No conflicts, cleanup pending, or lost commits.",
+        "Dirty files, pending cleanup, or lost commits.",
+    ] {
+        home.refused_v2(
+            Some("sess-colonel"),
+            &[
+                "unit",
+                "retire",
+                "squad",
+                "dashboard",
+                "--confirm",
+                "--claims",
+                "all claims closed",
+                "--evidence",
+                "ci-log-1",
+                "--worktree",
+                worktree,
+                "--helper-results",
+                "dash-h1 and dash-h2 merged",
+                "--group",
+                "g-33",
+                "--json",
+            ],
+            b"",
+            "retirement_abandonment",
+        );
+    }
     home.ok_v2(
         Some("sess-orbit-lt"),
         &[

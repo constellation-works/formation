@@ -28,6 +28,9 @@ use crate::app::duty;
 use crate::composition::{self, ReadTarget};
 use crate::runtime::Ctx;
 
+// Marks a comma kept inside a coordinated list; no pickup word can equal it.
+const LIST_COMMA: &str = ",";
+
 /// Unit kinds managed directly by `unit add` and `unit retire`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -3069,16 +3072,23 @@ fn indicates_abandonment(text: &str) -> bool {
                 | "zero"
         )
     };
-    // A negator covers only the previous four tokens of the same clause.
-    // A comma stays inside that clause only for a coordinated list.
+    // A negator covers only the previous four tokens of the same clause. Inside
+    // a coordinated list, the window restarts at each list comma, so one
+    // negator reaches every item of the list.
     let is_negated = |index: usize| {
-        let start = index.saturating_sub(4);
-        for slot in tokens[start..index].iter().rev() {
+        let mut words = 0;
+        for slot in tokens[..index].iter().rev() {
             match slot {
                 None => return false,
+                Some(token) if token == LIST_COMMA => words = 0,
                 Some(token) if token == "but" || token == "however" => return false,
                 Some(token) if is_negator(token) => return true,
-                Some(_) => {}
+                Some(_) => {
+                    words += 1;
+                    if words >= 4 {
+                        return false;
+                    }
+                }
             }
         }
         false
@@ -3092,10 +3102,19 @@ fn indicates_abandonment(text: &str) -> bool {
             return true;
         }
         for phrase in abandonment_phrases() {
-            let matches_phrase = phrase.iter().enumerate().all(|(offset, word)| {
-                tokens
-                    .get(index + offset)
-                    .is_some_and(|slot| slot.as_deref() == Some(*word))
+            let mut cursor = index;
+            let matches_phrase = phrase.iter().all(|word| {
+                while tokens[cursor..]
+                    .first()
+                    .is_some_and(|slot| slot.as_deref() == Some(LIST_COMMA))
+                {
+                    cursor += 1;
+                }
+                let hit = tokens
+                    .get(cursor)
+                    .is_some_and(|slot| slot.as_deref() == Some(*word));
+                cursor += 1;
+                hit
             });
             if matches_phrase && !is_negated(index) {
                 return true;
@@ -3180,7 +3199,7 @@ fn push_pickup_clause(out: &mut Vec<Option<String>>, clause: &mut Vec<PickupToke
     for token in clause.drain(..) {
         match token {
             PickupToken::Word(word) => out.push(Some(word)),
-            PickupToken::Comma if keep_commas => {}
+            PickupToken::Comma if keep_commas => out.push(Some(LIST_COMMA.to_owned())),
             PickupToken::Comma => out.push(None),
             PickupToken::Boundary => {}
         }
