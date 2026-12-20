@@ -4,7 +4,7 @@ summary: CLI argument parsing, command dispatch, host process ports and output r
 reader: a contributor adding or changing a CLI command, subprocess adapter or output renderer
 question: what does the formation binary crate own, how are its modules arranged, and where does execution enter?
 created_date: 2026-12-08
-updated_date: 2026-12-19
+updated_date: 2026-12-20
 ---
 
 # formation
@@ -37,7 +37,7 @@ output/
 
 ### Command handlers and host adapters
 
-`command/` defines the `Command` enum, `dispatch` routing, twelve subcommand modules and the shared host adapters under `command/common/`.
+`command/` defines the `Command` enum, `dispatch` routing, twelve subcommand modules (with `rank` and `unit` definitions routed through `command/roster/`) and the shared host adapters under `command/common/`.
 
 | Subcommand | Role |
 | --- | --- |
@@ -47,10 +47,12 @@ output/
 | `house` | Validate and load the house catalog of grants, classes, subjects and rules |
 | `init` | Install the embedded Formation skill and provider hooks |
 | `mail` | Join a **room** (local mailbox), check presence, send, read, log and acknowledge mail |
+| `rank` | List and inspect platoon-command **rank** definitions from the shared catalog |
 | `request` | Open, advise, pass, settle, reopen, carry and list decision requests |
 | `roster` | Validate, apply, show, list and close **rosters** (planned seat assignments) and rooms |
 | `rule` | List and inspect standing rules in a room |
 | `status` | Show a read-only overview of a room |
+| `unit` | List and inspect platoon-command **unit** kind definitions from the shared catalog |
 | `update` | Install a published release and refresh the skill and hooks |
 | `watch` | Manage timed probes and wait for new probe results |
 

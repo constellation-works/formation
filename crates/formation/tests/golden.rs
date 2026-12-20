@@ -102,6 +102,12 @@ fn help_and_roster_output() {
         ("help/roster-show.txt", vec!["roster", "show", "--help"]),
         ("help/roster-list.txt", vec!["roster", "list", "--help"]),
         ("help/roster-close.txt", vec!["roster", "close", "--help"]),
+        ("help/unit.txt", vec!["unit", "--help"]),
+        ("help/unit-list.txt", vec!["unit", "list", "--help"]),
+        ("help/unit-show.txt", vec!["unit", "show", "--help"]),
+        ("help/rank.txt", vec!["rank", "--help"]),
+        ("help/rank-list.txt", vec!["rank", "list", "--help"]),
+        ("help/rank-show.txt", vec!["rank", "show", "--help"]),
         ("help/watch.txt", vec!["watch", "--help"]),
         ("help/watch-add.txt", vec!["watch", "add", "--help"]),
         ("help/watch-remove.txt", vec!["watch", "remove", "--help"]),
@@ -148,6 +154,14 @@ fn help_and_roster_output() {
         ("help/completions.txt", vec!["completions", "--help"]),
         ("output/roster.txt", vec!["roster", "check"]),
         ("output/roster.json", vec!["roster", "check", "--json"]),
+        (
+            "output/rank-show.json",
+            vec!["rank", "show", "sergeant", "--json"],
+        ),
+        (
+            "output/unit-show.json",
+            vec!["unit", "show", "platoon", "--json"],
+        ),
     ]
     .into_iter()
     .map(|(name, args)| {
@@ -202,9 +216,11 @@ fn root_help_aliases_and_usage_errors() {
 /// `help help` invocation runs here, through the input-free bounded guard; the
 /// overlapping `--help` outputs are not launched again (STD-04 §R31).
 fn root_help_matches_subcommands(captures: &[(&str, String)]) {
-    const COMMANDS: [&str; 14] = [
+    const COMMANDS: [&str; 16] = [
         "status",
         "roster",
+        "unit",
+        "rank",
         "card",
         "mail",
         "watch",
@@ -272,9 +288,9 @@ fn capture<'a>(captures: &'a [(&str, String)], name: &str) -> &'a str {
 /// Each shell's script names every top-level command, in the form that shell uses for one.
 #[test]
 fn completions_name_every_command_for_each_shell() {
-    const COMMANDS: [&str; 12] = [
-        "init", "update", "status", "roster", "card", "mail", "hook", "watch", "grant", "house",
-        "rule", "request",
+    const COMMANDS: [&str; 14] = [
+        "init", "update", "status", "roster", "unit", "rank", "card", "mail", "hook", "watch",
+        "grant", "house", "rule", "request",
     ];
     for shell in ["bash", "zsh", "fish"] {
         let result = run(&["completions", shell], &[]);
@@ -4442,5 +4458,222 @@ fn room_positionals_and_conflicts_cover_room_scoped_parsers() {
             let out = run(&parent, b"");
             assert_eq!(out.status.code(), Some(2), "{parent:?}: {out:?}");
         }
+    }
+}
+
+#[test]
+fn rank_and_unit_definitions_match_platoon_rules() {
+    let ranks_out = run(&["rank", "list", "--json"], b"");
+    assert!(ranks_out.status.success(), "{:?}", ranks_out.stderr);
+    assert!(ranks_out.stderr.is_empty());
+    let ranks_doc: serde_json::Value = serde_json::from_slice(&ranks_out.stdout).unwrap();
+    let ranks = ranks_doc["ranks"].as_array().unwrap();
+    let rank_names: Vec<_> = ranks
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        rank_names,
+        vec![
+            "general",
+            "colonel",
+            "major",
+            "captain",
+            "lieutenant",
+            "sergeant",
+            "private",
+        ]
+    );
+    assert!(!rank_names.contains(&"aide"));
+
+    // Verify human output and CLI v2 parity for list and show.
+    for args in [
+        &["rank", "list"][..],
+        &["rank", "show", "sergeant"][..],
+        &["unit", "list"][..],
+        &["unit", "show", "platoon"][..],
+        &["--cli-version", "2", "rank", "list", "--json"][..],
+        &["--cli-version", "2", "unit", "list", "--json"][..],
+    ] {
+        let out = run(args, b"");
+        assert!(out.status.success(), "{args:?}: {:?}", out.stderr);
+        assert!(out.stderr.is_empty(), "{args:?}: {:?}", out.stderr);
+        assert!(!out.stdout.is_empty(), "{args:?}");
+    }
+
+    // Reject aide, short forms, non-kind unit names, and `--group` on global definitions.
+    for (args, expected_code, expected_status) in [
+        (&["rank", "show", "aide", "--json"][..], "unknown_rank", 1),
+        (&["rank", "show", "sgt", "--json"][..], "unknown_rank", 1),
+        (&["unit", "show", "orbit", "--json"][..], "unknown_unit", 1),
+        (
+            &["--group", "g-23", "rank", "list", "--json"][..],
+            "group_not_supported",
+            2,
+        ),
+        (
+            &["--group", "g-23", "rank", "show", "sergeant", "--json"][..],
+            "group_not_supported",
+            2,
+        ),
+        (
+            &["--group", "g-23", "unit", "list", "--json"][..],
+            "group_not_supported",
+            2,
+        ),
+        (
+            &["--group", "g-23", "unit", "show", "platoon", "--json"][..],
+            "group_not_supported",
+            2,
+        ),
+    ] {
+        let out = run(args, b"");
+        assert_eq!(out.status.code(), Some(expected_status), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let err: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(err["code"], expected_code, "{args:?}: {err}");
+    }
+
+    // Cross-check unit definitions from CLI output against the shared platoon validator.
+    let units_out = run(&["unit", "list", "--json"], b"");
+    assert!(units_out.status.success(), "{:?}", units_out.stderr);
+    let units_doc: serde_json::Value = serde_json::from_slice(&units_out.stdout).unwrap();
+    let units = units_doc["units"].as_array().unwrap();
+    let unit_names: Vec<_> = units
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        unit_names,
+        vec!["army-group", "battalion", "company", "platoon", "squad"]
+    );
+
+    let show_json = |args: &[&str]| -> serde_json::Value {
+        let out = run(args, b"");
+        assert!(out.status.success(), "{args:?}: {:?}", out.stderr);
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+
+    let general = show_json(&["rank", "show", "general", "--json"]);
+    let colonel = show_json(&["rank", "show", "colonel", "--json"]);
+    let major = show_json(&["rank", "show", "major", "--json"]);
+    let sergeant = show_json(&["rank", "show", "sergeant", "--json"]);
+    let private = show_json(&["rank", "show", "private", "--json"]);
+    assert_eq!(general["human_operator"], true);
+    assert_eq!(general["has_seat"], false);
+    assert_eq!(colonel["has_seat"], true);
+    assert_eq!(colonel["max_per_group"], 1);
+    assert_eq!(major["advisory"], true);
+    assert_eq!(major["reports_to"], serde_json::json!(["colonel"]));
+    assert_eq!(sergeant["max_privates"], 2);
+    assert_eq!(private["has_seat"], false);
+    assert_eq!(private["counts_toward_squad_limit"], true);
+    assert_eq!(private["inherits_platoon_provider"], true);
+
+    let battalion = show_json(&["unit", "show", "battalion", "--json"]);
+    let company = show_json(&["unit", "show", "company", "--json"]);
+    let platoon = show_json(&["unit", "show", "platoon", "--json"]);
+    let squad = show_json(&["unit", "show", "squad", "--json"]);
+    assert_eq!(battalion["max_per_group"], 1);
+    assert!(battalion["max_platoons"].is_null());
+    assert_eq!(company["min_platoons"], 1);
+    assert_eq!(company["max_platoons"], 5);
+    assert_eq!(company["may_mix_providers"], true);
+    assert_eq!(platoon["unique_repo"], true);
+    assert_eq!(platoon["may_mix_providers"], false);
+    assert_eq!(platoon["modes"], serde_json::json!(["attack", "defend"]));
+    assert_eq!(squad["max_members"], 3);
+    assert_eq!(squad["max_privates"], 2);
+    assert_eq!(squad["may_mix_providers"], false);
+
+    // Every published definition keeps model policy external and grants no routes.
+    for entry in ranks.iter().chain(units.iter()) {
+        assert_eq!(entry["model_policy"], "external");
+        assert_eq!(entry["grants_routes"], false);
+        let words: Vec<_> = entry
+            .to_string()
+            .to_ascii_lowercase()
+            .split(|ch: char| !ch.is_ascii_alphanumeric())
+            .map(ToOwned::to_owned)
+            .collect();
+        for model in ["sol", "opus", "neon", "luna", "terra", "haiku", "sonnet"] {
+            assert!(
+                !words.iter().any(|word| word == model),
+                "unexpected hardcoded model {model}"
+            );
+        }
+    }
+
+    // Drive the core validator using the exact limits reported by the CLI JSON definitions.
+    let company_max = usize::try_from(company["max_platoons"].as_u64().unwrap()).unwrap();
+    let squad_max_privates = usize::try_from(squad["max_privates"].as_u64().unwrap()).unwrap();
+
+    let mut sixth_company = vec![
+        serde_json::json!({"id": "hq", "kind": "battalion"}),
+        serde_json::json!({"id": "alpha", "kind": "company", "parent": "hq"}),
+    ];
+    for idx in 1..=(company_max + 1) {
+        sixth_company.push(serde_json::json!({
+            "id": format!("repo-{idx}"),
+            "kind": "platoon",
+            "parent": "alpha",
+            "repo": format!("repo-{idx}"),
+            "provider": if idx % 2 == 0 { "claude" } else { "codex" },
+            "mode": "defend",
+        }));
+    }
+    let sixth_bytes = serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "units": sixth_company,
+    }))
+    .unwrap();
+    let sixth_plan = formation_core::app::roster::decode_plan(&sixth_bytes).unwrap();
+    assert!(formation_core::app::roster::validate_plan(&sixth_plan).is_err());
+
+    let mut too_many_privates = Vec::new();
+    for idx in 1..=(squad_max_privates + 1) {
+        too_many_privates.push(serde_json::json!({"id": format!("helper-{idx}")}));
+    }
+    let private_bytes = serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "units": [
+            {"id": "hq", "kind": "battalion"},
+            {
+                "id": "orbit",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "orbit",
+                "provider": "codex",
+                "mode": "attack"
+            },
+            {"id": "sched", "kind": "squad", "parent": "orbit", "privates": too_many_privates},
+        ],
+    }))
+    .unwrap();
+    let private_plan = formation_core::app::roster::decode_plan(&private_bytes).unwrap();
+    assert!(formation_core::app::roster::validate_plan(&private_plan).is_err());
+
+    // Every reserved unit kind advertised by `unit list` is rejected as a planned unit ID.
+    for reserved in unit_names {
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "units": [
+                {"id": "hq", "kind": "battalion"},
+                {
+                    "id": reserved,
+                    "kind": "platoon",
+                    "parent": "hq",
+                    "repo": "orbit",
+                    "provider": "codex",
+                    "mode": "defend"
+                },
+            ],
+        }))
+        .unwrap();
+        let plan = formation_core::app::roster::decode_plan(&bytes).unwrap();
+        assert!(
+            formation_core::app::roster::validate_plan(&plan).is_err(),
+            "reserved unit kind {reserved} must be rejected"
+        );
     }
 }

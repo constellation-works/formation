@@ -1,11 +1,13 @@
-//! Roster verbs and dispatch.
+//! Roster, rank and unit verbs and dispatch.
 
 mod apply;
 mod check;
 mod close;
 mod input;
 mod list;
+mod rank;
 mod show;
+mod unit;
 
 use clap::{Args, Subcommand};
 use formation_core::Env;
@@ -13,6 +15,9 @@ use std::process::ExitCode;
 
 use crate::command::common::contract::{self, GlobalOptions};
 use crate::output;
+
+pub(crate) use rank::{Rank, run as run_rank};
+pub(crate) use unit::{Unit, run as run_unit};
 
 #[derive(Args)]
 pub(crate) struct Roster {

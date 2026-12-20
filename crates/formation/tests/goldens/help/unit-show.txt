@@ -1,0 +1,17 @@
+Explain one unit kind's echelon, commander, parent rules and limits
+
+Usage: formation unit show [OPTIONS] <UNIT>
+
+Arguments:
+  <UNIT>  Reserved unit kind name
+
+Options:
+      --json                   Print a JSON document
+      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                   Print help
+
+Use a reserved unit kind name (army-group, battalion, company, platoon, squad).
+
+Example:
+  formation unit show platoon --json

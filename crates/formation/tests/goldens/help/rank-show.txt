@@ -1,0 +1,17 @@
+Show duties, limits and eligible commands for one rank
+
+Usage: formation rank show [OPTIONS] <RANK>
+
+Arguments:
+  <RANK>  Full rank name
+
+Options:
+      --json                   Print a JSON document
+      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                   Print help
+
+Use full rank names in commands (general, colonel, major, captain, lieutenant, sergeant, private).
+
+Example:
+  formation rank show sergeant --json

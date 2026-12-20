@@ -1,0 +1,14 @@
+List platoon-command unit kind definitions
+
+Usage: formation unit list [OPTIONS]
+
+Options:
+      --json                   Print a JSON document
+      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                   Print help
+
+Unit kind names (army-group, battalion, company, platoon, squad) are reserved for definitions.
+
+Example:
+  formation unit list --json
