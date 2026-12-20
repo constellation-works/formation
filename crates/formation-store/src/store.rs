@@ -148,6 +148,20 @@ impl Store {
         })
     }
 
+    /// Open one committed read-only compatibility snapshot without migrating or modifying it.
+    ///
+    /// Uses `read_strict()` first so no WAL sidecar is created or updated, falling back to
+    /// `read()` only when SQLite reports `WalUnavailable` for an active or uncheckpointed WAL.
+    pub fn read_compat(&self) -> Result<Snapshot, Error> {
+        let db = sqlite::open(&self.root);
+        let reader = match db.read_strict() {
+            Ok(reader) => reader,
+            Err(cw_sqlite::Error::WalUnavailable { .. }) => db.read().map_err(Failure::from)?,
+            Err(error) => return Err(Failure::from(error).into()),
+        };
+        Ok(Snapshot { reader })
+    }
+
     /// Commit one legacy room operation atomically; application refusals roll it back.
     ///
     /// Refuses stores that have been initialized as versioned groups so legacy writers cannot
@@ -301,6 +315,18 @@ impl HomeStore {
         Ok(HomeSnapshot { reader })
     }
 
+    /// Open one committed read-only snapshot, avoiding WAL sidecar writes when possible.
+    pub fn read_compat(&self) -> Result<HomeSnapshot, Error> {
+        let db = sqlite::open_home(&self.root, self.lock_wait);
+        let reader = match db.read_strict() {
+            Ok(reader) => reader,
+            Err(cw_sqlite::Error::WalUnavailable { .. }) => db.read().map_err(Failure::from)?,
+            Err(error) => return Err(Failure::from(error).into()),
+        };
+        let _ = home::verify_home_format(&reader, reader.version())?;
+        Ok(HomeSnapshot { reader })
+    }
+
     /// Commit one atomic write transaction against `formation.sqlite3`; refusals roll it back.
     pub fn write<T>(
         &self,
@@ -351,14 +377,7 @@ impl HomeStore {
             return Err(Failure::RoomNotFound(rooms_dir.join(room_name)).into());
         }
         let room_root = rooms_dir.join(room_name);
-        let _ = Store::open(&room_root)?;
-        let db = sqlite::open(&room_root);
-        let reader = match db.read_strict() {
-            Ok(reader) => reader,
-            Err(cw_sqlite::Error::WalUnavailable { .. }) => db.read().map_err(Failure::from)?,
-            Err(error) => return Err(Failure::from(error).into()),
-        };
-        Ok(Snapshot { reader })
+        Store::open(&room_root)?.read_compat()
     }
 
     /// Discover and classify all legacy rooms and interim singleton groups under `<home>/rooms/`

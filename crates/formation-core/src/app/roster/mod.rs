@@ -1,6 +1,7 @@
 //! Roster validation, platoon plan validation, rank/unit catalog, presentation and room lifecycle.
 
 pub mod catalog;
+mod group;
 pub(crate) mod keeper;
 mod lifecycle;
 pub mod plan;
@@ -21,6 +22,10 @@ use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
 
 pub use catalog::{RankDefinition, UnitDefinition};
+pub use group::{
+    DeployedUnit, DeployedUnitListing, GroupListing, GroupSource, GroupStatus, GroupSummary,
+    GroupUnlistedSeat, GroupView, GroupViewSeat, UnitMember,
+};
 pub use lifecycle::{Close, Listing, Room, SeatCounts, Status, Unreadable};
 pub use plan::{
     ExpandedPlan, ExpandedPrivate, ExpandedSeat, ExpandedUnit, PlanError, decode_plan,
@@ -43,6 +48,14 @@ pub enum Command {
     ListUnits,
     /// Show one platoon-command unit definition by reserved unit kind name.
     ShowUnit(String),
+    /// List groups in the Formation home and unimported compat rooms, optionally filtered.
+    ListGroups(Option<GroupStatus>),
+    /// Show one group or historical room read-only without joining or writing events.
+    ShowGroup,
+    /// List deployed unit instances derived from the selected group's roster workspaces.
+    ListDeployedUnits,
+    /// Show one deployed unit instance derived from the selected group's roster workspaces.
+    ShowDeployedUnit(String),
     /// Apply a version 2 or 3 roster to an existing room.
     Apply(Vec<u8>),
     /// Show a room without changing presence.
@@ -67,6 +80,14 @@ pub enum Outcome {
     Units(&'static [UnitDefinition]),
     /// One unit kind definition.
     Unit(&'static UnitDefinition),
+    /// Groups across the Formation home and unimported compat rooms.
+    Groups(GroupListing),
+    /// Read-only view of one group or historical room.
+    Group(Box<GroupView>),
+    /// Deployed unit instances for one selected group.
+    DeployedUnits(DeployedUnitListing),
+    /// One deployed unit instance from a selected group.
+    DeployedUnit(DeployedUnit),
     /// Current roster view.
     View(View),
     /// Rooms in the Formation home.
@@ -136,6 +157,10 @@ impl App for Roster {
             | Command::ShowRank(_)
             | Command::ListUnits
             | Command::ShowUnit(_)
+            | Command::ListGroups(_)
+            | Command::ShowGroup
+            | Command::ListDeployedUnits
+            | Command::ShowDeployedUnit(_)
             | Command::List(_) => RoomAccess::None,
             Command::Show => RoomAccess::OptionalSeat,
             Command::Apply(_) | Command::Close => RoomAccess::OptionalMember,
@@ -151,6 +176,10 @@ impl App for Roster {
             | Command::ShowRank(_)
             | Command::ListUnits
             | Command::ShowUnit(_)
+            | Command::ListGroups(_)
+            | Command::ShowGroup
+            | Command::ListDeployedUnits
+            | Command::ShowDeployedUnit(_)
             | Command::Show
             | Command::List(_) => None,
             Command::Apply(_) => Some(AuditAction::new(
@@ -168,6 +197,14 @@ impl App for Roster {
             Command::ShowRank(name) => show_rank(&name).map(Outcome::Rank),
             Command::ListUnits => Ok(Outcome::Units(catalog::units())),
             Command::ShowUnit(name) => show_unit(&name).map(Outcome::Unit),
+            Command::ListGroups(status) => group::list(ctx, status).map(Outcome::Groups),
+            Command::ShowGroup => group::show(ctx).map(|view| Outcome::Group(Box::new(view))),
+            Command::ListDeployedUnits => {
+                group::list_deployed_units(ctx).map(Outcome::DeployedUnits)
+            }
+            Command::ShowDeployedUnit(name) => {
+                group::show_deployed_unit(ctx, &name).map(Outcome::DeployedUnit)
+            }
             Command::Apply(bytes) => apply(ctx, &bytes).map(Outcome::Summary),
             Command::Show => show(ctx).map(Outcome::View),
             Command::List(status) => lifecycle::list(ctx, status).map(Outcome::Listed),

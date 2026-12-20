@@ -3,9 +3,10 @@ Coordinate agent sessions, shifts and communication
 Usage: formation [OPTIONS] <COMMAND>
 
 Shift:
+  group        Inspect groups and historical shifts
   status       Show a read-only overview of the room
   roster       Inspect a shift roster
-  unit         Inspect unit definitions
+  unit         Inspect unit definitions and deployed instances
   rank         Inspect rank definitions
   duty         Validate and read duties by rank and phase from duty.toml
   card         File and read seat cards

@@ -2,7 +2,7 @@
 
 use cw_base::Error;
 use cw_sqlite::rusqlite::{Connection, OptionalExtension, params};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::contract::roster::{Workspace, merge_workspaces, workspace_names};
 use crate::error;
@@ -111,6 +111,30 @@ impl RosterRead<'_> {
             )
             .optional()
             .map_err(error::sql)
+    }
+
+    /// Read repository metadata keyed by workspace name. Older rooms return an empty map.
+    pub fn workspaces(&self) -> Result<BTreeMap<String, Workspace>, Error> {
+        if !self.card {
+            return Ok(BTreeMap::new());
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT name, selector, repo, base FROM roster_workspace ORDER BY name ASC")
+            .map_err(error::sql)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    Workspace {
+                        selector: row.get(1)?,
+                        repo: row.get(2)?,
+                        base: row.get(3)?,
+                    },
+                ))
+            })
+            .map_err(error::sql)?;
+        rows.collect::<Result<_, _>>().map_err(error::sql)
     }
 
     /// Read the roster values added for seat cards. Older rooms have no card metadata.

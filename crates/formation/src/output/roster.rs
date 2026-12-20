@@ -1,6 +1,7 @@
 //! Roster, rank and unit command output: wire shape and human view.
 
 mod catalog;
+mod group;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -24,6 +25,10 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
         Ok(Outcome::Rank(rank)) => catalog::rank_output(rank, mode),
         Ok(Outcome::Units(units)) => catalog::units_output(units, mode),
         Ok(Outcome::Unit(unit)) => catalog::unit_output(unit, mode),
+        Ok(Outcome::Groups(listing)) => group::groups_output(&listing, mode),
+        Ok(Outcome::Group(view)) => group::group_output(&view, mode),
+        Ok(Outcome::DeployedUnits(listing)) => group::deployed_units_output(&listing, mode),
+        Ok(Outcome::DeployedUnit(unit)) => group::deployed_unit_output(&unit, mode),
         Ok(Outcome::View(view)) => view_output(&view, mode),
         Ok(Outcome::Listed(list)) => list_output(&list, mode),
         Ok(Outcome::Closed(close)) => close_output(&close, mode),

@@ -3,6 +3,7 @@
 mod apply;
 mod check;
 mod close;
+mod group;
 mod input;
 mod list;
 mod rank;
@@ -16,6 +17,7 @@ use std::process::ExitCode;
 use crate::command::common::contract::{self, GlobalOptions};
 use crate::output;
 
+pub(crate) use group::{Group, run as run_group};
 pub(crate) use rank::{Rank, run as run_rank};
 pub(crate) use unit::{Unit, run as run_unit};
 

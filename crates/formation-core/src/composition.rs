@@ -236,6 +236,12 @@ pub(crate) struct InitRoots {
     pub(crate) gemini: PathBuf,
 }
 
+pub(crate) enum ReadTarget {
+    Named(String),
+    Path(PathBuf),
+    SoleActive,
+}
+
 pub(crate) struct DiscoveredRoom {
     pub(crate) name: String,
     pub(crate) store: Result<Store, Error>,
@@ -600,6 +606,92 @@ pub(crate) fn compose_room(env: &Env) -> Result<MailContext, Error> {
     })
 }
 
+pub(crate) fn open_existing_home_store(env: &Env) -> Result<Option<HomeStore>, Error> {
+    let home = formation_home(env)?;
+    open_existing_home(&home)
+}
+
+pub(crate) fn resolve_read_target(env: &Env) -> Result<ReadTarget, Error> {
+    let session = resolve_session(env)?;
+    if let Some(raw) = env.explicit_group.as_ref() {
+        let text = raw
+            .to_str()
+            .ok_or_else(|| Error::from(missing_invalid_target(env)))?;
+        return parse_read_spec(env, text);
+    }
+
+    if env.env_group.is_some() && env.env_room.is_some() {
+        return Err(ComposeError::ConflictingGroupEnv.into());
+    }
+
+    if let Some(raw) = env.env_group.as_ref().or(env.env_room.as_ref()) {
+        let text = raw
+            .to_str()
+            .ok_or_else(|| Error::from(missing_invalid_target(env)))?;
+        return parse_read_spec(env, text);
+    }
+
+    if let Some(session_id) = session.as_ref() {
+        let home = formation_home(env)?;
+        let home_route = match open_existing_home(&home)? {
+            Some(store) => store.read_compat()?.session_route(session_id)?,
+            None => None,
+        };
+        let legacy = inspect_legacy_pointer(env, &home, session_id);
+        return match (home_route, legacy) {
+            (Some(bound), LegacyPointerState::Absent | LegacyPointerState::Stale) => {
+                Ok(ReadTarget::Named(bound.group_id.as_str().to_owned()))
+            }
+            (Some(_), LegacyPointerState::Verified(_)) => {
+                Err(ComposeError::AmbiguousSessionRoute.into())
+            }
+            (Some(_), LegacyPointerState::Unverifiable(error)) => Err(error),
+            (None, LegacyPointerState::Verified(mail)) => {
+                let target = mail.room;
+                if target.starts_with('.')
+                    || target.starts_with('~')
+                    || target.chars().any(std::path::is_separator)
+                {
+                    Ok(ReadTarget::Path(expand_path(env, &target)?))
+                } else {
+                    Ok(ReadTarget::Named(target))
+                }
+            }
+            (None, LegacyPointerState::Unverifiable(error)) => Err(error),
+            (None, LegacyPointerState::Absent | LegacyPointerState::Stale) => {
+                Err(missing_target_error(env))
+            }
+        };
+    }
+
+    if env.terminal && env.seat.as_deref().is_none_or(|seat| seat == ADMIRAL) {
+        return Ok(ReadTarget::SoleActive);
+    }
+
+    Err(missing_target_error(env))
+}
+
+fn missing_invalid_target(env: &Env) -> ComposeError {
+    if env.cli_v2 {
+        ComposeError::InvalidGroup
+    } else {
+        ComposeError::InvalidRoom
+    }
+}
+
+fn parse_read_spec(env: &Env, raw: &str) -> Result<ReadTarget, Error> {
+    if raw.is_empty() {
+        return Err(missing_invalid_target(env).into());
+    }
+    let is_path =
+        raw.starts_with('.') || raw.starts_with('~') || raw.chars().any(std::path::is_separator);
+    if is_path {
+        return Ok(ReadTarget::Path(expand_path(env, raw)?));
+    }
+    validate_identifier(raw, missing_invalid_target(env))?;
+    Ok(ReadTarget::Named(raw.to_owned()))
+}
+
 pub(crate) fn discover_rooms(env: &Env) -> Result<Vec<DiscoveredRoom>, Error> {
     let home = formation_home(env)?.join("rooms");
     Store::room_names(&home)?
@@ -839,7 +931,7 @@ fn inspect_legacy_pointer(env: &Env, home: &Path, session: &SessionId) -> Legacy
         Err(error) if error.kind() == Kind::NotFound => return LegacyPointerState::Stale,
         Err(error) => return LegacyPointerState::Unverifiable(error),
     };
-    let snapshot = match store.read() {
+    let snapshot = match store.read_compat() {
         Ok(snapshot) => snapshot,
         Err(error) => return LegacyPointerState::Unverifiable(error),
     };

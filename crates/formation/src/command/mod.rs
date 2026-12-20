@@ -26,11 +26,13 @@ use common::contract::{self, CliVersion, GlobalOptions};
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Inspect groups and historical shifts.
+    Group(roster::Group),
     /// Show a read-only overview of the room.
     Status(status::Status),
     /// Inspect a shift roster.
     Roster(roster::Roster),
-    /// Inspect unit definitions.
+    /// Inspect unit definitions and deployed instances.
     Unit(roster::Unit),
     /// Inspect rank definitions.
     Rank(roster::Rank),
@@ -85,7 +87,8 @@ pub(crate) fn dispatch(
                     crate::output::resolve_mode(args.json()),
                 );
             }
-            Command::Init(_)
+            Command::Group(_)
+            | Command::Init(_)
             | Command::Update(_)
             | Command::Status(_)
             | Command::Unit(_)
@@ -119,6 +122,7 @@ pub(crate) fn dispatch(
             }
             update::run(&env, args, current_exe, update_env)
         }
+        Command::Group(args) => roster::run_group(&env, &global, args),
         Command::Status(args) => status::run(env, &global, args),
         Command::Roster(args) => roster::run(&env, &global, args),
         Command::Unit(args) => roster::run_unit(&env, &global, args),
