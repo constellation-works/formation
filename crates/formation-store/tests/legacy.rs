@@ -1570,6 +1570,96 @@ fn an_active_legacy_divided_room_finishes_and_refuses_in_place_conversion()
 }
 
 #[test]
+fn a_room_holding_only_house_or_participant_rows_refuses_in_place_conversion()
+-> Result<(), Box<dyn std::error::Error>> {
+    use cw_base::Kind;
+    use formation_store::contract::{
+        GROUP_FORMAT_VERSION, GroupId, GroupIdentityRequest, HouseClass, HouseSubject, OpenGroup,
+        OpeningAttempt,
+    };
+
+    // Each table below starts empty on migration and is written independently,
+    // so a row in any one of them is the room's only legacy state.
+    for (label, id_text) in [
+        ("house catalog", "legacy-only-house-catalog"),
+        ("house subject", "legacy-only-house-subject"),
+        ("watch participant", "legacy-only-watch-participant"),
+    ] {
+        let root = cw_testkit::TempRoot::new("FORMATION")?;
+        let rooms = root.path().join("rooms");
+        let attempts = root.path().join("attempts");
+        let room_root = rooms.join(id_text);
+        let store = Store::create(&room_root)?;
+        if label == "house catalog" {
+            store.write(|tx| {
+                tx.grants().replace_house_classes(&[HouseClass {
+                    name: "custom".to_owned(),
+                    covers: "Test decisions".to_owned(),
+                    holder: "chief".to_owned(),
+                    note: None,
+                }])
+            })?;
+        } else if label == "house subject" {
+            store.write(|tx| {
+                tx.rules().replace_subjects(&[HouseSubject {
+                    name: "drain".to_owned(),
+                    covers: "Starting and winding down drains".to_owned(),
+                }])
+            })?;
+        } else {
+            store.write(|tx| {
+                tx.watch_reader()
+                    .register("admiral", 1, 100, 145)
+                    .map(|_| ())
+            })?;
+        }
+        drop(store);
+
+        let path = room_root.join("inbox.sqlite3");
+        let db = Connection::open(&path)?;
+        drop_groups(&db)?;
+        db.execute_batch("PRAGMA user_version = 32;")?;
+        drop(db);
+
+        let id = GroupId::try_new(id_text)?;
+        let attempt = OpeningAttempt::try_new("convert-attempt")?;
+        let open_req = OpenGroup {
+            format_version: GROUP_FORMAT_VERSION,
+            opening_attempt: &attempt,
+            identity: GroupIdentityRequest::Scribe(&id),
+            title: Some("illegal conversion"),
+            actor: Some("0-colonel"),
+            reason: "must not convert in place",
+            at: 950,
+            affected_ids: &[],
+            evidence_refs: &[],
+        };
+        let convert_err = Store::open_group(&rooms, &attempts, &open_req)
+            .err()
+            .ok_or_else(|| format!("{label}-only room must refuse open_group conversion"))?;
+        assert_eq!(convert_err.kind(), Kind::Refused, "{label}");
+        assert_eq!(
+            convert_err.code(),
+            "legacy_room_conversion_refused",
+            "{label}"
+        );
+
+        let store = Store::open(&room_root)?;
+        let direct_err = store
+            .write_group(|tx| tx.group().open(&open_req))
+            .err()
+            .ok_or_else(|| format!("{label}-only room must refuse GroupMut::open"))?;
+        assert_eq!(direct_err.kind(), Kind::Refused, "{label}");
+        assert_eq!(
+            direct_err.code(),
+            "legacy_room_conversion_refused",
+            "{label}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn legacy_clients_and_legacy_room_writes_cannot_mutate_a_new_group()
 -> Result<(), Box<dyn std::error::Error>> {
     use cw_base::Kind;
