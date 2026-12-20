@@ -50,8 +50,8 @@ those repositories consumes the colonel's attention.
   two temporary helpers.
 - One [Formation database](2_design.md#one-store-per-formation-home) holds
   all groups in a home. The operator edits [duty.toml](2_design.md#duties-from-a-file).
-  Each group keeps [durable evidence](2_design.md#durable-verification-artifacts)
-  beside its seat folders.
+  Seats are database records. Each group keeps [durable evidence](2_design.md#durable-verification-artifacts)
+  in one artifact directory with the originating seat recorded on each item.
 
 ## 3. At a Glance
 

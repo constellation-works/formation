@@ -351,8 +351,6 @@ installation and one integrated with a transcript service use the same layout.
 ├── duty.toml
 └── groups/
     └── g-23/
-        ├── seats/
-        │   └── orbit-lt/
         └── artifacts/
             └── <artifact-id>/
                 └── verification.log
@@ -361,9 +359,9 @@ installation and one integrated with a transcript service use the same layout.
 SQLite may create journal, WAL and shared memory files alongside the database.
 The database owns group history, opening attempts, units, rosters, mail,
 receipts, session routes, authority, watches, leases, duty assignments,
-handoffs and artifact metadata. Group directories hold files only. List
-groups from the database even if a folder is missing. Never create a group
-or infer membership from a directory.
+handoffs and artifact metadata. A group needs no directory until its first
+artifact. Its only managed subtree is `groups/<id>/artifacts/`. Discover
+groups and seats from the database even when no files exist.
 
 Replace the per-room singleton with a group key. Require group identity on
 every scoped read and write, including joins, uniqueness checks and foreign
@@ -378,8 +376,15 @@ occupant generation. Verify the binding, group lifecycle and generation on
 each use. Join, replacement and retirement update the route and seat together.
 Keep prior history. Reject ambiguous or stale routes. Hooks with no bound
 session return without delivery. New groups create no `rooms/*/inbox.sqlite3`,
-opening-attempt pointers or `sessions/*` files. Seat folders remain private
-and survive refresh. A missing folder cannot justify a new assignment.
+opening-attempt pointers or `sessions/*` files.
+
+V2 join returns the group and seat IDs without a `seat_dir` field. Opening,
+joining, reinforcing, replacing and retiring seats never create or depend on
+a `seats/` directory. Keep briefs, watch state and pending obligations in
+group-scoped records. Hooks and skills read those records. Use workspace
+scratch space such as `tmp/` for disposable files. Save evidence needed by
+a successor before cleanup. Legacy joins retain their existing folder and
+output contract until the legacy writer retires.
 
 Keep transactions short. Never wait for mail, copy a file or call a host
 inside a write transaction. Bound lock waits, report contention and retry
@@ -454,7 +459,9 @@ ID. Never inline private content in a group export.
 Record a pending intent, stage the copy on the destination filesystem, compute
 SHA-256 and byte count, flush and atomically publish without replacement.
 Mark it ready only after verifying the published bytes. Record author, time,
-source group, seat, original name, digest, size and optional task or revision.
+source group, originating seat ID and occupant generation, original name,
+digest, size and optional task or revision. Derive attribution from the
+verified assignment. A replacement cannot change an earlier file's author.
 A retry of the same operation reconciles the intent or reports a conflict.
 A crash, full disk or corrupt copy must never produce a verified reference.
 Keep the original until verification succeeds.
@@ -538,14 +545,19 @@ rooms and the interim singleton group format. Treat historical procedure
 rows as history only.
 
 1. `group import <room>` previews one source, its identity, schema, counts,
-   seat files and conflicts. Require `--confirm` for a write. An active or
+   legacy files and conflicts. Require `--confirm` for a write. An active or
    suspended source stays on its original writer until closed. Refuse live
    leases, unknown versions, untrusted paths and collisions. During coexistence
    reserve names across both stores and reject conflicting session routes.
    Legacy hooks use their recorded route only for a verified legacy target.
 2. Quiesce the source and take a consistent SQLite snapshot including committed
-   WAL data. Preserve the original and backup. Stage private files, verify
-   checksums, then publish the imported group and source manifest together.
+   WAL data. Preserve the original and backup. Inventory old seat files
+   without interpreting them as active briefs, grants or runtime state.
+   Copy only explicitly selected evidence through the artifact writer.
+   Preserve source seat and provenance, marking an unknown occupant as
+   unknown. Leave unselected files in the original and backup. Verify
+   digests before publishing the imported group and manifest together.
+   Never recreate the old seat tree under the new group.
    Preserve IDs, delivery and acknowledgment state, original roles, authority
    history, evidence and timestamps. Never reactivate old routes or grants.
 3. Check counts, references, digests and readback before preferring the
@@ -576,6 +588,8 @@ rows as history only.
 | Interleave two groups with the same seat IDs | Receipts, grants, leases and wake delivery stay isolated. Only the current occupant can write |
 | Interrupt import after staging a closed room with committed WAL rows | Retry restores one complete history. Unconfirmed previews and damaged inputs leave the source intact |
 | Change global text during a shift and add a squad | The new squad sees the pinned text. The next group sees the edit |
+| Join and replace a seat before saving evidence | No group folder required. First save creates only the artifact tree. A replacement leaves prior attribution intact |
+| Import a closed room with a brief, a mute file and a selected review log | Only the log becomes an artifact. Original files remain intact. No seat directory or live mute is restored |
 | Remove scratch and the seat worktree, then open a successor | The original artifact verifies by ID. Corruption is reported and blocks reliance on the verdict |
 | Read an archived divided shift with both CLI generations | Historical labels, outputs and decisions survive. Legacy writes cannot change a new group |
 

@@ -106,7 +106,9 @@ instruction should be as simple as editing a file.
 Use one local `formation.sqlite3` per home and index session bindings there.
 Use `duty.toml` for standing text with `starting`, `during` and `closing`
 at every scope. Freeze the text a group used for historical verification.
-Keep durable files under `groups/<id>/artifacts/` alongside `seats/`.
+Keep durable files under `groups/<id>/artifacts/`. Store seat identity and
+occupant generation with each artifact. A roster entry needs no filesystem
+location. Workspace scratch remains disposable.
 See [storage and duty contracts](2_design.md#one-store-per-formation-home).
 
 ### Consequences
@@ -116,6 +118,9 @@ See [storage and duty contracts](2_design.md#one-store-per-formation-home).
   groups, so test concurrent groups before switching defaults.
 - An operator can edit duties without a database migration. Corrections
   become effective in the next group. Existing evidence retains its meaning.
+- V2 drops the seat folder and `seat_dir` join field. Legacy clients retain
+  both. Import preserves the original files and promotes only selected
+  evidence, so old scratch cannot silently become current state.
 - Backups must include the artifact tree. Keeping evidence across shifts
   consumes disk, and deletion requires a separate retention decision.
 
