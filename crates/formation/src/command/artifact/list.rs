@@ -19,6 +19,10 @@ and restricted external references are always redacted.
 Pass --successor from an active joined session in a distinct successor group to list only handoff
 artifacts from the target group without copying or moving files.
 
+Artifact commands require a version 2 group ID from formation.sqlite3; --group directory paths are
+refused. A bound session may omit --as; when supplied, --as must match its recorded seat. Without a
+bound session, --as selects a joined seat that is not session-bound.
+
 Examples:
   formation --cli-version 2 artifact list --group g-23 --json
   formation --cli-version 2 artifact list --group g-23 --export-refs --json
@@ -36,7 +40,7 @@ pub(super) struct List {
     /// Cite handoff artifacts from a prior group as an active seat in a distinct successor group.
     #[arg(long)]
     successor: bool,
-    /// Verified sessionless seat name (cannot override or impersonate a bound session).
+    /// Verified joined seat; sessionless or matching the bound session.
     #[arg(long = "as", value_name = "SEAT")]
     as_seat: Option<String>,
     /// Legacy alias for --group.

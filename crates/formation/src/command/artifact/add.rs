@@ -28,6 +28,10 @@ Pass --restricted-ref with --name to record an opaque external store reference w
 local bytes; the external reference is always redacted in summaries and exports. Pass
 --operation-id to make retries idempotent.
 
+Artifact commands require a version 2 group ID from formation.sqlite3; --group directory paths are
+refused. A bound session may omit --as; when supplied, --as must match its recorded seat. Without a
+bound session, --as selects a joined seat that is not session-bound, and artifact add requires it.
+
 Examples:
   formation --cli-version 2 artifact add ./verification.log --group g-23 --visibility handoff
   formation --cli-version 2 artifact add --restricted-ref vault://case-42 --name audit.ref \\
@@ -64,7 +68,7 @@ pub(super) struct Add {
     /// Optional group revision linked to this artifact.
     #[arg(long, value_name = "N")]
     revision: Option<u64>,
-    /// Verified sessionless seat name (cannot override or impersonate a bound session).
+    /// Verified joined seat; sessionless or matching the bound session.
     #[arg(long = "as", value_name = "SEAT")]
     as_seat: Option<String>,
     /// Legacy alias for --group.

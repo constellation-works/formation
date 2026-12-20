@@ -178,6 +178,22 @@ fn save_read_verify_after_deleting_scratch_and_raw_contents_stay_out_of_summarie
     assert_eq!(empty["references"].as_array().unwrap().len(), 0);
     assert_eq!(empty["content_inlined"], false);
 
+    let matching_identity = home.ok_v2(
+        Some("sess-23"),
+        &[
+            "artifact",
+            "list",
+            "--group",
+            "g-23",
+            "--as",
+            "orbit-sgt-1",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(matching_identity["group"], "g-23");
+    assert_eq!(matching_identity["artifacts"].as_array().unwrap().len(), 0);
+
     let empty_export = home.ok_v2(
         Some("sess-23"),
         &[
@@ -242,6 +258,8 @@ fn save_read_verify_after_deleting_scratch_and_raw_contents_stay_out_of_summarie
             "./verification.log",
             "--group",
             "g-23",
+            "--as",
+            "orbit-sgt-1",
             "--visibility",
             "handoff",
             "--operation-id",
@@ -285,6 +303,22 @@ fn save_read_verify_after_deleting_scratch_and_raw_contents_stay_out_of_summarie
     let groups_dir = home.path().join("groups");
     let group_dir = groups_dir.join("g-23");
     let artifacts_dir = group_dir.join("artifacts");
+
+    assert_eq!(
+        home.refused_v2(
+            Some("sess-23"),
+            &[
+                "artifact",
+                "list",
+                "--group",
+                group_dir.to_str().unwrap(),
+                "--json",
+            ],
+            "invalid_group_id",
+        ),
+        2
+    );
+
     let artifact_dir = artifacts_dir.join(&artifact_id);
     let stored_file = artifact_dir.join("verification.log");
     assert_eq!(mode_bits(&groups_dir), 0o700);
