@@ -1292,6 +1292,15 @@ pub(super) fn start(ctx: &Ctx<'_>, request: StartRequest) -> Result<StartReport,
             .map(|seat| seat.name)
             .collect();
         let mut targets = select(&checked, &request.seats)?;
+        if !request.seats.is_empty()
+            && let Some(seat) = targets.iter().find(|seat| retired.contains(&seat.name))
+        {
+            return Err(Failure::Refused(
+                "seat_retired",
+                format!("seat `{}` is retired in group `{id}`", seat.name),
+            )
+            .into());
+        }
         if request.replace.is_none() {
             targets.retain(|seat| !retired.contains(&seat.name));
         }
