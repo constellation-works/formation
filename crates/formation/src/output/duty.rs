@@ -47,6 +47,13 @@ fn check_output(check: &Check, mode: Mode) -> ExitCode {
 }
 
 fn list_output(listing: &Listing, mode: Mode) -> ExitCode {
+    if listing.instructions.is_empty() {
+        let _ = writeln!(
+            io::stderr().lock(),
+            "No duty instructions in {}: every phase is blank.",
+            display_line(&listing.path.to_string_lossy())
+        );
+    }
     if mode == Mode::Json {
         return json::write_json(&serde_json::json!(listing));
     }
