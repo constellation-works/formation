@@ -16,9 +16,11 @@ Reads one artifact by immutable ID from formation.sqlite3 without creating any d
 writing events. Raw file contents stay out of summaries and restricted external references are
 always redacted.
 
-With --verify, confirms readiness, private owner-only directory and file permissions, regular-file
-status, byte count and SHA-256 digest on disk. Refuses pending, failed, missing, tampered or
-open-permission artifacts.
+With --verify, confirms readiness for every artifact. For local files, also verifies private
+owner-only directory and file permissions, regular-file status, byte count and SHA-256 digest on
+disk, refusing missing, tampered or open-permission files. For restricted external references,
+checks readiness and reports recorded metadata only (verified is false; external bytes are not
+read or verified). Refuses pending or failed artifacts.
 
 Pass --successor from an active joined session in a distinct successor group to read or verify a
 handoff artifact from a prior group without copying or moving bytes.
@@ -30,7 +32,7 @@ pub(super) struct Show {
     /// Immutable artifact identifier.
     #[arg(value_name = "ARTIFACT_ID")]
     artifact_id: String,
-    /// Verify readiness, private permissions, byte count and SHA-256 on disk.
+    /// Verify readiness, and for local files private permissions, byte count and SHA-256 on disk.
     #[arg(long)]
     verify: bool,
     /// Cite a handoff artifact from a prior group as an active seat in a distinct successor group.

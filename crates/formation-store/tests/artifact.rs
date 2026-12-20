@@ -1203,6 +1203,7 @@ fn backup_and_restore_database_and_files_against_one_consistent_manifest()
         .into_record();
 
     let op_ref = ArtifactOperationId::try_new("op-ref")?;
+    let ref_sha = "b".repeat(64);
     let art_ref = home
         .save_artifact(&SaveArtifact {
             group_id: &g1,
@@ -1211,8 +1212,8 @@ fn backup_and_restore_database_and_files_against_one_consistent_manifest()
                 opaque_ref: "kms://vault/secret-7",
                 file_name: &ArtifactFileName::try_new("secret-7.ref")?,
                 original_name: "secret-7.ref",
-                byte_size: None,
-                sha256: None,
+                byte_size: Some(42),
+                sha256: Some(&ref_sha),
             },
             attribution: ArtifactAuthorRequest::VerifiedSeat {
                 seat_id: "orbit-sgt-1",
@@ -1278,6 +1279,13 @@ fn backup_and_restore_database_and_files_against_one_consistent_manifest()
         verified_ref.record.opaque_ref.as_deref(),
         Some("kms://vault/secret-7")
     );
+    assert_eq!(verified_ref.record.byte_size, Some(42));
+    assert_eq!(
+        verified_ref.record.sha256.as_deref(),
+        Some(ref_sha.as_str())
+    );
+    assert_eq!(verified_ref.verified_byte_size, None);
+    assert_eq!(verified_ref.verified_sha256, None);
     assert!(
         !restored
             .artifact_path(&g1, &art_ref.artifact_id, &art_ref.file_name)

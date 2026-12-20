@@ -152,11 +152,14 @@ fn write_view(
     writeln!(out, "group         {}", display_line(&artifact.group))?;
     writeln!(out, "status        {}", artifact.status.as_str())?;
     if let Some(detail) = detail {
-        writeln!(
-            out,
-            "verified      {}",
-            if detail.verified { "yes" } else { "no" }
-        )?;
+        let verified = if detail.verified {
+            "yes"
+        } else if detail.artifact.restricted {
+            "no (external reference; recorded metadata only)"
+        } else {
+            "no"
+        };
+        writeln!(out, "verified      {verified}")?;
         if detail.successor_scope {
             writeln!(out, "scope         successor citation")?;
         }
@@ -179,10 +182,18 @@ fn write_view(
         writeln!(out, "external ref  {}", display_line(opaque_ref))?;
     }
     if let Some(size) = artifact.byte_size {
-        writeln!(out, "size          {size} bytes")?;
+        if artifact.restricted {
+            writeln!(out, "size          {size} bytes (recorded)")?;
+        } else {
+            writeln!(out, "size          {size} bytes")?;
+        }
     }
     if let Some(sha) = artifact.sha256.as_deref() {
-        writeln!(out, "sha256        {}", display_line(sha))?;
+        if artifact.restricted {
+            writeln!(out, "sha256        {} (recorded)", display_line(sha))?;
+        } else {
+            writeln!(out, "sha256        {}", display_line(sha))?;
+        }
     }
     if let Some(task) = artifact.task_ref.as_deref() {
         writeln!(out, "task          {}", display_line(task))?;

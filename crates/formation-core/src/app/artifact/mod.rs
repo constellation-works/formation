@@ -257,7 +257,10 @@ pub struct ArtifactExport {
 /// Result of `artifact show` (with or without `--verify`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ArtifactDetail {
-    /// Whether `--verify` was run and succeeded.
+    /// Whether `--verify` read back and verified local file bytes on disk.
+    ///
+    /// Always `false` for restricted external references, whose readiness and recorded metadata
+    /// are checked without reading or verifying external bytes.
     pub verified: bool,
     /// Verified byte count read back from disk when `verified` is `true`.
     pub verified_byte_size: Option<u64>,
@@ -627,8 +630,10 @@ fn show(ctx: &Ctx<'_>, request: ShowRequest) -> Result<ArtifactDetail, Error> {
         let verification =
             store.verify_artifact(&group_id, &artifact_id, access.as_store_access())?;
         let artifact = rule::view(&verification.record)?;
+        let verified =
+            verification.verified_byte_size.is_some() && verification.verified_sha256.is_some();
         return Ok(ArtifactDetail {
-            verified: true,
+            verified,
             verified_byte_size: verification.verified_byte_size,
             verified_sha256: verification.verified_sha256,
             successor_scope: request.successor,
