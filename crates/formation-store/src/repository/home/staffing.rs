@@ -18,8 +18,18 @@ const START_COLUMNS: &str = "seat, state, action, planned_revision, updated_at, 
     generation, headless, reason, title, title_state";
 
 const PRE_REPLACE_START_COLUMNS: &str = "seat, state, action, planned_revision, updated_at, token,
-    expected_generation, 0, session_id, host_provider, host_model, host_effort, generation,
-    headless, reason, title, title_state";
+    expected_generation,
+    CASE
+        WHEN state = 'starting' AND token IS NOT NULL AND expected_generation > 0 THEN 1
+        ELSE 0
+    END,
+    session_id, host_provider, host_model, host_effort, generation, headless,
+    CASE
+        WHEN state = 'starting' AND token IS NOT NULL AND expected_generation > 0
+            THEN COALESCE(reason, 'replacement_intent_unknown')
+        ELSE reason
+    END,
+    title, title_state";
 
 const LEGACY_START_COLUMNS: &str = "seat, state, action, planned_revision, updated_at, NULL,
     NULL, 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL";

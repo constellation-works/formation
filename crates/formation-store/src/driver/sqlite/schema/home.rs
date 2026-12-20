@@ -580,8 +580,18 @@ pub(super) const PICKUP_ASSIGNMENT: cw_sqlite::Step = cw_sqlite::Step::sql(
 ///
 /// `replacing` is set when `begin_start` records a replacement request and cleared once that
 /// request confirms, fails or is released, so reconciling a saved replacement token through
-/// ordinary pickup keeps enforcing a distinct successor session.
+/// ordinary pickup keeps enforcing a distinct successor session. Pre-v10 tokenized `starting`
+/// rows with `expected_generation > 0` predate this column, so their intent is ambiguous: the
+/// migration conservatively marks them `replacing = 1` with
+/// `reason = 'replacement_intent_unknown'` (unless a reason is already stored) instead of
+/// allowing ordinary reconciliation to accept the incumbent.
 pub(super) const PICKUP_REPLACE: cw_sqlite::Step = cw_sqlite::Step::sql(
     "ALTER TABLE group_seat_start ADD COLUMN replacing INTEGER NOT NULL DEFAULT 0
-        CHECK(replacing IN (0, 1));",
+        CHECK(replacing IN (0, 1));
+    UPDATE group_seat_start
+       SET replacing = 1,
+           reason = COALESCE(reason, 'replacement_intent_unknown')
+     WHERE state = 'starting'
+       AND token IS NOT NULL
+       AND expected_generation > 0;",
 );

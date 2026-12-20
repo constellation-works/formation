@@ -3069,6 +3069,208 @@ fn plain_pickup_resuming_saved_replacement_requires_distinct_successor() {
 }
 
 #[test]
+fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively() {
+    let id = GroupId::try_new("g-23").unwrap();
+
+    // 1. Simulate a schema-9 pending replacement for an online seat: drop `replacing` and
+    // rewind `user_version` to 9 while keeping the pending token and expected generation intact.
+    let home = Home::new();
+    home.open_staffed();
+    let initial = home.start_as(None, &["--seat", "orbit-lt"]);
+    assert_eq!(
+        pickup(&initial, "orbit-lt")["session_id"],
+        "codex-orbit-lt-1"
+    );
+    assert_eq!(pickup(&initial, "orbit-lt")["generation"], 1);
+
+    home.steer("orbit-lt.fail", "");
+    let uncertain = home.start_as(
+        None,
+        &["--seat", "orbit-lt", "--replace", "--generation", "1"],
+    );
+    assert_eq!(pickup(&uncertain, "orbit-lt")["outcome"], "uncertain");
+    let pending_token = stored_start(&stored_starts(&home.path()), "orbit-lt")
+        .token
+        .clone()
+        .unwrap();
+
+    home.sql(
+        "ALTER TABLE group_seat_start DROP COLUMN replacing;
+         PRAGMA user_version = 9;",
+    );
+    {
+        let snapshot = HomeStore::open(&home.path()).unwrap().read().unwrap();
+        assert_eq!(snapshot.info().unwrap().schema_version, 9);
+        let start = snapshot
+            .group(&id)
+            .unwrap()
+            .seat_starts()
+            .unwrap()
+            .into_iter()
+            .find(|start| start.seat == "orbit-lt")
+            .unwrap();
+        assert_eq!(start.state, SeatStartState::Starting);
+        assert!(start.replacing);
+        assert_eq!(start.reason.as_deref(), Some("replacement_intent_unknown"));
+    }
+
+    // Plain `group start` receiving the incumbent upgrades to v10 without reporting a handoff,
+    // clearing the pending request, or changing the incumbent/generation.
+    home.steer(
+        "orbit-lt.status-reply",
+        r#"{"session_id":"codex-orbit-lt-1","provider":"codex","model":"sol","effort":"high"}"#,
+    );
+    let first_plain = home.start_as(None, &["--seat", "orbit-lt"]);
+    let first = pickup(&first_plain, "orbit-lt");
+    assert_eq!(first["outcome"], "uncertain", "{first}");
+    assert_eq!(first["start"], "starting", "{first}");
+    assert_eq!(first["reason"], "replacement_intent_unknown", "{first}");
+    assert_eq!(first["replaced_session"], Value::Null, "{first}");
+    assert_eq!(first["session_id"], Value::Null, "{first}");
+    assert_eq!(first["generation"], Value::Null, "{first}");
+    let action = first["action"].as_str().unwrap();
+    assert!(action.contains("ambiguous legacy state"), "{action}");
+    assert!(action.contains("--replace --generation 1"), "{action}");
+    {
+        let snapshot = HomeStore::open(&home.path()).unwrap().read().unwrap();
+        assert_eq!(snapshot.info().unwrap().schema_version, 10);
+        let start = snapshot
+            .group(&id)
+            .unwrap()
+            .seat_starts()
+            .unwrap()
+            .into_iter()
+            .find(|start| start.seat == "orbit-lt")
+            .unwrap();
+        assert_eq!(start.state, SeatStartState::Starting);
+        assert_eq!(start.token.as_deref(), Some(pending_token.as_str()));
+        assert!(start.replacing);
+        assert_eq!(start.reason.as_deref(), Some("replacement_intent_unknown"));
+        let seat = snapshot
+            .group(&id)
+            .unwrap()
+            .seats()
+            .get("orbit-lt")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            seat.session_id.as_ref().map(SessionId::as_str),
+            Some("codex-orbit-lt-1")
+        );
+        assert_eq!(seat.generation, 1);
+    }
+
+    // A repeated plain `group start` still refuses to reconcile the incumbent silently.
+    let second_plain = home.start_as(None, &["--seat", "orbit-lt"]);
+    let second = pickup(&second_plain, "orbit-lt");
+    assert_eq!(second["outcome"], "uncertain", "{second}");
+    assert_eq!(second["reason"], "replacement_intent_unknown", "{second}");
+    home.refused_as(
+        Some("intruder"),
+        &["mail", "join", "orbit-lt", "--group", "g-23", "--json"],
+        b"",
+        "start_pending",
+    );
+
+    // `NoSession` under plain `group start` stays uncertain instead of downgrading to launch.
+    let starts_before = home.requests("start", "orbit-lt").len();
+    home.steer("orbit-lt.status-reply", r#"{"session_id":null}"#);
+    let no_session_plain = home.start_as(None, &["--seat", "orbit-lt"]);
+    let no_session = pickup(&no_session_plain, "orbit-lt");
+    assert_eq!(no_session["outcome"], "uncertain", "{no_session}");
+    assert_eq!(no_session["start"], "starting", "{no_session}");
+    assert_eq!(
+        no_session["reason"], "replacement_intent_unknown",
+        "{no_session}"
+    );
+    assert!(
+        no_session["action"]
+            .as_str()
+            .unwrap()
+            .contains("--replace --generation 1"),
+        "{no_session}"
+    );
+    assert_eq!(home.requests("start", "orbit-lt").len(), starts_before);
+
+    // Following the recovery instruction with `--replace --generation 1` rejects the incumbent,
+    // clears the ambiguous marker, and lets a later plain `group start` reconcile it if intended.
+    home.steer(
+        "orbit-lt.status-reply",
+        r#"{"session_id":"codex-orbit-lt-1","provider":"codex","model":"sol","effort":"high"}"#,
+    );
+    let explicit = home.start_as(
+        None,
+        &["--seat", "orbit-lt", "--replace", "--generation", "1"],
+    );
+    let rejected = pickup(&explicit, "orbit-lt");
+    assert_eq!(rejected["outcome"], "failed", "{rejected}");
+    assert_eq!(rejected["reason"], "replacement_not_distinct", "{rejected}");
+    let starts = stored_starts(&home.path());
+    let cleared = stored_start(&starts, "orbit-lt");
+    assert!(!cleared.replacing);
+    assert_eq!(cleared.reason.as_deref(), Some("replacement_not_distinct"));
+    let reconciled_after_reject = home.start_as(None, &["--seat", "orbit-lt"]);
+    let back_online = pickup(&reconciled_after_reject, "orbit-lt");
+    assert_eq!(back_online["outcome"], "reconciled", "{back_online}");
+    assert_eq!(back_online["session_id"], "codex-orbit-lt-1");
+    assert_eq!(back_online["generation"], 1);
+
+    // 2. A distinct verified successor still reconciles from a schema-9 pending replacement, and
+    // an ordinary non-replacement schema-9 pending start (expected_generation = 0) still
+    // reconciles cleanly after upgrade.
+    let home2 = Home::new();
+    home2.open_staffed();
+    let initial2 = home2.start_as(None, &["--seat", "orbit-lt"]);
+    assert_eq!(
+        pickup(&initial2, "orbit-lt")["session_id"],
+        "codex-orbit-lt-1"
+    );
+    home2.steer("orbit-lt.fail", "");
+    assert_eq!(
+        pickup(
+            &home2.start_as(
+                None,
+                &["--seat", "orbit-lt", "--replace", "--generation", "1"]
+            ),
+            "orbit-lt"
+        )["outcome"],
+        "uncertain"
+    );
+    home2.steer("scribe-lt.fail", "");
+    assert_eq!(
+        pickup(&home2.start_as(None, &["--seat", "scribe-lt"]), "scribe-lt")["outcome"],
+        "uncertain"
+    );
+    home2.sql(
+        "ALTER TABLE group_seat_start DROP COLUMN replacing;
+         PRAGMA user_version = 9;",
+    );
+
+    home2.steer(
+        "orbit-lt.status-reply",
+        r#"{"session_id":"codex-orbit-lt-successor","provider":"codex","model":"sol","effort":"high"}"#,
+    );
+    home2.steer(
+        "scribe-lt.status-reply",
+        r#"{"session_id":"codex-scribe-lt-1","provider":"codex","model":"sol","effort":"medium"}"#,
+    );
+    let resumed = home2.start_as(None, &["--seat", "orbit-lt", "--seat", "scribe-lt"]);
+    let lt = pickup(&resumed, "orbit-lt");
+    assert_eq!(lt["outcome"], "reconciled", "{lt}");
+    assert_eq!(lt["start"], "online", "{lt}");
+    assert_eq!(lt["session_id"], "codex-orbit-lt-successor");
+    assert_eq!(lt["replaced_session"], "codex-orbit-lt-1");
+    assert_eq!(lt["generation"], 2);
+    let scribe = pickup(&resumed, "scribe-lt");
+    assert_eq!(scribe["outcome"], "reconciled", "{scribe}");
+    assert_eq!(scribe["start"], "online", "{scribe}");
+    assert_eq!(scribe["session_id"], "codex-scribe-lt-1");
+    assert_eq!(scribe["generation"], 1);
+    assert!(!stored_start(&stored_starts(&home2.path()), "orbit-lt").replacing);
+    assert!(!stored_start(&stored_starts(&home2.path()), "scribe-lt").replacing);
+}
+
+#[test]
 fn overlapping_roster_updates_fence_in_flight_host_confirmations() {
     let bin = env!("CARGO_BIN_EXE_formation");
 
