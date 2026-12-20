@@ -471,12 +471,14 @@ pub(crate) fn backup_home(
                 &record.file_name,
                 &bytes,
             )?;
-            let read_back = cw_fs::read(&dest_path, Cap::bytes(DEFAULT_MAX_ARTIFACT_BYTES))
-                .map_err(|err| Failure::ArtifactFile {
+            let read_cap = DEFAULT_MAX_ARTIFACT_BYTES.max(record.byte_size.unwrap_or(0));
+            let read_back = cw_fs::read(&dest_path, Cap::bytes(read_cap)).map_err(|err| {
+                Failure::ArtifactFile {
                     action: "verify backup",
                     path: dest_path.clone(),
                     source: Box::new(err),
-                })?;
+                }
+            })?;
             let read_size = u64::try_from(read_back.len()).unwrap_or(u64::MAX);
             let read_sha = sha256_hex(&read_back);
             if Some(read_size) != record.byte_size
