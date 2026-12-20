@@ -59,10 +59,73 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
 }
 
 fn handoff_output(view: &HandoffView, mode: Mode) -> ExitCode {
+    if view.markdown {
+        return super::common::stdout_result(write_handoff_markdown(
+            &mut io::stdout().lock(),
+            view,
+        ));
+    }
     if mode == Mode::Json {
         return super::common::json::write_json(&serde_json::json!(view));
     }
     super::common::stdout_result(write_handoff(&mut io::stdout().lock(), view))
+}
+
+fn write_handoff_markdown(out: &mut impl Write, view: &HandoffView) -> io::Result<()> {
+    use super::common::text::display_line;
+
+    writeln!(
+        out,
+        "# Group {} handoff\n\nRevision {}",
+        view.group, view.revision
+    )?;
+    if let Some(closure) = &view.closure {
+        writeln!(out, "\nClosure {}", closure.kind.as_str())?;
+        if let Some(reason) = &closure.reason {
+            for line in reason.lines() {
+                writeln!(out, "> {}", display_line(line))?;
+            }
+        }
+        if !closure.successors.is_empty() {
+            writeln!(
+                out,
+                "\nAccepting successors {}",
+                closure.successors.join(", ")
+            )?;
+        }
+    }
+    for report in &view.drafts {
+        let heading = match &report.target {
+            HandoffTarget::Summary => "Colonel summary",
+            HandoffTarget::Platoon { unit } => unit,
+        };
+        writeln!(
+            out,
+            "\n## {heading}\n\nRevision {} by {}",
+            report.revision, report.author.seat
+        )?;
+        writeln!(out)?;
+        for line in report.body.lines() {
+            writeln!(out, "> {}", display_line(line))?;
+        }
+        for item in &report.evidence {
+            writeln!(out, "\nEvidence `{}/{}`", item.group, item.artifact)?;
+        }
+    }
+    if !view.available {
+        writeln!(out, "\nHandoff unavailable")?;
+    }
+    if !view.gaps.is_empty() {
+        writeln!(out, "\n## Gaps\n")?;
+        for gap in &view.gaps {
+            write!(out, "- `{}` {}", gap.id, gap.message)?;
+            if let Some(successor) = &gap.successor {
+                write!(out, " by `{}`", display_line(successor))?;
+            }
+            writeln!(out)?;
+        }
+    }
+    Ok(())
 }
 
 fn write_handoff(out: &mut impl Write, view: &HandoffView) -> io::Result<()> {

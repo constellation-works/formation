@@ -2908,6 +2908,22 @@ fn roster_close_and_list_preserve_the_first_close_and_mail() {
     let closed: serde_json::Value = serde_json::from_str(&close_json).unwrap();
     assert_eq!(closed["closed_by"], "chief");
     assert_eq!(audit_count(&root, &database), audit_after_close);
+    let historical = in_room(
+        &root,
+        cwd,
+        &[
+            "--cli-version",
+            "2",
+            "group",
+            "handoff",
+            "earlier",
+            "--json",
+        ],
+    );
+    let historical: serde_json::Value = serde_json::from_str(&historical).unwrap();
+    assert_eq!(historical["available"], false);
+    assert_eq!(historical["gaps"][0]["id"], "handoff-unavailable");
+    assert_eq!(audit_count(&root, &database), audit_after_close);
 
     let show = in_room(&root, cwd, &["roster", "show", "earlier"]);
     assert!(

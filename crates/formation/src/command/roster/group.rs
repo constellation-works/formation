@@ -315,6 +315,9 @@ struct Handoff {
         conflicts_with = "unit"
     )]
     review: Vec<String>,
+    /// Export a portable Markdown document.
+    #[arg(long, conflicts_with_all = ["json", "write"])]
+    markdown: bool,
     /// Print the result as JSON.
     #[arg(long)]
     json: bool,
@@ -525,6 +528,7 @@ fn handoff(env: &Env, global: &GlobalOptions, args: Handoff) -> ExitCode {
         Command::GroupHandoff(HandoffRequest {
             group,
             unit: args.unit,
+            markdown: args.markdown,
             submission,
         }),
         mode,

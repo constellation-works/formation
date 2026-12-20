@@ -6637,13 +6637,11 @@ fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
         plan["units"]
             .as_array_mut()
             .unwrap()
-            .retain(|unit| matches!(unit["id"].as_str(), Some("hq" | "orbit" | "canon")));
+            .retain(|unit| matches!(unit["id"].as_str(), Some("hq" | "orbit")));
     });
     home.open("incomplete-fixture", &plan);
     home.join("0-colonel", OPENING);
     home.join("orbit-lt", LIEUTENANT);
-    write_report(&home, "orbit", LIEUTENANT, "0", None);
-    write_summary(&home, "0", &["orbit=1"]);
     let store = HomeStore::open(&home.path()).unwrap();
     let id = GroupId::try_new("g-23").unwrap();
     let snap = store.read().unwrap();
@@ -6740,8 +6738,12 @@ fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
         &[
             (duty, acceptance(LIEUTENANT, "right-author", duty)),
             (
-                "handoff/canon",
-                acceptance(LIEUTENANT, "accept-canon", "handoff/canon"),
+                "handoff/orbit",
+                acceptance(LIEUTENANT, "accept-orbit", "handoff/orbit"),
+            ),
+            (
+                "handoff-summary",
+                acceptance(LIEUTENANT, "accept-summary", "handoff-summary"),
             ),
         ],
     );
@@ -6796,8 +6798,38 @@ fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
         archived["closure"]["reason"]
             .as_str()
             .unwrap()
-            .contains("handoff/canon")
+            .contains("handoff/orbit")
     );
+    let mut archive_view = home.command(None);
+    archive_view.args(["--cli-version", "2", "group", "handoff", "g-23", "--json"]);
+    let output = support::on_terminal(archive_view);
+    assert!(output.status.success(), "{}", output.stderr);
+    let view: Value = serde_json::from_str(&output.stdout).unwrap();
+    assert_eq!(view["revision"], 3);
+    assert_eq!(view["available"], false);
+    assert_eq!(view["closure"]["kind"], "incomplete");
+    assert_eq!(view["closure"]["successors"], json!(["orbit-lt"]));
+    assert!(
+        view["gaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| { entry["id"] == "handoff/orbit" && entry["successor"] == "orbit-lt" })
+    );
+    let mut markdown = home.command(None);
+    markdown.args([
+        "--cli-version",
+        "2",
+        "group",
+        "handoff",
+        "g-23",
+        "--markdown",
+    ]);
+    let output = support::on_terminal(markdown);
+    assert!(output.status.success(), "{}", output.stderr);
+    assert!(output.stdout.contains("Closure incomplete"));
+    assert!(output.stdout.contains("Accepting successors orbit-lt"));
+    assert!(output.stdout.contains("`handoff/orbit`"));
     let snap = store.read().unwrap();
     let group = snap.group(&id).unwrap();
     let history = group.duty_history("orbit-lt").unwrap();

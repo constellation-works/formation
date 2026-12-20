@@ -4,7 +4,7 @@ mod fence;
 
 use cw_base::{Error, Kind};
 use formation_store::contract::duty::Action;
-use formation_store::contract::handoff::HandoffDraft;
+use formation_store::contract::handoff::{ArchivedHandoffGap, HandoffDraft};
 use formation_store::contract::{
     ArtifactAccess, ArtifactId, ArtifactRecord, CloseGroup, GroupChangeKind, GroupCloseKind,
     GroupClosure, GroupLifecycle, PrivateStatus, RequestState, SeatHistoryEvent, SeatStartState,
@@ -235,7 +235,15 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
                 "external fence expired before the archive could commit",
             ));
         }
-        let archived = tx.groups().close(
+        let accepted_gaps = inventory
+            .outstanding
+            .iter()
+            .map(|item| ArchivedHandoffGap {
+                id: item.item.clone(),
+                successor: item.successor.clone(),
+            })
+            .collect::<Vec<_>>();
+        let archived = tx.groups().close_with_handoff_gaps(
             &id,
             &CloseGroup {
                 expected_revision: request.revision,
@@ -247,6 +255,7 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
                 affected_ids: &group.seats().all_names()?,
                 evidence_refs: &evidence,
             },
+            &accepted_gaps,
         )?;
         if (ctx.clock)().unix_timestamp() >= fence_until {
             return Err(refusal(

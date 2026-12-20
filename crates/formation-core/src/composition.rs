@@ -727,6 +727,23 @@ pub(crate) fn legacy_room_exists(env: &Env, name: &str) -> Result<bool, Error> {
     }
 }
 
+/// Check the closure of a named compatibility room without opening it for writes.
+pub(crate) fn legacy_room_closed(env: &Env, id: &GroupId) -> Result<Option<bool>, Error> {
+    let path = formation_home(env)?.join("rooms").join(id.as_str());
+    let store = match Store::open(&path) {
+        Ok(store) => store,
+        Err(error) if error.kind() == Kind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let format = store.read_compat()?.group().store_format()?;
+    Ok(Some(match format {
+        StoreFormat::LegacyRoom { closed, .. } => closed.is_some(),
+        StoreFormat::VersionedGroup(record) => {
+            matches!(record.lifecycle, GroupLifecycle::Closed(_))
+        }
+    }))
+}
+
 pub(crate) fn resolve_read_target(env: &Env) -> Result<ReadTarget, Error> {
     let session = resolve_session(env)?;
     if let Some(raw) = env.explicit_group.as_ref() {

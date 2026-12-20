@@ -24,6 +24,8 @@ pub struct HandoffRequest {
     pub group: String,
     /// Scope to this platoon, or omit for a group read or summary write.
     pub unit: Option<String>,
+    /// Render this same view as portable Markdown.
+    pub markdown: bool,
     /// Report submission, when present.
     pub submission: Option<HandoffSubmission>,
 }
@@ -47,6 +49,9 @@ pub struct HandoffGap {
     pub id: String,
     /// Short description that excludes private artifact locations and bytes.
     pub message: &'static str,
+    /// Accepting successor after an incomplete close.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub successor: Option<String>,
 }
 
 /// A scope-checked view of one live or archived handoff revision.
@@ -68,6 +73,9 @@ pub struct HandoffView {
     pub occupants: Vec<SeatHistoryEntry>,
     /// Missing or stale reports in the caller's scope.
     pub gaps: Vec<HandoffGap>,
+    /// Render this scope-checked view as Markdown.
+    #[serde(skip)]
+    pub markdown: bool,
 }
 
 struct PreparedReport {
@@ -82,7 +90,17 @@ struct PreparedReport {
 pub(super) fn run(ctx: &Ctx<'_>, request: HandoffRequest) -> Result<HandoffView, Error> {
     let id = GroupId::try_new(request.group).map_err(|_| refusal("invalid group ID"))?;
     let session = composition::known_session(ctx.env)?;
-    let store = staffing::existing_group(ctx.env, &id)?;
+    let store = match staffing::existing_group(ctx.env, &id) {
+        Ok(store) => store,
+        Err(error)
+            if error.code() == "legacy_writer"
+                && request.submission.is_none()
+                && composition::legacy_room_closed(ctx.env, &id)? == Some(true) =>
+        {
+            return Ok(unavailable(id, request.markdown));
+        }
+        Err(error) => return Err(error),
+    };
     let snapshot = store.read_compat()?;
     let group = snapshot.group(&id)?;
     let seat = reader(ctx, &snapshot, &id, session.as_ref())?;
@@ -103,9 +121,39 @@ pub(super) fn run(ctx: &Ctx<'_>, request: HandoffRequest) -> Result<HandoffView,
         write(ctx, &store, seat, session, &target, report)?;
         let snapshot = store.read_compat()?;
         let seat = reader(ctx, &snapshot, &id, Some(session))?;
-        return view(&snapshot, &id, seat.as_ref(), request.unit.as_deref());
+        return view(
+            &snapshot,
+            &id,
+            seat.as_ref(),
+            request.unit.as_deref(),
+            request.markdown,
+        );
     }
-    view(&snapshot, &id, seat.as_ref(), request.unit.as_deref())
+    view(
+        &snapshot,
+        &id,
+        seat.as_ref(),
+        request.unit.as_deref(),
+        request.markdown,
+    )
+}
+
+fn unavailable(group: GroupId, markdown: bool) -> HandoffView {
+    HandoffView {
+        group,
+        revision: 0,
+        available: false,
+        closure: None,
+        drafts: Vec::new(),
+        units: Vec::new(),
+        occupants: Vec::new(),
+        gaps: vec![HandoffGap {
+            id: "handoff-unavailable".to_owned(),
+            message: "historical handoff is unavailable",
+            successor: None,
+        }],
+        markdown,
+    }
 }
 
 fn reader(
@@ -241,6 +289,7 @@ fn view(
     id: &GroupId,
     seat: Option<&GroupSeatState>,
     selected: Option<&str>,
+    markdown: bool,
 ) -> Result<HandoffView, Error> {
     let group = snapshot.group(id)?;
     let roster = group.roster().seats()?;
@@ -250,22 +299,35 @@ fn view(
             .any(|member| member.name == seat.name && member.role == Rank::Colonel.as_str())
     });
     let archived = group.handoff_archive()?;
-    let closed = matches!(group.record().lifecycle, GroupLifecycle::Closed(_));
-    let (closure, mut drafts, units, mut occupants) = if let Some(archive) = archived {
+    let closure_record = match &group.record().lifecycle {
+        GroupLifecycle::Closed(closure) => Some(closure.clone()),
+        GroupLifecycle::Active | GroupLifecycle::Suspended(_) => None,
+    };
+    let closed = closure_record.is_some();
+    let (closure, mut drafts, units, mut occupants, archived_gaps) = if let Some(archive) = archived
+    {
         (
             Some(archive.closure),
             archive.drafts,
             archive.units,
             archive.occupants,
+            archive.gaps,
         )
     } else if closed {
-        (None, Vec::new(), Vec::new(), Vec::new())
+        (
+            closure_record,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
     } else {
         (
             None,
             group.handoff_drafts()?,
             group.units()?,
             group.seats().all_history()?,
+            Vec::new(),
         )
     };
     let units = units
@@ -308,7 +370,14 @@ fn view(
         }
     }
     let gaps = if closed {
-        Vec::new()
+        archived_gaps
+            .into_iter()
+            .map(|gap| HandoffGap {
+                id: gap.id,
+                message: "accepted at incomplete close",
+                successor: Some(gap.successor),
+            })
+            .collect()
     } else {
         coverage(&group, &units, &drafts, include_summary)?
     };
@@ -321,6 +390,7 @@ fn view(
         units,
         occupants,
         gaps,
+        markdown,
     })
 }
 
@@ -348,6 +418,7 @@ pub(super) fn coverage(
             gaps.push(HandoffGap {
                 id: format!("handoff/{}", unit.unit_id),
                 message: "platoon has no current handoff report",
+                successor: None,
             });
         } else if include_summary
             && !summary.is_some_and(|summary| {
@@ -360,6 +431,7 @@ pub(super) fn coverage(
             gaps.push(HandoffGap {
                 id: format!("handoff-review/{}", unit.unit_id),
                 message: "colonel summary has not reviewed the current platoon report",
+                successor: None,
             });
         }
     }
@@ -380,6 +452,7 @@ pub(super) fn coverage(
             gaps.push(HandoffGap {
                 id: "handoff-summary".to_owned(),
                 message: "the current colonel has not filed a current summary",
+                successor: None,
             });
         }
     }

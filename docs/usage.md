@@ -111,7 +111,8 @@ Open a group from a platoon plan with `formation --cli-version 2 group add --att
 ### Filing group handoff reports
 
 Use `formation --cli-version 2 group handoff <id> --json` to read a group's current reports
-or its frozen archive. Add `--unit <platoon>` to select one platoon. A joined lieutenant can
+or its frozen archive. Use `--markdown` for a portable view and add `--unit <platoon>` to
+select one platoon. Closed legacy rooms report unavailable handoff history. A joined lieutenant can
 file the report for the platoon they command. The joined colonel files the group summary.
 The local operator terminal can read the whole document, including an archive. A joined seat
 reads the reports in its command scope.
