@@ -447,7 +447,7 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 12,
+            schema_version: 13,
         }
     );
     let after_group = after.group(&g_v1)?;
@@ -574,7 +574,7 @@ fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 12,
+            schema_version: 13,
         }
     );
     assert!(after.verify_session_route(&g_active, "captain", 2, &live_sess)?);
@@ -694,7 +694,7 @@ fn upgrade_v3_home_database_enables_artifacts_without_modifying_existing_groups(
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 12,
+            schema_version: 13,
         }
     );
     assert_eq!(
@@ -811,7 +811,7 @@ fn upgrade_v4_home_database_adds_staffing_without_modifying_existing_groups()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 12,
+            schema_version: 13,
         }
     );
     let carried = after.group(&g_v4)?;
@@ -936,7 +936,7 @@ fn upgrade_v5_home_database_adds_roster_unit_without_modifying_existing_groups()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 12,
+            schema_version: 13,
         }
     );
     let group = after.group(&g_v5)?;
@@ -1050,7 +1050,7 @@ fn upgrade_v6_home_database_adds_host_pickup_to_existing_starts()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 12,
+            schema_version: 13,
         }
     );
     let group = after.group(&g_v6)?;
@@ -1196,7 +1196,7 @@ fn upgrade_v7_home_database_adds_units_and_privates() -> Result<(), Box<dyn std:
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 12,
+            schema_version: 13,
         }
     );
     let group = after.group(&g_v7)?;
@@ -1328,7 +1328,7 @@ fn upgrade_v8_home_database_adds_pickup_assignment_fence() -> Result<(), Box<dyn
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 12,
+            schema_version: 13,
         }
     );
     let group = after.group(&g_v8)?;
@@ -1473,7 +1473,7 @@ fn upgrade_v9_home_database_persists_pickup_replacement_intent()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 12,
+            schema_version: 13,
         }
     );
     let group = after.group(&g_v9)?;
@@ -1658,7 +1658,7 @@ fn upgrade_v9_home_database_protects_pending_replacement_against_incumbent()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 12,
+            schema_version: 13,
         }
     );
     let starts = after.group(&group_id)?.seat_starts()?;

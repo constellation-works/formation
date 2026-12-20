@@ -262,6 +262,15 @@ impl HomeStore {
         })
     }
 
+    /// Preview a single closed room without creating an import or shared database.
+    pub fn preview_room_import(
+        root: &Path,
+        room: &str,
+        now: i64,
+    ) -> Result<crate::contract::import::ImportPreview, Error> {
+        crate::repository::import::preview(root, room, now)
+    }
+
     /// Restore a Formation home database and its durable artifact files from a single consistent
     /// backup manifest in `backup_dir` into an empty `destination` directory, verifying every
     /// checksum and restored reference before returning.
@@ -490,6 +499,27 @@ impl HomeStore {
         file_name: &ArtifactFileName,
     ) -> PathBuf {
         artifact::artifact_file_path(&self.root, group_id, artifact_id, file_name)
+    }
+
+    /// Import one frozen source and preserve its original database and private files.
+    pub fn import_room(
+        &self,
+        request: &crate::contract::import::ImportRoom<'_>,
+    ) -> Result<crate::contract::import::ImportManifest, Error> {
+        crate::repository::import::run(self, request)
+    }
+
+    /// Read an imported source through the original compatibility contract.
+    pub fn imported_room(
+        &self,
+        manifest: &crate::contract::import::ImportManifest,
+    ) -> Result<Snapshot, Error> {
+        crate::repository::import::snapshot(self.root(), manifest)
+    }
+
+    /// Restore one imported room into an empty private recovery directory.
+    pub fn restore_imported_room(&self, id: &GroupId, destination: &Path) -> Result<(), Error> {
+        crate::repository::import::restore(self, id, destination)
     }
 
     /// Back up `formation.sqlite3` and every ready durable artifact file together into an empty

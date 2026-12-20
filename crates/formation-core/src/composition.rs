@@ -1486,7 +1486,7 @@ fn absolute_record(path: &Path) -> Result<String, Error> {
         .map_err(|_| ComposeError::InvalidRoom.into())
 }
 
-fn formation_home(env: &Env) -> Result<PathBuf, Error> {
+pub(crate) fn formation_home(env: &Env) -> Result<PathBuf, Error> {
     if let Some(home) = env.home.as_ref() {
         if home.is_empty() {
             return Err(ComposeError::InvalidHome.into());

@@ -606,3 +606,13 @@ pub(super) const MODE: cw_sqlite::Step = cw_sqlite::Step::sql(
         PRIMARY KEY (group_id, unit_id, revision)
     );",
 );
+
+/// Versioned source identity and complete inert database payload for each imported room.
+pub(super) const IMPORT: cw_sqlite::Step = cw_sqlite::Step::sql(
+    "CREATE TABLE group_import(
+        group_id TEXT PRIMARY KEY REFERENCES group_record(group_id),
+        source_room TEXT NOT NULL UNIQUE,
+        manifest TEXT NOT NULL CHECK(json_valid(manifest)),
+        snapshot BLOB NOT NULL
+    ) STRICT;",
+);

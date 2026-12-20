@@ -9,6 +9,7 @@ mod grant;
 pub(crate) mod group;
 pub(crate) mod home;
 mod hook_waiter;
+pub(crate) mod import;
 mod message;
 mod request;
 pub(crate) mod room;

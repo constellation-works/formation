@@ -104,6 +104,7 @@ fn help_and_roster_output() {
         ("help/group-check.txt", vec!["group", "check", "--help"]),
         ("help/group-apply.txt", vec!["group", "apply", "--help"]),
         ("help/group-start.txt", vec!["group", "start", "--help"]),
+        ("help/group-import.txt", vec!["group", "import", "--help"]),
         ("help/roster.txt", vec!["roster", "--help"]),
         (
             "help/roster-v2.txt",
@@ -6358,4 +6359,58 @@ fn group_reads_interleave_identical_local_ids_dedupe_migrated_and_refuse_ambigui
         Some(0),
         "must not fall back on corrupt home DB"
     );
+}
+
+#[test]
+fn group_import_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.home().join(".formation/rooms/archived-fixture");
+    for directory in [
+        root.home().join(".formation"),
+        root.home().join(".formation/rooms"),
+        room,
+    ] {
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::set_permissions(
+            &directory,
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
+    }
+    let room = root.home().join(".formation/rooms/archived-fixture");
+    let store = formation_store::Store::create(&room).unwrap();
+    store.write(|tx| tx.close_room(20, "chief")).unwrap();
+    let run = |args: &[&str]| {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.args(["--cli-version", "2"]).args(args);
+        let output = support::output_with_input(&mut command, root.path(), b"");
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let mut preview = run(&["group", "import", "archived-fixture", "--json"]);
+    let key = preview["fingerprint"].as_str().unwrap().to_owned();
+    let mut imported = run(&[
+        "group",
+        "import",
+        "archived-fixture",
+        "--confirm",
+        "--fingerprint",
+        &key,
+        "--json",
+    ]);
+    let listing = run(&["group", "list", "--json"]);
+    let groups = listing["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0]["source"], "legacy_room");
+    let shown = run(&["group", "show", "archived-fixture", "--json"]);
+    assert_eq!(shown["status"], "closed");
+    assert_eq!(shown["closed_by"], "chief");
+    preview["fingerprint"] = serde_json::json!("FINGERPRINT");
+    imported["source"]["fingerprint"] = serde_json::json!("FINGERPRINT");
+    imported["database_sha256"] = serde_json::json!("DATABASE_SHA256");
+    let result = serde_json::json!({"preview": preview, "import": imported});
+    let rendered = format!("{}\n", serde_json::to_string_pretty(&result).unwrap());
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+        .assert("output/group-import.json", &rendered);
 }

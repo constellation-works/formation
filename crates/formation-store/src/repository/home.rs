@@ -65,6 +65,14 @@ impl HomeSnapshot {
         verify_home_format(&self.reader, self.reader.version())
     }
 
+    /// Get the durable manifest for an imported historical group.
+    pub fn import_manifest(
+        &self,
+        id: &GroupId,
+    ) -> Result<Option<crate::contract::import::ImportManifest>, Error> {
+        super::import::manifest(&self.reader, self.reader.version(), id)
+    }
+
     /// Group records, opening attempts and ID-keyed history visible at this snapshot.
     pub fn groups(&self) -> HomeGroupRead<'_> {
         HomeGroupRead { conn: &self.reader }

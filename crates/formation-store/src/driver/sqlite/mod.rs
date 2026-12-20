@@ -269,3 +269,7 @@ pub(crate) fn has_home_pickup_replace(version: u32) -> bool {
 pub(crate) fn has_home_duty(version: u32) -> bool {
     version >= schema::HOME_DUTY_SCHEMA_VERSION
 }
+
+pub(crate) fn has_home_import(version: u32) -> bool {
+    version >= schema::HOME_IMPORT_SCHEMA_VERSION
+}
