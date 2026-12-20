@@ -67,6 +67,9 @@ pub(crate) fn has_legacy_state(conn: &Connection) -> Result<bool, Error> {
              OR EXISTS(SELECT 1 FROM room_rule)
              OR EXISTS(SELECT 1 FROM watch_set)
              OR EXISTS(SELECT 1 FROM seat_card)
+             OR EXISTS(SELECT 1 FROM room_house_catalog)
+             OR EXISTS(SELECT 1 FROM room_house_subject)
+             OR EXISTS(SELECT 1 FROM watch_participant)
              OR EXISTS(SELECT 1 FROM audit)",
         [],
         |row| row.get(0),
@@ -90,12 +93,20 @@ pub(crate) fn has_legacy_state_at(conn: &Connection, schema_version: u32) -> Res
             "SELECT EXISTS(SELECT 1 FROM watch_set)",
         ),
         (
+            sqlite::has_watch_reader(schema_version),
+            "SELECT EXISTS(SELECT 1 FROM watch_participant)",
+        ),
+        (
             schema_version >= 14,
             "SELECT EXISTS(SELECT 1 FROM roster_seat)",
         ),
         (
             sqlite::has_grant(schema_version),
             "SELECT EXISTS(SELECT 1 FROM room_grant)",
+        ),
+        (
+            sqlite::has_grant_house(schema_version),
+            "SELECT EXISTS(SELECT 1 FROM room_house_catalog)",
         ),
         (
             sqlite::has_request(schema_version),
@@ -112,6 +123,10 @@ pub(crate) fn has_legacy_state_at(conn: &Connection, schema_version: u32) -> Res
         (
             sqlite::has_rule(schema_version),
             "SELECT EXISTS(SELECT 1 FROM room_rule)",
+        ),
+        (
+            sqlite::has_rule(schema_version),
+            "SELECT EXISTS(SELECT 1 FROM room_house_subject)",
         ),
         (
             sqlite::has_card(schema_version),
