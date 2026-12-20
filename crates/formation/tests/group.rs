@@ -516,6 +516,112 @@ fn bulk_apply_previews_and_suspension_keeps_claims_while_blocking_assignments() 
     );
 }
 
+/// Every mutating `group apply` and `group update` shape, as arguments plus stdin.
+fn group_changes(revision: &str) -> Vec<(Vec<&str>, Vec<u8>)> {
+    let apply = |confirm: bool| {
+        let mut args = vec!["group", "apply", "g-23", "--revision", revision];
+        if confirm {
+            args.push("--confirm");
+        }
+        args.push("--json");
+        (args, reinforced())
+    };
+    let update = |flag: &[&'static str]| {
+        let mut args = vec!["group", "update", "g-23", "--revision", revision];
+        args.extend_from_slice(flag);
+        args.push("--json");
+        (args, Vec::new())
+    };
+    vec![
+        apply(false),
+        apply(true),
+        update(&["--title", "nightly"]),
+        update(&["--clear-title"]),
+        update(&["--suspend"]),
+        update(&["--resume"]),
+    ]
+}
+
+#[test]
+fn unbound_retired_and_stale_sessions_cannot_change_a_group_as_the_general() {
+    let home = Home::new();
+    home.open("opening-1", PLAN);
+    home.join("orbit-lt", LIEUTENANT);
+    home.join("orbit-sgt", "orbit-sgt-session");
+
+    let refuse_all = |session: &str, revision: &str| {
+        for (args, input) in group_changes(revision) {
+            home.refused_as(Some(session), &args, &input, "unauthorized_session");
+        }
+    };
+
+    // A session that never joined.
+    refuse_all("never-joined-session", "1");
+
+    // A session superseded by a newer join of the same seat.
+    home.join("orbit-lt", "orbit-lt-session-2");
+    refuse_all(LIEUTENANT, "1");
+
+    // A session whose seat was retired.
+    let group = GroupId::try_new("g-23").unwrap();
+    HomeStore::open(&home.path())
+        .unwrap()
+        .write_group(&group, |tx| {
+            tx.seats().retire("orbit-sgt", 1, 1_700_000_000)
+        })
+        .unwrap();
+    refuse_all("orbit-sgt-session", "1");
+
+    // A suspended group refuses the same sessions before it reports the lifecycle.
+    home.ok(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--revision",
+            "1",
+            "--suspend",
+            "--json",
+        ],
+        b"",
+    );
+    refuse_all(LIEUTENANT, "2");
+
+    // Nothing committed: the caller with no agent session still changes the group.
+    let shown = home.show("g-23");
+    assert_eq!(shown["revision"], 2);
+    assert_eq!(shown["status"], "suspended");
+    assert_eq!(shown["title"], Value::Null);
+    assert_eq!(shown["seats"].as_array().unwrap().len(), 8);
+    assert_eq!(
+        history_kinds(&home.path()),
+        [GroupChangeKind::Open, GroupChangeKind::Suspend]
+    );
+    let resumed = home.ok(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--revision",
+            "2",
+            "--resume",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(resumed["status"], "active");
+
+    // The active seat's session still refuses `colonel_required`, not `unauthorized_session`.
+    for (args, input) in group_changes("3").into_iter().take(2) {
+        home.refused_as(
+            Some("orbit-lt-session-2"),
+            &args,
+            &input,
+            "colonel_required",
+        );
+    }
+}
+
 #[test]
 fn a_failed_first_read_creates_no_group_and_later_staffing_keeps_the_pinned_duties() {
     let home = Home::new();
