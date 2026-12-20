@@ -60,6 +60,52 @@ struct RawPrivate {
     reconciled_at: Option<i64>,
 }
 
+impl super::GroupTx<'_> {
+    /// Change the unit, squad reinforcement route and direct reporting edge together.
+    pub fn move_platoon(
+        &self,
+        platoon: &str,
+        lieutenant: &str,
+        parent: &str,
+        receiver: &str,
+    ) -> Result<(), Error> {
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE group_unit SET parent_id=?3,via_seat=?4
+            WHERE group_id=?1 AND unit_id=?2 AND retired_at IS NULL AND kind='platoon'
+              AND commander_seat=?5",
+                params![
+                    self.group_id().as_str(),
+                    platoon,
+                    parent,
+                    receiver,
+                    lieutenant
+                ],
+            )
+            .map_err(error::sql)?;
+        let routed = self
+            .conn
+            .execute(
+                "UPDATE group_roster_seat SET reports_to=?3
+             WHERE group_id=?1 AND name=?2 AND role='lieutenant'",
+                params![self.group_id().as_str(), lieutenant, receiver],
+            )
+            .map_err(error::sql)?;
+        if changed != 1 || routed != 1 {
+            return Err(Failure::GroupState("platoon or lieutenant no longer active").into());
+        }
+        self.conn
+            .execute(
+                "UPDATE group_unit SET via_seat=?3
+             WHERE group_id=?1 AND parent_id=?2 AND kind='squad' AND retired_at IS NULL",
+                params![self.group_id().as_str(), platoon, receiver],
+            )
+            .map_err(error::sql)?;
+        Ok(())
+    }
+}
+
 pub(super) fn list_units(
     conn: &Connection,
     group_id: &GroupId,

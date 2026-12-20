@@ -1,12 +1,13 @@
-Permanently retire a platoon or squad with confirmed pickup (--cli-version 2)
+Dissolve a company or retire a platoon or squad (--cli-version 2)
 
 Usage: formation unit retire [OPTIONS] <KIND> <ID>
 
 Arguments:
-  <KIND>  Unit kind to retire [possible values: platoon, squad]
+  <KIND>  Unit kind to retire [possible values: company, platoon, squad]
   <ID>    Deployed unit identifier to retire permanently
 
 Options:
+      --revision <REVISION>    Expected group revision for dissolution
       --confirm                Confirm permanent retirement and reserve the unit and seat ID(s) against reuse
       --claims <TEXT>          Pickup disposition of remaining task claims (required with --confirm)
       --evidence <REF>         Evidence reference or ready artifact ID picked up before retirement (repeatable; required)

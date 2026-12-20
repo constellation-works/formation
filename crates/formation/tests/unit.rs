@@ -1873,3 +1873,179 @@ fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
         assert_eq!(home.ok_v2(None, &args, b""), done);
     }
 }
+
+#[test]
+fn company_cutover_preserves_the_request_and_retries_offline_pickup() {
+    let home = Home::new();
+    home.open_plan("g-81", "company-cutover", PLAN);
+    let colonel = Some("session-hq");
+    home.join("g-81", "0-colonel", "session-hq");
+    let create = [
+        "unit",
+        "add",
+        "company",
+        "tools",
+        "--platoon",
+        "scribe",
+        "--revision",
+        "1",
+        "--generation",
+        "1",
+        "--reason",
+        "coordinate shared releases",
+        "--group",
+        "g-81",
+        "--json",
+        "--authorize-expansion",
+    ];
+    home.refused_v2(colonel, &create, b"", "receiver_required");
+    home.join("g-81", "tools-capt", "session-tools");
+    home.refused_v2(
+        colonel,
+        &create[..create.len() - 1],
+        b"",
+        "expansion_required",
+    );
+    let result = home.ok_v2(colonel, &create, b"");
+    assert_eq!(result["revision"], 2);
+    assert_eq!(result["pending"], json!(["scribe-lt"]));
+    home.refused_v2(colonel, &create, b"", "stale_revision");
+    home.join("g-81", "scribe-lt", "session-scribe");
+    for _ in 0..2 {
+        let retry = home.ok_v2(
+            colonel,
+            &[
+                "unit",
+                "move",
+                "--retry",
+                "--revision",
+                "2",
+                "--group",
+                "g-81",
+                "--json",
+            ],
+            b"",
+        );
+        assert_eq!(retry["pending"], json!([]));
+    }
+    let opened = home.ok_v2(
+        Some("session-scribe"),
+        &[
+            "request",
+            "open",
+            "--class",
+            "ship",
+            "--record",
+            "PR-81",
+            "--ask",
+            "Ship release?",
+            "--option",
+            "a:ship",
+            "--option",
+            "b:hold",
+            "--recommend",
+            "a",
+            "--group",
+            "g-81",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(opened["holder"], "tools-capt");
+    let request = opened["id"].as_str().unwrap();
+    let movement = [
+        "unit",
+        "move",
+        "scribe",
+        "--parent",
+        "hq",
+        "--revision",
+        "2",
+        "--reason",
+        "release complete",
+        "--group",
+        "g-81",
+        "--json",
+    ];
+    home.refused_v2(Some("session-tools"), &movement, b"", "colonel_required");
+    let moved = home.ok_v2(colonel, &movement, b"");
+    assert_eq!(moved["revision"], 3);
+    let current = home.ok_v2(
+        Some("session-scribe"),
+        &["request", "show", request, "--group", "g-81", "--json"],
+        b"",
+    );
+    assert_eq!(current["holder"], "0-colonel");
+    assert_eq!(current["id"], request);
+    home.refused_v2(
+        Some("session-tools"),
+        &movement,
+        b"",
+        "unauthorized_session",
+    );
+}
+
+#[test]
+fn company_capacity_and_confirmed_dissolution() {
+    let home = Home::new();
+    let mut plan: Value = serde_json::from_slice(&minimal_battalion_plan()).unwrap();
+    for index in 1..=6 {
+        let name = format!("repo{index}");
+        plan["units"].as_array_mut().unwrap().push(json!({
+            "id":name, "repo":name, "parent":"hq",
+            "kind":"platoon", "provider":"codex", "mode":"defend"
+        }));
+    }
+    home.open_plan("g-82", "six-quiet", &serde_json::to_vec(&plan).unwrap());
+    home.join("g-82", "0-colonel", "session-hq");
+    home.join("g-82", "tools-capt", "session-tools");
+    let colonel = Some("session-hq");
+    for index in 1..=6 {
+        let mut args = if index == 1 {
+            vec!["unit", "add", "company", "tools", "--platoon", "repo1"]
+        } else {
+            vec!["unit", "move", "repo", "--parent", "tools"]
+        };
+        let name = format!("repo{index}");
+        if index > 1 {
+            args[2] = &name;
+        }
+        let revision = index.to_string();
+        args.extend([
+            "--revision",
+            &revision,
+            "--generation",
+            "1",
+            "--authorize-expansion",
+            "--reason",
+            "shared releases",
+            "--group",
+            "g-82",
+            "--json",
+        ]);
+        if index == 6 {
+            home.refused_v2(colonel, &args, b"", "company_platoon_limit");
+        } else {
+            home.ok_v2(colonel, &args, b"");
+        }
+    }
+    let result = home.ok_v2(
+        colonel,
+        &[
+            "unit",
+            "retire",
+            "company",
+            "tools",
+            "--revision",
+            "6",
+            "--confirm",
+            "--reason",
+            "members independent",
+            "--group",
+            "g-82",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(result["revision"], 7);
+}

@@ -6,6 +6,7 @@
 //! sergeant without allocating Formation seats, and preserve every durable artifact's original
 //! author and attribution.
 
+pub(super) mod company;
 pub(super) mod mode;
 
 use cw_base::{Error, Kind};

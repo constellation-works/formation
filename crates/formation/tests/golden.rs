@@ -129,6 +129,7 @@ fn help_and_roster_output() {
         ("help/unit.txt", vec!["unit", "--help"]),
         ("help/unit-update.txt", vec!["unit", "update", "--help"]),
         ("help/unit-add.txt", vec!["unit", "add", "--help"]),
+        ("help/unit-move.txt", vec!["unit", "move", "--help"]),
         ("help/unit-list.txt", vec!["unit", "list", "--help"]),
         ("help/unit-show.txt", vec!["unit", "show", "--help"]),
         ("help/unit-retire.txt", vec!["unit", "retire", "--help"]),
@@ -442,6 +443,59 @@ fn unit_add_output() {
     Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
         .check("output/unit-add.json", &text)
         .unwrap();
+    for (seat, session) in [("0-colonel", "session-hq"), ("tools-capt", "session-tools")] {
+        let result = support::output_with_input(
+            root.command(env!("CARGO_BIN_EXE_formation"))
+                .env("CODEX_THREAD_ID", session)
+                .args([
+                    "--cli-version",
+                    "2",
+                    "mail",
+                    "join",
+                    seat,
+                    "--group",
+                    "g-23",
+                    "--json",
+                ]),
+            root.path(),
+            b"",
+        );
+        assert!(result.status.success(), "{result:?}");
+    }
+    for (revision, args) in [
+        ("2", vec!["add", "company", "tools", "--platoon", "canon"]),
+        ("3", vec!["move", "scribe", "--parent", "tools"]),
+    ] {
+        let result = support::output_with_input(
+            root.command(env!("CARGO_BIN_EXE_formation"))
+                .env("CODEX_THREAD_ID", "session-hq")
+                .args(["--cli-version", "2", "unit"])
+                .args(args)
+                .args([
+                    "--revision",
+                    revision,
+                    "--generation",
+                    "1",
+                    "--authorize-expansion",
+                    "--reason",
+                    "coordinate releases",
+                    "--group",
+                    "g-23",
+                    "--json",
+                ]),
+            root.path(),
+            b"",
+        );
+        assert!(result.status.success(), "{result:?}");
+        if revision == "3" {
+            Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+                .check(
+                    "output/unit-move.json",
+                    &String::from_utf8(result.stdout).unwrap(),
+                )
+                .unwrap();
+        }
+    }
     let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
     command.args([
         "--cli-version",

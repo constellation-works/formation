@@ -50,6 +50,7 @@ pub use staffing::{
     ApplyRequest, DutyPin, GroupChangeReport, GroupOpening, OpenRequest, OpeningOutcome,
     PlanApplication, StaffedSeat, Staffing, UpdateChange, UpdateRequest,
 };
+pub use unit::company::{CompanyAction, CompanyChange, CompanyRequest};
 pub use unit::mode::{ModeRequest, ModeState};
 pub use unit::{
     AddUnitRequest, PrivateHelperSpec, RetireUnitRequest, UnitAddOutcome, UnitAddition,
@@ -58,6 +59,8 @@ pub use unit::{
 
 /// Roster commands.
 pub enum Command {
+    /// Move platoons under a prepared commander.
+    Company(CompanyRequest),
     /// Check a versioned legacy roster.
     Check(Vec<u8>),
     /// Validate and expand a platoon plan offline without granting routes.
@@ -114,6 +117,8 @@ pub enum Command {
 
 /// A successful roster command.
 pub enum Outcome {
+    /// Committed command tree revision.
+    Company(CompanyChange),
     /// Legacy roster validation summary.
     Summary(Summary),
     /// Expanded, validated platoon plan.
@@ -229,6 +234,7 @@ impl App for Roster {
             | Command::ShowGroup
             | Command::ListDeployedUnits
             | Command::ShowDeployedUnit(_)
+            | Command::Company(_)
             | Command::AddUnit(_)
             | Command::UpdateUnit(_)
             | Command::RetireUnit(_)
@@ -260,6 +266,7 @@ impl App for Roster {
             | Command::ShowGroup
             | Command::ListDeployedUnits
             | Command::ShowDeployedUnit(_)
+            | Command::Company(_)
             | Command::AddUnit(_)
             | Command::UpdateUnit(_)
             | Command::RetireUnit(_)
@@ -296,6 +303,7 @@ impl App for Roster {
             }
             Command::ShowDeployedUnit(name) => group::show_deployed_unit(ctx, &name)
                 .map(|unit| Outcome::DeployedUnit(Box::new(unit))),
+            Command::Company(request) => unit::company::change(ctx, request).map(Outcome::Company),
             Command::UpdateUnit(request) => {
                 unit::mode::update(ctx, request).map(|state| Outcome::UnitUpdated(Box::new(state)))
             }

@@ -154,3 +154,20 @@ pub(super) fn mode_output(state: &formation_core::app::roster::ModeState, mode: 
         serde_json::to_string_pretty(state).unwrap_or_default()
     ))
 }
+
+pub(super) fn company_output(
+    change: &formation_core::app::roster::CompanyChange,
+    mode: Mode,
+) -> ExitCode {
+    if mode == Mode::Json {
+        return json::write_json(&serde_json::json!(change));
+    }
+    stdout_result(writeln!(
+        io::stdout().lock(),
+        "group {} revision {}\naffected {}\npending pickup {:?}",
+        change.group,
+        change.revision,
+        change.affected.join(", "),
+        change.pending
+    ))
+}

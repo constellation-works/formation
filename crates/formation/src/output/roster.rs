@@ -32,6 +32,7 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
         Ok(Outcome::Group(view)) => group::group_output(&view, mode),
         Ok(Outcome::DeployedUnits(listing)) => group::deployed_units_output(&listing, mode),
         Ok(Outcome::DeployedUnit(unit)) => group::deployed_unit_output(&unit, mode),
+        Ok(Outcome::Company(change)) => unit::company_output(&change, mode),
         Ok(Outcome::UnitUpdated(state)) => unit::mode_output(&state, mode),
         Ok(Outcome::UnitAdded(added)) => unit::added_output(&added, mode),
         Ok(Outcome::UnitRetired(retired)) => unit::retired_output(&retired, mode),
