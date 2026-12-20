@@ -37,6 +37,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 
 | Module | Owns |
 | --- | --- |
+| `app/artifact/` | Durable shift evidence workflows (`add`, `list`, `show --verify`) backed by `HomeStore` with real seat/session/successor access checks, immutable originating seat metadata, redacted restricted references and pure validation/projection rules in `rule.rs` |
 | `app/card/` | **Seat-card** (per-seat summary) filing and reading, with pure parsing rules in `rule.rs` |
 | `app/duty/` | Offline reading and validation of the operator's duty file in the Formation home (`file.rs`: the global and rank tables, three phases, additive composition) and the exact text and SHA-256 digest a group pins; the text is inert and grants nothing |
 | `app/grant/` | Authority grants, withholds, house catalogs (`house` commands) and room rules (`rule` commands), with pure rules in `rule.rs`. Reach collects the store's borrowed `RosterSeat` workspace view into sorted sets |
@@ -92,6 +93,7 @@ Public `exec` entry points per subject app:
 
 | App | Public `exec` functions |
 | --- | --- |
+| `artifact` | `app::artifact::exec` |
 | `card` | `app::card::exec` |
 | `grant` | `app::grant::exec` |
 | `hook` | `app::hook::exec` |

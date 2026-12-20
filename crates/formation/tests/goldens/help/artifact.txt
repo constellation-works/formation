@@ -1,0 +1,14 @@
+Preserve, list and verify shift evidence artifacts
+
+Usage: formation artifact [OPTIONS] <COMMAND>
+
+Commands:
+  add   Save a regular file or restricted external reference into a group's artifact ledger
+  list  List artifacts or export portable references for a group
+  show  Show metadata, originating seat attribution and optional integrity verification by ID
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                   Print help

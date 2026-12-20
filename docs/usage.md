@@ -25,6 +25,7 @@ For other Formation topics, see the [documentation map](https://github.com/const
 - [Local inbox](#local-inbox)
 - [Requests and authority](#requests-and-authority)
 - [Seat cards](#seat-cards)
+- [Verification artifacts](#verification-artifacts)
 - [Watching](#watching)
 - [Hooks](#hooks)
 - [Plugin package](#plugin-package)
@@ -354,6 +355,25 @@ printf 'handoff:\n' | formation card set orbit-0-capt --room g-15
 - **Limits:** Each update is atomic, accepting up to 64 KiB on stdin and 8 KiB of filed text after the update.
 - **Reserved labels:** Room labels (`skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `commands`, `settles`, `rules` and `home`) are read from the room and refused by `card set`.
 - **Change notice:** Updating a joined seat's card stores one mail notice naming the changed labels. Use `formation card set --json` to see which labels changed and whether a notice was stored.
+
+## Verification artifacts
+
+Version 2 groups store shift evidence metadata in `formation.sqlite3` and private file copies under `<home>/groups/<group>/artifacts/<artifact-id>/<file-name>`, created lazily on the first file-backed save. Save required evidence before cleaning up scratch files or worktrees:
+
+```sh
+formation --cli-version 2 artifact add ./verification.log --group g-23 --visibility handoff
+formation --cli-version 2 artifact list --group g-23 --json
+formation --cli-version 2 artifact show "$artifact_id" --group g-23 --verify --json
+```
+
+- **Visibility and cross-group scope:** Local files default to `--visibility group-private`. Cross-group reads without `--successor` refuse with `artifact_unauthorized`. With `--visibility handoff`, an active seat in a distinct successor group can cite and verify the artifact via `--successor` without copying bytes.
+- **Restricted exports:** Pass `--restricted-ref <ref> --name <filename>` for material kept in an external store (no local bytes or group directories created). Summaries and `--export-refs` never inline raw file content and always redact external references as `[redacted]`.
+- **Originating seat attribution:** `artifact add` records immutable `seat_id`, `occupant_generation` and `session_id` from `formation.sqlite3` with no per-seat filesystem dependency. Replacing a seat keeps prior occupants' metadata intact while refusing displaced sessions; `--as <seat>` works only for sessionless joined seats.
+- **Read-only checks and failure safety:** `artifact list` and `artifact show` (with or without `--verify`) create no directories and append no events. Traversal (`..`), symlinks, special files, unauthorized callers and publish failures leave original source files untouched.
+- **Idempotent retry:** Pass `--operation-id <key>` so retrying after an interrupted or `failed` save reconciles the same artifact ID. Reusing a key with different content refuses with `artifact_conflict`.
+- **Supported cleanup:** Keep disposable scratch files and build outputs outside `<home>/groups/<id>/artifacts/`. Verify with `artifact show <id> --group <id> --verify` before deleting scratch or worktrees. Never remove `groups/<id>/artifacts/` or live WAL sidecars (`-wal`, `-shm`); there is no automatic deletion.
+- **Repairing permissions or incomplete records:** If `--verify` fails with `artifact_verification_failed` due to open modes, restore `chmod 700` on the home and artifact directories and `chmod 400` on the file, then rerun `--verify`. For `artifact_not_ready` (`pending`/`failed`), fix the disk/permission issue and retry `artifact add` with the same `--operation-id`.
+- **Backup and restore:** Back up `formation.sqlite3` and `groups/*/artifacts/` together against one `manifest.json` (`HomeStore::backup_home`). After corruption or missing files, stop writes, keep the damaged home for inspection, restore into an empty `0700` directory (`HomeStore::restore_home`), verify each cited artifact with `artifact show <id> --group <id> --verify`, then switch `FORMATION_HOME`.
 
 ## Watching
 

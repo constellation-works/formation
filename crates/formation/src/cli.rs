@@ -102,7 +102,9 @@ fn root_help_template(command: &clap::Command) -> String {
     const SECTIONS: [(&str, &[&str]); 4] = [
         (
             "Shift",
-            &["group", "status", "roster", "unit", "rank", "duty", "card"],
+            &[
+                "group", "status", "roster", "unit", "rank", "duty", "artifact", "card",
+            ],
         ),
         ("Communication", &["mail", "watch", "hook"]),
         ("Authority", &["grant", "house", "rule", "request"]),

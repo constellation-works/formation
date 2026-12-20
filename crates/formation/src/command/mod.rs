@@ -1,6 +1,7 @@
 //! Owns translation of CLI arguments into Formation app commands and may import
 //! formation-core, output, clap, serde_json, tempfile and (on Unix) libc.
 
+pub(crate) mod artifact;
 pub(crate) mod card;
 pub(crate) mod common;
 pub(crate) mod duty;
@@ -38,6 +39,8 @@ pub(crate) enum Command {
     Rank(roster::Rank),
     /// Validate and read duties by rank and phase from duty.toml.
     Duty(duty::Duty),
+    /// Preserve, list and verify shift evidence artifacts.
+    Artifact(artifact::Artifact),
     /// File and read seat cards.
     Card(card::Card),
     /// Exchange messages in a private local room.
@@ -95,6 +98,7 @@ pub(crate) fn dispatch(
             | Command::Unit(_)
             | Command::Rank(_)
             | Command::Duty(_)
+            | Command::Artifact(_)
             | Command::Mail(_)
             | Command::Hook(_)
             | Command::Watch(_)
@@ -129,6 +133,7 @@ pub(crate) fn dispatch(
         Command::Unit(args) => roster::run_unit(&env, &global, args),
         Command::Rank(args) => roster::run_rank(&env, &global, args),
         Command::Duty(args) => duty::run(&env, &global, args),
+        Command::Artifact(args) => artifact::run(&env, &global, args),
         Command::Card(args) => card::run(env, &global, args),
         Command::Mail(args) => mail::run(env, &global, args, queue),
         Command::Hook(args) => {

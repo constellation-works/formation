@@ -135,6 +135,10 @@ fn help_and_roster_output() {
         ("help/duty-check.txt", vec!["duty", "check", "--help"]),
         ("help/duty-list.txt", vec!["duty", "list", "--help"]),
         ("help/duty-show.txt", vec!["duty", "show", "--help"]),
+        ("help/artifact.txt", vec!["artifact", "--help"]),
+        ("help/artifact-add.txt", vec!["artifact", "add", "--help"]),
+        ("help/artifact-list.txt", vec!["artifact", "list", "--help"]),
+        ("help/artifact-show.txt", vec!["artifact", "show", "--help"]),
         ("help/watch.txt", vec!["watch", "--help"]),
         ("help/watch-add.txt", vec!["watch", "add", "--help"]),
         ("help/watch-remove.txt", vec!["watch", "remove", "--help"]),
@@ -446,6 +450,109 @@ fn roster_v2_output() {
         .unwrap();
 }
 
+/// V2 `artifact add` followed by scratch deletion and verified `artifact show --verify --json`:
+/// confirms durable verification, portable machine-readable reference, originating seat metadata
+/// and absence of raw file contents.
+#[test]
+fn artifact_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        home.join("duty.toml"),
+        include_bytes!("../../../examples/duty.toml"),
+    )
+    .unwrap();
+    for (path, mode) in [(home.clone(), 0o700), (home.join("duty.toml"), 0o600)] {
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    }
+    let plan = include_bytes!("../../../examples/plan.json");
+
+    let mut open = root.command(env!("CARGO_BIN_EXE_formation"));
+    open.args([
+        "--cli-version",
+        "2",
+        "group",
+        "add",
+        "--attempt",
+        "opening-artifact-golden",
+        "--scribe-id",
+        "g-23",
+        "--json",
+    ]);
+    let open_out = support::output_with_input(&mut open, root.path(), plan);
+    assert!(open_out.status.success(), "{:?}", open_out.stderr);
+
+    let mut join = root.command(env!("CARGO_BIN_EXE_formation"));
+    join.env("CODEX_THREAD_ID", "golden-artifact-sess").args([
+        "--cli-version",
+        "2",
+        "mail",
+        "join",
+        "orbit-sgt-1",
+        "--group",
+        "g-23",
+        "--json",
+    ]);
+    let join_out = support::output_with_input(&mut join, root.path(), b"");
+    assert!(join_out.status.success(), "{:?}", join_out.stderr);
+
+    let scratch = root.path().join("verification.log");
+    std::fs::write(&scratch, b"GOLDEN_RAW_SENTINEL_DO_NOT_INLINE\n").unwrap();
+
+    let mut add = root.command(env!("CARGO_BIN_EXE_formation"));
+    add.env("CODEX_THREAD_ID", "golden-artifact-sess").args([
+        "--cli-version",
+        "2",
+        "artifact",
+        "add",
+        scratch.to_str().unwrap(),
+        "--group",
+        "g-23",
+        "--visibility",
+        "handoff",
+        "--operation-id",
+        "golden-op-1",
+        "--task",
+        "task-golden",
+        "--revision",
+        "1",
+        "--json",
+    ]);
+    let add_out = support::output_with_input(&mut add, root.path(), b"");
+    assert!(add_out.status.success(), "{:?}", add_out.stderr);
+    assert!(add_out.stderr.is_empty(), "{:?}", add_out.stderr);
+    let added: serde_json::Value = serde_json::from_slice(&add_out.stdout).unwrap();
+    let artifact_id = added["artifact_id"].as_str().unwrap().to_owned();
+
+    std::fs::remove_file(&scratch).unwrap();
+
+    let mut show = root.command(env!("CARGO_BIN_EXE_formation"));
+    show.env("CODEX_THREAD_ID", "golden-artifact-sess").args([
+        "--cli-version",
+        "2",
+        "artifact",
+        "show",
+        &artifact_id,
+        "--group",
+        "g-23",
+        "--verify",
+        "--json",
+    ]);
+    let show_out = support::output_with_input(&mut show, root.path(), b"");
+    assert!(show_out.status.success(), "{:?}", show_out.stderr);
+    assert!(show_out.stderr.is_empty(), "{:?}", show_out.stderr);
+    let text = std::str::from_utf8(&show_out.stdout).unwrap();
+    assert!(
+        !text.contains("GOLDEN_RAW_SENTINEL_DO_NOT_INLINE"),
+        "{text}"
+    );
+    let normalized = redact_timestamps(&text.replace(&artifact_id, "art-<id>"));
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+        .check("output/artifact.json", &normalized)
+        .unwrap();
+}
+
 #[test]
 fn root_help_aliases_and_usage_errors() {
     let expected = run_help(&["--help"]);
@@ -483,13 +590,14 @@ fn root_help_aliases_and_usage_errors() {
 /// `help help` invocation runs here, through the input-free bounded guard; the
 /// overlapping `--help` outputs are not launched again (STD-04 §R31).
 fn root_help_matches_subcommands(captures: &[(&str, String)]) {
-    const COMMANDS: [&str; 18] = [
+    const COMMANDS: [&str; 19] = [
         "group",
         "status",
         "roster",
         "unit",
         "rank",
         "duty",
+        "artifact",
         "card",
         "mail",
         "watch",
@@ -557,9 +665,9 @@ fn capture<'a>(captures: &'a [(&str, String)], name: &str) -> &'a str {
 /// Each shell's script names every top-level command, in the form that shell uses for one.
 #[test]
 fn completions_name_every_command_for_each_shell() {
-    const COMMANDS: [&str; 16] = [
-        "init", "update", "group", "status", "roster", "unit", "rank", "duty", "card", "mail",
-        "hook", "watch", "grant", "house", "rule", "request",
+    const COMMANDS: [&str; 17] = [
+        "init", "update", "group", "status", "roster", "unit", "rank", "duty", "artifact", "card",
+        "mail", "hook", "watch", "grant", "house", "rule", "request",
     ];
     for shell in ["bash", "zsh", "fish"] {
         let result = run(&["completions", shell], &[]);

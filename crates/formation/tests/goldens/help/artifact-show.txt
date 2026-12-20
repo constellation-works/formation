@@ -1,0 +1,30 @@
+Show metadata, originating seat attribution and optional integrity verification by ID
+
+Usage: formation artifact show [OPTIONS] <ARTIFACT_ID>
+
+Arguments:
+  <ARTIFACT_ID>  Immutable artifact identifier
+
+Options:
+      --verify                 Verify readiness, private permissions, byte count and SHA-256 on disk
+      --successor              Cite a handoff artifact from a prior group as an active seat in a distinct successor group
+      --as <SEAT>              Verified sessionless seat name (cannot override or impersonate a bound session)
+      --json                   Print the result as JSON
+      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                   Print help
+
+Reads one artifact by immutable ID from formation.sqlite3 without creating any directory or
+writing events. Raw file contents stay out of summaries and restricted external references are
+always redacted.
+
+With --verify, confirms readiness, private owner-only directory and file permissions, regular-file
+status, byte count and SHA-256 digest on disk. Refuses pending, failed, missing, tampered or
+open-permission artifacts.
+
+Pass --successor from an active joined session in a distinct successor group to read or verify a
+handoff artifact from a prior group without copying or moving bytes.
+
+Examples:
+  formation --cli-version 2 artifact show art-1234 --group g-23 --verify --json
+  formation --cli-version 2 artifact show art-1234 --group g-23 --successor --verify
