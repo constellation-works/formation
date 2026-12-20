@@ -853,6 +853,22 @@ impl Run<'_> {
                     assignment_changed(self.id, seat, "assignment changed during the request");
                 return fail_or_stale(tx, &seat.name, token, rejection, now);
             }
+            if matches!(authority, Authority::Replace { .. })
+                && tx
+                    .seats()
+                    .get(&seat.name)?
+                    .is_some_and(|current| current.session_id.as_ref() == Some(&session))
+            {
+                let rejection = Rejection {
+                    reason: "replacement_not_distinct".to_owned(),
+                    action: format!(
+                        "the {} host reported the session already bound to this seat; a replacement requires a distinct verified successor session",
+                        provider_name(seat)
+                    ),
+                };
+                tx.fail_start(&seat.name, token, &rejection.action, &rejection.reason, now)?;
+                return Ok(ConfirmStep::Failed(rejection));
+            }
             match tx.confirm_start(&ConfirmSeatStart {
                 seat: &seat.name,
                 token,
