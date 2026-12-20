@@ -593,6 +593,9 @@ pub struct HomeBackupManifest {
     /// Ready artifacts present in the backed-up database snapshot, ordered by
     /// `(group_id, artifact_id)`.
     pub artifacts: Vec<BackupArtifactEntry>,
+    /// Imported room recovery trees referenced by this snapshot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub imports: Vec<super::import::ImportManifest>,
 }
 
 /// Verification summary returned after restoring a Formation home from a backup manifest.

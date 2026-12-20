@@ -137,24 +137,23 @@ impl Store {
 
     /// Open one committed snapshot.
     pub fn read(&self) -> Result<Snapshot, Error> {
+        let reader = sqlite::open(&self.root).read().map_err(Failure::from)?;
         Ok(Snapshot {
-            reader: sqlite::open(&self.root).read().map_err(Failure::from)?,
+            reader: crate::repository::SnapshotReader::Room(reader),
         })
     }
 
     /// Open one committed snapshot without creating or updating WAL sidecars.
     pub fn read_strict(&self) -> Result<Snapshot, Error> {
+        let reader = sqlite::open(&self.root)
+            .read_strict()
+            .map_err(Failure::from)?;
         Ok(Snapshot {
-            reader: sqlite::open(&self.root)
-                .read_strict()
-                .map_err(Failure::from)?,
+            reader: crate::repository::SnapshotReader::Room(reader),
         })
     }
 
-    /// Open one committed read-only compatibility snapshot without migrating or modifying it.
-    ///
-    /// Uses `read_strict()` first so no WAL sidecar is created or updated, falling back to
-    /// `read()` only when SQLite reports `WalUnavailable` for an active or uncheckpointed WAL.
+    /// Open one committed read-only compatibility snapshot without migrating it.
     pub fn read_compat(&self) -> Result<Snapshot, Error> {
         let db = sqlite::open(&self.root);
         let reader = match db.read_strict() {
@@ -162,7 +161,9 @@ impl Store {
             Err(cw_sqlite::Error::WalUnavailable { .. }) => db.read().map_err(Failure::from)?,
             Err(error) => return Err(Failure::from(error).into()),
         };
-        Ok(Snapshot { reader })
+        Ok(Snapshot {
+            reader: crate::repository::SnapshotReader::Room(reader),
+        })
     }
 
     /// Commit one legacy room operation atomically; application refusals roll it back.

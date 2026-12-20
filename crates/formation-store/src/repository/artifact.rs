@@ -444,7 +444,11 @@ pub(crate) fn backup_home(
     let backup_snap = backup_store.read()?;
     let info = backup_snap.info()?;
     let ready_artifacts = backup_snap.artifacts().list_ready()?;
+    let imports = super::import::manifests(&backup_snap)?;
     drop(backup_snap);
+    for archive in &imports {
+        super::import::copy_recovery(home_store.root(), destination, archive)?;
+    }
 
     // Hash the backed-up SQLite file after closing all connections to it.
     let db_bytes =
@@ -529,6 +533,7 @@ pub(crate) fn backup_home(
             sha256: db_sha256,
         },
         artifacts: manifest_artifacts,
+        imports,
     };
     let manifest_bytes = serde_json::to_vec_pretty(&manifest).map_err(Failure::ArtifactEncode)?;
     let manifest_path = destination.join(BACKUP_MANIFEST_FILENAME);
@@ -603,6 +608,15 @@ pub(crate) fn restore_home(
     }
     let db_ready = backup_snap.artifacts().list_ready()?;
     let group_count = backup_snap.groups().list()?.len();
+    if super::import::manifests(&backup_snap)? != manifest.imports {
+        return Err(Failure::BackupCorrupt(
+            "imported histories in the database do not match the backup manifest".to_owned(),
+        )
+        .into());
+    }
+    for archive in &manifest.imports {
+        super::import::verify_backup(backup_dir, archive)?;
+    }
     drop(backup_snap);
 
     let verified_files = verify_manifest_against_backup_files(backup_dir, &manifest, &db_ready)?;
@@ -632,6 +646,10 @@ pub(crate) fn restore_home(
         } else {
             verified_restricted_references += 1;
         }
+    }
+
+    for archive in &manifest.imports {
+        super::import::copy_recovery(backup_dir, destination, archive)?;
     }
 
     // Run SQLite integrity check and verify every restored artifact via the public store path.

@@ -114,6 +114,8 @@ stay in place and in the recovery backup. The selected files have historical sea
 when available, with unknown occupants left unknown. The archive grants no routes or
 authority, creates no live seat folders, and never activates old briefs, mute files or holds.
 The original room remains readable. Version 2 group readers show the imported history once.
+Both the recorded room name and the original group ID select the pinned archived view.
+A normal home backup includes the archive and original private files.
 A retry of the same preview and evidence selection returns the original manifest.
 
 

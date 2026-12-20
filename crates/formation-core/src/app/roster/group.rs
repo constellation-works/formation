@@ -542,11 +542,15 @@ fn load_named_group(env: &crate::Env, target: &str, now: i64) -> Result<LoadedGr
         None => None,
     };
 
-    if let (Some(store), Some(snapshot), Some(record)) = (&store, &home, &home_record)
-        && let Some(manifest) = snapshot.import_manifest(&record.id)?
-    {
-        let entry = imported_entry(store, manifest)?;
-        return load_imported(entry, now);
+    if let (Some(store), Some(snapshot)) = (&store, &home) {
+        let archive = if let Some(record) = &home_record {
+            snapshot.import_manifest(&record.id)?
+        } else {
+            snapshot.import_manifest_for_room(target)?
+        };
+        if let Some(manifest) = archive {
+            return load_imported(imported_entry(store, manifest)?, now);
+        }
     }
 
     let (compat, unreadable) = scan_compat_rooms(env)?;

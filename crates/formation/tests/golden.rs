@@ -6414,3 +6414,70 @@ fn group_import_output() {
     Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
         .assert("output/group-import.json", &rendered);
 }
+
+#[test]
+fn imported_singleton_room_alias_reads_the_pinned_archive() {
+    use formation_store::contract::{
+        CloseGroup, GROUP_FORMAT_VERSION, GroupCloseKind, GroupIdentityRequest, OpenGroup,
+    };
+    use formation_store::{GroupId, OpeningAttempt, Store};
+
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    let rooms = home.join("rooms");
+    let id = GroupId::try_new("logical-group").unwrap();
+    let attempt = OpeningAttempt::try_new("alias-fixture").unwrap();
+    let args = OpenGroup {
+        format_version: GROUP_FORMAT_VERSION,
+        opening_attempt: &attempt,
+        identity: GroupIdentityRequest::Local(Some(&id)),
+        title: Some("Pinned historical title"),
+        actor: Some("old-colonel"),
+        reason: "fixture open",
+        at: 10,
+        affected_ids: &[],
+        evidence_refs: &[],
+    };
+    let (source, _) = Store::open_group(&rooms, &home.join("attempts"), &args).unwrap();
+    source
+        .write_group(|tx| {
+            tx.group().close(&CloseGroup {
+                expected_revision: 1,
+                kind: GroupCloseKind::Verified,
+                actor: Some("old-colonel"),
+                reason: "fixture close",
+                successors: &[],
+                at: 20,
+                affected_ids: &[],
+                evidence_refs: &[],
+            })
+        })
+        .unwrap();
+    std::fs::rename(rooms.join("logical-group"), rooms.join("old-directory")).unwrap();
+    let run = |args: &[&str]| {
+        let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+        cmd.args(["--cli-version", "2"]).args(args);
+        let out = support::output_with_input(&mut cmd, root.path(), b"");
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let preview = run(&["group", "import", "old-directory", "--json"]);
+    let digest = preview["fingerprint"].as_str().unwrap();
+    run(&[
+        "group",
+        "import",
+        "old-directory",
+        "--confirm",
+        "--fingerprint",
+        digest,
+        "--json",
+    ]);
+    std::fs::rename(rooms.join("old-directory"), root.path().join("kept-source")).unwrap();
+    let by_id = run(&["group", "show", "logical-group", "--json"]);
+    let by_alias = run(&["group", "show", "old-directory", "--json"]);
+    assert_eq!(by_alias, by_id);
+    assert_eq!(by_alias["title"], "Pinned historical title");
+    assert_eq!(by_alias["source"], "singleton_group");
+    let listing = run(&["group", "list", "--json"]);
+    assert_eq!(listing["groups"].as_array().unwrap().len(), 1);
+}

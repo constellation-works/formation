@@ -73,6 +73,14 @@ impl HomeSnapshot {
         super::import::manifest(&self.reader, self.reader.version(), id)
     }
 
+    /// Get the pinned historical archive for its original source room name.
+    pub fn import_manifest_for_room(
+        &self,
+        room: &str,
+    ) -> Result<Option<crate::contract::import::ImportManifest>, Error> {
+        super::import::manifest_for_room(&self.reader, self.reader.version(), room)
+    }
+
     /// Group records, opening attempts and ID-keyed history visible at this snapshot.
     pub fn groups(&self) -> HomeGroupRead<'_> {
         HomeGroupRead { conn: &self.reader }

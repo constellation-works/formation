@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
-use super::{Snapshot, artifact, scaffold};
+use super::{Snapshot, SnapshotReader, artifact, scaffold};
 use crate::contract::import::{ImportFile, ImportManifest, ImportPreview, ImportRoom};
 use crate::contract::{ArtifactAccess, ArtifactId, GroupId, GroupLifecycle, StoreFormat, rfc3339};
 use crate::driver::sqlite;
@@ -65,6 +65,7 @@ pub(crate) fn run(home: &HomeStore, request: &ImportRoom<'_>) -> Result<ImportMa
     .map_err(Failure::from)?;
     // A closed room refuses normal app writes. This additionally fences a surviving SQLite
     // writer, while keeping the source's schema, records and files on their original paths.
+    sqlite::open(&root).preflight().map_err(Failure::from)?;
     let fence = open_db(&root, true)?;
     fence
         .execute_batch("BEGIN IMMEDIATE")
@@ -235,6 +236,75 @@ pub(crate) fn manifest(
     .transpose()
 }
 
+pub(crate) fn manifest_for_room(
+    connection: &Connection,
+    version: u32,
+    room: &str,
+) -> Result<Option<ImportManifest>, Error> {
+    if !sqlite::has_home_import(version) || !crate::contract::bounded_identifier(room) {
+        return Ok(None);
+    }
+    let raw: Option<String> = connection
+        .query_row(
+            "SELECT group_id FROM group_import WHERE source_room = ?1",
+            [room],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(error::sql)?;
+    raw.map(|id| {
+        let id = GroupId::try_new(id).map_err(|_| refused("invalid historical alias"))?;
+        let manifest = manifest(connection, version, &id)?
+            .ok_or_else(|| refused("historical alias lacks its manifest"))?;
+        if manifest.source.room != room {
+            return Err(refused("historical alias differs from its manifest"));
+        }
+        Ok(manifest)
+    })
+    .transpose()
+}
+
+pub(crate) fn manifests(view: &super::HomeSnapshot) -> Result<Vec<ImportManifest>, Error> {
+    let mut entries = Vec::new();
+    for group in view.groups().list()? {
+        if let Some(manifest) = view.import_manifest(&group.id)? {
+            entries.push(manifest);
+        }
+    }
+    Ok(entries)
+}
+
+pub(crate) fn copy_recovery(
+    source: &Path,
+    destination: &Path,
+    manifest: &ImportManifest,
+) -> Result<(), Error> {
+    verify_backup(source, manifest)?;
+    let from = backup_root(source, &manifest.source.fingerprint)?;
+    let to = backup_root(destination, &manifest.source.fingerprint)?;
+    let private = to.join("private");
+    scaffold::ensure_dir(destination, &private)?;
+    for file in &manifest.source.files {
+        let path = private.join(&file.path);
+        if let Some(parent) = path.parent() {
+            scaffold::ensure_dir(&private, parent)?;
+        }
+        let bytes = read_bytes(&from.join("private").join(&file.path), MAX_FILE)?;
+        if hash(&bytes) != file.sha256 {
+            return Err(refused(
+                "private archive evidence changed during recovery copy",
+            ));
+        }
+        cw_fs::create_new(&path, &bytes).map_err(Failure::from)?;
+    }
+    let archive = read_bytes(&from.join(DB_NAME), MAX_DB)?;
+    if hash(&archive) != manifest.database_sha256 {
+        return Err(refused("archived database changed during recovery copy"));
+    }
+    cw_fs::create_new(&to.join(DB_NAME), &archive).map_err(Failure::from)?;
+    verify_backup(destination, manifest)
+}
+
 pub(crate) fn snapshot(home: &Path, manifest: &ImportManifest) -> Result<Snapshot, Error> {
     let root = backup_root(home, &manifest.source.fingerprint)?;
     if !cw_fs::inspect_dir(&home.join("imports")).map_err(Failure::from)?
@@ -242,12 +312,54 @@ pub(crate) fn snapshot(home: &Path, manifest: &ImportManifest) -> Result<Snapsho
     {
         return Err(refused("historical backup directory is unavailable"));
     }
-    if hash(&read_bytes(&root.join(DB_NAME), MAX_DB)?) != manifest.database_sha256 {
+    let path = root.join(DB_NAME);
+    if hash(&read_bytes(&path, MAX_DB)?) != manifest.database_sha256 {
         return Err(refused(
             "historical backup database failed integrity verification",
         ));
     }
-    Store::open(&root)?.read_compat()
+    let conn = immutable_db(&path)?;
+    let version = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(error::sql)?;
+    if version != manifest.source.schema_version
+        || hash(&read_bytes(&path, MAX_DB)?) != manifest.database_sha256
+    {
+        return Err(refused("historical backup changed during verified open"));
+    }
+    Ok(Snapshot {
+        reader: SnapshotReader::Archive {
+            conn: Box::new(conn),
+            version,
+        },
+    })
+}
+
+fn immutable_db(path: &Path) -> Result<Connection, Error> {
+    let real = scaffold::canonical(path)?;
+    let path = real
+        .to_str()
+        .ok_or_else(|| refused("archive path must be valid UTF-8"))?;
+    let mut uri = String::from("file:");
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/._-".contains(&byte) {
+            uri.push(char::from(byte));
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri.push_str("?mode=ro&immutable=1");
+    let connection = Connection::open_with_flags(
+        uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )
+    .map_err(error::sql)?;
+    connection
+        .execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; BEGIN;")
+        .map_err(error::sql)?;
+    Ok(connection)
 }
 
 pub(crate) fn restore(home: &HomeStore, id: &GroupId, destination: &Path) -> Result<(), Error> {
@@ -300,7 +412,7 @@ fn archived_bytes(db: &Connection, id: &GroupId) -> Result<Vec<u8>, Error> {
     .map_err(error::sql)
 }
 
-fn verify_backup(home: &Path, manifest: &ImportManifest) -> Result<(), Error> {
+pub(crate) fn verify_backup(home: &Path, manifest: &ImportManifest) -> Result<(), Error> {
     let _ = snapshot(home, manifest)?;
     let root = backup_root(home, &manifest.source.fingerprint)?.join("private");
     if inventory(&root)? != manifest.source.files {
@@ -406,8 +518,8 @@ fn stage_backup(home: &Path, parent: &Path, source: &Source, now: i64) -> Result
     scaffold::ensure_dir(parent, &backup)?;
     let backup = scaffold::canonical(&backup)?;
     if cw_fs::inspect_file(&backup.join(DB_NAME)).map_err(Failure::from)? {
-        let imported = database_fingerprint(&backup, now)?;
-        if imported != database_fingerprint(&source.root, now)?
+        let imported = database_fingerprint(&immutable_db(&backup.join(DB_NAME))?, now)?;
+        if imported != database_fingerprint(&Store::open(&source.root)?.read_compat()?.reader, now)?
             || inventory(&backup.join("private"))? != source.preview.files
         {
             return Err(refused("staged backup does not match the frozen preview"));
@@ -420,8 +532,8 @@ fn stage_backup(home: &Path, parent: &Path, source: &Source, now: i64) -> Result
         .execute("VACUUM INTO ?1", [target.to_string_lossy().as_ref()])
         .map_err(error::sql)?;
     scaffold::chmod(&target, 0o600)?;
-    let copied = database_fingerprint(stage.path(), now)?;
-    if copied != database_fingerprint(&source.root, now)? {
+    let copied = database_fingerprint(&immutable_db(&target)?, now)?;
+    if copied != database_fingerprint(&Store::open(&source.root)?.read_compat()?.reader, now)? {
         return Err(refused("backup differs from the committed source snapshot"));
     }
     let private = stage.path().join("private");
@@ -518,11 +630,10 @@ fn inspect(home: &Path, room: &str, now: i64) -> Result<Source, Error> {
         })
         .collect::<Result<Vec<_>, Error>>()?
     };
-    drop(stored);
+    let (db, counts) = database_fingerprint(&stored.reader, now)?;
     if rfc3339(closed_at).is_none() {
         return Err(refused("source has an invalid historical close date"));
     }
-    let (db, counts) = database_fingerprint(&root, now)?;
     let files = inventory(&root)?;
     let state = serde_json::to_vec(&(room, &group, db, &files)).map_err(error::group_encode)?;
     Ok(Source {
@@ -562,9 +673,10 @@ fn open_db(root: &Path, write_lock: bool) -> Result<Connection, Error> {
     Ok(connection)
 }
 
-fn database_fingerprint(root: &Path, now: i64) -> Result<(String, BTreeMap<String, u64>), Error> {
-    let db = open_db(root, false)?;
-    db.execute_batch("BEGIN").map_err(error::sql)?;
+fn database_fingerprint(
+    db: &Connection,
+    now: i64,
+) -> Result<(String, BTreeMap<String, u64>), Error> {
     let integrity: String = db
         .query_row("PRAGMA quick_check", [], |row| row.get(0))
         .map_err(error::sql)?;
@@ -607,10 +719,10 @@ fn database_fingerprint(root: &Path, now: i64) -> Result<(String, BTreeMap<Strin
         {
             return Err(refused("source contains an unsupported table declaration"));
         }
-        check_leases(&db, &name, now)?;
+        check_leases(db, &name, now)?;
         add(&mut digest, name.as_bytes());
         add(&mut digest, schema.as_bytes());
-        counts.insert(name.clone(), hash_table(&db, &name, &mut digest)?);
+        counts.insert(name.clone(), hash_table(db, &name, &mut digest)?);
     }
     Ok((hex(&digest.finalize()), counts))
 }

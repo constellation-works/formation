@@ -117,6 +117,29 @@ fn import_preserves_wal_history_and_selected_original_evidence_across_restore() 
         home.restore_imported_room(&manifest.source.group, &restored)
             .is_err()
     );
+    // A normal full-home backup also keeps the archive and its private recovery tree.
+    let backup = fixture.path().join("home-backup");
+    let backed_up = home.backup_home(&backup, 33)?;
+    assert_eq!(
+        backed_up.imports.as_slice(),
+        std::slice::from_ref(&manifest)
+    );
+    let restored_home = fixture.path().join("restored-home");
+    HomeStore::restore_home(&backup, &restored_home)?;
+    let recovered = HomeStore::open(&restored_home)?;
+    assert_eq!(
+        recovered
+            .imported_room(&manifest)?
+            .closure()?
+            .map(|(at, _)| at),
+        Some(20)
+    );
+    let recovered_room = fixture.path().join("recovered-room");
+    recovered.restore_imported_room(&manifest.source.group, &recovered_room)?;
+    assert_eq!(
+        fs::read(recovered_room.join("seats/old-sgt/mute"))?,
+        b"historical only"
+    );
     Ok(())
 }
 
@@ -187,5 +210,40 @@ fn publish_failure_keeps_the_backup_invisible_and_retry_adopts_one_archive() -> 
     let manifest = home.import_room(&request)?;
     assert_eq!(home.import_room(&request)?, manifest);
     assert_eq!(home.read()?.groups().list()?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn import_refuses_unexpired_leases_and_unsafe_sqlite_companions_before_fencing() -> TestResult {
+    let (fixture, source) = closed_fixture()?;
+    let home = HomeStore::create(fixture.path())?;
+    let preview = HomeStore::preview_room_import(fixture.path(), "old-room", 30)?;
+    let request = ImportRoom {
+        room: "old-room",
+        fingerprint: &preview.fingerprint,
+        evidence: &[],
+        at: 31,
+    };
+    let store = Store::open(&source)?;
+    let (id, _) = store.write(|tx| tx.watch_reader().register("old-sgt", 123, 30, 40))?;
+    assert!(HomeStore::preview_room_import(fixture.path(), "old-room", 32).is_err());
+    store.write(|tx| tx.watch_reader().leave(id, 31))?;
+    let preview = HomeStore::preview_room_import(fixture.path(), "old-room", 32)?;
+    let request = ImportRoom {
+        fingerprint: &preview.fingerprint,
+        ..request
+    };
+    let companion = source.join("inbox.sqlite3-shm");
+    let original = source.join("saved-shm");
+    if companion.is_file() {
+        fs::rename(&companion, &original)?;
+    }
+    let sentinel = fixture.path().join("outside");
+    private_file(&sentinel, b"outside room")?;
+    std::os::unix::fs::symlink(&sentinel, &companion)?;
+    assert!(home.import_room(&request).is_err());
+    assert_eq!(fs::read(&sentinel)?, b"outside room");
+    assert!(fs::symlink_metadata(companion)?.file_type().is_symlink());
+    assert!(!home.db_path().exists());
     Ok(())
 }
