@@ -3047,7 +3047,7 @@ fn validate_pickup_evidence(items: &[String]) -> Result<Vec<String>, Error> {
 
 fn indicates_abandonment(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    // `None` marks a strong clause boundary (`.` `;` `:` `!` `?`).
+    // `None` marks a clause boundary (`.` `;` `:` `!` `?` `,`).
     let mut tokens: Vec<Option<String>> = Vec::new();
     let mut current = String::new();
     for ch in lower.chars() {
@@ -3057,7 +3057,7 @@ fn indicates_abandonment(text: &str) -> bool {
             if !current.is_empty() {
                 tokens.push(Some(std::mem::take(&mut current)));
             }
-            if matches!(ch, '.' | ';' | ':' | '!' | '?') {
+            if matches!(ch, '.' | ';' | ':' | '!' | '?' | ',') {
                 tokens.push(None);
             }
         }
