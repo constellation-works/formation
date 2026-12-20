@@ -4,7 +4,7 @@ summary: How to run a first shift, from the setup it needs to the one line you t
 reader: someone who has installed Formation and has never run a shift
 question: how do I run my first shift?
 created_date: 2026-12-10
-updated_date: 2026-12-19
+updated_date: 2026-12-20
 ---
 
 # Your first shift
@@ -183,7 +183,7 @@ Your words in chat are what count. A message from a seat is a request, never you
 
 ### How to end the shift
 
-Say `formation-complete` in the chief's chat. Only your own words close a shift; a message from another seat cannot. In a captain's chat, the same words close only that unit.
+Say `formation-complete` in the chief's chat. Only your own words close a shift: a seat can relay them with their source, but a message of its own cannot. In a captain's chat, the same words close only that unit.
 
 On close, the sessions stop taking new work and the watches stop. Each captain clears its board and leaves a handoff. The chief lists the open requests so they can carry into the next shift, and asks which of the day's grants you want to keep. The aide closes separately, on your word.
 

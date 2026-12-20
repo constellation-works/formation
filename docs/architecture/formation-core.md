@@ -95,6 +95,7 @@ Public `exec` entry points per subject app:
 | --- | --- |
 | `artifact` | `app::artifact::exec` |
 | `card` | `app::card::exec` |
+| `duty` | `app::duty::exec` |
 | `grant` | `app::grant::exec` |
 | `hook` | `app::hook::exec` |
 | `init` | `app::init::exec` |
