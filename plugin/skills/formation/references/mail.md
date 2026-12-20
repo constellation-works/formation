@@ -69,6 +69,10 @@ unrelated candidate does not prevent using the selected room. They take preceden
 selection. A session keeps the room from its join, and `--as <seat>` still requires a room.
 The active-room scan reads rooms without creating files.
 
+`mail join` from a terminal follows the same default and joins the sole active room. With no active
+room it refuses with `room_required` and says to pass `--room NAME|PATH` to create one; naming the
+room creates it.
+
 Every room already has the reserved `admiral` seat; no session joins it. It has no presence, so `mail who` lists it with its counts and `held` null.
 
 - Never pass `--as admiral` and never join `admiral`: inside an agent session both are refused with `reserved_seat`, and a roster that names the seat fails `roster check`.
