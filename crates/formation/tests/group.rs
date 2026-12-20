@@ -2462,6 +2462,42 @@ fn pickup_and_replacement_honor_effective_roster_assignment_and_refuse_unusable_
     );
     home.unsteer("orbit-lt.reply");
 
+    // A replacement must fail when its verified reply is still the current occupant.
+    home.steer(
+        "orbit-lt.reply",
+        r#"{"session_id":"codex-orbit-lt-1","provider":"codex","model":"terra","effort":"low"}"#,
+    );
+    let unchanged = home.start_as(
+        None,
+        &["--seat", "orbit-lt", "--replace", "--generation", "1"],
+    );
+    let not_replaced = pickup(&unchanged, "orbit-lt");
+    assert_eq!(not_replaced["outcome"], "failed", "{not_replaced}");
+    assert_eq!(not_replaced["reason"], "replacement_not_distinct");
+    assert_eq!(not_replaced["replaced_session"], Value::Null);
+    assert!(
+        not_replaced["action"]
+            .as_str()
+            .unwrap()
+            .contains("distinct verified successor session"),
+        "{not_replaced}"
+    );
+    let id = GroupId::try_new("g-23").unwrap();
+    let snapshot = HomeStore::open(&home.path()).unwrap().read().unwrap();
+    let unchanged_seat = snapshot
+        .group(&id)
+        .unwrap()
+        .seats()
+        .get("orbit-lt")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        unchanged_seat.session_id.as_ref().map(SessionId::as_str),
+        Some("codex-orbit-lt-1")
+    );
+    assert_eq!(unchanged_seat.generation, 1);
+    home.unsteer("orbit-lt.reply");
+
     // Edit again with multiple workspaces and verify replacement honors the primary workspace.
     home.ok(
         &[
@@ -2504,9 +2540,9 @@ fn pickup_and_replacement_honor_effective_roster_assignment_and_refuse_unusable_
     assert_eq!(successor["generation"], 2);
     assert_eq!(successor["replaced_session"], "codex-orbit-lt-1");
     let orbit_starts = home.requests("start", "orbit-lt");
-    assert_eq!(orbit_starts.len(), 3, "{orbit_starts:?}");
+    assert_eq!(orbit_starts.len(), 4, "{orbit_starts:?}");
     assert!(
-        orbit_starts[2].contains("|model=nebula|effort=max|workspace=canon|"),
+        orbit_starts[3].contains("|model=nebula|effort=max|workspace=canon|"),
         "{orbit_starts:?}"
     );
 
@@ -2621,7 +2657,26 @@ fn pickup_and_replacement_honor_effective_roster_assignment_and_refuse_unusable_
         ],
         "effort",
     );
-    assert_eq!(home.requests("start", "orbit-lt").len(), 3);
+    assert_eq!(home.requests("start", "orbit-lt").len(), 4);
+}
+
+#[test]
+fn joined_seat_reconciliation_accepts_its_current_session() {
+    let home = Home::new();
+    home.open_staffed();
+    home.join("orbit-lt", "joined-orbit-lt");
+    home.steer(
+        "orbit-lt.status-reply",
+        r#"{"session_id":"joined-orbit-lt","provider":"codex","model":"sol","effort":"high"}"#,
+    );
+
+    let report = home.start_as(None, &["--seat", "orbit-lt"]);
+    let reconciled = pickup(&report, "orbit-lt");
+    assert_eq!(reconciled["outcome"], "reconciled", "{reconciled}");
+    assert_eq!(reconciled["session_id"], "joined-orbit-lt");
+    assert_eq!(reconciled["generation"], 1);
+    assert_eq!(reconciled["start"], "online");
+    assert!(home.requests("start", "orbit-lt").is_empty());
 }
 
 #[test]
