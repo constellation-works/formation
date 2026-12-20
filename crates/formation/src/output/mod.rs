@@ -9,6 +9,7 @@
     reason = "the one output layer owns stdout, stderr, terminal queries and the format variable"
 )]
 
+mod artifact;
 mod card;
 mod common;
 mod completion;
@@ -24,6 +25,7 @@ mod status;
 mod update;
 mod watch;
 
+pub(crate) use artifact::result as artifact_result;
 pub(crate) use card::result as card_result;
 pub(crate) use common::Mode;
 pub(crate) use common::attached_to_terminal;
