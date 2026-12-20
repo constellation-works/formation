@@ -34,7 +34,7 @@ pub(in crate::app) fn caller(
     }
 }
 
-fn group_caller(
+pub(in crate::app) fn group_caller(
     snapshot: &GroupSnapshot<'_>,
     caller: SeatRef<'_>,
 ) -> Result<Option<String>, Error> {

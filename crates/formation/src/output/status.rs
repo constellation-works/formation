@@ -1,6 +1,6 @@
 //! Status output in text and JSON.
 
-use formation_core::app::status::View;
+use formation_core::app::status::{GroupView, Outcome, View};
 use std::io::{self, Write};
 use std::process::ExitCode;
 use unicode_width::UnicodeWidthStr;
@@ -11,12 +11,13 @@ use super::common::text::{display, display_line, take_width, wrap};
 use super::common::time::{short_time, today};
 
 pub(crate) fn write(
-    result: Result<View, formation_core::Error>,
+    result: Result<Outcome, formation_core::Error>,
     mode: Mode,
     full: bool,
 ) -> ExitCode {
     let view = match result {
-        Ok(view) => view,
+        Ok(Outcome::Room(view)) => view,
+        Ok(Outcome::Group(view)) => return group(&view, mode, full),
         Err(error) => return super::mail_failure(&error, mode),
     };
     if mode == Mode::Json {
@@ -32,6 +33,124 @@ pub(crate) fn write(
         full,
         terminal.color(),
     ))
+}
+
+fn group(view: &GroupView, mode: Mode, full: bool) -> ExitCode {
+    if mode == Mode::Json {
+        return super::common::json::write_json(&serde_json::json!(view));
+    }
+    let terminal = terminal::decide(mode);
+    super::common::stdout_result(render_group(
+        &mut io::stdout().lock(),
+        view,
+        terminal.width(),
+        full,
+    ))
+}
+
+fn render_group(
+    out: &mut impl Write,
+    view: &GroupView,
+    width: Option<usize>,
+    full: bool,
+) -> io::Result<()> {
+    let mut line = |value: &str| {
+        let display = display_line(value);
+        if let Some(width) = width {
+            writeln!(out, "{}", take_width(&display, width))
+        } else {
+            writeln!(out, "{display}")
+        }
+    };
+    line(&format!(
+        "group {} | {} | revision {}",
+        view.group,
+        view.lifecycle.as_str(),
+        view.revision
+    ))?;
+    for platoon in &view.platoons {
+        let current = platoon.mode.map_or("unknown", |mode| mode.as_str());
+        let requested = platoon
+            .requested_mode
+            .map_or(String::new(), |next| format!(" → {}", next.as_str()));
+        let pending = platoon
+            .seats
+            .iter()
+            .filter(|seat| seat.pickup != "online" || seat.replacement_pending)
+            .count();
+        let parent = platoon.reports_to.as_deref().unwrap_or("unassigned");
+        line(&format!(
+            "{}  {current}{requested}  {parent}  {pending} pickup gaps",
+            platoon.id
+        ))?;
+        for seat in platoon.seats.iter().filter(|seat| seat.replacement_pending) {
+            line(&format!(
+                "  {} replacement pending ({})",
+                seat.seat, seat.pickup
+            ))?;
+        }
+    }
+    let count = |total: Option<usize>| {
+        total.map_or_else(|| "unavailable".to_owned(), |value| value.to_string())
+    };
+    line(&format!(
+        "inbox {}  requests {}  watches {}",
+        count(view.inbox.as_ref().map(Vec::len)),
+        count(
+            view.requests
+                .as_ref()
+                .map(|counts| counts.values().map(|(total, _)| total).sum())
+        ),
+        count(view.watches_on),
+    ))?;
+    if let Some(follow_ups) = &view.missed_follow_ups {
+        for item in follow_ups {
+            line(&format!(
+                "follow up  {}  {}  {}s",
+                item.request, item.holder, item.idle_seconds
+            ))?;
+        }
+    }
+    if let Some(reader) = &view.reader {
+        let state = if reader.active.is_some() {
+            "live"
+        } else if reader.stopped {
+            "stopped"
+        } else {
+            "idle"
+        };
+        line(&format!("reader {state}"))?;
+    }
+    if let Some(messages) = &view.recent {
+        for message in messages {
+            let first = message.body.lines().next().unwrap_or("");
+            line(&format!(
+                "recent  #{}  {} → {}  {first}",
+                message.receipt, message.sender, message.recipient
+            ))?;
+            if full {
+                for continuation in message.body.lines().skip(1) {
+                    line(&format!("        {continuation}"))?;
+                }
+            }
+        }
+    }
+    for gap in &view.gaps {
+        line(&format!("gap  {gap}"))?;
+    }
+    if full {
+        for change in &view.changes {
+            let reason = change.reason.as_deref().unwrap_or("");
+            line(&format!(
+                "change {}  {}  {reason}",
+                change.revision, change.kind
+            ))?;
+            for evidence in &change.evidence_refs {
+                line(&format!("        evidence {evidence}"))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn render(

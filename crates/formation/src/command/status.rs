@@ -22,6 +22,9 @@ pub(crate) struct Status {
     /// Number of recent messages to show.
     #[arg(long, default_value_t = 5)]
     recent: usize,
+    /// For a v2 group, show changes after this revision.
+    #[arg(long, value_name = "N")]
+    after_revision: Option<u64>,
     /// Print JSON, overriding $FORMATION_FORMAT.
     #[arg(long)]
     json: bool,
@@ -49,7 +52,11 @@ pub(crate) fn run(env: Env, global: &GlobalOptions, args: Status) -> ExitCode {
         Err(code) => return code,
     };
     let env = env.with_mail_options(target, args.seat);
-    status::exec(&env, args.recent, |result| {
+    let options = status::Options {
+        recent: args.recent,
+        after_revision: args.after_revision,
+    };
+    status::exec(&env, options, |result| {
         crate::output::status(result, mode, args.full)
     })
 }

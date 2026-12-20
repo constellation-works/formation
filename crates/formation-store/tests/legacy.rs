@@ -417,6 +417,7 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
     assert!(snap.transfers().list()?.is_empty());
     let group_snap = snap.group(&g_v1)?;
     assert_eq!(group_snap.record().format_version, GROUP_FORMAT_VERSION);
+    assert!(!group_snap.coordination_available());
     assert_eq!(group_snap.history()?.len(), 1);
     assert!(group_snap.handoff_drafts()?.is_empty());
     assert_eq!(group_snap.handoff_archive()?, None);
