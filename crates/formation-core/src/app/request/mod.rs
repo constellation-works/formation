@@ -7,11 +7,12 @@ mod rule;
 use cw_base::Error;
 use formation_store::Snapshot;
 use formation_store::contract::AuditInput;
+use formation_store::contract::roster::Rank;
 
 use crate::Env;
 use crate::composition::Caller;
 use crate::runtime;
-use crate::runtime::{App, AuditAction, Ctx, RoomAccess};
+use crate::runtime::{App, AuditAction, Ctx, RoomAccess, Target};
 
 pub use formation_store::contract::{
     Request, RequestAdvice, RequestOption, RequestSettlement, RequestState, WorkspaceAuthority,
@@ -169,15 +170,32 @@ impl<'a> App for RequestApp<'a> {
                 change::run(ctx, change, queue).map(|request| Outcome::Record(Box::new(request)))
             }
             Command::Carry(from) => change::carry(ctx, &from).map(Outcome::List),
-            Command::List(filter) => {
-                let snapshot = read_snapshot(ctx)?;
-                list::read(&snapshot, filter).map(Outcome::Listing)
-            }
-            Command::Show(id) => {
-                let snapshot = read_snapshot(ctx)?;
-                let request = rule::require_request(&id, snapshot.requests().get(&id)?)?;
-                Ok(Outcome::Record(Box::new(request)))
-            }
+            Command::List(filter) => match ctx.target()? {
+                Target::Legacy(_) => {
+                    let snapshot = read_snapshot(ctx)?;
+                    list::read(&snapshot, filter).map(Outcome::Listing)
+                }
+                Target::Home(home_group) => {
+                    let home_snap = home_group.home.read()?;
+                    let snapshot = home_snap.group(&home_group.group)?;
+                    validate_group_reader(&snapshot, &home_group.caller)?;
+                    list::read_group(&snapshot, filter).map(Outcome::Listing)
+                }
+            },
+            Command::Show(id) => match ctx.target()? {
+                Target::Legacy(_) => {
+                    let snapshot = read_snapshot(ctx)?;
+                    let request = rule::require_request(&id, snapshot.requests().get(&id)?)?;
+                    Ok(Outcome::Record(Box::new(request)))
+                }
+                Target::Home(home_group) => {
+                    let home_snap = home_group.home.read()?;
+                    let snapshot = home_snap.group(&home_group.group)?;
+                    validate_group_reader(&snapshot, &home_group.caller)?;
+                    let request = rule::require_request(&id, snapshot.requests().get(&id)?)?;
+                    Ok(Outcome::Record(Box::new(request)))
+                }
+            },
         }
     }
 
@@ -268,6 +286,20 @@ fn read_snapshot(ctx: &Ctx<'_>) -> Result<Snapshot, Error> {
         super::grant::find_roster_seat(&roster, name)?;
     }
     Ok(snapshot)
+}
+
+fn validate_group_reader(
+    snapshot: &formation_store::GroupSnapshot<'_>,
+    caller: &Caller,
+) -> Result<(), Error> {
+    let roster = super::grant::require_roster_group_snapshot(snapshot)?;
+    if let Caller::Explicit(name) = caller {
+        if name == Rank::Private.as_str() {
+            return Err(rule::Failure::PrivateNoSeat.into());
+        }
+        super::grant::find_roster_seat(&roster, name)?;
+    }
+    Ok(())
 }
 
 // The shared request-list read, usable within a larger room snapshot.

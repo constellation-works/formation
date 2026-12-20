@@ -3,8 +3,8 @@
 //! Both the pure platoon plan validator and the `rank` / `unit` CLI views read from this catalog.
 //! Staffing model preferences remain external policy and are never hardcoded here.
 
-use formation_store::contract::ADMIRAL;
-use formation_store::contract::roster::{AIDE, GENERAL, PlatoonMode, Rank, UnitKind};
+use formation_store::contract::roster::{AIDE, GENERAL, PlatoonMode, Rank, Role, UnitKind};
+use formation_store::contract::{ADMIRAL, GROUP_FORMAT_VERSION, StoreFormat};
 use serde::Serialize;
 
 /// Minimum member platoons in a company.
@@ -469,6 +469,73 @@ pub struct UnitDefinition {
     pub scope: &'static str,
     /// Additional normative rules for this unit kind.
     pub notes: &'static [&'static str],
+}
+
+/// Behavioral rule generation selected by a stored group's format version.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum GroupVersion {
+    /// Pre-group legacy room (implicit format version 1).
+    #[default]
+    Legacy,
+    /// Platoon-command versioned group (format version 2 and later).
+    Platoon,
+}
+
+impl GroupVersion {
+    /// Classify a stored group format version into legacy room vs platoon-command rules.
+    #[must_use]
+    pub(crate) const fn from_format(version: u32) -> Self {
+        if version >= GROUP_FORMAT_VERSION {
+            Self::Platoon
+        } else {
+            Self::Legacy
+        }
+    }
+
+    /// Classify a store's detected format into legacy room vs platoon-command rules.
+    #[must_use]
+    pub(crate) fn from_store_format(format: &StoreFormat) -> Self {
+        match format {
+            StoreFormat::LegacyRoom { .. } => Self::Legacy,
+            StoreFormat::VersionedGroup(record) => Self::from_format(record.format_version),
+        }
+    }
+
+    /// Classify an optional versioned group record inside a write transaction.
+    #[must_use]
+    pub(crate) fn from_record(record: Option<&formation_store::contract::GroupRecord>) -> Self {
+        match record {
+            Some(record) => Self::from_format(record.format_version),
+            None => Self::Legacy,
+        }
+    }
+
+    /// Operator identity wire name for this group version (`admiral` in v1, `general` in v2).
+    #[must_use]
+    pub(crate) const fn operator(self) -> &'static str {
+        match self {
+            Self::Legacy => ADMIRAL,
+            Self::Platoon => GENERAL,
+        }
+    }
+
+    /// Whether this group uses platoon-command rules (format version 2+).
+    #[must_use]
+    pub(crate) const fn is_platoon(self) -> bool {
+        matches!(self, Self::Platoon)
+    }
+
+    /// Whether `name` is a seat-holding rank in this group version.
+    ///
+    /// In platoon command this admits `colonel`, `major`, `captain`, `lieutenant` and `sergeant`
+    /// only, excluding `general`, `private`, `aide` and legacy-only roles.
+    #[must_use]
+    pub(crate) fn is_seated_rank(self, name: &str) -> bool {
+        match self {
+            Self::Legacy => Role::from_wire(name).is_some(),
+            Self::Platoon => Rank::from_wire(name).is_some_and(|rank| rank_of(rank).has_seat),
+        }
+    }
 }
 
 /// Return every platoon-command rank definition in hierarchy order.

@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-19
+updated_date: 2026-12-20
 status: Accepted
 feature: delegated-authority
 doc_role: design
@@ -197,9 +197,23 @@ Each row is one seat. `reports_to` is that seat's parent in the applied roster: 
 | sentry | `chief` | `chief` | `chief` |
 | specialist | none | refused `request_parent_required` | refused `request_parent_required` |
 | specialist | `chief` | `chief` | `chief` |
+| colonel (v2) | none | `general` | `general` |
+| colonel (v2) | `general` | `general` | `general` |
+| major (v2) | none | `colonel` | refused `request_parent_required` |
+| major (v2) | `colonel` | `colonel` | `colonel` |
+| captain (v2) | none | `colonel` | refused `request_parent_required` |
+| captain (v2) | `colonel` | `colonel` | `colonel` |
+| lieutenant (v2) | none | refused `request_parent_required` | refused `request_parent_required` |
+| lieutenant (v2) | `captain` | `captain` | `captain` |
+| lieutenant (v2) | `colonel` | `colonel` | `colonel` |
+| sergeant (v2) | none | refused `request_parent_required` | refused `request_parent_required` |
+| sergeant (v2) | `lieutenant` | `lieutenant` | `lieutenant` |
+| sergeant (v2) | `colonel` | refused `request_parent_invalid` | refused `request_parent_invalid` |
+| private (v2) | `sergeant` | refused `private_no_seat` | refused `private_no_seat` |
 <!-- request-routing:end -->
 
-- **Refusal codes.** `request_parent_required`: the seat has no `reports_to`. `chief_required`, `chief_ambiguous` and `request_parent_not_chief`: a request the table sends to the chief finds no chief, several chiefs with no explicit parent, or an explicit parent that is not a chief.
+- **Refusal codes.** `request_parent_required`: the seat has no `reports_to`. `chief_required`, `chief_ambiguous` and `request_parent_not_chief`: a request the table sends to the chief finds no chief, several chiefs with no explicit parent, or an explicit parent that is not a chief. In version 2 platoon-command groups, `colonel_required`, `colonel_ambiguous`, `request_parent_not_colonel`, `request_parent_invalid`, `private_no_seat` and `unauthorized_session` enforce the `sergeant → lieutenant → optional captain → colonel → general` and `major → colonel` routes, active generation-bound sessions, and former-parent refusal (`not_authorized`) when a platoon moves out of a company.
+- **Version 2 platoon-command rules.** In version 2 groups (stored in the shared home store under group-scoped transactions), the operator identity is `general` (accepted on `--general` as an alias of `--admiral`). Built-in defaults are `repair` for `sergeant` (or `lieutenant` where no sergeant is staffed), `ship` and `land` for `lieutenant`, and `staffing` for `colonel`; `captain` and `major` hold no catalog defaults and settle only under explicit grants rechecked against current reach, limits and withholds. A company `captain`'s reach is strictly the workspaces of platoons currently reporting to it, so moving a platoon immediately strips former-parent authority even for seat grants. `private` holds no seat, mailbox or grant (`private_no_seat`). Cross-group `request carry` requires explicit named source and destination endpoints (`carry_endpoints_required` / `invalid_transfer`), never carries grants, and reassigns former-parent holders to the destination colonel or `general`. Identical request, receipt, grant or rule IDs in different groups remain isolated per group.
 - **Recovery.** For `request_parent_required`, add the parent's seat name as `reports_to` on the seat in the version 2 or 3 roster. Ask the joined opening chief (the recorded applier while still a chief, otherwise the sole chief) or the admiral from a terminal to apply it with `formation roster apply --room <room> < roster.json`. With several chiefs and no eligible recorded applier, only the admiral from a terminal may apply it. Retry the refused command only after the roster has been applied.
 - **`--settle` is not routed.** An authorized `request open --settle <option>` settles the asker's own question under its effective authority and needs no parent.
 

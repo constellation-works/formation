@@ -576,3 +576,171 @@ fn joined_seat_reopen_returns_the_request_to_the_admiral_inbox() {
         json!([])
     );
 }
+
+#[test]
+fn v2_general_operator_settles_reopens_and_clears_general_mailbox() {
+    use cw_testkit::TempRoot;
+    use formation_store::{GroupId, HomeStore, RosterSeat};
+
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.path().join("formation-home");
+    let group = "g-op";
+
+    let cmd_base = |session: Option<&str>| {
+        let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+        cmd.env("FORMATION_HOME", &home)
+            .env_remove("FORMATION_ROOM")
+            .env_remove("FORMATION_GROUP")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("CODEX_THREAD_ID")
+            .env_remove("ANTIGRAVITY_CONVERSATION_ID");
+        if let Some(session) = session {
+            cmd.env("CODEX_THREAD_ID", session);
+        }
+        cmd
+    };
+
+    let seats = [
+        RosterSeat {
+            name: "0-colonel".to_owned(),
+            role: "colonel".to_owned(),
+            workspace: None,
+            workspaces: Vec::new(),
+            reports_to: Some("general".to_owned()),
+            model: None,
+            effort: None,
+            record: None,
+        },
+        RosterSeat {
+            name: "orbit-lt".to_owned(),
+            role: "lieutenant".to_owned(),
+            workspace: Some("orbit".to_owned()),
+            workspaces: Vec::new(),
+            reports_to: Some("0-colonel".to_owned()),
+            model: None,
+            effort: None,
+            record: None,
+        },
+    ];
+    let run_bounded = |cmd: &mut std::process::Command| {
+        support::SpawnedChild::spawn(cmd).wait_within(std::time::Duration::from_secs(30))
+    };
+
+    for entry in &seats {
+        let mut cmd = cmd_base(Some(&format!("sess-{}", entry.name)));
+        cmd.args([
+            "--cli-version",
+            "2",
+            "mail",
+            "join",
+            &entry.name,
+            "--group",
+            group,
+        ]);
+        let out = run_bounded(&mut cmd);
+        assert!(out.status.success(), "{out:?}");
+    }
+    let gid = GroupId::try_new(group).unwrap();
+    HomeStore::open(&home)
+        .unwrap()
+        .write_group(&gid, |tx| {
+            tx.roster()
+                .apply_seats(&seats, 1, Some("0-colonel"), Some(2))
+        })
+        .unwrap();
+
+    // Lieutenant opens a request; colonel passes it to `general`.
+    let opened: Value = {
+        let mut cmd = cmd_base(Some("sess-orbit-lt"));
+        cmd.args(["request", "--group", group, "--json"])
+            .args(OPEN_REQUEST);
+        let out = run_bounded(&mut cmd);
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let id = opened["id"].as_str().unwrap().to_owned();
+    let passed: Value = {
+        let mut cmd = cmd_base(Some("sess-0-colonel"));
+        cmd.args([
+            "request",
+            "--group",
+            group,
+            "--json",
+            "pass",
+            &id,
+            "--recommend",
+            "a",
+        ]);
+        let out = run_bounded(&mut cmd);
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    assert_eq!(passed["holder"], "general");
+    assert_eq!(passed["holder_kind"], "general");
+
+    // Waiting list and general inbox both show the escalated request.
+    let waiting = json_of(&support::on_terminal({
+        let mut cmd = cmd_base(None);
+        cmd.args([
+            "request",
+            "--group",
+            group,
+            "--json",
+            "list",
+            "--waiting",
+            "general",
+        ]);
+        cmd
+    }));
+    assert_eq!(waiting.as_array().unwrap().len(), 1);
+    assert_eq!(waiting[0]["id"], id);
+
+    let inbox_before = json_of(&support::on_terminal({
+        let mut cmd = cmd_base(None);
+        cmd.args(["mail", "inbox", "--group", group, "--json"]);
+        cmd
+    }));
+    assert_eq!(inbox_before["messages"].as_array().unwrap().len(), 1);
+
+    // Colonel records an operator decision using `--general` alias, clearing general's inbox.
+    let settled: Value = {
+        let mut cmd = cmd_base(Some("sess-0-colonel"));
+        cmd.args([
+            "request",
+            "--group",
+            group,
+            "--json",
+            "settle",
+            &id,
+            "--option",
+            "a",
+            "--general",
+            "--source",
+            "operator chat",
+        ]);
+        let out = run_bounded(&mut cmd);
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    assert_eq!(settled["state"], "settled");
+    assert_eq!(settled["settlement"]["seat"], "general");
+    assert_eq!(settled["settlement"]["entered_by"], "0-colonel");
+    assert_eq!(settled["settlement"]["source"], "operator chat");
+
+    let inbox_after_settle = json_of(&support::on_terminal({
+        let mut cmd = cmd_base(None);
+        cmd.args(["mail", "inbox", "--group", group, "--json"]);
+        cmd
+    }));
+    assert_eq!(inbox_after_settle["messages"], json!([]));
+
+    // General reopens from a terminal, returning the request to `general`.
+    let reopened = json_of(&support::on_terminal({
+        let mut cmd = cmd_base(None);
+        cmd.args(["request", "--group", group, "--json", "reopen", &id]);
+        cmd
+    }));
+    assert_eq!(reopened["state"], "open");
+    assert_eq!(reopened["holder"], "general");
+    assert_eq!(reopened["holder_kind"], "general");
+}

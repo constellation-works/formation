@@ -47,12 +47,14 @@ pub use message::{DeliveryState, LogMessage, Mailbox, Message, SentMessage, Thre
 pub use request::{
     Request, RequestAdvice, RequestOption, RequestSettlement, RequestState, WorkspaceAuthority,
 };
+pub use roster::GENERAL;
 pub use rule::{HouseSubject, NewRule, RuleLifetime, RuleOrigin, RuleRecord};
 pub use watch::{
     NewWatch, WatchEntry, WatchHandover, WatchLeaseStatus, WatchParticipant, WatchRole, WatchState,
 };
 
-/// The reserved seat of the operator, present in every room and joined by no session.
+/// The reserved seat of the operator in legacy rooms, present in every room and joined by no
+/// session.
 pub const ADMIRAL: &str = "admiral";
 
 /// Longest identifier, in bytes, that [`bounded_identifier`] accepts.

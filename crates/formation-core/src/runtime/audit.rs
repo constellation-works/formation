@@ -1,8 +1,9 @@
 //! Fail-open audit guard owned by the runtime.
 
 use cw_base::Error;
-use formation_store::contract::ADMIRAL;
-use formation_store::contract::{AuditEvent, AuditInput, AuditStatus, HookProvider};
+use formation_store::contract::{
+    ADMIRAL, AuditEvent, AuditInput, AuditStatus, GENERAL, HookProvider,
+};
 use formation_store::{GroupId, GroupTx, HomeStore, Store, Tx};
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -191,15 +192,27 @@ pub(crate) fn record_transaction(
 }
 
 fn event(ctx: &Ctx<'_>, action: AuditAction, at: OffsetDateTime) -> AuditEvent {
-    let admiral = ctx
+    let operator = if ctx
+        .home_group
+        .as_ref()
+        .is_some_and(|group| matches!(group.caller, Caller::Admiral))
+    {
+        Some(GENERAL.to_owned())
+    } else if ctx
         .mail
         .as_ref()
-        .is_some_and(|mail| matches!(mail.caller, Caller::Admiral));
+        .is_some_and(|mail| matches!(mail.caller, Caller::Admiral))
+    {
+        Some(ADMIRAL.to_owned())
+    } else {
+        None
+    };
+    let terminal = operator.is_some();
     AuditEvent {
         at,
         actor: ctx.actor.map(str::to_owned),
-        caller: admiral.then(|| ADMIRAL.to_owned()),
-        terminal: admiral,
+        caller: operator,
+        terminal,
         command: action.command.into(),
         inputs: Some(action.inputs),
         status: AuditStatus::Failure,

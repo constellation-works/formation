@@ -80,6 +80,23 @@ impl GroupSeatsRead<'_> {
             .map_err(error::sql)
     }
 
+    /// Whether an active (non-retired) seat with this name exists in this group.
+    pub fn contains_active(&self, name: &str) -> Result<bool, Error> {
+        if !self.available {
+            return Ok(false);
+        }
+        self.conn
+            .query_row(
+                "SELECT EXISTS (
+                    SELECT 1 FROM group_seat
+                     WHERE group_id = ?1 AND name = ?2 AND retired_at IS NULL
+                 )",
+                params![self.group_id.as_str(), name],
+                |row| row.get(0),
+            )
+            .map_err(error::sql)
+    }
+
     /// Look up the active seat currently bound to `session` inside this group.
     pub fn by_session(&self, session: &SessionId) -> Result<Option<String>, Error> {
         if !self.available {
@@ -667,6 +684,59 @@ impl GroupSeats<'_> {
             )
             .optional()
             .map_err(error::sql)
+    }
+
+    /// Unix seconds when an active (non-retired) seat in this group last renewed presence, or
+    /// `None` if absent or retired.
+    pub fn active_seen(&self, name: &str) -> Result<Option<i64>, Error> {
+        self.conn
+            .query_row(
+                "SELECT seen FROM group_seat
+                  WHERE group_id = ?1 AND name = ?2 AND retired_at IS NULL",
+                params![self.group_id.as_str(), name],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(error::sql)
+    }
+
+    /// All active (non-retired) seat names recorded in this group, ordered alphabetically.
+    pub fn all_active_names(&self) -> Result<Vec<String>, Error> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT name FROM group_seat
+                  WHERE group_id = ?1 AND retired_at IS NULL
+                  ORDER BY name ASC",
+            )
+            .map_err(error::sql)?;
+        stmt.query_map([self.group_id.as_str()], |row| row.get(0))
+            .map_err(error::sql)?
+            .collect::<Result<_, _>>()
+            .map_err(error::sql)
+    }
+
+    /// Up to `limit` active (non-retired) seat names in this group, ordered alphabetically.
+    pub fn active_names(&self, limit: usize) -> Result<Vec<String>, Error> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT name FROM group_seat
+                  WHERE group_id = ?1 AND retired_at IS NULL
+                  ORDER BY name ASC
+                  LIMIT ?2",
+            )
+            .map_err(error::sql)?;
+        stmt.query_map(
+            params![
+                self.group_id.as_str(),
+                i64::try_from(limit).unwrap_or(i64::MAX),
+            ],
+            |row| row.get(0),
+        )
+        .map_err(error::sql)?
+        .collect::<Result<_, _>>()
+        .map_err(error::sql)
     }
 
     /// All seat names recorded in this group, ordered alphabetically.

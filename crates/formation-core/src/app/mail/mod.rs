@@ -11,21 +11,15 @@ mod thread;
 pub(crate) mod who;
 
 use cw_base::{Error, Kind};
-use formation_store::SessionId;
-use formation_store::Store;
-use formation_store::Tx;
-use formation_store::contract::ADMIRAL;
-use formation_store::contract::AuditInput;
+use formation_store::contract::{ADMIRAL, AuditInput, GENERAL};
+use formation_store::{GroupTx, SessionId, Store, Tx};
 use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::Env;
 use crate::composition::Caller;
 use crate::runtime;
-use crate::runtime::App;
-use crate::runtime::AuditAction;
-use crate::runtime::Ctx;
-use crate::runtime::RoomAccess;
+use crate::runtime::{App, AuditAction, Ctx, RoomAccess, Target};
 
 pub use formation_store::contract::{LogMessage, Message, SentMessage};
 
@@ -303,58 +297,93 @@ impl<'a> App for Mail<'a> {
             return Ok(outcome);
         }
 
-        let mail = ctx.mail()?;
-
-        let seat = match &mail.caller {
-            Caller::Admiral => SeatRef::Admiral,
-            Caller::Explicit(name) => SeatRef::Name(name),
-            Caller::Session(session) => SeatRef::Session(session),
-            Caller::None => {
-                return Err(refused(
-                    "seat_required",
-                    "seat required: pass --as <seat> or join this room from your session",
-                ));
-            }
-            Caller::Join { .. } => {
-                return Err(Error::new(
-                    Kind::Internal,
-                    "missing_context",
-                    std::io::Error::other("seat context unavailable"),
-                ));
-            }
-        };
-
-        match cmd {
-            Command::Join(_) => Err(Error::new(
-                Kind::Internal,
-                "missing_context",
-                std::io::Error::other("join already handled"),
-            )),
-            Command::Who => who::run(&mail.store, seat, now),
-            Command::Send {
-                to,
-                id,
-                body,
-                reply_to,
-                queue,
-            } => {
-                let draft = send::Draft {
-                    to: &to,
-                    id,
-                    body: &body,
-                    reply_to,
-                };
-                let (outcome, inserted) = send::commit(&mail.store, seat, now, draft)?;
-                if inserted {
-                    super::wake::after_commit(ctx, &to, queue);
+        match ctx.target()? {
+            Target::Legacy(mail) => {
+                let seat = caller_to_seat_ref(&mail.caller)?;
+                match cmd {
+                    Command::Join(_) => Err(Error::new(
+                        Kind::Internal,
+                        "missing_context",
+                        std::io::Error::other("join already handled"),
+                    )),
+                    Command::Who => who::run(&mail.store, seat, now),
+                    Command::Send {
+                        to,
+                        id,
+                        body,
+                        reply_to,
+                        queue,
+                    } => {
+                        let draft = send::Draft {
+                            to: &to,
+                            id,
+                            body: &body,
+                            reply_to,
+                        };
+                        let (outcome, inserted) = send::commit(&mail.store, seat, now, draft)?;
+                        if inserted {
+                            super::wake::after_commit(ctx, &to, queue);
+                        }
+                        Ok(outcome)
+                    }
+                    Command::Inbox(wait) => inbox::run(ctx, &mail.store, seat, wait),
+                    Command::Sent(limit) => sent::run(&mail.store, seat, limit),
+                    Command::Log(options) => log::run(&mail.store, seat, options),
+                    Command::Show(receipt) => log::show(&mail.store, seat, receipt),
+                    Command::Ack(receipt) => ack::run(&mail.store, seat, now, receipt),
                 }
-                Ok(outcome)
             }
-            Command::Inbox(wait) => inbox::run(ctx, &mail.store, seat, wait),
-            Command::Sent(limit) => sent::run(&mail.store, seat, limit),
-            Command::Log(options) => log::run(&mail.store, seat, options),
-            Command::Show(receipt) => log::show(&mail.store, seat, receipt),
-            Command::Ack(receipt) => ack::run(&mail.store, seat, now, receipt),
+            Target::Home(home_group) => {
+                let seat = caller_to_seat_ref(&home_group.caller)?;
+                match cmd {
+                    Command::Join(_) => Err(Error::new(
+                        Kind::Internal,
+                        "missing_context",
+                        std::io::Error::other("join already handled"),
+                    )),
+                    Command::Who => who::run_group(&home_group.home, &home_group.group, seat, now),
+                    Command::Send {
+                        to,
+                        id,
+                        body,
+                        reply_to,
+                        queue,
+                    } => {
+                        let draft = send::Draft {
+                            to: &to,
+                            id,
+                            body: &body,
+                            reply_to,
+                        };
+                        let (outcome, inserted) = send::commit_group(
+                            &home_group.home,
+                            &home_group.group,
+                            seat,
+                            now,
+                            draft,
+                        )?;
+                        if inserted && to != GENERAL {
+                            super::wake::after_commit(ctx, &to, queue);
+                        }
+                        Ok(outcome)
+                    }
+                    Command::Inbox(wait) => {
+                        inbox::run_group(ctx, &home_group.home, &home_group.group, seat, wait)
+                    }
+                    Command::Sent(limit) => {
+                        sent::run_group(&home_group.home, &home_group.group, seat, limit)
+                    }
+                    Command::Log(options) => {
+                        log::run_group(&home_group.home, &home_group.group, seat, options)
+                    }
+                    Command::Show(receipt) => {
+                        log::show_group(&home_group.home, &home_group.group, seat, receipt)
+                    }
+                    Command::Ack(receipt) => {
+                        ack::run_group(&home_group.home, &home_group.group, seat, now, receipt)
+                    }
+                }
+            }
         }
     }
 
@@ -382,6 +411,23 @@ fn refused(code: &'static str, message: impl Into<String>) -> Error {
     Error::new(Kind::Refused, code, Refusal(message.into()))
 }
 
+fn caller_to_seat_ref(caller: &Caller) -> Result<SeatRef<'_>, Error> {
+    match caller {
+        Caller::Admiral => Ok(SeatRef::Admiral),
+        Caller::Explicit(name) => Ok(SeatRef::Name(name)),
+        Caller::Session(session) => Ok(SeatRef::Session(session)),
+        Caller::None => Err(refused(
+            "seat_required",
+            "seat required: pass --as <seat> or join this room from your session",
+        )),
+        Caller::Join { .. } => Err(Error::new(
+            Kind::Internal,
+            "missing_context",
+            std::io::Error::other("seat context unavailable"),
+        )),
+    }
+}
+
 /// Resolve the caller's seat and renew its presence. The admiral's seat has no presence.
 fn touch(tx: &Tx<'_>, caller: SeatRef<'_>, now: i64) -> Result<String, Error> {
     match caller {
@@ -402,6 +448,56 @@ fn touch(tx: &Tx<'_>, caller: SeatRef<'_>, now: i64) -> Result<String, Error> {
                 "seat required: pass --as <seat> or join this room from your session",
             )
         }),
+    }
+}
+
+/// Resolve the caller's active seat inside a versioned group transaction and renew its presence.
+fn touch_group(tx: &GroupTx<'_>, caller: SeatRef<'_>, now: i64) -> Result<String, Error> {
+    touch_group_with_generation(tx, caller, now).map(|(seat, _)| seat)
+}
+
+/// Resolve the caller's active seat and verified occupant generation inside a versioned group.
+fn touch_group_with_generation(
+    tx: &GroupTx<'_>,
+    caller: SeatRef<'_>,
+    now: i64,
+) -> Result<(String, Option<u64>), Error> {
+    match caller {
+        SeatRef::Admiral => Ok((GENERAL.to_owned(), None)),
+        SeatRef::Name(name) => {
+            if tx.seats().touch(name, now)? {
+                Ok((name.to_owned(), None))
+            } else {
+                Err(refused(
+                    "unknown_seat",
+                    "seat is not an active seat in this group; run `formation mail join` first",
+                ))
+            }
+        }
+        SeatRef::Session(session) => {
+            let Some(seat) = tx.seats().by_session(session)? else {
+                return Err(refused(
+                    "unauthorized_session",
+                    "session is not bound to an active seat in this group",
+                ));
+            };
+            let Some(state) = tx.seats().get(&seat)? else {
+                return Err(refused(
+                    "unauthorized_session",
+                    "session is not bound to an active seat in this group",
+                ));
+            };
+            if !tx
+                .seats()
+                .touch_session_for_generation(&seat, state.generation, session, now)?
+            {
+                return Err(refused(
+                    "unauthorized_session",
+                    "session is not bound to an active seat in this group",
+                ));
+            }
+            Ok((seat, Some(state.generation)))
+        }
     }
 }
 

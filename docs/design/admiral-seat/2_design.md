@@ -2,7 +2,7 @@
 title: Formation — Admiral seat design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-19
+updated_date: 2026-12-20
 status: Accepted
 feature: admiral-seat
 doc_role: design
@@ -75,6 +75,7 @@ No rule of that scope changes. The chief holds every request first, and only the
 - `--as` keeps working everywhere, so every existing call and script behaves as before.
 - A script with no terminal is still refused without `--as`. It does not become the admiral.
 - An older room file upgrades in place by an append-only schema step.
+- **Version 2 platoon-command groups.** In version 2 home-store groups, the reserved operator identity is `general` (not `admiral`): `mail who` lists `general` with `held: null`, terminal calls audit as `general`, and `--as general` or `mail join general` inside a session refuses with `reserved_seat`. Only the `colonel` initiates mail or escalates requests to `general`; any other seat is refused with `general_via_colonel` unless replying with `--re <receipt>` directly to a non-request message sent by `general` to that seat in the same group. Direct answers never bypass the sole request escalation route, and receipts are strictly scoped per group.
 
 ### Passed over
 

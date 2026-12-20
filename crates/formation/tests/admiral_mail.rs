@@ -724,3 +724,191 @@ fn a_room_from_the_current_release_lists_the_admiral_once_opened() {
         .collect();
     assert_eq!(row, ["admiral", "-", "-", "0", "0"]);
 }
+
+#[test]
+fn v2_group_mail_uses_general_operator_mailbox_and_enforces_direct_answer_rule() {
+    use cw_testkit::TempRoot;
+    use formation_store::{GroupId, HomeStore, RosterSeat};
+
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.path().join("formation-home");
+    let group = "g-mail";
+
+    let cmd_base = |session: Option<&str>| {
+        let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+        cmd.env("FORMATION_HOME", &home)
+            .env_remove("FORMATION_ROOM")
+            .env_remove("FORMATION_GROUP")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("CODEX_THREAD_ID")
+            .env_remove("ANTIGRAVITY_CONVERSATION_ID");
+        if let Some(session) = session {
+            cmd.env("CODEX_THREAD_ID", session);
+        }
+        cmd
+    };
+
+    let seats = [
+        RosterSeat {
+            name: "0-colonel".to_owned(),
+            role: "colonel".to_owned(),
+            workspace: None,
+            workspaces: Vec::new(),
+            reports_to: Some("general".to_owned()),
+            model: None,
+            effort: None,
+            record: None,
+        },
+        RosterSeat {
+            name: "orbit-lt".to_owned(),
+            role: "lieutenant".to_owned(),
+            workspace: Some("orbit".to_owned()),
+            workspaces: Vec::new(),
+            reports_to: Some("0-colonel".to_owned()),
+            model: None,
+            effort: None,
+            record: None,
+        },
+    ];
+    let run_bounded = |cmd: &mut std::process::Command| {
+        support::SpawnedChild::spawn(cmd).wait_within(Duration::from_secs(30))
+    };
+
+    for entry in &seats {
+        let mut cmd = cmd_base(Some(&format!("sess-{}", entry.name)));
+        cmd.args([
+            "--cli-version",
+            "2",
+            "mail",
+            "join",
+            &entry.name,
+            "--group",
+            group,
+        ]);
+        let out = run_bounded(&mut cmd);
+        assert!(out.status.success(), "{out:?}");
+    }
+    let gid = GroupId::try_new(group).unwrap();
+    HomeStore::open(&home)
+        .unwrap()
+        .write_group(&gid, |tx| {
+            tx.roster()
+                .apply_seats(&seats, 1, Some("0-colonel"), Some(2))
+        })
+        .unwrap();
+
+    // `mail who` lists `general` (not `admiral`) with `held: null`.
+    let who: Value = {
+        let mut cmd = cmd_base(Some("sess-0-colonel"));
+        cmd.args(["mail", "who", "--group", group, "--json"]);
+        let out = run_bounded(&mut cmd);
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let rows = who["seats"].as_array().unwrap();
+    let gen_row = rows.iter().find(|row| row["name"] == "general").unwrap();
+    assert_eq!(gen_row["held"], Value::Null);
+    assert!(!rows.iter().any(|row| row["name"] == "admiral"));
+
+    // Colonel mails `general`; terminal reads and acknowledges it.
+    let col_sent: Value = {
+        let mut cmd = cmd_base(Some("sess-0-colonel"));
+        cmd.args([
+            "mail",
+            "send",
+            "general",
+            "--group",
+            group,
+            "--id",
+            "col-1",
+            "--body",
+            "Shift summary.",
+            "--json",
+        ]);
+        let out = run_bounded(&mut cmd);
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let receipt = col_sent["receipt"].to_string();
+    let ack = json_of(&support::on_terminal({
+        let mut cmd = cmd_base(None);
+        cmd.args(["mail", "ack", &receipt, "--group", group, "--json"]);
+        cmd
+    }));
+    assert_eq!(ack["acknowledged"], col_sent["receipt"]);
+
+    // Lieutenant cannot initiate mail to `general`, nor impersonate `general` via `--as`.
+    let mut lt_init_cmd = cmd_base(Some("sess-orbit-lt"));
+    lt_init_cmd.args([
+        "mail",
+        "send",
+        "general",
+        "--group",
+        group,
+        "--id",
+        "lt-init",
+        "--body",
+        "Bypassing colonel",
+        "--json",
+    ]);
+    let lt_init = run_bounded(&mut lt_init_cmd);
+    refused(&lt_init, "general_via_colonel");
+
+    let mut lt_impersonate_cmd = cmd_base(Some("sess-orbit-lt"));
+    lt_impersonate_cmd.args([
+        "mail", "inbox", "--group", group, "--as", "general", "--json",
+    ]);
+    let lt_impersonate = run_bounded(&mut lt_impersonate_cmd);
+    refused(&lt_impersonate, "reserved_seat");
+
+    // General asks orbit-lt directly; orbit-lt answers in place with `--re`,
+    // and `mail log` sees the thread.
+    let question = json_of(&support::on_terminal({
+        let mut cmd = cmd_base(None);
+        cmd.args([
+            "mail",
+            "send",
+            "orbit-lt",
+            "--group",
+            group,
+            "--id",
+            "gen-q",
+            "--body",
+            "Is the build green?",
+            "--json",
+        ]);
+        cmd
+    }));
+    let q_receipt = question["receipt"].to_string();
+    let mut ans_cmd = cmd_base(Some("sess-orbit-lt"));
+    ans_cmd.args([
+        "mail",
+        "send",
+        "general",
+        "--group",
+        group,
+        "--re",
+        &q_receipt,
+        "--id",
+        "lt-ans",
+        "--body",
+        "Yes, green on latest main.",
+        "--json",
+    ]);
+    let ans = run_bounded(&mut ans_cmd);
+    assert!(ans.status.success(), "{ans:?}");
+
+    let log = json_of(&support::on_terminal({
+        let mut cmd = cmd_base(None);
+        cmd.args(["mail", "log", "--group", group, "--threads", "--json"]);
+        cmd
+    }));
+    assert!(
+        log["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|thread| thread["count"] == 2),
+        "{log}"
+    );
+}

@@ -66,9 +66,14 @@ fn centralized_target_resolution_covers_explicit_env_session_and_sole_terminal()
     // OptionalSeat (used by `roster show`) and OptionalMember both resolve the sole active
     // terminal group with zero writes.
     let terminal_env = test_env(&home, None, None, None, None, true, false);
-    assert_eq!(compose_optional_seat(&terminal_env).unwrap().room, "trial");
     assert_eq!(
-        compose_optional_member(&terminal_env).unwrap().room,
+        compose_optional_seat(&terminal_env).unwrap().target_name(),
+        "trial"
+    );
+    assert_eq!(
+        compose_optional_member(&terminal_env)
+            .unwrap()
+            .target_name(),
         "trial"
     );
 
@@ -80,7 +85,10 @@ fn centralized_target_resolution_covers_explicit_env_session_and_sole_terminal()
 
     // FORMATION_GROUP resolves cleanly; FORMATION_GROUP + FORMATION_ROOM refuses without writes.
     let group_env = test_env(&home, None, Some("trial"), None, None, false, true);
-    assert_eq!(compose_optional_member(&group_env).unwrap().room, "trial");
+    assert_eq!(
+        compose_optional_member(&group_env).unwrap().target_name(),
+        "trial"
+    );
     assert!(!group_env.uses_legacy_room_env());
 
     let conflict_env = test_env(&home, None, Some("trial"), Some("trial"), None, true, true);
@@ -100,7 +108,9 @@ fn centralized_target_resolution_covers_explicit_env_session_and_sole_terminal()
     );
     assert!(!override_env.has_conflicting_group_env());
     assert_eq!(
-        compose_optional_member(&override_env).unwrap().room,
+        compose_optional_member(&override_env)
+            .unwrap()
+            .target_name(),
         "trial"
     );
 

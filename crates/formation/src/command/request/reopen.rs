@@ -14,7 +14,7 @@ pub(super) struct Reopen {
     #[arg(value_name = "REQUEST")]
     id: String,
     /// Record the admiral's action from a joined seat (not needed at a terminal).
-    #[arg(long)]
+    #[arg(long, alias = "general")]
     admiral: bool,
     /// Room name or directory path.
     #[arg(value_name = "ROOM", conflicts_with = "room")]

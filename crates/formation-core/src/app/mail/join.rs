@@ -73,6 +73,7 @@ pub(super) fn run_home(
     actor: Option<&str>,
     now: i64,
 ) -> Result<Outcome, Error> {
+    super::rule::unreserved_group(&name)?;
     let attempt = OpeningAttempt::try_new(format!("mail-join-{group}")).map_err(|_| {
         Error::new(
             Kind::Internal,

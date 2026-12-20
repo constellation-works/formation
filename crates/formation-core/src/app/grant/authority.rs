@@ -1,12 +1,13 @@
 //! The room's authority view: who settles each class, grouped by one axis.
 
 use cw_base::Error;
+use formation_store::RosterSeat;
 use formation_store::contract::{GrantEffect, GrantOrigin, GrantRecord};
-use formation_store::{Role, RosterSeat};
 use std::collections::BTreeSet;
 
 use super::catalog::ClassSpec;
 use super::rule::{self, ALL_WORKSPACES, EffectiveEntry, EffectiveSeat};
+use crate::app::roster::catalog::GroupVersion;
 
 /// The axis an authority view groups its lines by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,8 +112,9 @@ pub struct AuthorityList {
     pub groups: Vec<AuthorityGroup>,
 }
 
-/// Build the authority view over the applied roster.
-pub(super) fn authority_list(
+/// Build the authority view over the applied roster under `version`.
+pub(super) fn authority_list_for(
+    version: GroupVersion,
     roster: &[RosterSeat],
     grants: &[GrantRecord],
     classes: &[ClassSpec<'_>],
@@ -125,11 +127,15 @@ pub(super) fn authority_list(
         rule::validate_workspace(workspace)?;
     }
     if let Some(rank) = query.rank.as_deref()
-        && Role::from_wire(rank).is_none()
+        && !version.is_seated_rank(rank)
     {
+        let hint = match version {
+            GroupVersion::Legacy => "try chief, captain or sergeant",
+            GroupVersion::Platoon => "try colonel, major, captain, lieutenant or sergeant",
+        };
         return Err(rule::refused(
             "unknown_rank",
-            format!("`{rank}` is not a known rank; try chief, captain or sergeant"),
+            format!("`{rank}` is not a known rank; {hint}"),
         ));
     }
     if let Some(seat) = query.seat.as_deref() {
@@ -161,7 +167,7 @@ pub(super) fn authority_list(
                 default_holder: classes
                     .iter()
                     .find(|spec| spec.name == name)
-                    .map(|spec| spec.default_holder.label()),
+                    .map(|spec| spec.default_holder.label_for(version)),
                 lines: Vec::new(),
             });
         }
@@ -173,9 +179,10 @@ pub(super) fn authority_list(
         {
             continue;
         }
-        let effective = rule::effective_for_seat(seat, roster, grants, classes);
-        let mut entries =
-            resolve_in_workspace(&query, seat, roster, grants, classes, &order, effective);
+        let effective = rule::effective_for_seat_for(version, seat, roster, grants, classes);
+        let mut entries = resolve_in_workspace(
+            version, &query, seat, roster, grants, classes, &order, effective,
+        );
         entries.sort_by_key(|entry| {
             order
                 .iter()
@@ -201,7 +208,7 @@ pub(super) fn authority_list(
                         classes
                             .iter()
                             .find(|spec| spec.name == key)
-                            .map(|spec| spec.default_holder.label())
+                            .map(|spec| spec.default_holder.label_for(version))
                     })
                     .flatten();
                 groups.push(AuthorityGroup {
@@ -242,7 +249,9 @@ pub(super) fn authority_list(
 /// Filtering by `all` evaluates the same way: a staffed seat's seat-targeted `all` grants and
 /// withholds match there, as `grant check --workspace all` reports, while its defaults and rank
 /// grants stay confined to its own workspace. Without a workspace filter every row stays.
+#[allow(clippy::too_many_arguments)]
 fn resolve_in_workspace(
+    version: GroupVersion,
     query: &ListQuery,
     seat: &RosterSeat,
     roster: &[RosterSeat],
@@ -258,7 +267,7 @@ fn resolve_in_workspace(
             .chain(effective.withheld)
             .collect();
     };
-    let room_wide = rule::reach(seat, roster) == rule::Reach::Room;
+    let room_wide = rule::reach_for(version, seat, roster) == rule::Reach::Room;
     let (mut settles, mut withheld) = (effective.settles, effective.withheld);
     let covered = |entry: &EffectiveEntry| {
         entry.workspace == workspace || (room_wide && entry.workspace == ALL_WORKSPACES)
@@ -273,7 +282,9 @@ fn resolve_in_workspace(
         if present.contains(class) {
             continue;
         }
-        if let Some(entry) = rule::evaluate_one(seat, class, workspace, roster, grants, classes) {
+        if let Some(entry) =
+            rule::evaluate_one_for(version, seat, class, workspace, roster, grants, classes)
+        {
             present.insert(class.clone());
             match entry.effect {
                 GrantEffect::Grant => settles.push(entry),

@@ -1,7 +1,7 @@
 //! Sender-scoped envelope identifier reservation.
 
 use cw_base::{Error, Kind};
-use formation_store::Tx;
+use formation_store::{GroupTx, Tx};
 
 /// Reserve the first unoccupied `{prefix}-{n}` id for `sender`, starting at `sequence`.
 ///
@@ -11,6 +11,23 @@ use formation_store::Tx;
 /// not an error by itself.
 pub(crate) fn reserve_envelope_id(
     tx: &Tx<'_>,
+    sender: &str,
+    sequence: &mut i64,
+    prefix: &str,
+) -> Result<String, Error> {
+    loop {
+        let id = format!("{prefix}-{sequence}");
+        if tx.messages().prior_delivery(sender, &id)?.is_none() {
+            return Ok(id);
+        }
+        advance_sequence(sequence)?;
+    }
+}
+
+/// Reserve the first unoccupied `{prefix}-{n}` id for `sender` strictly within a group
+/// transaction, starting at `sequence`.
+pub(crate) fn reserve_group_envelope_id(
+    tx: &GroupTx<'_>,
     sender: &str,
     sequence: &mut i64,
     prefix: &str,

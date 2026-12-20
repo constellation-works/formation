@@ -8,16 +8,23 @@ mod presence;
 #[cfg(test)]
 mod tests;
 
-use crate::composition::{HomeHookContext, HomeJoinContext, MailContext};
+use crate::composition::{HomeGroupContext, HomeHookContext, HomeJoinContext, MailContext};
 
 pub(crate) use audit::{AuditAction, record_delivery, record_group_delivery, record_transaction};
-pub(crate) use envelope::reserve_envelope_id;
+pub(crate) use envelope::{reserve_envelope_id, reserve_group_envelope_id};
 pub(crate) use exec::{App, RoomAccess, exec};
 pub(crate) use presence::held;
+
+/// Resolved legacy room or versioned per-home group target for a contextual command.
+pub(crate) enum Target<'a> {
+    Legacy(&'a MailContext),
+    Home(&'a HomeGroupContext),
+}
 
 pub(crate) struct Ctx<'a> {
     pub(crate) env: &'a crate::Env,
     pub(crate) mail: Option<MailContext>,
+    pub(crate) home_group: Option<HomeGroupContext>,
     pub(crate) home_join: Option<HomeJoinContext>,
     pub(crate) home_hook: Option<HomeHookContext>,
     pub(crate) actor: Option<&'a str>,
@@ -27,6 +34,13 @@ pub(crate) struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    pub(crate) fn target(&self) -> Result<Target<'_>, cw_base::Error> {
+        if let Some(home) = self.home_group.as_ref() {
+            return Ok(Target::Home(home));
+        }
+        self.mail().map(Target::Legacy)
+    }
+
     pub(crate) fn mail(&self) -> Result<&MailContext, cw_base::Error> {
         self.mail.as_ref().ok_or_else(|| {
             cw_base::Error::new(

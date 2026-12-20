@@ -5,7 +5,7 @@ use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::seat;
 use crate::contract::{
-    DeliveryState, GroupId, LogMessage, Message, SentMessage, ThreadLink, rfc3339,
+    DeliveryState, GroupId, LogMessage, Mailbox, Message, SentMessage, ThreadLink, rfc3339,
 };
 use crate::error;
 use crate::error::Failure;
@@ -166,6 +166,20 @@ impl GroupMessages<'_> {
         Ok(messages)
     }
 
+    /// Mailbox counts for an implicit operator identity (such as `general`) strictly within this
+    /// group.
+    pub fn operator_mailbox(&self, name: &str) -> Result<Mailbox, Error> {
+        if !self.available {
+            return Ok(Mailbox {
+                name: name.to_owned(),
+                undelivered: 0,
+                unacknowledged: 0,
+                seen: 0,
+            });
+        }
+        operator_mailbox(self.conn, self.group_id, name)
+    }
+
     /// Explicit thread links in receipt order strictly within this group.
     pub fn thread_links(&self) -> Result<Vec<ThreadLink>, Error> {
         if !self.available {
@@ -288,6 +302,29 @@ impl GroupMessagesMut<'_> {
                 |row| row.get(0),
             )
             .map_err(error::sql)
+    }
+
+    /// Look up `(sender, recipient, request_id)` for `receipt` strictly within this group.
+    pub fn message_reply_target(
+        &self,
+        receipt: i64,
+    ) -> Result<Option<(String, String, Option<String>)>, Error> {
+        self.conn
+            .query_row(
+                "SELECT sender, recipient, request_id
+                   FROM group_message
+                  WHERE group_id = ?1 AND receipt = ?2",
+                params![self.group_id.as_str(), receipt],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(error::sql)
+    }
+
+    /// Mailbox counts for an implicit operator identity (such as `general`) strictly within this
+    /// group.
+    pub fn operator_mailbox(&self, name: &str) -> Result<Mailbox, Error> {
+        operator_mailbox(self.conn, self.group_id, name)
     }
 
     /// Associate a newly inserted envelope in this group with the same-group receipt it answers.
@@ -426,6 +463,26 @@ impl GroupMessagesMut<'_> {
         let _ = seat::verify_generation(self.conn, self.group_id, seat_name, expected_generation)?;
         self.ack(seat_name, receipt)
     }
+}
+
+fn operator_mailbox(conn: &Connection, group_id: &GroupId, name: &str) -> Result<Mailbox, Error> {
+    conn.query_row(
+        "SELECT
+            (SELECT count(*) FROM group_message
+              WHERE group_id = ?1 AND recipient = ?2 AND ack = 0 AND delivered IS NULL),
+            (SELECT count(*) FROM group_message
+              WHERE group_id = ?1 AND recipient = ?2 AND ack = 0)",
+        params![group_id.as_str(), name],
+        |row| {
+            Ok(Mailbox {
+                name: name.to_owned(),
+                undelivered: row.get(0)?,
+                unacknowledged: row.get(1)?,
+                seen: 0,
+            })
+        },
+    )
+    .map_err(error::sql)
 }
 
 fn envelope(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<Message> {
