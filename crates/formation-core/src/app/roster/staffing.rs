@@ -534,10 +534,20 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
     guard_membership(&diff, |name| {
         Ok(seats.iter().find(|seat| seat.name == name).cloned())
     })?;
-    let roster_seats = group.roster().seats()?;
-    guard_roster_collisions(&diff, |name| {
-        Ok(roster_seats.iter().any(|seat| seat.name == name))
-    })?;
+    let existing_seats = roster_seat_map(group.roster().seats()?);
+    guard_roster_collisions(&diff, |name| Ok(existing_seats.contains_key(name)))?;
+    let retired: BTreeSet<&str> = seats
+        .iter()
+        .filter(|seat| seat.retired_at.is_some())
+        .map(|seat| seat.name.as_str())
+        .collect();
+    guard_active_reports(
+        &current.expanded.seats,
+        &checked.expanded.seats,
+        &diff,
+        &existing_seats,
+        |name| retired.contains(name),
+    )?;
 
     if !request.confirm {
         let mut starts = start_map(group.seat_starts()?);
@@ -568,13 +578,21 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
         keep_command(&current, &checked)?;
         let diff = Diff::of(&current.expanded.seats, &checked.expanded.seats);
         guard_membership(&diff, |name| group.seats().get(name))?;
-        let existing_seats: BTreeMap<String, RosterSeat> = group
-            .roster()
-            .seats()?
-            .into_iter()
-            .map(|seat| (seat.name.clone(), seat))
-            .collect();
+        let existing_seats = roster_seat_map(group.roster().seats()?);
         guard_roster_collisions(&diff, |name| Ok(existing_seats.contains_key(name)))?;
+        let all = group.seats().all_names()?;
+        let active: BTreeSet<String> = group.seats().all_active_names()?.into_iter().collect();
+        let retired: BTreeSet<String> = all
+            .into_iter()
+            .filter(|name| !active.contains(name))
+            .collect();
+        guard_active_reports(
+            &current.expanded.seats,
+            &checked.expanded.seats,
+            &diff,
+            &existing_seats,
+            |name| retired.contains(name),
+        )?;
         if diff.is_empty() {
             return Ok(diff);
         }
@@ -1009,6 +1027,98 @@ fn guard_roster_collisions(
         }
     }
     Ok(())
+}
+
+/// Refuse a plan whose merged roster would strand an active direct report by removing its
+/// reporting parent, or that would point an active seat at a retired parent.
+fn guard_active_reports(
+    current: &[ExpandedSeat],
+    proposed: &[ExpandedSeat],
+    diff: &Diff,
+    existing_seats: &BTreeMap<String, RosterSeat>,
+    is_retired: impl Fn(&str) -> bool,
+) -> Result<(), Error> {
+    if diff.is_empty() {
+        return Ok(());
+    }
+    let removed: BTreeSet<&str> = diff.removed.iter().map(String::as_str).collect();
+    let previous: BTreeMap<&str, &ExpandedSeat> = current
+        .iter()
+        .map(|seat| (seat.name.as_str(), seat))
+        .collect();
+    let proposed_names: BTreeSet<&str> = proposed.iter().map(|seat| seat.name.as_str()).collect();
+    let mut stranded: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+
+    for seat in proposed {
+        if is_retired(&seat.name) {
+            continue;
+        }
+        let old = previous.get(seat.name.as_str()).copied();
+        let stored = existing_seats.get(&seat.name);
+        let (merged, _, _) = merge_plan_seat(old, seat, stored, None, None);
+        if let Some(parent) = merged.reports_to.as_deref() {
+            if let Some(&removed_parent) = removed.get(parent) {
+                stranded
+                    .entry(removed_parent)
+                    .or_default()
+                    .push(seat.name.as_str());
+                continue;
+            }
+            let reparented = stored.is_none_or(|cur| cur.reports_to != merged.reports_to);
+            if reparented && parent != GENERAL && is_retired(parent) {
+                return Err(Failure::Refused(
+                    "membership_lifecycle",
+                    format!(
+                        "cannot assign seat {} to report to retired seat {parent}; choose an \
+                         active parent",
+                        seat.name
+                    ),
+                )
+                .into());
+            }
+        }
+    }
+    if !removed.is_empty() {
+        for (name, stored) in existing_seats {
+            if proposed_names.contains(name.as_str())
+                || removed.contains(name.as_str())
+                || is_retired(name)
+            {
+                continue;
+            }
+            if let Some(parent) = stored.reports_to.as_deref()
+                && removed.contains(parent)
+            {
+                stranded.entry(parent).or_default().push(name.as_str());
+            }
+        }
+    }
+    if !stranded.is_empty() {
+        let details: Vec<String> = stranded
+            .into_iter()
+            .map(|(parent, mut reports)| {
+                reports.sort_unstable();
+                format!("{parent} ({})", reports.join(", "))
+            })
+            .collect();
+        return Err(Failure::Refused(
+            "membership_lifecycle",
+            format!(
+                "cannot remove seat(s) with active direct reports: {}; reassign or retire them \
+                 through the roster lifecycle or supply a valid reporting change in the plan",
+                details.join("; ")
+            ),
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn roster_seat_map(seats: Vec<RosterSeat>) -> BTreeMap<String, RosterSeat> {
+    seats
+        .into_iter()
+        .map(|seat| (seat.name.clone(), seat))
+        .collect()
 }
 
 /// Apply a validated plan delta to the group roster without wiping out-of-plan seats or
