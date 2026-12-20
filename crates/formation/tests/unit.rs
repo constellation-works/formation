@@ -1004,6 +1004,45 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
         "retirement_abandonment",
     );
 
+    // An unrelated negated statement before a comma must not suppress an affirmative
+    // abandonment statement on an otherwise eligible retirement, and state stays unchanged.
+    let before_mixed = home.ok_v2(
+        None,
+        &["unit", "show", "dashboard", "--group", "g-33", "--json"],
+        b"",
+    );
+    assert_eq!(before_mixed["active"], true);
+    assert!(before_mixed["retired_at"].is_null());
+    home.refused_v2(
+        Some("sess-colonel"),
+        &[
+            "unit",
+            "retire",
+            "squad",
+            "dashboard",
+            "--confirm",
+            "--claims",
+            "all claims closed",
+            "--evidence",
+            "ci-log-1",
+            "--worktree",
+            "No conflicts, cleanup pending.",
+            "--helper-results",
+            "dash-h1 and dash-h2 merged",
+            "--group",
+            "g-33",
+            "--json",
+        ],
+        b"",
+        "retirement_abandonment",
+    );
+    let after_mixed = home.ok_v2(
+        None,
+        &["unit", "show", "dashboard", "--group", "g-33", "--json"],
+        b"",
+    );
+    assert_eq!(after_mixed, before_mixed);
+
     // Open request held by orbit-sgt-2 blocks retirement until settled.
     home.join("g-33", "orbit-sgt-2", "sess-sgt-2");
     let opened_req = home.ok_v2(
@@ -1069,6 +1108,30 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
             "none missing",
             "--worktree",
             "no dirty files; removed after verify",
+            "--helper-results",
+            "dash-h1 and dash-h2 merged",
+            "--group",
+            "g-33",
+            "--json",
+        ],
+        b"",
+        "seat_obligations",
+    );
+    // Separately negated comma-separated clauses also pass the abandonment check.
+    home.refused_v2(
+        Some("sess-colonel"),
+        &[
+            "unit",
+            "retire",
+            "squad",
+            "dashboard",
+            "--confirm",
+            "--claims",
+            "all claims closed",
+            "--evidence",
+            "ci-log-1",
+            "--worktree",
+            "No conflicts, no pending cleanup.",
             "--helper-results",
             "dash-h1 and dash-h2 merged",
             "--group",
