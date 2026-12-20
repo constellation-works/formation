@@ -1043,6 +1043,43 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
     );
     assert_eq!(after_mixed, before_mixed);
 
+    // A two-clause `, and` summary is affirmative abandonment, not a negated list.
+    for worktree in [
+        "No conflicts, and dirty files.",
+        "No conflicts, and pending cleanup.",
+        "No conflicts, and skipped tests failed.",
+    ] {
+        home.refused_v2(
+            Some("sess-colonel"),
+            &[
+                "unit",
+                "retire",
+                "squad",
+                "dashboard",
+                "--confirm",
+                "--claims",
+                "all claims closed",
+                "--evidence",
+                "ci-log-1",
+                "--worktree",
+                worktree,
+                "--helper-results",
+                "dash-h1 and dash-h2 merged",
+                "--group",
+                "g-33",
+                "--json",
+            ],
+            b"",
+            "retirement_abandonment",
+        );
+    }
+    let after_and = home.ok_v2(
+        None,
+        &["unit", "show", "dashboard", "--group", "g-33", "--json"],
+        b"",
+    );
+    assert_eq!(after_and, before_mixed);
+
     // Open request held by orbit-sgt-2 blocks retirement until settled.
     home.join("g-33", "orbit-sgt-2", "sess-sgt-2");
     let opened_req = home.ok_v2(
@@ -1157,6 +1194,30 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
             "ci-log-1",
             "--worktree",
             "No pending cleanup, unresolved claims, or losses.",
+            "--helper-results",
+            "dash-h1 and dash-h2 merged",
+            "--group",
+            "g-33",
+            "--json",
+        ],
+        b"",
+        "seat_obligations",
+    );
+    // A negated two-item `, or` alternative stays negated as well.
+    home.refused_v2(
+        Some("sess-colonel"),
+        &[
+            "unit",
+            "retire",
+            "squad",
+            "dashboard",
+            "--confirm",
+            "--claims",
+            "all claims closed",
+            "--evidence",
+            "ci-log-1",
+            "--worktree",
+            "No pending cleanup, or lost commits.",
             "--helper-results",
             "dash-h1 and dash-h2 merged",
             "--group",

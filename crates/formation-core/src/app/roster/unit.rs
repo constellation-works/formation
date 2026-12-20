@@ -3192,6 +3192,8 @@ fn push_pickup_clause(out: &mut Vec<Option<String>>, clause: &mut Vec<PickupToke
 // noun phrase (`no pending cleanup, unresolved claims, or losses`). A
 // predicative item (`cleanup pending`), an abandonment phrase, or a small
 // clause stays a boundary, so `No conflicts, cleanup pending.` still refuses.
+// A two-item `, and` (`No conflicts, and dirty files.`) is two clauses and
+// also stays a boundary.
 fn commas_keep_negation(clause: &[PickupToken]) -> bool {
     if !clause
         .iter()
@@ -3213,6 +3215,12 @@ fn commas_keep_negation(clause: &[PickupToken]) -> bool {
     }
     match segments.split_last() {
         Some((last, earlier)) if !earlier.is_empty() => {
+            // `No conflicts, and dirty files.` is two clauses, not a list: a
+            // list needs a second comma before `and`, while `or` and `nor`
+            // may join the two items of a negated alternative.
+            if earlier.len() == 1 && last.first() == Some(&"and") {
+                return false;
+            }
             last.first().is_some_and(|word| is_list_coordinator(word))
                 && segments.iter().skip(1).all(|segment| is_list_item(segment))
         }
