@@ -6862,3 +6862,170 @@ fn v2_status_polls_are_read_only_and_page_real_changes() {
     assert_eq!(after["next_after"], 25);
     assert!(status("25")["changes"].as_array().unwrap().is_empty());
 }
+
+#[test]
+fn v2_status_reports_pending_replacements_overdue_requests_and_missing_evidence() {
+    use formation_store::contract::{GroupUpdate, Request, RequestState};
+
+    let home = Home::new();
+    home.write_duty(b"[duty.global]\n[duty.lieutenant]\nstarting=\"Check the opening state\"\n");
+    home.open("status-evidence", PLAN);
+    home.join("0-colonel", OPENING);
+    home.join("orbit-lt", LIEUTENANT);
+    let store = HomeStore::open(&home.path()).unwrap();
+    let id = GroupId::try_new("g-23").unwrap();
+    let generation = store
+        .read()
+        .unwrap()
+        .group(&id)
+        .unwrap()
+        .seats()
+        .get("orbit-lt")
+        .unwrap()
+        .unwrap()
+        .generation;
+    let saved = save_close_fixture(
+        &home,
+        "status-evidence",
+        LIEUTENANT,
+        1,
+        b"private evidence bytes",
+    );
+    let artifact = saved["artifact_id"].as_str().unwrap();
+    home.ok_as(
+        Some(LIEUTENANT),
+        &[
+            "duty",
+            "report",
+            "orbit-lt",
+            "--group",
+            "g-23",
+            "--phase",
+            "starting",
+            "--generation",
+            &generation.to_string(),
+            "--reason",
+            "checked",
+            "--artifact",
+            artifact,
+            "--json",
+        ],
+        b"",
+    );
+    let status = |caller: Option<&str>| {
+        let args = ["status", "--group", "g-23", "--json"];
+        if caller.is_some() {
+            return home.ok_as(caller, &args, b"");
+        }
+        let mut command = home.command(None);
+        command.args(["--cli-version", "2"]).args(args);
+        let view = support::on_terminal(command);
+        assert!(view.status.success(), "{}", view.stderr);
+        serde_json::from_str(&view.stdout).unwrap()
+    };
+    assert!(status(None)["gaps"].as_array().unwrap().is_empty());
+
+    let bytes = home
+        .path()
+        .join("groups/g-23/artifacts")
+        .join(artifact)
+        .join(saved["file_name"].as_str().unwrap());
+    std::fs::rename(&bytes, bytes.with_extension("retained")).unwrap();
+    let now = time::OffsetDateTime::now_utc();
+    store
+        .write_group(&id, |tx| {
+            assert!(tx.seats().touch("orbit-lt", now.unix_timestamp())?);
+            tx.begin_start(&BeginSeatStart {
+                seat: "orbit-lt",
+                token: "status-fixture-replacement",
+                expected_generation: generation,
+                replace: true,
+                supersedes: None,
+                at: now.unix_timestamp(),
+            })?;
+            for (request_id, updated_at) in [
+                ("overdue", time::OffsetDateTime::UNIX_EPOCH),
+                ("fresh", now),
+            ] {
+                tx.requests().insert(&Request {
+                    id: request_id.to_owned(),
+                    asker: "orbit-lt".to_owned(),
+                    class: "fixture".to_owned(),
+                    workspace: "orbit".to_owned(),
+                    binds: vec![],
+                    record: "example-record".to_owned(),
+                    ask: "Choose the next item".to_owned(),
+                    options: vec![],
+                    recommendation: "first".to_owned(),
+                    blocking: false,
+                    opened_at: time::OffsetDateTime::UNIX_EPOCH,
+                    updated_at,
+                    state: RequestState::Open {
+                        holder: Some("orbit-lt".to_owned()),
+                    },
+                    advice: vec![],
+                    overturned: vec![],
+                })?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    store
+        .write(|tx| {
+            tx.groups().update(
+                &id,
+                &GroupUpdate {
+                    expected_revision: 1,
+                    kind: GroupChangeKind::Update,
+                    title: None,
+                    actor: Some("orbit-lt"),
+                    reason: "preserve original intervention",
+                    at: now.unix_timestamp(),
+                    affected_ids: &[],
+                    evidence_refs: &[artifact.to_owned(), "private-external-reference".to_owned()],
+                },
+            )
+        })
+        .unwrap();
+
+    let view = status(None);
+    assert_eq!(view["missed_follow_ups"].as_array().unwrap().len(), 1);
+    assert_eq!(view["missed_follow_ups"][0]["request"], "overdue");
+    let seat = view["platoons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|platoon| platoon["seats"].as_array().unwrap())
+        .find(|seat| seat["seat"] == "orbit-lt")
+        .unwrap();
+    assert_eq!(seat["pickup"], "online");
+    assert_eq!(seat["replacement_pending"], true);
+    assert_eq!(
+        view["gaps"],
+        json!(["orbit-lt required duty evidence unavailable"])
+    );
+    assert!(!view.to_string().contains(bytes.to_str().unwrap()));
+    assert!(!view.to_string().contains("private evidence bytes"));
+    assert_eq!(
+        view["changes"][1]["reason"],
+        "preserve original intervention"
+    );
+    assert_eq!(
+        view["changes"][1]["evidence_refs"],
+        json!([artifact, "private-external-reference"])
+    );
+    let author = status(Some(LIEUTENANT));
+    assert_eq!(
+        author["changes"][1]["reason"],
+        "preserve original intervention"
+    );
+    assert_eq!(author["changes"][1]["evidence_refs"], json!([artifact]));
+    let other = status(Some(OPENING));
+    assert_eq!(other["missed_follow_ups"], json!([]));
+    assert!(other["changes"][1]["reason"].is_null());
+    assert_eq!(other["changes"][1]["evidence_refs"], json!([artifact]));
+    let repeat = status(None);
+    assert_eq!(repeat["changes"], view["changes"]);
+    assert_eq!(repeat["revision"], view["revision"]);
+    assert_eq!(repeat["gaps"], view["gaps"]);
+}

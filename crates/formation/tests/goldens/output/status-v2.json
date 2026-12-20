@@ -6,6 +6,7 @@
   "group": "g-23",
   "inbox": [],
   "lifecycle": "active",
+  "missed_follow_ups": [],
   "next_after": 1,
   "platoons": [
     {
@@ -19,6 +20,7 @@
       "seats": [
         {
           "pickup": "pending",
+          "replacement_pending": false,
           "reports": 0,
           "seat": "canon-lt"
         }
@@ -35,11 +37,13 @@
       "seats": [
         {
           "pickup": "pending",
+          "replacement_pending": false,
           "reports": 1,
           "seat": "formation-lt"
         },
         {
           "pickup": "pending",
+          "replacement_pending": false,
           "reports": 0,
           "seat": "formation-sgt-1"
         }
@@ -56,11 +60,13 @@
       "seats": [
         {
           "pickup": "pending",
+          "replacement_pending": false,
           "reports": 1,
           "seat": "orbit-lt"
         },
         {
           "pickup": "pending",
+          "replacement_pending": false,
           "reports": 0,
           "seat": "orbit-sgt-1"
         }
@@ -77,6 +83,7 @@
       "seats": [
         {
           "pickup": "pending",
+          "replacement_pending": false,
           "reports": 0,
           "seat": "scribe-lt"
         }

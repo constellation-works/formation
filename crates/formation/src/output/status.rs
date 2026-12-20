@@ -76,13 +76,19 @@ fn render_group(
         let pending = platoon
             .seats
             .iter()
-            .filter(|seat| seat.pickup != "online")
+            .filter(|seat| seat.pickup != "online" || seat.replacement_pending)
             .count();
         let parent = platoon.reports_to.as_deref().unwrap_or("unassigned");
         line(&format!(
             "{}  {current}{requested}  {parent}  {pending} pickup gaps",
             platoon.id
         ))?;
+        for seat in platoon.seats.iter().filter(|seat| seat.replacement_pending) {
+            line(&format!(
+                "  {} replacement pending ({})",
+                seat.seat, seat.pickup
+            ))?;
+        }
     }
     let count = |total: Option<usize>| {
         total.map_or_else(|| "unavailable".to_owned(), |value| value.to_string())
@@ -97,6 +103,14 @@ fn render_group(
         ),
         count(view.watches_on),
     ))?;
+    if let Some(follow_ups) = &view.missed_follow_ups {
+        for item in follow_ups {
+            line(&format!(
+                "follow up  {}  {}  {}s",
+                item.request, item.holder, item.idle_seconds
+            ))?;
+        }
+    }
     if let Some(reader) = &view.reader {
         let state = if reader.active.is_some() {
             "live"
@@ -123,6 +137,18 @@ fn render_group(
     }
     for gap in &view.gaps {
         line(&format!("gap  {gap}"))?;
+    }
+    if full {
+        for change in &view.changes {
+            let reason = change.reason.as_deref().unwrap_or("");
+            line(&format!(
+                "change {}  {}  {reason}",
+                change.revision, change.kind
+            ))?;
+            for evidence in &change.evidence_refs {
+                line(&format!("        evidence {evidence}"))?;
+            }
+        }
     }
     Ok(())
 }

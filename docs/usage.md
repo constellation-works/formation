@@ -55,9 +55,11 @@ Your words in chat are what count. A message between seats is a request, never y
 
 With `--cli-version 2`, status reads the selected group's current revision. It shows each
 platoon's reporting parent, effective and requested mode, pickup gaps, and current seat
-assignments. Unavailable mail, requests or watch data stay visible as gaps. Use
-`--after-revision <n>` to page the group changes in JSON, taking `next_after` as the
-next cursor. The same status reads leave history and presence untouched.
+assignments. A pending replacement appears alongside the incumbent's presence. Open requests
+appear as missed follow-ups one hour after the last holder or state change. Unavailable mail,
+requests or watch data stay visible as gaps. Use `--after-revision <n>` to page the group
+changes in JSON, taking `next_after` as the next cursor. `--full` shows visible reasons and
+evidence references in the text view. Status reads leave history and presence untouched.
 
 
 A terminal with no agent session is you, the admiral. Run `formation status` to inspect seats, your inbox, open requests, the **watch reader** (the process running timed checks) and recent mail:

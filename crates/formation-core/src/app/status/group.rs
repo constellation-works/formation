@@ -4,7 +4,7 @@ use cw_base::{Error, Kind};
 use formation_store::contract::duty::Action;
 use formation_store::contract::roster::{GENERAL, PlatoonMode, UnitKind};
 use formation_store::contract::{
-    ArtifactAccess, ArtifactId, GroupLifecycleState, LogMessage, Message, RequestState,
+    ArtifactAccess, ArtifactId, GroupLifecycleState, LogMessage, Message, Request, RequestState,
     SeatStartState, WatchState,
 };
 use formation_store::{GroupSnapshot, RosterSeat};
@@ -17,6 +17,8 @@ use crate::composition::{Caller, HomeGroupContext};
 use crate::runtime::Ctx;
 
 const HISTORY_PAGE: usize = 100;
+
+const FOLLOW_UP_AFTER_SECONDS: i64 = 3600;
 
 /// Read-only group status and a bounded revision page.
 #[derive(Serialize)]
@@ -41,6 +43,8 @@ pub struct GroupView {
     pub watches_on: Option<usize>,
     /// Visible open requests, grouped by holder with their oldest age in seconds.
     pub requests: Option<BTreeMap<String, (usize, i64)>>,
+    /// Visible open requests with no holder or state update in the past hour.
+    pub missed_follow_ups: Option<Vec<FollowUp>>,
     /// Duty digest pinned at opening.
     pub duty_digest: Option<String>,
     /// Unavailable or degraded inputs and verification gaps.
@@ -79,8 +83,21 @@ pub struct Seat {
     pub seat: String,
     /// Last computed pickup state.
     pub pickup: &'static str,
+    /// A successor pickup is pending while the incumbent stays bound.
+    pub replacement_pending: bool,
     /// Number of direct reports.
     pub reports: usize,
+}
+
+/// One visible overdue request.
+#[derive(Serialize)]
+pub struct FollowUp {
+    /// Stable request identifier.
+    pub request: String,
+    /// Seat currently responsible for the request.
+    pub holder: String,
+    /// Seconds since the request holder or state last changed.
+    pub idle_seconds: i64,
 }
 
 /// A committed intervention or state change with original attribution.
@@ -96,6 +113,10 @@ pub struct Change {
     pub at: i64,
     /// Stable affected IDs.
     pub affected: Vec<String>,
+    /// Reason visible to the author and local operator.
+    pub reason: Option<String>,
+    /// References visible under the caller's artifact access.
+    pub evidence_refs: Vec<String>,
 }
 
 pub(super) fn run(
@@ -119,11 +140,37 @@ pub(super) fn run(
     };
     let visible = mail::log::group_caller(&group, seat)?;
     let caller = visible.as_deref().unwrap_or(GENERAL);
+    let seat = visible
+        .as_deref()
+        .map(|name| group.seats().get(name))
+        .transpose()?
+        .flatten();
+    let access = match (visible.as_deref(), seat.as_ref()) {
+        (None, _) => ArtifactAccess::Operator,
+        (Some(_), Some(seat)) => ArtifactAccess::VerifiedSeat {
+            group_id: group.group_id(),
+            seat_id: &seat.name,
+            occupant_generation: seat.generation,
+            session_id: seat.session_id.as_ref(),
+        },
+        (Some(_), None) => {
+            return Err(Error::new(
+                Kind::Refused,
+                "unknown_seat",
+                std::io::Error::other("seat is unavailable in the group snapshot"),
+            ));
+        }
+    };
     let now = (ctx.clock)().unix_timestamp();
     let mut gaps = Vec::new();
     let platoons = platoons(&group, now, &mut gaps)?;
-    let inbox = available(group.messages().unread(caller), "inbox", &mut gaps);
-    let recent = available(
+    let coordinated = group.coordination_available();
+    let mut read = Coordination {
+        available: coordinated,
+        gaps: &mut gaps,
+    };
+    let inbox = read.source("inbox", || group.messages().unread(caller));
+    let recent = read.source("recent mail", || {
         group.messages().log(&formation_store::LogQuery {
             caller: visible.as_deref(),
             seat: None,
@@ -132,46 +179,49 @@ pub(super) fn run(
             no_watch: false,
             limit: i64::try_from(options.recent).unwrap_or(i64::MAX),
             receipts: None,
-        }),
-        "recent mail",
-        &mut gaps,
-    );
-    let reader = available(group.watch().readers(now), "watch reader", &mut gaps)
+        })
+    });
+    let reader = read
+        .source("watch reader", || group.watch().readers(now))
         .map(|state| watch::set::reader(state, now));
-    let watches_on = available(group.watch().list(), "watches", &mut gaps).map(|watches| {
-        watches
-            .iter()
-            .filter(|watch| watch.state == WatchState::On)
-            .count()
-    });
-    let requests = available(group.requests().list(), "requests", &mut gaps).map(|all| {
-        let mut open = BTreeMap::<String, (usize, i64)>::new();
-        for request in all {
-            if let RequestState::Open { holder } = request.state {
-                let holder = holder.unwrap_or_else(|| GENERAL.to_owned());
-                if visible.is_some() && caller != holder && caller != request.asker {
-                    continue;
-                }
-                let age = now
-                    .saturating_sub(request.opened_at.unix_timestamp())
-                    .max(0);
-                let entry = open.entry(holder).or_default();
-                entry.0 += 1;
-                entry.1 = entry.1.max(age);
-            }
-        }
-        open
-    });
-    let duty_digest = check_duties(&group, home, visible.as_deref(), &mut gaps)?;
+    let watches_on = read
+        .source("watches", || group.watch().list())
+        .map(|watches| {
+            watches
+                .iter()
+                .filter(|watch| watch.state == WatchState::On)
+                .count()
+        });
+    let (requests, missed_follow_ups) = read
+        .source("requests", || group.requests().list())
+        .map(|all| open_requests(all, visible.as_deref(), now))
+        .map_or((None, None), |(open, overdue)| (Some(open), Some(overdue)));
+    let duty_digest = check_duties(&group, home, visible.as_deref(), access, &mut gaps)?;
     let changes = group
         .history_page(options.after_revision, HISTORY_PAGE)?
         .into_iter()
         .map(|change| Change {
             revision: change.revision,
             kind: change.kind.as_str().to_owned(),
+            reason: (visible.is_none() || visible == change.actor).then_some(change.reason),
             actor: change.actor,
             at: change.at,
             affected: change.affected_ids,
+            evidence_refs: change
+                .evidence_refs
+                .into_iter()
+                .filter(|key| {
+                    visible.is_none()
+                        || ArtifactId::try_new(key).ok().is_some_and(|id| {
+                            snapshot
+                                .artifacts()
+                                .get(&home.group, &id, access)
+                                .ok()
+                                .flatten()
+                                .is_some()
+                        })
+                })
+                .collect(),
         })
         .collect::<Vec<_>>();
     let next_after = changes
@@ -188,11 +238,60 @@ pub(super) fn run(
         reader,
         watches_on,
         requests,
+        missed_follow_ups,
         duty_digest,
         gaps,
         changes,
         next_after,
     })
+}
+
+struct Coordination<'a> {
+    available: bool,
+    gaps: &'a mut Vec<String>,
+}
+
+impl Coordination<'_> {
+    fn source<T>(&mut self, name: &str, read: impl FnOnce() -> Result<T, Error>) -> Option<T> {
+        if self.available {
+            return available(read(), name, self.gaps);
+        }
+        self.gaps.push(format!("{name} unavailable"));
+        None
+    }
+}
+
+fn open_requests(
+    requests: Vec<Request>,
+    caller: Option<&str>,
+    now: i64,
+) -> (BTreeMap<String, (usize, i64)>, Vec<FollowUp>) {
+    let mut open = BTreeMap::<String, (usize, i64)>::new();
+    let mut overdue = Vec::new();
+    for request in requests {
+        let RequestState::Open { holder } = request.state else {
+            continue;
+        };
+        let holder = holder.unwrap_or_else(|| GENERAL.to_owned());
+        if caller.is_some_and(|name| name != holder && name != request.asker) {
+            continue;
+        }
+        let age = now
+            .saturating_sub(request.opened_at.unix_timestamp())
+            .max(0);
+        let entry = open.entry(holder.clone()).or_default();
+        entry.0 += 1;
+        entry.1 = entry.1.max(age);
+        let idle_seconds = now.saturating_sub(request.updated_at.unix_timestamp());
+        if idle_seconds >= FOLLOW_UP_AFTER_SECONDS {
+            overdue.push(FollowUp {
+                request: request.id,
+                holder,
+                idle_seconds,
+            });
+        }
+    }
+    (open, overdue)
 }
 
 fn available<T>(value: Result<T, Error>, source: &str, gaps: &mut Vec<String>) -> Option<T> {
@@ -215,7 +314,7 @@ fn platoons(
     let starts = group
         .seat_starts()?
         .into_iter()
-        .map(|start| (start.seat, start.state))
+        .map(|start| (start.seat, (start.state, start.replacing)))
         .collect::<BTreeMap<_, _>>();
     let states = group
         .seats()
@@ -246,9 +345,10 @@ fn platoons(
             .filter(|seat| reports_through(&roster, seat, command))
             .map(|seat| {
                 let state = states.get(&seat.name);
+                let start = starts.get(&seat.name);
                 let pickup = if state.is_some_and(|state| state.retired_at.is_some()) {
                     "retired"
-                } else if starts.get(&seat.name) == Some(&SeatStartState::Failed) {
+                } else if start.is_some_and(|(state, _)| *state == SeatStartState::Failed) {
                     "failed"
                 } else if state.is_some_and(|state| state.session_id.is_some()) {
                     if state.is_some_and(|state| crate::runtime::held(state.seen, now)) {
@@ -256,7 +356,7 @@ fn platoons(
                     } else {
                         "offline"
                     }
-                } else if starts.get(&seat.name) == Some(&SeatStartState::Starting) {
+                } else if start.is_some_and(|(state, _)| *state == SeatStartState::Starting) {
                     "starting"
                 } else {
                     "pending"
@@ -268,6 +368,7 @@ fn platoons(
                 Seat {
                     seat: seat.name.clone(),
                     pickup,
+                    replacement_pending: start == Some(&(SeatStartState::Starting, true)),
                     reports,
                 }
             })
@@ -308,6 +409,7 @@ fn check_duties(
     group: &GroupSnapshot<'_>,
     home: &HomeGroupContext,
     visible: Option<&str>,
+    access: ArtifactAccess<'_>,
     gaps: &mut Vec<String>,
 ) -> Result<Option<String>, Error> {
     let Some(pin) = group.pinned_duty()? else {
@@ -318,19 +420,6 @@ fn check_duties(
         gaps.push("pinned duties failed integrity check".into());
         return Ok(None);
     }
-    let caller = visible
-        .map(|name| group.seats().get(name))
-        .transpose()?
-        .flatten();
-    let access = match caller.as_ref() {
-        Some(seat) => ArtifactAccess::VerifiedSeat {
-            group_id: &home.group,
-            seat_id: &seat.name,
-            occupant_generation: seat.generation,
-            session_id: seat.session_id.as_ref(),
-        },
-        None => ArtifactAccess::Operator,
-    };
     for seat in group.seats().list()? {
         if visible.is_some_and(|name| seat.name != name) {
             continue;
@@ -340,13 +429,17 @@ fn check_duties(
             if event.digest != pin.digest || !phases.insert((event.generation, event.phase)) {
                 continue;
             }
-            if event.action == Action::Verify
-                && event.artifact.as_deref().is_none_or(|key| {
-                    ArtifactId::try_new(key).ok().is_none_or(|id| {
-                        home.home.verify_artifact(&home.group, &id, access).is_err()
-                    })
+            if matches!(
+                event.action,
+                Action::Report | Action::Verify | Action::Handoff
+            ) && event.artifact.as_deref().is_none_or(|key| {
+                ArtifactId::try_new(key).ok().is_none_or(|id| {
+                    !home
+                        .home
+                        .verify_artifact(&home.group, &id, access)
+                        .is_ok_and(|result| result.verified_sha256.is_some())
                 })
-            {
+            }) {
                 gaps.push(format!("{} required duty evidence unavailable", seat.name));
             }
         }
