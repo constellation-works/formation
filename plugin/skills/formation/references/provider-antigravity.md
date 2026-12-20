@@ -1,5 +1,7 @@
 # Antigravity mechanics
 
+For a version 2 group, use [host pickup and title](platoon-command.md#host-pickup-and-title). If Antigravity lacks a qualified start adapter, keep the pending action visible for the target session and verify pickup before exposing routes. The first-message and rejoin examples below are for legacy rooms.
+
 Antigravity is a supported roster host with the wire value `antigravity`. Include it in a seat's `host` when staffing an Antigravity conversation. A roster describes seats and proposed routes; it grants no communication route or wake capability. Idle wake and blocking-request desktop notifications are unavailable until qualified on the receiving Antigravity host.
 
 ## First message
