@@ -44,6 +44,10 @@ const MAX_REASON_LEN: usize = 64;
 /// Error code, and reported reason, of a seat whose host requests another live run is sending.
 const START_IN_FLIGHT: &str = "start_in_flight";
 
+/// Reported reason of an uncertain start that cannot be reconciled because its host adapter is
+/// missing from `PATH`.
+const HOST_ADAPTER_MISSING: &str = "host_adapter_missing";
+
 /// What a host adapter process produced.
 pub enum HostOutput {
     /// The adapter exited 0 with this standard output.
@@ -470,6 +474,44 @@ impl Run<'_> {
         Ok(report)
     }
 
+    /// Report an uncertain start that cannot be reconciled because its host adapter is absent,
+    /// leaving the persisted `starting` state and token untouched.
+    fn missing_adapter_uncertain(
+        &self,
+        seat: &ExpandedSeat,
+        start: &SeatStart,
+        state: Option<&GroupSeatState>,
+        replace_generation: Option<u64>,
+    ) -> SeatPickup {
+        let mut report = self.report(seat, PickupOutcome::Uncertain, Some(start), state);
+        let rerun = match replace_generation {
+            Some(generation) => format!(
+                "formation --cli-version 2 group start {} --seat {} --replace --generation \
+                 {generation}",
+                self.id, seat.name
+            ),
+            None => format!(
+                "formation --cli-version 2 group start {} --seat {}",
+                self.id, seat.name
+            ),
+        };
+        let remedy = match seat.provider.as_deref() {
+            Some(provider) => format!(
+                "host adapter `{HOST_PROGRAM_PREFIX}{provider}` was not found on PATH; restore \
+                 the adapter and reconcile with `{rerun}`"
+            ),
+            None => format!(
+                "no host provider is configured; restore the adapter and reconcile with `{rerun}`"
+            ),
+        };
+        report.reason = Some(HOST_ADAPTER_MISSING.to_owned());
+        report.action = Some(format!(
+            "a host start is pending for seat {}; {remedy}",
+            seat.name
+        ));
+        report
+    }
+
     /// Start or reconcile one seat while holding its start lock, so an overlapping run never
     /// launches it a second time.
     fn pick_up(&mut self, seat: &ExpandedSeat) -> Result<SeatPickup, Error> {
@@ -511,20 +553,14 @@ impl Run<'_> {
             let (start, state) = self.read(seat)?;
             return Ok(self.report(seat, PickupOutcome::Online, start.as_ref(), state.as_ref()));
         }
-        let Some(program) = self.program(seat) else {
-            let outcome = if bound.is_some() {
-                PickupOutcome::Joined
-            } else {
-                PickupOutcome::Manual
-            };
-            return Ok(self.report(seat, outcome, Some(&start), bound));
-        };
         let was_online = start.state == SeatStartState::Online;
-        let mut supersedes = None;
-        if start.state == SeatStartState::Starting {
+        let (program, supersedes) = if start.state == SeatStartState::Starting {
             // A start without a token cannot be matched to a host session; never relaunch it.
             let Some(token) = start.token.clone() else {
                 return Ok(self.report(seat, PickupOutcome::Uncertain, Some(&start), bound));
+            };
+            let Some(program) = self.program(seat) else {
+                return Ok(self.missing_adapter_uncertain(seat, &start, bound, None));
             };
             match self.status(&program, seat, &token, None) {
                 Reply::Session(identity) => {
@@ -539,18 +575,29 @@ impl Run<'_> {
                 }
                 // This run holds the seat's start lock, so the run that sent the request has
                 // ended, and the host started no session for it: this run supersedes it.
-                Reply::NoSession => supersedes = Some(token),
+                Reply::NoSession => (program, Some(token)),
                 Reply::Refused(..) | Reply::Unsupported | Reply::Renamed | Reply::Unknown(_) => {
                     let (start, state) = self.read_admitted(seat, Authority::Start)?;
                     let bound = state.as_ref().filter(|state| holds_session(state));
                     return Ok(self.report(seat, PickupOutcome::Uncertain, start.as_ref(), bound));
                 }
             }
-        } else if let Some(state) = bound
-            && let Some(session) = state.session_id.clone()
-        {
-            return self.reconcile_joined(seat, &program, state, &session, was_online);
-        }
+        } else {
+            let Some(program) = self.program(seat) else {
+                let outcome = if bound.is_some() {
+                    PickupOutcome::Joined
+                } else {
+                    PickupOutcome::Manual
+                };
+                return Ok(self.report(seat, outcome, Some(&start), bound));
+            };
+            if let Some(state) = bound
+                && let Some(session) = state.session_id.clone()
+            {
+                return self.reconcile_joined(seat, &program, state, &session, was_online);
+            }
+            (program, None)
+        };
         let expected = state.as_ref().map_or(0, |state| state.generation);
         self.launch(
             seat,
@@ -572,14 +619,20 @@ impl Run<'_> {
         if current != generation {
             return Err(stale_generation(&seat.name, generation, current));
         }
-        let mut supersedes = start
+        let mut supersedes = None;
+        if let Some(start) = start
             .as_ref()
             .filter(|start| start.state == SeatStartState::Starting)
-            .and_then(|start| start.token.clone());
-        if let Some(program) = self.program(seat)
-            && let Some(start) = start.filter(|start| start.state == SeatStartState::Starting)
             && let Some(token) = start.token.clone()
         {
+            let Some(program) = self.program(seat) else {
+                return Ok(self.missing_adapter_uncertain(
+                    seat,
+                    start,
+                    state.as_ref(),
+                    Some(generation),
+                ));
+            };
             match self.status(&program, seat, &token, None) {
                 Reply::Session(identity) => {
                     return self.confirm(
