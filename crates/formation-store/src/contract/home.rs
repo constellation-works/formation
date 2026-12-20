@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::group::{GroupId, GroupIdOrigin, OpeningAttempt, StoreFormat};
+use super::group::{GroupId, GroupIdOrigin, GroupRecord, OpeningAttempt, StoreFormat};
 use super::{HookProvider, SessionId};
 
 /// Canonical SQLite database file stored inside a Formation home directory.
@@ -292,4 +292,132 @@ pub struct TransferRecord {
     pub reason: String,
     /// Unix timestamp in seconds when the transfer committed.
     pub at: i64,
+}
+
+/// Observed byte sizes of the Formation home SQLite database and its WAL sidecar files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HomeWalFileBytes {
+    /// Size of `formation.sqlite3` in bytes.
+    pub db_bytes: u64,
+    /// Size of `formation.sqlite3-wal` in bytes, or `None` when the file is absent.
+    pub wal_bytes: Option<u64>,
+    /// Size of `formation.sqlite3-shm` in bytes, or `None` when the file is absent.
+    pub shm_bytes: Option<u64>,
+}
+
+impl HomeWalFileBytes {
+    /// Size of `formation.sqlite3-wal` in bytes, treating an absent file as zero.
+    #[must_use]
+    pub fn wal_bytes_or_zero(&self) -> u64 {
+        self.wal_bytes.unwrap_or(0)
+    }
+
+    /// Size of `formation.sqlite3-shm` in bytes, treating an absent file as zero.
+    #[must_use]
+    pub fn shm_bytes_or_zero(&self) -> u64 {
+        self.shm_bytes.unwrap_or(0)
+    }
+
+    /// Combined byte size of the main database and any present WAL sidecars.
+    #[must_use]
+    pub fn total_bytes(&self) -> u64 {
+        self.db_bytes
+            .saturating_add(self.wal_bytes_or_zero())
+            .saturating_add(self.shm_bytes_or_zero())
+    }
+}
+
+/// SQLite WAL checkpoint mode executed during Formation home maintenance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WalCheckpointMode {
+    /// Non-blocking `PASSIVE` checkpoint that copies unpinned frames without stalling readers or
+    /// writers.
+    Passive,
+    /// Idle-only `TRUNCATE` checkpoint that moves every frame into the main file and truncates
+    /// the persisted `-wal` file to zero bytes.
+    Truncate,
+}
+
+/// Frame counts and contention state reported by SQLite WAL checkpoint maintenance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WalCheckpointFrames {
+    /// Whether SQLite reported checkpoint contention (`busy != 0`) or a bounded lock timeout.
+    pub busy: bool,
+    /// Total frames currently in the WAL file (`None` when SQLite reported `-1` or contention
+    /// occurred before inspecting WAL frames).
+    pub current_frames: Option<u64>,
+    /// Frames copied back into the main database file (`None` when SQLite reported `-1` or
+    /// contention occurred before inspecting WAL frames).
+    pub checkpointed_frames: Option<u64>,
+}
+
+impl WalCheckpointFrames {
+    /// Frames still remaining in the WAL after the checkpoint attempt, when both frame counts
+    /// were reported.
+    #[must_use]
+    pub fn uncheckpointed_frames(&self) -> Option<u64> {
+        let current = self.current_frames?;
+        let checkpointed = self.checkpointed_frames?;
+        Some(current.saturating_sub(checkpointed))
+    }
+}
+
+/// Outcome of one bounded Formation home WAL maintenance call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WalMaintenanceOutcome {
+    /// Checkpoint completed without contention and every WAL frame was checkpointed.
+    Completed,
+    /// Idle truncation was skipped because `-wal` was already smaller than the caller's reclaim
+    /// threshold.
+    SkippedBelowThreshold,
+    /// Checkpoint deferred safely because active readers or writers held locks or pinned WAL
+    /// frames.
+    DeferredContention,
+}
+
+/// Structured report returned by Formation home WAL maintenance (`passive` or idle `truncate`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WalMaintenanceReport {
+    /// Checkpoint mode attempted.
+    pub mode: WalCheckpointMode,
+    /// Whether maintenance completed, skipped below threshold, or deferred safely on contention.
+    pub outcome: WalMaintenanceOutcome,
+    /// Observed database and sidecar sizes before maintenance ran.
+    pub before_bytes: HomeWalFileBytes,
+    /// Observed database and sidecar sizes after maintenance returned.
+    pub after_bytes: HomeWalFileBytes,
+    /// SQLite WAL frame counts and busy flag observed during maintenance, when a checkpoint ran
+    /// or deferred on contention.
+    pub frames: Option<WalCheckpointFrames>,
+    /// Elapsed wall time in milliseconds spent in this maintenance call.
+    pub elapsed_ms: u64,
+    /// Whether `PRAGMA synchronous` was verified as `FULL` (`2`) on the maintenance connection,
+    /// or `None` when no writer connection was opened.
+    pub synchronous_full: Option<bool>,
+    /// Whether previously present WAL/SHM sidecar files remained present after maintenance
+    /// (sidecars are never deleted manually).
+    pub sidecars_preserved: bool,
+}
+
+/// Result of best-effort bounded passive WAL maintenance attempted after a group close committed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CloseGroupMaintenance {
+    /// Bounded passive maintenance ran after the close committed.
+    Attempted(WalMaintenanceReport),
+    /// Bounded passive maintenance could not complete after the close committed; the close
+    /// itself remains committed and valid.
+    Skipped(String),
+}
+
+/// Outcome of closing a group in the shared Formation home with best-effort post-close passive
+/// maintenance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloseGroupOutcome {
+    /// Committed closed group record.
+    pub record: GroupRecord,
+    /// Best-effort bounded passive maintenance outcome observed after commit.
+    pub maintenance: CloseGroupMaintenance,
 }

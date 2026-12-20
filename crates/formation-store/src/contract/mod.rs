@@ -38,10 +38,11 @@ pub use group::{
     OpeningAttempt, StoreFormat, group_id, opening_attempt,
 };
 pub use home::{
-    CompatRoomEntry, GroupSeatState, HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo,
-    OpeningAttemptRecord, SeatBindResult, SeatHistoryEntry, SeatHistoryEvent,
-    SessionTransferOutcome, TransferAuthorization, TransferKind, TransferRecord, TransferRequest,
-    TransferSession,
+    CloseGroupMaintenance, CloseGroupOutcome, CompatRoomEntry, GroupSeatState, HOME_DB_FILENAME,
+    HOME_FORMAT_VERSION, HomeStoreInfo, HomeWalFileBytes, OpeningAttemptRecord, SeatBindResult,
+    SeatHistoryEntry, SeatHistoryEvent, SessionTransferOutcome, TransferAuthorization,
+    TransferKind, TransferRecord, TransferRequest, TransferSession, WalCheckpointFrames,
+    WalCheckpointMode, WalMaintenanceOutcome, WalMaintenanceReport,
 };
 pub use message::{DeliveryState, LogMessage, Mailbox, Message, SentMessage, ThreadLink, rfc3339};
 pub use request::{

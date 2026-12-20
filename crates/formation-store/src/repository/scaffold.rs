@@ -478,6 +478,42 @@ pub fn canonical(path: &Path) -> Result<std::path::PathBuf, Error> {
     std::fs::canonicalize(path).map_err(|source| io_error("resolve", path, source))
 }
 
+/// Byte size of an existing private regular file via `lstat` alone, returning `Ok(None)` when
+/// absent. Never opens a file descriptor (so SQLite POSIX locks in this process stay intact) and
+/// refuses symlinks, non-regular entries, foreign owners and group/other permission bits.
+pub(crate) fn file_len(path: &Path) -> Result<Option<u64>, Error> {
+    if !cw_fs::inspect_file(path).map_err(Failure::from)? {
+        return Ok(None);
+    }
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(Failure::from(cw_fs::Error::Io {
+                action: "inspect",
+                path: path.to_path_buf(),
+                source,
+            })
+            .into());
+        }
+    };
+    if meta.file_type().is_symlink() {
+        return Err(Failure::from(cw_fs::Error::Symlink {
+            path: path.to_path_buf(),
+        })
+        .into());
+    }
+    if !meta.is_file() {
+        return Err(Failure::from(cw_fs::Error::Io {
+            action: "inspect",
+            path: path.to_path_buf(),
+            source: io::Error::other("expected a regular file"),
+        })
+        .into());
+    }
+    Ok(Some(meta.len()))
+}
+
 /// Remove the regular file at `path`; a missing file satisfies the call.
 ///
 /// # Errors
