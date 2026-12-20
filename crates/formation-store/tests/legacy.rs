@@ -236,7 +236,7 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
     let home_conn = Connection::open(root.path().join("home").join(HOME_DB_FILENAME))?;
     assert_eq!(
         home_conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
-        12
+        13
     );
     let mut home_tables = home_conn.prepare(
         "SELECT name FROM sqlite_schema
@@ -258,6 +258,7 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
             "group_hook_waiter",
             "group_house_catalog",
             "group_house_subject",
+            "group_import",
             "group_message",
             "group_mode",
             "group_plan",

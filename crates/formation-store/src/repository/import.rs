@@ -163,8 +163,14 @@ fn publish(
                 ));
             }
         }
-        if tx.groups().get(id)?.is_some() {
-            return Err(refused("an existing group owns this identity"));
+        let alias = GroupId::try_new(source.preview.room.clone())
+            .map_err(|_| refused("invalid historical room identity"))?;
+        if super::home::group_id_exists(tx.conn, id)?
+            || super::home::group_id_exists(tx.conn, &alias)?
+        {
+            return Err(refused(
+                "group identity or historical room name is already reserved",
+            ));
         }
         tx.conn
             .execute(

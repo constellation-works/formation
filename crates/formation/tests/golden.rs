@@ -6453,7 +6453,7 @@ fn imported_singleton_room_alias_reads_the_pinned_archive() {
             })
         })
         .unwrap();
-    std::fs::rename(rooms.join("logical-group"), rooms.join("old-directory")).unwrap();
+    std::fs::rename(rooms.join("logical-group"), rooms.join("g-1")).unwrap();
     let run = |args: &[&str]| {
         let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
         cmd.args(["--cli-version", "2"]).args(args);
@@ -6461,23 +6461,48 @@ fn imported_singleton_room_alias_reads_the_pinned_archive() {
         assert!(out.status.success(), "{args:?}: {out:?}");
         serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
     };
-    let preview = run(&["group", "import", "old-directory", "--json"]);
+    let preview = run(&["group", "import", "g-1", "--json"]);
     let digest = preview["fingerprint"].as_str().unwrap();
     run(&[
         "group",
         "import",
-        "old-directory",
+        "g-1",
         "--confirm",
         "--fingerprint",
         digest,
         "--json",
     ]);
-    std::fs::rename(rooms.join("old-directory"), root.path().join("kept-source")).unwrap();
+    std::fs::rename(rooms.join("g-1"), root.path().join("kept-source")).unwrap();
     let by_id = run(&["group", "show", "logical-group", "--json"]);
-    let by_alias = run(&["group", "show", "old-directory", "--json"]);
+    let by_alias = run(&["group", "show", "g-1", "--json"]);
     assert_eq!(by_alias, by_id);
     assert_eq!(by_alias["title"], "Pinned historical title");
     assert_eq!(by_alias["source"], "singleton_group");
     let listing = run(&["group", "list", "--json"]);
     assert_eq!(listing["groups"].as_array().unwrap().len(), 1);
+
+    let home_store = formation_store::HomeStore::open(&home).unwrap();
+    let reserved = GroupId::try_new("g-1").unwrap();
+    let new = OpeningAttempt::try_new("after-import").unwrap();
+    let explicit = OpenGroup {
+        opening_attempt: &new,
+        identity: GroupIdentityRequest::Scribe(&reserved),
+        ..args
+    };
+    let refused = home_store.open_group(&explicit).unwrap_err();
+    assert_eq!(refused.code(), "group_identity_conflict");
+    let explicit_local = OpenGroup {
+        identity: GroupIdentityRequest::Local(Some(&reserved)),
+        ..explicit
+    };
+    assert_eq!(
+        home_store.open_group(&explicit_local).unwrap_err().code(),
+        "group_identity_conflict",
+    );
+    let local = OpenGroup {
+        identity: GroupIdentityRequest::Local(None),
+        ..explicit
+    };
+    assert_ne!(home_store.open_group(&local).unwrap().record().id, reserved);
+    assert_eq!(run(&["group", "show", "g-1", "--json"]), by_id);
 }
