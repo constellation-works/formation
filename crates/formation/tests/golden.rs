@@ -96,6 +96,9 @@ fn help_and_roster_output() {
         ("help/card.txt", vec!["card", "--help"]),
         ("help/card-set.txt", vec!["card", "set", "--help"]),
         ("help/card-show.txt", vec!["card", "show", "--help"]),
+        ("help/group.txt", vec!["group", "--help"]),
+        ("help/group-list.txt", vec!["group", "list", "--help"]),
+        ("help/group-show.txt", vec!["group", "show", "--help"]),
         ("help/roster.txt", vec!["roster", "--help"]),
         ("help/roster-check.txt", vec!["roster", "check", "--help"]),
         ("help/roster-apply.txt", vec!["roster", "apply", "--help"]),
@@ -282,7 +285,8 @@ fn root_help_aliases_and_usage_errors() {
 /// `help help` invocation runs here, through the input-free bounded guard; the
 /// overlapping `--help` outputs are not launched again (STD-04 §R31).
 fn root_help_matches_subcommands(captures: &[(&str, String)]) {
-    const COMMANDS: [&str; 17] = [
+    const COMMANDS: [&str; 18] = [
+        "group",
         "status",
         "roster",
         "unit",
@@ -355,9 +359,9 @@ fn capture<'a>(captures: &'a [(&str, String)], name: &str) -> &'a str {
 /// Each shell's script names every top-level command, in the form that shell uses for one.
 #[test]
 fn completions_name_every_command_for_each_shell() {
-    const COMMANDS: [&str; 15] = [
-        "init", "update", "status", "roster", "unit", "rank", "duty", "card", "mail", "hook",
-        "watch", "grant", "house", "rule", "request",
+    const COMMANDS: [&str; 16] = [
+        "init", "update", "group", "status", "roster", "unit", "rank", "duty", "card", "mail",
+        "hook", "watch", "grant", "house", "rule", "request",
     ];
     for shell in ["bash", "zsh", "fish"] {
         let result = run(&["completions", shell], &[]);
@@ -4743,4 +4747,1030 @@ fn rank_and_unit_definitions_match_platoon_rules() {
             "reserved unit kind {reserved} must be rejected"
         );
     }
+}
+
+fn seed_divided_legacy_room(root: &TempRoot, room: &str, stamp: i64, close: bool) {
+    use formation_store::Store;
+
+    let room_dir = root.home().join(".formation").join("rooms").join(room);
+    let store = Store::create(&room_dir).unwrap();
+    let roster_bytes = serde_json::to_vec(&serde_json::json!({
+        "version": 3,
+        "workspaces": {
+            "orbit": {"selector": "ws:orbit", "repo": "orbit", "base": "agent-main"},
+            "web": {"selector": "ws:web", "repo": "web", "base": "main"},
+        },
+        "seats": [
+            {
+                "name": "0-chief-core",
+                "role": "chief",
+                "host": "codex-desktop",
+                "workspace": null,
+                "model": "sol",
+                "effort": "high",
+                "record": "core-rec",
+                "reports_to": null,
+            },
+            {
+                "name": "0-chief-web",
+                "role": "chief",
+                "host": "claude-desktop",
+                "workspace": null,
+                "model": "opus",
+                "effort": "high",
+                "record": "web-rec",
+                "reports_to": null,
+            },
+            {
+                "name": "0-aide",
+                "role": "aide",
+                "host": "claude-desktop",
+                "workspace": null,
+                "model": "sonnet",
+                "effort": "medium",
+                "record": null,
+                "reports_to": "0-chief-core",
+            },
+            {
+                "name": "0-advisor",
+                "role": "advisor",
+                "host": "codex-desktop",
+                "workspace": null,
+                "model": "sol",
+                "effort": "high",
+                "record": null,
+                "reports_to": "0-chief-core",
+            },
+            {
+                "name": "orbit-0-capt",
+                "role": "captain",
+                "host": "codex-desktop",
+                "workspace": "orbit",
+                "model": "sol",
+                "effort": "medium",
+                "record": null,
+                "reports_to": "0-chief-core",
+            },
+            {
+                "name": "orbit-sgt-1",
+                "role": "sergeant",
+                "host": "codex-desktop",
+                "workspace": "orbit",
+                "model": "sol",
+                "effort": "medium",
+                "record": null,
+                "reports_to": "orbit-0-capt",
+            },
+            {
+                "name": "web-0-capt",
+                "role": "captain",
+                "host": "claude-desktop",
+                "workspace": "web",
+                "model": "opus",
+                "effort": "medium",
+                "record": null,
+                "reports_to": "0-chief-web",
+            },
+            {
+                "name": "web-sentry",
+                "role": "sentry",
+                "host": "headless",
+                "workspace": "web",
+                "model": null,
+                "effort": null,
+                "record": null,
+                "reports_to": "web-0-capt",
+            },
+        ],
+        "routes": [
+            {"from": "orbit-0-capt", "to": "0-chief-core"},
+            {"from": "orbit-sgt-1", "to": "orbit-0-capt"},
+            {"from": "web-0-capt", "to": "0-chief-web"},
+        ],
+    }))
+    .unwrap();
+    let roster = formation_store::decode(&roster_bytes).unwrap();
+    store
+        .write(|tx| {
+            tx.roster().apply(&roster, stamp, Some("0-chief-core"))?;
+            tx.seats().bind("0-chief-core", None)?;
+            tx.seats().touch("0-chief-core", stamp + 10)?;
+            tx.seats().bind("0-chief-web", None)?;
+            tx.seats().touch("0-chief-web", stamp + 12)?;
+            tx.seats().bind("orbit-0-capt", None)?;
+            tx.seats().touch("orbit-0-capt", stamp + 15)?;
+            if close {
+                tx.close_room(stamp + 60, "0-chief-core")?;
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn seed_home_group(
+    root: &TempRoot,
+    id: &str,
+    attempt: &str,
+    stamp: i64,
+    seats_json: serde_json::Value,
+    workspaces_json: serde_json::Value,
+) -> formation_store::HomeStore {
+    use formation_store::contract::{
+        GROUP_FORMAT_VERSION, GroupIdentityRequest, OpenGroup, OpeningAttempt,
+    };
+    use formation_store::{GroupId, HomeStore};
+
+    let home = HomeStore::create(&root.home().join(".formation")).unwrap();
+    let group_id = GroupId::try_new(id).unwrap();
+    let opening_attempt = OpeningAttempt::try_new(attempt).unwrap();
+    home.open_group(&OpenGroup {
+        format_version: GROUP_FORMAT_VERSION,
+        opening_attempt: &opening_attempt,
+        identity: GroupIdentityRequest::Local(Some(&group_id)),
+        title: Some("Platoon shift"),
+        actor: Some("colonel"),
+        reason: "open group fixture",
+        at: stamp,
+        affected_ids: &[],
+        evidence_refs: &[],
+    })
+    .unwrap();
+    let roster_bytes = serde_json::to_vec(&serde_json::json!({
+        "version": 3,
+        "workspaces": workspaces_json,
+        "seats": seats_json,
+        "routes": [],
+    }))
+    .unwrap();
+    let roster = formation_store::decode(&roster_bytes).unwrap();
+    home.write_group(&group_id, |tx| {
+        tx.roster().apply(&roster, stamp + 5, Some("colonel"))?;
+        Ok(())
+    })
+    .unwrap();
+    home
+}
+
+fn default_home_seats(orbit_model: &str, orbit_effort: &str) -> serde_json::Value {
+    serde_json::json!([
+        {
+            "name": "colonel",
+            "role": "chief",
+            "host": "codex-desktop",
+            "workspace": null,
+            "model": "sol",
+            "effort": "high",
+            "record": "shift-rec",
+            "reports_to": null,
+        },
+        {
+            "name": "orbit-lt",
+            "role": "lieutenant",
+            "host": "codex-desktop",
+            "workspace": "orbit",
+            "model": orbit_model,
+            "effort": orbit_effort,
+            "record": null,
+            "reports_to": "colonel",
+        },
+        {
+            "name": "orbit-sgt-1",
+            "role": "sergeant",
+            "host": "codex-desktop",
+            "workspace": "orbit",
+            "model": "sol",
+            "effort": "medium",
+            "record": null,
+            "reports_to": "orbit-lt",
+        },
+        {
+            "name": "scribe-lt",
+            "role": "lieutenant",
+            "host": "codex-desktop",
+            "workspace": "scribe",
+            "model": "sol",
+            "effort": "high",
+            "record": null,
+            "reports_to": "colonel",
+        },
+    ])
+}
+
+#[test]
+fn group_reads_legacy_divided_and_new_groups_without_conversion() {
+    use formation_store::GroupId;
+    use formation_store::contract::{CloseGroup, GroupCloseKind, GroupTransition};
+
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    let root = TempRoot::new("FORMATION").unwrap();
+    let cwd = root.home();
+    let stamp = 946_684_800;
+
+    seed_divided_legacy_room(&root, "legacy-div", stamp, true);
+    let home = seed_home_group(
+        &root,
+        "g-23",
+        "att-g-23",
+        stamp + 120,
+        default_home_seats("sol", "high"),
+        serde_json::json!({
+            "orbit": {"selector": "ws:orbit", "repo": "orbit", "base": "agent-main"},
+            "scribe": {"selector": "ws:scribe", "repo": "scribe", "base": "main"},
+        }),
+    );
+    let g23 = GroupId::try_new("g-23").unwrap();
+    home.write_group(&g23, |tx| {
+        tx.seats().bind_at("orbit-lt", None, stamp + 130)?;
+        tx.seats().touch("orbit-lt", stamp + 130)?;
+        Ok(())
+    })
+    .unwrap();
+
+    // Place a decoy directory under groups/; membership must never be scanned from disk.
+    let decoy = cwd.join(".formation/groups/decoy-folder/artifacts/a1");
+    std::fs::create_dir_all(&decoy).unwrap();
+    std::fs::write(decoy.join("note.txt"), b"not a group").unwrap();
+
+    // Golden JSON outputs (using deterministic fixed timestamps).
+    let list_json = in_room(
+        &root,
+        &cwd,
+        &["--cli-version", "2", "group", "list", "--json"],
+    );
+    goldens
+        .check("output/group-list.json", &redact_timestamps(&list_json))
+        .unwrap();
+    let list_doc: serde_json::Value = serde_json::from_str(&list_json).unwrap();
+    let ids: Vec<_> = list_doc["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["g-23", "legacy-div"]);
+    assert!(!ids.contains(&"decoy-folder"));
+
+    let show_json = in_room(
+        &root,
+        &cwd,
+        &["--cli-version", "2", "group", "show", "g-23", "--json"],
+    );
+    goldens
+        .check("output/group-show.json", &redact_timestamps(&show_json))
+        .unwrap();
+
+    let units_json = in_room(
+        &root,
+        &cwd,
+        &[
+            "--cli-version",
+            "2",
+            "unit",
+            "list",
+            "--deployed",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+    );
+    goldens
+        .check("output/unit-list.json", &redact_timestamps(&units_json))
+        .unwrap();
+
+    // Legacy divided fixture retains original ranks, IDs and closure in JSON and human views.
+    let legacy_json = in_room(
+        &root,
+        &cwd,
+        &[
+            "--cli-version",
+            "2",
+            "group",
+            "show",
+            "legacy-div",
+            "--json",
+        ],
+    );
+    let legacy: serde_json::Value = serde_json::from_str(&legacy_json).unwrap();
+    assert_eq!(legacy["source"], "legacy_room");
+    assert_eq!(legacy["format_version"], 1);
+    assert_eq!(legacy["status"], "closed");
+    assert_eq!(legacy["closed_by"], "0-chief-core");
+    assert!(legacy["close_kind"].is_null());
+    let legacy_roles: Vec<_> = legacy["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|seat| {
+            (
+                seat["name"].as_str().unwrap(),
+                seat["role"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert!(legacy_roles.contains(&("0-chief-core", "chief")));
+    assert!(legacy_roles.contains(&("0-chief-web", "chief")));
+    assert!(legacy_roles.contains(&("0-aide", "aide")));
+    assert!(legacy_roles.contains(&("0-advisor", "advisor")));
+    assert!(legacy_roles.contains(&("orbit-0-capt", "captain")));
+    assert!(legacy_roles.contains(&("web-sentry", "sentry")));
+
+    let legacy_human = in_room_env(
+        &root,
+        &cwd,
+        &HUMAN,
+        &["--cli-version", "2", "group", "show", "legacy-div"],
+    );
+    assert!(legacy_human.status.success(), "{:?}", legacy_human.stderr);
+    let legacy_text = String::from_utf8(legacy_human.stdout).unwrap();
+    for expected in [
+        "legacy-div",
+        "legacy, v1",
+        "closed",
+        "0-chief-core",
+        "0-chief-web",
+        "chief",
+        "aide",
+        "advisor",
+        "captain",
+        "sentry",
+    ] {
+        assert!(legacy_text.contains(expected), "{expected}: {legacy_text}");
+    }
+
+    // Human views for group list and new group show, plus unit list --deployed.
+    let list_human = in_room_env(
+        &root,
+        &cwd,
+        &HUMAN,
+        &["--cli-version", "2", "group", "list"],
+    );
+    assert!(list_human.status.success(), "{:?}", list_human.stderr);
+    let list_text = String::from_utf8(list_human.stdout).unwrap();
+    assert!(list_text.contains("g-23"), "{list_text}");
+    assert!(list_text.contains("legacy-div"), "{list_text}");
+    assert!(!list_text.contains("decoy-folder"), "{list_text}");
+
+    let g23_human = in_room_env(
+        &root,
+        &cwd,
+        &HUMAN,
+        &["--cli-version", "2", "group", "show", "g-23"],
+    );
+    assert!(g23_human.status.success(), "{:?}", g23_human.stderr);
+    let g23_text = String::from_utf8(g23_human.stdout).unwrap();
+    for expected in ["g-23", "home, v2 rev 1", "active", "orbit-lt", "lieutenant"] {
+        assert!(g23_text.contains(expected), "{expected}: {g23_text}");
+    }
+
+    let units_human = in_room_env(
+        &root,
+        &cwd,
+        &HUMAN,
+        &[
+            "--cli-version",
+            "2",
+            "unit",
+            "list",
+            "--deployed",
+            "--group",
+            "g-23",
+        ],
+    );
+    assert!(units_human.status.success(), "{:?}", units_human.stderr);
+    let units_text = String::from_utf8(units_human.stdout).unwrap();
+    assert!(units_text.contains("orbit"), "{units_text}");
+    assert!(units_text.contains("scribe"), "{units_text}");
+    assert!(units_text.contains("orbit-lt"), "{units_text}");
+
+    // Suspended and incomplete-closed home groups retain full lifecycle metadata.
+    let _ = seed_home_group(
+        &root,
+        "g-susp",
+        "att-g-susp",
+        stamp + 200,
+        default_home_seats("sol", "high"),
+        serde_json::json!({}),
+    );
+    let g_susp = GroupId::try_new("g-susp").unwrap();
+    home.write(|tx| {
+        tx.groups().suspend(
+            &g_susp,
+            &GroupTransition {
+                expected_revision: 1,
+                actor: Some("colonel"),
+                reason: "operator hold",
+                at: stamp + 210,
+                affected_ids: &[],
+                evidence_refs: &[],
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let susp_json: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &["--cli-version", "2", "group", "show", "g-susp", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(susp_json["status"], "suspended");
+    assert_eq!(susp_json["suspended_reason"], "operator hold");
+    assert_eq!(susp_json["revision"], 2);
+
+    let successors = vec!["colonel-next".to_owned()];
+    home.write(|tx| {
+        tx.groups().close(
+            &g_susp,
+            &CloseGroup {
+                expected_revision: 2,
+                kind: GroupCloseKind::Incomplete,
+                actor: Some("colonel"),
+                reason: "handoff open",
+                successors: &successors,
+                at: stamp + 220,
+                affected_ids: &[],
+                evidence_refs: &[],
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let closed_json: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &["--cli-version", "2", "group", "show", "g-susp", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(closed_json["status"], "closed");
+    assert_eq!(closed_json["close_kind"], "incomplete");
+    assert_eq!(
+        closed_json["close_successors"],
+        serde_json::json!(["colonel-next"])
+    );
+    let closed_human = in_room_env(
+        &root,
+        &cwd,
+        &HUMAN,
+        &["--cli-version", "2", "group", "show", "g-susp"],
+    );
+    let closed_text = String::from_utf8(closed_human.stdout).unwrap();
+    assert!(closed_text.contains("incomplete"), "{closed_text}");
+    assert!(closed_text.contains("colonel-next"), "{closed_text}");
+
+    // Status filter works across both sources.
+    let closed_only: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &[
+            "--cli-version",
+            "2",
+            "group",
+            "list",
+            "--status",
+            "closed",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    let closed_ids: Vec<_> = closed_only["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(closed_ids, vec!["g-susp", "legacy-div"]);
+
+    // Legacy v1 roster output remains intact and unaware of v2 home groups.
+    let v1_list: serde_json::Value =
+        serde_json::from_str(&in_room(&root, &cwd, &["roster", "list", "--json"])).unwrap();
+    assert_eq!(v1_list.as_array().unwrap().len(), 1);
+    assert_eq!(v1_list[0]["room"], "legacy-div");
+
+    // Unknown targets and invalid flag combinations are rejected.
+    for (args, expected_code, expected_status) in [
+        (
+            &["--cli-version", "2", "group", "show", "missing", "--json"][..],
+            "group_not_found",
+            1,
+        ),
+        (
+            &[
+                "--cli-version",
+                "2",
+                "unit",
+                "show",
+                "missing",
+                "--group",
+                "g-23",
+                "--json",
+            ][..],
+            "unknown_unit",
+            1,
+        ),
+        (
+            &[
+                "--cli-version",
+                "2",
+                "unit",
+                "list",
+                "--deployed",
+                "--group",
+                "missing",
+                "--json",
+            ][..],
+            "group_not_found",
+            1,
+        ),
+        (
+            &[
+                "--cli-version",
+                "2",
+                "group",
+                "list",
+                "--group",
+                "g-23",
+                "--json",
+            ][..],
+            "group_not_supported",
+            2,
+        ),
+        (
+            &[
+                "--cli-version",
+                "2",
+                "group",
+                "show",
+                "g-23",
+                "--group",
+                "legacy-div",
+                "--json",
+            ][..],
+            "group_selector_conflict",
+            2,
+        ),
+    ] {
+        let out = in_room_env(&root, &cwd, &[], args);
+        assert_eq!(out.status.code(), Some(expected_status), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let err: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(err["code"], expected_code, "{args:?}: {err}");
+    }
+}
+
+#[test]
+fn unit_show_distinguishes_kind_from_instance_and_24_reads_write_nothing() {
+    use formation_store::{GroupId, Store};
+
+    let root = TempRoot::new("FORMATION").unwrap();
+    let cwd = root.home();
+    let stamp = 946_684_800;
+
+    seed_divided_legacy_room(&root, "legacy-div", stamp, true);
+    let home = seed_home_group(
+        &root,
+        "g-23",
+        "att-g-23",
+        stamp + 60,
+        default_home_seats("sol", "high"),
+        serde_json::json!({
+            "orbit": {"selector": "ws:orbit", "repo": "orbit", "base": "agent-main"},
+        }),
+    );
+    let g23 = GroupId::try_new("g-23").unwrap();
+    let legacy_store = Store::open(&cwd.join(".formation/rooms/legacy-div")).unwrap();
+
+    // `unit show platoon` returns the definition; `unit show orbit` returns the instance.
+    let kind_json: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &["--cli-version", "2", "unit", "show", "platoon", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(kind_json["name"], "platoon");
+    assert_eq!(kind_json["echelon"], 2);
+    assert_eq!(kind_json["commander"], "lieutenant");
+
+    let instance_json: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &[
+            "--cli-version",
+            "2",
+            "unit",
+            "show",
+            "orbit",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    assert_eq!(instance_json["id"], "orbit");
+    assert_eq!(instance_json["group"], "g-23");
+    assert_eq!(instance_json["commander"], "orbit-lt");
+    assert_eq!(instance_json["commander_role"], "lieutenant");
+    assert_eq!(instance_json["parent"], "colonel");
+    assert_eq!(instance_json["repo"], "orbit");
+    assert_eq!(instance_json["member_count"], 2);
+    assert_eq!(instance_json["grants_authority"], false);
+    assert_eq!(instance_json["grants_routes"], false);
+
+    // Human output also distinguishes the kind definition from the deployed instance.
+    let instance_human = in_room_env(
+        &root,
+        &cwd,
+        &HUMAN,
+        &[
+            "--cli-version",
+            "2",
+            "unit",
+            "show",
+            "orbit",
+            "--group",
+            "g-23",
+        ],
+    );
+    assert!(
+        instance_human.status.success(),
+        "{:?}",
+        instance_human.stderr
+    );
+    let instance_text = String::from_utf8(instance_human.stdout).unwrap();
+    assert!(
+        instance_text.contains("unit          orbit"),
+        "{instance_text}"
+    );
+    assert!(
+        instance_text.contains("group         g-23"),
+        "{instance_text}"
+    );
+    assert!(instance_text.contains("orbit-lt"), "{instance_text}");
+
+    // Refusals: reserved kind rejects --group; v1 refuses --deployed.
+    let kind_with_group = in_room_env(
+        &root,
+        &cwd,
+        &[],
+        &[
+            "--cli-version",
+            "2",
+            "unit",
+            "show",
+            "platoon",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+    );
+    assert_eq!(kind_with_group.status.code(), Some(2));
+    let err: serde_json::Value = serde_json::from_slice(&kind_with_group.stderr).unwrap();
+    assert_eq!(err["code"], "group_not_supported");
+
+    let v1_deployed = in_room_env(&root, &cwd, &[], &["unit", "list", "--deployed", "--json"]);
+    assert_eq!(v1_deployed.status.code(), Some(2));
+    let err: serde_json::Value = serde_json::from_slice(&v1_deployed.stderr).unwrap();
+    assert_eq!(err["code"], "unsupported_cli_version_action");
+
+    // Record baseline state before 24 repeated reads.
+    let snap_before = home.read_strict().unwrap();
+    let history_before = snap_before.groups().history(&g23).unwrap().len();
+    let audit_before = snap_before
+        .group(&g23)
+        .unwrap()
+        .audit()
+        .list()
+        .unwrap()
+        .len();
+    let seats_before = snap_before.group(&g23).unwrap().seats().list().unwrap();
+    let legacy_before = legacy_store
+        .read_strict()
+        .unwrap()
+        .seats()
+        .presence()
+        .unwrap();
+    let files_before = room_files(&cwd.join(".formation"));
+
+    for _ in 0..24 {
+        let _ = in_room(
+            &root,
+            &cwd,
+            &["--cli-version", "2", "group", "list", "--json"],
+        );
+        let _ = in_room(
+            &root,
+            &cwd,
+            &["--cli-version", "2", "group", "show", "g-23", "--json"],
+        );
+        let _ = in_room(
+            &root,
+            &cwd,
+            &[
+                "--cli-version",
+                "2",
+                "group",
+                "show",
+                "legacy-div",
+                "--json",
+            ],
+        );
+        let _ = in_room(
+            &root,
+            &cwd,
+            &[
+                "--cli-version",
+                "2",
+                "unit",
+                "list",
+                "--deployed",
+                "--group",
+                "g-23",
+                "--json",
+            ],
+        );
+        let _ = in_room(
+            &root,
+            &cwd,
+            &[
+                "--cli-version",
+                "2",
+                "unit",
+                "show",
+                "orbit",
+                "--group",
+                "g-23",
+                "--json",
+            ],
+        );
+        let _ = in_room(
+            &root,
+            &cwd,
+            &["--cli-version", "2", "unit", "show", "platoon", "--json"],
+        );
+    }
+
+    let snap_after = home.read_strict().unwrap();
+    assert_eq!(
+        snap_after.groups().history(&g23).unwrap().len(),
+        history_before
+    );
+    assert_eq!(
+        snap_after
+            .group(&g23)
+            .unwrap()
+            .audit()
+            .list()
+            .unwrap()
+            .len(),
+        audit_before
+    );
+    assert_eq!(
+        snap_after.group(&g23).unwrap().seats().list().unwrap(),
+        seats_before
+    );
+    assert_eq!(
+        legacy_store
+            .read_strict()
+            .unwrap()
+            .seats()
+            .presence()
+            .unwrap(),
+        legacy_before
+    );
+    assert_eq!(room_files(&cwd.join(".formation")), files_before);
+}
+
+#[test]
+fn group_reads_interleave_identical_local_ids_dedupe_migrated_and_refuse_ambiguity() {
+    use formation_store::contract::{
+        GROUP_FORMAT_VERSION, GroupIdentityRequest, OpenGroup, OpeningAttempt,
+    };
+    use formation_store::{GroupId, Store};
+
+    let root = TempRoot::new("FORMATION").unwrap();
+    let cwd = root.home();
+    let stamp = 946_684_800;
+
+    // Two groups with identical local seat IDs and unit ID (`orbit`).
+    let home = seed_home_group(
+        &root,
+        "g-alpha",
+        "att-alpha",
+        stamp,
+        default_home_seats("alpha-model", "high"),
+        serde_json::json!({
+            "orbit": {"selector": "ws:alpha", "repo": "orbit-alpha", "base": "main"},
+        }),
+    );
+    let _ = seed_home_group(
+        &root,
+        "g-beta",
+        "att-beta",
+        stamp + 10,
+        default_home_seats("beta-model", "low"),
+        serde_json::json!({
+            "orbit": {"selector": "ws:beta", "repo": "orbit-beta", "base": "dev"},
+        }),
+    );
+    let alpha = GroupId::try_new("g-alpha").unwrap();
+    let beta = GroupId::try_new("g-beta").unwrap();
+    home.write_group(&alpha, |tx| {
+        tx.seats().bind_at("orbit-lt", None, stamp + 20)?;
+        tx.seats().touch("orbit-lt", stamp + 20)?;
+        Ok(())
+    })
+    .unwrap();
+    home.write_group(&beta, |tx| {
+        tx.seats().bind_at("orbit-lt", None, stamp + 25)?;
+        tx.seats().retire("orbit-lt", 1, stamp + 30)?;
+        Ok(())
+    })
+    .unwrap();
+
+    // Interleave reads across both groups and assert complete isolation.
+    let alpha_unit: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &[
+            "--cli-version",
+            "2",
+            "unit",
+            "show",
+            "orbit",
+            "--group",
+            "g-alpha",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    let beta_unit: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &[
+            "--cli-version",
+            "2",
+            "unit",
+            "show",
+            "orbit",
+            "--group",
+            "g-beta",
+            "--json",
+        ],
+    ))
+    .unwrap();
+    let alpha_group: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &["--cli-version", "2", "group", "show", "g-alpha", "--json"],
+    ))
+    .unwrap();
+    let beta_group: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &["--cli-version", "2", "group", "show", "g-beta", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(alpha_unit["repo"], "orbit-alpha");
+    assert_eq!(beta_unit["repo"], "orbit-beta");
+    let find_seat = |group: &serde_json::Value, name: &str| {
+        group["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|seat| seat["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(find_seat(&alpha_group, "orbit-lt")["model"], "alpha-model");
+    assert!(find_seat(&alpha_group, "orbit-lt")["retired_at"].is_null());
+    assert_eq!(find_seat(&beta_group, "orbit-lt")["model"], "beta-model");
+    assert!(!find_seat(&beta_group, "orbit-lt")["retired_at"].is_null());
+
+    // Migrated interim singleton group with matching id/attempt/origin is shown ONCE.
+    let rooms_dir = cwd.join(".formation/rooms");
+    let attempts_dir = cwd.join(".formation/attempts");
+    let g_mig = GroupId::try_new("g-mig").unwrap();
+    let att_mig = OpeningAttempt::try_new("att-mig").unwrap();
+    let _ = Store::open_group(
+        &rooms_dir,
+        &attempts_dir,
+        &OpenGroup {
+            format_version: GROUP_FORMAT_VERSION,
+            opening_attempt: &att_mig,
+            identity: GroupIdentityRequest::Local(Some(&g_mig)),
+            title: Some("Old copy"),
+            actor: Some("colonel"),
+            reason: "singleton open",
+            at: stamp + 40,
+            affected_ids: &[],
+            evidence_refs: &[],
+        },
+    )
+    .unwrap();
+    home.open_group(&OpenGroup {
+        format_version: GROUP_FORMAT_VERSION,
+        opening_attempt: &att_mig,
+        identity: GroupIdentityRequest::Local(Some(&g_mig)),
+        title: Some("Home copy"),
+        actor: Some("colonel"),
+        reason: "migrated",
+        at: stamp + 45,
+        affected_ids: &[],
+        evidence_refs: &[],
+    })
+    .unwrap();
+    let list_doc: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &["--cli-version", "2", "group", "list", "--json"],
+    ))
+    .unwrap();
+    let mig_entries: Vec<_> = list_doc["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["id"] == "g-mig")
+        .collect();
+    assert_eq!(mig_entries.len(), 1, "{list_doc}");
+    assert_eq!(mig_entries[0]["source"], "home_group");
+    assert_eq!(mig_entries[0]["title"], "Home copy");
+
+    // Case 1: Legacy room colliding with home group ID is refused as ambiguous.
+    seed_divided_legacy_room(&root, "g-alpha", stamp + 50, true);
+    for args in [
+        &["--cli-version", "2", "group", "list", "--json"][..],
+        &["--cli-version", "2", "group", "show", "g-alpha", "--json"][..],
+    ] {
+        let out = in_room_env(&root, &cwd, &[], args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let err: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(err["code"], "ambiguous_group_id", "{args:?}: {err}");
+    }
+
+    // Case 2: Singleton group with matching group_id but conflicting opening_attempt.
+    let amb_root = TempRoot::new("FORMATION").unwrap();
+    let amb_cwd = amb_root.home();
+    let amb_home = seed_home_group(
+        &amb_root,
+        "g-att",
+        "att-home",
+        stamp,
+        default_home_seats("sol", "high"),
+        serde_json::json!({}),
+    );
+    let _ = amb_home;
+    let g_att = GroupId::try_new("g-att").unwrap();
+    let att_other = OpeningAttempt::try_new("att-other").unwrap();
+    let _ = Store::open_group(
+        &amb_cwd.join(".formation/rooms"),
+        &amb_cwd.join(".formation/attempts"),
+        &OpenGroup {
+            format_version: GROUP_FORMAT_VERSION,
+            opening_attempt: &att_other,
+            identity: GroupIdentityRequest::Local(Some(&g_att)),
+            title: Some("Conflicting copy"),
+            actor: Some("colonel"),
+            reason: "conflict",
+            at: stamp + 5,
+            affected_ids: &[],
+            evidence_refs: &[],
+        },
+    )
+    .unwrap();
+    let out = in_room_env(
+        &amb_root,
+        &amb_cwd,
+        &[],
+        &["--cli-version", "2", "group", "show", "g-att", "--json"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let err: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(err["code"], "ambiguous_group_id", "{err}");
+
+    // Case 3: Corrupt formation.sqlite3 propagates error instead of falling back to rooms/.
+    let corrupt_root = TempRoot::new("FORMATION").unwrap();
+    let corrupt_cwd = corrupt_root.home();
+    seed_divided_legacy_room(&corrupt_root, "legacy-only", stamp, false);
+    std::fs::write(
+        corrupt_cwd.join(".formation/formation.sqlite3"),
+        b"not sqlite",
+    )
+    .unwrap();
+    let out = in_room_env(
+        &corrupt_root,
+        &corrupt_cwd,
+        &[],
+        &[
+            "--cli-version",
+            "2",
+            "group",
+            "show",
+            "legacy-only",
+            "--json",
+        ],
+    );
+    assert_ne!(
+        out.status.code(),
+        Some(0),
+        "must not fall back on corrupt home DB"
+    );
 }

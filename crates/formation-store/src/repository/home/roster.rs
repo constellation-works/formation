@@ -2,7 +2,7 @@
 
 use cw_base::Error;
 use cw_sqlite::rusqlite::{Connection, OptionalExtension, params};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::contract::roster::{Workspace, merge_workspaces};
 use crate::contract::{GroupId, GroupLifecycleState};
@@ -75,6 +75,34 @@ impl GroupRosterRead<'_> {
             )
             .optional()
             .map_err(error::sql)
+    }
+
+    /// Read repository metadata keyed by workspace name strictly within this group.
+    pub fn workspaces(&self) -> Result<BTreeMap<String, Workspace>, Error> {
+        if !self.available {
+            return Ok(BTreeMap::new());
+        }
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT name, selector, repo, base FROM group_roster_workspace
+                  WHERE group_id = ?1
+                  ORDER BY name ASC",
+            )
+            .map_err(error::sql)?;
+        let rows = stmt
+            .query_map([self.group_id.as_str()], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    Workspace {
+                        selector: row.get(1)?,
+                        repo: row.get(2)?,
+                        base: row.get(3)?,
+                    },
+                ))
+            })
+            .map_err(error::sql)?;
+        rows.collect::<Result<_, _>>().map_err(error::sql)
     }
 
     /// Read roster values shown on a seat card strictly within this group.
