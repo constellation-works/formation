@@ -349,6 +349,17 @@ fn format_presence(
     }
 }
 
+/// Human status for a deployed unit: `retired` when the unit itself is
+/// retired, otherwise the owning group's lifecycle status. JSON output
+/// keeps `status` as the group status for compatibility.
+fn deployed_unit_status(unit: &DeployedUnit) -> &'static str {
+    if unit.retired_at.is_some() {
+        "retired"
+    } else {
+        unit.status.as_str()
+    }
+}
+
 fn deployed_units_table(units: &[DeployedUnit]) -> Table {
     let mut table = Table::new([
         Column::new("UNIT"),
@@ -367,7 +378,7 @@ fn deployed_units_table(units: &[DeployedUnit]) -> Table {
             Cell::new(unit.parent.as_deref().unwrap_or("-")),
             Cell::new(unit.repo.as_deref().unwrap_or("-")),
             Cell::new(unit.member_count.to_string()),
-            Cell::new(unit.status.as_str()),
+            Cell::new(deployed_unit_status(unit)),
         ]);
     }
     table
@@ -377,7 +388,7 @@ fn write_deployed_unit_detail(out: &mut impl Write, unit: &DeployedUnit) -> io::
     writeln!(out, "unit          {}", unit.id.escape_debug())?;
     writeln!(out, "group         {}", unit.group.escape_debug())?;
     writeln!(out, "source        {}", unit.source.as_str())?;
-    writeln!(out, "status        {}", unit.status.as_str())?;
+    writeln!(out, "status        {}", deployed_unit_status(unit))?;
     writeln!(out, "derived from  {}", unit.derived_from)?;
     writeln!(
         out,

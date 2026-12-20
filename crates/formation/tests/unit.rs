@@ -1455,11 +1455,53 @@ fn reinforce_and_retire_preserve_artifact_original_author_and_touch_no_seat_fold
     assert_eq!(shown["id"], "dashboard");
     assert_eq!(shown["kind"], "squad");
     assert_eq!(shown["active"], false);
+    assert_eq!(shown["status"], "active");
     assert_eq!(shown["pickup"]["evidence"], json!([art_id]));
     assert!(shown["retired_at"].is_string());
 
     let shown_human =
         home.run_v2_human(None, &["unit", "show", "dashboard", "--group", "g-34"], b"");
+    assert!(
+        shown_human.contains("status        retired"),
+        "{shown_human}"
+    );
+    assert!(
+        !shown_human.contains("status        active"),
+        "{shown_human}"
+    );
     assert!(shown_human.contains("kind          squad"));
     assert!(shown_human.contains("pickup owner  orbit-lt"));
+
+    let listed_human = home.run_v2_human(
+        None,
+        &["unit", "list", "--deployed", "--group", "g-34"],
+        b"",
+    );
+    let dashboard_row = listed_human
+        .lines()
+        .find(|line| line.contains("dashboard"))
+        .unwrap_or_else(|| panic!("dashboard row missing: {listed_human}"));
+    assert!(
+        dashboard_row.contains("retired"),
+        "dashboard row: {dashboard_row}\n{listed_human}"
+    );
+    assert!(
+        !dashboard_row.contains("active"),
+        "dashboard row: {dashboard_row}\n{listed_human}"
+    );
+
+    let listed_json = home.ok_v2(
+        None,
+        &["unit", "list", "--deployed", "--group", "g-34", "--json"],
+        b"",
+    );
+    let listed_dashboard = listed_json["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|unit| unit["id"] == "dashboard")
+        .unwrap_or_else(|| panic!("dashboard unit missing: {listed_json}"));
+    assert_eq!(listed_dashboard["active"], false);
+    assert_eq!(listed_dashboard["status"], "active");
+    assert!(listed_dashboard["retired_at"].is_string());
 }
