@@ -83,6 +83,10 @@ fn help_and_roster_output() {
         ("help/init.txt", vec!["init", "--help"]),
         ("help/update.txt", vec!["update", "--help"]),
         ("help/status.txt", vec!["status", "--help"]),
+        (
+            "help/status-v2.txt",
+            vec!["--cli-version", "2", "status", "--help"],
+        ),
         ("help/mail.txt", vec!["mail", "--help"]),
         ("help/mail-join.txt", vec!["mail", "join", "--help"]),
         ("help/mail-who.txt", vec!["mail", "who", "--help"]),
@@ -6474,4 +6478,61 @@ fn group_close_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     let rendered = format!("{}\n", serde_json::to_string_pretty(&close).unwrap());
     goldens.assert("output/group-close.json", &rendered);
+}
+
+#[test]
+fn status_v2_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let duty = home.join("duty.toml");
+    std::fs::write(&duty, "[duty.global]\n").unwrap();
+    std::fs::set_permissions(&duty, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let run = |args: &[&str], input: &[u8]| {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command
+            .args(["--cli-version", "2"])
+            .args(args)
+            .env("FORMATION_FORMAT", "human");
+        let output = support::output_with_input(&mut command, root.path(), input);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    run(
+        &[
+            "group",
+            "add",
+            "--attempt",
+            "status",
+            "--scribe-id",
+            "g-23",
+            "--json",
+        ],
+        include_bytes!("../../../examples/plan.json"),
+    );
+    run(
+        &["mail", "join", "0-colonel", "--group", "g-23", "--json"],
+        b"",
+    );
+    let args = [
+        "status",
+        "--group",
+        "g-23",
+        "--as",
+        "0-colonel",
+        "--after-revision",
+        "1",
+    ];
+    let human = run(&args, b"");
+    let mut json = args.to_vec();
+    json.push("--json");
+    let machine = run(&json, b"");
+    let rendered =
+        serde_json::to_string_pretty(&serde_json::from_str::<serde_json::Value>(&machine).unwrap())
+            .unwrap();
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    goldens.assert("output/status-v2.json", &format!("{rendered}\n"));
+    goldens.assert("output/status-v2.txt", &human);
 }

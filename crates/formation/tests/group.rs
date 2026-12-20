@@ -6800,3 +6800,65 @@ fn close_port_fixture_entry() {
     });
     std::fs::write(fixture["result_path"].as_str().unwrap(), value.to_string()).unwrap();
 }
+
+#[test]
+fn v2_status_polls_are_read_only_and_page_real_changes() {
+    let home = Home::new();
+    home.open("status-fixture", PLAN);
+    home.join("0-colonel", OPENING);
+    let status = |revision: &str| {
+        home.ok_as(
+            Some(OPENING),
+            &[
+                "status",
+                "--group",
+                "g-23",
+                "--after-revision",
+                revision,
+                "--json",
+            ],
+            b"",
+        )
+    };
+    let initial = status("0");
+    assert_eq!(initial["platoons"].as_array().unwrap().len(), 4);
+    assert_eq!(initial["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(initial["watches_on"], 0);
+    assert!(
+        initial["duty_digest"]
+            .as_str()
+            .unwrap()
+            .starts_with("sha256:")
+    );
+    for _ in 0..24 {
+        let view = status("1");
+        assert_eq!(view["revision"], 1);
+        assert!(view["changes"].as_array().unwrap().is_empty());
+    }
+    for revision in 1..=24 {
+        let revision = revision.to_string();
+        let title = format!("Review {revision}");
+        home.ok_as(
+            Some(OPENING),
+            &[
+                "group",
+                "update",
+                "g-23",
+                "--revision",
+                &revision,
+                "--title",
+                &title,
+                "--json",
+            ],
+            b"",
+        );
+    }
+    let after = status("1");
+    let changes = after["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 24);
+    assert_eq!(changes[0]["revision"], 2);
+    assert_eq!(changes[23]["revision"], 25);
+    assert_eq!(changes[23]["actor"], "0-colonel");
+    assert_eq!(after["next_after"], 25);
+    assert!(status("25")["changes"].as_array().unwrap().is_empty());
+}

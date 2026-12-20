@@ -1,0 +1,96 @@
+{
+  "caller": "0-colonel",
+  "changes": [],
+  "duty_digest": "sha256:85153d101c9a37e35766292b352933773765a46d442b8ed28fb10a6eba6ae92f",
+  "gaps": [],
+  "group": "g-23",
+  "inbox": [],
+  "lifecycle": "active",
+  "next_after": 1,
+  "platoons": [
+    {
+      "commander": "canon-lt",
+      "id": "canon",
+      "mode": "defend",
+      "parent": "hq",
+      "reports_to": "0-colonel",
+      "requested_mode": null,
+      "retired": false,
+      "seats": [
+        {
+          "pickup": "pending",
+          "reports": 0,
+          "seat": "canon-lt"
+        }
+      ]
+    },
+    {
+      "commander": "formation-lt",
+      "id": "formation",
+      "mode": "attack",
+      "parent": "hq",
+      "reports_to": "0-colonel",
+      "requested_mode": null,
+      "retired": false,
+      "seats": [
+        {
+          "pickup": "pending",
+          "reports": 1,
+          "seat": "formation-lt"
+        },
+        {
+          "pickup": "pending",
+          "reports": 0,
+          "seat": "formation-sgt-1"
+        }
+      ]
+    },
+    {
+      "commander": "orbit-lt",
+      "id": "orbit",
+      "mode": "attack",
+      "parent": "hq",
+      "reports_to": "0-colonel",
+      "requested_mode": null,
+      "retired": false,
+      "seats": [
+        {
+          "pickup": "pending",
+          "reports": 1,
+          "seat": "orbit-lt"
+        },
+        {
+          "pickup": "pending",
+          "reports": 0,
+          "seat": "orbit-sgt-1"
+        }
+      ]
+    },
+    {
+      "commander": "scribe-lt",
+      "id": "scribe",
+      "mode": "defend",
+      "parent": "hq",
+      "reports_to": "0-colonel",
+      "requested_mode": null,
+      "retired": false,
+      "seats": [
+        {
+          "pickup": "pending",
+          "reports": 0,
+          "seat": "scribe-lt"
+        }
+      ]
+    }
+  ],
+  "reader": {
+    "active": null,
+    "since": null,
+    "standbys": [],
+    "stopped": false
+  },
+  "recent": [],
+  "requests": {},
+  "revision": 1,
+  "watches_on": 0
+}
