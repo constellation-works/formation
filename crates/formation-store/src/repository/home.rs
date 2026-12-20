@@ -21,6 +21,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::contract::handoff::{HandoffArchive, HandoffDraft, HandoffTarget, WriteHandoff};
 use crate::contract::{
     BeginSeatStart, CloseGroup, ConfirmSeatStart, GROUP_FORMAT_VERSION, GroupChange,
     GroupChangeKind, GroupClosure, GroupId, GroupIdOrigin, GroupIdentityRequest, GroupLifecycle,
@@ -37,6 +38,7 @@ use crate::error;
 use crate::error::Failure;
 use crate::repository::artifact::{GroupArtifactRead, HomeArtifactRead};
 use crate::repository::group;
+use crate::repository::handoff;
 use crate::repository::scaffold;
 
 pub use audit::{GroupAudit, GroupAuditRead};
@@ -228,6 +230,7 @@ pub struct GroupSnapshot<'a> {
     has_pickup_replace: bool,
     has_unit: bool,
     has_mode: bool,
+    has_handoff: bool,
 }
 
 impl<'a> GroupSnapshot<'a> {
@@ -245,6 +248,7 @@ impl<'a> GroupSnapshot<'a> {
             has_pickup_replace: sqlite::has_home_pickup_replace(version),
             has_unit: sqlite::has_home_unit(version),
             has_mode: sqlite::has_home_mode(version),
+            has_handoff: sqlite::has_home_handoff(version),
         }
     }
 
@@ -266,6 +270,30 @@ impl<'a> GroupSnapshot<'a> {
     #[must_use]
     pub fn record(&self) -> &GroupRecord {
         &self.record
+    }
+
+    /// Latest filed drafts for this group. Older databases have no drafts.
+    pub fn handoff_drafts(&self) -> Result<Vec<HandoffDraft>, Error> {
+        if !self.has_handoff {
+            return Ok(Vec::new());
+        }
+        handoff::drafts(self.conn, self.group_id())
+    }
+
+    /// Historical revisions of one report in this group, oldest first.
+    pub fn handoff_history(&self, target: &HandoffTarget) -> Result<Vec<HandoffDraft>, Error> {
+        if !self.has_handoff {
+            return Ok(Vec::new());
+        }
+        handoff::history(self.conn, self.group_id(), target)
+    }
+
+    /// Frozen handoff if the group closed after filing at least one report.
+    pub fn handoff_archive(&self) -> Result<Option<HandoffArchive>, Error> {
+        if !self.has_handoff {
+            return Ok(None);
+        }
+        handoff::archive(self.conn, self.group_id())
     }
 
     /// Whether this snapshot has mail, watch and request storage.
@@ -473,6 +501,20 @@ pub struct GroupTx<'a> {
 }
 
 impl GroupTx<'_> {
+    /// Append a report with optimistic checks on its revision and current author assignment.
+    pub fn write_handoff(&self, input: &WriteHandoff<'_>) -> Result<HandoffDraft, Error> {
+        let current = require_record_by_id(self.conn, self.group_id())?;
+        if matches!(current.lifecycle, GroupLifecycle::Closed(_)) {
+            return Err(Failure::GroupState("group is closed").into());
+        }
+        let version = self
+            .conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(error::sql)?;
+        let snapshot = GroupSnapshot::new(self.conn, current, version);
+        handoff::append(self.conn, &snapshot, input)
+    }
+
     /// Read the group through the same connection that will commit a checked change.
     pub fn snapshot(&self) -> Result<GroupSnapshot<'_>, Error> {
         let version = self
@@ -1276,9 +1318,7 @@ impl HomeGroupMut<'_> {
                 evidence_refs: change.evidence_refs,
             },
         )?;
-        seat::release_sessions_on_close(self.conn, &existing.id, change.at)?;
-        watch::stop_reader_on_close(self.conn, &existing.id, change.at)?;
-        Ok(GroupRecord {
+        let closed = GroupRecord {
             revision: next_revision,
             lifecycle: GroupLifecycle::Closed(GroupClosure {
                 at: change.at,
@@ -1290,7 +1330,18 @@ impl HomeGroupMut<'_> {
             updated_at: change.at,
             updated_by: change.actor.map(str::to_owned),
             ..existing
-        })
+        };
+        let version = self
+            .conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(error::sql)?;
+        handoff::freeze(
+            self.conn,
+            &GroupSnapshot::new(self.conn, closed.clone(), version),
+        )?;
+        seat::release_sessions_on_close(self.conn, &closed.id, change.at)?;
+        watch::stop_reader_on_close(self.conn, &closed.id, change.at)?;
+        Ok(closed)
     }
 }
 

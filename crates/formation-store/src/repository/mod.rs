@@ -7,6 +7,7 @@ mod card;
 mod duty;
 mod grant;
 pub(crate) mod group;
+mod handoff;
 pub(crate) mod home;
 mod hook_waiter;
 pub(crate) mod import;

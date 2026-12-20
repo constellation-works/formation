@@ -139,7 +139,7 @@ impl SeatHistoryEvent {
 }
 
 /// One immutable occupant-generation history entry for a seat inside a versioned group.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeatHistoryEntry {
     /// Owning group identifier.
     pub group_id: GroupId,

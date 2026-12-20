@@ -277,3 +277,7 @@ pub(crate) fn has_home_mode(version: u32) -> bool {
 pub(crate) fn has_home_import(version: u32) -> bool {
     version >= schema::HOME_IMPORT_SCHEMA_VERSION
 }
+
+pub(crate) fn has_home_handoff(version: u32) -> bool {
+    version >= schema::HOME_HANDOFF_SCHEMA_VERSION
+}
