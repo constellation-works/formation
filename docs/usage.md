@@ -99,6 +99,52 @@ Open a group from a platoon plan with `formation --cli-version 2 group add --att
 
 `formation --cli-version 2 group apply <group> --revision <n> < plan.json` previews the seats a full plan adds, changes and removes; add `--confirm` to commit them as one revision. New seats inherit the duty snapshot pinned at opening. Both preview and confirmation reject changes to an existing platoon’s mode or parent with `handoff_required`. Use `unit update --mode` or `unit move` to complete the handoff. A plan must keep the battalion and opening colonel and cannot remove or reassign a seat a session has held (`membership_lifecycle`); those changes belong to the roster lifecycle. Both preview and confirmation also refuse with `membership_lifecycle`, naming the seats involved, when removing a seat would strand an active direct report — including an offline seat or a seat managed outside the plan, and an in-plan seat whose reporting line was changed with `roster update` — or when the plan newly assigns an active seat to report to a retired seat. To retry, first reassign each active report to an active parent (a valid reporting change in the plan or `roster update <seat> --reports-to <parent>`) or retire it through the roster lifecycle (`roster retire <seat> --confirm`), choosing an active parent wherever the plan pointed at a retired seat; retired reports do not block removal. `formation --cli-version 2 group update <group> --revision <n>` takes exactly one of `--title <text>`, `--clear-title`, `--suspend` or `--resume` (`--reason <text>` records why). Suspension keeps every seat binding, claim and history entry and refuses `group apply` with `group_state`, with or without `--confirm`, until the group resumes; a closed group likewise refuses `group apply` with `group_state`. Both refuse a stale `--revision` with `stale_group_revision`, and a legacy room stays on its existing writer (`legacy_writer`). Only the colonel's session, or a caller with no agent session (the general), changes a group (`colonel_required`). A session that holds no active seat (unbound, retired or superseded by a newer join) is not the general and refuses with `unauthorized_session`, checked again inside the write so a session retired or rebound mid-command commits nothing.
 
+### Closing a version 2 group
+
+Finish duty reporting and verification before suspending the group. Reconcile seats from the
+leaves up, release reader and hook leases, and verify which claims, candidates and worktrees
+remain under external ownership. Suspension stops new assignments and retains existing claims.
+The closing general or verified colonel supplies a saved inventory artifact pinned to the
+suspended revision. No command in this sequence changes an external drain or deletes evidence.
+
+Save a JSON inventory with `artifact add <file> --group <id> --revision <n>`. For verified
+closure, the inventory has this shape:
+
+```json
+{
+  "admission_fence": {"id": "close-fence", "owner": "external-owner"},
+  "reconciled": true,
+  "active_writers": [],
+  "evidence": ["g-23/art-<id>"],
+  "outstanding": []
+}
+```
+
+The external owner must already have established the fence. Formation calls a separately
+installed `formation-close-fence status --group <id> --revision <n> --fence <id>` adapter.
+The system administrator installs the adapter and its one-line `owner` declaration
+in the root-owned directory `/etc/formation/close-fence/`. Formation refuses links and
+directories or files writable by other users. The verifier runs from its absolute path
+with a fixed system PATH, and the inventory owner must match the declaration. The adapter reads the external owner's current
+lease and returns a JSON object containing `id`, `owner`, `group`, `revision`, `active`,
+`active_writers` and `valid_until` (Unix seconds). An active lease guarantees that the
+external owner keeps admission fenced until that time. A missing adapter, mismatched
+owner, expired lease or any live writer refuses both close outcomes.
+
+Use immutable `GROUP/ARTIFACT` references for required evidence. A close refuses live writers,
+pending host starts, wake reservations and live leases. For a verified close, every required
+starting and closing duty must have current independently verified evidence, and watches,
+requests, private helper results and pending mode handoffs must be reconciled. A waiver remains in history and does
+not count as verification. Scratch can be removed after its evidence verifies in the artifact
+store.
+
+Run `formation --cli-version 2 group close <id> --revision <n> --inventory <artifact> --confirm`
+to commit one archive. For acknowledged gaps, add `--incomplete <reason>`. Each outstanding item
+uses the exact gap ID printed by verified close and supplies `item`, `successor`, `next_action` and `acceptance` in the inventory. The acceptance
+references a saved JSON artifact authored by the named successor with `group`, `revision` and
+`item` matching the work they are accepting. The archive preserves gaps and durable references.
+An identical retry returns the same archive, and `roster close` remains the legacy room command.
+
 ### Importing closed history
 
 Run `formation --cli-version 2 group import <room> --json` to preview a closed legacy
@@ -115,6 +161,8 @@ when available, with unknown occupants left unknown. The archive grants no route
 authority, creates no live seat folders, and never activates old briefs, mute files or holds.
 The original room remains readable. Version 2 group readers show the imported history once.
 Both the recorded room name and the original group ID select the pinned archived view.
+The room name stays reserved if the original directory is moved. Version 1 `mail join`
+refuses to reuse it, and version 2 group allocation skips it.
 A normal home backup includes the archive and original private files.
 A retry of the same preview and evidence selection returns the original manifest.
 

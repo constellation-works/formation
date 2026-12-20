@@ -228,6 +228,12 @@ fn generation(group: &GroupTx<'_>, seat: &str) -> Result<Option<u64>, Error> {
         .map(|current| current.generation))
 }
 
+pub(in crate::app::roster) fn pending(raw: &str) -> Result<bool, Error> {
+    let state =
+        serde_json::from_str::<ModeState>(raw).map_err(|_| refuse("corrupt mode checkpoint"))?;
+    Ok(state.accepted_by.is_none())
+}
+
 fn checkpoint(group: &GroupTx<'_>, unit: &str) -> Result<Option<ModeState>, Error> {
     group
         .mode_checkpoint(unit)?

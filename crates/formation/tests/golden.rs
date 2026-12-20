@@ -104,6 +104,7 @@ fn help_and_roster_output() {
         ("help/group-check.txt", vec!["group", "check", "--help"]),
         ("help/group-apply.txt", vec!["group", "apply", "--help"]),
         ("help/group-start.txt", vec!["group", "start", "--help"]),
+        ("help/group-close.txt", vec!["group", "close", "--help"]),
         ("help/group-import.txt", vec!["group", "import", "--help"]),
         ("help/roster.txt", vec!["roster", "--help"]),
         (
@@ -6473,6 +6474,28 @@ fn imported_singleton_room_alias_reads_the_pinned_archive() {
         "--json",
     ]);
     std::fs::rename(rooms.join("g-1"), root.path().join("kept-source")).unwrap();
+    let reserved_path = rooms.join("g-1");
+    for selector in ["g-1", reserved_path.to_str().unwrap()] {
+        let mut legacy = root.command(env!("CARGO_BIN_EXE_formation"));
+        legacy.args([
+            "--cli-version",
+            "1",
+            "mail",
+            "join",
+            "old-seat",
+            "--room",
+            selector,
+            "--json",
+        ]);
+        let refused = support::output_with_input(&mut legacy, root.path(), b"");
+        assert!(!refused.status.success(), "{selector}: {refused:?}");
+        let error: serde_json::Value = serde_json::from_slice(&refused.stderr).unwrap();
+        assert_eq!(
+            error["code"], "group_identity_conflict",
+            "{selector}: {error}"
+        );
+        assert!(!reserved_path.exists());
+    }
     let by_id = run(&["group", "show", "logical-group", "--json"]);
     let by_alias = run(&["group", "show", "g-1", "--json"]);
     assert_eq!(by_alias, by_id);
@@ -6505,4 +6528,119 @@ fn imported_singleton_room_alias_reads_the_pinned_archive() {
     };
     assert_ne!(home_store.open_group(&local).unwrap().record().id, reserved);
     assert_eq!(run(&["group", "show", "g-1", "--json"]), by_id);
+}
+
+#[test]
+fn group_close_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let duty = home.join("duty.toml");
+    std::fs::write(&duty, "[duty.global]\n").unwrap();
+    std::fs::set_permissions(&duty, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let run = |args: &[&str], input: &[u8]| {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.args(["--cli-version", "2"]).args(args);
+        let output = support::output_with_input(&mut command, root.path(), input);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    run(
+        &[
+            "group",
+            "add",
+            "--attempt",
+            "close",
+            "--scribe-id",
+            "g-23",
+            "--json",
+        ],
+        include_bytes!("../../../examples/plan.json"),
+    );
+    run(
+        &["mail", "join", "0-colonel", "--group", "g-23", "--json"],
+        b"",
+    );
+    run(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--suspend",
+            "--revision",
+            "1",
+            "--json",
+        ],
+        b"",
+    );
+    let inventory = root.path().join("close.json");
+    std::fs::write(
+        &inventory,
+        br#"{
+            "admission_fence": {"id":"close-fence", "owner":"external-owner"},
+            "reconciled": true,
+            "active_writers": [],
+            "evidence": [],
+            "outstanding": []
+        }"#,
+    )
+    .unwrap();
+    let save = run(
+        &[
+            "artifact",
+            "add",
+            inventory.to_str().unwrap(),
+            "--group",
+            "g-23",
+            "--as",
+            "0-colonel",
+            "--revision",
+            "2",
+            "--operation-id",
+            "close-golden",
+            "--json",
+        ],
+        b"",
+    );
+    let key = save["artifact_id"].as_str().unwrap();
+    // Exercise the same CLI wire shape through the idempotent read of a prior archive.
+    let store = formation_store::HomeStore::open(&home).unwrap();
+    let id = formation_store::GroupId::try_new("g-23").unwrap();
+    store
+        .close_group(
+            &id,
+            &formation_store::contract::CloseGroup {
+                expected_revision: 2,
+                kind: formation_store::contract::GroupCloseKind::Verified,
+                actor: Some("general"),
+                reason: "verified close",
+                successors: &[],
+                at: 0,
+                affected_ids: &[],
+                evidence_refs: &[key.to_owned()],
+            },
+            Duration::ZERO,
+        )
+        .unwrap();
+    let mut close = run(
+        &[
+            "group",
+            "close",
+            "g-23",
+            "--revision",
+            "2",
+            "--inventory",
+            key,
+            "--confirm",
+            "--json",
+        ],
+        b"",
+    );
+    close["closure"]["at"] = serde_json::json!(0);
+    close["evidence"][0] = serde_json::json!("ARTIFACT");
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    let rendered = format!("{}\n", serde_json::to_string_pretty(&close).unwrap());
+    goldens.assert("output/group-close.json", &rendered);
 }

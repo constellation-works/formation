@@ -3304,7 +3304,7 @@ fn check_assignable(record: &GroupRecord) -> Result<(), Error> {
     }
 }
 
-fn authorize_structural(
+pub(super) fn authorize_structural(
     session: Option<&SessionId>,
     route: impl FnOnce(&SessionId) -> Result<Option<GroupSeatState>, Error>,
     group_id: &GroupId,

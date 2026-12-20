@@ -10,6 +10,7 @@ Commands:
   check   Validate a platoon plan on stdin offline; grants no routes
   apply   Preview a full platoon plan against a group; --confirm applies it
   start   Start planned seats through the host adapter, or hand one off to a replacement
+  close   Verify and archive a suspended group at a confirmed revision
   import  Preview or explicitly import a closed legacy room
   help    Print this message or the help of the given subcommand(s)
 

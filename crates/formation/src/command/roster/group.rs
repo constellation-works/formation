@@ -3,14 +3,14 @@
 use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 use formation_core::Env;
 use formation_core::app::roster::{
-    self, ApplyRequest, Command, GroupStatus, ImportRequest, OpenRequest, StartRequest,
-    UpdateChange, UpdateRequest,
+    self, ApplyRequest, CloseRequest, Command, GroupStatus, ImportRequest, OpenRequest,
+    StartRequest, UpdateChange, UpdateRequest,
 };
 use std::ffi::OsString;
 use std::process::ExitCode;
 
 use crate::command::common::contract::{self, GlobalOptions, TargetInput};
-use crate::command::common::host::Host;
+use crate::command::common::host::{Host, HostFence};
 use crate::command::common::stdin;
 use crate::output;
 
@@ -40,6 +40,8 @@ enum Action {
     Apply(Apply),
     /// Start planned seats through the host adapter, or hand one off to a replacement.
     Start(Start),
+    /// Verify and archive a suspended group at a confirmed revision.
+    Close(Close),
     /// Preview or explicitly import a closed legacy room.
     Import(Import),
 }
@@ -250,6 +252,36 @@ struct Start {
 
 #[derive(Args)]
 #[command(after_help = "\
+Stop new assignments and reconcile outstanding work before closing. Save the external
+close inventory as an artifact against the suspended group revision. A verified close
+requires current durable evidence. An incomplete close records its gaps and accepting
+successors from the inventory. Live writers and leases prevent either close.
+
+Example:
+  formation --cli-version 2 group close g-23 --revision 3 --inventory ARTIFACT --confirm")]
+struct Close {
+    /// Group ID.
+    #[arg(value_name = "GROUP")]
+    group_pos: Option<String>,
+    /// Suspended group revision covered by the inventory.
+    #[arg(long, value_name = "N")]
+    revision: u64,
+    /// Saved close inventory artifact at this revision.
+    #[arg(long, value_name = "ARTIFACT")]
+    inventory: String,
+    /// Confirm final closure.
+    #[arg(long)]
+    confirm: bool,
+    /// Record an incomplete closure with the specified reason.
+    #[arg(long, value_name = "REASON")]
+    incomplete: Option<String>,
+    /// Print the result as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+#[command(after_help = "\
 Preview a closed room under the Formation home's rooms/ directory, including committed
 database rows and legacy files. To publish its history, repeat with --confirm and
 the exact --fingerprint from preview. Repeat --evidence only for selected relative
@@ -334,6 +366,31 @@ pub(crate) fn run(
                 change,
             };
             exec(env, Command::UpdateGroup(request), mode)
+        }
+        Action::Close(args) => {
+            let mode = output::resolve_mode(args.json);
+            let group = match target(global, args.group_pos, "group close", mode) {
+                Ok(group) => group,
+                Err(code) => return code,
+            };
+            if !args.confirm {
+                return output::contract_usage_error(
+                    "close_confirmation_required",
+                    "group close requires --confirm",
+                    mode,
+                );
+            }
+            exec(
+                env,
+                Command::CloseGroup(CloseRequest {
+                    group,
+                    revision: args.revision,
+                    inventory: args.inventory,
+                    incomplete: args.incomplete,
+                    host: Box::new(HostFence),
+                }),
+                mode,
+            )
         }
         Action::Import(args) => {
             let mode = output::resolve_mode(args.json);

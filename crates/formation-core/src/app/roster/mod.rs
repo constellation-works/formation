@@ -1,6 +1,7 @@
 //! Roster validation, platoon plan validation, rank/unit catalog, presentation and room lifecycle.
 
 pub mod catalog;
+mod close;
 mod group;
 mod import;
 pub(crate) mod keeper;
@@ -27,6 +28,7 @@ use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
 
 pub use catalog::{RankDefinition, UnitDefinition};
+pub use close::{CloseRequest, ClosedGroup, FencePort, host_close_fence};
 pub use formation_store::contract::roster::PlatoonMode;
 pub use group::{
     DeployedUnit, DeployedUnitListing, GroupListing, GroupSource, GroupStatus, GroupSummary,
@@ -97,6 +99,8 @@ pub enum Command {
     ApplyGroupPlan(ApplyRequest),
     /// Change a group's title, or suspend or resume it.
     UpdateGroup(UpdateRequest),
+    /// Verify and archive a suspended group.
+    CloseGroup(CloseRequest),
     /// Start, reconcile or replace planned seats through the host adapter.
     StartSeats(StartRequest),
     /// Add one individual seat with a stable seat ID to a versioned group (v2).
@@ -155,6 +159,8 @@ pub enum Outcome {
     PlanApplied(Box<PlanApplication>),
     /// A committed title or lifecycle change.
     GroupChanged(GroupChangeReport),
+    /// The single final archive of a versioned group.
+    GroupClosed(ClosedGroup),
     /// Preview or committed manifest of a historical import.
     GroupImported(ImportOutcome),
     /// Seats started, reconciled or replaced through the host adapter.
@@ -247,6 +253,7 @@ impl App for Roster {
             | Command::RetireUnit(_)
             | Command::OpenGroup(_)
             | Command::ApplyGroupPlan(_)
+            | Command::CloseGroup(_)
             | Command::UpdateGroup(_)
             | Command::StartSeats(_)
             | Command::AddSeat(_)
@@ -280,6 +287,7 @@ impl App for Roster {
             | Command::RetireUnit(_)
             | Command::OpenGroup(_)
             | Command::ApplyGroupPlan(_)
+            | Command::CloseGroup(_)
             | Command::UpdateGroup(_)
             | Command::StartSeats(_)
             | Command::AddSeat(_)
@@ -305,6 +313,7 @@ impl App for Roster {
             Command::ListUnits => Ok(Outcome::Units(catalog::units())),
             Command::ShowUnit(name) => show_unit(&name).map(Outcome::Unit),
             Command::ListGroups(status) => group::list(ctx, status).map(Outcome::Groups),
+            Command::CloseGroup(request) => close::run(ctx, request).map(Outcome::GroupClosed),
             Command::ImportGroup(request) => import::run(ctx, request).map(Outcome::GroupImported),
             Command::ShowGroup => group::show(ctx).map(|view| Outcome::Group(Box::new(view))),
             Command::ListDeployedUnits => {

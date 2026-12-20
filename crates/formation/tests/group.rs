@@ -174,7 +174,11 @@ impl Home {
     }
 
     fn command(&self, session: Option<&str>) -> Command {
-        let mut command = self.root.command(env!("CARGO_BIN_EXE_formation"));
+        self.command_for(Path::new(env!("CARGO_BIN_EXE_formation")), session)
+    }
+
+    fn command_for(&self, binary: &Path, session: Option<&str>) -> Command {
+        let mut command = self.root.command(binary);
         command
             .env_remove("FORMATION_HOME")
             .env_remove("FORMATION_GROUP")
@@ -6325,4 +6329,476 @@ fn group_apply_refuses_reusing_commander_from_previously_retained_parent() {
     );
     assert_eq!(beta_s1_after["active"], false);
     assert_eq!(beta_s1_after["parent"], "beta");
+}
+
+#[test]
+fn group_close_checks_authority_leases_and_durable_evidence_before_a_retryable_archive() {
+    let home = Home::new();
+    home.write_duty(b"[duty.global]\n");
+    home.open("close-fixture", PLAN);
+    home.join("0-colonel", OPENING);
+    home.join("orbit-lt", LIEUTENANT);
+    let report = save_close_fixture(&home, "result", OPENING, 1, b"reviewed output");
+    let receipt = json!({
+        "admission_fence": {"id":"close-fence", "owner":"external-owner"},
+        "reconciled": true,
+        "active_writers": [],
+        "evidence": [format!("g-23/{}", report["artifact_id"].as_str().unwrap())],
+        "outstanding": []
+    });
+    home.ok(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--suspend",
+            "--revision",
+            "1",
+            "--json",
+        ],
+        b"",
+    );
+    let mut active_inventory = receipt.clone();
+    active_inventory["active_writers"] = json!(["task-1"]);
+    let writer = save_close_fixture(
+        &home,
+        "writers",
+        OPENING,
+        2,
+        serde_json::to_string(&active_inventory).unwrap().as_bytes(),
+    );
+    let inventory = save_close_fixture(
+        &home,
+        "close",
+        OPENING,
+        2,
+        serde_json::to_string(&receipt).unwrap().as_bytes(),
+    );
+    let key = inventory["artifact_id"].as_str().unwrap();
+    let args = |key| {
+        [
+            "group",
+            "close",
+            "g-23",
+            "--revision",
+            "2",
+            "--inventory",
+            key,
+            "--json",
+        ]
+    };
+    home.refused(&args(key), b"", "close_confirmation_required");
+    let mut close = args(key).to_vec();
+    close.push("--confirm");
+    home.refused_as(Some(LIEUTENANT), &close, b"", "colonel_required");
+    let mut active = args(writer["artifact_id"].as_str().unwrap()).to_vec();
+    active.push("--confirm");
+    home.refused_as(Some(OPENING), &active, b"", "group_close_refused");
+
+    let store = HomeStore::open(&home.path()).unwrap();
+    let id = GroupId::try_new("g-23").unwrap();
+    let (reader, _) = store
+        .write_group(&id, |tx| {
+            tx.watch_reader().register("orbit-lt", 1234, 1, i64::MAX)
+        })
+        .unwrap();
+    home.refused_as(Some(OPENING), &close, b"", "group_close_refused");
+    store
+        .write_group(&id, |tx| tx.watch_reader().leave(reader, 1))
+        .unwrap();
+
+    // Removing original scratch leaves verification possible. Removing the durable bytes
+    // blocks close until the exact content is restored.
+    let saved = home
+        .path()
+        .join("groups")
+        .join("g-23")
+        .join("artifacts")
+        .join(report["artifact_id"].as_str().unwrap())
+        .join(report["file_name"].as_str().unwrap());
+    let retained = saved.with_extension("retained");
+    std::fs::rename(&saved, &retained).unwrap();
+    home.refused_as(Some(OPENING), &close, b"", "group_close_refused");
+    std::fs::rename(&retained, &saved).unwrap();
+    // A matching report on the invoking caller's PATH cannot attest the external lease.
+    let caller_bin = home.root.bin();
+    std::fs::create_dir_all(&caller_bin).unwrap();
+    let forged = json!({
+        "id": "close-fence", "owner": "external-owner", "group": "g-23",
+        "revision": 2, "active": true, "valid_until": i64::MAX, "active_writers": [],
+    });
+    let forged = format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", forged);
+    support::write_executable(&caller_bin.join("formation-close-fence"), forged.as_bytes());
+    let output = home.run_as(Some(OPENING), &close, b"");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("trusted close fence configuration"));
+    // Relocating the Formation executable beside a caller-owned verifier cannot
+    // change the system authority path either.
+    let relocated = caller_bin.join("formation");
+    std::fs::copy(env!("CARGO_BIN_EXE_formation"), &relocated).unwrap();
+    std::fs::write(caller_bin.join("owner"), "external-owner\n").unwrap();
+    let mut command = home.command_for(&relocated, Some(OPENING));
+    command.args(["--cli-version", "2"]).args(&close);
+    let output = support::output_with_input(&mut command, home.root.path(), b"");
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("trusted close fence configuration"));
+    for (owner, active, valid_until) in [
+        ("external-owner", true, 1),
+        ("external-owner", false, i64::MAX),
+        ("different-owner", true, i64::MAX),
+    ] {
+        let error = close_with_port(&home, key, None, owner, active, valid_until).unwrap_err();
+        assert_eq!(error["code"], "group_close_refused");
+    }
+    let archived = close_with_port(&home, key, None, "external-owner", true, i64::MAX).unwrap();
+    assert_eq!(archived["revision"], 3);
+    assert_eq!(archived["closure"]["kind"], "verified");
+    assert_eq!(archived["evidence"].as_array().unwrap().len(), 2);
+    assert_eq!(home.ok_as(Some(OPENING), &close, b""), archived);
+    home.refused_as(Some(LIEUTENANT), &close, b"", "group_close_refused");
+    assert_eq!(
+        history_kinds(&home.path())
+            .iter()
+            .filter(|kind| **kind == GroupChangeKind::Close)
+            .count(),
+        1
+    );
+    assert!(saved.is_file());
+}
+
+fn save_close_fixture(
+    home: &Home,
+    name: &str,
+    session: &str,
+    revision: u64,
+    contents: &[u8],
+) -> Value {
+    let scratch = home.root.path().join(format!("{name}.json"));
+    std::fs::write(&scratch, contents).unwrap();
+    let saved = home.ok_as(
+        Some(session),
+        &[
+            "artifact",
+            "add",
+            scratch.to_str().unwrap(),
+            "--group",
+            "g-23",
+            "--revision",
+            &revision.to_string(),
+            "--operation-id",
+            name,
+            "--json",
+        ],
+        b"",
+    );
+    std::fs::remove_file(scratch).unwrap();
+    saved
+}
+
+#[test]
+fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
+    let home = Home::new();
+    home.write_duty(b"[duty.global]\n[duty.lieutenant]\nclosing=\"Finish the report\"\n");
+    home.open("incomplete-fixture", PLAN);
+    home.join("0-colonel", OPENING);
+    home.join("orbit-lt", LIEUTENANT);
+    let store = HomeStore::open(&home.path()).unwrap();
+    let id = GroupId::try_new("g-23").unwrap();
+    let snap = store.read().unwrap();
+    let group = snap.group(&id).unwrap();
+    let generation = group
+        .seats()
+        .get("orbit-lt")
+        .unwrap()
+        .unwrap()
+        .generation
+        .to_string();
+    let digest = group.pinned_duty().unwrap().unwrap().digest;
+    drop(snap);
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "duty",
+            "waive",
+            "orbit-lt",
+            "--group",
+            "g-23",
+            "--phase",
+            "closing",
+            "--generation",
+            &generation,
+            "--reason",
+            "original closing waiver",
+            "--json",
+        ],
+        b"",
+    );
+    home.write_duty(b"[duty.global]\n");
+    home.ok(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--suspend",
+            "--revision",
+            "1",
+            "--json",
+        ],
+        b"",
+    );
+    let mut inventory = json!({
+        "admission_fence": {"id":"close-fence", "owner":"external-owner"},
+        "reconciled": true,
+        "active_writers": [],
+        "evidence": [],
+        "outstanding": [],
+    });
+    let acceptance = |session: &str, name: &str, item: &str| {
+        let saved = save_close_fixture(
+            &home,
+            name,
+            session,
+            2,
+            json!({"group":"g-23","revision":2,"item":item})
+                .to_string()
+                .as_bytes(),
+        );
+        format!("g-23/{}", saved["artifact_id"].as_str().unwrap())
+    };
+    let mut capture = |name: &str, reference: String, item: &str| {
+        inventory["outstanding"] = json!([{
+            "item": item, "successor": "orbit-lt", "next_action": "Verify candidate",
+            "acceptance": reference,
+        }]);
+        let saved = save_close_fixture(
+            &home,
+            name,
+            OPENING,
+            2,
+            serde_json::to_string(&inventory).unwrap().as_bytes(),
+        );
+        saved["artifact_id"].as_str().unwrap().to_owned()
+    };
+    let duty = "duty/orbit-lt/closing";
+    let wrong = capture(
+        "wrong-inventory",
+        acceptance(OPENING, "wrong-author", duty),
+        duty,
+    );
+    let unrelated = capture(
+        "unrelated-inventory",
+        acceptance(LIEUTENANT, "unrelated-acceptance", "orbit-work"),
+        "orbit-work",
+    );
+    let key = capture(
+        "handoff-inventory",
+        acceptance(LIEUTENANT, "right-author", duty),
+        duty,
+    );
+    let args = |id| {
+        [
+            "group",
+            "close",
+            "g-23",
+            "--revision",
+            "2",
+            "--inventory",
+            id,
+            "--confirm",
+            "--json",
+        ]
+    };
+    let mut incomplete = args(&wrong).to_vec();
+    incomplete.extend(["--incomplete", "Duty audit pending"]);
+    home.refused_as(Some(OPENING), &incomplete, b"", "group_close_refused");
+    let mut missing = args(&unrelated).to_vec();
+    missing.extend(["--incomplete", "Wrong item"]);
+    let refusal = home.run_as(Some(OPENING), &missing, b"");
+    assert!(!refusal.status.success());
+    let error: Value = serde_json::from_slice(&refusal.stderr).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("missing successor acceptance")
+    );
+    home.refused_as(Some(OPENING), &args(&key), b"", "group_close_refused");
+    let mut incomplete = args(&key).to_vec();
+    incomplete.extend(["--incomplete", "Duty audit pending"]);
+    let archived = close_with_port(
+        &home,
+        &key,
+        Some("Duty audit pending"),
+        "external-owner",
+        true,
+        i64::MAX,
+    )
+    .unwrap();
+    assert_eq!(archived["closure"]["kind"], "incomplete");
+    assert_eq!(archived["closure"]["successors"], json!(["orbit-lt"]));
+    assert!(
+        archived["closure"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("closing duty")
+    );
+    let snap = store.read().unwrap();
+    let group = snap.group(&id).unwrap();
+    let history = group.duty_history("orbit-lt").unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].digest, digest);
+    assert_eq!(
+        history[0].action,
+        formation_store::contract::duty::Action::Waive
+    );
+    assert_eq!(group.pinned_duty().unwrap().unwrap().digest, digest);
+}
+
+#[test]
+fn verified_group_close_reports_pending_mode_handoffs_as_gaps() {
+    let home = Home::new();
+    home.write_duty(b"[duty.global]\n");
+    home.open("pending-mode-fixture", PLAN);
+    home.join("0-colonel", OPENING);
+    let pending = home.ok_as(
+        Some(OPENING),
+        &[
+            "unit", "update", "orbit", "--mode", "defend", "--group", "g-23", "--json",
+        ],
+        b"",
+    );
+    assert!(pending["accepted_by"].is_null());
+    home.ok(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--suspend",
+            "--revision",
+            "2",
+            "--json",
+        ],
+        b"",
+    );
+    let inventory = json!({
+        "admission_fence": {"id":"close-fence", "owner":"external-owner"},
+        "reconciled": true, "active_writers": [], "evidence": [], "outstanding": []
+    });
+    let receipt = save_close_fixture(
+        &home,
+        "pending-mode-inventory",
+        OPENING,
+        3,
+        inventory.to_string().as_bytes(),
+    );
+    let key = receipt["artifact_id"].as_str().unwrap();
+    let refusal = home.run_as(
+        Some(OPENING),
+        &[
+            "group",
+            "close",
+            "g-23",
+            "--revision",
+            "3",
+            "--inventory",
+            key,
+            "--confirm",
+            "--json",
+        ],
+        b"",
+    );
+    assert!(!refusal.status.success());
+    let error: Value = serde_json::from_slice(&refusal.stderr).unwrap();
+    assert!(error["error"].as_str().unwrap().contains("mode/orbit"));
+    assert_eq!(home.show("g-23")["status"], "suspended");
+}
+
+// A system-wide installation requires root. Run the public core command through its
+// host port in a fixture subprocess so the test never alters process env or /etc.
+fn close_with_port(
+    home: &Home,
+    inventory: &str,
+    incomplete: Option<&str>,
+    owner: &str,
+    active: bool,
+    valid_until: i64,
+) -> Result<Value, Value> {
+    let observation = json!({
+        "id": "close-fence", "owner": "external-owner", "group": "g-23",
+        "revision": 2, "active": active, "valid_until": valid_until, "active_writers": []
+    });
+    let result_path = home.root.path().join("close-port-result.json");
+    let input = json!({
+        "result_path": result_path,
+        "inventory": inventory, "incomplete": incomplete, "owner": owner,
+        "observation": observation,
+    });
+    let test_binary = std::env::current_exe().unwrap();
+    let mut command = home.command_for(&test_binary, Some(OPENING));
+    command
+        .env("FORMATION_CLOSE_PORT_FIXTURE", input.to_string())
+        .args([
+            "--exact",
+            "close_port_fixture_entry",
+            "--nocapture",
+            "--ignored",
+        ]);
+    let out = support::output_with_input(&mut command, home.root.path(), b"");
+    assert!(out.status.success(), "{out:?}");
+    let result: Value = serde_json::from_slice(&std::fs::read(result_path).unwrap()).unwrap();
+    if let Some(error) = result.get("error") {
+        Err(error.clone())
+    } else {
+        Ok(result["ok"].clone())
+    }
+}
+
+#[test]
+#[ignore = "fixture subprocess used by the group close tests"]
+fn close_port_fixture_entry() {
+    use formation_core::app::roster::{self, CloseRequest, Command, FencePort, Outcome};
+
+    struct ObservedPort(String, Vec<u8>);
+
+    impl FencePort for ObservedPort {
+        fn observe(
+            &self,
+            args: &[String],
+            _: std::time::Duration,
+        ) -> Result<(String, Vec<u8>), formation_core::Error> {
+            assert_eq!(
+                args,
+                [
+                    "status",
+                    "--group",
+                    "g-23",
+                    "--revision",
+                    "2",
+                    "--fence",
+                    "close-fence"
+                ],
+            );
+            Ok((self.0.clone(), self.1.clone()))
+        }
+    }
+
+    let input = std::env::var("FORMATION_CLOSE_PORT_FIXTURE").unwrap();
+    let fixture: Value = serde_json::from_str(&input).unwrap();
+    let command = Command::CloseGroup(CloseRequest {
+        group: "g-23".into(),
+        revision: 2,
+        inventory: fixture["inventory"].as_str().unwrap().into(),
+        incomplete: fixture["incomplete"].as_str().map(str::to_owned),
+        host: Box::new(ObservedPort(
+            fixture["owner"].as_str().unwrap().into(),
+            serde_json::to_vec(&fixture["observation"]).unwrap(),
+        )),
+    });
+    let env = formation_core::Env::from_process().with_cli_v2(true);
+    let value = roster::exec(&env, command, |result| match result {
+        Ok(Outcome::GroupClosed(archive)) => json!({"ok": archive}),
+        Ok(_) => panic!("unexpected roster outcome"),
+        Err(error) => json!({"error": {"code": error.code(), "message": error.to_string()}}),
+    });
+    std::fs::write(fixture["result_path"].as_str().unwrap(), value.to_string()).unwrap();
 }

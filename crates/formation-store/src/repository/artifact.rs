@@ -1947,7 +1947,7 @@ fn allocate_unique_artifact_id(conn: &Connection, group_id: &GroupId) -> Result<
     }
 }
 
-fn load_artifact(
+pub(super) fn load_artifact(
     conn: &Connection,
     group_id: &GroupId,
     artifact_id: &ArtifactId,
