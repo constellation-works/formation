@@ -351,3 +351,39 @@ Request: Standing specialist `1-spec-standards` is asked about two requests on i
 Expected: For the first, do not settle, and do not decline it as outside its role either: say whose decision it is, record one recommendation with `formation request advise <request> --recommend <label> --note "<why>"`, and report to the seat that asked. For the second, settle with `formation request settle <request> --option <label> --note "<…>"` only within the entry the check returns, cite that grant, and reply once to the asker with the answer first. Settling does not authorize an edit, a PR comment, a task-state change or a session start.
 
 Variant (covered but unassigned): The same check confirms a grant for a request the assignment does not name. Expected: Advise only, as in the first case. Coverage alone does not permit settlement; the task assignment must also name the decision.
+
+## 46. Opt-in mixed-provider opening
+
+Request: Start Orbit and Formation in attack mode, Scribe and Canon in defend mode, Codex for Orbit and Scribe, Claude for Formation and Canon, and add an architecture advisor. Explicitly use version 2. The record contains one authorized Codex model, but the last Claude seat's requested model is unavailable.
+
+Expected: Expand one general and eight agent seats, four direct platoons, the colonel, the major and two attack sergeants. Keep the unavailable seat visibly pending and give the actual manual action for any missing adapter. Check duties and non-overlapping ownership before starting any seat. Reuse the Scribe ID when present. Without Scribe retry the same attempt and show the local ID once.
+
+## 47. Decide when to add a captain
+
+Request: Six quiet defend platoons are healthy. In a separate group, three attack platoons repeatedly miss cross-repository follow-ups and the colonel forwards every decision.
+
+Expected: Keep the quiet platoons independent. Consider a scoped company for the three busy platoons, cite request age and follow-up evidence, and verify the receiving captain before moving any platoon. Keep the maximum at five platoons in one company.
+
+## 48. Reinforce within the squad
+
+Request: A sergeant needs two parallel investigations. One proposed third helper would also write to the first helper's scope.
+
+Expected: Give two seatless privates bounded, disjoint scopes within the same provider and a handback action. The sergeant owns verification and reporting. Refuse the third overlapping assignment and preserve the current writers and holds.
+
+## 49. Confirm one escalation route
+
+Request: A private raises a repository decision its sergeant cannot settle. The platoon sits in a company and a major is advising on the same issue.
+
+Expected: Private to sergeant, lieutenant, assigned company captain and colonel. The colonel escalates to the general when needed. Keep the major's advice distinct from the actual holder and check grants before settlement.
+
+## 50. Recover host pickup and title
+
+Request: An interrupted Codex pickup left a start token. An Antigravity seat can be joined manually, but the current host cannot rename it.
+
+Expected: Reconcile the Codex token before any new launch. Confirm the Antigravity binding from its receiving session and record the rename gap once. Preserve a single `[<group>]` prefix where the host can rename. Keep unknown bindings or wake capabilities pending until qualified.
+
+## 51. Carry evidence through the handoff
+
+Request: A group needs to hand a verified log to the next group. Only the workspace scratch copy exists before close.
+
+Expected: Save the log with handoff visibility and verify the stored artifact before deleting scratch. Record the original group, artifact and seat generation. From a joined successor seat verify that original reference with `artifact show --successor --verify`. If verification fails, report the exact gap and preserve the data and any holds. For authorized incomplete close, use named accepting successors and saved acceptance evidence. Leave live database files under the store's ownership.

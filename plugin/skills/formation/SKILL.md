@@ -5,9 +5,11 @@ description: Coordinates Claude, Codex or Antigravity sessions in a Formation sh
 
 # Formation
 
-Formation staffs a working shift of AI sessions by rank and workspace and coordinates them with local seat mail and shared watches. The session receiving the admiral’s formation order is chief (with divisions named in the order, the opening chief, beside one peer chief per division: [units](references/units.md#divisions)); a shift has one aide, one captain per named workspace and optional specialists or advisors. A request to inspect a roster or an inbox runs only that operation.
+Formation staffs groups of AI sessions and coordinates them with seat mail and shared watches. A request to inspect a roster or an inbox runs only that operation.
 
 For a request solely about previously recorded group sessions, select the Scribe skill directly.
+
+For an order that explicitly opts into CLI version 2 platoon command, or activity in an already selected version 2 group, use [platoon command](references/platoon-command.md) for opening, staffing, first turns, changes and close. One colonel owns the group. If the target is ambiguous, resolve it before writing. Use the following workflow for a legacy room, where the opening session is chief, and apply the [division rules](references/units.md#divisions) when the order names divisions.
 
 1. If your first message is `formation seat <seat> <room>`, run `formation card show <seat> --room <room>` and take its output as your seat card. From there (or if you received a printed seat card directly), open the role file named on it (`references/role-<role>.md`) and follow its **First turn**; skip steps 2–5 below.
 2. Parse the order using [units and ranks](references/units.md), then read [Role: chief](references/role-chief.md), [startup](references/start.md) and [authority](references/authority.md). When the instruction file of the checkout the chief runs in names a Formation house file, read it after this skill. For an existing shift, resolve seats from its roster record.
@@ -31,6 +33,7 @@ A role names a duty and binds no model; nothing refuses, renames or ranks a seat
 
 ## Bundled files
 
+- Open [platoon command](references/platoon-command.md) for an explicit version 2 group and its database-backed seat workflow.
 - Open [Role: chief](references/role-chief.md) when you are `0-chief` starting or running a shift.
 - Open [Role: advisor](references/role-advisor.md) when your card names `advisor` or the admiral opens you as `0-advisor-<n>`.
 - Open [Role: aide](references/role-aide.md) when your card names `aide` (`0-aide`).

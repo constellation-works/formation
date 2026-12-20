@@ -438,6 +438,25 @@ fn history_kinds(home: &Path) -> Vec<GroupChangeKind> {
 #[test]
 fn replayed_opening_after_an_injected_interruption_finds_one_group_and_eight_planned_seats() {
     let home = Home::new();
+    let skill = include_str!("../../../plugin/skills/formation/references/platoon-command.md");
+    let plan = skill
+        .split_once("```json\n")
+        .unwrap()
+        .1
+        .split_once("\n```")
+        .unwrap()
+        .0
+        .as_bytes();
+    assert_eq!(
+        serde_json::from_slice::<Value>(plan).unwrap(),
+        serde_json::from_slice::<Value>(PLAN).unwrap()
+    );
+    let checked = home.ok(&["group", "check", "--json"], plan);
+    assert_eq!(checked["human_general"], 1);
+    assert_eq!(checked["agent_seats"], 8);
+    assert_eq!(checked["rank_counts"]["major"], 1);
+    assert_eq!(checked["unit_counts"]["company"], Value::Null);
+    assert_eq!(checked["routes_granted"], false);
     HomeStore::create(&home.path())
         .unwrap()
         .write(|_| Ok(()))
@@ -449,17 +468,17 @@ fn replayed_opening_after_an_injected_interruption_finds_one_group_and_eight_pla
          BEGIN SELECT RAISE(ABORT, 'injected interruption'); END;",
     );
     let args = ["group", "add", "--attempt", "sample-opening", "--json"];
-    let out = home.run(&args, PLAN);
+    let out = home.run(&args, plan);
     assert!(!out.status.success(), "{out:?}");
     assert!(home.groups().is_empty());
     home.sql("DROP TRIGGER inject_interruption;");
 
-    let created = home.ok(&args, PLAN);
+    let created = home.ok(&args, plan);
     assert_eq!(created["outcome"], "created");
     let id = created["group"].as_str().unwrap().to_owned();
     assert!(id.starts_with("local-"), "{id}");
     assert_eq!(created["id_origin"], "local");
-    for replay in [home.ok(&args, PLAN), home.ok(&args, PLAN)] {
+    for replay in [home.ok(&args, plan), home.ok(&args, plan)] {
         assert_eq!(replay["outcome"], "resumed");
         assert_eq!(replay["group"], id.as_str());
         assert_eq!(replay["revision"], 1);

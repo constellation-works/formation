@@ -1,5 +1,7 @@
 # Claude staffing and lifecycle
 
+For a version 2 group, use [host pickup and title](platoon-command.md#host-pickup-and-title) and read the stored seat binding before confirming pickup. Legacy room joins below use the room workflow.
+
 Use this procedure in a Claude Desktop Code chat that exposes the session tools. In a headless or CLI session inspect the available tools. A plugin install alone does not provide desktop session management.
 
 Resolve each seat’s model and effort from the order (keyed by role), then the house line-up, then the example line-up below. Nothing refuses, renames or ranks a seat because of its model. If the host cannot give the named model, report the gap before staffing the seat and substitute nothing.
