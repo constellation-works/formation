@@ -12,6 +12,7 @@ mod rule;
 mod seat;
 mod staffing;
 mod transfer;
+mod unit;
 mod watch;
 
 use cw_base::Error;
@@ -23,11 +24,12 @@ use std::time::{Duration, Instant};
 use crate::contract::{
     BeginSeatStart, CloseGroup, ConfirmSeatStart, GROUP_FORMAT_VERSION, GroupChange,
     GroupChangeKind, GroupClosure, GroupId, GroupIdOrigin, GroupIdentityRequest, GroupLifecycle,
-    GroupPlanRecord, GroupRecord, GroupSeatState, GroupSuspension, GroupTransition, GroupUpdate,
-    HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo, HomeWalFileBytes, NewSeatStart,
-    OpenGroup, OpenGroupOutcome, OpeningAttempt, OpeningAttemptRecord, PinnedDuty, SeatBindResult,
-    SeatHistoryEntry, SeatStart, SessionId, StageOpening, TitleState, WalCheckpointFrames,
-    WalCheckpointMode, WalMaintenanceOutcome, WalMaintenanceReport,
+    GroupPlanRecord, GroupRecord, GroupSeatState, GroupSuspension, GroupTransition,
+    GroupUnitPrivateRecord, GroupUnitRecord, GroupUpdate, HOME_DB_FILENAME, HOME_FORMAT_VERSION,
+    HomeStoreInfo, HomeWalFileBytes, NewGroupUnit, NewGroupUnitPrivate, NewSeatStart, OpenGroup,
+    OpenGroupOutcome, OpeningAttempt, OpeningAttemptRecord, PinnedDuty, RetireGroupUnit,
+    SeatBindResult, SeatHistoryEntry, SeatStart, SessionId, StageOpening, TitleState,
+    WalCheckpointFrames, WalCheckpointMode, WalMaintenanceOutcome, WalMaintenanceReport,
 };
 use crate::driver::sqlite;
 use crate::error;
@@ -80,6 +82,7 @@ impl HomeSnapshot {
             has_staffing: sqlite::has_home_staffing(version),
             has_roster_unit: sqlite::has_home_roster_unit(version),
             has_pickup: sqlite::has_home_pickup(version),
+            has_unit: sqlite::has_home_unit(version),
         })
     }
 
@@ -205,6 +208,7 @@ pub struct GroupSnapshot<'a> {
     has_staffing: bool,
     has_roster_unit: bool,
     has_pickup: bool,
+    has_unit: bool,
 }
 
 impl GroupSnapshot<'_> {
@@ -369,6 +373,33 @@ impl GroupSnapshot<'_> {
             return Ok(Vec::new());
         }
         staffing::seat_starts(self.conn, &self.record.id, self.has_pickup)
+    }
+
+    /// Persisted deployed units in this group in creation and ID order.
+    pub fn units(&self) -> Result<Vec<GroupUnitRecord>, Error> {
+        if !self.has_unit {
+            return Ok(Vec::new());
+        }
+        unit::list_units(self.conn, &self.record.id)
+    }
+
+    /// One persisted deployed unit in this group by ID, if present.
+    pub fn unit(&self, unit_id: &str) -> Result<Option<GroupUnitRecord>, Error> {
+        if !self.has_unit {
+            return Ok(None);
+        }
+        unit::get_unit(self.conn, &self.record.id, unit_id)
+    }
+
+    /// Persisted temporary private helpers in this group, optionally filtered to one squad.
+    pub fn unit_privates(
+        &self,
+        squad_id: Option<&str>,
+    ) -> Result<Vec<GroupUnitPrivateRecord>, Error> {
+        if !self.has_unit {
+            return Ok(Vec::new());
+        }
+        unit::list_privates(self.conn, &self.record.id, squad_id)
     }
 }
 
@@ -587,6 +618,53 @@ impl GroupTx<'_> {
     /// Drop still-planned host starts for seats removed from the plan.
     pub fn drop_planned_starts(&self, seats: &[String]) -> Result<(), Error> {
         staffing::drop_planned_starts(self.conn, &self.record.id, seats)
+    }
+
+    /// Durable verification artifact metadata readable inside this write transaction.
+    pub fn artifacts(&self) -> GroupArtifactRead<'_> {
+        GroupArtifactRead {
+            conn: self.conn,
+            group_id: &self.record.id,
+            available: true,
+        }
+    }
+
+    /// Persisted deployed units in this group inside this write transaction.
+    pub fn units(&self) -> Result<Vec<GroupUnitRecord>, Error> {
+        unit::list_units(self.conn, &self.record.id)
+    }
+
+    /// One persisted deployed unit in this group by ID inside this write transaction.
+    pub fn unit(&self, unit_id: &str) -> Result<Option<GroupUnitRecord>, Error> {
+        unit::get_unit(self.conn, &self.record.id, unit_id)
+    }
+
+    /// One persisted deployed unit in this group by its idempotency request key.
+    pub fn unit_by_request_id(&self, request_id: &str) -> Result<Option<GroupUnitRecord>, Error> {
+        unit::get_unit_by_request_id(self.conn, &self.record.id, request_id)
+    }
+
+    /// Persisted temporary private helpers in this group inside this write transaction.
+    pub fn unit_privates(
+        &self,
+        squad_id: Option<&str>,
+    ) -> Result<Vec<GroupUnitPrivateRecord>, Error> {
+        unit::list_privates(self.conn, &self.record.id, squad_id)
+    }
+
+    /// Insert one deployed unit record inside this write transaction.
+    pub fn insert_unit(&self, record: &NewGroupUnit<'_>) -> Result<(), Error> {
+        unit::insert_unit(self.conn, &self.record.id, record)
+    }
+
+    /// Insert one temporary private helper record under a squad inside this write transaction.
+    pub fn insert_unit_private(&self, helper: &NewGroupUnitPrivate<'_>) -> Result<(), Error> {
+        unit::insert_private(self.conn, &self.record.id, helper)
+    }
+
+    /// Mark an active unit retired with confirmed pickup fields and reconcile its active privates.
+    pub fn retire_unit(&self, retire: &RetireGroupUnit<'_>) -> Result<Vec<String>, Error> {
+        unit::retire_unit(self.conn, &self.record.id, retire)
     }
 }
 

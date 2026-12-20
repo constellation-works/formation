@@ -11,6 +11,7 @@ mod seat;
 mod staffing;
 #[cfg(test)]
 mod tests;
+mod unit;
 
 use cw_base::Kind;
 use formation_store::Tx;
@@ -25,6 +26,7 @@ use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
 
 pub use catalog::{RankDefinition, UnitDefinition};
+pub use formation_store::contract::roster::PlatoonMode;
 pub use group::{
     DeployedUnit, DeployedUnitListing, GroupListing, GroupSource, GroupStatus, GroupSummary,
     GroupUnlistedSeat, GroupView, GroupViewSeat, UnitMember,
@@ -47,6 +49,10 @@ pub use seat::{
 pub use staffing::{
     ApplyRequest, DutyPin, GroupChangeReport, GroupOpening, OpenRequest, OpeningOutcome,
     PlanApplication, StaffedSeat, Staffing, UpdateChange, UpdateRequest,
+};
+pub use unit::{
+    AddUnitRequest, PrivateHelperSpec, RetireUnitRequest, UnitAddOutcome, UnitAddition,
+    UnitManageKind, UnitPickupRecord, UnitPrivateSummary, UnitRetirement, UnitSeatSummary,
 };
 
 /// Roster commands.
@@ -71,6 +77,10 @@ pub enum Command {
     ListDeployedUnits,
     /// Show one deployed unit instance derived from the selected group's roster workspaces.
     ShowDeployedUnit(String),
+    /// Add a repository platoon or reinforce a platoon with a feature squad (v2).
+    AddUnit(AddUnitRequest),
+    /// Permanently retire an active platoon or squad with confirmed pickup (v2).
+    RetireUnit(RetireUnitRequest),
     /// Open a group from a platoon plan, or resume the group its opening attempt created.
     OpenGroup(OpenRequest),
     /// Preview a full platoon plan against a group, or apply it when confirmed.
@@ -120,7 +130,11 @@ pub enum Outcome {
     /// Deployed unit instances for one selected group.
     DeployedUnits(DeployedUnitListing),
     /// One deployed unit instance from a selected group.
-    DeployedUnit(DeployedUnit),
+    DeployedUnit(Box<DeployedUnit>),
+    /// A repository platoon or feature squad added or replayed in a versioned group.
+    UnitAdded(Box<UnitAddition>),
+    /// A platoon or squad permanently retired with confirmed pickup.
+    UnitRetired(Box<UnitRetirement>),
     /// A group opened or resumed from its opening attempt.
     Opened(Box<GroupOpening>),
     /// A previewed or applied platoon plan.
@@ -210,6 +224,8 @@ impl App for Roster {
             | Command::ShowGroup
             | Command::ListDeployedUnits
             | Command::ShowDeployedUnit(_)
+            | Command::AddUnit(_)
+            | Command::RetireUnit(_)
             | Command::OpenGroup(_)
             | Command::ApplyGroupPlan(_)
             | Command::UpdateGroup(_)
@@ -238,6 +254,8 @@ impl App for Roster {
             | Command::ShowGroup
             | Command::ListDeployedUnits
             | Command::ShowDeployedUnit(_)
+            | Command::AddUnit(_)
+            | Command::RetireUnit(_)
             | Command::OpenGroup(_)
             | Command::ApplyGroupPlan(_)
             | Command::UpdateGroup(_)
@@ -269,8 +287,13 @@ impl App for Roster {
             Command::ListDeployedUnits => {
                 group::list_deployed_units(ctx).map(Outcome::DeployedUnits)
             }
-            Command::ShowDeployedUnit(name) => {
-                group::show_deployed_unit(ctx, &name).map(Outcome::DeployedUnit)
+            Command::ShowDeployedUnit(name) => group::show_deployed_unit(ctx, &name)
+                .map(|unit| Outcome::DeployedUnit(Box::new(unit))),
+            Command::AddUnit(request) => {
+                unit::add(ctx, request).map(|added| Outcome::UnitAdded(Box::new(added)))
+            }
+            Command::RetireUnit(request) => {
+                unit::retire(ctx, request).map(|retired| Outcome::UnitRetired(Box::new(retired)))
             }
             Command::OpenGroup(request) => {
                 staffing::open(ctx, request).map(|opening| Outcome::Opened(Box::new(opening)))

@@ -127,8 +127,10 @@ fn help_and_roster_output() {
         ("help/roster-list.txt", vec!["roster", "list", "--help"]),
         ("help/roster-close.txt", vec!["roster", "close", "--help"]),
         ("help/unit.txt", vec!["unit", "--help"]),
+        ("help/unit-add.txt", vec!["unit", "add", "--help"]),
         ("help/unit-list.txt", vec!["unit", "list", "--help"]),
         ("help/unit-show.txt", vec!["unit", "show", "--help"]),
+        ("help/unit-retire.txt", vec!["unit", "retire", "--help"]),
         ("help/rank.txt", vec!["rank", "--help"]),
         ("help/rank-list.txt", vec!["rank", "list", "--help"]),
         ("help/rank-show.txt", vec!["rank", "show", "--help"]),
@@ -337,6 +339,82 @@ fn group_apply_output() {
     let text = redact_timestamps(&text.replace(root.home().to_str().unwrap(), "<home>"));
     Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
         .check("output/group-apply.json", &text)
+        .unwrap();
+}
+
+/// V2 `unit add squad` reinforcing `orbit` with a disjoint feature squad and two same-family
+/// private helpers (zero extra seats for privates, no group or seat directories created).
+#[test]
+fn unit_add_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        home.join("duty.toml"),
+        include_bytes!("../../../examples/duty.toml"),
+    )
+    .unwrap();
+    for (path, mode) in [(home.clone(), 0o700), (home.join("duty.toml"), 0o600)] {
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    }
+    let plan = include_bytes!("../../../examples/plan.json");
+    let steps: [(&[&str], &[u8]); 2] = [
+        (
+            &[
+                "--cli-version",
+                "2",
+                "group",
+                "add",
+                "--attempt",
+                "opening-unit-add",
+                "--scribe-id",
+                "g-23",
+                "--json",
+            ],
+            plan,
+        ),
+        (
+            &[
+                "--cli-version",
+                "2",
+                "unit",
+                "add",
+                "squad",
+                "dashboard",
+                "--parent",
+                "orbit",
+                "--reason",
+                "clear dashboard UI backlog",
+                "--scope",
+                "crates/ui",
+                "--exit-condition",
+                "dashboard PR merged and verified",
+                "--private",
+                "ui-helper-1",
+                "--private",
+                "ui-helper-2:codex",
+                "--group",
+                "g-23",
+                "--json",
+            ],
+            b"",
+        ),
+    ];
+    let mut text = String::new();
+    for (args, input) in steps {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.args(args);
+        let result = support::output_with_input(&mut command, root.path(), input);
+        assert!(result.status.success(), "{args:?}: {:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{args:?}: {:?}", result.stderr);
+        text = String::from_utf8(result.stdout).unwrap();
+    }
+    assert!(!home.join("groups").exists());
+    assert!(!home.join("rooms").exists());
+    assert!(!home.join("sessions").exists());
+    let text = redact_timestamps(&text.replace(root.home().to_str().unwrap(), "<home>"));
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+        .check("output/unit-add.json", &text)
         .unwrap();
 }
 
