@@ -1303,6 +1303,14 @@ fn decode(output: HostOutput) -> Reply {
         HostOutput::Success(stdout) => stdout,
         HostOutput::Failed(message) => return Reply::Unknown(message),
     };
+    // A missing `session_id` is not the explicit `null` negative: only a reply that
+    // carries the field may prove no session started.
+    let session_present = match serde_json::from_slice::<serde_json::Value>(&stdout) {
+        Ok(value) => value
+            .as_object()
+            .is_some_and(|object| object.contains_key("session_id")),
+        Err(_) => false,
+    };
     let wire: WireReply = match serde_json::from_slice(&stdout) {
         Ok(wire) => wire,
         Err(error) => return Reply::Unknown(format!("unreadable host reply: {error}")),
@@ -1324,7 +1332,8 @@ fn decode(output: HostOutput) -> Reply {
             effort: wire.effort.filter(|value| !value.is_empty()),
             headless: wire.headless,
         }),
-        None => Reply::NoSession,
+        None if session_present => Reply::NoSession,
+        None => Reply::Unknown("unrecognized host reply".to_owned()),
     }
 }
 
