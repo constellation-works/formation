@@ -14,9 +14,9 @@ use cw_sqlite::rusqlite::Connection;
 use formation_store::contract::{
     ARTIFACT_BACKUP_MANIFEST_VERSION, ArtifactAccess, ArtifactAttribution, ArtifactAuthorRequest,
     ArtifactFileName, ArtifactOperationId, ArtifactSource, ArtifactStatus, ArtifactVisibility,
-    CloseGroup, GROUP_FORMAT_VERSION, GroupCloseKind, GroupId, GroupIdentityRequest,
-    HOME_DB_FILENAME, HOME_FORMAT_VERSION, OpenGroup, OpeningAttempt, SaveArtifact,
-    SaveArtifactOutcome,
+    CloseGroup, DEFAULT_MAX_ARTIFACT_BYTES, GROUP_FORMAT_VERSION, GroupCloseKind, GroupId,
+    GroupIdentityRequest, HOME_DB_FILENAME, HOME_FORMAT_VERSION, OpenGroup, OpeningAttempt,
+    SaveArtifact, SaveArtifactOutcome,
 };
 use formation_store::{HomeStore, SessionId};
 use std::os::unix::fs::PermissionsExt;
@@ -1440,5 +1440,68 @@ fn concurrent_identical_saves_leave_one_ready_artifact_with_a_private_file()
         .join(record.file_name.as_str());
     assert_eq!(mode_bits(&file)?, 0o400);
     assert_eq!(std::fs::read(&file)?, b"same bytes\n");
+    Ok(())
+}
+
+#[test]
+fn backup_home_succeeds_for_artifact_larger_than_default_cap()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Regression: backup_home read back the just-written backup copy with a
+    // hardcoded DEFAULT_MAX_ARTIFACT_BYTES cap, so a ready artifact saved
+    // with a larger max_bytes override (actual size over the default) failed
+    // backup after the file was published, leaving a partial backup without
+    // manifest.json. The read-back cap must accommodate the recorded size,
+    // as verify_and_read_local_bytes and verify_manifest_against_backup_files
+    // already do.
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home = HomeStore::create(&root.path().join("home"))?;
+    let group_id = open_group(&home, "g-large-backup", "0-colonel", 100)?;
+
+    let size = DEFAULT_MAX_ARTIFACT_BYTES + 1;
+    let payload_len = usize::try_from(size).map_err(|_| "payload size overflow")?;
+    let source = root.path().join("large.log");
+    std::fs::write(&source, vec![b'x'; payload_len])?;
+
+    let operation_id = ArtifactOperationId::try_new("op-large-backup")?;
+    let record = home
+        .save_artifact(&SaveArtifact {
+            group_id: &group_id,
+            operation_id: &operation_id,
+            source: ArtifactSource::File {
+                path: &source,
+                file_name: None,
+                max_bytes: Some(size),
+            },
+            attribution: ArtifactAuthorRequest::HistoricalImport {
+                source_room: "room-old",
+                source_path: "logs/large.log",
+                source_seat: None,
+            },
+            visibility: ArtifactVisibility::GroupPrivate,
+            task_ref: None,
+            group_revision: None,
+            at: 110,
+        })?
+        .into_record();
+    assert_eq!(record.status, ArtifactStatus::Ready);
+    assert_eq!(record.byte_size, Some(size));
+    assert!(size > DEFAULT_MAX_ARTIFACT_BYTES);
+
+    let backup_dir = root.path().join("backup-large");
+    let manifest = home.backup_home(&backup_dir, 700)?;
+    assert_eq!(manifest.artifacts.len(), 1);
+    assert_eq!(manifest.artifacts[0].byte_size, Some(size));
+    assert!(backup_dir.join("manifest.json").is_file());
+
+    let restored_dir = root.path().join("restored-large");
+    let report = HomeStore::restore_home(&backup_dir, &restored_dir)?;
+    assert_eq!(report.verified_file_artifacts, 1);
+    let restored_file = restored_dir
+        .join("groups")
+        .join(group_id.as_str())
+        .join("artifacts")
+        .join(record.artifact_id.as_str())
+        .join(record.file_name.as_str());
+    assert_eq!(std::fs::metadata(&restored_file)?.len(), size);
     Ok(())
 }
