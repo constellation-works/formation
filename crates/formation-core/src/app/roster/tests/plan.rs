@@ -459,3 +459,62 @@ fn rejects_mixed_platoon_third_private_and_sixth_company_platoon_while_allowing_
     assert_eq!(expanded.rank_counts.get("lieutenant"), Some(&6));
     assert!(!expanded.routes_granted);
 }
+
+#[test]
+fn rejects_private_ids_repeated_across_squads_or_colliding_with_unit_or_advisor_ids() {
+    // Same private id in two different squads under one platoon.
+    let mut cross_squad = example_plan();
+    cross_squad
+        .units
+        .push(squad("s1", "orbit", None, vec![helper("h1", None)]));
+    cross_squad
+        .units
+        .push(squad("s2", "orbit", None, vec![helper("h1", None)]));
+    assert!(matches!(
+        validate_plan(&cross_squad),
+        Err(PlanError::DuplicateId {
+            kind: "private",
+            ref id,
+        }) if id == "h1"
+    ));
+
+    // Private id equal to a unit id (the battalion `hq`).
+    let mut unit_collision = example_plan();
+    unit_collision
+        .units
+        .push(squad("s1", "orbit", None, vec![helper("hq", None)]));
+    assert!(matches!(
+        validate_plan(&unit_collision),
+        Err(PlanError::DuplicateId {
+            kind: "private",
+            ref id,
+        }) if id == "hq"
+    ));
+
+    // Private id equal to an advisor id.
+    let mut advisor_collision = example_plan();
+    advisor_collision.units.push(squad(
+        "s1",
+        "orbit",
+        None,
+        vec![helper("architecture", None)],
+    ));
+    assert!(matches!(
+        validate_plan(&advisor_collision),
+        Err(PlanError::DuplicateId {
+            kind: "private",
+            ref id,
+        }) if id == "architecture"
+    ));
+
+    // Distinct private ids across squads are still accepted.
+    let mut distinct = example_plan();
+    distinct
+        .units
+        .push(squad("s1", "orbit", None, vec![helper("h1", None)]));
+    distinct
+        .units
+        .push(squad("s2", "orbit", None, vec![helper("h2", None)]));
+    let expanded = validate_plan(&distinct).unwrap();
+    assert_eq!(expanded.privates, 2);
+}

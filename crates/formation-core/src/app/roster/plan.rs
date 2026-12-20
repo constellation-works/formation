@@ -384,7 +384,7 @@ pub fn validate_plan(plan: &PlatoonPlan) -> Result<ExpandedPlan, PlanError> {
     check_parent_graph(&plan.units, &unit_map)?;
     check_company_limits(&plan.units)?;
     let platoon_providers = check_platoons(&plan.units)?;
-    check_squads(&plan.units, &platoon_providers)?;
+    check_squads(plan, &platoon_providers)?;
     check_advisors(plan, &unit_map, battalion)?;
 
     expand(plan, army_group, battalion, &platoon_providers)
@@ -662,7 +662,7 @@ fn check_platoons(units: &[PlanUnit]) -> Result<HashMap<&str, &str>, PlanError> 
 }
 
 fn check_squads(
-    units: &[PlanUnit],
+    plan: &PlatoonPlan,
     platoon_providers: &HashMap<&str, &str>,
 ) -> Result<(), PlanError> {
     let platoon_spec = catalog::unit_of(UnitKind::Platoon);
@@ -670,7 +670,19 @@ fn check_squads(
     let max_privates = squad_spec
         .max_privates
         .unwrap_or(catalog::SQUAD_MAX_PRIVATES);
-    for unit in units.iter().filter(|unit| unit.kind == UnitKind::Squad) {
+    // Private ids share one namespace across all squads and must not
+    // collide with any unit or advisor id.
+    let mut seen_privates: HashSet<&str> = plan
+        .units
+        .iter()
+        .map(|unit| unit.id.as_str())
+        .chain(plan.advisors.iter().map(|advisor| advisor.id.as_str()))
+        .collect();
+    for unit in plan
+        .units
+        .iter()
+        .filter(|unit| unit.kind == UnitKind::Squad)
+    {
         let platoon_id = unit.parent.as_deref().unwrap_or_default();
         let expected = platoon_providers
             .get(platoon_id)
@@ -694,7 +706,6 @@ fn check_squads(
                 max: max_privates,
             });
         }
-        let mut seen_privates = HashSet::new();
         for helper in &unit.privates {
             validate_id("private", &helper.id)?;
             if !seen_privates.insert(helper.id.as_str()) {
