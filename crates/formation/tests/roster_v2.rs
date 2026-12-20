@@ -1229,3 +1229,240 @@ fn database_only_isolation_replacement_and_artifact_attribution_preserved() {
         .unwrap();
     assert_eq!(beta_order["text"], "beta order");
 }
+
+fn edited_plan(edit: impl FnOnce(&mut Value)) -> Vec<u8> {
+    let mut plan: Value = serde_json::from_slice(PLAN).unwrap();
+    edit(&mut plan);
+    serde_json::to_vec(&plan).unwrap()
+}
+
+#[test]
+fn group_apply_preserves_roster_added_seats_and_updated_fields() {
+    let home = Home::new();
+    home.open("g-23", "att-23");
+
+    // Add an out-of-plan seat via `roster add` and edit plan seats via `roster update`.
+    let _ = home.ok_v2(
+        None,
+        &[
+            "roster",
+            "add",
+            "orbit-sgt-9",
+            "--rank",
+            "sergeant",
+            "--unit",
+            "dashboard",
+            "--workspace",
+            "orbit",
+            "--reports-to",
+            "orbit-lt",
+            "--crew",
+            "green",
+            "--model",
+            "m-sgt",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let _ = home.ok_v2(
+        None,
+        &[
+            "roster",
+            "update",
+            "orbit-lt",
+            "--crew",
+            "blue",
+            "--model",
+            "m1",
+            "--unit",
+            "custom-orbit",
+            "--effort",
+            "high",
+            "--record",
+            "rec-1",
+            "--workspace",
+            "orbit",
+            "--workspace",
+            "dashboard",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let _ = home.ok_v2(
+        None,
+        &[
+            "roster",
+            "update",
+            "scribe-lt",
+            "--crew",
+            "red",
+            "--model",
+            "m2",
+            "--unit",
+            "custom-scribe",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+
+    // Apply a provider-only change on the `orbit` platoon (diff touches `orbit-lt` and
+    // `orbit-sgt-1`, while leaving `scribe-lt` unchanged and `orbit-sgt-9` outside the plan).
+    let reprovided = edited_plan(|plan| {
+        plan["units"][1]["provider"] = json!("claude");
+    });
+    let preview = home.ok_v2(
+        None,
+        &["group", "apply", "g-23", "--revision", "4", "--json"],
+        &reprovided,
+    );
+    assert_eq!(preview["applied"], false);
+    assert_eq!(preview["confirm_required"], true);
+    assert_eq!(preview["changed"], json!(["orbit-lt", "orbit-sgt-1"]));
+    assert_eq!(preview["removed"], json!([]));
+
+    let applied = home.ok_v2(
+        None,
+        &[
+            "group",
+            "apply",
+            "g-23",
+            "--revision",
+            "4",
+            "--confirm",
+            "--json",
+        ],
+        &reprovided,
+    );
+    assert_eq!(applied["applied"], true);
+    assert_eq!(applied["revision"], 5);
+
+    // Out-of-plan seat survives in both `roster list` and `roster show`.
+    let listed = home.ok_v2(None, &["roster", "list", "--group", "g-23", "--json"], b"");
+    assert!(
+        seat_ids(&listed).contains(&"orbit-sgt-9"),
+        "{}",
+        listed["seats"]
+    );
+    let sgt9 = home.ok_v2(
+        None,
+        &["roster", "show", "orbit-sgt-9", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(sgt9["unit"], "dashboard");
+    assert_eq!(sgt9["workspace"], "orbit");
+    assert_eq!(sgt9["reports_to"], "orbit-lt");
+    assert_eq!(sgt9["crew"], "green");
+    assert_eq!(sgt9["model"], "m-sgt");
+
+    // `orbit-lt` takes the new provider from the plan while keeping every unedited field.
+    let orbit_lt = home.ok_v2(
+        None,
+        &["roster", "show", "orbit-lt", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(orbit_lt["provider"], "claude");
+    assert_eq!(orbit_lt["crew"], "blue");
+    assert_eq!(orbit_lt["model"], "m1");
+    assert_eq!(orbit_lt["unit"], "custom-orbit");
+    assert_eq!(orbit_lt["effort"], "high");
+    assert_eq!(orbit_lt["record"], "rec-1");
+    assert_eq!(orbit_lt["workspaces"], json!(["orbit", "dashboard"]));
+
+    // `scribe-lt` (unchanged by the plan) keeps every edited field as well.
+    let scribe_lt = home.ok_v2(
+        None,
+        &["roster", "show", "scribe-lt", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(scribe_lt["provider"], "codex");
+    assert_eq!(scribe_lt["crew"], "red");
+    assert_eq!(scribe_lt["model"], "m2");
+    assert_eq!(scribe_lt["unit"], "custom-scribe");
+
+    // An explicit plan change to `orbit-lt`'s `model` updates `model` while keeping `crew` and
+    // the other fields the plan did not touch.
+    let model_changed = edited_plan(|plan| {
+        plan["units"][1]["provider"] = json!("claude");
+        plan["units"][1]["model"] = json!("m-plan");
+    });
+    let applied_model = home.ok_v2(
+        None,
+        &[
+            "group",
+            "apply",
+            "g-23",
+            "--revision",
+            "5",
+            "--confirm",
+            "--json",
+        ],
+        &model_changed,
+    );
+    assert_eq!(applied_model["applied"], true);
+    assert_eq!(applied_model["revision"], 6);
+    let orbit_lt_after = home.ok_v2(
+        None,
+        &["roster", "show", "orbit-lt", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(orbit_lt_after["model"], "m-plan");
+    assert_eq!(orbit_lt_after["crew"], "blue");
+    assert_eq!(orbit_lt_after["unit"], "custom-orbit");
+    assert_eq!(orbit_lt_after["effort"], "high");
+    assert_eq!(orbit_lt_after["record"], "rec-1");
+    assert_eq!(orbit_lt_after["workspaces"], json!(["orbit", "dashboard"]));
+
+    // Adding a seat name that already exists on the roster outside the current plan refuses
+    // before any mutation and names the conflicting seat.
+    let colliding = edited_plan(|plan| {
+        plan["units"][1]["provider"] = json!("claude");
+        plan["units"][1]["model"] = json!("m-plan");
+        plan["units"].as_array_mut().unwrap().push(json!({
+            "id": "orbit-squad-1",
+            "kind": "squad",
+            "parent": "orbit"
+        }));
+        plan["units"].as_array_mut().unwrap().push(json!({
+            "id": "dashboard",
+            "kind": "squad",
+            "parent": "orbit",
+            "seat": "orbit-sgt-9"
+        }));
+    });
+    for args in [
+        &["group", "apply", "g-23", "--revision", "6", "--json"][..],
+        &[
+            "group",
+            "apply",
+            "g-23",
+            "--revision",
+            "6",
+            "--confirm",
+            "--json",
+        ][..],
+    ] {
+        let out = home.run_v2(None, args, &colliding);
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        let err: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(err["code"], "membership_lifecycle", "{args:?}: {err}");
+        assert!(
+            err["error"].as_str().unwrap().contains("orbit-sgt-9"),
+            "{args:?}: {err}"
+        );
+    }
+    let shown = home.ok_v2(None, &["group", "show", "g-23", "--json"], b"");
+    assert_eq!(shown["revision"], 6);
+    let sgt9_after = home.ok_v2(
+        None,
+        &["roster", "show", "orbit-sgt-9", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(sgt9_after["crew"], "green");
+    assert_eq!(sgt9_after["model"], "m-sgt");
+}

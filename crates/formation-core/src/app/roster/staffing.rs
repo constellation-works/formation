@@ -13,7 +13,7 @@ use formation_store::contract::{
     NewSeatStart, OpenGroup, OpeningAttempt, PinnedDuty, SeatStart, SeatStartState, StageOpening,
     rfc3339,
 };
-use formation_store::{GroupSnapshot, HomeStore, HomeTx, RosterSeat, SessionId};
+use formation_store::{GroupRosterSeats, GroupSnapshot, HomeStore, HomeTx, RosterSeat, SessionId};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -527,6 +527,10 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
     guard_membership(&diff, |name| {
         Ok(seats.iter().find(|seat| seat.name == name).cloned())
     })?;
+    let roster_seats = group.roster().seats()?;
+    guard_roster_collisions(&diff, |name| {
+        Ok(roster_seats.iter().any(|seat| seat.name == name))
+    })?;
 
     if !request.confirm {
         let mut starts = start_map(group.seat_starts()?);
@@ -557,6 +561,13 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
         keep_command(&current, &checked)?;
         let diff = Diff::of(&current.expanded.seats, &checked.expanded.seats);
         guard_membership(&diff, |name| group.seats().get(name))?;
+        let existing_seats: BTreeMap<String, RosterSeat> = group
+            .roster()
+            .seats()?
+            .into_iter()
+            .map(|seat| (seat.name.clone(), seat))
+            .collect();
+        guard_roster_collisions(&diff, |name| Ok(existing_seats.contains_key(name)))?;
         if diff.is_empty() {
             return Ok(diff);
         }
@@ -575,14 +586,20 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
             },
         )?;
         let group = tx.group(&id)?;
-        group
-            .roster()
-            .apply_seats(&checked.roster(), now, Some(&actor), None)?;
-        for seat in &checked.expanded.seats {
-            if let Some(unit) = seat.unit.as_deref() {
-                group.roster().set_unit(&seat.name, Some(unit))?;
-            }
-        }
+        let roster = group.roster();
+        let existing_units = roster.units()?;
+        let existing_crews = roster.crews()?;
+        apply_plan_roster(
+            &roster,
+            &current.expanded.seats,
+            &checked.expanded.seats,
+            &diff.removed,
+            &existing_seats,
+            &existing_units,
+            &existing_crews,
+            now,
+            &actor,
+        )?;
         group.replace_plan(&checked.digest, &checked.canonical, updated.revision)?;
         group.drop_planned_starts(&diff.removed)?;
         let starts_to_plan: Vec<&ExpandedSeat> = checked
@@ -960,6 +977,128 @@ fn guard_membership(
         }
     }
     Ok(())
+}
+
+/// Refuse a plan that adds a seat name already present on the roster outside the current plan.
+fn guard_roster_collisions(
+    diff: &Diff,
+    on_roster: impl Fn(&str) -> Result<bool, Error>,
+) -> Result<(), Error> {
+    for name in &diff.added {
+        if on_roster(name)? {
+            return Err(Failure::Refused(
+                "membership_lifecycle",
+                format!(
+                    "seat {name} already exists on the roster outside the current plan; \
+                     choose a different seat name or keep it managed outside the plan"
+                ),
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+/// Apply a validated plan delta to the group roster without wiping out-of-plan seats or
+/// per-seat fields the plan itself did not change.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "reconciles transaction roster handle with before/after plans and stored rows"
+)]
+fn apply_plan_roster(
+    roster: &GroupRosterSeats<'_>,
+    current: &[ExpandedSeat],
+    proposed: &[ExpandedSeat],
+    removed: &[String],
+    existing_seats: &BTreeMap<String, RosterSeat>,
+    existing_units: &BTreeMap<String, String>,
+    existing_crews: &BTreeMap<String, String>,
+    now: i64,
+    actor: &str,
+) -> Result<(), Error> {
+    let previous: BTreeMap<&str, &ExpandedSeat> = current
+        .iter()
+        .map(|seat| (seat.name.as_str(), seat))
+        .collect();
+    for seat in proposed {
+        let old = previous.get(seat.name.as_str()).copied();
+        let stored = existing_seats.get(&seat.name);
+        let stored_unit = existing_units.get(&seat.name).map(String::as_str);
+        let stored_crew = existing_crews.get(&seat.name).map(String::as_str);
+        let (merged, unit, crew) = merge_plan_seat(old, seat, stored, stored_unit, stored_crew);
+        if stored.is_none_or(|cur| merged != *cur || unit != stored_unit || crew != stored_crew) {
+            roster.upsert_seat(&merged, unit, crew)?;
+        }
+    }
+    for name in removed {
+        roster.remove_seat(name)?;
+    }
+    roster.stamp(now, Some(actor))?;
+    Ok(())
+}
+
+/// Merge one proposed plan seat against the previous plan and stored roster row, preserving
+/// roster-owned `crew` and any per-seat fields the plan itself did not change.
+fn merge_plan_seat<'a>(
+    previous: Option<&ExpandedSeat>,
+    proposed: &'a ExpandedSeat,
+    existing: Option<&RosterSeat>,
+    existing_unit: Option<&'a str>,
+    existing_crew: Option<&'a str>,
+) -> (RosterSeat, Option<&'a str>, Option<&'a str>) {
+    let (Some(old), Some(stored)) = (previous, existing) else {
+        return (roster_seat(proposed), proposed.unit.as_deref(), None);
+    };
+    let role = if old.rank != proposed.rank {
+        proposed.rank.as_str().to_owned()
+    } else {
+        stored.role.clone()
+    };
+    let (workspace, workspaces) = if old.repo != proposed.repo {
+        (proposed.repo.clone(), Vec::new())
+    } else {
+        (stored.workspace.clone(), stored.assigned_workspaces())
+    };
+    let old_reports_to = (old.rank != Rank::Colonel).then_some(old.reports_to.as_str());
+    let new_reports_to = (proposed.rank != Rank::Colonel).then_some(proposed.reports_to.as_str());
+    let reports_to = if old_reports_to != new_reports_to {
+        new_reports_to.map(str::to_owned)
+    } else {
+        stored.reports_to.clone()
+    };
+    let model = if old.model != proposed.model {
+        proposed.model.clone()
+    } else {
+        stored.model.clone()
+    };
+    let effort = if old.effort != proposed.effort {
+        proposed.effort.clone()
+    } else {
+        stored.effort.clone()
+    };
+    let old_record = old.subject.as_deref().or(old.unit.as_deref());
+    let new_record = proposed.subject.as_deref().or(proposed.unit.as_deref());
+    let record = if old_record != new_record {
+        new_record.map(str::to_owned)
+    } else {
+        stored.record.clone()
+    };
+    let unit = if old.unit != proposed.unit {
+        proposed.unit.as_deref()
+    } else {
+        existing_unit
+    };
+    let seat = RosterSeat {
+        name: proposed.name.clone(),
+        role,
+        workspace,
+        workspaces,
+        model,
+        effort,
+        record,
+        reports_to,
+    };
+    (seat, unit, existing_crew)
 }
 
 fn same_assignment(left: &ExpandedSeat, right: &ExpandedSeat) -> bool {
