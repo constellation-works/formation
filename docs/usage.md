@@ -409,6 +409,10 @@ When using `--as`, supply an exact joined seat name such as `0-chief`; there is 
 
 Hooks deliver mail into each chat on your next message and, where supported, while an agent is idle. `formation init` installs them, and they do nothing in a chat that has not joined a room or group. Hooks resolve indexed host-session routes from `formation.sqlite3` (verifying the seat binding, occupant generation, and open group lifecycle on each step) and read legacy `sessions/<session>` pointer files only for verified pre-cutover legacy rooms; stale or ambiguous routes never deliver.
 
+Each installed hook runs `formation hook --provider <client> --event <event>` and names no `--cli-version`, `--group` or room. The session ID in the client's hook input is the only identity a hook uses, never a chat title, an environment variable or an earlier delivery, and that session's own binding selects the contract: a seat joined under `--cli-version 2` is reached through its group in `formation.sqlite3`, and a seat joined to a legacy room keeps its original room route. One installed hook therefore serves both kinds of session during the transition, and running it with `--cli-version 1` or `2` reaches the same seat. A versioned group needs no seat folder or group directory: hooks read the seat, its mail and its watch notices from group records. A hook never binds a session or creates the Formation home; only a join or a host pickup does.
+
+A Codex wake goes only to the current binding of the recipient seat in the sender's group, after a hook from that Codex session has marked it idle. A seat with the same name in another group, a replaced or retired occupant, and a Claude Code or Antigravity session are never woken through Codex. If `formation.sqlite3` exists but cannot be read, every hook and send fails with `mail_database` and nothing is delivered or woken, even for a legacy room, because the database might hold a newer route for the session. Repair or restore the database; Formation never falls back to a legacy pointer on that error.
+
 | Client | When mail is delivered | Idle behavior |
 | --- | --- | --- |
 | Claude Code | On prompt submit (`UserPromptSubmit`) and idle `Stop` | Holds up to 55 minutes and wakes when mail arrives; later mail waits for your next message |
@@ -458,7 +462,7 @@ The Antigravity plugin directory is read only as an existence marker, and only w
 
 Pass `--provider claude` (or `codex`, or `antigravity`) to target specific clients; the plugin skip still applies. With no `--provider` and no configuration directory found, `init` fails with `no_provider`.
 
-A rerun updates or retires unchanged files and hook groups that `init` wrote, and leaves your own edits alone. Matching files and hook groups already present before `init` remain yours: they are not adopted, duplicated, updated, or removed on a later rerun. After `init`:
+A rerun updates or retires unchanged files and hook groups that `init` wrote, and leaves your own edits alone. Matching files and hook groups already present before `init` remain yours: they are not adopted, duplicated, updated, or removed on a later rerun. A rerun or `formation update` refresh replaces an earlier release's Formation hook groups in place, so each event keeps one Formation hook and starts one `formation hook` process, and every file keeps its permissions. `init` installs only the clients it reports as installed and never records a session or seat. After `init`:
 
 - **Codex:** Review and trust the hooks when prompted, and again whenever they change.
 - **Every client:** Open a new chat so the new hooks load; an open chat keeps the hooks it started with.
