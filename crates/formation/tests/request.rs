@@ -4171,6 +4171,79 @@ fn v2_cross_group_carry_requires_named_endpoints_and_recomputes_holders() {
 }
 
 #[test]
+fn v2_closed_group_carry_refuses_a_former_colonel_session() {
+    use formation_store::contract::{CloseGroup, GroupCloseKind};
+
+    let env = V2Group::new();
+    let src = "g-src-closed";
+    let dst = "g-dst-closed";
+    let seats = [
+        V2Group::seat("0-colonel", "colonel", None, Some("general")),
+        V2Group::seat("orbit-lt", "lieutenant", Some("orbit"), Some("0-colonel")),
+    ];
+    env.join(src, "0-colonel", "sess-old-colonel");
+    env.join(src, "orbit-lt", "sess-src-orbit-lt");
+    env.apply_seats(src, &seats, "0-colonel");
+
+    let mut open = vec!["request"];
+    open.extend_from_slice(&open_on("closed-carry", &[]));
+    let opened = env.json(Some("sess-src-orbit-lt"), Some(src), &open);
+    let opened_id = opened["id"].as_str().unwrap().to_owned();
+
+    // Rebind the colonel seat: the old session is displaced before close.
+    env.join(src, "0-colonel", "sess-new-colonel");
+
+    // Close the source group; the closing occupant is sess-new-colonel.
+    let gid = formation_store::GroupId::try_new(src).unwrap();
+    env.store()
+        .write(|tx| {
+            let revision = tx.groups().get(&gid)?.unwrap().revision;
+            tx.groups().close(
+                &gid,
+                &CloseGroup {
+                    expected_revision: revision,
+                    kind: GroupCloseKind::Verified,
+                    actor: Some("0-colonel"),
+                    reason: "done",
+                    at: 1_800_000_000,
+                    affected_ids: &[],
+                    evidence_refs: &[],
+                    successors: &[],
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    env.join(dst, "orbit-lt", "sess-dst-orbit-lt");
+    env.join(dst, "0-colonel", "sess-old-colonel");
+    env.apply_seats(dst, &seats, "0-colonel");
+
+    // The displaced former colonel session holds destination authority but
+    // was not the occupant at close, so the closed source refuses it.
+    env.refuse(
+        Some("sess-old-colonel"),
+        Some(dst),
+        &["request", "carry", "--from", src],
+        "opening_colonel_required",
+    );
+    let dst_reqs = env.json(Some("sess-old-colonel"), Some(dst), &["request", "list"]);
+    assert_eq!(dst_reqs, json!([]));
+
+    // The closing occupant session carries the open request out.
+    env.join(dst, "0-colonel", "sess-new-colonel");
+    let carried = env.json(
+        Some("sess-new-colonel"),
+        Some(dst),
+        &["request", "carry", "--from", src],
+    );
+    let items = carried.as_array().unwrap();
+    assert_eq!(items.len(), 1, "{carried}");
+    assert_eq!(items[0]["id"], opened_id);
+    assert_eq!(items[0]["holder"], "0-colonel");
+}
+
+#[test]
 fn v2_identical_ids_in_different_groups_cannot_leak_state() {
     use formation_store::contract::{Request, RequestOption, RequestState};
     use time::OffsetDateTime;
