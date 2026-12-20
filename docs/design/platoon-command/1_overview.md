@@ -72,6 +72,7 @@ g-23  Army group · General
 | --- | --- | --- |
 | The first order and subsequent staffing | [Operating model](2_design.md#1-from-an-order-to-a-group) | Pending |
 | Changing execution or reporting lines | [Handoffs](2_design.md#3-changing-who-does-the-work) | Pending |
+| Closing a shift and briefing the next one | [Seats and handoff](2_design.md#seats-and-handoff) | Pending |
 | Commands, compatibility and checks | [CLI](2_design.md#5-command-surface) | Pending |
 | How to decide when to delegate | [Decisions](4_decisions.md) | Pending |
 

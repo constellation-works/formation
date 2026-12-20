@@ -41,7 +41,7 @@ The operator can give the skill a single order in ordinary language.
 > Add an architecture advisor.
 
 1. Resolve each repository to its owner, provider and mode. Report ambiguous
-   assignments before staffing the affected platoon. Read the prior handoff,
+   assignments before staffing the affected platoon. Read the [prior handoff](#seats-and-handoff),
    active claims, resident coverage and drain state. Preserve deliberate holds.
 2. The opening chat takes the colonel seat. Open one group for the entire order.
    With Scribe, reuse its returned group ID. Without Scribe, allocate a unique
@@ -189,6 +189,62 @@ verified completion and an explicitly incomplete close with named successors.
 Archive the group with its final roster and evidence. Never reuse a retired
 seat ID for a different assignment.
 
+### Seats and handoff
+
+Formation keeps one **Seats and handoff** document per group in its own store.
+It must work without a task tracker or transcript service. The next colonel
+should be able to answer what the group set out to do, what changed and who
+should act first without reconstructing the shift from chat.
+
+**During the shift.** Build the seats section from recorded changes. Show the
+unit tree, modes, ranks, seat and session IDs, model and effort, pickup,
+replacement and retirement. Distinguish requested from verified identities.
+Keep earlier occupants visible. Link decisions, pending requests, grants and
+holds to their records. Derive this view on read or at close. A status poll
+never appends a report. Keep external tasks and conversations at their source.
+Store stable references and the minimum context needed if a link goes stale.
+Apply the reader's existing access limits to every view and export.
+
+**Writing at close.** Each lieutenant collects squad results and writes one
+platoon entry before retiring. Identify delivered work and verification,
+unfinished candidates and worktrees, blockers, deliberate holds, and the next
+action and accepting owner for each open item. Record what could not be
+checked. A captain reconciles cross-platoon conflicts without replacing the
+original entries. The colonel reviews the entries and writes the group summary.
+
+| Question for the incoming colonel | What the closing colonel records |
+| --- | --- |
+| What were we trying to achieve? | Original objectives and changes of scope |
+| What did we accomplish? | Verified outcomes, with review, merge and release distinguished |
+| What decisions did we make and why? | Reasons, operator interventions and outstanding decisions |
+| What remains unfinished? | Unit references, owners, holds, risks and missing evidence |
+| What comes first? | Ordered next actions and checks before resuming work |
+
+Bind each draft to its author, assignment and revision. A stale update fails
+without losing either author's work. Record the platoon revisions the colonel
+reviewed. A changed entry requires another review. Verified close requires a
+current summary and coverage of every platoon, including retired ones. A
+missing entry or absent colonel must be visible in an explicitly incomplete
+close with named accepting successors under the same close authority. Text
+alone cannot settle a request, prove pickup or release a claim.
+
+Freeze the final roster, entries, summary, evidence references and close
+outcome in the same transaction as group closure. Retry returns the same
+archive. Late events cannot change it. A legacy group without a document
+reports it as unavailable. Never synthesize a successful handoff.
+
+**Opening the next group.** Read the latest closed group in the same command
+lineage, including an incomplete close. Record its ID and revision on the
+opening attempt so retries read the same source. When there are multiple
+plausible predecessors, require an explicit selection. A first group starts
+without a predecessor. Report unavailable history and reconcile affected
+work before assignment. The colonel checks claims, owners, holds, candidates,
+requests and drains against live sources and gives each lieutenant a scoped
+brief. Flag conflicts and unknowns. For example, if a draft PR merged overnight,
+link the merge and skip the old review instruction. Preserve the original
+archive. Reading a handoff never transfers a grant, starts a drain, carries a
+request or authorizes execution.
+
 ## 5. Command surface
 
 Use one global `--group <id>` for contextual operations. Resolve an explicit
@@ -200,7 +256,7 @@ Use full rank names in commands and short forms in seat IDs. For example,
 
 | Resource | Proposed verbs | Contract |
 | --- | --- | --- |
-| `group` | `add list show update check apply close` | Open a session, inspect its tree, change metadata or suspend and resume an open group, and record closure |
+| `group` | `add list show update check apply handoff close` | Open a session, inspect its tree, change metadata or suspend and resume an open group, and record closure |
 | `status` | top-level command | Keep the operational overview, including mail, reader, watches, requests and degraded sources |
 | `roster` | `add list show update retire` | Manage individual seats, including the brief formerly on a card. Filter by group, rank, unit and active state |
 | `unit` | `add list show update move retire` | Inspect unit definitions or manage deployed units, modes and parents |
@@ -261,6 +317,24 @@ Retirement and close require confirmation. Keep validation and bulk application
 of a full plan available through `group check` and `group apply`. Offline
 validation confers no routes. Preserve the remaining mail, watch, request,
 grant, rule, house and setup operations.
+
+### Reading and filing a handoff
+
+`group handoff` reads the current draft or closed snapshot. With `--unit`
+it selects a platoon entry. Use `--markdown` for a portable document and
+`--json` for structured data. Both reflect the same revision and gaps.
+An authorized author supplies a draft on standard input with `--write` and
+the expected revision (zero for creation). Editing never closes the group.
+The colonel can select a predecessor at opening with `--from`.
+
+```sh
+formation group handoff g-23 --unit orbit --write --revision 0 < orbit.md
+formation group handoff g-23 --write --revision 0 < summary.md
+formation group close g-23 --confirm
+formation group handoff g-23 --markdown
+formation group handoff g-23 --unit orbit --json
+formation group add --from g-23
+```
 
 ### Records and readers
 
@@ -330,6 +404,9 @@ Keep the new hierarchy distinct from the historical meaning of a rank.
 | Move a platoon with an open decision, then replay a stale move | One current holder, stable session IDs, no wider grant, stale revision refused |
 | Remove the last company member or lose the receiving host | No empty active company or orphaned route. Pending pickup remains visible |
 | Change a procedure after a waiver, then close | Original duty and waiver remain distinct from verified completion |
+| Replace a lieutenant and retry a close after a crash | Both occupants remain visible. One archive contains the reviewed entries or an explicit gap |
+| Revise a platoon entry after summary review | Clean close waits for fresh review. A late write after close fails |
+| Open after a merge and an expired grant | Brief reflects the merge. No old authority or action is replayed |
 | Read an archived divided shift with both CLI generations | Historical labels, outputs and decisions survive. Legacy writes cannot change a new group |
 
 ## 7. Concerns & Honest Limitations
