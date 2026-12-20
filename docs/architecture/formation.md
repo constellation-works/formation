@@ -37,11 +37,12 @@ output/
 
 ### Command handlers and host adapters
 
-`command/` defines the `Command` enum, `dispatch` routing, twelve subcommand modules (with `rank` and `unit` definitions routed through `command/roster/`) and the shared host adapters under `command/common/`.
+`command/` defines the `Command` enum, `dispatch` routing, thirteen subcommand modules (with `rank` and `unit` definitions routed through `command/roster/`) and the shared host adapters under `command/common/`.
 
 | Subcommand | Role |
 | --- | --- |
 | `card` | File and read **seat cards** (structured per-seat summaries) |
+| `duty` | Validate and read the Formation home's duty file by scope and phase (`check`, `list`, `show`) |
 | `grant` | Add, withhold, revoke, list and check **grants** (permissions delegated by the operator) |
 | `hook` | Deliver unread mail through client **hooks** (Claude Code, Codex or Antigravity callbacks) |
 | `house` | Validate and load the house catalog of grants, classes, subjects and rules |

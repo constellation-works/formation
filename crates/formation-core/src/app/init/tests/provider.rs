@@ -62,6 +62,7 @@ impl Alias {
                 antigravity_manifest: b"{}",
             },
             version: "test",
+            duty_example: b"[duty.global]\n",
         };
         install(roots, &cmd).map(|_| ())
     }
@@ -142,6 +143,7 @@ fn run(roots: &InitRoots, skill: &[(&str, &[u8])], hooks: &str) {
             antigravity_manifest: b"{}",
         },
         version: "test",
+        duty_example: b"[duty.global]\n",
     };
     install(roots, &cmd).unwrap();
 }
@@ -250,6 +252,7 @@ fn partial_failure_through_an_alias_keeps_the_new_digest_authoritative() {
                 antigravity_manifest: b"{}",
             },
             version: "test",
+            duty_example: b"[duty.global]\n",
         };
         let result = crate::app::init::exec(&crate::Env::from_process(), cmd, |result| result);
         if phase == "partial" {
@@ -355,6 +358,7 @@ fn a_provider_failure_and_an_unsaved_receipt_are_reported_together() {
                 antigravity_manifest: b"{}",
             },
             version: "test",
+            duty_example: b"[duty.global]\n",
         };
         install(&roots, &cmd)
     };

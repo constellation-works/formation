@@ -50,6 +50,8 @@ pub struct Command<'a> {
     pub payload: Payload<'a>,
     /// The version of the running executable, recorded in the receipt.
     pub version: &'a str,
+    /// The example `duty.toml`, written to the Formation home only when no file is there.
+    pub duty_example: &'a [u8],
 }
 
 /// What happened to one path.
@@ -221,6 +223,10 @@ fn install(roots: &InitRoots, cmd: &Command<'_>) -> Result<Report, Error> {
         home.push(directory(&roots.formation, &roots.formation.join(name))?);
     }
     let _lock = scaffold::lock(&roots.formation.join("init.lock"))?;
+    home.push(duty_example(
+        &roots.formation.join(composition::DUTY_FILE),
+        cmd.duty_example,
+    )?);
     let (mut receipt, receipt_before) = Receipt::load(&receipt_path)?;
     let mut reports = Vec::new();
     for choice in choices {
@@ -409,6 +415,24 @@ fn directory(root: &Path, path: &Path) -> Result<Item, Error> {
         } else {
             Status::Unchanged
         },
+        detail: None,
+    })
+}
+
+/// Create the example `duty.toml` only where nothing exists. An existing file, edited or not,
+/// a link or anything else at the path is never replaced; it is only compared with the example.
+fn duty_example(path: &Path, example: &[u8]) -> Result<Item, Error> {
+    let status = if scaffold::create_file(path, example)? {
+        Status::Created
+    } else {
+        match scaffold::peek(path) {
+            Ok(scaffold::Entry::File { bytes, .. }) if bytes == example => Status::Unchanged,
+            _ => Status::Preserved,
+        }
+    };
+    Ok(Item {
+        path: path.to_path_buf(),
+        status,
         detail: None,
     })
 }

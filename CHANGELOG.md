@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Added
+
+- `formation duty check`, `formation duty list` and `formation duty show <global|rank>` validate and read duties from `duty.toml` in the Formation home, offline and without a group or database. `[duty.global]` is required, other tables use full rank names, and each sets optional `starting`, `during` and `closing` text that a rank receives after the global text; blank text adds nothing. `duty check --json` returns the exact text and its SHA-256 digest. Duty text is inert and grants no authority.
+- `formation init` creates an example `duty.toml` in the Formation home when none exists and never replaces an existing one; its report lists the file as `created`, `unchanged` or `preserved`.
+
+### Changed and fixed
+
+- `formation rank show` lists `duty` rather than the removed `procedure` among each rank's eligible commands.
+
 ## 0.6.0 - 2026-12-17
 
 This release fixes two security advisories, signs releases with a new key, binds each

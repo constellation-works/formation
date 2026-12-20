@@ -12,6 +12,7 @@
 mod card;
 mod common;
 mod completion;
+mod duty;
 mod grant;
 mod hook;
 mod init;
@@ -33,6 +34,7 @@ pub(crate) use common::init_logging;
 pub(crate) use common::mode::resolve as resolve_mode;
 pub(crate) use common::warning;
 pub(crate) use completion::write as completions;
+pub(crate) use duty::result as duty_result;
 pub(crate) use grant::{
     authority_list as grant_authority_list, refusal as grant_refusal, room_list as grant_room_list,
     seat_list as grant_seat_list, write as grant_write,

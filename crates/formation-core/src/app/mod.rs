@@ -3,6 +3,7 @@
 //! thiserror and toml.
 
 pub mod card;
+pub mod duty;
 pub mod grant;
 pub mod hook;
 pub mod init;
