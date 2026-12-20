@@ -14,8 +14,8 @@
 use cw_base::{Error, Kind};
 use formation_store::contract::roster::Rank;
 use formation_store::contract::{
-    BeginSeatStart, ConfirmSeatStart, GroupId, GroupLifecycle, GroupRecord, GroupSeatState,
-    SeatBindResult, SeatStart, SeatStartState, TitleState,
+    BeginSeatStart, ConfirmSeatStart, GroupId, GroupLifecycle, GroupPlanRecord, GroupRecord,
+    GroupSeatState, SeatBindResult, SeatStart, SeatStartState, TitleState,
 };
 use formation_store::{GroupTx, HomeStore, RosterSeat, SessionId};
 use serde::{Deserialize, Serialize};
@@ -299,6 +299,28 @@ impl Run<'_> {
         Ok((start, group.seats().get(&seat.name)?))
     }
 
+    fn read_target(
+        &self,
+        seat: &ExpandedSeat,
+        authority: Authority<'_>,
+    ) -> Result<(ExpandedSeat, Option<SeatStart>, Option<GroupSeatState>), Error> {
+        let snapshot = self.store.read()?;
+        let group = snapshot.group(self.id)?;
+        admit(
+            self.session,
+            |session| snapshot.session_route(session),
+            group.record(),
+            self.colonel,
+            authority,
+        )?;
+        let current = effective_seat(self.id, group.plan()?, &group.roster().seats()?, &seat.name)?;
+        let start = group
+            .seat_starts()?
+            .into_iter()
+            .find(|start| start.seat == seat.name);
+        Ok((current, start, group.seats().get(&seat.name)?))
+    }
+
     fn write_admitted<T>(
         &self,
         authority: Authority<'_>,
@@ -348,7 +370,7 @@ impl Run<'_> {
         replace: bool,
         supersedes: Option<&str>,
         authority: Authority<'_>,
-    ) -> Result<(), Error> {
+    ) -> Result<ExpandedSeat, Error> {
         self.write_admitted(authority, |tx| {
             if let Authority::Replace { generation, .. } = authority {
                 let current = tx
@@ -359,6 +381,24 @@ impl Run<'_> {
                     return Err(stale_generation(&seat.name, generation, current));
                 }
             }
+            let current_seat =
+                effective_seat(self.id, tx.plan()?, &tx.roster().seats()?, &seat.name)?;
+            if current_seat.provider != seat.provider {
+                return Err(Failure::Refused(
+                    "invalid_seat_assignment",
+                    format!(
+                        "seat {} in group {} changed provider from `{}` to `{}` before launch; \
+                         rerun `formation --cli-version 2 group start {} --seat {}`",
+                        seat.name,
+                        self.id,
+                        provider_name(seat),
+                        provider_name(&current_seat),
+                        self.id,
+                        seat.name
+                    ),
+                )
+                .into());
+            }
             tx.begin_start(&BeginSeatStart {
                 seat: &seat.name,
                 token,
@@ -366,8 +406,8 @@ impl Run<'_> {
                 replace,
                 supersedes,
                 at: self.now(),
-            })
-            .map(|_| ())
+            })?;
+            Ok(current_seat)
         })
     }
 
@@ -543,7 +583,8 @@ impl Run<'_> {
 
     /// Start or reconcile one seat, retrying only a start that is missing.
     fn pick_up_held(&mut self, seat: &ExpandedSeat) -> Result<SeatPickup, Error> {
-        let (start, state) = self.read_admitted(seat, Authority::Start)?;
+        let (refreshed, start, state) = self.read_target(seat, Authority::Start)?;
+        let seat = &refreshed;
         let bound = state.as_ref().filter(|state| holds_session(state));
         let Some(start) = start else {
             return Ok(self.report(seat, PickupOutcome::Manual, None, bound));
@@ -614,7 +655,8 @@ impl Run<'_> {
             seat: &seat.name,
             generation,
         };
-        let (start, state) = self.read_admitted(seat, authority)?;
+        let (refreshed, start, state) = self.read_target(seat, authority)?;
+        let seat = &refreshed;
         let current = state.as_ref().map_or(0, |state| state.generation);
         if current != generation {
             return Err(stale_generation(&seat.name, generation, current));
@@ -663,7 +705,7 @@ impl Run<'_> {
                  --group {}",
                 seat.name, self.id
             );
-            let start = self.write_admitted(authority, |tx| {
+            let (current_seat, start) = self.write_admitted(authority, |tx| {
                 let current = tx
                     .seats()
                     .get(&seat.name)?
@@ -671,6 +713,8 @@ impl Run<'_> {
                 if current != generation {
                     return Err(stale_generation(&seat.name, generation, current));
                 }
+                let current_seat =
+                    effective_seat(self.id, tx.plan()?, &tx.roster().seats()?, &seat.name)?;
                 tx.begin_start(&BeginSeatStart {
                     seat: &seat.name,
                     token: &token,
@@ -680,10 +724,15 @@ impl Run<'_> {
                     at: self.now(),
                 })?;
                 tx.release_start(&seat.name, &token, &action, self.now())?;
-                tx.seat_start(&seat.name)
+                Ok((current_seat, tx.seat_start(&seat.name)?))
             })?;
-            let (_, state) = self.read(seat)?;
-            return Ok(self.report(seat, PickupOutcome::Manual, start.as_ref(), state.as_ref()));
+            let (_, state) = self.read(&current_seat)?;
+            return Ok(self.report(
+                &current_seat,
+                PickupOutcome::Manual,
+                start.as_ref(),
+                state.as_ref(),
+            ));
         };
         self.launch(
             seat,
@@ -704,7 +753,7 @@ impl Run<'_> {
         was_online: bool,
     ) -> Result<SeatPickup, Error> {
         let token = self.token(seat);
-        self.begin(
+        let refreshed = self.begin(
             seat,
             &token,
             state.generation,
@@ -712,6 +761,7 @@ impl Run<'_> {
             None,
             Authority::Start,
         )?;
+        let seat = &refreshed;
         match self.status(program, seat, &token, Some(session.as_str())) {
             Reply::Session(identity) if identity.session == session.as_str() => self.confirm(
                 seat,
@@ -770,7 +820,7 @@ impl Run<'_> {
         } else {
             Authority::Start
         };
-        self.begin(
+        let refreshed = self.begin(
             seat,
             &token,
             expected_generation,
@@ -778,6 +828,7 @@ impl Run<'_> {
             supersedes,
             authority,
         )?;
+        let seat = &refreshed;
         let title = self.title(seat).ok();
         let mut args = vec![
             "start".to_owned(),
@@ -1308,6 +1359,29 @@ fn select(checked: &Checked, wanted: &[String]) -> Result<Vec<ExpandedSeat>, Err
         .filter(|seat| wanted.is_empty() || wanted.contains(&seat.name))
         .cloned()
         .collect())
+}
+
+/// Resolve a planned seat's current effective assignment from the latest stored plan and roster.
+fn effective_seat(
+    id: &GroupId,
+    stored_plan: Option<GroupPlanRecord>,
+    roster_seats: &[RosterSeat],
+    name: &str,
+) -> Result<ExpandedSeat, Error> {
+    let current_plan = staffing::decode_staffed_plan(id, stored_plan)?;
+    let plan_seat = current_plan
+        .expanded
+        .seats
+        .iter()
+        .find(|entry| entry.name == name)
+        .ok_or_else(|| {
+            Failure::Refused(
+                "unknown_seat",
+                format!("seat {name} is not a planned seat of this group"),
+            )
+        })?;
+    let roster_seat = roster_seats.iter().find(|entry| entry.name == name);
+    overlay_roster(id, plan_seat, roster_seat)
 }
 
 /// Overlay the seat's effective roster assignment (`model`, `effort` and primary `workspace`)

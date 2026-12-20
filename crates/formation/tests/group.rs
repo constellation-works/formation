@@ -2947,6 +2947,157 @@ fn overlapping_roster_updates_fence_in_flight_host_confirmations() {
 }
 
 #[test]
+fn first_seat_roster_edit_refreshes_or_refuses_later_seat_before_launch() {
+    let bin = env!("CARGO_BIN_EXE_formation");
+    let home = Home::new();
+    home.open_staffed();
+    let db = home.path().join("formation.sqlite3");
+
+    // 1. First seat edits a later seat's model, effort and primary workspace before returning;
+    // out-of-order --seat flags still run and report in hierarchy order with the edited values.
+    home.steer(
+        "0-maj-architecture.hook",
+        &format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 roster update orbit-lt --group g-23 \
+               --model terra --effort low --workspace dashboard --workspace canon \
+               --json >/dev/null\n"
+        ),
+    );
+    let report = home.start_as(
+        None,
+        &["--seat", "orbit-lt", "--seat", "0-maj-architecture"],
+    );
+    let seat_order: Vec<&str> = report["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["seat"].as_str().unwrap())
+        .collect();
+    assert_eq!(seat_order, vec!["0-maj-architecture", "orbit-lt"]);
+    assert_eq!(pickup(&report, "0-maj-architecture")["outcome"], "launched");
+    let orbit = pickup(&report, "orbit-lt");
+    assert_eq!(orbit["outcome"], "launched", "{orbit}");
+    assert_eq!(orbit["model"], "terra");
+    assert_eq!(orbit["effort"], "low");
+    assert_eq!(orbit["host_model"], "terra");
+    assert_eq!(orbit["host_effort"], "low");
+    let orbit_starts = home.requests("start", "orbit-lt");
+    assert_eq!(orbit_starts.len(), 1, "{orbit_starts:?}");
+    assert!(
+        orbit_starts[0].contains("|model=terra|effort=low|workspace=dashboard|"),
+        "{orbit_starts:?}"
+    );
+
+    // 2. First seat edits a later seat's roster into an unusable state before returning; the
+    // run refuses before claiming or launching the later seat.
+    home.steer(
+        "formation-lt.hook",
+        &format!(
+            "python3 -c \"import sqlite3; \
+             c = sqlite3.connect('{}'); \
+             c.execute(\\\"UPDATE group_roster_seat SET model = '   ' \
+               WHERE group_id = 'g-23' AND name = 'scribe-lt'\\\"); \
+             c.commit(); c.close()\"\n",
+            db.display()
+        ),
+    );
+    home.refused(
+        &[
+            "group",
+            "start",
+            "g-23",
+            "--seat",
+            "formation-lt",
+            "--seat",
+            "scribe-lt",
+            "--json",
+        ],
+        b"",
+        "invalid_seat_assignment",
+    );
+    let starts = stored_starts(&home.path());
+    assert_eq!(
+        stored_start(&starts, "formation-lt").state,
+        SeatStartState::Online
+    );
+    assert_eq!(
+        stored_start(&starts, "scribe-lt").state,
+        SeatStartState::Planned
+    );
+    assert!(home.requests("start", "scribe-lt").is_empty());
+
+    // 3. Reconciling a starting seat refreshes its assignment atomically inside begin after a
+    // status query commits a roster edit before returning no session.
+    home.steer("canon-lt.fail", "");
+    let uncertain = home.start_as(None, &["--seat", "canon-lt"]);
+    assert_eq!(pickup(&uncertain, "canon-lt")["outcome"], "uncertain");
+    home.steer(
+        "canon-lt.status-hook",
+        &format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 roster update canon-lt --group g-23 \
+               --model terra --effort low --workspace dashboard --json >/dev/null\n"
+        ),
+    );
+    home.steer("canon-lt.status-reply", r#"{"session_id":null}"#);
+    let retried = home.start_as(None, &["--seat", "canon-lt"]);
+    let canon = pickup(&retried, "canon-lt");
+    assert_eq!(canon["outcome"], "launched", "{canon}");
+    assert_eq!(canon["model"], "terra");
+    assert_eq!(canon["effort"], "low");
+    assert_eq!(canon["host_model"], "terra");
+    assert_eq!(canon["host_effort"], "low");
+    let canon_starts = home.requests("start", "canon-lt");
+    assert_eq!(canon_starts.len(), 2, "{canon_starts:?}");
+    assert!(
+        canon_starts[1].contains("|model=terra|effort=low|workspace=dashboard|"),
+        "{canon_starts:?}"
+    );
+
+    // 4. First seat edits a later seat before claim, and the later seat's own adapter edits it
+    // again while in flight: the launch uses the pre-claim edit and confirm still fences it.
+    home.steer(
+        "orbit-sgt-1.hook",
+        &format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 roster update formation-sgt-1 --group g-23 \
+               --model terra --effort low --workspace dashboard --json >/dev/null\n"
+        ),
+    );
+    home.steer(
+        "formation-sgt-1.hook",
+        &format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 roster update formation-sgt-1 --group g-23 \
+               --model nebula --json >/dev/null\n"
+        ),
+    );
+    let fenced_batch = home.start_as(
+        None,
+        &["--seat", "formation-sgt-1", "--seat", "orbit-sgt-1"],
+    );
+    let fenced_order: Vec<&str> = fenced_batch["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["seat"].as_str().unwrap())
+        .collect();
+    assert_eq!(fenced_order, vec!["orbit-sgt-1", "formation-sgt-1"]);
+    assert_eq!(pickup(&fenced_batch, "orbit-sgt-1")["outcome"], "launched");
+    let fenced = pickup(&fenced_batch, "formation-sgt-1");
+    assert_eq!(fenced["outcome"], "failed", "{fenced}");
+    assert_eq!(fenced["reason"], "assignment_changed", "{fenced}");
+    assert_eq!(fenced["session_id"], Value::Null, "{fenced}");
+    let fenced_starts = home.requests("start", "formation-sgt-1");
+    assert_eq!(fenced_starts.len(), 1, "{fenced_starts:?}");
+    assert!(
+        fenced_starts[0].contains("|model=terra|effort=low|workspace=dashboard|"),
+        "{fenced_starts:?}"
+    );
+}
+
+#[test]
 fn suspension_during_host_pickup_or_replacement_blocks_binding_and_recovers_on_resume() {
     let bin = env!("CARGO_BIN_EXE_formation");
     let home = Home::new();
