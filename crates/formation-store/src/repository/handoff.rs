@@ -78,7 +78,7 @@ pub(super) fn append(
         }
         .into());
     }
-    if input.body.trim().is_empty() {
+    if input.body.as_str().trim().is_empty() {
         return Err(Failure::InvalidHandoff("a report body is required").into());
     }
     let author = author(snapshot, input)?;
@@ -103,7 +103,7 @@ pub(super) fn append(
         duty_digest: snapshot.pinned_duty()?.map(|record| record.digest),
         author,
         at: input.at,
-        body: input.body.to_owned(),
+        body: input.body.as_str().to_owned(),
         evidence: input.evidence.to_vec(),
         reviewed: input.reviewed.to_vec(),
     };

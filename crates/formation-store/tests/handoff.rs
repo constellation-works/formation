@@ -9,6 +9,7 @@ use cw_base::{Error, Kind};
 use formation_store::contract::handoff::{
     HandoffEvidence, HandoffTarget, ReviewedPlatoon, WriteHandoff,
 };
+use formation_store::contract::redaction::RedactedText;
 use formation_store::contract::roster::{PlatoonMode, UnitKind};
 use formation_store::contract::{
     ArtifactAuthorRequest, ArtifactOperationId, ArtifactSource, ArtifactVisibility, CloseGroup,
@@ -130,6 +131,9 @@ fn drafts_reopen_without_lost_revisions_and_close_atomically_with_group_history(
     let target = HandoffTarget::Platoon {
         unit: "repo".to_owned(),
     };
+    let configured = ["fixture-configured-value".to_owned()];
+    let report = RedactedText::new("first report fixture-configured-value", &configured);
+    let other_report = RedactedText::new("other report", &[]);
     let initial = WriteHandoff {
         target: &target,
         expected_revision: 0,
@@ -137,7 +141,7 @@ fn drafts_reopen_without_lost_revisions_and_close_atomically_with_group_history(
         session: &lieutenant,
         generation: 1,
         at: 3,
-        body: "first report",
+        body: &report,
         evidence: &evidence,
         reviewed: &[],
     };
@@ -148,14 +152,22 @@ fn drafts_reopen_without_lost_revisions_and_close_atomically_with_group_history(
         tx.write_handoff(&WriteHandoff {
             session: &other_lieutenant,
             evidence: &[],
-            body: "other report",
+            body: &other_report,
             ..initial
         })
     })?;
-    assert!(
-        store
-            .write_group(&other, |tx| tx.write_handoff(&initial))
-            .is_err()
+    let wrong_group = store.write_group(&other, |tx| {
+        tx.write_handoff(&WriteHandoff {
+            expected_revision: 1,
+            ..initial
+        })
+    });
+    assert_eq!(
+        wrong_group
+            .err()
+            .ok_or("wrong group author must be refused")?
+            .code(),
+        "invalid_handoff"
     );
     let cancelled = store.write_group(&first, |tx| {
         tx.write_handoff(&WriteHandoff {
@@ -173,17 +185,18 @@ fn drafts_reopen_without_lost_revisions_and_close_atomically_with_group_history(
     let barrier = Barrier::new(2);
     let (left_edit, right_edit) = std::thread::scope(|scope| {
         let write = |body| {
+            let body = RedactedText::new(body, &[]);
             barrier.wait();
             store.write_group(&first, |tx| {
                 tx.write_handoff(&WriteHandoff {
                     expected_revision: 1,
-                    body,
+                    body: &body,
                     ..initial
                 })
             })
         };
-        let left = scope.spawn(move || write("editor one"));
-        let right = scope.spawn(move || write("editor two"));
+        let left = scope.spawn(move || write("editor one Bearer fixture-bearer-value"));
+        let right = scope.spawn(move || write("editor two Bearer fixture-bearer-value"));
         (left.join(), right.join())
     });
     let (left_edit, right_edit) = (
@@ -207,6 +220,7 @@ fn drafts_reopen_without_lost_revisions_and_close_atomically_with_group_history(
         tx.seats().bind_at("repo-lt", Some(&replacement), 4)
     })?;
     let summary = HandoffTarget::Summary;
+    let summary_body = RedactedText::new("reviewed summary fixture-configured-value", &configured);
     let reviewed = [ReviewedPlatoon {
         unit: "repo".to_owned(),
         revision: 2,
@@ -215,7 +229,7 @@ fn drafts_reopen_without_lost_revisions_and_close_atomically_with_group_history(
         target: &summary,
         session: &colonel,
         reviewed: &reviewed,
-        body: "reviewed summary",
+        body: &summary_body,
         ..initial
     };
     assert!(
@@ -276,6 +290,8 @@ fn drafts_reopen_without_lost_revisions_and_close_atomically_with_group_history(
     assert_eq!(archive.drafts.len(), 2);
     assert_eq!(archive.drafts[0].author.session, lieutenant);
     assert_eq!(archive.drafts[0].evidence, evidence);
+    assert!(archive.drafts[0].body.ends_with("Bearer [REDACTED]"));
+    assert_eq!(archive.drafts[1].body, "reviewed summary [REDACTED]");
     assert_eq!(archive.drafts[1].reviewed, reviewed);
     assert_eq!(archive.units[0].retired_at, Some(5));
     assert!(
@@ -284,7 +300,9 @@ fn drafts_reopen_without_lost_revisions_and_close_atomically_with_group_history(
             .iter()
             .any(|entry| entry.session_id.as_ref() == Some(&replacement))
     );
-    assert_eq!(historical.handoff_history(&target)?[0], draft);
+    let history = historical.handoff_history(&target)?;
+    assert_eq!(history[0].body, "first report [REDACTED]");
+    assert_eq!(history[0], draft);
     let live = snapshot.group(&other)?;
     assert_eq!(live.handoff_drafts()?, [separate]);
     assert_eq!(

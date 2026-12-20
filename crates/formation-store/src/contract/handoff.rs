@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::redaction::RedactedText;
 use super::{ArtifactId, GroupClosure, GroupId, GroupUnitRecord, SeatHistoryEntry, SessionId};
 
 /// Stored format for a handoff archive.
@@ -93,8 +94,8 @@ pub struct WriteHandoff<'a> {
     pub generation: u64,
     /// Unix seconds when this revision was filed.
     pub at: i64,
-    /// Report text.
-    pub body: &'a str,
+    /// Report text after the shared durability redactor.
+    pub body: &'a RedactedText,
     /// Immutable evidence record identifiers.
     pub evidence: &'a [HandoffEvidence],
     /// Exact reviewed platoon revisions for the summary.

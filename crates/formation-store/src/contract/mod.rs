@@ -10,6 +10,7 @@ pub mod handoff;
 mod home;
 pub mod import;
 mod message;
+pub mod redaction;
 mod request;
 pub mod roster;
 mod rule;
