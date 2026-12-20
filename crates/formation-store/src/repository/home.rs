@@ -533,12 +533,23 @@ impl GroupTx<'_> {
 
     /// Persist a host request on one seat's start before the host is invoked.
     pub fn begin_start(&self, begin: &BeginSeatStart<'_>) -> Result<SeatStart, Error> {
+        if matches!(self.record.lifecycle, GroupLifecycle::Suspended(_)) {
+            return Err(
+                Failure::GroupState("cannot begin a seat start while group is suspended").into(),
+            );
+        }
         staffing::begin_start(self.conn, &self.record.id, begin)
     }
 
     /// Bind a verified host session to a starting seat and mark its start online, together with
     /// the indexed session route, occupant generation and seat history.
     pub fn confirm_start(&self, confirm: &ConfirmSeatStart<'_>) -> Result<SeatBindResult, Error> {
+        if matches!(self.record.lifecycle, GroupLifecycle::Suspended(_)) {
+            return Err(Failure::GroupState(
+                "cannot confirm a seat start while group is suspended",
+            )
+            .into());
+        }
         staffing::confirm_start(self.conn, &self.record.id, confirm)
     }
 
