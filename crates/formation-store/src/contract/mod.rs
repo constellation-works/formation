@@ -4,6 +4,7 @@ mod audit;
 mod card;
 mod grant;
 mod group;
+mod home;
 mod message;
 mod request;
 pub mod roster;
@@ -24,6 +25,9 @@ pub use group::{
     GroupSuspension, GroupTransition, GroupUpdate, InvalidGroupId, InvalidOpeningAttempt,
     LEGACY_ROOM_FORMAT_VERSION, MAX_OPENING_ATTEMPT_LEN, OpenGroup, OpenGroupOutcome,
     OpeningAttempt, StoreFormat, group_id, opening_attempt,
+};
+pub use home::{
+    CompatRoomEntry, HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo, OpeningAttemptRecord,
 };
 pub use message::{DeliveryState, LogMessage, Mailbox, Message, SentMessage, ThreadLink, rfc3339};
 pub use request::{

@@ -2,12 +2,15 @@
 //! contract, driver, error, repository, cw-base, cw-fs and cw-sqlite.
 
 use cw_base::{Error, Kind};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
-use crate::contract::{GroupId, GroupIdentityRequest, OpenGroup, OpenGroupOutcome, SessionId};
+use crate::contract::{
+    CompatRoomEntry, GroupId, GroupIdentityRequest, HOME_DB_FILENAME, OpenGroup, OpenGroupOutcome,
+    SessionId, StoreFormat, bounded_identifier,
+};
 use crate::driver::sqlite;
 use crate::error::Failure;
-use crate::repository::{SessionRoute, Snapshot, Tx, group, room};
+use crate::repository::{HomeSnapshot, HomeTx, SessionRoute, Snapshot, Tx, group, home, room};
 
 /// A private, same-user local room or versioned group store.
 pub struct Store {
@@ -195,6 +198,188 @@ impl Store {
             .write(|conn| apply(conn).map_err(Abort))
             .map_err(|error| error.0)
     }
+}
+
+/// A private, same-user Formation home backed by one versioned `formation.sqlite3` database.
+pub struct HomeStore {
+    root: PathBuf,
+}
+
+impl HomeStore {
+    /// Bind to an existing private Formation home store without creating or modifying files.
+    pub fn open(root: &Path) -> Result<Self, Error> {
+        validate_home_root(root)?;
+        if !cw_fs::inspect_dir(root).map_err(Failure::from)? {
+            return Err(Failure::HomeNotFound(root.to_owned()).into());
+        }
+        if !cw_fs::inspect_file(&root.join(HOME_DB_FILENAME)).map_err(Failure::from)? {
+            return Err(Failure::HomeNotFound(root.to_owned()).into());
+        }
+        Ok(Self {
+            root: root.to_owned(),
+        })
+    }
+
+    /// Open an existing private Formation home or create its directory with owner-only (`0700`)
+    /// permissions.
+    ///
+    /// Rejects invalid paths, symlinks, non-directories, foreign owners and group/other-accessible
+    /// entries. Never creates room databases or attempt pointer files.
+    pub fn create(root: &Path) -> Result<Self, Error> {
+        validate_home_root(root)?;
+        if !cw_fs::inspect_dir(root).map_err(Failure::from)? {
+            cw_fs::create_private_dir(root).map_err(Failure::from)?;
+            let _ = cw_fs::inspect_dir(root).map_err(Failure::from)?;
+        }
+        let _ = cw_fs::inspect_file(&root.join(HOME_DB_FILENAME)).map_err(Failure::from)?;
+        Ok(Self {
+            root: root.to_owned(),
+        })
+    }
+
+    /// The Formation home directory backing this store.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The path to `formation.sqlite3` inside this home.
+    #[must_use]
+    pub fn db_path(&self) -> PathBuf {
+        self.root.join(HOME_DB_FILENAME)
+    }
+
+    /// Check whether `formation.sqlite3` has a compatible schema version without creating or
+    /// modifying any file.
+    pub fn preflight(&self) -> Result<(), Error> {
+        sqlite::open_home(&self.root)
+            .preflight()
+            .map_err(|error| Failure::from(error).into())
+    }
+
+    /// Open a new versioned group in `formation.sqlite3` or idempotently resume a matching
+    /// opening attempt inside one atomic write transaction.
+    ///
+    /// Allocates local group IDs inside the transaction, creates no room databases or attempt
+    /// pointer files, and rejects conflicting identities, conflicting plans and unsupported
+    /// format versions without leaving partial rows.
+    pub fn open_group(&self, request: &OpenGroup<'_>) -> Result<OpenGroupOutcome, Error> {
+        group::validate_requested_format(request.format_version)?;
+        self.write(|tx| tx.groups().open(request))
+    }
+
+    /// Open one committed read-only snapshot of `formation.sqlite3`.
+    pub fn read(&self) -> Result<HomeSnapshot, Error> {
+        let reader = sqlite::open_home(&self.root)
+            .read()
+            .map_err(Failure::from)?;
+        let _ = home::verify_home_format(&reader, reader.version())?;
+        Ok(HomeSnapshot { reader })
+    }
+
+    /// Open one committed read-only snapshot without creating or updating WAL sidecars.
+    pub fn read_strict(&self) -> Result<HomeSnapshot, Error> {
+        let reader = sqlite::open_home(&self.root)
+            .read_strict()
+            .map_err(Failure::from)?;
+        let _ = home::verify_home_format(&reader, reader.version())?;
+        Ok(HomeSnapshot { reader })
+    }
+
+    /// Commit one atomic write transaction against `formation.sqlite3`; refusals roll it back.
+    pub fn write<T>(
+        &self,
+        apply: impl FnOnce(&HomeTx<'_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        struct Abort(Error);
+        impl From<cw_sqlite::Error> for Abort {
+            fn from(error: cw_sqlite::Error) -> Self {
+                Self(Failure::from(error).into())
+            }
+        }
+        sqlite::open_home(&self.root)
+            .write(|conn| {
+                home::verify_home_table_format(conn).map_err(Abort)?;
+                apply(&HomeTx { conn }).map_err(Abort)
+            })
+            .map_err(|error| error.0)
+    }
+
+    /// Read-only compatibility classification of one legacy room or interim singleton group under
+    /// `<home>/rooms/<room_name>/inbox.sqlite3` without modifying it.
+    pub fn compat_room(&self, room_name: &str) -> Result<StoreFormat, Error> {
+        let snapshot = self.compat_room_snapshot(room_name)?;
+        snapshot.group().store_format()
+    }
+
+    /// Open a read-only compatibility snapshot of one legacy room or interim singleton group under
+    /// `<home>/rooms/<room_name>/inbox.sqlite3` without migrating or modifying it.
+    pub fn compat_room_snapshot(&self, room_name: &str) -> Result<Snapshot, Error> {
+        if !bounded_identifier(room_name) {
+            return Err(Failure::InvalidHomePath("room name must be a valid identifier").into());
+        }
+        let room_root = self.root.join("rooms").join(room_name);
+        let _ = Store::open(&room_root)?;
+        let db = sqlite::open(&room_root);
+        let reader = match db.read_strict() {
+            Ok(reader) => reader,
+            Err(cw_sqlite::Error::WalUnavailable { .. }) => db.read().map_err(Failure::from)?,
+            Err(error) => return Err(Failure::from(error).into()),
+        };
+        Ok(Snapshot { reader })
+    }
+
+    /// Discover and classify all legacy rooms and interim singleton groups under `<home>/rooms/`
+    /// in read-only mode without creating or modifying any files.
+    pub fn compat_rooms(&self) -> Result<Vec<CompatRoomEntry>, Error> {
+        let rooms_dir = self.root.join("rooms");
+        if !cw_fs::inspect_dir(&rooms_dir).map_err(Failure::from)? {
+            return Ok(Vec::new());
+        }
+        let mut entries = Vec::new();
+        for name in cw_fs::list(&rooms_dir).map_err(Failure::from)? {
+            if !bounded_identifier(&name) {
+                return Err(Failure::InvalidHomePath(
+                    "rooms directory contains an invalid room name",
+                )
+                .into());
+            }
+            let candidate_root = rooms_dir.join(&name);
+            if !cw_fs::inspect_dir(&candidate_root).map_err(Failure::from)? {
+                continue;
+            }
+            if !cw_fs::inspect_file(&candidate_root.join("inbox.sqlite3")).map_err(Failure::from)? {
+                continue;
+            }
+            let format = self.compat_room(&name)?;
+            entries.push(CompatRoomEntry { name, format });
+        }
+        Ok(entries)
+    }
+}
+
+fn validate_home_root(root: &Path) -> Result<(), Error> {
+    if root.as_os_str().is_empty() {
+        return Err(Failure::InvalidHomePath("path must not be empty").into());
+    }
+    let Some(text) = root.to_str() else {
+        return Err(Failure::InvalidHomePath("path must be valid UTF-8").into());
+    };
+    if text.bytes().any(|byte| byte == 0) {
+        return Err(Failure::InvalidHomePath("path must not contain NUL bytes").into());
+    }
+    if root
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err(
+            Failure::InvalidHomePath("path must not contain parent directory traversal").into(),
+        );
+    }
+    if !root.is_absolute() {
+        return Err(Failure::InvalidHomePath("path must be absolute").into());
+    }
+    Ok(())
 }
 
 fn explicit_group_id(identity: GroupIdentityRequest<'_>) -> Option<&GroupId> {
