@@ -365,6 +365,101 @@ fn duty_refuses_missing_linked_and_shared_files() {
     let (error, _) = large.refusal(&["duty", "check", "--json"]);
     assert_eq!(error["code"], "invalid_duty");
     assert!(error["error"].as_str().unwrap().contains("larger than"));
+
+    let dir_entry = Home::new();
+    dir_entry.write(b"");
+    std::fs::remove_file(dir_entry.duty()).unwrap();
+    std::fs::create_dir(dir_entry.duty()).unwrap();
+    set_mode(&dir_entry.duty(), 0o700);
+    let (error, _) = dir_entry.refusal(&["duty", "check", "--json"]);
+    assert_eq!(error["code"], "invalid_duty");
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("not a regular file"),
+        "{error}"
+    );
+}
+
+/// The Formation home itself is validated before `duty.toml` is opened: a symlinked (even
+/// with a trailing separator), non-directory or group/other-writable home is refused, while
+/// a missing home still reports `duty_missing` and an operator-owned `0755` home with a
+/// `0644` `duty.toml` is accepted.
+#[test]
+fn duty_validates_formation_home_and_allows_owned_readable_modes() {
+    let missing = Home::new();
+    let absent_home = missing.root.path().join("absent-home");
+    let absent_home_text = absent_home.to_str().unwrap();
+    let output = missing.run_with(
+        &["duty", "check", "--json"],
+        &[("FORMATION_HOME", absent_home_text)],
+    );
+    assert!(!output.status.success(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "duty_missing", "{error}");
+    assert!(!absent_home.exists(), "a read creates no Formation home");
+
+    let linked = Home::new();
+    let real_home = linked.root.path().join("real-home");
+    std::fs::create_dir(&real_home).unwrap();
+    set_mode(&real_home, 0o700);
+    std::fs::write(real_home.join("duty.toml"), EXAMPLE).unwrap();
+    set_mode(&real_home.join("duty.toml"), 0o600);
+    std::os::unix::fs::symlink(&real_home, linked.formation()).unwrap();
+    let (error, _) = linked.refusal(&["duty", "check", "--json"]);
+    assert_eq!(error["code"], "invalid_duty", "{error}");
+    assert!(
+        error["error"].as_str().unwrap().contains("symbolic link"),
+        "{error}"
+    );
+    let trailed = format!("{}/", linked.formation().display());
+    let output = linked.run_with(&["duty", "list", "--json"], &[("FORMATION_HOME", &trailed)]);
+    assert!(!output.status.success(), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "invalid_duty", "{error}");
+    assert!(
+        error["error"].as_str().unwrap().contains("symbolic link"),
+        "{error}"
+    );
+
+    let not_dir = Home::new();
+    std::fs::write(not_dir.formation(), EXAMPLE).unwrap();
+    set_mode(&not_dir.formation(), 0o600);
+    let (error, _) = not_dir.refusal(&["duty", "show", "global", "--json"]);
+    assert_eq!(error["code"], "invalid_duty", "{error}");
+    assert!(
+        error["error"].as_str().unwrap().contains("not a directory"),
+        "{error}"
+    );
+
+    for mode in [0o777, 0o775] {
+        let open = Home::new();
+        open.write(EXAMPLE);
+        set_mode(&open.formation(), mode);
+        let (error, _) = open.refusal(&["duty", "check", "--json"]);
+        assert_eq!(error["code"], "invalid_duty", "mode {mode:o}: {error}");
+        assert!(
+            error["error"]
+                .as_str()
+                .unwrap()
+                .contains("writable by group or other users"),
+            "mode {mode:o}: {error}"
+        );
+    }
+
+    let readable = Home::new();
+    readable.write(EXAMPLE);
+    set_mode(&readable.formation(), 0o755);
+    set_mode(&readable.duty(), 0o644);
+    for args in [
+        &["duty", "check", "--json"][..],
+        &["duty", "list", "--json"][..],
+        &["duty", "show", "global", "--json"][..],
+    ] {
+        let document = readable.json(args);
+        assert_eq!(document["grants_authority"], json!(false), "{args:?}");
+    }
 }
 
 /// `formation init` creates the example only when no file exists, never replaces an edit or an

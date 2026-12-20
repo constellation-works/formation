@@ -167,8 +167,10 @@ pub fn exec<R>(env: &Env, cmd: Command, finish: impl FnOnce(Result<Outcome, Erro
 /// its digest. A missing or invalid file is an error and nothing is created.
 ///
 /// # Errors
-/// `duty_missing` when there is no file; `invalid_duty` for a link, a non-file, a file writable by
-/// group or other users, one over [`MAX_BYTES`], non-UTF-8 text or a schema violation.
+/// `duty_missing` when there is no Formation home or `duty.toml`; `invalid_duty` for a
+/// symlinked, non-directory, foreign-owned or group/other-writable Formation home, a symlinked,
+/// non-regular, foreign-owned or group/other-writable file, one over [`MAX_BYTES`], non-UTF-8
+/// text or a schema violation.
 pub fn load(env: &Env) -> Result<DutyFile, Error> {
     let path = composition::duty_file(env)?;
     let bytes = read(&path)?;
@@ -208,39 +210,22 @@ pub fn digest(bytes: &[u8]) -> String {
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, Error> {
-    let entry = scaffold::inspect(path).map_err(|error| {
+    let cap = u64::try_from(MAX_BYTES).unwrap_or(u64::MAX);
+    let Some(bytes) = scaffold::read_owned(path, cap).map_err(|error| {
         let kind = error.kind();
         invalid(kind, error.to_string())
-    })?;
-    match entry {
-        scaffold::Entry::Missing => Err(Error::new(
+    })?
+    else {
+        return Err(Error::new(
             Kind::NotFound,
             "duty_missing",
             std::io::Error::other(format!(
                 "no duty file at {}; run `formation init` to create the example, or write one",
                 path.display()
             )),
-        )),
-        scaffold::Entry::File { bytes, .. } if bytes.len() > MAX_BYTES => Err(invalid(
-            Kind::Refused,
-            format!(
-                "refusing {}: it is larger than {MAX_BYTES} bytes",
-                path.display()
-            ),
-        )),
-        scaffold::Entry::File { bytes, .. } => Ok(bytes),
-        scaffold::Entry::Link => Err(invalid(
-            Kind::Refused,
-            format!(
-                "refusing {}: it is a symbolic link; replace the link with the file",
-                path.display()
-            ),
-        )),
-        scaffold::Entry::Dir | scaffold::Entry::Other => Err(invalid(
-            Kind::Refused,
-            format!("refusing {}: it is not a regular file", path.display()),
-        )),
-    }
+        ));
+    };
+    Ok(bytes)
 }
 
 fn invalid(kind: Kind, message: String) -> Error {
