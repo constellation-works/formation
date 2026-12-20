@@ -40,7 +40,7 @@ Options:
           Optional group revision linked to this artifact
 
       --as <SEAT>
-          Verified sessionless seat name (cannot override or impersonate a bound session)
+          Verified joined seat; sessionless or matching the bound session
 
       --json
           Print the result as JSON
@@ -65,6 +65,10 @@ conflicting overwrites and unauthorized callers without deleting or modifying th
 Pass --restricted-ref with --name to record an opaque external store reference without storing
 local bytes; the external reference is always redacted in summaries and exports. Pass
 --operation-id to make retries idempotent.
+
+Artifact commands require a version 2 group ID from formation.sqlite3; --group directory paths are
+refused. A bound session may omit --as; when supplied, --as must match its recorded seat. Without a
+bound session, --as selects a joined seat that is not session-bound, and artifact add requires it.
 
 Examples:
   formation --cli-version 2 artifact add ./verification.log --group g-23 --visibility handoff

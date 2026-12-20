@@ -25,6 +25,10 @@ read or verified). Refuses pending or failed artifacts.
 Pass --successor from an active joined session in a distinct successor group to read or verify a
 handoff artifact from a prior group without copying or moving bytes.
 
+Artifact commands require a version 2 group ID from formation.sqlite3; --group directory paths are
+refused. A bound session may omit --as; when supplied, --as must match its recorded seat. Without a
+bound session, --as selects a joined seat that is not session-bound.
+
 Examples:
   formation --cli-version 2 artifact show art-1234 --group g-23 --verify --json
   formation --cli-version 2 artifact show art-1234 --group g-23 --successor --verify")]
@@ -38,7 +42,7 @@ pub(super) struct Show {
     /// Cite a handoff artifact from a prior group as an active seat in a distinct successor group.
     #[arg(long)]
     successor: bool,
-    /// Verified sessionless seat name (cannot override or impersonate a bound session).
+    /// Verified joined seat; sessionless or matching the bound session.
     #[arg(long = "as", value_name = "SEAT")]
     as_seat: Option<String>,
     /// Legacy alias for --group.
