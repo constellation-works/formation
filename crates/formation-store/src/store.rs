@@ -6,10 +6,11 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use crate::contract::{
-    ArtifactAccess, ArtifactFileName, ArtifactId, ArtifactRecord, ArtifactVerification,
-    CompatRoomEntry, GroupId, GroupIdentityRequest, HOME_DB_FILENAME, HomeBackupManifest,
-    HomeRestoreReport, OpenGroup, OpenGroupOutcome, SaveArtifact, SaveArtifactOutcome, SessionId,
-    StoreFormat, bounded_identifier,
+    ArtifactAccess, ArtifactFileName, ArtifactId, ArtifactRecord, ArtifactVerification, CloseGroup,
+    CloseGroupMaintenance, CloseGroupOutcome, CompatRoomEntry, GroupId, GroupIdentityRequest,
+    HOME_DB_FILENAME, HomeBackupManifest, HomeRestoreReport, HomeWalFileBytes, OpenGroup,
+    OpenGroupOutcome, SaveArtifact, SaveArtifactOutcome, SessionId, StoreFormat,
+    WalMaintenanceReport, bounded_identifier,
 };
 use crate::driver::sqlite;
 use crate::error::Failure;
@@ -295,6 +296,38 @@ impl HomeStore {
             .map_err(|error| Failure::from(error).into())
     }
 
+    /// Run `PRAGMA quick_check` on `formation.sqlite3` through a read-only connection.
+    pub fn check(&self) -> Result<(), Error> {
+        sqlite::open_home(&self.root, self.lock_wait)
+            .check()
+            .map_err(|error| Failure::from(error).into())
+    }
+
+    /// Observe the byte sizes of `formation.sqlite3` and its `-wal` / `-shm` sidecar files
+    /// without opening file descriptors or disturbing SQLite locks.
+    pub fn wal_file_bytes(&self) -> Result<HomeWalFileBytes, Error> {
+        home::wal_file_bytes(&self.root)
+    }
+
+    /// Run a bounded non-blocking `PASSIVE` WAL checkpoint against `formation.sqlite3`, deferring
+    /// safely on contention and preserving `synchronous=FULL`, read-only access and sidecars.
+    pub fn maintain_wal_passive(&self, lock_wait: Duration) -> Result<WalMaintenanceReport, Error> {
+        home::maintain_wal_passive(&self.root, lock_wait)
+    }
+
+    /// When the home is idle and `-wal` is at least `min_wal_bytes`, run a bounded `TRUNCATE`
+    /// checkpoint through `cw-sqlite` to reclaim allocated WAL space without deleting sidecars.
+    ///
+    /// Defers safely on active readers or writers and preserves `synchronous=FULL`, committed
+    /// rows and read-only access.
+    pub fn reclaim_idle_wal(
+        &self,
+        min_wal_bytes: u64,
+        lock_wait: Duration,
+    ) -> Result<WalMaintenanceReport, Error> {
+        home::reclaim_idle_wal(&self.root, min_wal_bytes, lock_wait)
+    }
+
     /// Open a new versioned group in `formation.sqlite3` or idempotently resume a matching
     /// opening attempt inside one atomic write transaction.
     ///
@@ -304,6 +337,29 @@ impl HomeStore {
     pub fn open_group(&self, request: &OpenGroup<'_>) -> Result<OpenGroupOutcome, Error> {
         group::validate_requested_format(request.format_version)?;
         self.write(|tx| tx.groups().open(request))
+    }
+
+    /// Record final closure of group `id` in one short write transaction, then attempt bounded
+    /// non-blocking passive WAL maintenance outside the transaction.
+    ///
+    /// Never runs a blocking `TRUNCATE` checkpoint during group close, never stalls concurrent
+    /// writers in other groups, and never invalidates a committed close when maintenance defers
+    /// on contention.
+    pub fn close_group(
+        &self,
+        id: &GroupId,
+        change: &CloseGroup<'_>,
+        maintenance_wait: Duration,
+    ) -> Result<CloseGroupOutcome, Error> {
+        let record = self.write(|tx| tx.groups().close(id, change))?;
+        let maintenance = match self.maintain_wal_passive(maintenance_wait) {
+            Ok(report) => CloseGroupMaintenance::Attempted(report),
+            Err(error) => CloseGroupMaintenance::Skipped(error.to_string()),
+        };
+        Ok(CloseGroupOutcome {
+            record,
+            maintenance,
+        })
     }
 
     /// Open one committed read-only snapshot of `formation.sqlite3`.

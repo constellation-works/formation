@@ -15,18 +15,24 @@ mod watch;
 
 use cw_base::Error;
 use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::contract::{
     CloseGroup, GROUP_FORMAT_VERSION, GroupChange, GroupChangeKind, GroupClosure, GroupId,
     GroupIdOrigin, GroupIdentityRequest, GroupLifecycle, GroupRecord, GroupSeatState,
-    GroupSuspension, GroupTransition, GroupUpdate, HOME_FORMAT_VERSION, HomeStoreInfo, OpenGroup,
-    OpenGroupOutcome, OpeningAttempt, OpeningAttemptRecord, SeatHistoryEntry, SessionId,
+    GroupSuspension, GroupTransition, GroupUpdate, HOME_DB_FILENAME, HOME_FORMAT_VERSION,
+    HomeStoreInfo, HomeWalFileBytes, OpenGroup, OpenGroupOutcome, OpeningAttempt,
+    OpeningAttemptRecord, SeatHistoryEntry, SessionId, WalCheckpointFrames, WalCheckpointMode,
+    WalMaintenanceOutcome, WalMaintenanceReport,
 };
 use crate::driver::sqlite;
 use crate::error;
 use crate::error::Failure;
 use crate::repository::artifact::{GroupArtifactRead, HomeArtifactRead};
 use crate::repository::group;
+use crate::repository::scaffold;
 
 pub use audit::{GroupAudit, GroupAuditRead};
 pub use card::{GroupCardMut, GroupCardRead};
@@ -923,6 +929,181 @@ struct RawAttemptRow {
     evidence_refs: String,
     opened_at: i64,
     opened_by: Option<String>,
+}
+
+/// Measure the byte sizes of `formation.sqlite3` and its `-wal` / `-shm` sidecar files without
+/// opening file descriptors or disturbing SQLite locks.
+pub(crate) fn wal_file_bytes(root: &Path) -> Result<HomeWalFileBytes, Error> {
+    if !cw_fs::inspect_dir(root).map_err(Failure::from)? {
+        return Err(Failure::HomeNotFound(root.to_owned()).into());
+    }
+    let db_path = root.join(HOME_DB_FILENAME);
+    let Some(db_bytes) = scaffold::file_len(&db_path)? else {
+        return Err(Failure::HomeNotFound(root.to_owned()).into());
+    };
+    let wal_bytes = scaffold::file_len(&sidecar_path(&db_path, "-wal"))?;
+    let shm_bytes = scaffold::file_len(&sidecar_path(&db_path, "-shm"))?;
+    Ok(HomeWalFileBytes {
+        db_bytes,
+        wal_bytes,
+        shm_bytes,
+    })
+}
+
+/// Run a bounded, non-blocking `PASSIVE` WAL checkpoint against `formation.sqlite3`, deferring
+/// safely on contention and preserving `synchronous=FULL` and WAL sidecars.
+pub(crate) fn maintain_wal_passive(
+    root: &Path,
+    lock_wait: Duration,
+) -> Result<WalMaintenanceReport, Error> {
+    let started = Instant::now();
+    let before_bytes = wal_file_bytes(root)?;
+    let db_path = root.join(HOME_DB_FILENAME);
+    let writer = match sqlite::open_home(root, lock_wait).open_writer() {
+        Ok(writer) => writer,
+        Err(cw_sqlite::Error::Locked { .. }) => {
+            return Ok(deferred_before_checkpoint(
+                WalCheckpointMode::Passive,
+                before_bytes,
+                wal_file_bytes(root)?,
+                started,
+            ));
+        }
+        Err(error) => return Err(Failure::from(error).into()),
+    };
+    let _ = verify_home_table_format(writer.connection())?;
+    let synchronous_full = sqlite::is_synchronous_full(writer.connection(), &db_path)?;
+    let frames = sqlite::checkpoint_passive(writer.connection(), &db_path)?;
+    drop(writer);
+
+    let after_bytes = wal_file_bytes(root)?;
+    let incomplete = frames
+        .uncheckpointed_frames()
+        .is_some_and(|remaining| remaining > 0);
+    let outcome = if frames.busy || incomplete {
+        WalMaintenanceOutcome::DeferredContention
+    } else {
+        WalMaintenanceOutcome::Completed
+    };
+    Ok(WalMaintenanceReport {
+        mode: WalCheckpointMode::Passive,
+        outcome,
+        before_bytes,
+        after_bytes,
+        frames: Some(frames),
+        elapsed_ms: elapsed_millis(started),
+        synchronous_full: Some(synchronous_full),
+        sidecars_preserved: sidecars_preserved(before_bytes, after_bytes),
+    })
+}
+
+/// Attempt a bounded idle `TRUNCATE` checkpoint through `cw_sqlite::Writer::checkpoint_truncate()`
+/// when `-wal` is at least `min_wal_bytes`, deferring safely on contention and never deleting
+/// sidecar files manually.
+pub(crate) fn reclaim_idle_wal(
+    root: &Path,
+    min_wal_bytes: u64,
+    lock_wait: Duration,
+) -> Result<WalMaintenanceReport, Error> {
+    let started = Instant::now();
+    let before_bytes = wal_file_bytes(root)?;
+    let db_path = root.join(HOME_DB_FILENAME);
+    if before_bytes.wal_bytes_or_zero() < min_wal_bytes {
+        match sqlite::open_home(root, lock_wait).preflight() {
+            Ok(()) => {}
+            Err(cw_sqlite::Error::Locked { .. }) => {
+                return Ok(deferred_before_checkpoint(
+                    WalCheckpointMode::Truncate,
+                    before_bytes,
+                    wal_file_bytes(root)?,
+                    started,
+                ));
+            }
+            Err(error) => return Err(Failure::from(error).into()),
+        }
+        return Ok(WalMaintenanceReport {
+            mode: WalCheckpointMode::Truncate,
+            outcome: WalMaintenanceOutcome::SkippedBelowThreshold,
+            before_bytes,
+            after_bytes: before_bytes,
+            frames: None,
+            elapsed_ms: elapsed_millis(started),
+            synchronous_full: None,
+            sidecars_preserved: true,
+        });
+    }
+
+    let writer = match sqlite::open_home(root, lock_wait).open_writer() {
+        Ok(writer) => writer,
+        Err(cw_sqlite::Error::Locked { .. }) => {
+            return Ok(deferred_before_checkpoint(
+                WalCheckpointMode::Truncate,
+                before_bytes,
+                wal_file_bytes(root)?,
+                started,
+            ));
+        }
+        Err(error) => return Err(Failure::from(error).into()),
+    };
+    let _ = verify_home_table_format(writer.connection())?;
+    let synchronous_full = sqlite::is_synchronous_full(writer.connection(), &db_path)?;
+    let frames = sqlite::checkpoint_truncate(&writer, &db_path)?;
+    drop(writer);
+
+    let after_bytes = wal_file_bytes(root)?;
+    let outcome = if frames.busy {
+        WalMaintenanceOutcome::DeferredContention
+    } else {
+        WalMaintenanceOutcome::Completed
+    };
+    Ok(WalMaintenanceReport {
+        mode: WalCheckpointMode::Truncate,
+        outcome,
+        before_bytes,
+        after_bytes,
+        frames: Some(frames),
+        elapsed_ms: elapsed_millis(started),
+        synchronous_full: Some(synchronous_full),
+        sidecars_preserved: sidecars_preserved(before_bytes, after_bytes),
+    })
+}
+
+fn deferred_before_checkpoint(
+    mode: WalCheckpointMode,
+    before_bytes: HomeWalFileBytes,
+    after_bytes: HomeWalFileBytes,
+    started: Instant,
+) -> WalMaintenanceReport {
+    WalMaintenanceReport {
+        mode,
+        outcome: WalMaintenanceOutcome::DeferredContention,
+        before_bytes,
+        after_bytes,
+        frames: Some(WalCheckpointFrames {
+            busy: true,
+            current_frames: None,
+            checkpointed_frames: None,
+        }),
+        elapsed_ms: elapsed_millis(started),
+        synchronous_full: None,
+        sidecars_preserved: sidecars_preserved(before_bytes, after_bytes),
+    }
+}
+
+fn sidecar_path(db_path: &Path, suffix: &str) -> PathBuf {
+    let mut name = OsString::from(db_path.as_os_str());
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn sidecars_preserved(before: HomeWalFileBytes, after: HomeWalFileBytes) -> bool {
+    let wal_ok = before.wal_bytes.is_none() || after.wal_bytes.is_some();
+    let shm_ok = before.shm_bytes.is_none() || after.shm_bytes.is_some();
+    wal_ok && shm_ok
+}
+
+fn elapsed_millis(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Verify that a Formation home snapshot has the expected schema table and container format.

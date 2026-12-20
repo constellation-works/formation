@@ -1,11 +1,17 @@
-//! Open the Formation database with a bounded write wait.
+//! Open the Formation database with a bounded write wait and WAL checkpoint helpers.
 
 mod schema;
 
+use cw_base::Error;
+use cw_sqlite::rusqlite::{Connection, ErrorCode};
 use std::path::Path;
 use std::time::Duration;
 
-use crate::contract::HOME_DB_FILENAME;
+use crate::contract::{HOME_DB_FILENAME, WalCheckpointFrames};
+use crate::error::Failure;
+
+/// SQLite `PRAGMA synchronous` numeric value for `FULL`.
+const SYNCHRONOUS_FULL: i64 = 2;
 
 pub(crate) fn open(root: &Path) -> cw_sqlite::Db {
     cw_sqlite::Db::new(root.join("inbox.sqlite3"), schema::MIGRATIONS)
@@ -14,6 +20,130 @@ pub(crate) fn open(root: &Path) -> cw_sqlite::Db {
 
 pub(crate) fn open_home(root: &Path, lock_wait: Duration) -> cw_sqlite::Db {
     cw_sqlite::Db::new(root.join(HOME_DB_FILENAME), schema::HOME_MIGRATIONS).lock_wait(lock_wait)
+}
+
+/// Confirm that `conn` still runs with `PRAGMA synchronous = FULL` (`2`).
+pub(crate) fn is_synchronous_full(conn: &Connection, path: &Path) -> Result<bool, Error> {
+    let level: i64 = conn
+        .query_row("PRAGMA synchronous", [], |row| row.get(0))
+        .map_err(|source| {
+            Failure::from(cw_sqlite::Error::sqlite(
+                "read synchronous mode of",
+                path,
+                source,
+            ))
+        })?;
+    Ok(level == SYNCHRONOUS_FULL)
+}
+
+/// Run one non-blocking `PRAGMA wal_checkpoint(PASSIVE)` outside any transaction on a
+/// `cw_sqlite::Writer` connection.
+///
+/// `cw-sqlite 0.1.0` exposes `Writer::checkpoint_truncate` and `Writer::connection()`, but has no
+/// `checkpoint_passive` or frame-count reporting wrapper; this helper bridges that library gap
+/// through the supported `Writer::connection()` handle without altering `synchronous=FULL` or
+/// sidecar persistence.
+pub(crate) fn checkpoint_passive(
+    conn: &Connection,
+    path: &Path,
+) -> Result<WalCheckpointFrames, Error> {
+    if !conn.is_autocommit() {
+        return Err(Failure::from(cw_sqlite::Error::sqlite(
+            "checkpoint the write-ahead log of",
+            path,
+            cw_sqlite::rusqlite::Error::SqliteFailure(
+                cw_sqlite::rusqlite::ffi::Error::new(cw_sqlite::rusqlite::ffi::SQLITE_MISUSE),
+                Some(String::from(
+                    "cannot checkpoint the write-ahead log inside an open transaction",
+                )),
+            ),
+        ))
+        .into());
+    }
+    let result: cw_sqlite::rusqlite::Result<(i64, i64, i64)> = conn
+        .prepare_cached("PRAGMA wal_checkpoint(PASSIVE)")
+        .and_then(|mut statement| {
+            statement.query_row([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        });
+    match result {
+        Ok((0, -1, -1)) => {
+            verify_wal_mode(conn, path)?;
+            Ok(WalCheckpointFrames {
+                busy: false,
+                current_frames: None,
+                checkpointed_frames: None,
+            })
+        }
+        Ok((busy_raw, log_raw, checkpointed_raw)) => Ok(WalCheckpointFrames {
+            busy: busy_raw != 0,
+            current_frames: u64::try_from(log_raw).ok(),
+            checkpointed_frames: u64::try_from(checkpointed_raw).ok(),
+        }),
+        Err(source)
+            if matches!(
+                source.sqlite_error_code(),
+                Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+            ) =>
+        {
+            Ok(WalCheckpointFrames {
+                busy: true,
+                current_frames: None,
+                checkpointed_frames: None,
+            })
+        }
+        Err(source) => Err(Failure::from(cw_sqlite::Error::sqlite(
+            "checkpoint the write-ahead log of",
+            path,
+            source,
+        ))
+        .into()),
+    }
+}
+
+/// Run a bounded `TRUNCATE` checkpoint through `cw_sqlite::Writer::checkpoint_truncate()`.
+///
+/// On contention (`cw_sqlite::Error::Locked`), defers safely by probing non-blocking WAL frame
+/// counts through [`checkpoint_passive`] while preserving `busy = true`.
+pub(crate) fn checkpoint_truncate(
+    writer: &cw_sqlite::Writer,
+    path: &Path,
+) -> Result<WalCheckpointFrames, Error> {
+    match writer.checkpoint_truncate() {
+        Ok(()) => Ok(WalCheckpointFrames {
+            busy: false,
+            current_frames: Some(0),
+            checkpointed_frames: Some(0),
+        }),
+        Err(cw_sqlite::Error::Locked { .. }) => {
+            let probed = checkpoint_passive(writer.connection(), path).unwrap_or_default();
+            Ok(WalCheckpointFrames {
+                busy: true,
+                current_frames: probed.current_frames,
+                checkpointed_frames: probed.checkpointed_frames,
+            })
+        }
+        Err(error) => Err(Failure::from(error).into()),
+    }
+}
+
+fn verify_wal_mode(conn: &Connection, path: &Path) -> Result<(), Error> {
+    let mode: String = conn
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .map_err(|source| {
+            Failure::from(cw_sqlite::Error::sqlite(
+                "read journal mode of",
+                path,
+                source,
+            ))
+        })?;
+    if mode.eq_ignore_ascii_case("wal") {
+        return Ok(());
+    }
+    Err(Failure::from(cw_sqlite::Error::NotWal {
+        path: path.to_path_buf(),
+        mode,
+    })
+    .into())
 }
 
 pub(crate) fn has_session_column(version: u32) -> bool {
