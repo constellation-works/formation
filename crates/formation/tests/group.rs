@@ -1496,6 +1496,162 @@ fn unrecognized_status_replies_leave_an_uncertain_start_untouched_until_an_expli
 }
 
 #[test]
+fn missing_adapter_keeps_uncertain_start_visible_while_planned_seat_stays_manual() {
+    let home = Home::new();
+    home.open_staffed();
+    let codex_bin = home.root.bin().join("formation-host-codex");
+    let saved_codex = std::fs::read(&codex_bin).unwrap();
+    let restore_codex = || {
+        std::fs::write(&codex_bin, &saved_codex).unwrap();
+        std::fs::set_permissions(&codex_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+
+    // 1. A genuinely planned seat with no adapter stays manual with a usable join action.
+    std::fs::remove_file(&codex_bin).unwrap();
+    let manual = home.start_as(None, &["--seat", "orbit-sgt-1"]);
+    let planned = pickup(&manual, "orbit-sgt-1");
+    assert_eq!(planned["outcome"], "manual", "{planned}");
+    assert_eq!(planned["start"], "planned", "{planned}");
+    assert_eq!(manual["pending_manual"], 1);
+    assert_eq!(manual["uncertain"], 0);
+    let join_action = planned["action"].as_str().unwrap();
+    assert!(
+        join_action.contains("formation --cli-version 2 mail join orbit-sgt-1 --group g-23"),
+        "{join_action}"
+    );
+    let joined = home.ok_as(
+        Some("manual-orbit-sgt"),
+        &["mail", "join", "orbit-sgt-1", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(joined["generation"], 1);
+
+    // 2. An interrupted launch whose adapter disappears stays uncertain, keeps its pending
+    // token, names the reconciliation command (not mail join), and reconciles once restored.
+    restore_codex();
+    home.steer("scribe-lt.kill", "");
+    let out = home.run(
+        &["group", "start", "g-23", "--seat", "scribe-lt", "--json"],
+        b"",
+    );
+    assert!(!out.status.success(), "{out:?}");
+    let pending_token = stored_start(&stored_starts(&home.path()), "scribe-lt")
+        .token
+        .clone()
+        .unwrap();
+    std::fs::remove_file(&codex_bin).unwrap();
+
+    let missing = home.start_as(None, &["--seat", "scribe-lt"]);
+    let uncertain = pickup(&missing, "scribe-lt");
+    assert_eq!(uncertain["outcome"], "uncertain", "{uncertain}");
+    assert_eq!(uncertain["start"], "starting", "{uncertain}");
+    assert_eq!(uncertain["reason"], "host_adapter_missing", "{uncertain}");
+    assert_eq!(missing["uncertain"], 1);
+    assert_eq!(missing["pending_manual"], 0);
+    let action = uncertain["action"].as_str().unwrap();
+    assert!(action.contains("formation-host-codex"), "{action}");
+    assert!(
+        action.contains("formation --cli-version 2 group start g-23 --seat scribe-lt"),
+        "{action}"
+    );
+    assert!(!action.contains("mail join"), "{action}");
+    assert_eq!(
+        stored_start(&stored_starts(&home.path()), "scribe-lt")
+            .token
+            .as_deref(),
+        Some(pending_token.as_str())
+    );
+    home.refused_as(
+        Some("intruder"),
+        &["mail", "join", "scribe-lt", "--group", "g-23", "--json"],
+        b"",
+        "start_pending",
+    );
+
+    restore_codex();
+    let reconciled = home.start_as(None, &["--seat", "scribe-lt"]);
+    let entry = pickup(&reconciled, "scribe-lt");
+    assert_eq!(entry["outcome"], "reconciled", "{entry}");
+    assert_eq!(entry["session_id"], "codex-scribe-lt-1");
+    assert_eq!(home.requests("start", "scribe-lt").len(), 1);
+
+    // 3. After an uncertain replacement of a bound seat, removing the adapter keeps both
+    // pickup (previously `joined`) and `--replace` (previously `manual`) explicitly uncertain
+    // with the pending token intact.
+    let started = home.start_as(None, &["--seat", "orbit-lt"]);
+    assert_eq!(pickup(&started, "orbit-lt")["outcome"], "launched");
+    home.steer("orbit-lt.fail", "");
+    let failed = home.start_as(
+        None,
+        &["--seat", "orbit-lt", "--replace", "--generation", "1"],
+    );
+    assert_eq!(pickup(&failed, "orbit-lt")["outcome"], "uncertain");
+    let replace_token = stored_start(&stored_starts(&home.path()), "orbit-lt")
+        .token
+        .clone()
+        .unwrap();
+    std::fs::remove_file(&codex_bin).unwrap();
+
+    for (extra, expected_cmd) in [
+        (
+            vec!["--seat", "orbit-lt"],
+            "formation --cli-version 2 group start g-23 --seat orbit-lt",
+        ),
+        (
+            vec!["--seat", "orbit-lt", "--replace", "--generation", "1"],
+            "formation --cli-version 2 group start g-23 --seat orbit-lt --replace \
+             --generation 1",
+        ),
+    ] {
+        let retry = home.start_as(None, &extra);
+        let entry = pickup(&retry, "orbit-lt");
+        assert_eq!(entry["outcome"], "uncertain", "{extra:?}: {entry}");
+        assert_eq!(entry["start"], "starting", "{extra:?}: {entry}");
+        assert_eq!(
+            entry["reason"], "host_adapter_missing",
+            "{extra:?}: {entry}"
+        );
+        assert_eq!(retry["uncertain"], 1, "{extra:?}");
+        assert_eq!(retry["pending_manual"], 0, "{extra:?}");
+        let action = entry["action"].as_str().unwrap();
+        assert!(action.contains("formation-host-codex"), "{action}");
+        assert!(action.contains(expected_cmd), "{action}");
+        assert!(!action.contains("mail join"), "{action}");
+        assert_eq!(
+            stored_start(&stored_starts(&home.path()), "orbit-lt")
+                .token
+                .as_deref(),
+            Some(replace_token.as_str()),
+            "{extra:?}"
+        );
+    }
+    home.refused_as(
+        Some("intruder"),
+        &["mail", "join", "orbit-lt", "--group", "g-23", "--json"],
+        b"",
+        "start_pending",
+    );
+
+    restore_codex();
+    let before = home.ledger().len();
+    let replaced = home.start_as(
+        None,
+        &["--seat", "orbit-lt", "--replace", "--generation", "1"],
+    );
+    let entry = pickup(&replaced, "orbit-lt");
+    assert_eq!(entry["outcome"], "launched", "{entry}");
+    assert_eq!(entry["generation"], 2);
+    assert_eq!(entry["replaced_session"], "codex-orbit-lt-1");
+    let ledger = home.ledger();
+    let ops: Vec<&str> = ledger[before..]
+        .iter()
+        .map(|line| line.split('|').next().unwrap())
+        .filter(|op| matches!(*op, "status" | "start"))
+        .collect();
+    assert_eq!(ops, ["status", "start"]);
+}
+
+#[test]
 fn wrong_providers_unavailable_models_and_unverified_sessions_never_claim_an_online_seat() {
     let home = Home::new();
     home.open_staffed();
