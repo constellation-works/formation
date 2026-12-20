@@ -413,6 +413,75 @@ fn publish_race_lost_to_a_different_peer_file_still_refuses_and_records_failure(
 }
 
 #[test]
+fn non_conflict_publish_error_after_writing_matching_dest_propagates_and_stays_failed()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = concurrent_fixture("nonconflict")?;
+    let request = fixture.request();
+
+    // Simulate a directory-fsync failure after the bytes reached dest_path: the
+    // file exists with matching bytes, but publish_file reports a non-conflict
+    // error that must propagate instead of being adopted as a peer publish.
+    let hooks = PublishHooks {
+        publish_file: &|dest, bytes| {
+            default_publish_file(dest, bytes)?;
+            Err(Failure::ArtifactFile {
+                action: "publish",
+                path: dest.to_path_buf(),
+                source: Box::new(cw_fs::Error::Io {
+                    action: "sync_parent",
+                    path: dest.to_path_buf(),
+                    source: io::Error::from(io::ErrorKind::StorageFull),
+                }),
+            }
+            .into())
+        },
+        read_back: &default_read_back,
+        after_publish_before_commit: &|_| Ok(()),
+    };
+    let err = save_with_hooks(&fixture.home, &request, &hooks)
+        .err()
+        .ok_or("non-conflict publish error must propagate")?;
+    assert_eq!(err.code(), "artifact_file");
+    assert_eq!(err.kind(), Kind::Io);
+    let record = fixture.only_artifact()?;
+    assert_eq!(record.status, ArtifactStatus::Failed);
+    assert!(record.published_at.is_none());
+    Ok(())
+}
+
+#[test]
+fn non_conflict_publish_error_after_writing_foreign_dest_propagates_the_original_error()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = concurrent_fixture("nonconflict-foreign")?;
+    let request = fixture.request();
+
+    let hooks = PublishHooks {
+        publish_file: &|dest, _| {
+            default_publish_file(dest, b"foreign bytes\n")?;
+            Err(Failure::ArtifactFile {
+                action: "publish",
+                path: dest.to_path_buf(),
+                source: Box::new(cw_fs::Error::Io {
+                    action: "sync_parent",
+                    path: dest.to_path_buf(),
+                    source: io::Error::from(io::ErrorKind::StorageFull),
+                }),
+            }
+            .into())
+        },
+        read_back: &default_read_back,
+        after_publish_before_commit: &|_| Ok(()),
+    };
+    let err = save_with_hooks(&fixture.home, &request, &hooks)
+        .err()
+        .ok_or("non-conflict publish error must propagate")?;
+    assert_eq!(err.code(), "artifact_file");
+    assert_eq!(err.kind(), Kind::Io);
+    assert_eq!(fixture.only_artifact()?.status, ArtifactStatus::Failed);
+    Ok(())
+}
+
+#[test]
 fn commit_race_lost_to_identical_peer_reconciles_the_ready_record()
 -> Result<(), Box<dyn std::error::Error>> {
     let fixture = concurrent_fixture("commit-race")?;

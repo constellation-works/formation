@@ -1362,7 +1362,12 @@ fn publish_and_verify_intent(
             scaffold::chmod(&dest_path, 0o400)?;
         } else if let Err(err) = (hooks.publish_file)(&dest_path, bytes) {
             // Losing the exclusive create to a peer leaves the peer's file in place.
-            if !cw_fs::inspect_file(&dest_path).unwrap_or(false) {
+            // Only that conflict may adopt the existing file; any other publish
+            // failure (for example a directory-sync error after the bytes landed)
+            // propagates unchanged instead of being swallowed or masked.
+            if err.code() != "artifact_conflict"
+                || !cw_fs::inspect_file(&dest_path).unwrap_or(false)
+            {
                 return Err(err);
             }
             scaffold::chmod(&dest_path, 0o400)?;
