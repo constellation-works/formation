@@ -3,6 +3,7 @@
 pub mod catalog;
 mod close;
 mod group;
+mod handoff;
 mod import;
 pub(crate) mod keeper;
 mod lifecycle;
@@ -29,11 +30,13 @@ use crate::runtime::RoomAccess;
 
 pub use catalog::{RankDefinition, UnitDefinition};
 pub use close::{CloseRequest, ClosedGroup, FencePort, host_close_fence};
+pub use formation_store::contract::handoff::HandoffTarget;
 pub use formation_store::contract::roster::PlatoonMode;
 pub use group::{
     DeployedUnit, DeployedUnitListing, GroupListing, GroupSource, GroupStatus, GroupSummary,
     GroupUnlistedSeat, GroupView, GroupViewSeat, UnitMember,
 };
+pub use handoff::{HandoffRequest, HandoffSubmission, HandoffView};
 pub use import::{ImportOutcome, ImportRequest};
 pub use lifecycle::{Close, Listing, Room, SeatCounts, Status, Unreadable};
 pub use pickup::{
@@ -102,6 +105,8 @@ pub enum Command {
     UpdateGroup(UpdateRequest),
     /// Verify and archive a suspended group.
     CloseGroup(CloseRequest),
+    /// Read or file a group handoff report.
+    GroupHandoff(HandoffRequest),
     /// Start, reconcile or replace planned seats through the host adapter.
     StartSeats(StartRequest),
     /// Add one individual seat with a stable seat ID to a versioned group (v2).
@@ -162,6 +167,8 @@ pub enum Outcome {
     GroupChanged(GroupChangeReport),
     /// The single final archive of a versioned group.
     GroupClosed(ClosedGroup),
+    /// Scope-checked live or archived handoff document.
+    GroupHandoff(Box<HandoffView>),
     /// Preview or committed manifest of a historical import.
     GroupImported(ImportOutcome),
     /// Seats started, reconciled or replaced through the host adapter.
@@ -255,6 +262,7 @@ impl App for Roster {
             | Command::OpenGroup(_)
             | Command::ApplyGroupPlan(_)
             | Command::CloseGroup(_)
+            | Command::GroupHandoff(_)
             | Command::UpdateGroup(_)
             | Command::StartSeats(_)
             | Command::AddSeat(_)
@@ -289,6 +297,7 @@ impl App for Roster {
             | Command::OpenGroup(_)
             | Command::ApplyGroupPlan(_)
             | Command::CloseGroup(_)
+            | Command::GroupHandoff(_)
             | Command::UpdateGroup(_)
             | Command::StartSeats(_)
             | Command::AddSeat(_)
@@ -315,6 +324,9 @@ impl App for Roster {
             Command::ShowUnit(name) => show_unit(&name).map(Outcome::Unit),
             Command::ListGroups(status) => group::list(ctx, status).map(Outcome::Groups),
             Command::CloseGroup(request) => close::run(ctx, request).map(Outcome::GroupClosed),
+            Command::GroupHandoff(request) => handoff::run(ctx, request)
+                .map(Box::new)
+                .map(Outcome::GroupHandoff),
             Command::ImportGroup(request) => import::run(ctx, request).map(Outcome::GroupImported),
             Command::ShowGroup => group::show(ctx).map(|view| Outcome::Group(Box::new(view))),
             Command::ListDeployedUnits => {

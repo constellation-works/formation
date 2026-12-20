@@ -12,7 +12,8 @@ mod view;
 use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::Summary;
 use formation_core::app::roster::{
-    Close, ClosedGroup, ImportOutcome, Listing, Outcome, Room, Status, View,
+    Close, ClosedGroup, HandoffTarget, HandoffView, ImportOutcome, Listing, Outcome, Room, Status,
+    View,
 };
 use std::fmt::Display;
 use std::io::{self, Write};
@@ -49,11 +50,47 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
         Ok(Outcome::View(view)) => view_output(&view, mode),
         Ok(Outcome::Listed(list)) => list_output(&list, mode),
         Ok(Outcome::GroupClosed(close)) => group_close_output(&close, mode),
+        Ok(Outcome::GroupHandoff(view)) => handoff_output(&view, mode),
         Ok(Outcome::GroupImported(result)) => import_output(&result, mode),
         Ok(Outcome::Closed(close)) => close_output(&close, mode),
         Err(error) if mode == Mode::Human => super::common::error::plain_error(&error),
         Err(error) => super::common::error::error(&error),
     }
+}
+
+fn handoff_output(view: &HandoffView, mode: Mode) -> ExitCode {
+    if mode == Mode::Json {
+        return super::common::json::write_json(&serde_json::json!(view));
+    }
+    super::common::stdout_result(write_handoff(&mut io::stdout().lock(), view))
+}
+
+fn write_handoff(out: &mut impl Write, view: &HandoffView) -> io::Result<()> {
+    writeln!(out, "{} handoff at revision {}", view.group, view.revision)?;
+    if !view.available {
+        writeln!(out, "Handoff unavailable")?;
+    }
+    for report in &view.drafts {
+        let heading = match &report.target {
+            HandoffTarget::Summary => "Colonel summary",
+            HandoffTarget::Platoon { unit } => unit,
+        };
+        writeln!(
+            out,
+            "\n{heading} revision {} by {}",
+            report.revision, report.author.seat
+        )?;
+        for line in report.body.lines() {
+            writeln!(out, "{}", super::common::text::display_line(line))?;
+        }
+        for item in &report.evidence {
+            writeln!(out, "  evidence {}/{}", item.group, item.artifact)?;
+        }
+    }
+    for gap in &view.gaps {
+        writeln!(out, "gap {}  {}", gap.id, gap.message)?;
+    }
+    Ok(())
 }
 
 /// Render a roster input failure in the resolved output mode.

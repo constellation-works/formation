@@ -1,0 +1,70 @@
+{
+  "available": true,
+  "closure": null,
+  "drafts": [
+    {
+      "at": "<timestamp>",
+      "author": {
+        "generation": 1,
+        "role": "lieutenant",
+        "seat": "orbit-lt",
+        "session": "handoff-golden-session"
+      },
+      "body": "The candidate is verified and recorded.\n",
+      "duty_digest": "sha256:85153d101c9a37e35766292b352933773765a46d442b8ed28fb10a6eba6ae92f",
+      "evidence": [],
+      "group": "g-23",
+      "group_revision": 1,
+      "reviewed": [],
+      "revision": 1,
+      "roster_revision": 1,
+      "target": {
+        "kind": "platoon",
+        "unit": "orbit"
+      }
+    }
+  ],
+  "gaps": [],
+  "group": "g-23",
+  "occupants": [
+    {
+      "at": "<timestamp>",
+      "event": "join",
+      "generation": 1,
+      "group_id": "g-23",
+      "replaced_session_id": null,
+      "seat": "orbit-lt",
+      "session_id": "handoff-golden-session"
+    }
+  ],
+  "revision": 1,
+  "units": [
+    {
+      "commander_seat": "orbit-lt",
+      "created_at": "<timestamp>",
+      "created_by": "0-colonel",
+      "exit_condition": null,
+      "group_id": "g-23",
+      "kind": "platoon",
+      "mode": "attack",
+      "parent_id": "hq",
+      "pickup_claims": null,
+      "pickup_evidence": [],
+      "pickup_helper_results": null,
+      "pickup_owner": null,
+      "pickup_worktree": null,
+      "provider": "codex",
+      "reason": null,
+      "repo": "orbit",
+      "request_id": null,
+      "retire_reason": null,
+      "retired_at": null,
+      "retired_by": null,
+      "scopes": [],
+      "temporary": false,
+      "unit_id": "orbit",
+      "via_seat": null,
+      "worktree": null
+    }
+  ]
+}

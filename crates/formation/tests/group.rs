@@ -6343,11 +6343,12 @@ fn group_close_checks_authority_leases_and_durable_evidence_before_a_retryable_a
     home.join("0-colonel", OPENING);
     home.join("orbit-lt", LIEUTENANT);
     let report = save_close_fixture(&home, "result", OPENING, 1, b"reviewed output");
+    let evidence = format!("g-23/{}", report["artifact_id"].as_str().unwrap());
     let receipt = json!({
         "admission_fence": {"id":"close-fence", "owner":"external-owner"},
         "reconciled": true,
         "active_writers": [],
-        "evidence": [format!("g-23/{}", report["artifact_id"].as_str().unwrap())],
+        "evidence": [],
         "outstanding": []
     });
     home.ok(
@@ -6395,6 +6396,62 @@ fn group_close_checks_authority_leases_and_durable_evidence_before_a_retryable_a
     let mut close = args(key).to_vec();
     close.push("--confirm");
     home.refused_as(Some(LIEUTENANT), &close, b"", "colonel_required");
+    let missing_report = home.run_as(Some(OPENING), &close, b"");
+    assert!(!missing_report.status.success());
+    assert!(String::from_utf8_lossy(&missing_report.stderr).contains("handoff/orbit"));
+    write_report(&home, "orbit", LIEUTENANT, "0", Some(&evidence));
+    for unit in ["formation", "scribe", "canon"] {
+        let session = format!("{unit}-handoff-session");
+        home.join(&format!("{unit}-lt"), &session);
+        write_report(&home, unit, &session, "0", None);
+    }
+    let initial_summary = ["orbit=1", "formation=1", "scribe=1", "canon=1"];
+    write_summary(&home, "0", &initial_summary);
+    let denied = ["group", "handoff", "g-23", "--unit", "formation", "--json"];
+    home.refused_as(Some(LIEUTENANT), &denied, b"", "group_handoff_refused");
+    let denied_write = [
+        "group",
+        "handoff",
+        "g-23",
+        "--unit",
+        "formation",
+        "--write",
+        "--revision",
+        "1",
+        "--json",
+    ];
+    home.refused_as(
+        Some(LIEUTENANT),
+        &denied_write,
+        b"out of scope",
+        "group_handoff_refused",
+    );
+    let stale_write = [
+        "group",
+        "handoff",
+        "g-23",
+        "--unit",
+        "orbit",
+        "--write",
+        "--revision",
+        "0",
+        "--json",
+    ];
+    home.refused_as(
+        Some(LIEUTENANT),
+        &stale_write,
+        b"stale edit",
+        "stale_handoff_revision",
+    );
+    write_report(&home, "orbit", LIEUTENANT, "1", Some(&evidence));
+    let stale = home.run_as(Some(OPENING), &close, b"");
+    assert!(!stale.status.success());
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("handoff-review/orbit"));
+    write_summary(
+        &home,
+        "1",
+        &["orbit=2", "formation=1", "scribe=1", "canon=1"],
+    );
     let mut active = args(writer["artifact_id"].as_str().unwrap()).to_vec();
     active.push("--confirm");
     home.refused_as(Some(OPENING), &active, b"", "group_close_refused");
@@ -6468,6 +6525,79 @@ fn group_close_checks_authority_leases_and_durable_evidence_before_a_retryable_a
         1
     );
     assert!(saved.is_file());
+    let snapshot = store.read().unwrap();
+    let archive = snapshot
+        .group(&id)
+        .unwrap()
+        .handoff_archive()
+        .unwrap()
+        .unwrap();
+    assert_eq!(archive.revision, 3);
+    assert_eq!(archive.drafts.len(), 5);
+    let mut archive_view = home.command(None);
+    archive_view.args(["--cli-version", "2", "group", "handoff", "g-23", "--json"]);
+    let output = support::on_terminal(archive_view);
+    assert!(output.status.success(), "{}", output.stderr);
+    let view: Value = serde_json::from_str(&output.stdout).unwrap();
+    assert_eq!(view["revision"], 3);
+    assert_eq!(view["closure"]["kind"], "verified");
+    let late = [
+        "group",
+        "handoff",
+        "g-23",
+        "--unit",
+        "orbit",
+        "--write",
+        "--revision",
+        "2",
+        "--json",
+    ];
+    home.refused_as(
+        Some(LIEUTENANT),
+        &late,
+        b"late edit",
+        "group_handoff_refused",
+    );
+}
+
+fn write_report(
+    home: &Home,
+    unit: &str,
+    session: &str,
+    revision: &str,
+    evidence: Option<&str>,
+) -> Value {
+    let mut args = vec![
+        "group",
+        "handoff",
+        "g-23",
+        "--unit",
+        unit,
+        "--write",
+        "--revision",
+        revision,
+        "--json",
+    ];
+    if let Some(evidence) = evidence {
+        args.extend(["--evidence", evidence]);
+    }
+    home.ok_as(Some(session), &args, b"Scoped platoon results")
+}
+
+fn write_summary(home: &Home, revision: &str, reviewed: &[&str]) -> Value {
+    let mut args = vec![
+        "group",
+        "handoff",
+        "g-23",
+        "--write",
+        "--revision",
+        revision,
+        "--json",
+    ];
+    for unit in reviewed {
+        args.extend(["--review", unit]);
+    }
+    home.ok_as(Some(OPENING), &args, b"Reviewed group summary")
 }
 
 fn save_close_fixture(
@@ -6503,9 +6633,17 @@ fn save_close_fixture(
 fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
     let home = Home::new();
     home.write_duty(b"[duty.global]\n[duty.lieutenant]\nclosing=\"Finish the report\"\n");
-    home.open("incomplete-fixture", PLAN);
+    let plan = edited(|plan| {
+        plan["units"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|unit| matches!(unit["id"].as_str(), Some("hq" | "orbit" | "canon")));
+    });
+    home.open("incomplete-fixture", &plan);
     home.join("0-colonel", OPENING);
     home.join("orbit-lt", LIEUTENANT);
+    write_report(&home, "orbit", LIEUTENANT, "0", None);
+    write_summary(&home, "0", &["orbit=1"]);
     let store = HomeStore::open(&home.path()).unwrap();
     let id = GroupId::try_new("g-23").unwrap();
     let snap = store.read().unwrap();
@@ -6569,35 +6707,43 @@ fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
         );
         format!("g-23/{}", saved["artifact_id"].as_str().unwrap())
     };
-    let mut capture = |name: &str, reference: String, item: &str| {
-        inventory["outstanding"] = json!([{
+    let mut capture =
+        |name: &str, accepted: &[(&str, String)]| {
+            inventory["outstanding"] =
+                json!(accepted.iter().map(|(item, reference)| json!({
             "item": item, "successor": "orbit-lt", "next_action": "Verify candidate",
             "acceptance": reference,
-        }]);
-        let saved = save_close_fixture(
-            &home,
-            name,
-            OPENING,
-            2,
-            serde_json::to_string(&inventory).unwrap().as_bytes(),
-        );
-        saved["artifact_id"].as_str().unwrap().to_owned()
-    };
+        })).collect::<Vec<_>>());
+            let saved = save_close_fixture(
+                &home,
+                name,
+                OPENING,
+                2,
+                serde_json::to_string(&inventory).unwrap().as_bytes(),
+            );
+            saved["artifact_id"].as_str().unwrap().to_owned()
+        };
     let duty = "duty/orbit-lt/closing";
     let wrong = capture(
         "wrong-inventory",
-        acceptance(OPENING, "wrong-author", duty),
-        duty,
+        &[(duty, acceptance(OPENING, "wrong-author", duty))],
     );
     let unrelated = capture(
         "unrelated-inventory",
-        acceptance(LIEUTENANT, "unrelated-acceptance", "orbit-work"),
-        "orbit-work",
+        &[(
+            "orbit-work",
+            acceptance(LIEUTENANT, "unrelated-acceptance", "orbit-work"),
+        )],
     );
     let key = capture(
         "handoff-inventory",
-        acceptance(LIEUTENANT, "right-author", duty),
-        duty,
+        &[
+            (duty, acceptance(LIEUTENANT, "right-author", duty)),
+            (
+                "handoff/canon",
+                acceptance(LIEUTENANT, "accept-canon", "handoff/canon"),
+            ),
+        ],
     );
     let args = |id| {
         [
@@ -6645,6 +6791,12 @@ fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
             .as_str()
             .unwrap()
             .contains("closing duty")
+    );
+    assert!(
+        archived["closure"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("handoff/canon")
     );
     let snap = store.read().unwrap();
     let group = snap.group(&id).unwrap();

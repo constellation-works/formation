@@ -109,6 +109,7 @@ fn help_and_roster_output() {
         ("help/group-apply.txt", vec!["group", "apply", "--help"]),
         ("help/group-start.txt", vec!["group", "start", "--help"]),
         ("help/group-close.txt", vec!["group", "close", "--help"]),
+        ("help/group-handoff.txt", vec!["group", "handoff", "--help"]),
         ("help/group-import.txt", vec!["group", "import", "--help"]),
         ("help/roster.txt", vec!["roster", "--help"]),
         (
@@ -6704,4 +6705,71 @@ fn status_v2_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     goldens.assert("output/status-v2.json", &format!("{rendered}\n"));
     goldens.assert("output/status-v2.txt", &human);
+}
+
+#[test]
+fn group_handoff_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let duty = home.join("duty.toml");
+    std::fs::write(&duty, "[duty.global]\n").unwrap();
+    std::fs::set_permissions(&duty, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let run = |session: Option<&str>, args: &[&str], input: &[u8]| {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.args(["--cli-version", "2"]).args(args);
+        if let Some(session) = session {
+            command.env("CODEX_THREAD_ID", session);
+        }
+        let output = support::output_with_input(&mut command, root.path(), input);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    run(
+        None,
+        &[
+            "group",
+            "add",
+            "--attempt",
+            "handoff",
+            "--scribe-id",
+            "g-23",
+            "--json",
+        ],
+        include_bytes!("../../../examples/plan.json"),
+    );
+    let session = Some("handoff-golden-session");
+    run(
+        session,
+        &["mail", "join", "orbit-lt", "--group", "g-23", "--json"],
+        b"",
+    );
+    run(
+        session,
+        &[
+            "group",
+            "handoff",
+            "g-23",
+            "--unit",
+            "orbit",
+            "--write",
+            "--revision",
+            "0",
+            "--json",
+        ],
+        b"The candidate is verified and recorded.\n",
+    );
+    let mut view = run(
+        session,
+        &["group", "handoff", "g-23", "--unit", "orbit", "--json"],
+        b"",
+    );
+    view["drafts"][0]["at"] = serde_json::json!("<timestamp>");
+    view["units"][0]["created_at"] = serde_json::json!("<timestamp>");
+    view["occupants"][0]["at"] = serde_json::json!("<timestamp>");
+    let rendered = format!("{}\n", serde_json::to_string_pretty(&view).unwrap());
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    goldens.assert("output/group-handoff.json", &rendered);
 }

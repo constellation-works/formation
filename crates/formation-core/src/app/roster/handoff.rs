@@ -1,0 +1,494 @@
+//! File versioned handoff reports and project the review required at group close.
+
+use cw_base::{Error, Kind};
+use formation_store::contract::handoff::{
+    HandoffDraft, HandoffEvidence, HandoffTarget, ReviewedPlatoon, WriteHandoff,
+};
+use formation_store::contract::redaction::RedactedText;
+use formation_store::contract::roster::{Rank, UnitKind};
+use formation_store::contract::{
+    ArtifactAccess, ArtifactId, ArtifactRecord, GroupClosure, GroupLifecycle, GroupSeatState,
+    GroupUnitRecord, SeatHistoryEntry, bounded_identifier,
+};
+use formation_store::{GroupId, GroupSnapshot, HomeSnapshot, HomeStore, RosterSeat, SessionId};
+use serde::Serialize;
+use std::collections::BTreeSet;
+
+use super::staffing;
+use crate::composition;
+use crate::runtime::Ctx;
+
+/// Read or file the selected part of one group's handoff.
+pub struct HandoffRequest {
+    /// Group identifier.
+    pub group: String,
+    /// Scope to this platoon, or omit for a group read or summary write.
+    pub unit: Option<String>,
+    /// Report submission, when present.
+    pub submission: Option<HandoffSubmission>,
+}
+
+/// Data read from the report command's input.
+pub struct HandoffSubmission {
+    /// Current draft revision expected by the author, or zero for creation.
+    pub revision: u64,
+    /// Report Markdown supplied on standard input.
+    pub body: String,
+    /// Required evidence in GROUP/ARTIFACT form.
+    pub evidence: Vec<String>,
+    /// Exact platoon revisions the colonel reviewed.
+    pub reviewed: Vec<String>,
+}
+
+/// One visible issue with current handoff coverage.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct HandoffGap {
+    /// Stable close gap ID.
+    pub id: String,
+    /// Short description that excludes private artifact locations and bytes.
+    pub message: &'static str,
+}
+
+/// A scope-checked view of one live or archived handoff revision.
+#[derive(Serialize)]
+pub struct HandoffView {
+    /// Group identifier.
+    pub group: GroupId,
+    /// Group revision from the same snapshot as the document.
+    pub revision: u64,
+    /// Whether the requested view has any filed reports.
+    pub available: bool,
+    /// Closure record when the document is frozen.
+    pub closure: Option<GroupClosure>,
+    /// Latest report revisions within the caller's scope.
+    pub drafts: Vec<HandoffDraft>,
+    /// Deployed platoons within the caller's scope.
+    pub units: Vec<GroupUnitRecord>,
+    /// Historical occupants within the caller's scope.
+    pub occupants: Vec<SeatHistoryEntry>,
+    /// Missing or stale reports in the caller's scope.
+    pub gaps: Vec<HandoffGap>,
+}
+
+struct PreparedReport {
+    expected_group_revision: u64,
+    revision: u64,
+    body: RedactedText,
+    evidence: Vec<HandoffEvidence>,
+    reviewed: Vec<ReviewedPlatoon>,
+    artifacts: Vec<ArtifactRecord>,
+}
+
+pub(super) fn run(ctx: &Ctx<'_>, request: HandoffRequest) -> Result<HandoffView, Error> {
+    let id = GroupId::try_new(request.group).map_err(|_| refusal("invalid group ID"))?;
+    let session = composition::known_session(ctx.env)?;
+    let store = staffing::existing_group(ctx.env, &id)?;
+    let snapshot = store.read_compat()?;
+    let group = snapshot.group(&id)?;
+    let seat = reader(ctx, &snapshot, &id, session.as_ref())?;
+    if let Some(submission) = request.submission {
+        let (Some(seat), Some(session)) = (seat.as_ref(), session.as_ref()) else {
+            return Err(refusal(
+                "file handoff reports from the assigned seat's joined session",
+            ));
+        };
+        let target = request
+            .unit
+            .as_ref()
+            .map_or(HandoffTarget::Summary, |unit| HandoffTarget::Platoon {
+                unit: unit.clone(),
+            });
+        let report = prepare(ctx, &store, &group, seat, &target, submission)?;
+        drop(snapshot);
+        write(ctx, &store, seat, session, &target, report)?;
+        let snapshot = store.read_compat()?;
+        let seat = reader(ctx, &snapshot, &id, Some(session))?;
+        return view(&snapshot, &id, seat.as_ref(), request.unit.as_deref());
+    }
+    view(&snapshot, &id, seat.as_ref(), request.unit.as_deref())
+}
+
+fn reader(
+    ctx: &Ctx<'_>,
+    snapshot: &HomeSnapshot,
+    group: &GroupId,
+    session: Option<&SessionId>,
+) -> Result<Option<GroupSeatState>, Error> {
+    if let Some(session) = session {
+        let seat = snapshot
+            .session_route(session)?
+            .filter(|seat| &seat.group_id == group)
+            .ok_or_else(|| refusal("session must hold an active seat in the selected group"))?;
+        return Ok(Some(seat));
+    }
+    if !ctx.env.is_terminal() {
+        return Err(refusal(
+            "read from a joined seat or the local operator terminal",
+        ));
+    }
+    Ok(None)
+}
+
+fn prepare(
+    ctx: &Ctx<'_>,
+    store: &HomeStore,
+    group: &GroupSnapshot<'_>,
+    seat: &GroupSeatState,
+    target: &HandoffTarget,
+    input: HandoffSubmission,
+) -> Result<PreparedReport, Error> {
+    authorize_writer(group, seat, target)?;
+    let evidence = input
+        .evidence
+        .iter()
+        .map(|value| citation(value))
+        .collect::<Result<Vec<_>, _>>()?;
+    let reviewed = input
+        .reviewed
+        .iter()
+        .map(|value| reviewed_revision(value))
+        .collect::<Result<Vec<_>, _>>()?;
+    let drafts = group.handoff_drafts()?;
+    let mut checked = BTreeSet::new();
+    let mut artifacts = Vec::new();
+    let reviewed_evidence = drafts
+        .iter()
+        .filter(|draft| {
+            let HandoffTarget::Platoon { unit } = &draft.target else {
+                return false;
+            };
+            reviewed
+                .iter()
+                .any(|item| &item.unit == unit && item.revision == draft.revision)
+        })
+        .flat_map(|draft| &draft.evidence);
+    for reference in evidence.iter().chain(reviewed_evidence) {
+        if checked.insert((&reference.group, &reference.artifact)) {
+            artifacts.push(verify_citation(store, seat_access(seat), reference)?);
+        }
+    }
+    let body = RedactedText::new(&input.body, &ctx.env.redactions);
+    Ok(PreparedReport {
+        expected_group_revision: group.record().revision,
+        revision: input.revision,
+        body,
+        evidence,
+        reviewed,
+        artifacts,
+    })
+}
+
+fn write(
+    ctx: &Ctx<'_>,
+    store: &HomeStore,
+    seat: &GroupSeatState,
+    session: &SessionId,
+    target: &HandoffTarget,
+    report: PreparedReport,
+) -> Result<(), Error> {
+    store.write(|tx| {
+        for record in &report.artifacts {
+            if tx
+                .artifact_record(&record.group_id, &record.artifact_id)?
+                .as_ref()
+                != Some(record)
+            {
+                return Err(refusal("report evidence changed during verification"));
+            }
+        }
+        tx.group(&seat.group_id)?.write_handoff(&WriteHandoff {
+            target,
+            expected_revision: report.revision,
+            expected_group_revision: report.expected_group_revision,
+            session,
+            generation: seat.generation,
+            at: (ctx.clock)().unix_timestamp(),
+            body: &report.body,
+            evidence: &report.evidence,
+            reviewed: &report.reviewed,
+        })?;
+        Ok(())
+    })
+}
+
+fn authorize_writer(
+    group: &GroupSnapshot<'_>,
+    seat: &GroupSeatState,
+    target: &HandoffTarget,
+) -> Result<(), Error> {
+    let allowed = match target {
+        HandoffTarget::Summary => group
+            .roster()
+            .seats()?
+            .iter()
+            .any(|member| member.name == seat.name && member.role == Rank::Colonel.as_str()),
+        HandoffTarget::Platoon { unit } => group.unit(unit)?.is_some_and(|unit| {
+            unit.kind == UnitKind::Platoon
+                && unit.retired_at.is_none()
+                && unit.commander_seat.as_deref() == Some(&seat.name)
+        }),
+    };
+    if !allowed {
+        return Err(refusal(
+            "this seat does not hold the report's command assignment",
+        ));
+    }
+    Ok(())
+}
+
+fn view(
+    snapshot: &HomeSnapshot,
+    id: &GroupId,
+    seat: Option<&GroupSeatState>,
+    selected: Option<&str>,
+) -> Result<HandoffView, Error> {
+    let group = snapshot.group(id)?;
+    let roster = group.roster().seats()?;
+    let all_reports = seat.is_none_or(|seat| {
+        roster
+            .iter()
+            .any(|member| member.name == seat.name && member.role == Rank::Colonel.as_str())
+    });
+    let archived = group.handoff_archive()?;
+    let closed = matches!(group.record().lifecycle, GroupLifecycle::Closed(_));
+    let (closure, mut drafts, units, mut occupants) = if let Some(archive) = archived {
+        (
+            Some(archive.closure),
+            archive.drafts,
+            archive.units,
+            archive.occupants,
+        )
+    } else if closed {
+        (None, Vec::new(), Vec::new(), Vec::new())
+    } else {
+        (
+            None,
+            group.handoff_drafts()?,
+            group.units()?,
+            group.seats().all_history()?,
+        )
+    };
+    let units = units
+        .into_iter()
+        .filter(|unit| {
+            unit.kind == UnitKind::Platoon
+                && selected.is_none_or(|id| id == unit.unit_id)
+                && (all_reports || seat.is_some_and(|seat| has_scope(&roster, &seat.name, unit)))
+        })
+        .collect::<Vec<_>>();
+    if selected.is_some() && units.is_empty() && !closed {
+        return Err(refusal("requested platoon is unavailable to this reader"));
+    }
+    let include_summary = selected.is_none() && all_reports;
+    drafts.retain(|draft| match &draft.target {
+        HandoffTarget::Summary => include_summary,
+        HandoffTarget::Platoon { unit } => units.iter().any(|entry| &entry.unit_id == unit),
+    });
+    if !all_reports || selected.is_some() {
+        occupants.retain(|event| {
+            units.iter().any(|unit| {
+                unit.commander_seat
+                    .as_ref()
+                    .is_some_and(|commander| reports_through(&roster, &event.seat, commander))
+            })
+        });
+    }
+    if let Some(seat) = seat {
+        for draft in &mut drafts {
+            draft.evidence.retain(|reference| {
+                snapshot
+                    .artifacts()
+                    .get(
+                        &reference.group,
+                        &reference.artifact,
+                        citation_access(seat_access(seat), &reference.group),
+                    )
+                    .is_ok_and(|record| record.is_some())
+            });
+        }
+    }
+    let gaps = if closed {
+        Vec::new()
+    } else {
+        coverage(&group, &units, &drafts, include_summary)?
+    };
+    Ok(HandoffView {
+        group: id.clone(),
+        revision: group.record().revision,
+        available: !drafts.is_empty(),
+        closure,
+        drafts,
+        units,
+        occupants,
+        gaps,
+    })
+}
+
+pub(super) fn coverage(
+    group: &GroupSnapshot<'_>,
+    units: &[GroupUnitRecord],
+    drafts: &[HandoffDraft],
+    include_summary: bool,
+) -> Result<Vec<HandoffGap>, Error> {
+    let duty = group.pinned_duty()?.map(|pin| pin.digest);
+    let roster_revision = group.plan()?.map(|plan| plan.revision);
+    let mut gaps = Vec::new();
+    let summary = drafts
+        .iter()
+        .find(|draft| draft.target == HandoffTarget::Summary);
+    for unit in units.iter().filter(|unit| unit.kind == UnitKind::Platoon) {
+        let report = drafts.iter().find(|draft| {
+            matches!(&draft.target, HandoffTarget::Platoon { unit: name } if *name == unit.unit_id)
+        });
+        let current = report.is_some_and(|draft| {
+            draft.duty_digest == duty
+                && (unit.retired_at.is_some() || draft.roster_revision == roster_revision)
+        });
+        if !current {
+            gaps.push(HandoffGap {
+                id: format!("handoff/{}", unit.unit_id),
+                message: "platoon has no current handoff report",
+            });
+        } else if include_summary
+            && !summary.is_some_and(|summary| {
+                summary.reviewed.iter().any(|entry| {
+                    entry.unit == unit.unit_id
+                        && report.is_some_and(|draft| entry.revision == draft.revision)
+                })
+            })
+        {
+            gaps.push(HandoffGap {
+                id: format!("handoff-review/{}", unit.unit_id),
+                message: "colonel summary has not reviewed the current platoon report",
+            });
+        }
+    }
+    if include_summary {
+        let current = match summary {
+            Some(draft) => {
+                draft.duty_digest == duty
+                    && draft.roster_revision == roster_revision
+                    && group.seats().get(&draft.author.seat)?.is_some_and(|seat| {
+                        seat.session_id.as_ref() == Some(&draft.author.session)
+                            && seat.generation == draft.author.generation
+                            && seat.retired_at.is_none()
+                    })
+            }
+            None => false,
+        };
+        if !current {
+            gaps.push(HandoffGap {
+                id: "handoff-summary".to_owned(),
+                message: "the current colonel has not filed a current summary",
+            });
+        }
+    }
+    Ok(gaps)
+}
+
+pub(super) fn verify_citation(
+    store: &HomeStore,
+    access: ArtifactAccess<'_>,
+    reference: &HandoffEvidence,
+) -> Result<ArtifactRecord, Error> {
+    let result = store
+        .verify_artifact(
+            &reference.group,
+            &reference.artifact,
+            citation_access(access, &reference.group),
+        )
+        .map_err(|_| refusal("required report evidence is missing or inaccessible"))?;
+    if result.verified_sha256.is_none() {
+        return Err(refusal("required report evidence has no verified bytes"));
+    }
+    Ok(result.record)
+}
+
+fn citation_access<'a>(access: ArtifactAccess<'a>, origin: &GroupId) -> ArtifactAccess<'a> {
+    match access {
+        ArtifactAccess::VerifiedSeat {
+            group_id,
+            seat_id,
+            occupant_generation,
+            session_id,
+        } if group_id != origin => ArtifactAccess::SuccessorGroup {
+            successor_group_id: group_id,
+            seat_id,
+            occupant_generation,
+            session_id,
+        },
+        ArtifactAccess::VerifiedSeat { .. }
+        | ArtifactAccess::SuccessorGroup { .. }
+        | ArtifactAccess::Operator => access,
+    }
+}
+
+fn seat_access(seat: &GroupSeatState) -> ArtifactAccess<'_> {
+    ArtifactAccess::VerifiedSeat {
+        group_id: &seat.group_id,
+        seat_id: &seat.name,
+        occupant_generation: seat.generation,
+        session_id: seat.session_id.as_ref(),
+    }
+}
+
+fn has_scope(roster: &[RosterSeat], seat: &str, unit: &GroupUnitRecord) -> bool {
+    unit.commander_seat.as_deref().is_some_and(|commander| {
+        reports_through(roster, seat, commander) || reports_through(roster, commander, seat)
+    })
+}
+
+fn reports_through<'a>(roster: &'a [RosterSeat], mut seat: &'a str, command: &str) -> bool {
+    let mut seen = BTreeSet::new();
+    loop {
+        if seat == command {
+            return true;
+        }
+        if !seen.insert(seat) {
+            return false;
+        }
+        let Some(parent) = roster
+            .iter()
+            .find(|entry| entry.name == seat)
+            .and_then(|entry| entry.reports_to.as_deref())
+        else {
+            return false;
+        };
+        seat = parent;
+    }
+}
+
+fn citation(value: &str) -> Result<HandoffEvidence, Error> {
+    let (group, artifact) = value
+        .split_once('/')
+        .ok_or_else(|| refusal("cite evidence as GROUP/ARTIFACT"))?;
+    Ok(HandoffEvidence {
+        group: GroupId::try_new(group).map_err(|_| refusal("invalid evidence group"))?,
+        artifact: ArtifactId::try_new(artifact)
+            .map_err(|_| refusal("invalid evidence artifact"))?,
+    })
+}
+
+fn reviewed_revision(value: &str) -> Result<ReviewedPlatoon, Error> {
+    let (unit, revision) = value
+        .split_once('=')
+        .ok_or_else(|| refusal("review uses UNIT=REVISION"))?;
+    let revision = revision
+        .parse()
+        .ok()
+        .filter(|revision| *revision > 0)
+        .filter(|_| bounded_identifier(unit))
+        .ok_or_else(|| refusal("invalid reviewed unit or revision"))?;
+    Ok(ReviewedPlatoon {
+        unit: unit.to_owned(),
+        revision,
+    })
+}
+
+fn refusal(message: &'static str) -> Error {
+    Error::new(
+        Kind::Refused,
+        "group_handoff_refused",
+        std::io::Error::other(message),
+    )
+}

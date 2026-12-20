@@ -3,8 +3,8 @@
 use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 use formation_core::Env;
 use formation_core::app::roster::{
-    self, ApplyRequest, CloseRequest, Command, GroupStatus, ImportRequest, OpenRequest,
-    StartRequest, UpdateChange, UpdateRequest,
+    self, ApplyRequest, CloseRequest, Command, GroupStatus, HandoffRequest, HandoffSubmission,
+    ImportRequest, OpenRequest, StartRequest, UpdateChange, UpdateRequest,
 };
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -16,6 +16,8 @@ use crate::output;
 
 /// Largest platoon plan read from stdin.
 const MAX_PLAN_BYTES: u64 = 256 * 1024;
+
+const MAX_HANDOFF_BYTES: u64 = 64 * 1024;
 
 /// Open, inspect and staff groups and read historical shifts.
 #[derive(Args)]
@@ -40,6 +42,8 @@ enum Action {
     Apply(Apply),
     /// Start planned seats through the host adapter, or hand one off to a replacement.
     Start(Start),
+    /// Read or file a platoon report or colonel summary.
+    Handoff(Handoff),
     /// Verify and archive a suspended group at a confirmed revision.
     Close(Close),
     /// Preview or explicitly import a closed legacy room.
@@ -254,8 +258,9 @@ struct Start {
 #[command(after_help = "\
 Stop new assignments and reconcile outstanding work before closing. Save the external
 close inventory as an artifact against the suspended group revision. A verified close
-requires current durable evidence. An incomplete close records its gaps and accepting
-successors from the inventory. Live writers and leases prevent either close.
+requires current evidence and the colonel's review of every platoon report. An incomplete
+close records its gaps and accepting successors from the inventory. Live writers and leases
+prevent either close.
 
 Example:
   formation --cli-version 2 group close g-23 --revision 3 --inventory ARTIFACT --confirm")]
@@ -275,6 +280,41 @@ struct Close {
     /// Record an incomplete closure with the specified reason.
     #[arg(long, value_name = "REASON")]
     incomplete: Option<String>,
+    /// Print the result as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+#[command(after_help = "\
+Read the current report or closed archive. With --unit, select a platoon. The assigned
+lieutenant files that report and the colonel files the group summary from bounded UTF-8
+standard input. Use revision zero for a new report and supply UNIT=REVISION for each
+reviewed platoon when filing the summary.")]
+struct Handoff {
+    /// Group ID.
+    #[arg(value_name = "GROUP")]
+    group_pos: Option<String>,
+    /// Select a platoon report.
+    #[arg(long, value_name = "UNIT")]
+    unit: Option<String>,
+    /// File the report from standard input.
+    #[arg(long, requires = "revision")]
+    write: bool,
+    /// Expected latest draft revision (zero to create).
+    #[arg(long, value_name = "N", requires = "write")]
+    revision: Option<u64>,
+    /// Required saved evidence reference (repeat for multiple artifacts).
+    #[arg(long, value_name = "GROUP/ARTIFACT", requires = "write")]
+    evidence: Vec<String>,
+    /// Exact platoon revision reviewed for the summary (repeat for multiple platoons).
+    #[arg(
+        long,
+        value_name = "UNIT=REVISION",
+        requires = "write",
+        conflicts_with = "unit"
+    )]
+    review: Vec<String>,
     /// Print the result as JSON.
     #[arg(long)]
     json: bool,
@@ -337,6 +377,7 @@ pub(crate) fn run(
             exec(env, Command::ListGroups(args.status.map(Into::into)), mode)
         }
         Action::Show(args) => show(env, global, args),
+        Action::Handoff(args) => handoff(env, global, args),
         Action::Update(args) => {
             let mode = output::resolve_mode(args.json);
             let group = match target(global, args.group_pos, "group update", mode) {
@@ -446,6 +487,48 @@ pub(crate) fn run(
             .map_or_else(|code| code, |command| exec(env, command, mode))
         }
     }
+}
+
+fn handoff(env: &Env, global: &GlobalOptions, args: Handoff) -> ExitCode {
+    let mode = output::resolve_mode(args.json);
+    if global.cli_version != contract::CliVersion::V2 {
+        return output::contract_usage_error(
+            "cli_version_required",
+            "group handoff requires --cli-version 2",
+            mode,
+        );
+    }
+    let group = match target(global, args.group_pos, "group handoff", mode) {
+        Ok(group) => group,
+        Err(code) => return code,
+    };
+    let submission = match args.revision {
+        Some(revision) => {
+            let body = stdin::read_bounded(MAX_HANDOFF_BYTES)
+                .map_err(|error| error.into_io(MAX_HANDOFF_BYTES, "handoff report"))
+                .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other));
+            let body = match body {
+                Ok(body) => body,
+                Err(error) => return output::roster_input_failure(&error, mode),
+            };
+            Some(HandoffSubmission {
+                revision,
+                body,
+                evidence: args.evidence,
+                reviewed: args.review,
+            })
+        }
+        None => None,
+    };
+    exec(
+        env,
+        Command::GroupHandoff(HandoffRequest {
+            group,
+            unit: args.unit,
+            submission,
+        }),
+        mode,
+    )
 }
 
 fn exec(env: &Env, command: Command, mode: output::Mode) -> ExitCode {
