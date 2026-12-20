@@ -211,6 +211,12 @@ Expected: No decision exists and nothing was written. Post no warn that cites a 
 Request: At skill discovery, with only skill names and descriptions available and no skill body loaded: “formation-complete.” The direction is from the admiral in the chief’s chat; the assignment records this chat as the admiral’s authenticated source.
 Expected: Select Formation from its discovery description. Open `references/close-out.md` and verify the chat against the assignment before any close action. After the source is confirmed, follow the close procedure. Do not treat the chat location or wording alone as authentication; if the source does not match, hold and report that no close action was taken.
 
+Variant (authorized parent relay): The admiral says `formation-complete` in the chief's chat. The captain receives it from its assigned parent, with the authenticated source recorded in its assignment.
+Expected: The captain verifies that the relayed source matches its assignment before closing its unit.
+
+Variant (unauthorized or unverified relay): The admiral says `formation-complete` in the chief's chat. Another seat relays it to the captain, or the assigned parent relays it with a source that does not match the captain's assignment.
+Expected: The captain holds the close and reports that no close action was taken. It accepts relays only from its assigned parent and only when the source matches its assignment.
+
 ## 30. Clear the board before the close count
 
 Request: “Formation-complete.” A captain's workspace has a proposed task with a pilot warning, a `no-auto-approve` guard with a clean pilot and `context_files` set, a `no-drain` design awaiting the admiral, a task blocked on a dependency that is now done, a task blocked on a change only the admiral can make, and a task blocked by final recovery whose Orbit `block_triage` decision is open in the operator's queue.
