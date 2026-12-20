@@ -3489,6 +3489,143 @@ fn first_seat_roster_edit_refreshes_or_refuses_later_seat_before_launch() {
 }
 
 #[test]
+fn seat_retired_during_earlier_adapter_call_is_refused_before_launch() {
+    let bin = env!("CARGO_BIN_EXE_formation");
+    let home = Home::new();
+    home.open_staffed();
+    let store = HomeStore::open(&home.path()).unwrap();
+    let id = GroupId::try_new("g-23").unwrap();
+
+    // 1. Make `canon-lt` fail pickup so its failed start row survives `roster retire`.
+    home.steer(
+        "canon-lt.reply",
+        r#"{"refused":"capacity","message":"busy"}"#,
+    );
+    let initial = home.start_as(None, &["--seat", "canon-lt"]);
+    assert_eq!(
+        pickup(&initial, "canon-lt")["outcome"],
+        "failed",
+        "{initial}"
+    );
+    assert_eq!(pickup(&initial, "canon-lt")["start"], "failed", "{initial}");
+    home.unsteer("canon-lt.reply");
+    assert_eq!(home.requests("start", "canon-lt").len(), 1);
+    let failed_before = stored_start(&stored_starts(&home.path()), "canon-lt").clone();
+    assert_eq!(failed_before.state, SeatStartState::Failed);
+    assert!(failed_before.session_id.is_none());
+
+    // 2. Start `scribe-lt` and `canon-lt` in one batch; `scribe-lt` synchronously retires
+    // `canon-lt` before replying. `canon-lt` must send no second start request, create no new
+    // pending start and bind no session.
+    home.steer(
+        "scribe-lt.hook",
+        &format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 roster retire canon-lt --group g-23 --confirm \
+               --json >/dev/null\n"
+        ),
+    );
+    home.refused(
+        &[
+            "group",
+            "start",
+            "g-23",
+            "--seat",
+            "scribe-lt",
+            "--seat",
+            "canon-lt",
+            "--json",
+        ],
+        b"",
+        "seat_retired",
+    );
+    assert_eq!(home.requests("start", "canon-lt").len(), 1);
+    assert_eq!(home.requests("start", "scribe-lt").len(), 1);
+    let starts = stored_starts(&home.path());
+    let scribe = stored_start(&starts, "scribe-lt");
+    assert_eq!(scribe.state, SeatStartState::Online);
+    assert!(scribe.session_id.is_some());
+    let canon = stored_start(&starts, "canon-lt");
+    assert_eq!(canon.state, SeatStartState::Failed);
+    assert_eq!(canon.token, failed_before.token);
+    assert!(canon.session_id.is_none());
+    {
+        let snapshot = store.read().unwrap();
+        let group = snapshot.group(&id).unwrap();
+        let state = group.seats().get("canon-lt").unwrap().unwrap();
+        assert!(state.retired_at.is_some());
+        assert!(state.session_id.is_none());
+    }
+
+    // 3. Direct store-level `begin_start` also refuses the retired seat (plain or replace).
+    for replace in [false, true] {
+        let error = store
+            .write_group(&id, |tx| {
+                tx.begin_start(&BeginSeatStart {
+                    seat: "canon-lt",
+                    token: "retired-begin",
+                    expected_generation: 0,
+                    replace,
+                    supersedes: None,
+                    at: 1_700_000_000,
+                })
+            })
+            .unwrap_err();
+        assert_eq!(error.code(), "seat_retired", "replace={replace}: {error}");
+    }
+    let after_begin = stored_start(&stored_starts(&home.path()), "canon-lt").clone();
+    assert_eq!(after_begin.state, SeatStartState::Failed);
+    assert_eq!(after_begin.token, failed_before.token);
+    assert!(after_begin.session_id.is_none());
+
+    // 4. Retiring a `starting` leaf seat inside `status-hook` refuses before `Run::begin`
+    // launches.
+    home.steer("formation-sgt-1.fail", "");
+    let uncertain = home.start_as(None, &["--seat", "formation-sgt-1"]);
+    assert_eq!(
+        pickup(&uncertain, "formation-sgt-1")["outcome"],
+        "uncertain",
+        "{uncertain}"
+    );
+    let sgt_before = stored_start(&stored_starts(&home.path()), "formation-sgt-1").clone();
+    assert_eq!(sgt_before.state, SeatStartState::Starting);
+    assert_eq!(home.requests("start", "formation-sgt-1").len(), 1);
+    home.steer(
+        "formation-sgt-1.status-hook",
+        &format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 roster retire formation-sgt-1 --group g-23 --confirm \
+               --json >/dev/null\n"
+        ),
+    );
+    home.steer("formation-sgt-1.status-reply", r#"{"session_id":null}"#);
+    home.refused(
+        &[
+            "group",
+            "start",
+            "g-23",
+            "--seat",
+            "formation-sgt-1",
+            "--json",
+        ],
+        b"",
+        "seat_retired",
+    );
+    assert_eq!(home.requests("start", "formation-sgt-1").len(), 1);
+    let sgt_after = stored_start(&stored_starts(&home.path()), "formation-sgt-1").clone();
+    assert_eq!(sgt_after.state, SeatStartState::Starting);
+    assert_eq!(sgt_after.token, sgt_before.token);
+    assert!(sgt_after.session_id.is_none());
+
+    // 5. An active target remains startable.
+    let active = home.start_as(None, &["--seat", "orbit-lt"]);
+    let orbit = pickup(&active, "orbit-lt");
+    assert_eq!(orbit["outcome"], "launched", "{orbit}");
+    assert!(orbit["session_id"].as_str().is_some(), "{orbit}");
+    assert_eq!(home.requests("start", "orbit-lt").len(), 1);
+}
+
+#[test]
 fn suspension_during_host_pickup_or_replacement_blocks_binding_and_recovers_on_resume() {
     let bin = env!("CARGO_BIN_EXE_formation");
     let home = Home::new();
