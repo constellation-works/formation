@@ -808,11 +808,11 @@ pub(super) fn sync_units_from_expanded(
         .flat_map(|unit| unit.privates.iter())
         .map(|helper| helper.id.as_str())
         .collect();
-    let prop_private_ids: HashSet<&str> = proposed
+    let prop_private_squads: BTreeMap<&str, &str> = proposed
         .units
         .iter()
         .flat_map(|unit| unit.privates.iter())
-        .map(|helper| helper.id.as_str())
+        .map(|helper| (helper.id.as_str(), helper.squad.as_str()))
         .collect();
 
     let removing_unit_ids: HashSet<&str> = prev_unit_ids
@@ -872,14 +872,22 @@ pub(super) fn sync_units_from_expanded(
         }
     }
 
-    // 2. Delete active privates removed from the plan or belonging to removed active squads
+    // 2. Delete active privates removed from the plan, belonging to removed active squads, or
+    // moved from a removed active squad to a retired squad (which Step 3 will not reactivate)
     // before deleting units so foreign keys stay satisfied. Reconciled privates are preserved.
     for helper in existing_privates.values() {
         if helper.status != PrivateStatus::Active {
             continue;
         }
         let id = helper.private_id.as_str();
-        if prop_private_ids.contains(id) {
+        let moved_to_retired = prop_private_squads.get(id).is_some_and(|squad| {
+            existing_units
+                .get(*squad)
+                .is_some_and(|row| row.retired_at.is_some())
+        });
+        if prop_private_squads.contains_key(id)
+            && !(moved_to_retired && removing_unit_ids.contains(helper.squad_id.as_str()))
+        {
             continue;
         }
         if prev_private_ids.contains(id) || removing_unit_ids.contains(helper.squad_id.as_str()) {
@@ -935,8 +943,8 @@ pub(super) fn sync_units_from_expanded(
     }
 
     // 4. Delete removed active unjoined units (squads before enclosing units).
-    // Retired units, occupied seats, and squads still referenced by reconciled privates are
-    // preserved by the guarded store delete.
+    // Retired units, units with remaining child rows, occupied seats, and squads still referenced
+    // by reconciled privates are preserved by the guarded store delete.
     let mut to_remove: Vec<&GroupUnitRecord> = removing_unit_ids
         .into_iter()
         .filter_map(|id| existing_units.get(id))

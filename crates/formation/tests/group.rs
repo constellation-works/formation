@@ -4447,3 +4447,619 @@ fn group_apply_preserves_retired_units_and_reconciled_privates() {
     );
     assert_eq!(alpha_s2["privates"], json!([]));
 }
+
+#[test]
+fn group_apply_refuses_moving_joined_seat_to_another_unit_and_allows_unjoined() {
+    let home = Home::new();
+    let initial = serde_json::to_vec(&json!({
+        "version": 1,
+        "units": [
+            { "id": "hq", "kind": "battalion" },
+            {
+                "id": "alpha",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "alpha",
+                "provider": "codex",
+                "mode": "attack"
+            },
+            {
+                "id": "alpha-s1",
+                "kind": "squad",
+                "parent": "alpha",
+                "seat": "alpha-sgt-1"
+            },
+            {
+                "id": "beta",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "beta",
+                "provider": "codex",
+                "mode": "defend"
+            },
+            {
+                "id": "delta",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "delta",
+                "provider": "claude",
+                "mode": "attack"
+            },
+            {
+                "id": "delta-s1",
+                "kind": "squad",
+                "parent": "delta",
+                "seat": "delta-sgt-1"
+            }
+        ]
+    }))
+    .unwrap();
+    home.open("opening-1", &initial);
+    home.join("alpha-lt", "sess-alpha-lt");
+    home.join("alpha-sgt-1", "sess-alpha-sgt-1");
+
+    // 1. Moving a joined sergeant to a new squad in the same platoon is refused on both preview
+    // and confirm.
+    let move_sgt_same_platoon = serde_json::to_vec(&json!({
+        "version": 1,
+        "units": [
+            { "id": "hq", "kind": "battalion" },
+            {
+                "id": "alpha",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "alpha",
+                "provider": "codex",
+                "mode": "attack"
+            },
+            {
+                "id": "alpha-s2",
+                "kind": "squad",
+                "parent": "alpha",
+                "seat": "alpha-sgt-1"
+            },
+            {
+                "id": "beta",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "beta",
+                "provider": "codex",
+                "mode": "defend"
+            },
+            {
+                "id": "delta",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "delta",
+                "provider": "claude",
+                "mode": "attack"
+            },
+            {
+                "id": "delta-s1",
+                "kind": "squad",
+                "parent": "delta",
+                "seat": "delta-sgt-1"
+            }
+        ]
+    }))
+    .unwrap();
+    home.refused(
+        &["group", "apply", "g-23", "--revision", "1", "--json"],
+        &move_sgt_same_platoon,
+        "membership_lifecycle",
+    );
+    home.refused(
+        &[
+            "group",
+            "apply",
+            "g-23",
+            "--revision",
+            "1",
+            "--confirm",
+            "--json",
+        ],
+        &move_sgt_same_platoon,
+        "membership_lifecycle",
+    );
+
+    // 2. Moving a joined sergeant to a new squad under another platoon is also refused.
+    let move_sgt_other_platoon = serde_json::to_vec(&json!({
+        "version": 1,
+        "units": [
+            { "id": "hq", "kind": "battalion" },
+            {
+                "id": "alpha",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "alpha",
+                "provider": "codex",
+                "mode": "attack"
+            },
+            {
+                "id": "alpha-s2",
+                "kind": "squad",
+                "parent": "alpha",
+                "seat": "alpha-sgt-2"
+            },
+            {
+                "id": "beta",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "beta",
+                "provider": "codex",
+                "mode": "attack"
+            },
+            {
+                "id": "beta-s1",
+                "kind": "squad",
+                "parent": "beta",
+                "seat": "alpha-sgt-1"
+            },
+            {
+                "id": "delta",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "delta",
+                "provider": "claude",
+                "mode": "attack"
+            },
+            {
+                "id": "delta-s1",
+                "kind": "squad",
+                "parent": "delta",
+                "seat": "delta-sgt-1"
+            }
+        ]
+    }))
+    .unwrap();
+    home.refused(
+        &[
+            "group",
+            "apply",
+            "g-23",
+            "--revision",
+            "1",
+            "--confirm",
+            "--json",
+        ],
+        &move_sgt_other_platoon,
+        "membership_lifecycle",
+    );
+
+    // 3. Moving a joined lieutenant from a removed platoon to a new platoon of the same rank is
+    // refused on both preview and confirm.
+    let move_lt = serde_json::to_vec(&json!({
+        "version": 1,
+        "units": [
+            { "id": "hq", "kind": "battalion" },
+            {
+                "id": "gamma",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "gamma",
+                "provider": "codex",
+                "mode": "attack",
+                "seat": "alpha-lt"
+            },
+            {
+                "id": "gamma-s1",
+                "kind": "squad",
+                "parent": "gamma",
+                "seat": "gamma-sgt-1"
+            },
+            {
+                "id": "beta",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "beta",
+                "provider": "codex",
+                "mode": "attack"
+            },
+            {
+                "id": "beta-s1",
+                "kind": "squad",
+                "parent": "beta",
+                "seat": "alpha-sgt-1"
+            },
+            {
+                "id": "delta",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "delta",
+                "provider": "claude",
+                "mode": "attack"
+            },
+            {
+                "id": "delta-s1",
+                "kind": "squad",
+                "parent": "delta",
+                "seat": "delta-sgt-1"
+            }
+        ]
+    }))
+    .unwrap();
+    home.refused(
+        &["group", "apply", "g-23", "--revision", "1", "--json"],
+        &move_lt,
+        "membership_lifecycle",
+    );
+    home.refused(
+        &[
+            "group",
+            "apply",
+            "g-23",
+            "--revision",
+            "1",
+            "--confirm",
+            "--json",
+        ],
+        &move_lt,
+        "membership_lifecycle",
+    );
+
+    // No ghost or duplicate-commander units were created and revision stays 1.
+    assert_eq!(home.show("g-23")["revision"], 1);
+    let listed = home.ok(
+        &["unit", "list", "--deployed", "--group", "g-23", "--json"],
+        b"",
+    );
+    let ids: Vec<&str> = listed["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|unit| unit["id"].as_str().unwrap())
+        .collect();
+    assert!(!ids.contains(&"alpha-s2"), "{ids:?}");
+    assert!(!ids.contains(&"beta-s1"), "{ids:?}");
+    assert!(!ids.contains(&"gamma"), "{ids:?}");
+    assert!(ids.contains(&"alpha"), "{ids:?}");
+    assert!(ids.contains(&"alpha-s1"), "{ids:?}");
+
+    // 4. Moving unjoined seats (delta-lt and delta-sgt-1) to new units of the same rank still
+    // succeeds cleanly without leaving ghost units.
+    let move_unjoined = serde_json::to_vec(&json!({
+        "version": 1,
+        "units": [
+            { "id": "hq", "kind": "battalion" },
+            {
+                "id": "alpha",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "alpha",
+                "provider": "codex",
+                "mode": "attack"
+            },
+            {
+                "id": "alpha-s1",
+                "kind": "squad",
+                "parent": "alpha",
+                "seat": "alpha-sgt-1"
+            },
+            {
+                "id": "beta",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "beta",
+                "provider": "codex",
+                "mode": "defend"
+            },
+            {
+                "id": "epsilon",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "epsilon",
+                "provider": "claude",
+                "mode": "attack",
+                "seat": "delta-lt"
+            },
+            {
+                "id": "delta-s2",
+                "kind": "squad",
+                "parent": "epsilon",
+                "seat": "delta-sgt-1"
+            }
+        ]
+    }))
+    .unwrap();
+    let applied = home.ok(
+        &[
+            "group",
+            "apply",
+            "g-23",
+            "--revision",
+            "1",
+            "--confirm",
+            "--json",
+        ],
+        &move_unjoined,
+    );
+    assert_eq!(applied["applied"], true);
+    assert_eq!(applied["revision"], 2);
+    home.refused(
+        &["unit", "show", "delta", "--group", "g-23", "--json"],
+        b"",
+        "unknown_unit",
+    );
+    home.refused(
+        &["unit", "show", "delta-s1", "--group", "g-23", "--json"],
+        b"",
+        "unknown_unit",
+    );
+    let epsilon = home.ok(
+        &["unit", "show", "epsilon", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(epsilon["commander"], "delta-lt");
+    let delta_s2 = home.ok(
+        &["unit", "show", "delta-s2", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(delta_s2["commander"], "delta-sgt-1");
+    assert_eq!(delta_s2["parent"], "epsilon");
+}
+
+#[test]
+fn group_apply_preserves_parent_of_retained_child_and_cleans_private_moved_to_retired_squad() {
+    let home = Home::new();
+    let initial = serde_json::to_vec(&json!({
+        "version": 1,
+        "units": [
+            { "id": "hq", "kind": "battalion" },
+            {
+                "id": "alpha",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "alpha",
+                "provider": "codex",
+                "mode": "attack"
+            },
+            {
+                "id": "alpha-s1",
+                "kind": "squad",
+                "parent": "alpha",
+                "seat": "alpha-sgt-1",
+                "privates": [{ "id": "alpha-h1" }]
+            },
+            {
+                "id": "alpha-s2",
+                "kind": "squad",
+                "parent": "alpha",
+                "seat": "alpha-sgt-2"
+            },
+            {
+                "id": "beta",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "beta",
+                "provider": "codex",
+                "mode": "attack"
+            },
+            {
+                "id": "beta-s1",
+                "kind": "squad",
+                "parent": "beta",
+                "seat": "beta-sgt-1",
+                "privates": [{ "id": "beta-h1" }]
+            },
+            {
+                "id": "beta-s2",
+                "kind": "squad",
+                "parent": "beta",
+                "seat": "beta-sgt-2"
+            },
+            {
+                "id": "gamma",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "gamma",
+                "provider": "claude",
+                "mode": "defend"
+            }
+        ]
+    }))
+    .unwrap();
+    home.open("opening-1", &initial);
+
+    let retired_beta_s1 = home.ok(
+        &[
+            "unit",
+            "retire",
+            "squad",
+            "beta-s1",
+            "--confirm",
+            "--claims",
+            "claims handed to beta-lt",
+            "--evidence",
+            "handoff-beta-s1",
+            "--worktree",
+            "clean worktree",
+            "--helper-results",
+            "collected beta-h1",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(retired_beta_s1["unit"], "beta-s1");
+    let beta_s1_before = home.ok(
+        &["unit", "show", "beta-s1", "--group", "g-23", "--json"],
+        b"",
+    );
+
+    // 1. Moving active private `alpha-h1` from removed active squad `alpha-s1` to retired squad
+    // `beta-s1` while removing unjoined parent platoon `alpha` deletes `alpha-h1`, `alpha-s1`,
+    // `alpha-s2`, and `alpha` without leaving an orphaned active squad or modifying `beta-s1`.
+    let move_private_to_retired = serde_json::to_vec(&json!({
+        "version": 1,
+        "units": [
+            { "id": "hq", "kind": "battalion" },
+            {
+                "id": "beta",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "beta",
+                "provider": "codex",
+                "mode": "attack"
+            },
+            {
+                "id": "beta-s1",
+                "kind": "squad",
+                "parent": "beta",
+                "seat": "beta-sgt-new",
+                "privates": [{ "id": "alpha-h1" }]
+            },
+            {
+                "id": "beta-s2",
+                "kind": "squad",
+                "parent": "beta",
+                "seat": "beta-sgt-2"
+            },
+            {
+                "id": "gamma",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "gamma",
+                "provider": "claude",
+                "mode": "defend"
+            }
+        ]
+    }))
+    .unwrap();
+    let applied_1 = home.ok(
+        &[
+            "group",
+            "apply",
+            "g-23",
+            "--revision",
+            "2",
+            "--confirm",
+            "--json",
+        ],
+        &move_private_to_retired,
+    );
+    assert_eq!(applied_1["applied"], true);
+    assert_eq!(applied_1["revision"], 3);
+    home.refused(
+        &["unit", "show", "alpha-s1", "--group", "g-23", "--json"],
+        b"",
+        "unknown_unit",
+    );
+    home.refused(
+        &["unit", "show", "alpha", "--group", "g-23", "--json"],
+        b"",
+        "unknown_unit",
+    );
+    let beta_s1_after = home.ok(
+        &["unit", "show", "beta-s1", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(beta_s1_after, beta_s1_before);
+
+    // 2. Removing unjoined parent platoon `gamma` alongside an active child squad `gamma-extra`
+    // whose own delete declines (reconciled private still referencing it) preserves `gamma` so
+    // `gamma-extra` is never orphaned and can still retire. Removing unjoined parent platoon `beta`
+    // while retired child `beta-s1` references it also preserves `beta`.
+    let added_extra = home.ok(
+        &[
+            "unit",
+            "add",
+            "squad",
+            "gamma-extra",
+            "--parent",
+            "gamma",
+            "--via",
+            "0-colonel",
+            "--scope",
+            "src/extra",
+            "--reason",
+            "retained active child",
+            "--exit-condition",
+            "done",
+            "--private",
+            "gamma-h-extra",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(added_extra["outcome"], "created");
+    assert_eq!(added_extra["parent"], "gamma");
+    home.sql(
+        "UPDATE group_unit_private
+            SET status = 'reconciled', reconciled_at = 1, result_summary = 'retained'
+          WHERE group_id = 'g-23' AND private_id = 'gamma-h-extra';",
+    );
+    let rev = home.show("g-23")["revision"].as_u64().unwrap().to_string();
+
+    let remove_parents = serde_json::to_vec(&json!({
+        "version": 1,
+        "units": [
+            { "id": "hq", "kind": "battalion" }
+        ]
+    }))
+    .unwrap();
+    let applied_2 = home.ok(
+        &[
+            "group",
+            "apply",
+            "g-23",
+            "--revision",
+            &rev,
+            "--confirm",
+            "--json",
+        ],
+        &remove_parents,
+    );
+    assert_eq!(applied_2["applied"], true);
+
+    let gamma = home.ok(&["unit", "show", "gamma", "--group", "g-23", "--json"], b"");
+    assert_eq!(gamma["active"], true);
+    let gamma_extra = home.ok(
+        &["unit", "show", "gamma-extra", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(gamma_extra["active"], true);
+    assert_eq!(gamma_extra["parent"], "gamma");
+
+    let retired_extra = home.ok(
+        &[
+            "unit",
+            "retire",
+            "squad",
+            "gamma-extra",
+            "--confirm",
+            "--claims",
+            "claims returned to 0-colonel",
+            "--evidence",
+            "handoff-gamma-extra",
+            "--worktree",
+            "clean worktree",
+            "--helper-results",
+            "no helpers",
+            "--pickup-by",
+            "0-colonel",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(retired_extra["unit"], "gamma-extra");
+
+    // Retired child `beta-s1` still resolves its parent `beta`, and unjoined `beta-s2` was removed.
+    let beta = home.ok(&["unit", "show", "beta", "--group", "g-23", "--json"], b"");
+    assert_eq!(beta["active"], true);
+    let beta_s1_final = home.ok(
+        &["unit", "show", "beta-s1", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(beta_s1_final["parent"], "beta");
+    assert_eq!(beta_s1_final["active"], false);
+    home.refused(
+        &["unit", "show", "beta-s2", "--group", "g-23", "--json"],
+        b"",
+        "unknown_unit",
+    );
+}

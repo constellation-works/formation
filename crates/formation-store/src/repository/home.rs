@@ -698,8 +698,9 @@ impl GroupTx<'_> {
         unit::update_unit(self.conn, &self.record.id, record)
     }
 
-    /// Delete an active planned unit with no remaining privates and no `group_seat` row; returns
-    /// `false` when missing, retired, occupied, or still referenced by a private helper.
+    /// Delete an active planned unit with no child units, no remaining privates, and no
+    /// `group_seat` row; returns `false` when missing, retired, occupied, or still referenced by
+    /// a child unit or private helper.
     pub fn delete_planned_unit(&self, unit_id: &str) -> Result<bool, Error> {
         unit::delete_planned_unit(self.conn, &self.record.id, unit_id)
     }
