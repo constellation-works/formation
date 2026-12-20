@@ -2104,7 +2104,7 @@ fn stale_generation_rejection_and_explicit_cross_group_transfer_boundaries()
         .ok_or("stale source generation transfer must fail")?;
     assert_eq!(stale_transfer.code(), "stale_seat_generation");
 
-    // Unauthorized actor (sergeant is not covered by captain's seat/rank grants).
+    // Retired actor in source is refused even before seat-target matching.
     let wrong_actor = home
         .write(|tx| {
             tx.transfer().transfer_session(&TransferSession {
@@ -2128,6 +2128,18 @@ fn stale_generation_rejection_and_explicit_cross_group_transfer_boundaries()
         .ok_or("unauthorized delegated actor must fail")?;
     assert_eq!(wrong_actor.kind(), Kind::Refused);
     assert_eq!(wrong_actor.code(), "transfer_unauthorized");
+    let wrong_actor_msg = wrong_actor.to_string();
+    for part in [
+        format!("acting seat `sergeant` in source group `{alpha}` is retired"),
+        format!("grant #{alpha_grant_id}"),
+        "class `transfer`".to_owned(),
+        "workspace(s) `orbit`, `canon`".to_owned(),
+    ] {
+        assert!(
+            wrong_actor_msg.contains(&part),
+            "wrong_actor: expected {part:?} in {wrong_actor_msg:?}"
+        );
+    }
 
     // Active withhold in destination overrides the destination grant.
     let withhold_id = home.write_group(&beta, |tx| {
@@ -2171,6 +2183,19 @@ fn stale_generation_rejection_and_explicit_cross_group_transfer_boundaries()
         .err()
         .ok_or("withheld destination grant must block transfer")?;
     assert_eq!(withheld_err.code(), "transfer_unauthorized");
+    let withheld_msg = withheld_err.to_string();
+    for part in [
+        "acting seat `captain`".to_owned(),
+        format!("destination group `{beta}`"),
+        "class `transfer` workspace `all`".to_owned(),
+        format!("grant #{beta_grant_id}"),
+        "required workspace(s) `orbit`, `canon`".to_owned(),
+    ] {
+        assert!(
+            withheld_msg.contains(&part),
+            "withheld_err: expected {part:?} in {withheld_msg:?}"
+        );
+    }
 
     // Revoke the withhold; now delegated cross-group session transfer succeeds atomically.
     home.write_group(&beta, |tx| {
@@ -2576,13 +2601,57 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
         121,
     )?;
 
+    // Active non-target grant for `unscoped` lets us verify target mismatch at both endpoints.
+    let a_other_actor_tr = insert_entry(
+        &home,
+        &alpha,
+        GrantEffect::Grant,
+        "unscoped",
+        "transfer",
+        "all",
+        122,
+    )?;
+
+    // Revoked grants at either end must fail with their revoked state and scope.
+    let a_revoked = insert_entry(
+        &home,
+        &alpha,
+        GrantEffect::Grant,
+        "actor",
+        "transfer",
+        "all",
+        122,
+    )?;
+    let b_revoked = insert_entry(
+        &home,
+        &beta,
+        GrantEffect::Grant,
+        "actor",
+        "transfer",
+        "all",
+        122,
+    )?;
+    home.write(|tx| {
+        let _ = tx
+            .group(&alpha)?
+            .grants()
+            .revoke(a_revoked, Some("admiral"), 123)?;
+        let _ = tx
+            .group(&beta)?
+            .grants()
+            .revoke(b_revoked, Some("admiral"), 123)?;
+        Ok(())
+    })?;
+
     let assert_session_refused = |label: &str,
                                   source_seat: &str,
                                   dest_seat: &str,
                                   session: &SessionId,
                                   actor: &str,
                                   src_grant: i64,
-                                  dst_grant: i64|
+                                  dst_grant: i64,
+                                  expected: &[String],
+                                  absent: &[&str]|
      -> Result<(), Box<dyn std::error::Error>> {
         let err = home
             .write(|tx| {
@@ -2607,6 +2676,16 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             .ok_or_else(|| format!("{label}: expected transfer_unauthorized"))?;
         assert_eq!(err.kind(), Kind::Refused, "{label}");
         assert_eq!(err.code(), "transfer_unauthorized", "{label}");
+        let msg = err.to_string();
+        for part in expected {
+            assert!(msg.contains(part), "{label}: expected {part:?} in {msg:?}");
+        }
+        for part in absent {
+            assert!(
+                !msg.contains(part),
+                "{label}: unexpected {part:?} in {msg:?}"
+            );
+        }
         let snap = home.read_strict()?;
         assert!(
             snap.verify_session_route(&alpha, source_seat, 1, session)?,
@@ -2626,6 +2705,70 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
     // Session transfer refusal table.
     let session_refusals = [
         (
+            "src missing grant",
+            "mover",
+            "receiver",
+            &sess_multi,
+            "actor",
+            9999,
+            b_tr_all,
+            vec![
+                "source grant #9999".to_owned(),
+                "does not exist in group `g-alpha`".to_owned(),
+                "class `transfer`".to_owned(),
+                "workspace(s) `orbit`, `canon`".to_owned(),
+            ],
+            vec!["destination", "g-beta", "`docs`"],
+        ),
+        (
+            "dst missing grant",
+            "mover",
+            "receiver",
+            &sess_multi,
+            "actor",
+            a_tr_all,
+            9999,
+            vec![
+                "destination grant #9999".to_owned(),
+                "does not exist in group `g-beta`".to_owned(),
+                "class `transfer`".to_owned(),
+                "workspace(s) `docs`, `infra`".to_owned(),
+            ],
+            vec!["source", "g-alpha", "`orbit`"],
+        ),
+        (
+            "src revoked grant",
+            "mover",
+            "receiver",
+            &sess_multi,
+            "actor",
+            a_revoked,
+            b_tr_all,
+            vec![
+                format!("source grant #{a_revoked} in group `g-alpha`"),
+                "status `revoked`".to_owned(),
+                "class `transfer`".to_owned(),
+                "workspace(s) `orbit`, `canon`".to_owned(),
+            ],
+            vec!["destination", "g-beta", "`docs`"],
+        ),
+        (
+            "dst revoked grant",
+            "mover",
+            "receiver",
+            &sess_multi,
+            "actor",
+            a_tr_all,
+            b_revoked,
+            vec![
+                format!("destination grant #{b_revoked} in group `g-beta`"),
+                "status `revoked`".to_owned(),
+                "class `transfer`".to_owned(),
+                "workspace(s) `docs`, `infra`".to_owned(),
+            ],
+            vec!["source", "g-alpha", "`orbit`"],
+        ),
+        (
             "src class mismatch",
             "mover",
             "receiver",
@@ -2633,6 +2776,13 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "actor",
             a_wrong_cls,
             b_tr_all,
+            vec![
+                format!("source grant #{a_wrong_cls} in group `g-alpha`"),
+                "covers class `deploy`".to_owned(),
+                "required class `transfer`".to_owned(),
+                "workspace(s) `orbit`, `canon`".to_owned(),
+            ],
+            vec!["destination", "g-beta", "`docs`"],
         ),
         (
             "dst class mismatch",
@@ -2642,6 +2792,13 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "actor",
             a_tr_all,
             b_wrong_cls,
+            vec![
+                format!("destination grant #{b_wrong_cls} in group `g-beta`"),
+                "covers class `deploy`".to_owned(),
+                "required class `transfer`".to_owned(),
+                "workspace(s) `docs`, `infra`".to_owned(),
+            ],
+            vec!["source", "g-alpha", "`orbit`"],
         ),
         (
             "src workspace mismatch",
@@ -2651,6 +2808,13 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "actor",
             a_tr_docs,
             b_tr_all,
+            vec![
+                format!("source grant #{a_tr_docs} in group `g-alpha`"),
+                "covers workspace `docs`".to_owned(),
+                "required workspace(s) `orbit`, `canon`".to_owned(),
+                "class `transfer`".to_owned(),
+            ],
+            vec!["destination", "g-beta", "`infra`", "missing"],
         ),
         (
             "dst workspace mismatch",
@@ -2660,6 +2824,13 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "actor",
             a_tr_all,
             b_tr_orbit,
+            vec![
+                format!("destination grant #{b_tr_orbit} in group `g-beta`"),
+                "covers workspace `orbit`".to_owned(),
+                "required workspace(s) `docs`, `infra`".to_owned(),
+                "class `transfer`".to_owned(),
+            ],
+            vec!["source", "g-alpha", "`canon`", "missing"],
         ),
         (
             "src uncovered extra workspace",
@@ -2669,6 +2840,14 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "actor",
             a_tr_orbit,
             b_tr_all,
+            vec![
+                format!("source grant #{a_tr_orbit} in group `g-alpha`"),
+                "covers workspace `orbit`".to_owned(),
+                "required workspace(s) `orbit`, `canon`".to_owned(),
+                "(missing `canon`)".to_owned(),
+                "class `transfer`".to_owned(),
+            ],
+            vec!["destination", "g-beta", "`docs`"],
         ),
         (
             "dst uncovered extra workspace",
@@ -2678,6 +2857,14 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "actor",
             a_tr_all,
             b_tr_docs,
+            vec![
+                format!("destination grant #{b_tr_docs} in group `g-beta`"),
+                "covers workspace `docs`".to_owned(),
+                "required workspace(s) `docs`, `infra`".to_owned(),
+                "(missing `infra`)".to_owned(),
+                "class `transfer`".to_owned(),
+            ],
+            vec!["source", "g-alpha", "`orbit`"],
         ),
         (
             "src seat absent from roster",
@@ -2687,6 +2874,12 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "actor",
             a_tr_all,
             b_tr_all,
+            vec![
+                "source seat `ghost` in group `g-alpha`".to_owned(),
+                "absent from the applied roster".to_owned(),
+                "class `transfer`".to_owned(),
+            ],
+            vec!["destination", "g-beta", "receiver"],
         ),
         (
             "dst seat absent from roster",
@@ -2696,6 +2889,12 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "actor",
             a_tr_all,
             b_tr_all,
+            vec![
+                "destination seat `ghost` in group `g-beta`".to_owned(),
+                "absent from the applied roster".to_owned(),
+                "class `transfer`".to_owned(),
+            ],
+            vec!["source", "g-alpha", "mover"],
         ),
         (
             "src seat unscoped in roster",
@@ -2705,6 +2904,12 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "actor",
             a_tr_all,
             b_tr_all,
+            vec![
+                "source seat `unscoped` in group `g-alpha`".to_owned(),
+                "no assigned workspaces in the applied roster".to_owned(),
+                "class `transfer`".to_owned(),
+            ],
+            vec!["destination", "g-beta", "receiver"],
         ),
         (
             "dst seat unscoped in roster",
@@ -2714,6 +2919,46 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "actor",
             a_tr_all,
             b_tr_all,
+            vec![
+                "destination seat `unscoped` in group `g-beta`".to_owned(),
+                "no assigned workspaces in the applied roster".to_owned(),
+                "class `transfer`".to_owned(),
+            ],
+            vec!["source", "g-alpha", "mover"],
+        ),
+        (
+            "src wrong actor",
+            "mover",
+            "receiver",
+            &sess_multi,
+            "unscoped",
+            a_tr_all,
+            b_tr_all,
+            vec![
+                format!("source grant #{a_tr_all} in group `g-alpha`"),
+                "targets seat `actor`".to_owned(),
+                "acting seat `unscoped` (role `sergeant`)".to_owned(),
+                "class `transfer`".to_owned(),
+                "workspace(s) `orbit`, `canon`".to_owned(),
+            ],
+            vec!["destination", "g-beta", "`docs`"],
+        ),
+        (
+            "dst wrong actor",
+            "mover",
+            "receiver",
+            &sess_multi,
+            "unscoped",
+            a_other_actor_tr,
+            b_tr_all,
+            vec![
+                format!("destination grant #{b_tr_all} in group `g-beta`"),
+                "targets seat `actor`".to_owned(),
+                "acting seat `unscoped` (role `sergeant`)".to_owned(),
+                "class `transfer`".to_owned(),
+                "workspace(s) `docs`, `infra`".to_owned(),
+            ],
+            vec!["source", "g-alpha", "`orbit`"],
         ),
         (
             "retired actor in source",
@@ -2723,6 +2968,13 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "ret_src",
             a_ret_src_tr,
             b_ret_src_tr,
+            vec![
+                "acting seat `ret_src` in source group `g-alpha` is retired".to_owned(),
+                format!("grant #{a_ret_src_tr}"),
+                "class `transfer`".to_owned(),
+                "workspace(s) `orbit`, `canon`".to_owned(),
+            ],
+            vec!["destination", "g-beta", "`docs`"],
         ),
         (
             "retired actor in destination",
@@ -2732,20 +2984,61 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "ret_dst",
             a_ret_dst_tr,
             b_ret_dst_tr,
+            vec![
+                "acting seat `ret_dst` in destination group `g-beta` is retired".to_owned(),
+                format!("grant #{b_ret_dst_tr}"),
+                "class `transfer`".to_owned(),
+                "workspace(s) `docs`, `infra`".to_owned(),
+            ],
+            vec!["source", "g-alpha", "`orbit`"],
         ),
     ];
-    for (label, src_seat, dst_seat, session, actor, src_grant, dst_grant) in session_refusals {
+    for (label, src_seat, dst_seat, session, actor, src_grant, dst_grant, expected, absent) in
+        session_refusals
+    {
         assert_session_refused(
-            label, src_seat, dst_seat, session, actor, src_grant, dst_grant,
+            label, src_seat, dst_seat, session, actor, src_grant, dst_grant, &expected, &absent,
         )?;
     }
 
     // Workspace-specific withhold overrides an `all` grant for session transfers at either end.
-    for (label, group, workspace) in [
-        ("src primary withhold blocks all grant", &alpha, "orbit"),
-        ("src extra withhold blocks all grant", &alpha, "canon"),
-        ("dst primary withhold blocks all grant", &beta, "docs"),
-        ("dst extra withhold blocks all grant", &beta, "infra"),
+    for (label, group, endpoint, grant_id, workspace, required_ws, other_group) in [
+        (
+            "src primary withhold blocks all grant",
+            &alpha,
+            "source",
+            a_tr_all,
+            "orbit",
+            "`orbit`, `canon`",
+            "g-beta",
+        ),
+        (
+            "src extra withhold blocks all grant",
+            &alpha,
+            "source",
+            a_tr_all,
+            "canon",
+            "`orbit`, `canon`",
+            "g-beta",
+        ),
+        (
+            "dst primary withhold blocks all grant",
+            &beta,
+            "destination",
+            b_tr_all,
+            "docs",
+            "`docs`, `infra`",
+            "g-alpha",
+        ),
+        (
+            "dst extra withhold blocks all grant",
+            &beta,
+            "destination",
+            b_tr_all,
+            "infra",
+            "`docs`, `infra`",
+            "g-alpha",
+        ),
     ] {
         let withhold = insert_entry(
             &home,
@@ -2756,6 +3049,13 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             workspace,
             131,
         )?;
+        let expected = [
+            "acting seat `actor`".to_owned(),
+            format!("{endpoint} group `{group}`"),
+            format!("class `transfer` workspace `{workspace}`"),
+            format!("grant #{grant_id}"),
+            format!("required workspace(s) {required_ws}"),
+        ];
         assert_session_refused(
             label,
             "mover",
@@ -2764,6 +3064,8 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "actor",
             a_tr_all,
             b_tr_all,
+            &expected,
+            &[other_group],
         )?;
         home.write_group(group, |tx| {
             let _ = tx.grants().revoke(withhold, Some("admiral"), 132)?;
@@ -2775,7 +3077,9 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
                                   request_id: &str,
                                   actor: &str,
                                   src_grant: i64,
-                                  dst_grant: i64|
+                                  dst_grant: i64,
+                                  expected: &[String],
+                                  absent: &[&str]|
      -> Result<(), Box<dyn std::error::Error>> {
         let err = home
             .write(|tx| {
@@ -2797,6 +3101,16 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             .ok_or_else(|| format!("{label}: expected transfer_unauthorized"))?;
         assert_eq!(err.kind(), Kind::Refused, "{label}");
         assert_eq!(err.code(), "transfer_unauthorized", "{label}");
+        let msg = err.to_string();
+        for part in expected {
+            assert!(msg.contains(part), "{label}: expected {part:?} in {msg:?}");
+        }
+        for part in absent {
+            assert!(
+                !msg.contains(part),
+                "{label}: unexpected {part:?} in {msg:?}"
+            );
+        }
         let snap = home.read_strict()?;
         assert!(
             snap.group(&alpha)?.requests().get(request_id)?.is_some(),
@@ -2821,6 +3135,13 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "actor",
             a_wrong_cls,
             b_rel_all,
+            vec![
+                format!("source grant #{a_wrong_cls} in group `g-alpha`"),
+                "covers class `deploy`".to_owned(),
+                "required class `release`".to_owned(),
+                "workspace(s) `orbit`, `canon`".to_owned(),
+            ],
+            vec!["destination", "g-beta"],
         ),
         (
             "req dst class mismatch",
@@ -2828,6 +3149,13 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "actor",
             a_rel_all,
             b_wrong_cls,
+            vec![
+                format!("destination grant #{b_wrong_cls} in group `g-beta`"),
+                "covers class `deploy`".to_owned(),
+                "required class `release`".to_owned(),
+                "workspace(s) `orbit`, `canon`".to_owned(),
+            ],
+            vec!["source", "g-alpha"],
         ),
         (
             "req src workspace mismatch",
@@ -2835,6 +3163,13 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "actor",
             a_rel_docs,
             b_rel_all,
+            vec![
+                format!("source grant #{a_rel_docs} in group `g-alpha`"),
+                "covers workspace `docs`".to_owned(),
+                "required workspace(s) `orbit`, `canon`".to_owned(),
+                "class `release`".to_owned(),
+            ],
+            vec!["destination", "g-beta", "missing"],
         ),
         (
             "req dst workspace mismatch",
@@ -2842,6 +3177,13 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "actor",
             a_rel_all,
             b_rel_docs,
+            vec![
+                format!("destination grant #{b_rel_docs} in group `g-beta`"),
+                "covers workspace `docs`".to_owned(),
+                "required workspace(s) `orbit`, `canon`".to_owned(),
+                "class `release`".to_owned(),
+            ],
+            vec!["source", "g-alpha", "missing"],
         ),
         (
             "req src uncovered bind",
@@ -2849,6 +3191,14 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "actor",
             a_rel_orbit,
             b_rel_all,
+            vec![
+                format!("source grant #{a_rel_orbit} in group `g-alpha`"),
+                "covers workspace `orbit`".to_owned(),
+                "required workspace(s) `orbit`, `canon`".to_owned(),
+                "(missing `canon`)".to_owned(),
+                "class `release`".to_owned(),
+            ],
+            vec!["destination", "g-beta"],
         ),
         (
             "req dst uncovered bind",
@@ -2856,6 +3206,14 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "actor",
             a_rel_all,
             b_rel_orbit,
+            vec![
+                format!("destination grant #{b_rel_orbit} in group `g-beta`"),
+                "covers workspace `orbit`".to_owned(),
+                "required workspace(s) `orbit`, `canon`".to_owned(),
+                "(missing `canon`)".to_owned(),
+                "class `release`".to_owned(),
+            ],
+            vec!["source", "g-alpha"],
         ),
         (
             "req retired actor in source",
@@ -2863,6 +3221,13 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "ret_src",
             a_ret_src_rel,
             b_ret_src_rel,
+            vec![
+                "acting seat `ret_src` in source group `g-alpha` is retired".to_owned(),
+                format!("grant #{a_ret_src_rel}"),
+                "class `release`".to_owned(),
+                "workspace(s) `orbit`, `canon`".to_owned(),
+            ],
+            vec!["destination", "g-beta"],
         ),
         (
             "req retired actor in destination",
@@ -2870,32 +3235,53 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             "ret_dst",
             a_ret_dst_rel,
             b_ret_dst_rel,
+            vec![
+                "acting seat `ret_dst` in destination group `g-beta` is retired".to_owned(),
+                format!("grant #{b_ret_dst_rel}"),
+                "class `release`".to_owned(),
+                "workspace(s) `orbit`, `canon`".to_owned(),
+            ],
+            vec!["source", "g-alpha"],
         ),
     ];
-    for (label, req_id, actor, src_grant, dst_grant) in request_refusals {
-        assert_request_refused(label, req_id, actor, src_grant, dst_grant)?;
+    for (label, req_id, actor, src_grant, dst_grant, expected, absent) in request_refusals {
+        assert_request_refused(
+            label, req_id, actor, src_grant, dst_grant, &expected, &absent,
+        )?;
     }
 
     // Workspace-specific withhold overrides an `all` grant for request transfers (including `all`
     // target requests).
-    for (label, group, req_id, workspace) in [
+    for (label, group, endpoint, grant_id, req_id, workspace, required_ws, other_group) in [
         (
             "req src bound withhold blocks all grant",
             &alpha,
+            "source",
+            a_rel_all,
             "req-bound",
             "canon",
+            "`orbit`, `canon`",
+            "g-beta",
         ),
         (
             "req dst primary withhold blocks all grant",
             &beta,
+            "destination",
+            b_rel_all,
             "req-bound",
             "orbit",
+            "`orbit`, `canon`",
+            "g-alpha",
         ),
         (
             "req specific withhold blocks all-workspace request",
             &alpha,
+            "source",
+            a_rel_all,
             "req-all",
             "orbit",
+            "`all`",
+            "g-beta",
         ),
     ] {
         let withhold = insert_entry(
@@ -2907,7 +3293,22 @@ fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor
             workspace,
             141,
         )?;
-        assert_request_refused(label, req_id, "actor", a_rel_all, b_rel_all)?;
+        let expected = [
+            "acting seat `actor`".to_owned(),
+            format!("{endpoint} group `{group}`"),
+            format!("class `release` workspace `{workspace}`"),
+            format!("grant #{grant_id}"),
+            format!("required workspace(s) {required_ws}"),
+        ];
+        assert_request_refused(
+            label,
+            req_id,
+            "actor",
+            a_rel_all,
+            b_rel_all,
+            &expected,
+            &[other_group],
+        )?;
         home.write_group(group, |tx| {
             let _ = tx.grants().revoke(withhold, Some("admiral"), 142)?;
             Ok(())

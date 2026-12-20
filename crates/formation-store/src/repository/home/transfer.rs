@@ -283,15 +283,23 @@ fn request_target_workspaces(request: &Request) -> Vec<&str> {
 
 fn required_seat_workspaces(
     conn: &Connection,
+    endpoint: grant::TransferEndpoint,
     group_id: &GroupId,
     seat: &str,
-    missing_reason: &'static str,
-    unscoped_reason: &'static str,
 ) -> Result<Vec<String>, Error> {
-    let workspaces = roster::seat_assigned_workspaces(conn, group_id, seat)?
-        .ok_or(Failure::TransferUnauthorized(missing_reason))?;
+    let ep = endpoint.as_str();
+    let workspaces = roster::seat_assigned_workspaces(conn, group_id, seat)?.ok_or_else(|| {
+        Failure::TransferUnauthorized(format!(
+            "{ep} seat `{seat}` in group `{group_id}` is absent from the applied roster \
+             for class `{SESSION_TRANSFER_CLASS}`"
+        ))
+    })?;
     if workspaces.is_empty() {
-        return Err(Failure::TransferUnauthorized(unscoped_reason).into());
+        return Err(Failure::TransferUnauthorized(format!(
+            "{ep} seat `{seat}` in group `{group_id}` has no assigned workspaces \
+             in the applied roster for class `{SESSION_TRANSFER_CLASS}`"
+        ))
+        .into());
     }
     Ok(workspaces)
 }
@@ -312,7 +320,7 @@ fn verify_authorization<'a>(
             }
             if source.trim().is_empty() {
                 return Err(Failure::TransferUnauthorized(
-                    "operator transfer requires a non-empty authorization source",
+                    "operator transfer requires a non-empty authorization source".to_owned(),
                 )
                 .into());
             }
@@ -341,17 +349,15 @@ fn verify_authorization<'a>(
                 } => {
                     let source_workspaces = required_seat_workspaces(
                         conn,
+                        grant::TransferEndpoint::Source,
                         source_group,
                         source_seat,
-                        "source seat is absent from the applied roster",
-                        "source seat has no assigned workspaces in the applied roster",
                     )?;
                     let destination_workspaces = required_seat_workspaces(
                         conn,
+                        grant::TransferEndpoint::Destination,
                         destination_group,
                         destination_seat,
-                        "destination seat is absent from the applied roster",
-                        "destination seat has no assigned workspaces in the applied roster",
                     )?;
                     let source_refs: Vec<&str> =
                         source_workspaces.iter().map(String::as_str).collect();
@@ -359,6 +365,7 @@ fn verify_authorization<'a>(
                         destination_workspaces.iter().map(String::as_str).collect();
                     let _ = grant::verify_active_grant_for_actor(
                         conn,
+                        grant::TransferEndpoint::Source,
                         source_group,
                         source_grant_id,
                         actor,
@@ -367,6 +374,7 @@ fn verify_authorization<'a>(
                     )?;
                     let _ = grant::verify_active_grant_for_actor(
                         conn,
+                        grant::TransferEndpoint::Destination,
                         destination_group,
                         destination_grant_id,
                         actor,
@@ -377,6 +385,7 @@ fn verify_authorization<'a>(
                 TransferScope::Request { class, workspaces } => {
                     let _ = grant::verify_active_grant_for_actor(
                         conn,
+                        grant::TransferEndpoint::Source,
                         source_group,
                         source_grant_id,
                         actor,
@@ -385,6 +394,7 @@ fn verify_authorization<'a>(
                     )?;
                     let _ = grant::verify_active_grant_for_actor(
                         conn,
+                        grant::TransferEndpoint::Destination,
                         destination_group,
                         destination_grant_id,
                         actor,

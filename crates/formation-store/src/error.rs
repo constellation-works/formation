@@ -99,7 +99,7 @@ pub(crate) enum Failure {
     #[error("invalid cross-group transfer: {0}")]
     InvalidTransfer(&'static str),
     #[error("cross-group transfer unauthorized: {0}")]
-    TransferUnauthorized(&'static str),
+    TransferUnauthorized(String),
     #[error("request `{0}` not found in group")]
     RequestNotFound(String),
     #[error("request conflict: {0}")]
