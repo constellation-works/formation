@@ -22,7 +22,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::contract::handoff::{
-    ArchivedHandoffGap, HandoffArchive, HandoffDraft, HandoffTarget, WriteHandoff,
+    ArchivedHandoffGap, HandoffArchive, HandoffDraft, HandoffTarget, OpeningPredecessor,
+    WriteHandoff,
 };
 use crate::contract::{
     BeginSeatStart, CloseGroup, ConfirmSeatStart, GROUP_FORMAT_VERSION, GroupChange,
@@ -64,6 +65,14 @@ pub struct HomeSnapshot {
 }
 
 impl HomeSnapshot {
+    /// Read the predecessor selected by this group's opening attempt, if it recorded one.
+    pub fn predecessor(&self, group: &GroupId) -> Result<Option<OpeningPredecessor>, Error> {
+        if !sqlite::has_home_predecessor(self.reader.version()) {
+            return Ok(None);
+        }
+        handoff::predecessor(&self.reader, group)
+    }
+
     /// Home container format version and SQLite schema version visible at this snapshot.
     pub fn info(&self) -> Result<HomeStoreInfo, Error> {
         verify_home_format(&self.reader, self.reader.version())
@@ -161,6 +170,11 @@ pub struct HomeTx<'a> {
 }
 
 impl HomeTx<'_> {
+    /// Read the opening's pinned predecessor inside a transaction.
+    pub fn predecessor(&self, group: &GroupId) -> Result<Option<OpeningPredecessor>, Error> {
+        handoff::predecessor(self.conn, group)
+    }
+
     /// Group records, opening attempts and ID-keyed history inside this write transaction.
     pub fn groups(&self) -> HomeGroupMut<'_> {
         HomeGroupMut { conn: self.conn }
@@ -939,6 +953,39 @@ pub struct HomeGroupMut<'a> {
 }
 
 impl HomeGroupMut<'_> {
+    /// Open a group and pin its selected predecessor in the same transaction.
+    pub fn open_with_predecessor(
+        &self,
+        request: &OpenGroup<'_>,
+        source: Option<&OpeningPredecessor>,
+    ) -> Result<OpenGroupOutcome, Error> {
+        if let Some(source) = source
+            && let Some(revision) = source.revision
+            && !load_record_by_id(self.conn, &source.group)?.is_some_and(|record| {
+                record.revision == revision && matches!(record.lifecycle, GroupLifecycle::Closed(_))
+            })
+        {
+            return Err(Failure::InvalidHandoff("predecessor closure changed").into());
+        }
+        let outcome = self.open(request)?;
+        if let Some(source) = source {
+            match &outcome {
+                OpenGroupOutcome::Created(record) => {
+                    handoff::pin_predecessor(self.conn, &record.id, source)?
+                }
+                OpenGroupOutcome::Resumed(record) => {
+                    if handoff::predecessor(self.conn, &record.id)?.as_ref() != Some(source) {
+                        return Err(Failure::InvalidHandoff(
+                            "opening already recorded a different predecessor",
+                        )
+                        .into());
+                    }
+                }
+            }
+        }
+        Ok(outcome)
+    }
+
     /// Read one versioned group by ID inside this write transaction.
     pub fn get(&self, id: &GroupId) -> Result<Option<GroupRecord>, Error> {
         load_record_by_id(self.conn, id)

@@ -94,6 +94,23 @@ fn write_handoff_markdown(out: &mut impl Write, view: &HandoffView) -> io::Resul
             )?;
         }
     }
+    if !view.occupants.is_empty() {
+        writeln!(out, "\n## Seat history\n")?;
+        for entry in &view.occupants {
+            let session = entry
+                .session_id
+                .as_ref()
+                .map_or("unbound", |session| session.as_str());
+            writeln!(
+                out,
+                "- `{}` generation {} {} `{}`",
+                display_line(&entry.seat),
+                entry.generation,
+                entry.event.as_str(),
+                display_line(session)
+            )?;
+        }
+    }
     for report in &view.drafts {
         let heading = match &report.target {
             HandoffTarget::Summary => "Colonel summary",

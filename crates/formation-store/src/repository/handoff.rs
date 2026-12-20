@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use crate::contract::handoff::{
     ArchivedAssignment, ArchivedHandoffGap, HANDOFF_FORMAT_VERSION, HandoffArchive, HandoffAuthor,
-    HandoffDraft, HandoffTarget, WriteHandoff,
+    HandoffDraft, HandoffTarget, OpeningPredecessor, WriteHandoff,
 };
 use crate::contract::roster::{Rank, UnitKind};
 use crate::contract::{
@@ -60,6 +60,50 @@ pub(super) fn archive(conn: &Connection, group: &GroupId) -> Result<Option<Hando
     .map_err(error::sql)?
     .map(|value| decode(&value))
     .transpose()
+}
+
+pub(super) fn predecessor(
+    conn: &Connection,
+    group: &GroupId,
+) -> Result<Option<OpeningPredecessor>, Error> {
+    let row: Option<(String, Option<i64>)> = conn
+        .query_row(
+            "SELECT source_group_id, source_revision FROM group_predecessor WHERE group_id = ?1",
+            [group.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(error::sql)?;
+    row.map(|(id, revision)| {
+        Ok(OpeningPredecessor {
+            group: GroupId::try_new(id)
+                .map_err(|_| Failure::GroupCorrupt("invalid predecessor identity".to_owned()))?,
+            revision: revision
+                .map(u64::try_from)
+                .transpose()
+                .map_err(|_| Failure::GroupCorrupt("invalid predecessor revision".to_owned()))?,
+        })
+    })
+    .transpose()
+}
+
+pub(super) fn pin_predecessor(
+    conn: &Connection,
+    group: &GroupId,
+    source: &OpeningPredecessor,
+) -> Result<(), Error> {
+    if source.group == *group {
+        return Err(Failure::InvalidHandoff("a group cannot succeed itself").into());
+    }
+    conn.execute(
+        "INSERT INTO group_predecessor(group_id, source_group_id, source_revision) VALUES (?1, ?2, ?3)",
+        params![
+            group.as_str(),
+            source.group.as_str(),
+            source.revision.map(group::revision_to_sql).transpose()?,
+        ],
+    ).map_err(error::sql)?;
+    Ok(())
 }
 
 pub(super) fn append(

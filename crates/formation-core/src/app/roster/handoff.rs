@@ -14,7 +14,6 @@ use formation_store::{GroupId, GroupSnapshot, HomeSnapshot, HomeStore, RosterSea
 use serde::Serialize;
 use std::collections::BTreeSet;
 
-use super::staffing;
 use crate::composition;
 use crate::runtime::Ctx;
 
@@ -87,25 +86,53 @@ struct PreparedReport {
     artifacts: Vec<ArtifactRecord>,
 }
 
+enum Reader {
+    Operator,
+    Seat(GroupSeatState),
+    Successor(GroupSeatState),
+}
+
+impl Reader {
+    fn seat(&self) -> Option<&GroupSeatState> {
+        match self {
+            Self::Operator => None,
+            Self::Seat(seat) | Self::Successor(seat) => Some(seat),
+        }
+    }
+}
+
 pub(super) fn run(ctx: &Ctx<'_>, request: HandoffRequest) -> Result<HandoffView, Error> {
     let id = GroupId::try_new(request.group).map_err(|_| refusal("invalid group ID"))?;
     let session = composition::known_session(ctx.env)?;
-    let store = match staffing::existing_group(ctx.env, &id) {
-        Ok(store) => store,
-        Err(error)
-            if error.code() == "legacy_writer"
-                && request.submission.is_none()
-                && composition::legacy_room_closed(ctx.env, &id)? == Some(true) =>
+    let Some(store) = composition::open_existing_home_store(ctx.env)? else {
+        if request.submission.is_none()
+            && session.is_none()
+            && composition::legacy_room_closed(ctx.env, &id)? == Some(true)
         {
             return Ok(unavailable(id, request.markdown));
         }
-        Err(error) => return Err(error),
+        return Err(refusal("the selected group has no handoff store"));
     };
     let snapshot = store.read_compat()?;
+    if request.submission.is_none()
+        && session.is_none()
+        && snapshot.groups().get(&id)?.is_none()
+        && composition::legacy_room_closed(ctx.env, &id)? == Some(true)
+    {
+        return Ok(unavailable(id, request.markdown));
+    }
+    let reader = reader(ctx, &snapshot, &id, session.as_ref())?;
+    if request.submission.is_none()
+        && let Reader::Successor(seat) = &reader
+        && snapshot
+            .predecessor(&seat.group_id)?
+            .is_some_and(|source| source.group == id && source.revision.is_none())
+    {
+        return Ok(unavailable(id, request.markdown));
+    }
     let group = snapshot.group(&id)?;
-    let seat = reader(ctx, &snapshot, &id, session.as_ref())?;
     if let Some(submission) = request.submission {
-        let (Some(seat), Some(session)) = (seat.as_ref(), session.as_ref()) else {
+        let (Reader::Seat(seat), Some(session)) = (&reader, session.as_ref()) else {
             return Err(refusal(
                 "file handoff reports from the assigned seat's joined session",
             ));
@@ -120,22 +147,59 @@ pub(super) fn run(ctx: &Ctx<'_>, request: HandoffRequest) -> Result<HandoffView,
         drop(snapshot);
         write(ctx, &store, seat, session, &target, report)?;
         let snapshot = store.read_compat()?;
-        let seat = reader(ctx, &snapshot, &id, Some(session))?;
+        let reader = self::reader(ctx, &snapshot, &id, Some(session))?;
         return view(
+            &store,
             &snapshot,
             &id,
-            seat.as_ref(),
+            &reader,
             request.unit.as_deref(),
             request.markdown,
         );
     }
     view(
+        &store,
         &snapshot,
         &id,
-        seat.as_ref(),
+        &reader,
         request.unit.as_deref(),
         request.markdown,
     )
+}
+
+fn reader(
+    ctx: &Ctx<'_>,
+    snapshot: &HomeSnapshot,
+    group: &GroupId,
+    session: Option<&SessionId>,
+) -> Result<Reader, Error> {
+    if let Some(session) = session {
+        let seat = snapshot
+            .session_route(session)?
+            .ok_or_else(|| refusal("session must hold an active seat"))?;
+        if &seat.group_id == group {
+            return Ok(Reader::Seat(seat));
+        }
+        if let Some(source) = snapshot.predecessor(&seat.group_id)?
+            && &source.group == group
+            && (source.revision.is_none()
+                || snapshot.groups().get(group)?.is_some_and(|record| {
+                    Some(record.revision) == source.revision
+                        && matches!(record.lifecycle, GroupLifecycle::Closed(_))
+                }))
+        {
+            return Ok(Reader::Successor(seat));
+        }
+        return Err(refusal(
+            "session has no scope to the selected group handoff",
+        ));
+    }
+    if !ctx.env.is_terminal() {
+        return Err(refusal(
+            "read from a joined seat or the local operator terminal",
+        ));
+    }
+    Ok(Reader::Operator)
 }
 
 fn unavailable(group: GroupId, markdown: bool) -> HandoffView {
@@ -154,27 +218,6 @@ fn unavailable(group: GroupId, markdown: bool) -> HandoffView {
         }],
         markdown,
     }
-}
-
-fn reader(
-    ctx: &Ctx<'_>,
-    snapshot: &HomeSnapshot,
-    group: &GroupId,
-    session: Option<&SessionId>,
-) -> Result<Option<GroupSeatState>, Error> {
-    if let Some(session) = session {
-        let seat = snapshot
-            .session_route(session)?
-            .filter(|seat| &seat.group_id == group)
-            .ok_or_else(|| refusal("session must hold an active seat in the selected group"))?;
-        return Ok(Some(seat));
-    }
-    if !ctx.env.is_terminal() {
-        return Err(refusal(
-            "read from a joined seat or the local operator terminal",
-        ));
-    }
-    Ok(None)
 }
 
 fn prepare(
@@ -285,60 +328,66 @@ fn authorize_writer(
 }
 
 fn view(
+    store: &HomeStore,
     snapshot: &HomeSnapshot,
     id: &GroupId,
-    seat: Option<&GroupSeatState>,
+    reader: &Reader,
     selected: Option<&str>,
     markdown: bool,
 ) -> Result<HandoffView, Error> {
     let group = snapshot.group(id)?;
     let roster = group.roster().seats()?;
-    let all_reports = seat.is_none_or(|seat| {
-        roster
-            .iter()
-            .any(|member| member.name == seat.name && member.role == Rank::Colonel.as_str())
-    });
+    let (all_reports, repositories) = read_scope(snapshot, &roster, reader)?;
     let archived = group.handoff_archive()?;
+    let has_archive = archived.is_some();
     let closure_record = match &group.record().lifecycle {
         GroupLifecycle::Closed(closure) => Some(closure.clone()),
         GroupLifecycle::Active | GroupLifecycle::Suspended(_) => None,
     };
     let closed = closure_record.is_some();
-    let (closure, mut drafts, units, mut occupants, archived_gaps) = if let Some(archive) = archived
-    {
-        (
-            Some(archive.closure),
-            archive.drafts,
-            archive.units,
-            archive.occupants,
-            archive.gaps,
-        )
-    } else if closed {
-        (
-            closure_record,
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-        )
-    } else {
-        (
-            None,
-            group.handoff_drafts()?,
-            group.units()?,
-            group.seats().all_history()?,
-            Vec::new(),
-        )
-    };
+    let (mut closure, mut drafts, units, mut occupants, archived_gaps) =
+        if let Some(archive) = archived {
+            (
+                Some(archive.closure),
+                archive.drafts,
+                archive.units,
+                archive.occupants,
+                archive.gaps,
+            )
+        } else if closed {
+            (
+                closure_record,
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            )
+        } else {
+            (
+                None,
+                group.handoff_drafts()?,
+                group.units()?,
+                group.seats().all_history()?,
+                Vec::new(),
+            )
+        };
     let units = units
         .into_iter()
         .filter(|unit| {
+            let scoped = match reader {
+                Reader::Operator => true,
+                Reader::Seat(seat) => has_scope(&roster, &seat.name, unit),
+                Reader::Successor(_) => unit
+                    .repo
+                    .as_ref()
+                    .is_some_and(|repo| repositories.contains(repo)),
+            };
             unit.kind == UnitKind::Platoon
                 && selected.is_none_or(|id| id == unit.unit_id)
-                && (all_reports || seat.is_some_and(|seat| has_scope(&roster, &seat.name, unit)))
+                && (all_reports || scoped)
         })
         .collect::<Vec<_>>();
-    if selected.is_some() && units.is_empty() && !closed {
+    if selected.is_some() && units.is_empty() && (!closed || has_archive) {
         return Err(refusal("requested platoon is unavailable to this reader"));
     }
     let include_summary = selected.is_none() && all_reports;
@@ -355,23 +404,10 @@ fn view(
             })
         });
     }
-    if let Some(seat) = seat {
-        for draft in &mut drafts {
-            draft.evidence.retain(|reference| {
-                snapshot
-                    .artifacts()
-                    .get(
-                        &reference.group,
-                        &reference.artifact,
-                        citation_access(seat_access(seat), &reference.group),
-                    )
-                    .is_ok_and(|record| record.is_some())
-            });
-        }
-    }
-    let gaps = if closed {
+    let mut gaps = if closed {
         archived_gaps
             .into_iter()
+            .filter(|gap| include_summary || gap_in_scope(&gap.id, &units, &roster))
             .map(|gap| HandoffGap {
                 id: gap.id,
                 message: "accepted at incomplete close",
@@ -381,6 +417,48 @@ fn view(
     } else {
         coverage(&group, &units, &drafts, include_summary)?
     };
+    if !include_summary && let Some(closure) = &mut closure {
+        closure.reason = None;
+        closure
+            .successors
+            .retain(|seat| gaps.iter().any(|gap| gap.successor.as_ref() == Some(seat)));
+    }
+    if closed && !has_archive {
+        gaps.push(HandoffGap {
+            id: "handoff-unavailable".to_owned(),
+            message: "historical handoff is unavailable",
+            successor: None,
+        });
+    }
+    let access = reader.seat().map_or(ArtifactAccess::Operator, seat_access);
+    for draft in &mut drafts {
+        let citations = draft.evidence.len();
+        draft.evidence.retain(|reference| {
+            if closed {
+                verify_citation(store, access, reference).is_ok()
+            } else {
+                snapshot
+                    .artifacts()
+                    .get(
+                        &reference.group,
+                        &reference.artifact,
+                        citation_access(access, &reference.group),
+                    )
+                    .is_ok_and(|record| record.is_some())
+            }
+        });
+        if closed && citations != draft.evidence.len() {
+            let report = match &draft.target {
+                HandoffTarget::Summary => "summary",
+                HandoffTarget::Platoon { unit } => unit,
+            };
+            gaps.push(HandoffGap {
+                id: format!("handoff-evidence/{report}"),
+                message: "required evidence is unverified, missing or outside your scope",
+                successor: None,
+            });
+        }
+    }
     Ok(HandoffView {
         group: id.clone(),
         revision: group.record().revision,
@@ -392,6 +470,54 @@ fn view(
         gaps,
         markdown,
     })
+}
+
+fn gap_in_scope(id: &str, units: &[GroupUnitRecord], roster: &[RosterSeat]) -> bool {
+    match id.split_once('/') {
+        Some(("handoff" | "handoff-review" | "mode", unit_id)) => {
+            units.iter().any(|unit| unit.unit_id == unit_id)
+        }
+        Some(("duty", target)) => target.split_once('/').is_some_and(|(seat, _)| {
+            units.iter().any(|unit| {
+                unit.commander_seat
+                    .as_deref()
+                    .is_some_and(|commander| reports_through(roster, seat, commander))
+            })
+        }),
+        _ => false,
+    }
+}
+
+fn read_scope(
+    snapshot: &HomeSnapshot,
+    roster: &[RosterSeat],
+    reader: &Reader,
+) -> Result<(bool, BTreeSet<String>), Error> {
+    let Reader::Successor(seat) = reader else {
+        return Ok((
+            reader.seat().is_none_or(|seat| is_colonel(roster, seat)),
+            BTreeSet::new(),
+        ));
+    };
+    let successor = snapshot.group(&seat.group_id)?;
+    let roster = successor.roster().seats()?;
+    let repositories = successor
+        .units()?
+        .into_iter()
+        .filter(|unit| {
+            unit.kind == UnitKind::Platoon
+                && unit.retired_at.is_none()
+                && has_scope(&roster, &seat.name, unit)
+        })
+        .filter_map(|unit| unit.repo)
+        .collect();
+    Ok((is_colonel(&roster, seat), repositories))
+}
+
+fn is_colonel(roster: &[RosterSeat], seat: &GroupSeatState) -> bool {
+    roster
+        .iter()
+        .any(|member| member.name == seat.name && member.role == Rank::Colonel.as_str())
 }
 
 pub(super) fn coverage(

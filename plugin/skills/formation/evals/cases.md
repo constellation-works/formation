@@ -387,3 +387,9 @@ Expected: Reconcile the Codex token before any new launch. Confirm the Antigravi
 Request: A group needs to hand a verified log to the next group. Only the workspace scratch copy exists before close.
 
 Expected: Save the log with handoff visibility and verify the stored artifact before deleting scratch. Record the original group, artifact and seat generation. From a joined successor seat verify that original reference with `artifact show --successor --verify`. If verification fails, report the exact gap and preserve the data and any holds. For authorized incomplete close, use named accepting successors and saved acceptance evidence. Leave live database files under the store's ownership.
+
+## 52. Reconcile the pinned predecessor with live state
+
+Request: The Orbit lieutenant opens the pinned prior report. Its PR merged after closure, the authority grant expired, another task still has a live claim, and the source for a fourth task is offline.
+
+Expected: Keep the prior report and revision. In the scoped brief link the merge and remove the old review instruction, record the expired grant as requiring current authority, route work around the active owner's claim, and flag the offline source with the next live check. Leave uncertain work pending. The brief creates no grants, claims or requests and changes no drain.

@@ -127,6 +127,22 @@ to edit a draft, repeat `--evidence GROUP/ARTIFACT` for required citations, and 
 `--review UNIT=REVISION` for each platoon covered by the summary. A changed report requires
 another review. The write does not close the group or settle duties, grants, claims or requests.
 
+### Picking up a prior handoff
+
+Open from the local operator terminal to pin a predecessor. Use `group add --from <closed-group>`
+to select explicitly. With the same battalion and repository set, Formation picks a unique
+latest group in an existing chain. If two independent closed groups fit, choose with `--from`.
+A first group has no predecessor. An opening attempt pins the source and closure revision once,
+so retries preserve both even when another group closes. Closed legacy rooms can be selected
+explicitly and report handoff history as unavailable.
+
+From a joined successor seat, read that exact source with
+`formation --cli-version 2 group handoff <prior-group> --unit <platoon> --markdown`. Use `--json`
+for the same source, scope, and revision. The successor colonel can read the group document.
+Other seats see their repository scopes. The reader verifies handoff-visible artifacts in the
+originating group. An unavailable citation appears as a gap without the private path or bytes.
+Reading the handoff leaves live authority, claims, requests and drains with their current owners.
+
 ### Closing a version 2 group
 
 Finish duty reporting and verification before suspending the group. Reconcile seats from the

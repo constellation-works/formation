@@ -84,3 +84,11 @@ formation --cli-version 2 group close <group> --revision <revision> --inventory 
 For authorized incomplete close, include `--incomplete <reason>`. For each exact gap ID, include `item`, `successor`, `next_action` and `acceptance` in the inventory. The successor saves a JSON acceptance artifact naming the same `group`, suspended `revision` and `item`. Cite their artifact as `GROUP/ARTIFACT`.
 
 An unverified or expired writer fence leaves closure pending. Record the final revision and returned outcome. Preserve the stored artifacts and historical seat records through cleanup.
+
+## Pick up a prior group
+
+At opening use the local operator terminal to pin a prior group. Let Formation select an unambiguous match or use `group add --from <closed-group>` with the usual version and attempt flags. Record the returned source and closure revision. A retry uses that same source. Report unavailable history or an ambiguous choice before briefing seats.
+
+Use `formation --cli-version 2 group handoff <prior-group> --unit <platoon> --markdown` from a joined successor seat for a scoped brief. Read the same snapshot with `--json`. For each unresolved item, check its current repository, claim holder and authority with the live owner. Record the oldest unresolved action and hand it to the actual successor.
+
+If the candidate PR already merged, record its merge and drop the old review instruction. If a grant expired, retain the need for a current grant. If a claim is active, preserve its owner and sequence around it. If an owner is offline or evidence cannot be verified, label the gap and leave dependent work pending. Keep the archive and drain controls with their existing owners.

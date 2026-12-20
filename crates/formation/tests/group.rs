@@ -3222,7 +3222,8 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
         .unwrap();
 
     home.sql(
-        "DROP TABLE group_handoff_archive;
+        "DROP TABLE group_predecessor;
+         DROP TABLE group_handoff_archive;
          DROP TABLE group_handoff_draft;
          DROP TABLE group_import;
          DROP TABLE group_mode;
@@ -3265,7 +3266,7 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
     assert!(action.contains("--replace --generation 1"), "{action}");
     {
         let snapshot = HomeStore::open(&home.path()).unwrap().read().unwrap();
-        assert_eq!(snapshot.info().unwrap().schema_version, 14);
+        assert_eq!(snapshot.info().unwrap().schema_version, 15);
         let start = snapshot
             .group(&id)
             .unwrap()
@@ -3374,7 +3375,8 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
         "uncertain"
     );
     home2.sql(
-        "DROP TABLE group_handoff_archive;
+        "DROP TABLE group_predecessor;
+         DROP TABLE group_handoff_archive;
          DROP TABLE group_handoff_draft;
          DROP TABLE group_import;
          DROP TABLE group_mode;
@@ -7264,4 +7266,312 @@ fn v2_status_reports_pending_replacements_overdue_requests_and_missing_evidence(
     assert_eq!(repeat["changes"], view["changes"]);
     assert_eq!(repeat["revision"], view["revision"]);
     assert_eq!(repeat["gaps"], view["gaps"]);
+}
+
+#[test]
+fn successor_opening_pins_source_and_exports_verified_evidence_within_scope() {
+    use formation_store::contract::handoff::ArchivedHandoffGap;
+    use formation_store::contract::{CloseGroup, GroupCloseKind};
+
+    let home = Home::new();
+    home.write_duty(b"[duty.global]\n");
+    let first = home.open("first-order", PLAN);
+    assert!(first.get("predecessor").is_none());
+    home.join("0-colonel", OPENING);
+    home.join("orbit-lt", LIEUTENANT);
+    let proof = home.root.path().join("successor-proof.log");
+    std::fs::write(&proof, b"artifact body may not appear in an export").unwrap();
+    let published = home.ok_as(
+        Some(LIEUTENANT),
+        &[
+            "artifact",
+            "add",
+            proof.to_str().unwrap(),
+            "--group",
+            "g-23",
+            "--visibility",
+            "handoff",
+            "--json",
+        ],
+        b"",
+    );
+    let artifact = published["artifact_id"].as_str().unwrap();
+    let evidence = format!("g-23/{artifact}");
+    std::fs::remove_file(proof).unwrap();
+    write_report(&home, "orbit", LIEUTENANT, "0", Some(&evidence));
+    write_summary(&home, "0", &["orbit=1"]);
+    let store = HomeStore::open(&home.path()).unwrap();
+    let close = |id: &str| {
+        let group = GroupId::try_new(id).unwrap();
+        store
+            .write(|tx| {
+                tx.groups().close(
+                    &group,
+                    &CloseGroup {
+                        expected_revision: 1,
+                        kind: GroupCloseKind::Verified,
+                        actor: Some("general"),
+                        reason: "Fixture closure",
+                        successors: &[],
+                        at: 50,
+                        affected_ids: &[],
+                        evidence_refs: &[],
+                    },
+                )
+            })
+            .unwrap()
+            .revision
+    };
+    let prior_revision = close("g-23");
+    let open_as_operator = |id: &str, attempt: &str, from: Option<&str>| {
+        let mut command = home.command(None);
+        command.args([
+            "--cli-version",
+            "2",
+            "group",
+            "add",
+            "--attempt",
+            attempt,
+            "--scribe-id",
+            id,
+            "--json",
+        ]);
+        if let Some(from) = from {
+            command.args(["--from", from]);
+        }
+        support::on_terminal_with_input(command, home.root.path(), PLAN)
+    };
+    let opened = open_as_operator("g-24", "second-order", None);
+    assert!(opened.status.success(), "{}", opened.stderr);
+    let opened: Value = serde_json::from_str(&opened.stdout).unwrap();
+    let prior = json!({"group":"g-23", "revision":prior_revision, "handoff_available":true});
+    assert_eq!(opened["predecessor"], prior);
+    let join = |seat, session| {
+        home.ok_as(
+            Some(session),
+            &["mail", "join", seat, "--group", "g-24", "--json"],
+            b"",
+        )
+    };
+    join("orbit-lt", "successor-orbit-session");
+    join("scribe-lt", "successor-scribe-session");
+    let read = ["group", "handoff", "g-23", "--unit", "orbit", "--json"];
+    let slate = home.ok_as(Some("successor-orbit-session"), &read, b"");
+    assert_eq!(slate["revision"], prior_revision);
+    assert_eq!(
+        slate["drafts"][0]["evidence"],
+        json!([{"group":"g-23", "artifact":artifact}])
+    );
+    assert_eq!(slate["drafts"].as_array().unwrap().len(), 1);
+    home.refused_as(
+        Some("successor-scribe-session"),
+        &read,
+        b"",
+        "group_handoff_refused",
+    );
+    let markdown = home.run_as(
+        Some("successor-orbit-session"),
+        &["group", "handoff", "g-23", "--unit", "orbit", "--markdown"],
+        b"",
+    );
+    assert!(markdown.status.success(), "{markdown:?}");
+    let text = String::from_utf8(markdown.stdout).unwrap();
+    assert!(text.contains(&format!("Revision {prior_revision}")));
+    assert!(text.contains(&evidence));
+    assert!(!text.contains("artifact body may not appear"));
+    let goldens = cw_testkit::Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    goldens
+        .check(
+            "output/group-handoff.md",
+            &text.replace(artifact, "ARTIFACT"),
+        )
+        .unwrap();
+    let bytes = home
+        .path()
+        .join("groups/g-23/artifacts")
+        .join(artifact)
+        .join("successor-proof.log");
+    std::fs::remove_file(&bytes).unwrap();
+    let blocked = home.ok_as(Some("successor-orbit-session"), &read, b"");
+    assert_eq!(blocked["drafts"][0]["evidence"], json!([]));
+    assert_eq!(blocked["gaps"][0]["id"], "handoff-evidence/orbit");
+    let missing = home.run_as(
+        Some("successor-orbit-session"),
+        &["group", "handoff", "g-23", "--unit", "orbit", "--markdown"],
+        b"",
+    );
+    assert!(missing.status.success(), "{missing:?}");
+    let text = String::from_utf8(missing.stdout).unwrap();
+    assert!(text.contains("handoff-evidence/orbit"));
+    assert!(!text.contains(&evidence));
+    assert!(!text.contains("artifact body may not appear"));
+    let denied = home.run_as(
+        Some("successor-scribe-session"),
+        &["group", "handoff", "g-23", "--unit", "orbit", "--markdown"],
+        b"",
+    );
+    assert!(!denied.status.success(), "{denied:?}");
+    assert!(denied.stdout.is_empty(), "{denied:?}");
+    let source = GroupId::try_new("g-23").unwrap();
+    let snapshot = store.read().unwrap();
+    let archive = snapshot
+        .group(&source)
+        .unwrap()
+        .handoff_archive()
+        .unwrap()
+        .unwrap();
+    assert_eq!(archive.revision, prior_revision);
+    assert_eq!(archive.drafts[0].evidence.len(), 1);
+    drop(snapshot);
+
+    // A second, independent lineage only creates ambiguity for a new opening.
+    home.ok(
+        &[
+            "group",
+            "add",
+            "--attempt",
+            "independent",
+            "--scribe-id",
+            "g-25",
+            "--json",
+        ],
+        PLAN,
+    );
+    let incomplete_id = GroupId::try_new("g-25").unwrap();
+    store
+        .write(|tx| {
+            tx.groups().close_with_handoff_gaps(
+                &incomplete_id,
+                &CloseGroup {
+                    expected_revision: 1,
+                    kind: GroupCloseKind::Incomplete,
+                    actor: Some("general"),
+                    reason: "Fixture gap",
+                    successors: &["orbit-lt".to_owned()],
+                    at: 51,
+                    affected_ids: &[],
+                    evidence_refs: &[],
+                },
+                &[
+                    ArchivedHandoffGap {
+                        id: "handoff/orbit".to_owned(),
+                        successor: "orbit-lt".to_owned(),
+                    },
+                    ArchivedHandoffGap {
+                        id: "duty/orbit-lt/closing".to_owned(),
+                        successor: "orbit-lt".to_owned(),
+                    },
+                    ArchivedHandoffGap {
+                        id: "duty/scribe-lt/closing".to_owned(),
+                        successor: "orbit-lt".to_owned(),
+                    },
+                ],
+            )
+        })
+        .unwrap();
+    let resumed = open_as_operator("g-24", "second-order", None);
+    assert!(resumed.status.success(), "{}", resumed.stderr);
+    let resumed: Value = serde_json::from_str(&resumed.stdout).unwrap();
+    assert_eq!(resumed["predecessor"], prior);
+    let ambiguous = open_as_operator("g-26", "third-order", None);
+    assert!(!ambiguous.status.success());
+    assert!(ambiguous.stderr.contains("multiple closed groups match"));
+    let selected = open_as_operator("g-26", "third-order", Some("g-25"));
+    assert!(selected.status.success(), "{}", selected.stderr);
+    let selected: Value = serde_json::from_str(&selected.stdout).unwrap();
+    assert_eq!(
+        selected["predecessor"],
+        json!({"group":"g-25","revision":2,"handoff_available":true})
+    );
+    let mut human = home.command(None);
+    human.args([
+        "--cli-version",
+        "2",
+        "group",
+        "add",
+        "--attempt",
+        "third-order",
+        "--scribe-id",
+        "g-26",
+    ]);
+    let human = support::on_terminal_with_input(human, home.root.path(), PLAN);
+    assert!(human.status.success(), "{}", human.stderr);
+    assert!(
+        human
+            .stdout
+            .contains("predecessor g-25 at revision 2  handoff available")
+    );
+    home.ok_as(
+        Some("successor-incomplete-session"),
+        &["mail", "join", "orbit-lt", "--group", "g-26", "--json"],
+        b"",
+    );
+    let incomplete = home.ok_as(
+        Some("successor-incomplete-session"),
+        &["group", "handoff", "g-25", "--unit", "orbit", "--json"],
+        b"",
+    );
+    assert_eq!(incomplete["closure"]["kind"], "incomplete");
+    assert_eq!(incomplete["closure"]["successors"], json!(["orbit-lt"]));
+    assert_eq!(
+        incomplete["gaps"],
+        json!([
+            {"id":"handoff/orbit","message":"accepted at incomplete close",
+             "successor":"orbit-lt"},
+            {"id":"duty/orbit-lt/closing","message":"accepted at incomplete close",
+             "successor":"orbit-lt"}
+        ])
+    );
+    let markdown = home.run_as(
+        Some("successor-incomplete-session"),
+        &["group", "handoff", "g-25", "--unit", "orbit", "--markdown"],
+        b"",
+    );
+    assert!(markdown.status.success(), "{markdown:?}");
+    let text = String::from_utf8(markdown.stdout).unwrap();
+    assert!(text.contains("`duty/orbit-lt/closing` accepted at incomplete close by `orbit-lt`"));
+    assert!(!text.contains("duty/scribe-lt/closing"));
+
+    let legacy_roster = br#"{
+        "version": 2,
+        "routes": [],
+        "seats": [{"name": "chief", "role": "chief", "host": "headless"}]
+    }"#;
+    for (args, input) in [
+        (
+            &["mail", "join", "chief", "--room", "legacy-prior", "--json"][..],
+            &b""[..],
+        ),
+        (
+            &["roster", "apply", "--room", "legacy-prior", "--json"][..],
+            &legacy_roster[..],
+        ),
+        (
+            &["roster", "close", "--room", "legacy-prior", "--json"][..],
+            &b""[..],
+        ),
+    ] {
+        let mut command = home.command(Some("legacy-prior-session"));
+        command.args(["--cli-version", "1"]).args(args);
+        let output = support::output_with_input(&mut command, home.root.path(), input);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    }
+    let legacy = open_as_operator("g-27", "from-legacy", Some("legacy-prior"));
+    assert!(legacy.status.success(), "{}", legacy.stderr);
+    let legacy: Value = serde_json::from_str(&legacy.stdout).unwrap();
+    assert_eq!(
+        legacy["predecessor"],
+        json!({"group":"legacy-prior","revision":null,"handoff_available":false})
+    );
+    home.ok_as(
+        Some("legacy-successor-session"),
+        &["mail", "join", "orbit-lt", "--group", "g-27", "--json"],
+        b"",
+    );
+    let legacy = home.ok_as(
+        Some("legacy-successor-session"),
+        &["group", "handoff", "legacy-prior", "--json"],
+        b"",
+    );
+    assert_eq!(legacy["gaps"][0]["id"], "handoff-unavailable");
 }
