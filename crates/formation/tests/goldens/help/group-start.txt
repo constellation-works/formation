@@ -1,0 +1,34 @@
+Start planned seats through the host adapter, or hand one off to a replacement
+
+Usage: formation group start [OPTIONS] [GROUP]
+
+Arguments:
+  [GROUP]  Group ID
+
+Options:
+      --seat <SEAT>            Start only this seat; repeat for more. Defaults to every planned seat
+      --replace                Replace the seat's current occupant; requires one --seat and --generation
+      --generation <N>         Occupant generation the replacement expects to find
+      --json                   Print the result as JSON
+      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                   Print help
+
+Exactly one GROUP or --group is required. For each selected planned seat, in hierarchy order,
+Formation records the host request before running `formation-host-<provider>` from PATH, outside
+any database lock. Only a reply naming a valid session with the planned provider, model and effort
+binds the seat; the binding, session route, occupant generation and verified identity commit
+together, and Formation never substitutes a provider or model. A seat left `starting` by an
+interrupted run is reconciled with the host by its start token before any new launch. A seat with
+no adapter stays a pending manual start with its join command. Online seats get one chat title
+with a single [<group>] prefix; a host that cannot rename is reported once, and headless sessions
+need no title.
+
+--replace hands one seat to a new session at the occupant generation you read. Only the seat's
+own session, the colonel or the general may hand it off. The seat, its history and its workspace
+stay; the replaced session can no longer write, deliver hooks or join the seat again.
+
+Examples:
+  formation --cli-version 2 group start g-23 --json
+  formation --cli-version 2 group start g-23 --seat scribe-lt
+  formation --cli-version 2 group start g-23 --seat 0-colonel --replace --generation 1

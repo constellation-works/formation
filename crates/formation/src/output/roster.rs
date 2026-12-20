@@ -34,6 +34,7 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
         Ok(Outcome::Opened(opening)) => staffing::opening_output(&opening, mode),
         Ok(Outcome::PlanApplied(application)) => staffing::application_output(&application, mode),
         Ok(Outcome::GroupChanged(report)) => staffing::change_output(&report, mode),
+        Ok(Outcome::Started(report)) => staffing::start_output(&report, mode),
         Ok(Outcome::SeatListed(listing)) => seat::seat_list_output(&listing, mode),
         Ok(Outcome::SeatShown(detail)) => seat::seat_detail_output(&detail, mode),
         Ok(Outcome::SeatMutated(mutation)) => seat::seat_mutation_output(&mutation, mode),

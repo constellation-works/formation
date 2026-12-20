@@ -484,3 +484,24 @@ pub(super) const STAFFING: cw_sqlite::Step = cw_sqlite::Step::sql(
 /// workspaces and task records.
 pub(super) const ROSTER_UNIT: cw_sqlite::Step =
     cw_sqlite::Step::sql("ALTER TABLE group_roster_seat ADD COLUMN unit TEXT;");
+
+/// Host pickup records on planned starts: the start token persisted before a host is invoked,
+/// the occupant generation the start expects to replace, and the verified host session identity
+/// with its actual provider, model and effort, bound generation and chat-title outcome.
+pub(super) const PICKUP: cw_sqlite::Step = cw_sqlite::Step::sql(
+    "ALTER TABLE group_seat_start ADD COLUMN token TEXT;
+    ALTER TABLE group_seat_start ADD COLUMN expected_generation INTEGER
+        CHECK(expected_generation IS NULL OR expected_generation >= 0);
+    ALTER TABLE group_seat_start ADD COLUMN session_id TEXT;
+    ALTER TABLE group_seat_start ADD COLUMN host_provider TEXT;
+    ALTER TABLE group_seat_start ADD COLUMN host_model TEXT;
+    ALTER TABLE group_seat_start ADD COLUMN host_effort TEXT;
+    ALTER TABLE group_seat_start ADD COLUMN generation INTEGER
+        CHECK(generation IS NULL OR generation >= 1);
+    ALTER TABLE group_seat_start ADD COLUMN headless INTEGER NOT NULL DEFAULT 0
+        CHECK(headless IN (0, 1));
+    ALTER TABLE group_seat_start ADD COLUMN reason TEXT;
+    ALTER TABLE group_seat_start ADD COLUMN title TEXT;
+    ALTER TABLE group_seat_start ADD COLUMN title_state TEXT
+        CHECK(title_state IS NULL OR title_state IN ('renamed', 'unavailable'));",
+);

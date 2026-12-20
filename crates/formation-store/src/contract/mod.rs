@@ -38,12 +38,13 @@ pub use group::{
     OpeningAttempt, StoreFormat, group_id, opening_attempt,
 };
 pub use home::{
-    CloseGroupMaintenance, CloseGroupOutcome, CompatRoomEntry, GroupPlanRecord, GroupSeatState,
-    HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo, HomeWalFileBytes, NewSeatStart,
-    OpeningAttemptRecord, PinnedDuty, SeatBindResult, SeatHistoryEntry, SeatHistoryEvent,
-    SeatStart, SeatStartState, SessionTransferOutcome, StageOpening, TransferAuthorization,
-    TransferKind, TransferRecord, TransferRequest, TransferSession, WalCheckpointFrames,
-    WalCheckpointMode, WalMaintenanceOutcome, WalMaintenanceReport,
+    BeginSeatStart, CloseGroupMaintenance, CloseGroupOutcome, CompatRoomEntry, ConfirmSeatStart,
+    GroupPlanRecord, GroupSeatState, HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo,
+    HomeWalFileBytes, NewSeatStart, OpeningAttemptRecord, PinnedDuty, SeatBindResult,
+    SeatHistoryEntry, SeatHistoryEvent, SeatStart, SeatStartState, SessionTransferOutcome,
+    StageOpening, TitleState, TransferAuthorization, TransferKind, TransferRecord, TransferRequest,
+    TransferSession, WalCheckpointFrames, WalCheckpointMode, WalMaintenanceOutcome,
+    WalMaintenanceReport,
 };
 pub use message::{DeliveryState, LogMessage, Mailbox, Message, SentMessage, ThreadLink, rfc3339};
 pub use request::{

@@ -88,6 +88,10 @@ pub(crate) enum Failure {
     SeatSessionMismatch { seat: String },
     #[error("cross-group conflict: {0}")]
     CrossGroupConflict(&'static str),
+    #[error("stale seat start for `{seat}`: {reason}")]
+    StaleSeatStart { seat: String, reason: &'static str },
+    #[error("session conflict: {0}")]
+    StartSessionConflict(&'static str),
     #[error("invalid cross-group transfer: {0}")]
     InvalidTransfer(&'static str),
     #[error("cross-group transfer unauthorized: {0}")]
@@ -172,6 +176,8 @@ impl From<Failure> for Error {
             Failure::StaleSeatGeneration { .. } => (Kind::Refused, "stale_seat_generation"),
             Failure::SeatSessionMismatch { .. } => (Kind::Refused, "seat_session_mismatch"),
             Failure::CrossGroupConflict(_) => (Kind::Refused, "cross_group_conflict"),
+            Failure::StaleSeatStart { .. } => (Kind::Refused, "stale_seat_start"),
+            Failure::StartSessionConflict(_) => (Kind::Refused, "session_conflict"),
             Failure::InvalidTransfer(_) => (Kind::Usage, "invalid_transfer"),
             Failure::TransferUnauthorized(_) => (Kind::Refused, "transfer_unauthorized"),
             Failure::RequestNotFound(_) => (Kind::NotFound, "request_not_found"),

@@ -2,15 +2,42 @@
 //! host starts.
 
 use cw_base::Error;
-use cw_sqlite::rusqlite::{Connection, OptionalExtension, params};
+use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
 
+use super::seat::{self, generation_to_sql};
 use crate::contract::{
-    GroupId, GroupPlanRecord, NewSeatStart, OpeningAttempt, PinnedDuty, SeatStart, SeatStartState,
-    StageOpening,
+    BeginSeatStart, ConfirmSeatStart, GroupId, GroupPlanRecord, NewSeatStart, OpeningAttempt,
+    PinnedDuty, SeatBindResult, SeatStart, SeatStartState, SessionId, StageOpening, TitleState,
 };
 use crate::error;
 use crate::error::Failure;
 use crate::repository::group;
+
+const START_COLUMNS: &str = "seat, state, action, planned_revision, updated_at, token,
+    expected_generation, session_id, host_provider, host_model, host_effort, generation,
+    headless, reason, title, title_state";
+
+const LEGACY_START_COLUMNS: &str = "seat, state, action, planned_revision, updated_at, NULL,
+    NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL";
+
+struct RawStart {
+    seat: String,
+    state: String,
+    action: String,
+    planned_revision: i64,
+    updated_at: i64,
+    token: Option<String>,
+    expected_generation: Option<i64>,
+    session_id: Option<String>,
+    host_provider: Option<String>,
+    host_model: Option<String>,
+    host_effort: Option<String>,
+    generation: Option<i64>,
+    headless: i64,
+    reason: Option<String>,
+    title: Option<String>,
+    title_state: Option<String>,
+}
 
 pub(super) fn pinned_duty(
     conn: &Connection,
@@ -71,45 +98,311 @@ pub(super) fn plan(
     }))
 }
 
-pub(super) fn seat_starts(conn: &Connection, group_id: &GroupId) -> Result<Vec<SeatStart>, Error> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT seat, state, action, planned_revision, updated_at
-               FROM group_seat_start
-              WHERE group_id = ?1
-              ORDER BY seat ASC",
-        )
-        .map_err(error::sql)?;
+pub(super) fn seat_starts(
+    conn: &Connection,
+    group_id: &GroupId,
+    has_pickup: bool,
+) -> Result<Vec<SeatStart>, Error> {
+    let columns = if has_pickup {
+        START_COLUMNS
+    } else {
+        LEGACY_START_COLUMNS
+    };
+    let query =
+        format!("SELECT {columns} FROM group_seat_start WHERE group_id = ?1 ORDER BY seat ASC");
+    let mut stmt = conn.prepare(&query).map_err(error::sql)?;
     let rows = stmt
-        .query_map([group_id.as_str()], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, i64>(3)?,
-                row.get::<_, i64>(4)?,
-            ))
-        })
+        .query_map([group_id.as_str()], decode_raw_start)
         .map_err(error::sql)?
         .collect::<Result<Vec<_>, _>>()
         .map_err(error::sql)?;
-    rows.into_iter()
-        .map(|(seat, state, action, planned_revision, updated_at)| {
-            let state = SeatStartState::from_wire(&state).ok_or_else(|| {
-                Failure::HomeCorrupt(format!("invalid stored seat start state: {state}"))
-            })?;
-            let planned_revision = u64::try_from(planned_revision).map_err(|_| {
-                Failure::HomeCorrupt(format!("invalid stored start revision {planned_revision}"))
-            })?;
-            Ok(SeatStart {
-                seat,
-                state,
-                action,
-                planned_revision,
-                updated_at,
-            })
+    rows.into_iter().map(validate_raw_start).collect()
+}
+
+/// Read one seat's start inside a write transaction.
+pub(super) fn seat_start(
+    conn: &Connection,
+    group_id: &GroupId,
+    seat: &str,
+) -> Result<Option<SeatStart>, Error> {
+    let query =
+        format!("SELECT {START_COLUMNS} FROM group_seat_start WHERE group_id = ?1 AND seat = ?2");
+    let raw = conn
+        .query_row(&query, params![group_id.as_str(), seat], decode_raw_start)
+        .optional()
+        .map_err(error::sql)?;
+    raw.map(validate_raw_start).transpose()
+}
+
+fn decode_raw_start(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<RawStart> {
+    Ok(RawStart {
+        seat: row.get(0)?,
+        state: row.get(1)?,
+        action: row.get(2)?,
+        planned_revision: row.get(3)?,
+        updated_at: row.get(4)?,
+        token: row.get(5)?,
+        expected_generation: row.get(6)?,
+        session_id: row.get(7)?,
+        host_provider: row.get(8)?,
+        host_model: row.get(9)?,
+        host_effort: row.get(10)?,
+        generation: row.get(11)?,
+        headless: row.get(12)?,
+        reason: row.get(13)?,
+        title: row.get(14)?,
+        title_state: row.get(15)?,
+    })
+}
+
+fn validate_raw_start(raw: RawStart) -> Result<SeatStart, Error> {
+    let corrupt = |what: String| -> Error { Failure::HomeCorrupt(what).into() };
+    let state = SeatStartState::from_wire(&raw.state)
+        .ok_or_else(|| corrupt(format!("invalid stored seat start state: {}", raw.state)))?;
+    let planned_revision = u64::try_from(raw.planned_revision).map_err(|_| {
+        corrupt(format!(
+            "invalid stored start revision {}",
+            raw.planned_revision
+        ))
+    })?;
+    let expected_generation = raw
+        .expected_generation
+        .map(u64::try_from)
+        .transpose()
+        .map_err(|_| corrupt("invalid stored start expected_generation".to_owned()))?;
+    let generation = raw
+        .generation
+        .map(u64::try_from)
+        .transpose()
+        .map_err(|_| corrupt("invalid stored start generation".to_owned()))?;
+    let session_id = raw
+        .session_id
+        .map(SessionId::try_new)
+        .transpose()
+        .map_err(|_| corrupt("invalid stored start session_id".to_owned()))?;
+    let title_state = raw
+        .title_state
+        .map(|value| {
+            TitleState::from_wire(&value)
+                .ok_or_else(|| corrupt(format!("invalid stored title state: {value}")))
         })
-        .collect()
+        .transpose()?;
+    Ok(SeatStart {
+        seat: raw.seat,
+        state,
+        action: raw.action,
+        planned_revision,
+        updated_at: raw.updated_at,
+        token: raw.token,
+        expected_generation,
+        session_id,
+        host_provider: raw.host_provider,
+        host_model: raw.host_model,
+        host_effort: raw.host_effort,
+        generation,
+        headless: raw.headless != 0,
+        reason: raw.reason,
+        title: raw.title,
+        title_state,
+    })
+}
+
+/// Persist a host request on one seat's start before the host is invoked.
+///
+/// A planned, failed or uncertain (`starting`) start takes the new token. An online start takes
+/// it only for a replacement, and its verified identity stays until a successor is confirmed.
+pub(super) fn begin_start(
+    conn: &Connection,
+    group_id: &GroupId,
+    begin: &BeginSeatStart<'_>,
+) -> Result<SeatStart, Error> {
+    let current =
+        seat_start(conn, group_id, begin.seat)?.ok_or_else(|| Failure::StaleSeatStart {
+            seat: begin.seat.to_owned(),
+            reason: "the seat has no planned start",
+        })?;
+    if current.state == SeatStartState::Online && !begin.replace {
+        return Err(Failure::StaleSeatStart {
+            seat: begin.seat.to_owned(),
+            reason: "the seat is already online",
+        }
+        .into());
+    }
+    conn.execute(
+        "UPDATE group_seat_start
+            SET state = 'starting', token = ?3, expected_generation = ?4, reason = NULL,
+                updated_at = ?5
+          WHERE group_id = ?1 AND seat = ?2",
+        params![
+            group_id.as_str(),
+            begin.seat,
+            begin.token,
+            generation_to_sql(begin.expected_generation)?,
+            begin.at
+        ],
+    )
+    .map_err(error::sql)?;
+    seat_start(conn, group_id, begin.seat)?.ok_or_else(|| {
+        Failure::HomeCorrupt(format!("missing seat start {} after update", begin.seat)).into()
+    })
+}
+
+/// Bind a verified host session to a starting seat and mark the start online, together.
+///
+/// The start must still carry `confirm.token` and the seat must still hold the occupant
+/// generation the request expected; otherwise the confirmation is stale and changes nothing.
+/// The session may hold no other seat. The seat binding, indexed session route, occupant
+/// generation, seat history and the start's verified identity commit in the caller's
+/// transaction.
+pub(super) fn confirm_start(
+    conn: &Connection,
+    group_id: &GroupId,
+    confirm: &ConfirmSeatStart<'_>,
+) -> Result<SeatBindResult, Error> {
+    let stale = |reason: &'static str| -> Error {
+        Failure::StaleSeatStart {
+            seat: confirm.seat.to_owned(),
+            reason,
+        }
+        .into()
+    };
+    let start = seat_start(conn, group_id, confirm.seat)?
+        .ok_or_else(|| stale("the seat has no planned start"))?;
+    if start.state != SeatStartState::Starting || start.token.as_deref() != Some(confirm.token) {
+        return Err(stale(
+            "a newer host request or confirmation superseded this one",
+        ));
+    }
+    let expected = start.expected_generation.unwrap_or(0);
+    let seat = seat::load_seat(conn, group_id, confirm.seat)?;
+    let current = seat.as_ref().map_or(0, |seat| seat.generation);
+    if current != expected {
+        return Err(stale("the seat changed occupant after the host request"));
+    }
+    if seat.as_ref().is_some_and(|seat| seat.retired_at.is_some()) {
+        return Err(Failure::SeatRetired(confirm.seat.to_owned()).into());
+    }
+    let holder: Option<(String, String)> = conn
+        .query_row(
+            "SELECT group_id, seat FROM group_session_route WHERE session_id = ?1",
+            [confirm.session.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(error::sql)?;
+    if let Some((holder_group, holder_seat)) = holder
+        && (holder_group != group_id.as_str() || holder_seat != confirm.seat)
+    {
+        return Err(Failure::StartSessionConflict(
+            "the reported session already holds another seat",
+        )
+        .into());
+    }
+    let expected_generation = (expected > 0).then_some(expected);
+    let bound = seat::bind_seat(
+        conn,
+        group_id,
+        confirm.seat,
+        expected_generation,
+        Some(confirm.session),
+        None,
+        confirm.at,
+    )?;
+    conn.execute(
+        "UPDATE group_seat_start
+            SET state = 'online', session_id = ?3, host_provider = ?4, host_model = ?5,
+                host_effort = ?6, generation = ?7, headless = ?8, reason = NULL, title = NULL,
+                title_state = NULL, updated_at = ?9
+          WHERE group_id = ?1 AND seat = ?2",
+        params![
+            group_id.as_str(),
+            confirm.seat,
+            confirm.session.as_str(),
+            confirm.provider,
+            confirm.model,
+            confirm.effort,
+            generation_to_sql(bound.seat.generation)?,
+            i64::from(confirm.headless),
+            confirm.at
+        ],
+    )
+    .map_err(error::sql)?;
+    Ok(bound)
+}
+
+/// Mark the starting request `token` failed with the operator action that completes it.
+///
+/// Returns `false` and changes nothing when a newer request superseded `token`.
+pub(super) fn fail_start(
+    conn: &Connection,
+    group_id: &GroupId,
+    seat: &str,
+    token: &str,
+    action: &str,
+    reason: &str,
+    at: i64,
+) -> Result<bool, Error> {
+    let changed = conn
+        .execute(
+            "UPDATE group_seat_start
+                SET state = 'failed', action = ?4, reason = ?5, updated_at = ?6
+              WHERE group_id = ?1 AND seat = ?2 AND state = 'starting' AND token = ?3",
+            params![group_id.as_str(), seat, token, action, reason, at],
+        )
+        .map_err(error::sql)?;
+    Ok(changed > 0)
+}
+
+/// Return the starting request `token` to a pending manual start carrying `action`.
+///
+/// Returns `false` and changes nothing when a newer request superseded `token`.
+pub(super) fn release_start(
+    conn: &Connection,
+    group_id: &GroupId,
+    seat: &str,
+    token: &str,
+    action: &str,
+    at: i64,
+) -> Result<bool, Error> {
+    let changed = conn
+        .execute(
+            "UPDATE group_seat_start
+                SET state = 'planned', action = ?4, reason = NULL, updated_at = ?5
+              WHERE group_id = ?1 AND seat = ?2 AND state = 'starting' AND token = ?3",
+            params![group_id.as_str(), seat, token, action, at],
+        )
+        .map_err(error::sql)?;
+    Ok(changed > 0)
+}
+
+/// Record the chat-title outcome for the online occupant at `generation`.
+///
+/// Returns whether this is the occupant's first unavailable-rename notice; `false` for a rename,
+/// a repeated notice or a superseded generation, which changes nothing.
+pub(super) fn record_title(
+    conn: &Connection,
+    group_id: &GroupId,
+    seat: &str,
+    generation: u64,
+    title: &str,
+    state: TitleState,
+    at: i64,
+) -> Result<bool, Error> {
+    let Some(start) = seat_start(conn, group_id, seat)? else {
+        return Ok(false);
+    };
+    if start.state != SeatStartState::Online || start.generation != Some(generation) {
+        return Ok(false);
+    }
+    let first_notice =
+        state == TitleState::Unavailable && start.title_state != Some(TitleState::Unavailable);
+    conn.execute(
+        "UPDATE group_seat_start SET title = ?3, title_state = ?4, updated_at = ?5
+          WHERE group_id = ?1 AND seat = ?2",
+        params![group_id.as_str(), seat, title, state.as_str(), at],
+    )
+    .map_err(error::sql)?;
+    Ok(first_notice)
 }
 
 pub(super) fn stage_opening(

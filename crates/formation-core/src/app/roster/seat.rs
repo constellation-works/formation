@@ -2002,6 +2002,24 @@ pub(crate) fn normalize_title(group: &str, seat: &str, raw: &str) -> Result<Stri
     }
 }
 
+/// The live chat title of one seat, with exactly one `[<group>]` prefix.
+pub(super) fn live_title(group: &GroupSnapshot<'_>, seat_id: &str) -> Result<String, Error> {
+    let record = group.record();
+    let roster = group.roster().seats()?;
+    let seat = find_exact_seat(&roster, seat_id, record.id.as_str())?;
+    let stored_units = group.roster().units()?;
+    let plan = load_expanded_plan(group);
+    let unit = effective_unit(seat, &stored_units, plan.as_ref());
+    let card = group.cards().get(&seat.name)?;
+    Ok(resolve_live_title(
+        record.id.as_str(),
+        seat,
+        unit.as_deref(),
+        record.title.as_deref(),
+        card.as_ref(),
+    ))
+}
+
 fn resolve_live_title(
     group: &str,
     seat: &RosterSeat,

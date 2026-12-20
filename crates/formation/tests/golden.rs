@@ -103,6 +103,7 @@ fn help_and_roster_output() {
         ("help/group-update.txt", vec!["group", "update", "--help"]),
         ("help/group-check.txt", vec!["group", "check", "--help"]),
         ("help/group-apply.txt", vec!["group", "apply", "--help"]),
+        ("help/group-start.txt", vec!["group", "start", "--help"]),
         ("help/roster.txt", vec!["roster", "--help"]),
         (
             "help/roster-v2.txt",

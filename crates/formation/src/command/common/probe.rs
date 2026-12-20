@@ -1,7 +1,7 @@
 //! Supervised child-process execution and termination-signal handling.
 //!
-//! Every watch probe, wake child, Scribe lookup and `formation update` child starts here;
-//! `clippy.toml` refuses a child started anywhere else.
+//! Every watch probe, wake child, Scribe lookup, host adapter request and `formation update` child
+//! starts here; `clippy.toml` refuses a child started anywhere else.
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_types,

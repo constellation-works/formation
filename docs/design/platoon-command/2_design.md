@@ -265,7 +265,7 @@ Use full rank names in commands and short forms in seat IDs. For example,
 
 | Resource | Proposed verbs | Contract |
 | --- | --- | --- |
-| `group` | `add list show update check apply import handoff close` | Open a session, inspect its tree, change metadata or suspend and resume an open group, import closed history and record closure |
+| `group` | `add list show update check apply start import handoff close` | Open a session, inspect its tree, change metadata or suspend and resume an open group, start and replace seats through host adapters, import closed history and record closure |
 | `status` | top-level command | Keep the operational overview, including mail, reader, watches, requests and degraded sources |
 | `roster` | `add list show update retire` | Manage individual seats, including the brief formerly on a card. Filter by group, rank, unit and active state |
 | `unit` | `add list show update move retire` | Inspect unit definitions or manage deployed units, modes and parents |
@@ -482,6 +482,9 @@ and the store owns snapshots, transactions and compatibility readers per
 [Architecture](../../../ARCHITECTURE.md). Keep host starts, renames and external
 task effects outside database locks. Persist pending work before invoking a
 host. If pickup is uncertain, reconcile by session identity before retrying.
+`group start` reaches each host through a `formation-host-<provider>` adapter
+with `start`, `status` and `rename` requests; see the
+[pickup decision](4_decisions.md#host-pickup-goes-through-a-per-provider-adapter).
 
 Proposed size budgets below are targets to test with fixtures. They exclude
 existing mail and task bodies. Retain evidence by reference and page history

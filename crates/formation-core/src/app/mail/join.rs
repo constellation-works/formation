@@ -2,9 +2,9 @@ mod claim;
 
 use cw_base::Kind;
 use formation_store::contract::{
-    GROUP_FORMAT_VERSION, GroupIdentityRequest, OpenGroup, OpeningAttempt,
+    GROUP_FORMAT_VERSION, GroupIdentityRequest, OpenGroup, OpeningAttempt, SeatStartState,
 };
-use formation_store::{GroupId, HomeStore};
+use formation_store::{GroupId, GroupTx, HomeStore};
 use std::path::Path;
 
 use super::{Error, Outcome, SessionId, Store};
@@ -97,6 +97,7 @@ pub(super) fn run_home(
             })?;
         }
         let scoped = tx.group(group)?;
+        guard_host_start(&scoped, &name, session)?;
         scoped.seats().bind_at(&name, session, now)
     })?;
     Ok(Outcome::JoinedGroup {
@@ -105,6 +106,49 @@ pub(super) fn run_home(
         generation: bound.seat.generation,
         replaced_session: bound.replaced_session,
     })
+}
+
+/// A host-managed seat takes no join from another session.
+///
+/// While a host start is pending, Formation binds only the session the host verifies, so a join
+/// cannot claim the seat first. An online seat changes occupant only through an authenticated
+/// replacement, so a stale or unverified session cannot take it back by joining.
+fn guard_host_start(
+    tx: &GroupTx<'_>,
+    name: &str,
+    session: Option<&SessionId>,
+) -> Result<(), Error> {
+    let Some(start) = tx.seat_start(name)? else {
+        return Ok(());
+    };
+    let group = tx.group_id();
+    match start.state {
+        SeatStartState::Planned | SeatStartState::Failed => Ok(()),
+        SeatStartState::Starting => Err(super::refused(
+            "start_pending",
+            format!(
+                "a host start is pending for seat {name}; Formation binds the session the host \
+                 verifies. Reconcile it with `formation --cli-version 2 group start {group} \
+                 --seat {name}`"
+            ),
+        )),
+        SeatStartState::Online => {
+            let current = tx.seats().get(name)?;
+            let holder = current.as_ref().and_then(|seat| seat.session_id.as_ref());
+            if session.is_some() && holder == session {
+                return Ok(());
+            }
+            let generation = current.map_or(0, |seat| seat.generation);
+            Err(super::refused(
+                "seat_occupied",
+                format!(
+                    "seat {name} is online with a verified session; hand it off with \
+                     `formation --cli-version 2 group start {group} --seat {name} --replace \
+                     --generation {generation}`"
+                ),
+            ))
+        }
+    }
 }
 
 #[cfg(test)]

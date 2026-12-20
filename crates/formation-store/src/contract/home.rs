@@ -496,6 +496,37 @@ impl SeatStartState {
     }
 }
 
+/// Chat-title outcome recorded for the verified occupant of an online seat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TitleState {
+    /// The host renamed the chat to the recorded title.
+    Renamed,
+    /// The host could not rename the chat; the notice was reported once.
+    Unavailable,
+}
+
+impl TitleState {
+    /// Parse a stored wire value.
+    #[must_use]
+    pub fn from_wire(value: &str) -> Option<Self> {
+        match value {
+            "renamed" => Some(Self::Renamed),
+            "unavailable" => Some(Self::Unavailable),
+            _ => None,
+        }
+    }
+
+    /// Stable wire value of this title state.
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Renamed => "renamed",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
 /// Pending host work recorded for one planned seat.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeatStart {
@@ -509,6 +540,64 @@ pub struct SeatStart {
     pub planned_revision: u64,
     /// Unix timestamp in seconds of the latest change.
     pub updated_at: i64,
+    /// Token persisted before the latest host request, if a host was asked.
+    pub token: Option<String>,
+    /// Occupant generation the latest host request expects to find (0 for no occupant).
+    pub expected_generation: Option<u64>,
+    /// Verified host session the start bound to the seat.
+    pub session_id: Option<SessionId>,
+    /// Actual provider family the host reported for the verified session.
+    pub host_provider: Option<String>,
+    /// Actual model the host reported for the verified session.
+    pub host_model: Option<String>,
+    /// Actual effort the host reported for the verified session.
+    pub host_effort: Option<String>,
+    /// Occupant generation bound with the verified session.
+    pub generation: Option<u64>,
+    /// Whether the host reported a headless session, which has no visible chat title.
+    pub headless: bool,
+    /// Stable reason code of the latest failure, if any.
+    pub reason: Option<String>,
+    /// Chat title recorded for the verified occupant.
+    pub title: Option<String>,
+    /// Chat-title outcome recorded for the verified occupant.
+    pub title_state: Option<TitleState>,
+}
+
+/// A host request recorded on one seat's start before the host is invoked.
+#[derive(Clone, Copy, Debug)]
+pub struct BeginSeatStart<'a> {
+    /// Seat name within the group.
+    pub seat: &'a str,
+    /// Fresh token naming this host request.
+    pub token: &'a str,
+    /// Occupant generation the request expects to find (0 for no occupant).
+    pub expected_generation: u64,
+    /// Whether the request replaces the verified occupant of an online seat.
+    pub replace: bool,
+    /// Unix timestamp in seconds supplied by the caller.
+    pub at: i64,
+}
+
+/// A verified host session identity bound with a starting seat in one transaction.
+#[derive(Clone, Copy, Debug)]
+pub struct ConfirmSeatStart<'a> {
+    /// Seat name within the group.
+    pub seat: &'a str,
+    /// Token of the host request that reported the session.
+    pub token: &'a str,
+    /// Verified host session.
+    pub session: &'a SessionId,
+    /// Actual provider family.
+    pub provider: &'a str,
+    /// Actual model, if reported.
+    pub model: Option<&'a str>,
+    /// Actual effort, if reported.
+    pub effort: Option<&'a str>,
+    /// Whether the session is headless.
+    pub headless: bool,
+    /// Unix timestamp in seconds supplied by the caller.
+    pub at: i64,
 }
 
 /// One planned host start to persist with a staffing transaction.

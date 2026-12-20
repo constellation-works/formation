@@ -2,7 +2,8 @@
 
 use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::app::roster::{
-    GroupChangeReport, GroupOpening, PlanApplication, StaffedSeat, Staffing,
+    GroupChangeReport, GroupOpening, PlanApplication, SeatPickup, StaffedSeat, Staffing,
+    StartReport,
 };
 use std::io::Write;
 use std::process::ExitCode;
@@ -84,6 +85,43 @@ pub(super) fn change_output(report: &GroupChangeReport, mode: Mode) -> ExitCode 
     crate::output::common::stdout_result(writeln!(out, "{line}"))
 }
 
+pub(super) fn start_output(report: &StartReport, mode: Mode) -> ExitCode {
+    if mode == Mode::Json {
+        return json::write_json(&serde_json::json!(report));
+    }
+    let header = format!(
+        "group {}: {} online, {} pending manual, {} failed, {} uncertain of {} agent seats",
+        report.group.escape_debug(),
+        report.online,
+        report.pending_manual,
+        report.failed,
+        report.uncertain,
+        report.agent_seats
+    );
+    let mut notes: Vec<String> = report
+        .seats
+        .iter()
+        .filter_map(|seat| {
+            seat.action
+                .as_deref()
+                .map(|action| format!("{}: {}", seat.seat.escape_debug(), action.escape_debug()))
+        })
+        .collect();
+    notes.extend(
+        report
+            .notices
+            .iter()
+            .map(|notice| format!("notice: {}", notice.escape_debug())),
+    );
+    notes.push(format!("routes granted: {}", report.grants_routes));
+    let mut sink = Sink::stdio(terminal::decide(mode));
+    let written = sink
+        .emit_text(&(), |_| header.clone())
+        .and_then(|()| sink.emit(&(), |_| pickup_table(&report.seats)))
+        .and_then(|()| sink.emit_text(&(), |_| notes.join("\n")));
+    terminal::finish(sink, written)
+}
+
 fn emit(mode: Mode, header: &str, staffing: &Staffing) -> ExitCode {
     let mut summary = format!(
         "battalion {} under {}; plan {}",
@@ -128,6 +166,36 @@ fn seats_table(seats: &[StaffedSeat]) -> Table {
             Cell::new(seat.reports_to.escape_debug().to_string()),
             Cell::from(seat.provider.clone()),
             Cell::new(seat.start.clone()),
+        ]);
+    }
+    table
+}
+
+fn pickup_table(seats: &[SeatPickup]) -> Table {
+    let mut table = Table::new([
+        Column::new("SEAT"),
+        Column::new("OUTCOME"),
+        Column::new("START"),
+        Column::new("SESSION").optional(1),
+        Column::new("MODEL").optional(2),
+        Column::new("GEN").optional(3),
+    ]);
+    for seat in seats {
+        table.push([
+            Cell::new(seat.seat.escape_debug().to_string()),
+            Cell::new(seat.outcome.as_str()),
+            Cell::new(seat.start),
+            Cell::from(
+                seat.session_id
+                    .as_deref()
+                    .map(|id| id.escape_debug().to_string()),
+            ),
+            Cell::from(
+                seat.host_model
+                    .as_deref()
+                    .map(|model| model.escape_debug().to_string()),
+            ),
+            Cell::from(seat.generation.map(|generation| generation.to_string())),
         ]);
     }
     table
