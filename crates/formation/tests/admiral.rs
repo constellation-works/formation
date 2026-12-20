@@ -207,7 +207,7 @@ fn a_terminal_join_defaults_to_the_sole_active_room_and_names_the_selector_when_
     let none = home.terminal_cmd(None, &["--cli-version", "2", "mail", "join", "worker"]);
     terminal_readable_refused(
         &none,
-        "group required: no group is active; pass --group NAME|PATH to create one",
+        "group required: no group is active; pass --group <group-id> to create one",
     );
 
     // Naming the room creates it.
@@ -1188,6 +1188,19 @@ fn conflicting_selectors_ambiguous_targets_and_unsupported_versions_reject_befor
         terminal_refused(&out, "room_required");
         assert!(out.stderr.contains("trial"), "{args:?}: {}", out.stderr);
         assert!(out.stderr.contains("second"), "{args:?}: {}", out.stderr);
+        if args == vec!["--cli-version", "2", "mail", "join", "observer", "--json"] {
+            // The v2 join hint must name a group ID, not a path: `parse_group_id` refuses paths.
+            assert!(
+                out.stderr.contains("pass --group <group-id>"),
+                "{args:?}: {}",
+                out.stderr
+            );
+            assert!(
+                !out.stderr.contains("NAME|PATH"),
+                "{args:?}: {}",
+                out.stderr
+            );
+        }
     }
 
     home.assert_unchanged(&before);
