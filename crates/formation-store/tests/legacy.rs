@@ -236,7 +236,7 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
     let home_conn = Connection::open(root.path().join("home").join(HOME_DB_FILENAME))?;
     assert_eq!(
         home_conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
-        6
+        7
     );
     let mut home_tables = home_conn.prepare(
         "SELECT name FROM sqlite_schema
@@ -443,7 +443,7 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 6,
+            schema_version: 7,
         }
     );
     let after_group = after.group(&g_v1)?;
@@ -563,7 +563,7 @@ fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 6,
+            schema_version: 7,
         }
     );
     assert!(after.verify_session_route(&g_active, "captain", 2, &live_sess)?);
@@ -676,7 +676,7 @@ fn upgrade_v3_home_database_enables_artifacts_without_modifying_existing_groups(
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 6,
+            schema_version: 7,
         }
     );
     assert_eq!(
@@ -786,7 +786,7 @@ fn upgrade_v4_home_database_adds_staffing_without_modifying_existing_groups()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 6,
+            schema_version: 7,
         }
     );
     let carried = after.group(&g_v4)?;
@@ -839,6 +839,17 @@ fn upgrade_v5_home_database_adds_roster_unit_without_modifying_existing_groups()
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
          ALTER TABLE group_roster_seat DROP COLUMN unit;
+         ALTER TABLE group_seat_start DROP COLUMN token;
+         ALTER TABLE group_seat_start DROP COLUMN expected_generation;
+         ALTER TABLE group_seat_start DROP COLUMN session_id;
+         ALTER TABLE group_seat_start DROP COLUMN host_provider;
+         ALTER TABLE group_seat_start DROP COLUMN host_model;
+         ALTER TABLE group_seat_start DROP COLUMN host_effort;
+         ALTER TABLE group_seat_start DROP COLUMN generation;
+         ALTER TABLE group_seat_start DROP COLUMN headless;
+         ALTER TABLE group_seat_start DROP COLUMN reason;
+         ALTER TABLE group_seat_start DROP COLUMN title;
+         ALTER TABLE group_seat_start DROP COLUMN title_state;
          INSERT INTO group_record(
              group_id, id_origin, format_version, revision, opening_attempt, lifecycle, title,
              opened_at, opened_by, updated_at, updated_by, close_successors
@@ -871,7 +882,7 @@ fn upgrade_v5_home_database_adds_roster_unit_without_modifying_existing_groups()
     assert_eq!(before.group(&g_v5)?.roster().seats()?.len(), 1);
     drop(before);
 
-    // The first write migrates v5 -> v6 and stores per-seat unit metadata without altering legacy
+    // The first write migrates v5 -> v7 and stores per-seat unit metadata without altering legacy
     // card storage or existing rows.
     let seat = RosterSeat {
         name: "orbit-sgt-1".to_owned(),
@@ -893,7 +904,7 @@ fn upgrade_v5_home_database_adds_roster_unit_without_modifying_existing_groups()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 6,
+            schema_version: 7,
         }
     );
     let group = after.group(&g_v5)?;
@@ -903,6 +914,121 @@ fn upgrade_v5_home_database_adds_roster_unit_without_modifying_existing_groups()
     assert_eq!(
         units.get("orbit-sgt-1").map(String::as_str),
         Some("orbit-squad-1")
+    );
+    Ok(())
+}
+
+#[test]
+fn upgrade_v6_home_database_adds_host_pickup_to_existing_starts()
+-> Result<(), Box<dyn std::error::Error>> {
+    use formation_store::HomeStore;
+    use formation_store::contract::{
+        BeginSeatStart, ConfirmSeatStart, GroupId, HOME_DB_FILENAME, HOME_FORMAT_VERSION,
+        HomeStoreInfo, SeatStartState, SessionId,
+    };
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home_dir = root.path().join("home-v6");
+    let home = HomeStore::create(&home_dir)?;
+    home.write(|_| Ok(()))?;
+    drop(home);
+
+    // Strip the v7 pickup columns, carry one group with a planned start and rewind to v6.
+    let db_path = home_dir.join(HOME_DB_FILENAME);
+    let conn = Connection::open(&db_path)?;
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_seat_start DROP COLUMN token;
+         ALTER TABLE group_seat_start DROP COLUMN expected_generation;
+         ALTER TABLE group_seat_start DROP COLUMN session_id;
+         ALTER TABLE group_seat_start DROP COLUMN host_provider;
+         ALTER TABLE group_seat_start DROP COLUMN host_model;
+         ALTER TABLE group_seat_start DROP COLUMN host_effort;
+         ALTER TABLE group_seat_start DROP COLUMN generation;
+         ALTER TABLE group_seat_start DROP COLUMN headless;
+         ALTER TABLE group_seat_start DROP COLUMN reason;
+         ALTER TABLE group_seat_start DROP COLUMN title;
+         ALTER TABLE group_seat_start DROP COLUMN title_state;
+         INSERT INTO group_record(
+             group_id, id_origin, format_version, revision, opening_attempt, lifecycle, title,
+             opened_at, opened_by, updated_at, updated_by, close_successors
+         ) VALUES (
+             'g-v6', 'local', 2, 1, 'att-v6', 'active', 'carried from v6',
+             100, '0-colonel', 100, '0-colonel', '[]'
+         );
+         INSERT INTO opening_attempt(
+             attempt_id, group_id, id_origin, format_version, title, reason, affected_ids,
+             evidence_refs, opened_at, opened_by
+         ) VALUES (
+             'att-v6', 'g-v6', 'local', 2, 'carried from v6', 'open', '[]', '[]',
+             100, '0-colonel'
+         );
+         INSERT INTO group_seat_start(
+             group_id, seat, state, action, planned_revision, updated_at
+         ) VALUES ('g-v6', 'orbit-lt', 'planned', 'join in a codex session', 1, 100);
+         PRAGMA user_version = 6;",
+    )?;
+    drop(conn);
+
+    // A v6 read reports the planned start with no pickup record, without migrating.
+    let g_v6 = GroupId::try_new("g-v6")?;
+    let home = HomeStore::open(&home_dir)?;
+    let before = home.read()?;
+    assert_eq!(before.info()?.schema_version, 6);
+    let starts = before.group(&g_v6)?.seat_starts()?;
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].state, SeatStartState::Planned);
+    assert_eq!(starts[0].token, None);
+    assert_eq!(starts[0].session_id, None);
+    drop(before);
+
+    // The first write migrates v6 -> v7; the carried start takes a host request and binds the
+    // verified session together with the seat and its generation.
+    let session = SessionId::try_new("codex-orbit-lt-1")?;
+    home.write_group(&g_v6, |tx| {
+        tx.begin_start(&BeginSeatStart {
+            seat: "orbit-lt",
+            token: "token-1",
+            expected_generation: 0,
+            replace: false,
+            at: 200,
+        })?;
+        tx.confirm_start(&ConfirmSeatStart {
+            seat: "orbit-lt",
+            token: "token-1",
+            session: &session,
+            provider: "codex",
+            model: Some("sol"),
+            effort: Some("high"),
+            headless: false,
+            at: 200,
+        })?;
+        Ok(())
+    })?;
+    let after = home.read()?;
+    assert_eq!(
+        after.info()?,
+        HomeStoreInfo {
+            format_version: HOME_FORMAT_VERSION,
+            schema_version: 7,
+        }
+    );
+    let group = after.group(&g_v6)?;
+    assert_eq!(group.record().title.as_deref(), Some("carried from v6"));
+    let start = group.seat_starts()?.remove(0);
+    assert_eq!(start.state, SeatStartState::Online);
+    assert_eq!(start.session_id.as_ref(), Some(&session));
+    assert_eq!(start.host_model.as_deref(), Some("sol"));
+    assert_eq!(start.generation, Some(1));
+    let seat = group
+        .seats()
+        .get("orbit-lt")?
+        .ok_or("the start binds the seat")?;
+    assert_eq!(seat.session_id.as_ref(), Some(&session));
+    assert_eq!(seat.generation, 1);
+    assert_eq!(
+        after.session_route(&session)?.map(|bound| bound.name),
+        Some("orbit-lt".to_owned())
     );
     Ok(())
 }

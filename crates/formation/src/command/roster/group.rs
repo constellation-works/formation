@@ -3,11 +3,14 @@
 use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 use formation_core::Env;
 use formation_core::app::roster::{
-    self, ApplyRequest, Command, GroupStatus, OpenRequest, UpdateChange, UpdateRequest,
+    self, ApplyRequest, Command, GroupStatus, OpenRequest, StartRequest, UpdateChange,
+    UpdateRequest,
 };
+use std::ffi::OsString;
 use std::process::ExitCode;
 
 use crate::command::common::contract::{self, GlobalOptions, TargetInput};
+use crate::command::common::host::Host;
 use crate::command::common::stdin;
 use crate::output;
 
@@ -35,6 +38,8 @@ enum Action {
     Check(Check),
     /// Preview a full platoon plan against a group; --confirm applies it.
     Apply(Apply),
+    /// Start planned seats through the host adapter, or hand one off to a replacement.
+    Start(Start),
 }
 
 #[derive(Args)]
@@ -200,7 +205,50 @@ struct Apply {
     json: bool,
 }
 
-pub(crate) fn run(env: &Env, global: &GlobalOptions, args: Group) -> ExitCode {
+#[derive(Args)]
+#[command(after_help = "\
+Exactly one GROUP or --group is required. For each selected planned seat, in hierarchy order,
+Formation records the host request before running `formation-host-<provider>` from PATH, outside
+any database lock. Only a reply naming a valid session with the planned provider, model and effort
+binds the seat; the binding, session route, occupant generation and verified identity commit
+together, and Formation never substitutes a provider or model. A seat left `starting` by an
+interrupted run is reconciled with the host by its start token before any new launch. A seat with
+no adapter stays a pending manual start with its join command. Online seats get one chat title
+with a single [<group>] prefix; a host that cannot rename is reported once, and headless sessions
+need no title.
+
+--replace hands one seat to a new session at the occupant generation you read. Only the seat's
+own session, the colonel or the general may hand it off. The seat, its history and its workspace
+stay; the replaced session can no longer write, deliver hooks or join the seat again.
+
+Examples:
+  formation --cli-version 2 group start g-23 --json
+  formation --cli-version 2 group start g-23 --seat scribe-lt
+  formation --cli-version 2 group start g-23 --seat 0-colonel --replace --generation 1")]
+struct Start {
+    /// Group ID.
+    #[arg(value_name = "GROUP")]
+    group_pos: Option<String>,
+    /// Start only this seat; repeat for more. Defaults to every planned seat.
+    #[arg(long = "seat", value_name = "SEAT")]
+    seats: Vec<String>,
+    /// Replace the seat's current occupant; requires one --seat and --generation.
+    #[arg(long, requires = "generation")]
+    replace: bool,
+    /// Occupant generation the replacement expects to find.
+    #[arg(long, value_name = "N", requires = "replace")]
+    generation: Option<u64>,
+    /// Print the result as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+pub(crate) fn run(
+    env: &Env,
+    global: &GlobalOptions,
+    args: Group,
+    host_env: &[(&'static str, OsString)],
+) -> ExitCode {
     match args.action {
         Action::Add(args) => {
             let mode = output::resolve_mode(args.json);
@@ -266,6 +314,20 @@ pub(crate) fn run(env: &Env, global: &GlobalOptions, args: Group) -> ExitCode {
             }
             with_plan(mode, Command::CheckPlan)
                 .map_or_else(|code| code, |command| exec(env, command, mode))
+        }
+        Action::Start(args) => {
+            let mode = output::resolve_mode(args.json);
+            let group = match target(global, args.group_pos, "group start", mode) {
+                Ok(group) => group,
+                Err(code) => return code,
+            };
+            let request = StartRequest {
+                group,
+                seats: args.seats,
+                replace: args.generation.filter(|_| args.replace),
+                host: Box::new(Host::new(host_env)),
+            };
+            exec(env, Command::StartSeats(request), mode)
         }
         Action::Apply(args) => {
             let mode = output::resolve_mode(args.json);

@@ -63,6 +63,15 @@ pub(crate) enum Command {
     Update(update::Update),
 }
 
+/// Allowlisted variables snapshotted once for the children Formation starts.
+#[derive(Clone, Copy)]
+pub(crate) struct ChildEnv<'a> {
+    /// Variables for `formation update`'s children.
+    pub(crate) update: &'a [(&'static str, OsString)],
+    /// Variables for host adapter requests.
+    pub(crate) host: &'a [(&'static str, OsString)],
+}
+
 /// Route a parsed command to its handler. The composition root resolves the
 /// environment snapshot, the wake queue, the update child environment and the
 /// current executable, and passes them in.
@@ -71,7 +80,7 @@ pub(crate) fn dispatch(
     global: GlobalOptions,
     env: Env,
     queue: &dyn Fn(&str) -> bool,
-    update_env: &[(&'static str, OsString)],
+    children: ChildEnv<'_>,
     current_exe: Option<PathBuf>,
 ) -> ExitCode {
     if global.cli_version == CliVersion::V2 {
@@ -125,9 +134,9 @@ pub(crate) fn dispatch(
                     crate::output::resolve_mode(args.json()),
                 );
             }
-            update::run(&env, args, current_exe, update_env)
+            update::run(&env, args, current_exe, children.update)
         }
-        Command::Group(args) => roster::run_group(&env, &global, args),
+        Command::Group(args) => roster::run_group(&env, &global, args, children.host),
         Command::Status(args) => status::run(env, &global, args),
         Command::Roster(args) => roster::run(&env, &global, args),
         Command::Unit(args) => roster::run_unit(&env, &global, args),

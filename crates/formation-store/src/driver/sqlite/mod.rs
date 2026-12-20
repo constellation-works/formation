@@ -253,3 +253,7 @@ pub(crate) fn has_home_staffing(version: u32) -> bool {
 pub(crate) fn has_home_roster_unit(version: u32) -> bool {
     version >= schema::HOME_ROSTER_UNIT_SCHEMA_VERSION
 }
+
+pub(crate) fn has_home_pickup(version: u32) -> bool {
+    version >= schema::HOME_PICKUP_SCHEMA_VERSION
+}

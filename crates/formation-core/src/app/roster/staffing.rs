@@ -123,7 +123,8 @@ pub struct StaffedSeat {
     pub model: Option<String>,
     /// Requested effort.
     pub effort: Option<String>,
-    /// `joined` when a session holds the seat, else the recorded start state.
+    /// `online` when the verified session of a host pickup holds the seat, `joined` when another
+    /// session holds it, else the recorded start state.
     pub start: String,
     /// Operator action that completes a pending start.
     pub action: Option<String>,
@@ -248,8 +249,8 @@ impl From<Failure> for Error {
 }
 
 /// A validated plan with its canonical text and digest.
-struct Checked {
-    expanded: ExpandedPlan,
+pub(super) struct Checked {
+    pub(super) expanded: ExpandedPlan,
     canonical: String,
     digest: String,
 }
@@ -272,7 +273,7 @@ impl Checked {
         })
     }
 
-    fn colonel(&self) -> &str {
+    pub(super) fn colonel(&self) -> &str {
         self.expanded
             .seats
             .iter()
@@ -814,8 +815,14 @@ fn staffing(
         .seats
         .iter()
         .map(|seat| {
-            let joined = seats.get(&seat.name).is_some_and(holds_session);
+            let bound = seats.get(&seat.name).filter(|state| holds_session(state));
+            let joined = bound.is_some();
             let start = starts.get(&seat.name);
+            let online = bound.zip(start).is_some_and(|(state, start)| {
+                start.state == SeatStartState::Online
+                    && start.session_id == state.session_id
+                    && start.generation == Some(state.generation)
+            });
             StaffedSeat {
                 name: seat.name.clone(),
                 rank: seat.rank.as_str(),
@@ -826,7 +833,9 @@ fn staffing(
                 provider: seat.provider.clone(),
                 model: seat.model.clone(),
                 effort: seat.effort.clone(),
-                start: if joined {
+                start: if online {
+                    "online".to_owned()
+                } else if joined {
                     "joined".to_owned()
                 } else {
                     start
@@ -864,7 +873,7 @@ fn staffing(
 }
 
 /// The group's current plan, re-validated from its canonical stored text.
-fn staffed_plan(group: &GroupSnapshot<'_>) -> Result<Checked, Error> {
+pub(super) fn staffed_plan(group: &GroupSnapshot<'_>) -> Result<Checked, Error> {
     decode_staffed_plan(group.group_id(), group.plan()?)
 }
 
@@ -915,7 +924,7 @@ fn check_revision(expected: u64, actual: u64) -> Result<(), Error> {
     Ok(())
 }
 
-fn check_assignable(record: &GroupRecord) -> Result<(), Error> {
+pub(super) fn check_assignable(record: &GroupRecord) -> Result<(), Error> {
     match record.lifecycle {
         GroupLifecycle::Active => Ok(()),
         GroupLifecycle::Suspended(_) => Err(Failure::Refused(
@@ -962,7 +971,7 @@ fn same_assignment(left: &ExpandedSeat, right: &ExpandedSeat) -> bool {
 /// with `unauthorized_session`. `route` resolves the session's current seat, so the check runs
 /// against a snapshot before the write and again against the write transaction.
 /// Returns the actor credited with the change.
-fn authorize(
+pub(super) fn authorize(
     session: Option<&SessionId>,
     route: impl FnOnce(&SessionId) -> Result<Option<GroupSeatState>, Error>,
     id: &GroupId,
@@ -993,7 +1002,7 @@ fn authorize(
 }
 
 /// Open the home store holding `id`, refusing a legacy room that stays on its own writer.
-fn existing_group(env: &crate::Env, id: &GroupId) -> Result<HomeStore, Error> {
+pub(super) fn existing_group(env: &crate::Env, id: &GroupId) -> Result<HomeStore, Error> {
     if let Some(store) = composition::open_existing_home_store(env)?
         && store.read()?.groups().get(id)?.is_some()
     {
@@ -1012,7 +1021,7 @@ fn existing_group(env: &crate::Env, id: &GroupId) -> Result<HomeStore, Error> {
     Err(Failure::NotFound(id.to_string()).into())
 }
 
-fn group_id(raw: &str) -> Result<GroupId, Error> {
+pub(super) fn group_id(raw: &str) -> Result<GroupId, Error> {
     GroupId::try_new(raw).map_err(|error| Failure::Usage("invalid_group", error.to_string()).into())
 }
 
@@ -1064,7 +1073,7 @@ fn refresh_preview_starts(
     }
 }
 
-fn start_action(group: &GroupId, seat: &ExpandedSeat) -> String {
+pub(super) fn start_action(group: &GroupId, seat: &ExpandedSeat) -> String {
     let host = seat
         .provider
         .as_deref()

@@ -21,13 +21,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::contract::{
-    CloseGroup, GROUP_FORMAT_VERSION, GroupChange, GroupChangeKind, GroupClosure, GroupId,
-    GroupIdOrigin, GroupIdentityRequest, GroupLifecycle, GroupPlanRecord, GroupRecord,
-    GroupSeatState, GroupSuspension, GroupTransition, GroupUpdate, HOME_DB_FILENAME,
-    HOME_FORMAT_VERSION, HomeStoreInfo, HomeWalFileBytes, NewSeatStart, OpenGroup,
-    OpenGroupOutcome, OpeningAttempt, OpeningAttemptRecord, PinnedDuty, SeatHistoryEntry,
-    SeatStart, SessionId, StageOpening, WalCheckpointFrames, WalCheckpointMode,
-    WalMaintenanceOutcome, WalMaintenanceReport,
+    BeginSeatStart, CloseGroup, ConfirmSeatStart, GROUP_FORMAT_VERSION, GroupChange,
+    GroupChangeKind, GroupClosure, GroupId, GroupIdOrigin, GroupIdentityRequest, GroupLifecycle,
+    GroupPlanRecord, GroupRecord, GroupSeatState, GroupSuspension, GroupTransition, GroupUpdate,
+    HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo, HomeWalFileBytes, NewSeatStart,
+    OpenGroup, OpenGroupOutcome, OpeningAttempt, OpeningAttemptRecord, PinnedDuty, SeatBindResult,
+    SeatHistoryEntry, SeatStart, SessionId, StageOpening, TitleState, WalCheckpointFrames,
+    WalCheckpointMode, WalMaintenanceOutcome, WalMaintenanceReport,
 };
 use crate::driver::sqlite;
 use crate::error;
@@ -79,6 +79,7 @@ impl HomeSnapshot {
             has_artifact: sqlite::has_home_artifact(version),
             has_staffing: sqlite::has_home_staffing(version),
             has_roster_unit: sqlite::has_home_roster_unit(version),
+            has_pickup: sqlite::has_home_pickup(version),
         })
     }
 
@@ -203,6 +204,7 @@ pub struct GroupSnapshot<'a> {
     has_artifact: bool,
     has_staffing: bool,
     has_roster_unit: bool,
+    has_pickup: bool,
 }
 
 impl GroupSnapshot<'_> {
@@ -366,7 +368,7 @@ impl GroupSnapshot<'_> {
         if !self.has_staffing {
             return Ok(Vec::new());
         }
-        staffing::seat_starts(self.conn, &self.record.id)
+        staffing::seat_starts(self.conn, &self.record.id, self.has_pickup)
     }
 }
 
@@ -490,7 +492,68 @@ impl GroupTx<'_> {
 
     /// Pending host work recorded for planned seats, in seat order.
     pub fn seat_starts(&self) -> Result<Vec<SeatStart>, Error> {
-        staffing::seat_starts(self.conn, &self.record.id)
+        staffing::seat_starts(self.conn, &self.record.id, true)
+    }
+
+    /// One seat's pending host work, if the seat has a planned start.
+    pub fn seat_start(&self, seat: &str) -> Result<Option<SeatStart>, Error> {
+        staffing::seat_start(self.conn, &self.record.id, seat)
+    }
+
+    /// Persist a host request on one seat's start before the host is invoked.
+    pub fn begin_start(&self, begin: &BeginSeatStart<'_>) -> Result<SeatStart, Error> {
+        staffing::begin_start(self.conn, &self.record.id, begin)
+    }
+
+    /// Bind a verified host session to a starting seat and mark its start online, together with
+    /// the indexed session route, occupant generation and seat history.
+    pub fn confirm_start(&self, confirm: &ConfirmSeatStart<'_>) -> Result<SeatBindResult, Error> {
+        staffing::confirm_start(self.conn, &self.record.id, confirm)
+    }
+
+    /// Mark the starting request `token` failed; `false` when a newer request superseded it.
+    pub fn fail_start(
+        &self,
+        seat: &str,
+        token: &str,
+        action: &str,
+        reason: &str,
+        at: i64,
+    ) -> Result<bool, Error> {
+        staffing::fail_start(self.conn, &self.record.id, seat, token, action, reason, at)
+    }
+
+    /// Return the starting request `token` to a pending manual start; `false` when a newer
+    /// request superseded it.
+    pub fn release_start(
+        &self,
+        seat: &str,
+        token: &str,
+        action: &str,
+        at: i64,
+    ) -> Result<bool, Error> {
+        staffing::release_start(self.conn, &self.record.id, seat, token, action, at)
+    }
+
+    /// Record the chat-title outcome for the online occupant at `generation`; `true` only for
+    /// that occupant's first unavailable-rename notice.
+    pub fn record_title(
+        &self,
+        seat: &str,
+        generation: u64,
+        title: &str,
+        state: TitleState,
+        at: i64,
+    ) -> Result<bool, Error> {
+        staffing::record_title(
+            self.conn,
+            &self.record.id,
+            seat,
+            generation,
+            title,
+            state,
+            at,
+        )
     }
 
     /// Pin the validated `duty.toml` snapshot, record the opening plan and persist planned host

@@ -124,6 +124,49 @@ See [storage and duty contracts](2_design.md#one-store-per-formation-home).
 - Backups must include the artifact tree. Keeping evidence across shifts
   consumes disk, and deletion requires a separate retention decision.
 
+## Host pickup goes through a per-provider adapter
+
+**Recorded:** 2026-12-20
+
+**Principles:** CP-1 and CP-3. Bind only what a host verified, and keep each
+pending start visible until the receiving side confirms it.
+
+### Context
+
+Hosts differ in how they start and rename chats, and a start can be
+interrupted after the host launched a session but before Formation recorded
+it. Retrying blindly would start a duplicate session. Trusting a joined
+session or a reported model would let a wrong provider, a substituted model or
+an unverified session claim a seat.
+
+### Decision
+
+`formation group start` runs one adapter per provider family,
+`formation-host-<provider>` on `PATH`, for `start`, `status` and `rename`.
+Persist a fresh start token and the expected occupant generation before each
+request and run the adapter outside any database lock. Bind a seat only from a
+reply whose session ID is valid and free and whose provider, model and effort
+match the plan, together with the session route, generation and verified
+identity in one transaction. Reconcile a `starting` seat by its token, and a
+hand-joined seat by its session ID, before launching. A missing adapter leaves
+a pending manual start. A replacement is an authenticated handoff by the seat's
+own session, the colonel or the general at the observed generation; a joined
+or stale session cannot take an online seat back. Rename online chats to the
+live brief title with one group prefix and record an unavailable rename once
+per occupant. See [records and readers](2_design.md#records-and-readers).
+
+### Consequences
+
+- An interrupted opening resumes with only the missing start. An adapter that
+  cannot answer leaves the seat `uncertain` instead of launching twice.
+- Formation never substitutes a provider or model; the operator fixes the host
+  or changes the plan.
+- A host without an adapter still works through the recorded `mail join`
+  action, but such a seat stays `joined` until an adapter verifies it.
+- The adapter is part of the trust boundary: it receives an allowlisted
+  environment and its reply is checked, but a dishonest adapter can still
+  misreport the model it started.
+
 ## Task References
 
 - Pending public reference for the initial design review.

@@ -2,6 +2,7 @@
 
 pub(crate) mod codex_wake;
 pub(crate) mod contract;
+pub(crate) mod host;
 pub(crate) mod probe;
 pub(crate) mod stdin;
 #[cfg(test)]

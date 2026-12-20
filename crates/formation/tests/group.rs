@@ -14,7 +14,7 @@ mod support;
 use cw_testkit::TempRoot;
 use formation_store::contract::{
     ArtifactAuthorRequest, ArtifactOperationId, ArtifactSource, ArtifactVisibility,
-    GroupChangeKind, GroupPlanRecord, SaveArtifact, SeatStart, SeatStartState,
+    ConfirmSeatStart, GroupChangeKind, GroupPlanRecord, SaveArtifact, SeatStart, SeatStartState,
 };
 use formation_store::{GroupId, HomeStore, SessionId};
 use serde_json::{Value, json};
@@ -28,6 +28,98 @@ const DUTY: &[u8] = include_bytes!("../../../examples/duty.toml");
 
 /// The session that holds `orbit-lt` once it joins.
 const LIEUTENANT: &str = "orbit-lt-session";
+
+/// A fake host adapter for both provider families. It appends each request to
+/// `~/fake-host/ledger`, starts sessions named `<provider>-<seat>-<n>`, answers status queries by
+/// start token or session ID, and renames chats. Files under `~/fake-host/` steer one request:
+/// `<seat>.reply` replaces the start reply, `<seat>.fail` makes one start exit non-zero before
+/// any session exists, `<seat>.kill` records the session and then kills Formation mid-launch,
+/// `<seat>.headless` reports a headless session and `<provider>.rename-unsupported` refuses
+/// renames.
+const FAKE_HOST: &str = r#"#!/bin/sh
+provider=${0##*/formation-host-}
+dir="$HOME/fake-host"
+mkdir -p "$dir/sessions"
+op=$1
+shift
+seat= token= model= effort= session= title= workspace=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --seat) seat=$2 ;;
+    --token) token=$2 ;;
+    --model) model=$2 ;;
+    --effort) effort=$2 ;;
+    --session) session=$2 ;;
+    --title) title=$2 ;;
+    --workspace) workspace=$2 ;;
+  esac
+  shift 2
+done
+printf '%s|%s|%s|model=%s|workspace=%s|title=%s\n' "$op" "$seat" "$provider" "$model" \
+  "$workspace" "$title" >> "$dir/ledger"
+case $op in
+start)
+  if [ -f "$dir/$seat.fail" ]; then
+    rm -f "$dir/$seat.fail"
+    echo "launcher crashed" >&2
+    exit 1
+  fi
+  if [ -f "$dir/$seat.reply" ]; then
+    cat "$dir/$seat.reply"
+    exit 0
+  fi
+  n=$(grep -c "^start|$seat|" "$dir/ledger")
+  headless=false
+  [ -f "$dir/$seat.headless" ] && headless=true
+  format='{"session_id":"%s-%s-%s","provider":"%s",'
+  format="$format"'"model":"%s","effort":"%s","headless":%s}'
+  reply=$(printf "$format" "$provider" "$seat" "$n" "$provider" "$model" "$effort" "$headless")
+  printf '%s\n' "$reply" > "$dir/sessions/$token"
+  if [ -f "$dir/$seat.kill" ]; then
+    rm -f "$dir/$seat.kill"
+    kill -9 "$PPID"
+    exit 0
+  fi
+  printf '%s\n' "$reply"
+  ;;
+status)
+  if [ -n "$session" ]; then
+    for file in "$dir"/sessions/*; do
+      if grep -q "\"session_id\":\"$session\"" "$file" 2>/dev/null; then
+        cat "$file"
+        exit 0
+      fi
+    done
+  elif [ -f "$dir/sessions/$token" ]; then
+    cat "$dir/sessions/$token"
+    exit 0
+  fi
+  echo '{"session_id":null}'
+  ;;
+rename)
+  if [ -f "$dir/$provider.rename-unsupported" ]; then
+    echo '{"unsupported":true}'
+  else
+    echo '{"renamed":true}'
+  fi
+  ;;
+esac
+"#;
+
+/// The opening chat's session, which takes the colonel seat by joining.
+const OPENING: &str = "claude-opening";
+
+/// Seats in the four-repo order the opening order lists, colonel and major first.
+const ORDER: [&str; 8] = [
+    "0-colonel",
+    "0-maj-architecture",
+    "orbit-lt",
+    "orbit-sgt-1",
+    "formation-lt",
+    "formation-sgt-1",
+    "scribe-lt",
+    "canon-lt",
+];
 
 /// A temp root whose Formation home is the default `~/.formation`, with the example duties.
 struct Home {
@@ -164,6 +256,109 @@ impl Home {
         let home = self.path();
         for absent in ["rooms", "sessions", "groups", "seats"] {
             assert!(!home.join(absent).exists(), "{absent} was created");
+        }
+    }
+}
+
+impl Home {
+    /// Install the fake adapters and register the opening chat's session with the claude host.
+    fn install_fake_hosts(&self) {
+        let bin = self.root.bin();
+        std::fs::create_dir_all(&bin).unwrap();
+        for provider in ["codex", "claude"] {
+            let path = bin.join(format!("formation-host-{provider}"));
+            std::fs::write(&path, FAKE_HOST).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let sessions = self.fake_dir().join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        std::fs::write(
+            sessions.join("opening"),
+            format!(
+                r#"{{"session_id":"{OPENING}","provider":"claude","model":"opus","effort":"high"}}"#
+            ),
+        )
+        .unwrap();
+    }
+
+    fn fake_dir(&self) -> PathBuf {
+        self.root.home().join("fake-host")
+    }
+
+    /// Steer the fake host with one control file.
+    fn steer(&self, name: &str, contents: &str) {
+        std::fs::write(self.fake_dir().join(name), contents).unwrap();
+    }
+
+    fn unsteer(&self, name: &str) {
+        std::fs::remove_file(self.fake_dir().join(name)).unwrap();
+    }
+
+    /// Every host request so far, as `op|seat|provider|model=..|workspace=..|title=..`.
+    fn ledger(&self) -> Vec<String> {
+        std::fs::read_to_string(self.fake_dir().join("ledger"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn requests(&self, op: &str, seat: &str) -> Vec<String> {
+        let prefix = format!("{op}|{seat}|");
+        self.ledger()
+            .into_iter()
+            .filter(|line| line.starts_with(&prefix))
+            .collect()
+    }
+
+    /// Open the staffed order as g-23 and join the colonel from the opening chat.
+    fn open_staffed(&self) {
+        self.install_fake_hosts();
+        self.open("opening-1", &staffed_plan());
+        self.join("0-colonel", OPENING);
+    }
+
+    fn start_as(&self, session: Option<&str>, extra: &[&str]) -> Value {
+        let mut args = vec!["group", "start", "g-23", "--json"];
+        args.extend_from_slice(extra);
+        self.ok_as(session, &args, b"")
+    }
+
+    fn start(&self) -> Value {
+        self.start_as(None, &[])
+    }
+
+    fn hook_delivers(&self, session: &str) -> bool {
+        let mut command = self.command(None);
+        command.args(["hook", "--provider", "codex", "--event", "user-prompt"]);
+        let input = json!({
+            "session_id": session,
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "next",
+        });
+        let out = support::output_with_input(
+            &mut command,
+            self.root.path(),
+            &serde_json::to_vec(&input).unwrap(),
+        );
+        assert!(out.status.success(), "{out:?}");
+        !out.stdout.is_empty()
+    }
+
+    /// No session pointer, lock file, room database or seat or group folder anywhere in the home.
+    fn assert_no_pointer_or_lock_files(&self) {
+        self.assert_only_the_database();
+        let mut pending = vec![self.path()];
+        while let Some(dir) = pending.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                    assert!(!name.ends_with(".lock"), "lock file {}", path.display());
+                }
+            }
         }
     }
 }
@@ -1091,4 +1286,561 @@ fn combined_provider_change_updates_added_removed_and_still_planned_starts() {
             )
         );
     }
+}
+
+/// The example opening order with a provider, model and effort for every commander.
+fn staffed_plan() -> Vec<u8> {
+    edited(|plan| {
+        let units = plan["units"].as_array_mut().unwrap();
+        units[0]["provider"] = json!("claude");
+        units[0]["model"] = json!("opus");
+        units[0]["effort"] = json!("high");
+        for (index, model, effort) in [
+            (1, "sol", "high"),
+            (2, "opus", "high"),
+            (3, "sol", "medium"),
+            (4, "sonnet", "medium"),
+        ] {
+            units[index]["model"] = json!(model);
+            units[index]["effort"] = json!(effort);
+        }
+        let advisor = &mut plan["advisors"][0];
+        advisor["provider"] = json!("claude");
+        advisor["model"] = json!("opus");
+        advisor["effort"] = json!("high");
+    })
+}
+
+fn pickup<'a>(report: &'a Value, seat: &str) -> &'a Value {
+    report["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["seat"] == seat)
+        .unwrap_or_else(|| panic!("{seat} missing from {report}"))
+}
+
+#[test]
+fn an_interrupted_launch_retries_only_the_missing_start_across_eight_agent_seats() {
+    let home = Home::new();
+    home.open_staffed();
+    // The scribe launch reaches the host, which starts its session, and then Formation dies
+    // before it can record the reply.
+    home.steer("scribe-lt.kill", "");
+    let out = home.run(&["group", "start", "g-23", "--json"], b"");
+    assert!(!out.status.success(), "{out:?}");
+
+    let starts = stored_starts(&home.path());
+    for seat in &ORDER[..6] {
+        assert_eq!(
+            stored_start(&starts, seat).state,
+            SeatStartState::Online,
+            "{seat}"
+        );
+    }
+    let interrupted = stored_start(&starts, "scribe-lt");
+    assert_eq!(interrupted.state, SeatStartState::Starting);
+    assert!(interrupted.token.is_some());
+    assert_eq!(interrupted.session_id, None);
+    assert_eq!(
+        stored_start(&starts, "canon-lt").state,
+        SeatStartState::Planned
+    );
+    // The uncertain start holds the seat against a join from an unverified session.
+    home.refused_as(
+        Some("intruder"),
+        &["mail", "join", "scribe-lt", "--group", "g-23", "--json"],
+        b"",
+        "start_pending",
+    );
+
+    // The retry reconciles the uncertain start by its token and launches only the missing seat.
+    let retried = home.start();
+    assert_eq!(pickup(&retried, "scribe-lt")["outcome"], "reconciled");
+    assert_eq!(
+        pickup(&retried, "scribe-lt")["session_id"],
+        "codex-scribe-lt-1"
+    );
+    assert_eq!(pickup(&retried, "canon-lt")["outcome"], "launched");
+    for seat in &ORDER[..6] {
+        assert_eq!(pickup(&retried, seat)["outcome"], "online", "{seat}");
+    }
+    assert_eq!(retried["agent_seats"], 8);
+    assert_eq!(retried["online"], 8);
+    assert_eq!(retried["pending_manual"], 0);
+    assert_eq!(retried["failed"], 0);
+    let colonel = pickup(&retried, "0-colonel");
+    assert_eq!(colonel["session_id"], OPENING);
+    assert_eq!(colonel["host_provider"], "claude");
+    assert_eq!(colonel["host_model"], "opus");
+    assert_eq!(colonel["host_effort"], "high");
+    assert_eq!(pickup(&retried, "scribe-lt")["host_model"], "sol");
+    assert_eq!(pickup(&retried, "scribe-lt")["host_effort"], "medium");
+    let launched: Vec<String> = home
+        .ledger()
+        .into_iter()
+        .filter(|line| line.starts_with("start|"))
+        .collect();
+    assert_eq!(launched.len(), 7, "{launched:#?}");
+    for seat in &ORDER[1..] {
+        assert_eq!(home.requests("start", seat).len(), 1, "{seat}");
+    }
+    assert!(home.requests("start", "0-colonel").is_empty());
+    let sessions: std::collections::BTreeSet<String> = retried["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|seat| seat["session_id"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(sessions.len(), 8);
+
+    // A further run changes nothing and starts nobody; staffing shows eight online seats.
+    let again = home.start();
+    assert_eq!(again["online"], 8);
+    assert_eq!(
+        home.ledger()
+            .iter()
+            .filter(|line| line.starts_with("start|"))
+            .count(),
+        7
+    );
+    let staffing = home.open("opening-1", &staffed_plan());
+    assert_eq!(staffing["agent_seats"], 8);
+    assert_eq!(staffing["pending_starts"], 0);
+    for seat in ORDER {
+        assert_eq!(seat_json(&staffing, seat)["start"], "online", "{seat}");
+    }
+    home.assert_no_pointer_or_lock_files();
+}
+
+#[test]
+fn wrong_providers_unavailable_models_and_unverified_sessions_never_claim_an_online_seat() {
+    let home = Home::new();
+    home.open_staffed();
+    home.steer(
+        "orbit-lt.reply",
+        r#"{"session_id":"claude-orbit","provider":"claude","model":"sol","effort":"high"}"#,
+    );
+    home.steer(
+        "formation-lt.reply",
+        r#"{"refused":"model_unavailable","message":"opus is not enabled"}"#,
+    );
+    home.steer(
+        "scribe-lt.reply",
+        r#"{"session_id":"codex-scribe","provider":"codex","model":"terra","effort":"medium"}"#,
+    );
+    home.steer(
+        "canon-lt.reply",
+        r#"{"session_id":"not a session id","provider":"claude","model":"sonnet"}"#,
+    );
+    home.steer(
+        "orbit-sgt-1.reply",
+        &format!(r#"{{"session_id":"{OPENING}","provider":"codex"}}"#),
+    );
+    home.steer("0-maj-architecture.fail", "");
+
+    let report = home.start();
+    for (seat, reason) in [
+        ("orbit-lt", "provider_mismatch"),
+        ("formation-lt", "model_unavailable"),
+        ("scribe-lt", "model_mismatch"),
+        ("canon-lt", "unverified_session"),
+        ("orbit-sgt-1", "session_conflict"),
+    ] {
+        let entry = pickup(&report, seat);
+        assert_eq!(entry["outcome"], "failed", "{seat}: {entry}");
+        assert_eq!(entry["start"], "failed", "{seat}");
+        assert_eq!(entry["reason"], reason, "{seat}");
+        assert_eq!(entry["session_id"], Value::Null, "{seat}");
+        assert!(entry["action"].as_str().unwrap().contains(seat), "{seat}");
+    }
+    for seat in ["orbit-lt", "formation-lt", "scribe-lt"] {
+        let action = pickup(&report, seat)["action"].as_str().unwrap().to_owned();
+        assert!(action.contains("never substitutes"), "{seat}: {action}");
+    }
+    let uncertain = pickup(&report, "0-maj-architecture");
+    assert_eq!(uncertain["outcome"], "uncertain");
+    assert_eq!(uncertain["start"], "starting");
+    assert_eq!(report["online"], 2);
+    assert_eq!(report["failed"], 5);
+    assert_eq!(report["uncertain"], 1);
+    // The colonel keeps its own seat although a host named its session for another one.
+    assert_eq!(pickup(&report, "0-colonel")["session_id"], OPENING);
+    // Formation asked only for the planned models, and no failed seat holds a session.
+    for line in home.requests("start", "formation-lt") {
+        assert!(line.contains("|model=opus|"), "{line}");
+    }
+    let store = HomeStore::open(&home.path()).unwrap();
+    let snapshot = store.read().unwrap();
+    let group = snapshot.group(&GroupId::try_new("g-23").unwrap()).unwrap();
+    for seat in [
+        "orbit-lt",
+        "formation-lt",
+        "scribe-lt",
+        "canon-lt",
+        "orbit-sgt-1",
+    ] {
+        assert_eq!(group.seats().get(seat).unwrap(), None, "{seat}");
+    }
+    drop(group);
+    drop(snapshot);
+
+    // An unverified session can join a failed seat by hand, but the host does not recognize it,
+    // so it never becomes the online occupant.
+    home.join("orbit-lt", "intruder");
+    let rechecked = home.start_as(None, &["--seat", "orbit-lt"]);
+    let entry = pickup(&rechecked, "orbit-lt");
+    assert_eq!(entry["outcome"], "failed");
+    assert_eq!(entry["reason"], "unverified_session");
+    assert_eq!(entry["session_id"], Value::Null);
+    assert_eq!(
+        seat_json(&home.open("opening-1", &staffed_plan()), "orbit-lt")["start"],
+        "joined"
+    );
+
+    // With the host fixed, a retry reconciles the uncertain major by its token before
+    // relaunching it, and starts only the seats that failed.
+    for name in [
+        "orbit-lt.reply",
+        "formation-lt.reply",
+        "scribe-lt.reply",
+        "canon-lt.reply",
+        "orbit-sgt-1.reply",
+    ] {
+        home.unsteer(name);
+    }
+    let before = home.ledger().len();
+    let fixed = home.start_as(None, &["--seat", "0-maj-architecture"]);
+    assert_eq!(pickup(&fixed, "0-maj-architecture")["outcome"], "launched");
+    let tail: Vec<&str> = home.ledger()[before..]
+        .iter()
+        .map(|line| line.split('|').next().unwrap())
+        .map(|op| match op {
+            "status" => "status",
+            "start" => "start",
+            _ => "other",
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .filter(|op| *op != "other")
+        .collect();
+    assert_eq!(tail, ["status", "start"]);
+    let healed = home.start();
+    assert_eq!(healed["online"], 7);
+    // The hand-joined intruder still holds orbit-lt; only a handoff replaces it.
+    assert_eq!(pickup(&healed, "orbit-lt")["outcome"], "failed");
+    for seat in ["formation-lt", "scribe-lt", "canon-lt", "orbit-sgt-1"] {
+        let entry = pickup(&healed, seat);
+        assert_eq!(entry["outcome"], "launched", "{seat}: {entry}");
+        assert_eq!(
+            entry["host_model"],
+            pickup(&healed, seat)["model"],
+            "{seat}"
+        );
+    }
+}
+
+#[test]
+fn an_authenticated_handoff_replaces_the_colonel_and_fences_stale_writers_launches_and_hooks() {
+    let home = Home::new();
+    home.open_staffed();
+    home.steer("codex.rename-unsupported", "");
+    home.steer("0-maj-architecture.headless", "");
+    let opened = home.start();
+    assert_eq!(opened["online"], 8);
+    // Each codex seat's unavailable rename is reported once; the headless major needs no title.
+    let notices = opened["notices"].as_array().unwrap();
+    assert_eq!(notices.len(), 3, "{notices:?}");
+    for seat in ["orbit-lt", "orbit-sgt-1", "scribe-lt"] {
+        assert_eq!(
+            pickup(&opened, seat)["title_state"],
+            "unavailable",
+            "{seat}"
+        );
+        assert!(
+            notices
+                .iter()
+                .any(|notice| notice.as_str().unwrap().contains(seat))
+        );
+    }
+    let major = pickup(&opened, "0-maj-architecture");
+    assert_eq!(major["headless"], true);
+    assert_eq!(major["title"], Value::Null);
+    assert!(home.requests("rename", "0-maj-architecture").is_empty());
+    let colonel = pickup(&opened, "0-colonel");
+    assert_eq!(colonel["title_state"], "renamed");
+    assert_eq!(colonel["title"], "[g-23] 0-colonel: hq");
+
+    // A refreshed brief title keeps exactly one group prefix, and no notice repeats.
+    home.ok(
+        &[
+            "roster",
+            "update",
+            "0-colonel",
+            "--group",
+            "g-23",
+            "--title",
+            "[g-23] [g-23] 0-colonel: orbit, formation, scribe, canon",
+            "--json",
+        ],
+        b"",
+    );
+    let refreshed = home.start();
+    assert_eq!(refreshed["notices"], json!([]));
+    let title = "[g-23] 0-colonel: orbit, formation, scribe, canon";
+    assert_eq!(pickup(&refreshed, "0-colonel")["title"], title);
+    assert_eq!(home.requests("rename", "orbit-lt").len(), 1);
+    let renames = home.requests("rename", "0-colonel");
+    assert_eq!(renames.len(), 2);
+    assert!(
+        renames[1].ends_with(&format!("|title={title}")),
+        "{renames:?}"
+    );
+
+    // Only the seat's own session, the colonel or the general hands a seat off.
+    home.refused_as(
+        Some("codex-orbit-lt-1"),
+        &[
+            "group",
+            "start",
+            "g-23",
+            "--seat",
+            "0-colonel",
+            "--replace",
+            "--generation",
+            "1",
+        ],
+        b"",
+        "handoff_unauthorized",
+    );
+    home.refused_as(
+        Some(OPENING),
+        &[
+            "group",
+            "start",
+            "g-23",
+            "--seat",
+            "0-colonel",
+            "--replace",
+            "--generation",
+            "2",
+        ],
+        b"",
+        "stale_seat_generation",
+    );
+    let replaced = home.start_as(
+        Some(OPENING),
+        &["--seat", "0-colonel", "--replace", "--generation", "1"],
+    );
+    let successor = pickup(&replaced, "0-colonel");
+    assert_eq!(successor["outcome"], "launched");
+    assert_eq!(successor["session_id"], "claude-0-colonel-1");
+    assert_eq!(successor["replaced_session"], OPENING);
+    assert_eq!(successor["generation"], 2);
+    assert_eq!(successor["title"], title);
+    assert_eq!(home.requests("rename", "0-colonel").len(), 3);
+
+    // The replaced session can no longer write, deliver or take the seat back.
+    home.refused_as(
+        Some(OPENING),
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--revision",
+            "1",
+            "--title",
+            "stale",
+            "--json",
+        ],
+        b"",
+        "unauthorized_session",
+    );
+    let out = home.run_as(
+        Some(OPENING),
+        &[
+            "mail", "send", "orbit-lt", "--id", "stale-1", "--body", "hi", "--json",
+        ],
+        b"",
+    );
+    assert!(!out.status.success(), "{out:?}");
+    home.refused_as(
+        Some(OPENING),
+        &["mail", "join", "0-colonel", "--group", "g-23", "--json"],
+        b"",
+        "seat_occupied",
+    );
+    home.ok_as(
+        Some("codex-orbit-lt-1"),
+        &[
+            "mail",
+            "send",
+            "0-colonel",
+            "--id",
+            "after-1",
+            "--body",
+            "status?",
+            "--json",
+        ],
+        b"",
+    );
+    assert!(!home.hook_delivers(OPENING));
+    assert!(home.hook_delivers("claude-0-colonel-1"));
+
+    // The seat and its history remain.
+    let store = HomeStore::open(&home.path()).unwrap();
+    {
+        let snapshot = store.read().unwrap();
+        let group = snapshot.group(&GroupId::try_new("g-23").unwrap()).unwrap();
+        let history = group.seats().history("0-colonel").unwrap();
+        let occupants: Vec<Option<&str>> = history
+            .iter()
+            .map(|entry| entry.session_id.as_ref().map(SessionId::as_str))
+            .collect();
+        assert_eq!(occupants, [Some(OPENING), Some("claude-0-colonel-1")]);
+        assert!(
+            group
+                .roster()
+                .seats()
+                .unwrap()
+                .iter()
+                .any(|seat| seat.name == "0-colonel")
+        );
+    }
+    // A lieutenant handoff by the general keeps the same worktree. Its first launch fails before
+    // any session exists; the retry reconciles that start by its token and relaunches.
+    home.steer("orbit-lt.fail", "");
+    let failed = home.start_as(
+        None,
+        &["--seat", "orbit-lt", "--replace", "--generation", "1"],
+    );
+    assert_eq!(pickup(&failed, "orbit-lt")["outcome"], "uncertain");
+    let stale_token = stored_start(&stored_starts(&home.path()), "orbit-lt")
+        .token
+        .clone()
+        .unwrap();
+    // The next launch reaches the host, which starts a session, and then Formation dies.
+    home.steer("orbit-lt.kill", "");
+    let replace = [
+        "group",
+        "start",
+        "g-23",
+        "--seat",
+        "orbit-lt",
+        "--replace",
+        "--generation",
+        "1",
+    ];
+    let out = home.run(&replace, b"");
+    assert!(!out.status.success(), "{out:?}");
+    // Repeating the handoff reconciles the interrupted launch instead of starting another.
+    let lieutenant = home.start_as(
+        None,
+        &["--seat", "orbit-lt", "--replace", "--generation", "1"],
+    );
+    let entry = pickup(&lieutenant, "orbit-lt");
+    assert_eq!(entry["outcome"], "reconciled");
+    assert_eq!(entry["session_id"], "codex-orbit-lt-3");
+    assert_eq!(entry["replaced_session"], "codex-orbit-lt-1");
+    assert_eq!(entry["generation"], 2);
+    let launches = home.requests("start", "orbit-lt");
+    assert_eq!(launches.len(), 3, "{launches:#?}");
+    for line in launches {
+        assert!(line.contains("|workspace=orbit|"), "{line}");
+    }
+    // A late reply to the superseded first launch cannot take the seat from the successor.
+    let id = GroupId::try_new("g-23").unwrap();
+    let late = SessionId::try_new("codex-orbit-lt-9").unwrap();
+    let error = store
+        .write_group(&id, |tx| {
+            tx.confirm_start(&ConfirmSeatStart {
+                seat: "orbit-lt",
+                token: &stale_token,
+                session: &late,
+                provider: "codex",
+                model: Some("sol"),
+                effort: Some("high"),
+                headless: false,
+                at: 0,
+            })
+        })
+        .unwrap_err();
+    assert_eq!(error.code(), "stale_seat_start");
+    {
+        let snapshot = store.read().unwrap();
+        let group = snapshot.group(&id).unwrap();
+        let seat = group.seats().get("orbit-lt").unwrap().unwrap();
+        let holder = seat.session_id.as_ref().map(SessionId::as_str);
+        assert_eq!(holder, Some("codex-orbit-lt-3"));
+        assert_eq!(seat.generation, 2);
+    }
+    home.refused_as(
+        Some("codex-orbit-lt-1"),
+        &["mail", "join", "orbit-lt", "--group", "g-23", "--json"],
+        b"",
+        "seat_occupied",
+    );
+    assert!(!home.hook_delivers("codex-orbit-lt-1"));
+    home.assert_no_pointer_or_lock_files();
+}
+
+#[test]
+fn pickup_and_replacement_read_identity_and_generation_from_the_database_not_from_paths() {
+    let home = Home::new();
+    home.open_staffed();
+    home.start();
+    home.assert_no_pointer_or_lock_files();
+    // Decoy seat folders and a session pointer name an intruder as the colonel.
+    let seats = home
+        .path()
+        .join("groups")
+        .join("g-23")
+        .join("seats")
+        .join("0-colonel");
+    std::fs::create_dir_all(&seats).unwrap();
+    std::fs::write(seats.join("session"), "intruder\n").unwrap();
+    std::fs::write(seats.join("generation"), "7\n").unwrap();
+    let pointers = home.path().join("sessions");
+    std::fs::create_dir_all(&pointers).unwrap();
+    std::fs::set_permissions(&pointers, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(pointers.join("intruder"), "g-23\n").unwrap();
+    std::fs::set_permissions(
+        pointers.join("intruder"),
+        std::fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+
+    home.refused_as(
+        Some("intruder"),
+        &[
+            "group",
+            "start",
+            "g-23",
+            "--seat",
+            "0-colonel",
+            "--replace",
+            "--generation",
+            "7",
+        ],
+        b"",
+        "unauthorized_session",
+    );
+    home.refused_as(
+        Some("intruder"),
+        &["mail", "join", "0-colonel", "--group", "g-23", "--json"],
+        b"",
+        "seat_occupied",
+    );
+    let report = home.start_as(Some(OPENING), &["--seat", "0-colonel"]);
+    assert_eq!(pickup(&report, "0-colonel")["outcome"], "online");
+    assert_eq!(pickup(&report, "0-colonel")["generation"], 1);
+    // With the decoys removed the replacement still needs nothing on disk.
+    std::fs::remove_dir_all(home.path().join("groups")).unwrap();
+    std::fs::remove_dir_all(&pointers).unwrap();
+    let replaced = home.start_as(
+        Some(OPENING),
+        &["--seat", "0-colonel", "--replace", "--generation", "1"],
+    );
+    assert_eq!(pickup(&replaced, "0-colonel")["generation"], 2);
+    home.assert_no_pointer_or_lock_files();
 }

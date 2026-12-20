@@ -4,6 +4,7 @@ pub mod catalog;
 mod group;
 pub(crate) mod keeper;
 mod lifecycle;
+mod pickup;
 pub mod plan;
 mod rule;
 mod seat;
@@ -29,6 +30,9 @@ pub use group::{
     GroupUnlistedSeat, GroupView, GroupViewSeat, UnitMember,
 };
 pub use lifecycle::{Close, Listing, Room, SeatCounts, Status, Unreadable};
+pub use pickup::{
+    HOST_PROGRAM_PREFIX, HostOutput, HostPort, PickupOutcome, SeatPickup, StartReport, StartRequest,
+};
 pub use plan::{
     ExpandedPlan, ExpandedPrivate, ExpandedSeat, ExpandedUnit, PlanError, decode_plan,
     validate_plan,
@@ -73,6 +77,8 @@ pub enum Command {
     ApplyGroupPlan(ApplyRequest),
     /// Change a group's title, or suspend or resume it.
     UpdateGroup(UpdateRequest),
+    /// Start, reconcile or replace planned seats through the host adapter.
+    StartSeats(StartRequest),
     /// Add one individual seat with a stable seat ID to a versioned group (v2).
     AddSeat(AddSeatRequest),
     /// List individual seats in one group or across all versioned groups (v2).
@@ -121,6 +127,8 @@ pub enum Outcome {
     PlanApplied(Box<PlanApplication>),
     /// A committed title or lifecycle change.
     GroupChanged(GroupChangeReport),
+    /// Seats started, reconciled or replaced through the host adapter.
+    Started(Box<StartReport>),
     /// Individual seats matching a v2 roster list query.
     SeatListed(SeatListing),
     /// One seat and its live brief.
@@ -205,6 +213,7 @@ impl App for Roster {
             | Command::OpenGroup(_)
             | Command::ApplyGroupPlan(_)
             | Command::UpdateGroup(_)
+            | Command::StartSeats(_)
             | Command::AddSeat(_)
             | Command::ListSeats(_)
             | Command::ShowSeat(_)
@@ -232,6 +241,7 @@ impl App for Roster {
             | Command::OpenGroup(_)
             | Command::ApplyGroupPlan(_)
             | Command::UpdateGroup(_)
+            | Command::StartSeats(_)
             | Command::AddSeat(_)
             | Command::ListSeats(_)
             | Command::ShowSeat(_)
@@ -269,6 +279,9 @@ impl App for Roster {
                 .map(|application| Outcome::PlanApplied(Box::new(application))),
             Command::UpdateGroup(request) => {
                 staffing::update(ctx, request).map(Outcome::GroupChanged)
+            }
+            Command::StartSeats(request) => {
+                pickup::start(ctx, request).map(|report| Outcome::Started(Box::new(report)))
             }
             Command::AddSeat(request) => {
                 seat::add(ctx, request).map(|mutation| Outcome::SeatMutated(Box::new(mutation)))
