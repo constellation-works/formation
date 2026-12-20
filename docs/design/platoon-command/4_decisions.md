@@ -144,11 +144,16 @@ an unverified session claim a seat.
 `formation group start` runs one adapter per provider family,
 `formation-host-<provider>` on `PATH`, for `start`, `status` and `rename`.
 Persist a fresh start token and the expected occupant generation before each
-request and run the adapter outside any database lock. Bind a seat only from a
-reply whose session ID is valid and free and whose provider, model and effort
-match the plan, together with the session route, generation and verified
-identity in one transaction. Reconcile a `starting` seat by its token, and a
-hand-joined seat by its session ID, before launching. A missing adapter leaves
+`start` request (and before a `status` check of a hand-joined seat), reuse the
+persisted token when retrying `status` on a `starting` seat, send `--session`
+and `--title` with no start token for `rename`, and run every adapter call
+outside any database lock. Bind a seat only from a reply whose session ID is
+valid and free and whose provider, model and effort match the plan, together
+with the session route, generation and verified identity in one transaction.
+Reconcile a `starting` seat by its token, and a hand-joined seat by its
+session ID, before launching; an unrecognized hand-joined session reports
+`outcome: failed` (`reason: unverified_session`) and persists a `failed` start
+while the separate staffing view stays `joined`. A missing adapter leaves
 a pending manual start. A replacement is an authenticated handoff by the seat's
 own session, the colonel or the general at the observed generation; a joined
 or stale session cannot take an online seat back. Rename online chats to the

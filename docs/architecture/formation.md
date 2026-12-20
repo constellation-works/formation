@@ -96,5 +96,5 @@ Per-command modules render tables and JSON payloads for each subject, including 
 | Entry point | File | Role |
 | --- | --- | --- |
 | `main` | `main.rs` | Captures `formation_core::Env::from_process()` and returns the `ExitCode` from `formation::run` |
-| `formation::run` | `lib.rs` | Parses `cli::Cli`, routes `hook` usage errors, starts logging for non-hook commands, attaches terminal status, snapshots wake/update child environments and `current_exe`, and calls `command::dispatch` |
+| `formation::run` | `lib.rs` | Parses `cli::Cli`, routes `hook` usage errors, starts logging for non-hook commands, attaches terminal status, snapshots wake, update and host adapter child environments and `current_exe`, and calls `command::dispatch` |
 | `command::dispatch` | `command/mod.rs` | Routes each `Command` variant to its `command::*` handler |
