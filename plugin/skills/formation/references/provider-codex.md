@@ -1,5 +1,7 @@
 # Codex staffing and lifecycle
 
+For a version 2 group, use [host pickup and title](platoon-command.md#host-pickup-and-title) and read the stored seat binding before confirming pickup. Legacy room joins below use the room workflow.
+
 Keep the chief, aide and captains in the existing user-owned desktop chats the admiral assigned. A headless captain or aide is possible when the admiral requests one. A collaboration subagent is a child of its spawning session. Record which type each seat actually is. Creating a new sidebar chat requires the admiral’s explicit request for a new chat. A missing desktop seat stays unstaffed until bound or explicitly created.
 
 Resolve each seat’s model and reasoning effort from the admiral’s order (keyed by role), then the house line-up, then the Codex example line-up below. Nothing refuses, renames or ranks a seat because of its model. If the host cannot give the named model or effort, or no model is resolved for the seat, report the gap before staffing the seat and substitute nothing.

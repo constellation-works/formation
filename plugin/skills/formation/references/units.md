@@ -1,5 +1,7 @@
 # Units and ranks
 
+Read [platoon command](platoon-command.md) for the version 2 battalion, company, platoon and squad hierarchy. Use the following lineups for legacy rooms.
+
 | Order | Workspace seats | Who watches |
 | --- | --- | --- |
 | solo | Captain | The seat's live shift or an active resident, otherwise captain on its own wakes |

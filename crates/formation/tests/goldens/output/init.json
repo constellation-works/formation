@@ -64,6 +64,10 @@
           "status": "created"
         },
         {
+          "path": "<home>/.claude/skills/formation/references/platoon-command.md",
+          "status": "created"
+        },
+        {
           "path": "<home>/.claude/skills/formation/references/proactive.md",
           "status": "created"
         },
@@ -191,6 +195,10 @@
           "status": "created"
         },
         {
+          "path": "<home>/.agents/skills/formation/references/platoon-command.md",
+          "status": "created"
+        },
+        {
           "path": "<home>/.agents/skills/formation/references/proactive.md",
           "status": "created"
         },
@@ -315,6 +323,10 @@
         },
         {
           "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/mail.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/platoon-command.md",
           "status": "created"
         },
         {

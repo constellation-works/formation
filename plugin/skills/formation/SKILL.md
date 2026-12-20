@@ -5,9 +5,15 @@ description: Coordinates Claude, Codex or Antigravity sessions in a Formation sh
 
 # Formation
 
-Formation staffs a working shift of AI sessions by rank and workspace and coordinates them with local seat mail and shared watches. The session receiving the admiral’s formation order is chief (with divisions named in the order, the opening chief, beside one peer chief per division: [units](references/units.md#divisions)); a shift has one aide, one captain per named workspace and optional specialists or advisors. A request to inspect a roster or an inbox runs only that operation.
+Formation staffs groups of AI sessions and coordinates them with seat mail and shared watches. A request to inspect a roster or an inbox runs only that operation.
 
 For a request solely about previously recorded group sessions, select the Scribe skill directly.
+
+For an order that explicitly opts into CLI version 2, or activity in an already selected version 2 group, follow [platoon command](references/platoon-command.md) for the complete group workflow, including authority and first turns. One colonel owns the group. Resolve an ambiguous target before writing.
+
+## Legacy rooms
+
+Use the following routing and first-turn workflow for legacy rooms. The opening session is chief. Apply the [division rules](references/units.md#divisions) when the order names divisions.
 
 1. If your first message is `formation seat <seat> <room>`, run `formation card show <seat> --room <room>` and take its output as your seat card. From there (or if you received a printed seat card directly), open the role file named on it (`references/role-<role>.md`) and follow its **First turn**; skip steps 2–5 below.
 2. Parse the order using [units and ranks](references/units.md), then read [Role: chief](references/role-chief.md), [startup](references/start.md) and [authority](references/authority.md). When the instruction file of the checkout the chief runs in names a Formation house file, read it after this skill. For an existing shift, resolve seats from its roster record.
@@ -17,7 +23,7 @@ For a request solely about previously recorded group sessions, select the Scribe
 
 The admiral talks to the chief, aide and captains. Keep one attention owner per workspace, one writer per file set and one active reader lease per room (with standby readers). Resolve Orbit through MCP first. Use the owner’s CLI over SSH only when the operation or host is unavailable through MCP. Respect a capability refusal on either route.
 
-**Request routing:** Settle a decision only when `formation grant check` confirms your effective authority and limit (`--settle` bypasses routing only under that verified authority). Route every remaining ask through `formation request open` following the [tested request routing table](https://github.com/constellation-works/formation/blob/agent-main/docs/design/delegated-authority/2_design.md#request-routing-table):
+**Legacy request routing:** Settle a decision only when `formation grant check` confirms your effective authority and limit (`--settle` bypasses routing only under that verified authority). Route every remaining ask through `formation request open` following the [tested request routing table](https://github.com/constellation-works/formation/blob/agent-main/docs/design/delegated-authority/2_design.md#request-routing-table):
 - Unit subordinates route via `reports_to` to their captain; captains, advisors and aides route to their assigned chief (`reports_to`, or the sole chief in a one-chief room), even for admiral-reserved decisions.
 - A chief settles under verified grants, optionally seeks advisor advice (`request advise`, leaving the holder unchanged), passes unresolved requests up through any parent chief (`request pass`), and only a top chief with no parent brings them to the admiral.
 - Answer the admiral’s direct questions in your chat without adding new approval prompts or repeating pending asks (cite the open request ID unless the admiral explicitly redirects that ask, or a host-confirmed act requires confirmation in the performing seat’s chat).
@@ -31,6 +37,7 @@ A role names a duty and binds no model; nothing refuses, renames or ranks a seat
 
 ## Bundled files
 
+- Open [platoon command](references/platoon-command.md) for an explicit version 2 group and its database-backed seat workflow.
 - Open [Role: chief](references/role-chief.md) when you are `0-chief` starting or running a shift.
 - Open [Role: advisor](references/role-advisor.md) when your card names `advisor` or the admiral opens you as `0-advisor-<n>`.
 - Open [Role: aide](references/role-aide.md) when your card names `aide` (`0-aide`).

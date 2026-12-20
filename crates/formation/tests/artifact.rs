@@ -470,6 +470,7 @@ fn cross_group_access_denial_successor_citation_and_real_seat_checks() {
         b"",
     );
     let handoff_id = handoff_added["artifact_id"].as_str().unwrap().to_owned();
+    std::fs::remove_file(&handoff_file).unwrap();
 
     let restricted_added = home.ok_v2(
         Some("sess-23"),
@@ -569,6 +570,7 @@ fn cross_group_access_denial_successor_citation_and_real_seat_checks() {
     );
     assert_eq!(succ_show["verified"], true);
     assert_eq!(succ_show["successor_scope"], true);
+    assert_eq!(succ_show["attribution"]["seat_id"], "orbit-sgt-1");
     assert!(!home.path().join("groups").join("g-24").exists());
 
     // Successor citation refuses group_private, restricted_reference, and same-group targets.

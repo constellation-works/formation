@@ -1,5 +1,7 @@
 # Start the shift
 
+[Platoon command](platoon-command.md) covers version 2.
+
 1. Read the admiral’s unit/workspace pairs and named specialists, and establish context:
    - If the checkout's instruction file names a Formation house file, read it after this skill (order: admiral's current words, house file, skill defaults; it grants no new authority).
    - Resolve each seat’s model and effort in order, first match wins: (1) the admiral’s words in the order (keyed by role, e.g. `duo scribe (captain <model>:<effort>, sergeant <model>:<effort>)`; a bare model list no longer selects ranks), (2) the house file’s line-up for that role, (3) the skill’s example line-up for that seat’s host ([unit definitions](../assets/units.yaml), [Claude](provider-claude.md), [Codex](provider-codex.md)).

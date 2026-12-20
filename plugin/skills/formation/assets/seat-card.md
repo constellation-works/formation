@@ -1,5 +1,14 @@
 # Seat card
 
+## Version 2 brief
+
+In an explicitly selected version 2 group, read the approved assignment from
+`formation --cli-version 2 roster show <seat> --group <group> --json` and its pinned phase instructions from `formation --cli-version 2 duty show <seat> --assigned --group <group> --json`. Read `status --group <group>` with the same CLI version for pickup and command load.
+Confirm the current session and generation from the group records. Keep the `[<group>] <seat>: <scope>` title prefix once. Carry the task ID, reporting parent, role, scoped authority and first action in the brief.
+Keep disposable files in workspace `tmp/` and cite saved evidence as `GROUP/ARTIFACT` after verification. See [platoon command](../references/platoon-command.md) for host and close procedures.
+
+## Legacy room card
+
 A seat prints its card from the room with `formation card show <seat> --room <room>` instead of receiving a pasted block. After the version 3 roster is applied, the parent (`0-chief` or `<ws>-0-capt`) files the seat's written lines with `formation card set <seat> --room <room>` and starts the session with the one-line seat message:
 
 ```text

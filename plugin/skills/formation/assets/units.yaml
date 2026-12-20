@@ -2,6 +2,18 @@
 # Example line-ups (used when neither the order nor the house file names a model) live in line_up_example below and references/provider-*.md.
 talks_to_admiral: [chief, aide, captain]
 
+platoon_command:
+  cli_version: 2
+  general: human operator for the army group
+  colonel: one opening seat named 0-colonel for the only battalion
+  major: optional advisor reporting directly to the colonel
+  captain: optional company commander with one to five platoons
+  lieutenant: one repository and one provider family per platoon
+  sergeant: one squad for a bounded feature or worktree
+  private: up to two concurrent seatless helpers per sergeant within the platoon provider
+  attack: lieutenant and an initial squad if the plan leaves that squad implicit
+  defend: lieutenant with squads added only when needed
+
 once:                        # staffed once, whatever the units
   chief:
     name: 0-chief            # the session the admiral opens
