@@ -490,6 +490,7 @@ fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_import;
          DROP TABLE group_mode;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
          ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
@@ -618,6 +619,7 @@ fn upgrade_v3_home_database_enables_artifacts_without_modifying_existing_groups(
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_import;
          DROP TABLE group_mode;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
          ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
@@ -730,6 +732,7 @@ fn upgrade_v4_home_database_adds_staffing_without_modifying_existing_groups()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_import;
          DROP TABLE group_mode;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
          ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
@@ -863,6 +866,7 @@ fn upgrade_v5_home_database_adds_roster_unit_without_modifying_existing_groups()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_import;
          DROP TABLE group_mode;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
          ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
@@ -970,6 +974,7 @@ fn upgrade_v6_home_database_adds_host_pickup_to_existing_starts()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_import;
          DROP TABLE group_mode;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
          ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
@@ -1093,6 +1098,7 @@ fn upgrade_v7_home_database_adds_units_and_privates() -> Result<(), Box<dyn std:
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_import;
          DROP TABLE group_mode;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
          ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
@@ -1237,6 +1243,7 @@ fn upgrade_v8_home_database_adds_pickup_assignment_fence() -> Result<(), Box<dyn
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_import;
          DROP TABLE group_mode;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
          ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
@@ -1358,6 +1365,7 @@ fn upgrade_v9_home_database_persists_pickup_replacement_intent()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_import;
          DROP TABLE group_mode;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
          INSERT INTO group_record(
@@ -1508,6 +1516,7 @@ fn upgrade_v9_home_database_protects_pending_replacement_against_incumbent()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_import;
          DROP TABLE group_mode;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
          INSERT INTO group_record(
