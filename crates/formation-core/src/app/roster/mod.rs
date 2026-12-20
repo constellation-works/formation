@@ -3,6 +3,7 @@
 pub mod catalog;
 mod close;
 mod group;
+mod import;
 pub(crate) mod keeper;
 mod lifecycle;
 mod pickup;
@@ -33,6 +34,7 @@ pub use group::{
     DeployedUnit, DeployedUnitListing, GroupListing, GroupSource, GroupStatus, GroupSummary,
     GroupUnlistedSeat, GroupView, GroupViewSeat, UnitMember,
 };
+pub use import::{ImportOutcome, ImportRequest};
 pub use lifecycle::{Close, Listing, Room, SeatCounts, Status, Unreadable};
 pub use pickup::{
     HOST_PROGRAM_PREFIX, HostOutput, HostPort, PickupOutcome, SeatPickup, StartReport, StartRequest,
@@ -80,6 +82,8 @@ pub enum Command {
     ListGroups(Option<GroupStatus>),
     /// Show one group or historical room read-only without joining or writing events.
     ShowGroup,
+    /// Preview or confirm import of one quiescent historical room.
+    ImportGroup(ImportRequest),
     /// List deployed unit instances derived from the selected group's roster workspaces.
     ListDeployedUnits,
     /// Show one deployed unit instance derived from the selected group's roster workspaces.
@@ -158,6 +162,8 @@ pub enum Outcome {
     GroupChanged(GroupChangeReport),
     /// The single final archive of a versioned group.
     GroupClosed(ClosedGroup),
+    /// Preview or committed manifest of a historical import.
+    GroupImported(ImportOutcome),
     /// Seats started, reconciled or replaced through the host adapter.
     Started(Box<StartReport>),
     /// Individual seats matching a v2 roster list query.
@@ -238,6 +244,7 @@ impl App for Roster {
             | Command::ListUnits
             | Command::ShowUnit(_)
             | Command::ListGroups(_)
+            | Command::ImportGroup(_)
             | Command::ShowGroup
             | Command::ListDeployedUnits
             | Command::ShowDeployedUnit(_)
@@ -271,6 +278,7 @@ impl App for Roster {
             | Command::ListUnits
             | Command::ShowUnit(_)
             | Command::ListGroups(_)
+            | Command::ImportGroup(_)
             | Command::ShowGroup
             | Command::ListDeployedUnits
             | Command::ShowDeployedUnit(_)
@@ -307,6 +315,7 @@ impl App for Roster {
             Command::ShowUnit(name) => show_unit(&name).map(Outcome::Unit),
             Command::ListGroups(status) => group::list(ctx, status).map(Outcome::Groups),
             Command::CloseGroup(request) => close::run(ctx, request).map(Outcome::GroupClosed),
+            Command::ImportGroup(request) => import::run(ctx, request).map(Outcome::GroupImported),
             Command::ShowGroup => group::show(ctx).map(|view| Outcome::Group(Box::new(view))),
             Command::ListDeployedUnits => {
                 group::list_deployed_units(ctx).map(Outcome::DeployedUnits)

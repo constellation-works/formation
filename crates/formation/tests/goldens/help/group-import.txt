@@ -1,0 +1,20 @@
+Preview or explicitly import a closed legacy room
+
+Usage: formation group import [OPTIONS] <ROOM>
+
+Arguments:
+  <ROOM>  Closed room name under rooms/
+
+Options:
+      --confirm                    Publish a previewed import
+      --fingerprint <FINGERPRINT>  Fingerprint returned by preview
+      --evidence <RELATIVE_FILE>   Explicitly select a relative legacy file to publish as evidence
+      --json                       Print the result as JSON
+      --cli-version <VERSION>      CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>          Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                       Print help
+
+Preview a closed room under the Formation home's rooms/ directory, including committed
+database rows and legacy files. To publish its history, repeat with --confirm and
+the exact --fingerprint from preview. Repeat --evidence only for selected relative
+files to preserve as historical artifacts. The source and its backup remain in place.

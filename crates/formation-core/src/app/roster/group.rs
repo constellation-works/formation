@@ -10,7 +10,7 @@ use formation_store::contract::{
     ADMIRAL, GroupLifecycle, GroupRecord, GroupSeatState, GroupUnitPrivateRecord, GroupUnitRecord,
     Mailbox, PrivateStatus, StoreFormat, rfc3339,
 };
-use formation_store::{GroupId, HomeSnapshot, RosterSeat, Snapshot, Store};
+use formation_store::{GroupId, HomeSnapshot, HomeStore, RosterSeat, Snapshot, Store};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -377,9 +377,8 @@ struct LoadedGroup {
 /// List groups from the per-home `formation.sqlite3` index and unimported compat rooms.
 pub(super) fn list(ctx: &Ctx<'_>, filter: Option<GroupStatus>) -> Result<GroupListing, Error> {
     let now = (ctx.clock)().unix_timestamp();
-    let home = composition::open_existing_home_store(ctx.env)?
-        .map(|store| store.read_compat())
-        .transpose()?;
+    let store = composition::open_existing_home_store(ctx.env)?;
+    let home = store.as_ref().map(HomeStore::read_compat).transpose()?;
     let home_records = match &home {
         Some(snapshot) => snapshot.groups().list()?,
         None => Vec::new(),
@@ -389,7 +388,17 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: Option<GroupStatus>) -> Result<GroupLi
         .map(|record| (record.id.as_str(), record))
         .collect();
 
-    let (compat, unreadable) = scan_compat_rooms(ctx.env)?;
+    let (mut compat, unreadable) = scan_compat_rooms(ctx.env)?;
+    let mut imports = BTreeMap::new();
+    if let (Some(store), Some(snapshot)) = (&store, &home) {
+        for record in &home_records {
+            if let Some(manifest) = snapshot.import_manifest(&record.id)? {
+                let archive = imported_entry(store, manifest)?;
+                compat.retain(|entry| entry.dir_name != archive.dir_name);
+                imports.insert(record.id.as_str(), archive);
+            }
+        }
+    }
     let (deduped_compat, mut conflicts) = partition_compat(&home_by_id, compat);
 
     if let Some(conflict) = conflicts.pop() {
@@ -399,7 +408,11 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: Option<GroupStatus>) -> Result<GroupLi
     let mut entries = Vec::new();
     if let Some(snapshot) = &home {
         for record in &home_records {
-            let summary = summarize_home_group(snapshot, record, now)?;
+            let summary = if let Some(archive) = imports.get(record.id.as_str()) {
+                summarize_compat(archive, now)?
+            } else {
+                summarize_home_group(snapshot, record, now)?
+            };
             if filter.is_none_or(|status| summary.1.status == status) {
                 entries.push(summary);
             }
@@ -486,10 +499,38 @@ fn load_path_group(path: &Path, now: i64) -> Result<LoadedGroup, Error> {
     load_legacy_snapshot(&snapshot, id, source, record, now)
 }
 
+fn imported_entry(
+    store: &HomeStore,
+    manifest: formation_store::contract::import::ImportManifest,
+) -> Result<CompatEntry, Error> {
+    let snapshot = store.imported_room(&manifest)?;
+    let format = snapshot.group().store_format()?;
+    Ok(CompatEntry {
+        dir_name: manifest.source.room,
+        logical_id: manifest.source.group.to_string(),
+        format,
+        snapshot,
+    })
+}
+
+fn load_imported(entry: CompatEntry, now: i64) -> Result<LoadedGroup, Error> {
+    match entry.format {
+        StoreFormat::LegacyRoom { closed, .. } => load_legacy_snapshot(
+            &entry.snapshot,
+            entry.logical_id,
+            GroupSource::LegacyRoom,
+            closed,
+            now,
+        ),
+        StoreFormat::VersionedGroup(record) => {
+            load_singleton_snapshot(&entry.snapshot, *record, now)
+        }
+    }
+}
+
 fn load_named_group(env: &crate::Env, target: &str, now: i64) -> Result<LoadedGroup, Error> {
-    let home = composition::open_existing_home_store(env)?
-        .map(|store| store.read_compat())
-        .transpose()?;
+    let store = composition::open_existing_home_store(env)?;
+    let home = store.as_ref().map(HomeStore::read_compat).transpose()?;
     let home_record = match &home {
         Some(snapshot) => {
             let group_id = GroupId::try_new(target.to_owned()).ok();
@@ -500,6 +541,17 @@ fn load_named_group(env: &crate::Env, target: &str, now: i64) -> Result<LoadedGr
         }
         None => None,
     };
+
+    if let (Some(store), Some(snapshot)) = (&store, &home) {
+        let archive = if let Some(record) = &home_record {
+            snapshot.import_manifest(&record.id)?
+        } else {
+            snapshot.import_manifest_for_room(target)?
+        };
+        if let Some(manifest) = archive {
+            return load_imported(imported_entry(store, manifest)?, now);
+        }
+    }
 
     let (compat, unreadable) = scan_compat_rooms(env)?;
     let mut matching_compat = Vec::new();

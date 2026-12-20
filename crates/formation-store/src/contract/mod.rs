@@ -7,6 +7,7 @@ pub mod duty;
 mod grant;
 mod group;
 mod home;
+pub mod import;
 mod message;
 mod request;
 pub mod roster;

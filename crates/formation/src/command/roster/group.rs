@@ -3,8 +3,8 @@
 use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 use formation_core::Env;
 use formation_core::app::roster::{
-    self, ApplyRequest, CloseRequest, Command, GroupStatus, OpenRequest, StartRequest,
-    UpdateChange, UpdateRequest,
+    self, ApplyRequest, CloseRequest, Command, GroupStatus, ImportRequest, OpenRequest,
+    StartRequest, UpdateChange, UpdateRequest,
 };
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -42,6 +42,8 @@ enum Action {
     Start(Start),
     /// Verify and archive a suspended group at a confirmed revision.
     Close(Close),
+    /// Preview or explicitly import a closed legacy room.
+    Import(Import),
 }
 
 #[derive(Args)]
@@ -278,6 +280,29 @@ struct Close {
     json: bool,
 }
 
+#[derive(Args)]
+#[command(after_help = "\
+Preview a closed room under the Formation home's rooms/ directory, including committed
+database rows and legacy files. To publish its history, repeat with --confirm and
+the exact --fingerprint from preview. Repeat --evidence only for selected relative
+files to preserve as historical artifacts. The source and its backup remain in place.")]
+struct Import {
+    /// Closed room name under rooms/.
+    room: String,
+    /// Publish a previewed import.
+    #[arg(long, requires = "fingerprint")]
+    confirm: bool,
+    /// Fingerprint returned by preview.
+    #[arg(long, requires = "confirm")]
+    fingerprint: Option<String>,
+    /// Explicitly select a relative legacy file to publish as evidence.
+    #[arg(long, requires = "confirm", value_name = "RELATIVE_FILE")]
+    evidence: Vec<String>,
+    /// Print the result as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
 pub(crate) fn run(
     env: &Env,
     global: &GlobalOptions,
@@ -363,6 +388,21 @@ pub(crate) fn run(
                     inventory: args.inventory,
                     incomplete: args.incomplete,
                     host: Box::new(HostFence),
+                }),
+                mode,
+            )
+        }
+        Action::Import(args) => {
+            let mode = output::resolve_mode(args.json);
+            if global.group.is_some() {
+                return contract::reject_group_for_command("group import", mode);
+            }
+            exec(
+                env,
+                Command::ImportGroup(ImportRequest {
+                    room: args.room,
+                    fingerprint: args.fingerprint,
+                    evidence: args.evidence,
                 }),
                 mode,
             )

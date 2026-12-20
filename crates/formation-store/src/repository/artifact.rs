@@ -444,7 +444,11 @@ pub(crate) fn backup_home(
     let backup_snap = backup_store.read()?;
     let info = backup_snap.info()?;
     let ready_artifacts = backup_snap.artifacts().list_ready()?;
+    let imports = super::import::manifests(&backup_snap)?;
     drop(backup_snap);
+    for archive in &imports {
+        super::import::copy_recovery(home_store.root(), destination, archive)?;
+    }
 
     // Hash the backed-up SQLite file after closing all connections to it.
     let db_bytes =
@@ -529,6 +533,7 @@ pub(crate) fn backup_home(
             sha256: db_sha256,
         },
         artifacts: manifest_artifacts,
+        imports,
     };
     let manifest_bytes = serde_json::to_vec_pretty(&manifest).map_err(Failure::ArtifactEncode)?;
     let manifest_path = destination.join(BACKUP_MANIFEST_FILENAME);
@@ -603,6 +608,15 @@ pub(crate) fn restore_home(
     }
     let db_ready = backup_snap.artifacts().list_ready()?;
     let group_count = backup_snap.groups().list()?.len();
+    if super::import::manifests(&backup_snap)? != manifest.imports {
+        return Err(Failure::BackupCorrupt(
+            "imported histories in the database do not match the backup manifest".to_owned(),
+        )
+        .into());
+    }
+    for archive in &manifest.imports {
+        super::import::verify_backup(backup_dir, archive)?;
+    }
     drop(backup_snap);
 
     let verified_files = verify_manifest_against_backup_files(backup_dir, &manifest, &db_ready)?;
@@ -632,6 +646,10 @@ pub(crate) fn restore_home(
         } else {
             verified_restricted_references += 1;
         }
+    }
+
+    for archive in &manifest.imports {
+        super::import::copy_recovery(backup_dir, destination, archive)?;
     }
 
     // Run SQLite integrity check and verify every restored artifact via the public store path.
@@ -2190,4 +2208,121 @@ fn u64_to_sql_positive(value: u64) -> Result<i64, Error> {
     }
     i64::try_from(value)
         .map_err(|_| Failure::ArtifactInvalidInput("integer value exceeds storage range").into())
+}
+
+/// Publish bytes for a historical import with deterministic, retryable identity. The
+/// record stays invisible until the import transaction inserts it with its group.
+pub(super) fn prepare_import_file(
+    root: &Path,
+    group_id: &GroupId,
+    source_room: &str,
+    relative: &str,
+    seat: Option<&str>,
+    source: &Path,
+    at: i64,
+) -> Result<ArtifactRecord, Error> {
+    let attribution = ArtifactAuthorRequest::HistoricalImport {
+        source_room,
+        source_path: relative,
+        source_seat: seat,
+    };
+    let visibility = ArtifactVisibility::Handoff;
+    let source = ArtifactSource::File {
+        path: source,
+        file_name: None,
+        max_bytes: None,
+    };
+    let prepared = prepare_source(source, visibility)?;
+    let identity = sha256_hex(
+        format!(
+            "{source_room}/{relative}/{}",
+            prepared.sha256.as_deref().unwrap_or_default()
+        )
+        .as_bytes(),
+    );
+    let operation_id = ArtifactOperationId::try_new(format!("import-{identity}"))
+        .map_err(|_| Failure::ArtifactInvalidInput("invalid import operation identity"))?;
+    let request = SaveArtifact {
+        group_id,
+        operation_id: &operation_id,
+        source,
+        attribution,
+        visibility,
+        task_ref: None,
+        group_revision: None,
+        at,
+    };
+    validate_save_request(&request)?;
+    let artifact_id = ArtifactId::try_new(format!("art-{identity}"))
+        .map_err(|_| Failure::ArtifactInvalidInput("invalid historical artifact identity"))?;
+    let directory = ensure_private_artifact_dir(root, group_id, &artifact_id)?;
+    let destination = directory.join(prepared.file_name.as_str());
+    if !cw_fs::inspect_file(&destination).map_err(Failure::from)? {
+        default_publish_file(
+            &destination,
+            prepared
+                .bytes
+                .as_deref()
+                .ok_or(Failure::ArtifactInvalidInput(
+                    "historical artifact must have file bytes",
+                ))?,
+        )?;
+    }
+    let record = ArtifactRecord {
+        group_id: group_id.clone(),
+        artifact_id,
+        operation_id,
+        status: ArtifactStatus::Ready,
+        file_name: prepared.file_name,
+        original_name: prepared.original_name,
+        attribution: to_owned_attribution(attribution),
+        visibility,
+        opaque_ref: None,
+        byte_size: prepared.byte_size,
+        sha256: prepared.sha256,
+        task_ref: None,
+        group_revision: None,
+        created_at: at,
+        published_at: Some(at),
+        last_error: None,
+    };
+    verify_record_integrity(root, &record, prepared.max_bytes)?;
+    Ok(record)
+}
+
+pub(super) fn insert_imported_file(
+    conn: &Connection,
+    record: &ArtifactRecord,
+) -> Result<(), Error> {
+    let ArtifactAttribution::HistoricalImport {
+        source_room,
+        source_path,
+        source_seat,
+    } = &record.attribution
+    else {
+        return Err(Failure::ArtifactInvalidInput("historical provenance required").into());
+    };
+    conn.execute(
+        "INSERT INTO group_artifact(group_id, artifact_id, operation_id, status, file_name,
+            original_name, source_kind, import_source_room, import_source_path,
+            import_source_seat, visibility, byte_size, sha256, created_at, published_at)
+         VALUES (?1, ?2, ?3, 'ready', ?4, ?5, 'historical_import', ?6, ?7, ?8,
+                 ?9, ?10, ?11, ?12, ?12)",
+        params![
+            record.group_id.as_str(),
+            record.artifact_id.as_str(),
+            record.operation_id.as_str(),
+            record.file_name.as_str(),
+            &record.original_name,
+            source_room,
+            source_path,
+            source_seat,
+            record.visibility.as_str(),
+            record.byte_size.map(u64_to_sql_non_negative).transpose()?,
+            record.sha256.as_deref(),
+            record.created_at,
+        ],
+    )
+    .map_err(error::sql)?;
+    Ok(())
 }

@@ -154,6 +154,27 @@ references a saved JSON artifact authored by the named successor with `group`, `
 `item` matching the work they are accepting. The archive preserves gaps and durable references.
 An identical retry returns the same archive, and `roster close` remains the legacy room command.
 
+### Importing closed history
+
+Run `formation --cli-version 2 group import <room> --json` to preview a closed legacy
+room or singleton group under the Formation home's `rooms/` directory. The preview shows the
+source schema, committed row counts and private file inventory. Review the fingerprint,
+then repeat with `--confirm --fingerprint <digest>`. Repeat `--evidence <relative-file>` for
+the exact files to publish as historical artifacts, such as `seats/orbit-sgt/review.log`.
+An import requires the local operator. It refuses changed input, conflicting identities,
+unsafe paths, live SQLite writers and unexpired leases.
+
+The archived copy retains the original roster labels, mail and acknowledgments. Private files
+stay in place and in the recovery backup. The selected files have historical seat provenance
+when available, with unknown occupants left unknown. The archive grants no routes or
+authority, creates no live seat folders, and never activates old briefs, mute files or holds.
+The original room remains readable. Version 2 group readers show the imported history once.
+Both the recorded room name and the original group ID select the pinned archived view.
+The room name stays reserved if the original directory is moved. Version 1 `mail join`
+refuses to reuse it, and version 2 group allocation skips it.
+A normal home backup includes the archive and original private files.
+A retry of the same preview and evidence selection returns the original manifest.
+
 
 `formation --cli-version 2 group start <group> [--seat <seat>]...` defaults to all non-retired planned seats. After caller and group admission, explicitly selecting a retired planned seat returns `seat_retired` before any host work. Pickup follows hierarchy order, the colonel and majors first, then any company captains, and then the platoons in plan order. Before launching a seat (`start`) or checking a hand-joined seat (`status --session`), it records a fresh start token and the occupant generation it expects; a `status` retry for a `starting` seat reuses the stored token, and `rename` sends `--session` and `--title` with no start token. Every request runs the seat provider's host adapter, `formation-host-<provider>` from `PATH`, outside any database lock. Only a reply that names a valid session ID with the planned provider, and the planned model and effort when the plan sets them, binds the seat: the binding, indexed session route, occupant generation and the verified provider, model and effort commit in one transaction, and the seat shows `online`. A wrong provider, a different or unavailable model, an invalid session ID or a session that already holds another seat leaves the seat `failed` with the action that completes it; Formation never substitutes a provider or model. A seat that an interrupted run left `starting` is reconciled with the adapter by its token before anything is launched again, so a retry starts only the missing session; an adapter that cannot answer, or one missing from `PATH` while a start is `starting`, leaves it `uncertain` and keeps the pending token (when the adapter is missing, `reason: host_adapter_missing` and `action` names the reconciliation command instead of a `mail join`).
 

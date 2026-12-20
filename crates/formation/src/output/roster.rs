@@ -11,7 +11,9 @@ mod view;
 
 use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::Summary;
-use formation_core::app::roster::{Close, ClosedGroup, Listing, Outcome, Room, Status, View};
+use formation_core::app::roster::{
+    Close, ClosedGroup, ImportOutcome, Listing, Outcome, Room, Status, View,
+};
 use std::fmt::Display;
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -47,6 +49,7 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
         Ok(Outcome::View(view)) => view_output(&view, mode),
         Ok(Outcome::Listed(list)) => list_output(&list, mode),
         Ok(Outcome::GroupClosed(close)) => group_close_output(&close, mode),
+        Ok(Outcome::GroupImported(result)) => import_output(&result, mode),
         Ok(Outcome::Closed(close)) => close_output(&close, mode),
         Err(error) if mode == Mode::Human => super::common::error::plain_error(&error),
         Err(error) => super::common::error::error(&error),
@@ -96,6 +99,23 @@ fn group_close_output(close: &ClosedGroup, mode: Mode) -> ExitCode {
         close.group,
         close.revision,
         close.closure.kind.as_str(),
+    ))
+}
+
+fn import_output(result: &ImportOutcome, mode: Mode) -> ExitCode {
+    if mode == Mode::Json {
+        return super::common::json::write_json(&serde_json::json!(result));
+    }
+    let (action, source) = match result {
+        ImportOutcome::Preview(source) => ("previewed", source),
+        ImportOutcome::Imported(manifest) => ("imported", &manifest.source),
+    };
+    super::common::stdout_result(writeln!(
+        io::stdout().lock(),
+        "{action} {} as {}\nfingerprint {}",
+        source.room,
+        source.group,
+        source.fingerprint,
     ))
 }
 

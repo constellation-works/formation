@@ -19,6 +19,12 @@ It persists one versioned per-home database (`formation.sqlite3` via `HomeStore`
 
 See the [Formation overview](../design/0-formation/1_overview.md), [platoon-command](../design/platoon-command/2_design.md), [shift-messaging](../design/shift-messaging/2_design.md), [mail-log](../design/mail-log/2_design.md), [seat-folder](../design/seat-folder/2_design.md), [seat-card](../design/seat-card/2_design.md), [seat-procedures](../design/_archived/seat-procedures/2_design.md) (removed) and [setup](../design/setup/2_design.md) designs for intent.
 
+Historical imports store the original SQLite snapshot and manifest in the shared home.
+Import publication commits only a closed archive and selected historical artifacts.
+The independently verified recovery directory retains unselected files as inactive data.
+A compatibility reader uses the pinned archive for the original group view. Restore
+writes a complete room snapshot to an empty private directory.
+
 ## Main modules
 
 | Unit | Ownership and allowed imports |
