@@ -29,6 +29,10 @@ pub(crate) enum Command {
     Status(status::Status),
     /// Inspect a shift roster.
     Roster(roster::Roster),
+    /// Inspect unit definitions.
+    Unit(roster::Unit),
+    /// Inspect rank definitions.
+    Rank(roster::Rank),
     /// File and read seat cards.
     Card(card::Card),
     /// Exchange messages in a private local room.
@@ -81,6 +85,8 @@ pub(crate) fn dispatch(
             Command::Init(_)
             | Command::Update(_)
             | Command::Status(_)
+            | Command::Unit(_)
+            | Command::Rank(_)
             | Command::Mail(_)
             | Command::Hook(_)
             | Command::Watch(_)
@@ -111,6 +117,8 @@ pub(crate) fn dispatch(
         }
         Command::Status(args) => status::run(env, &global, args),
         Command::Roster(args) => roster::run(&env, &global, args),
+        Command::Unit(args) => roster::run_unit(&env, &global, args),
+        Command::Rank(args) => roster::run_rank(&env, &global, args),
         Command::Card(args) => card::run(env, &global, args),
         Command::Mail(args) => mail::run(env, &global, args, queue),
         Command::Hook(args) => {

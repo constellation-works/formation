@@ -1,0 +1,13 @@
+Inspect unit definitions
+
+Usage: formation unit [OPTIONS] <COMMAND>
+
+Commands:
+  list  List platoon-command unit kind definitions
+  show  Explain one unit kind's echelon, commander, parent rules and limits
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                   Print help

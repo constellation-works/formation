@@ -1,8 +1,12 @@
-//! Roster validation, presentation and room lifecycle.
+//! Roster validation, platoon plan validation, rank/unit catalog, presentation and room lifecycle.
 
+pub mod catalog;
 pub(crate) mod keeper;
 mod lifecycle;
+pub mod plan;
 mod rule;
+#[cfg(test)]
+mod tests;
 
 use cw_base::Kind;
 use formation_store::Tx;
@@ -16,14 +20,29 @@ use crate::runtime::AuditAction;
 use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
 
+pub use catalog::{RankDefinition, UnitDefinition};
 pub use lifecycle::{Close, Listing, Room, SeatCounts, Status, Unreadable};
+pub use plan::{
+    ExpandedPlan, ExpandedPrivate, ExpandedSeat, ExpandedUnit, PlanError, decode_plan,
+    validate_plan,
+};
 pub(super) use rule::chain;
 pub use rule::{Error, Summary};
 
 /// Roster commands.
 pub enum Command {
-    /// Check a versioned roster.
+    /// Check a versioned legacy roster.
     Check(Vec<u8>),
+    /// Validate and expand a platoon plan offline without granting routes.
+    CheckPlan(Vec<u8>),
+    /// List platoon-command rank definitions from the shared catalog.
+    ListRanks,
+    /// Show one platoon-command rank definition by full rank name.
+    ShowRank(String),
+    /// List platoon-command unit definitions from the shared catalog.
+    ListUnits,
+    /// Show one platoon-command unit definition by reserved unit kind name.
+    ShowUnit(String),
     /// Apply a version 2 or 3 roster to an existing room.
     Apply(Vec<u8>),
     /// Show a room without changing presence.
@@ -36,8 +55,18 @@ pub enum Command {
 
 /// A successful roster command.
 pub enum Outcome {
-    /// Validation summary.
+    /// Legacy roster validation summary.
     Summary(Summary),
+    /// Expanded, validated platoon plan.
+    Plan(ExpandedPlan),
+    /// Every rank definition in hierarchy order.
+    Ranks(&'static [RankDefinition]),
+    /// One rank definition.
+    Rank(&'static RankDefinition),
+    /// Every unit kind definition from echelon 5 to echelon 1.
+    Units(&'static [UnitDefinition]),
+    /// One unit kind definition.
+    Unit(&'static UnitDefinition),
     /// Current roster view.
     View(View),
     /// Rooms in the Formation home.
@@ -101,7 +130,13 @@ impl App for Roster {
 
     fn room_access(cmd: &Command) -> RoomAccess<'_> {
         match cmd {
-            Command::Check(_) | Command::List(_) => RoomAccess::None,
+            Command::Check(_)
+            | Command::CheckPlan(_)
+            | Command::ListRanks
+            | Command::ShowRank(_)
+            | Command::ListUnits
+            | Command::ShowUnit(_)
+            | Command::List(_) => RoomAccess::None,
             Command::Show => RoomAccess::OptionalSeat,
             Command::Apply(_) | Command::Close => RoomAccess::OptionalMember,
         }
@@ -110,7 +145,14 @@ impl App for Roster {
     fn audit(cmd: &Command) -> Option<AuditAction> {
         match cmd {
             Command::Close => Some(AuditAction::new("roster close", [])),
-            Command::Check(_) | Command::Show | Command::List(_) => None,
+            Command::Check(_)
+            | Command::CheckPlan(_)
+            | Command::ListRanks
+            | Command::ShowRank(_)
+            | Command::ListUnits
+            | Command::ShowUnit(_)
+            | Command::Show
+            | Command::List(_) => None,
             Command::Apply(_) => Some(AuditAction::new(
                 "roster apply",
                 [("roster", AuditInput::Redacted)],
@@ -121,6 +163,11 @@ impl App for Roster {
     fn run(ctx: &Ctx<'_>, cmd: Command) -> Result<Outcome, cw_base::Error> {
         match cmd {
             Command::Check(bytes) => decode(&bytes).map(|(_, summary)| Outcome::Summary(summary)),
+            Command::CheckPlan(bytes) => check_plan(&bytes).map(Outcome::Plan),
+            Command::ListRanks => Ok(Outcome::Ranks(catalog::ranks())),
+            Command::ShowRank(name) => show_rank(&name).map(Outcome::Rank),
+            Command::ListUnits => Ok(Outcome::Units(catalog::units())),
+            Command::ShowUnit(name) => show_unit(&name).map(Outcome::Unit),
             Command::Apply(bytes) => apply(ctx, &bytes).map(Outcome::Summary),
             Command::Show => show(ctx).map(Outcome::View),
             Command::List(status) => lifecycle::list(ctx, status).map(Outcome::Listed),
@@ -143,6 +190,41 @@ fn decode(bytes: &[u8]) -> Result<(formation_store::Roster, Summary), cw_base::E
         formation_store::decode(bytes).map_err(|error| roster_error(Error::Decode(error)))?;
     let summary = rule::validate(&roster).map_err(roster_error)?;
     Ok((roster, summary))
+}
+
+fn check_plan(bytes: &[u8]) -> Result<ExpandedPlan, cw_base::Error> {
+    let plan = plan::decode_plan(bytes).map_err(plan_error)?;
+    plan::validate_plan(&plan).map_err(plan_error)
+}
+
+fn plan_error(error: PlanError) -> cw_base::Error {
+    cw_base::Error::new(Kind::Usage, error.code(), error)
+}
+
+fn show_rank(name: &str) -> Result<&'static RankDefinition, cw_base::Error> {
+    catalog::rank(name).ok_or_else(|| {
+        cw_base::Error::new(
+            Kind::Usage,
+            "unknown_rank",
+            std::io::Error::other(format!(
+                "unknown rank {name:?}; expected one of: {}",
+                catalog::rank_names_list()
+            )),
+        )
+    })
+}
+
+fn show_unit(name: &str) -> Result<&'static UnitDefinition, cw_base::Error> {
+    catalog::unit(name).ok_or_else(|| {
+        cw_base::Error::new(
+            Kind::Usage,
+            "unknown_unit",
+            std::io::Error::other(format!(
+                "unknown unit {name:?}; expected one of: {}",
+                catalog::unit_names_list()
+            )),
+        )
+    })
 }
 
 fn apply(ctx: &Ctx<'_>, bytes: &[u8]) -> Result<Summary, cw_base::Error> {

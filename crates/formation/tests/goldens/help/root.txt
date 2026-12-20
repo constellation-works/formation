@@ -5,6 +5,8 @@ Usage: formation [OPTIONS] <COMMAND>
 Shift:
   status       Show a read-only overview of the room
   roster       Inspect a shift roster
+  unit         Inspect unit definitions
+  rank         Inspect rank definitions
   card         File and read seat cards
 
 Communication:

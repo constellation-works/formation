@@ -1,5 +1,6 @@
-//! Roster command output: wire shape and human view.
+//! Roster, rank and unit command output: wire shape and human view.
 
+mod catalog;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -18,6 +19,11 @@ use super::common::time::{short_time, today};
 pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode) -> ExitCode {
     match result {
         Ok(Outcome::Summary(summary)) => summary_output(&summary, mode),
+        Ok(Outcome::Plan(plan)) => catalog::plan_output(&plan, mode),
+        Ok(Outcome::Ranks(ranks)) => catalog::ranks_output(ranks, mode),
+        Ok(Outcome::Rank(rank)) => catalog::rank_output(rank, mode),
+        Ok(Outcome::Units(units)) => catalog::units_output(units, mode),
+        Ok(Outcome::Unit(unit)) => catalog::unit_output(unit, mode),
         Ok(Outcome::View(view)) => view_output(&view, mode),
         Ok(Outcome::Listed(list)) => list_output(&list, mode),
         Ok(Outcome::Closed(close)) => close_output(&close, mode),
