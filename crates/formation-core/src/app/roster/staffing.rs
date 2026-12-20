@@ -561,6 +561,16 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
         &existing_seats,
         |name| retired.contains(name),
     )?;
+    if !diff.is_empty() {
+        let seat_names: BTreeSet<&str> = seats.iter().map(|seat| seat.name.as_str()).collect();
+        super::unit::guard_retained_commanders(
+            &current.expanded,
+            &checked.expanded,
+            &group.units()?,
+            &group.unit_privates(None)?,
+            |name| seat_names.contains(name),
+        )?;
+    }
 
     if !request.confirm {
         let mut starts = start_map(group.seat_starts()?);
@@ -594,10 +604,12 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
         let existing_seats = roster_seat_map(group.roster().seats()?);
         guard_roster_collisions(&diff, |name| Ok(existing_seats.contains_key(name)))?;
         let all = group.seats().all_names()?;
+        let all_set: BTreeSet<String> = all.into_iter().collect();
         let active: BTreeSet<String> = group.seats().all_active_names()?.into_iter().collect();
-        let retired: BTreeSet<String> = all
-            .into_iter()
-            .filter(|name| !active.contains(name))
+        let retired: BTreeSet<String> = all_set
+            .iter()
+            .filter(|name| !active.contains(*name))
+            .cloned()
             .collect();
         guard_active_reports(
             &current.expanded.seats,
@@ -609,6 +621,13 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
         if diff.is_empty() {
             return Ok(diff);
         }
+        super::unit::guard_retained_commanders(
+            &current.expanded,
+            &checked.expanded,
+            &group.units()?,
+            &group.unit_privates(None)?,
+            |name| all_set.contains(name),
+        )?;
         let affected = diff.affected();
         let updated = tx.groups().update(
             &id,

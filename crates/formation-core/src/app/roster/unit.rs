@@ -775,6 +775,146 @@ pub(super) fn unit_diff_ids(previous: &ExpandedPlan, proposed: &ExpandedPlan) ->
     changed.into_iter().collect()
 }
 
+fn active_commanders_in_proposed<'a>(
+    proposed: &'a ExpandedPlan,
+    existing_units: &BTreeMap<&str, &GroupUnitRecord>,
+) -> BTreeMap<&'a str, &'a str> {
+    let mut commanders = BTreeMap::new();
+    for unit in &proposed.units {
+        if existing_units
+            .get(unit.id.as_str())
+            .is_some_and(|row| row.retired_at.is_some())
+        {
+            continue;
+        }
+        if let Some(seat) = unit.commander_seat.as_deref() {
+            commanders.entry(seat).or_insert(unit.id.as_str());
+        }
+    }
+    commanders
+}
+
+fn retained_commander_error(retained_unit: &str, seat: &str, target_unit: &str) -> Failure {
+    Failure::Refused(
+        "membership_lifecycle",
+        format!(
+            "cannot move commander {seat} from unit {retained_unit} to unit {target_unit}: \
+             {retained_unit} must be retained because a child unit, private helper, or seat \
+             history still references it; choose a different commander for {target_unit}"
+        ),
+    )
+}
+
+/// Refuse a plan whose removal of an active unit would leave it retained by `delete_planned_unit`
+/// while reassigning that unit's commander seat to another active unit in the proposed plan.
+pub(super) fn guard_retained_commanders(
+    previous: &ExpandedPlan,
+    proposed: &ExpandedPlan,
+    existing_units: &[GroupUnitRecord],
+    existing_privates: &[GroupUnitPrivateRecord],
+    has_seat_row: impl Fn(&str) -> bool,
+) -> Result<(), Error> {
+    if existing_units.is_empty() {
+        return Ok(());
+    }
+    let units_by_id: BTreeMap<&str, &GroupUnitRecord> = existing_units
+        .iter()
+        .map(|unit| (unit.unit_id.as_str(), unit))
+        .collect();
+    let prev_unit_ids: HashSet<&str> = previous.units.iter().map(|unit| unit.id.as_str()).collect();
+    let prop_units: BTreeMap<&str, &ExpandedUnit> = proposed
+        .units
+        .iter()
+        .map(|unit| (unit.id.as_str(), unit))
+        .collect();
+
+    let removing_unit_ids: BTreeSet<&str> = prev_unit_ids
+        .into_iter()
+        .filter(|id| {
+            !prop_units.contains_key(id)
+                && units_by_id
+                    .get(id)
+                    .is_some_and(|row| row.retired_at.is_none())
+        })
+        .collect();
+    if removing_unit_ids.is_empty() {
+        return Ok(());
+    }
+
+    let proposed_active_commanders = active_commanders_in_proposed(proposed, &units_by_id);
+    if proposed_active_commanders.is_empty() {
+        return Ok(());
+    }
+
+    // Track units that remain in `group_unit` after `sync_units_from_expanded` Steps 1-3:
+    // anything not being removed (retired, kept in proposed, or out-of-plan), plus removing units
+    // blocked by a `group_seat` row or a non-active (reconciled) private.
+    let mut retained: HashSet<&str> = existing_units
+        .iter()
+        .map(|unit| unit.unit_id.as_str())
+        .filter(|id| !removing_unit_ids.contains(id))
+        .collect();
+    let mut parent_of: BTreeMap<&str, &str> = BTreeMap::new();
+    for unit in existing_units {
+        // Step 1 updates `parent_id` on active units kept in the proposed plan; retired,
+        // out-of-plan, and removed units keep their stored `parent_id`.
+        let effective_parent = if unit.retired_at.is_none() {
+            match prop_units.get(unit.unit_id.as_str()) {
+                Some(next) => next.parent.as_deref(),
+                None => unit.parent_id.as_deref(),
+            }
+        } else {
+            unit.parent_id.as_deref()
+        };
+        if let Some(parent_id) = effective_parent
+            && removing_unit_ids.contains(parent_id)
+        {
+            parent_of.insert(unit.unit_id.as_str(), parent_id);
+        }
+    }
+
+    let mut queue: Vec<&str> = retained.iter().copied().collect();
+    for id in &removing_unit_ids {
+        let Some(unit) = units_by_id.get(id) else {
+            continue;
+        };
+        if unit.commander_seat.as_deref().is_some_and(&has_seat_row) && retained.insert(id) {
+            queue.push(id);
+        }
+    }
+    for helper in existing_privates {
+        if helper.status != PrivateStatus::Active
+            && removing_unit_ids.contains(helper.squad_id.as_str())
+            && retained.insert(helper.squad_id.as_str())
+        {
+            queue.push(helper.squad_id.as_str());
+        }
+    }
+    // Propagate retention upward along effective parent pointers.
+    while let Some(child_id) = queue.pop() {
+        if let Some(&parent_id) = parent_of.get(child_id)
+            && retained.insert(parent_id)
+        {
+            queue.push(parent_id);
+        }
+    }
+
+    for unit_id in removing_unit_ids {
+        if !retained.contains(unit_id) {
+            continue;
+        }
+        let Some(unit) = units_by_id.get(unit_id) else {
+            continue;
+        };
+        if let Some(seat) = unit.commander_seat.as_deref()
+            && let Some(&target_unit) = proposed_active_commanders.get(seat)
+        {
+            return Err(retained_commander_error(unit_id, seat, target_unit).into());
+        }
+    }
+    Ok(())
+}
+
 /// Reconcile `group_unit` and `group_unit_private` against an applied plan change.
 ///
 /// Inserts newly added units and privates, updates plan-owned fields on active units and active
@@ -798,6 +938,11 @@ pub(super) fn sync_units_from_expanded(
         .into_iter()
         .map(|helper| (helper.private_id.clone(), helper))
         .collect();
+    let units_by_id: BTreeMap<&str, &GroupUnitRecord> = existing_units
+        .iter()
+        .map(|(id, unit)| (id.as_str(), unit))
+        .collect();
+    let proposed_active_commanders = active_commanders_in_proposed(proposed, &units_by_id);
     let repo_by_unit = repo_map(proposed);
 
     let prev_unit_ids: HashSet<&str> = previous.units.iter().map(|unit| unit.id.as_str()).collect();
@@ -960,7 +1105,12 @@ pub(super) fn sync_units_from_expanded(
         (leaf_rank, unit.unit_id.as_str())
     });
     for unit in to_remove {
-        let _ = group.delete_planned_unit(&unit.unit_id)?;
+        if !group.delete_planned_unit(&unit.unit_id)?
+            && let Some(seat) = unit.commander_seat.as_deref()
+            && let Some(&target_unit) = proposed_active_commanders.get(seat)
+        {
+            return Err(retained_commander_error(&unit.unit_id, seat, target_unit).into());
+        }
     }
 
     Ok(())
