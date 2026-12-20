@@ -572,7 +572,7 @@ fn resolve_sole_active_home_group(env: &Env, home: &Path) -> Result<GroupId, Err
         active_names.len(),
         unreadable.is_empty(),
     ) {
-        (true, _, true) => "no group is active; pass --group NAME|PATH to create one".to_owned(),
+        (true, _, true) => "no group is active; pass --group <group-id> to create one".to_owned(),
         (true, _, false) => format!(
             "cannot determine active groups; unreadable groups: {}",
             unreadable.join(", ")
@@ -584,7 +584,7 @@ fn resolve_sole_active_home_group(env: &Env, home: &Path) -> Result<GroupId, Err
         ),
         (false, _, _) => {
             let mut message = format!(
-                "multiple groups are active: {}; pass --group NAME|PATH",
+                "multiple groups are active: {}; pass --group <group-id>",
                 active_names.join(", ")
             );
             if !unreadable.is_empty() {

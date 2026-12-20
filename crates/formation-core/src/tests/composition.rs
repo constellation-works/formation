@@ -280,3 +280,53 @@ fn home_join_and_hook_coexistence_rejects_conflicts_and_ambiguity() {
         _ => panic!("closed legacy pointer must not block active home-DB route"),
     }
 }
+
+#[test]
+fn terminal_v2_join_refusal_hints_name_a_group_id_not_a_path() {
+    let root = cw_testkit::TempRoot::new("FORMATION").unwrap();
+    let home = root.path().join("formation-home");
+
+    // No active group: the hint must match the group-ID-only grammar `parse_group_id` accepts.
+    let terminal_env = test_env(&home, None, None, None, None, true, true);
+    let err = compose_join(&terminal_env, "worker").err().unwrap();
+    assert_eq!(err.code(), "room_required");
+    assert!(
+        err.to_string()
+            .contains("no group is active; pass --group <group-id> to create one"),
+        "{err}"
+    );
+    assert!(!err.to_string().contains("NAME|PATH"), "{err}");
+
+    // Two active groups: the refusal names both and still hints a group ID, not a path.
+    for (group, attempt) in [("g-one", "att-comp-one"), ("g-two", "att-comp-two")] {
+        let explicit_env = test_env(&home, Some(group), None, None, None, false, true);
+        let joined = compose_join(&explicit_env, "chief").unwrap();
+        let JoinContext::Home(home_join) = joined else {
+            panic!("expected HomeJoinContext under cli_v2");
+        };
+        let group_id = GroupId::try_new(group).unwrap();
+        let attempt = OpeningAttempt::try_new(attempt).unwrap();
+        home_join
+            .home
+            .open_group(&OpenGroup {
+                format_version: GROUP_FORMAT_VERSION,
+                opening_attempt: &attempt,
+                identity: GroupIdentityRequest::Local(Some(&group_id)),
+                title: None,
+                actor: Some("chief"),
+                reason: "composition test",
+                at: 100,
+                affected_ids: &[],
+                evidence_refs: &[],
+            })
+            .unwrap();
+    }
+    let err = compose_join(&terminal_env, "worker").err().unwrap();
+    assert_eq!(err.code(), "room_required");
+    assert!(
+        err.to_string()
+            .contains("multiple groups are active: g-one, g-two; pass --group <group-id>"),
+        "{err}"
+    );
+    assert!(!err.to_string().contains("NAME|PATH"), "{err}");
+}
