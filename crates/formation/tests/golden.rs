@@ -104,6 +104,22 @@ fn help_and_roster_output() {
         ("help/group-check.txt", vec!["group", "check", "--help"]),
         ("help/group-apply.txt", vec!["group", "apply", "--help"]),
         ("help/roster.txt", vec!["roster", "--help"]),
+        (
+            "help/roster-v2.txt",
+            vec!["--cli-version", "2", "roster", "--help"],
+        ),
+        (
+            "help/roster-add.txt",
+            vec!["--cli-version", "2", "roster", "add", "--help"],
+        ),
+        (
+            "help/roster-update.txt",
+            vec!["--cli-version", "2", "roster", "update", "--help"],
+        ),
+        (
+            "help/roster-retire.txt",
+            vec!["--cli-version", "2", "roster", "retire", "--help"],
+        ),
         ("help/roster-check.txt", vec!["roster", "check", "--help"]),
         ("help/roster-apply.txt", vec!["roster", "apply", "--help"]),
         ("help/roster-show.txt", vec!["roster", "show", "--help"]),
@@ -316,6 +332,117 @@ fn group_apply_output() {
     let text = redact_timestamps(&text.replace(root.home().to_str().unwrap(), "<home>"));
     Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
         .check("output/group-apply.json", &text)
+        .unwrap();
+}
+
+/// V2 `roster show` for an individual seat with a filed brief and normalized `[group]` title
+/// prefix: both JSON and human outputs derive from the same live database snapshot with no group
+/// or seat directories created.
+#[test]
+fn roster_v2_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        home.join("duty.toml"),
+        include_bytes!("../../../examples/duty.toml"),
+    )
+    .unwrap();
+    for (path, mode) in [(home.clone(), 0o700), (home.join("duty.toml"), 0o600)] {
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    }
+    let plan = include_bytes!("../../../examples/plan.json");
+    let setup: [(&[&str], &[u8]); 2] = [
+        (
+            &[
+                "--cli-version",
+                "2",
+                "group",
+                "add",
+                "--attempt",
+                "opening-roster-v2",
+                "--scribe-id",
+                "g-23",
+                "--json",
+            ],
+            plan,
+        ),
+        (
+            &[
+                "--cli-version",
+                "2",
+                "roster",
+                "update",
+                "orbit-sgt-1",
+                "--model",
+                "sol",
+                "--effort",
+                "medium",
+                "--title",
+                "scheduler",
+                "--brief-line",
+                "order: implement scheduler",
+                "--group",
+                "g-23",
+                "--json",
+            ],
+            b"",
+        ),
+    ];
+    for (args, input) in setup {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.args(args);
+        let result = support::output_with_input(&mut command, root.path(), input);
+        assert!(result.status.success(), "{args:?}: {:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{args:?}: {:?}", result.stderr);
+    }
+
+    let mut json_cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    json_cmd.args([
+        "--cli-version",
+        "2",
+        "roster",
+        "show",
+        "orbit-sgt-1",
+        "--group",
+        "g-23",
+        "--json",
+    ]);
+    let json_out = support::output_with_input(&mut json_cmd, root.path(), b"");
+    assert!(json_out.status.success(), "{:?}", json_out.stderr);
+    assert!(json_out.stderr.is_empty(), "{:?}", json_out.stderr);
+
+    let mut human_cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    human_cmd.env("FORMATION_FORMAT", "human").args([
+        "--cli-version",
+        "2",
+        "roster",
+        "show",
+        "orbit-sgt-1",
+        "--group",
+        "g-23",
+    ]);
+    let human_out = support::output_with_input(&mut human_cmd, root.path(), b"");
+    assert!(human_out.status.success(), "{:?}", human_out.stderr);
+    assert!(human_out.stderr.is_empty(), "{:?}", human_out.stderr);
+
+    assert!(!home.join("groups").exists());
+    assert!(!home.join("rooms").exists());
+    assert!(!home.join("sessions").exists());
+    assert!(!home.join("seats").exists());
+
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    goldens
+        .check(
+            "output/roster-v2.json",
+            &redact_timestamps(std::str::from_utf8(&json_out.stdout).unwrap()),
+        )
+        .unwrap();
+    goldens
+        .check(
+            "output/roster-v2.txt",
+            &redact_timestamps(std::str::from_utf8(&human_out.stdout).unwrap()),
+        )
         .unwrap();
 }
 

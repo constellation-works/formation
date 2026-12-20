@@ -492,6 +492,11 @@ pub(super) fn open(ctx: &Ctx<'_>, request: OpenRequest) -> Result<GroupOpening, 
         group
             .roster()
             .apply_seats(&checked.roster(), now, Some(&colonel), None)?;
+        for seat in &checked.expanded.seats {
+            if let Some(unit) = seat.unit.as_deref() {
+                group.roster().set_unit(&seat.name, Some(unit))?;
+            }
+        }
         Ok((OpeningOutcome::Created, record.id))
     })?;
     opening(&store, &id, outcome)
@@ -572,6 +577,11 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
         group
             .roster()
             .apply_seats(&checked.roster(), now, Some(&actor), None)?;
+        for seat in &checked.expanded.seats {
+            if let Some(unit) = seat.unit.as_deref() {
+                group.roster().set_unit(&seat.name, Some(unit))?;
+            }
+        }
         group.replace_plan(&checked.digest, &checked.canonical, updated.revision)?;
         group.drop_planned_starts(&diff.removed)?;
         let starts_to_plan: Vec<&ExpandedSeat> = checked

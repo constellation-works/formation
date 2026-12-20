@@ -6,6 +6,7 @@ pub(crate) mod keeper;
 mod lifecycle;
 pub mod plan;
 mod rule;
+mod seat;
 mod staffing;
 #[cfg(test)]
 mod tests;
@@ -34,6 +35,11 @@ pub use plan::{
 };
 pub(super) use rule::chain;
 pub use rule::{Error, Summary};
+pub use seat::{
+    AddSeatRequest, BriefSource, FieldChange, RetireSeatRequest, SeatBrief, SeatBriefLine,
+    SeatDetail, SeatDutyRef, SeatHistoryView, SeatListEntry, SeatListFilter, SeatListing,
+    SeatMutation, SeatRetirement, UpdateSeatRequest,
+};
 pub use staffing::{
     ApplyRequest, DutyPin, GroupChangeReport, GroupOpening, OpenRequest, OpeningOutcome,
     PlanApplication, StaffedSeat, Staffing, UpdateChange, UpdateRequest,
@@ -67,6 +73,16 @@ pub enum Command {
     ApplyGroupPlan(ApplyRequest),
     /// Change a group's title, or suspend or resume it.
     UpdateGroup(UpdateRequest),
+    /// Add one individual seat with a stable seat ID to a versioned group (v2).
+    AddSeat(AddSeatRequest),
+    /// List individual seats in one group or across all versioned groups (v2).
+    ListSeats(SeatListFilter),
+    /// Show one seat and its live brief by exact seat ID (v2).
+    ShowSeat(String),
+    /// Partially update one active seat's assignment metadata and/or filed brief (v2).
+    UpdateSeat(UpdateSeatRequest),
+    /// Permanently retire one active seat (v2).
+    RetireSeat(RetireSeatRequest),
     /// Apply a version 2 or 3 roster to an existing room.
     Apply(Vec<u8>),
     /// Show a room without changing presence.
@@ -105,6 +121,14 @@ pub enum Outcome {
     PlanApplied(Box<PlanApplication>),
     /// A committed title or lifecycle change.
     GroupChanged(GroupChangeReport),
+    /// Individual seats matching a v2 roster list query.
+    SeatListed(SeatListing),
+    /// One seat and its live brief.
+    SeatShown(Box<SeatDetail>),
+    /// One added or updated seat.
+    SeatMutated(Box<SeatMutation>),
+    /// One permanently retired seat.
+    SeatRetired(SeatRetirement),
     /// Current roster view.
     View(View),
     /// Rooms in the Formation home.
@@ -181,6 +205,11 @@ impl App for Roster {
             | Command::OpenGroup(_)
             | Command::ApplyGroupPlan(_)
             | Command::UpdateGroup(_)
+            | Command::AddSeat(_)
+            | Command::ListSeats(_)
+            | Command::ShowSeat(_)
+            | Command::UpdateSeat(_)
+            | Command::RetireSeat(_)
             | Command::List(_) => RoomAccess::None,
             Command::Show => RoomAccess::OptionalSeat,
             Command::Apply(_) | Command::Close => RoomAccess::OptionalMember,
@@ -203,6 +232,11 @@ impl App for Roster {
             | Command::OpenGroup(_)
             | Command::ApplyGroupPlan(_)
             | Command::UpdateGroup(_)
+            | Command::AddSeat(_)
+            | Command::ListSeats(_)
+            | Command::ShowSeat(_)
+            | Command::UpdateSeat(_)
+            | Command::RetireSeat(_)
             | Command::Show
             | Command::List(_) => None,
             Command::Apply(_) => Some(AuditAction::new(
@@ -236,6 +270,17 @@ impl App for Roster {
             Command::UpdateGroup(request) => {
                 staffing::update(ctx, request).map(Outcome::GroupChanged)
             }
+            Command::AddSeat(request) => {
+                seat::add(ctx, request).map(|mutation| Outcome::SeatMutated(Box::new(mutation)))
+            }
+            Command::ListSeats(filter) => seat::list(ctx, filter).map(Outcome::SeatListed),
+            Command::ShowSeat(id) => {
+                seat::show(ctx, &id).map(|detail| Outcome::SeatShown(Box::new(detail)))
+            }
+            Command::UpdateSeat(request) => {
+                seat::update(ctx, request).map(|mutation| Outcome::SeatMutated(Box::new(mutation)))
+            }
+            Command::RetireSeat(request) => seat::retire(ctx, request).map(Outcome::SeatRetired),
             Command::Apply(bytes) => apply(ctx, &bytes).map(Outcome::Summary),
             Command::Show => show(ctx).map(Outcome::View),
             Command::List(status) => lifecycle::list(ctx, status).map(Outcome::Listed),

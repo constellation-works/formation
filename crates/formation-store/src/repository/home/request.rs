@@ -75,6 +75,16 @@ impl GroupRequestMut<'_> {
         load_request(self.conn, self.group_id, id)
     }
 
+    /// Read this group's requests inside this write transaction, newest first.
+    pub fn list(&self) -> Result<Vec<Request>, Error> {
+        GroupRequestRead {
+            conn: self.conn,
+            group_id: self.group_id,
+            available: true,
+        }
+        .list()
+    }
+
     /// Standing settled rulings on `record` strictly within this group, newest settlement first.
     pub fn standing_rulings(&self, record: &str) -> Result<Vec<Request>, Error> {
         standing_rulings(self.conn, self.group_id, record)

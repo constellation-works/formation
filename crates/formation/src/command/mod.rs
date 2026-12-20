@@ -73,7 +73,7 @@ pub(crate) fn dispatch(
 ) -> ExitCode {
     if global.cli_version == CliVersion::V2 {
         match &command {
-            Command::Roster(args) => {
+            Command::Roster(args) if args.is_v1_only() => {
                 return contract::reject_unsupported_v2(
                     args.verb_name(),
                     "room",
@@ -87,7 +87,8 @@ pub(crate) fn dispatch(
                     crate::output::resolve_mode(args.json()),
                 );
             }
-            Command::Group(_)
+            Command::Roster(_)
+            | Command::Group(_)
             | Command::Init(_)
             | Command::Update(_)
             | Command::Status(_)

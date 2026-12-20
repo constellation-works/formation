@@ -7,9 +7,9 @@ use std::collections::{HashMap, HashSet};
 use super::Failure;
 use crate::app::roster::chain;
 
-const MAX_CARD_BYTES: usize = 8 * 1024;
+pub(crate) const MAX_CARD_BYTES: usize = 8 * 1024;
 
-pub(super) const MAX_INPUT_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_INPUT_BYTES: usize = 64 * 1024;
 
 const RESERVED: &[&str] = &[
     "skill",
@@ -28,19 +28,33 @@ const RESERVED: &[&str] = &[
     "home",
 ];
 
-pub(super) struct Edit<'a> {
+pub(crate) struct Edit<'a> {
     label: &'a str,
     text: &'a str,
 }
 
-pub(super) struct Patch {
-    pub(super) set: Vec<CardLine>,
-    pub(super) removed: Vec<String>,
-    pub(super) unchanged: Vec<String>,
-    pub(super) lines: usize,
+/// Owned card or brief line edit ready for partial-update preparation.
+pub(crate) struct OwnedEdit {
+    pub(crate) label: String,
+    pub(crate) text: String,
+}
+
+pub(crate) struct Patch {
+    pub(crate) set: Vec<CardLine>,
+    pub(crate) removed: Vec<String>,
+    pub(crate) unchanged: Vec<String>,
+    pub(crate) lines: usize,
+    pub(crate) bytes: usize,
 }
 
 pub(super) fn parse(input: &[u8]) -> Result<Vec<Edit<'_>>, Failure> {
+    parse_with_reserved(input, &[])
+}
+
+pub(crate) fn parse_with_reserved<'a>(
+    input: &'a [u8],
+    extra_reserved: &[&str],
+) -> Result<Vec<Edit<'a>>, Failure> {
     if input.len() > MAX_INPUT_BYTES {
         return Err(Failure::InputTooLarge);
     }
@@ -57,19 +71,7 @@ pub(super) fn parse(input: &[u8]) -> Result<Vec<Edit<'_>>, Failure> {
         if line.trim().is_empty() {
             continue;
         }
-        let (label, text) = line.split_once(':').ok_or(Failure::Malformed(index + 1))?;
-        let text = text.strip_prefix(' ').unwrap_or(text);
-        let text = if text.trim().is_empty() { "" } else { text };
-        if RESERVED.contains(&label) {
-            return Err(Failure::Reserved(label.to_owned()));
-        }
-        if label.len() > 24
-            || !label
-                .split(' ')
-                .all(|word| !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase()))
-        {
-            return Err(Failure::Malformed(index + 1));
-        }
+        let (label, text) = parse_line(line, index + 1, extra_reserved)?;
         if !labels.insert(label) {
             return Err(Failure::Repeated(label.to_owned()));
         }
@@ -78,7 +80,49 @@ pub(super) fn parse(input: &[u8]) -> Result<Vec<Edit<'_>>, Failure> {
     Ok(edits)
 }
 
+pub(crate) fn parse_line<'a>(
+    line: &'a str,
+    line_no: usize,
+    extra_reserved: &[&str],
+) -> Result<(&'a str, &'a str), Failure> {
+    let (label, text) = line.split_once(':').ok_or(Failure::Malformed(line_no))?;
+    let text = text.strip_prefix(' ').unwrap_or(text);
+    let text = if text.trim().is_empty() { "" } else { text };
+    if RESERVED.contains(&label) || extra_reserved.contains(&label) {
+        return Err(Failure::Reserved(label.to_owned()));
+    }
+    if label.len() > 24
+        || !label
+            .split(' ')
+            .all(|word| !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_lowercase()))
+    {
+        return Err(Failure::Malformed(line_no));
+    }
+    Ok((label, text))
+}
+
+pub(crate) fn into_owned(edits: Vec<Edit<'_>>) -> Vec<OwnedEdit> {
+    edits
+        .into_iter()
+        .map(|edit| OwnedEdit {
+            label: edit.label.to_owned(),
+            text: edit.text.to_owned(),
+        })
+        .collect()
+}
+
 pub(super) fn prepare(lines: &[CardLine], edits: &[Edit<'_>]) -> Result<Patch, Failure> {
+    let owned: Vec<OwnedEdit> = edits
+        .iter()
+        .map(|edit| OwnedEdit {
+            label: edit.label.to_owned(),
+            text: edit.text.to_owned(),
+        })
+        .collect();
+    prepare_owned(lines, &owned)
+}
+
+pub(crate) fn prepare_owned(lines: &[CardLine], edits: &[OwnedEdit]) -> Result<Patch, Failure> {
     let existing: HashMap<_, _> = lines
         .iter()
         .map(|line| (line.label.as_str(), line))
@@ -90,17 +134,18 @@ pub(super) fn prepare(lines: &[CardLine], edits: &[Edit<'_>]) -> Result<Patch, F
         removed: Vec::new(),
         unchanged: Vec::new(),
         lines: lines.len(),
+        bytes,
     };
-    for &Edit { label, text } in edits {
-        let previous = existing.get(label);
+    for OwnedEdit { label, text } in edits {
+        let previous = existing.get(label.as_str());
         let old_text = previous.map_or("", |line| line.text.as_str());
         if old_text == text {
-            patch.unchanged.push(label.to_owned());
+            patch.unchanged.push(label.clone());
             continue;
         }
         bytes = bytes - old_text.len() + text.len();
         if text.is_empty() {
-            patch.removed.push(label.to_owned());
+            patch.removed.push(label.clone());
             patch.lines -= 1;
         } else {
             let position = previous.map_or_else(
@@ -113,17 +158,18 @@ pub(super) fn prepare(lines: &[CardLine], edits: &[Edit<'_>]) -> Result<Patch, F
             );
             patch.set.push(CardLine {
                 position,
-                label: label.to_owned(),
-                text: text.to_owned(),
+                label: label.clone(),
+                text: text.clone(),
             });
         }
     }
     if bytes > MAX_CARD_BYTES {
         return Err(Failure::TooLarge(bytes));
     }
+    patch.bytes = bytes;
     Ok(patch)
 }
 
-pub(super) fn above(roster: &[RosterSeat], caller: &str, seat: &RosterSeat) -> bool {
+pub(crate) fn above(roster: &[RosterSeat], caller: &str, seat: &RosterSeat) -> bool {
     caller != seat.name && chain(roster, seat).any(|name| name == caller)
 }

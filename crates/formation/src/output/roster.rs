@@ -2,6 +2,7 @@
 
 mod catalog;
 mod group;
+mod seat;
 mod staffing;
 #[cfg(test)]
 mod tests;
@@ -33,6 +34,10 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
         Ok(Outcome::Opened(opening)) => staffing::opening_output(&opening, mode),
         Ok(Outcome::PlanApplied(application)) => staffing::application_output(&application, mode),
         Ok(Outcome::GroupChanged(report)) => staffing::change_output(&report, mode),
+        Ok(Outcome::SeatListed(listing)) => seat::seat_list_output(&listing, mode),
+        Ok(Outcome::SeatShown(detail)) => seat::seat_detail_output(&detail, mode),
+        Ok(Outcome::SeatMutated(mutation)) => seat::seat_mutation_output(&mutation, mode),
+        Ok(Outcome::SeatRetired(retirement)) => seat::seat_retirement_output(&retirement, mode),
         Ok(Outcome::View(view)) => view_output(&view, mode),
         Ok(Outcome::Listed(list)) => list_output(&list, mode),
         Ok(Outcome::Closed(close)) => close_output(&close, mode),

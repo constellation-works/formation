@@ -1,0 +1,34 @@
+Add one individual seat with a stable seat ID to a versioned group (requires --cli-version 2)
+
+Usage: formation roster add [OPTIONS] --rank <RANK> <SEAT>
+
+Arguments:
+  <SEAT>  Stable seat ID unique within the group (for example `orbit-sgt-2`)
+
+Options:
+      --rank <RANK>               Full platoon-command rank name (`colonel`, `major`, `captain`, `lieutenant`, `sergeant`)
+      --unit <UNIT>               Deployed unit instance ID (reserved unit kinds such as `platoon` are refused)
+      --workspace <WORKSPACE>     Assigned workspace or repository name (repeat for multiple workspaces)
+      --reports-to <SEAT>         Reporting parent seat ID (or `general` for a colonel)
+      --model <MODEL>             Requested model preference
+      --effort <EFFORT>           Requested effort preference
+      --record <RECORD>           Assignment record
+      --crew <CREW>               Optional task crew label
+      --title <TEXT>              Initial brief title (normalized to one `[<group>]` prefix)
+      --brief-line <LABEL: TEXT>  Initial brief line in `<label>: <text>` form (repeatable)
+      --brief-stdin               Read initial `<label>: <text>` brief lines from stdin (maximum 64 KiB input, 8 KiB filed)
+      --json                      Print the result as JSON
+      --cli-version <VERSION>     CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>         Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                      Print help
+
+Adds one seat to a versioned group in formation.sqlite3 without creating any per-seat directory,
+room database or session pointer file. Seat IDs are stable within a group; retired seat IDs cannot
+be reused. Titles are normalized to carry exactly one [<group>] prefix.
+
+Examples:
+  formation --cli-version 2 roster add orbit-sgt-2 --rank sergeant --unit dashboard \
+    --workspace orbit --reports-to orbit-lt --group g-23
+  printf 'order: implement dashboard\n' | formation --cli-version 2 roster add orbit-sgt-2 \
+    --rank sergeant --unit dashboard --workspace orbit --reports-to orbit-lt \
+    --title 'dashboard' --brief-stdin --group g-23 --json

@@ -15,6 +15,7 @@ pub struct GroupRosterRead<'a> {
     pub(crate) conn: &'a Connection,
     pub(crate) group_id: &'a GroupId,
     pub(crate) available: bool,
+    pub(crate) has_unit: bool,
 }
 
 impl GroupRosterRead<'_> {
@@ -75,6 +76,48 @@ impl GroupRosterRead<'_> {
             )
             .optional()
             .map_err(error::sql)
+    }
+
+    /// Read optional unit identifiers keyed by seat name strictly within this group.
+    pub fn units(&self) -> Result<BTreeMap<String, String>, Error> {
+        if !self.available || !self.has_unit {
+            return Ok(BTreeMap::new());
+        }
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT name, unit FROM group_roster_seat
+                  WHERE group_id = ?1 AND unit IS NOT NULL
+                  ORDER BY name ASC",
+            )
+            .map_err(error::sql)?;
+        let rows = stmt
+            .query_map([self.group_id.as_str()], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(error::sql)?;
+        rows.collect::<Result<_, _>>().map_err(error::sql)
+    }
+
+    /// Read optional crew strings keyed by seat name strictly within this group.
+    pub fn crews(&self) -> Result<BTreeMap<String, String>, Error> {
+        if !self.available {
+            return Ok(BTreeMap::new());
+        }
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT name, crew FROM group_roster_seat
+                  WHERE group_id = ?1 AND crew IS NOT NULL
+                  ORDER BY name ASC",
+            )
+            .map_err(error::sql)?;
+        let rows = stmt
+            .query_map([self.group_id.as_str()], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(error::sql)?;
+        rows.collect::<Result<_, _>>().map_err(error::sql)
     }
 
     /// Read repository metadata keyed by workspace name strictly within this group.
@@ -185,8 +228,31 @@ impl GroupRosterSeats<'_> {
             conn: self.conn,
             group_id: self.group_id,
             available: true,
+            has_unit: true,
         }
         .seats()
+    }
+
+    /// Read optional unit identifiers keyed by seat name inside this write transaction.
+    pub fn units(&self) -> Result<BTreeMap<String, String>, Error> {
+        GroupRosterRead {
+            conn: self.conn,
+            group_id: self.group_id,
+            available: true,
+            has_unit: true,
+        }
+        .units()
+    }
+
+    /// Read optional crew strings keyed by seat name inside this write transaction.
+    pub fn crews(&self) -> Result<BTreeMap<String, String>, Error> {
+        GroupRosterRead {
+            conn: self.conn,
+            group_id: self.group_id,
+            available: true,
+            has_unit: true,
+        }
+        .crews()
     }
 
     /// Application time and seat inside this write transaction, if recorded.
@@ -195,8 +261,82 @@ impl GroupRosterSeats<'_> {
             conn: self.conn,
             group_id: self.group_id,
             available: true,
+            has_unit: true,
         }
         .application()
+    }
+
+    /// Insert or update one seat in this group's roster without touching other seats.
+    pub fn upsert_seat(
+        &self,
+        seat: &RosterSeat,
+        unit: Option<&str>,
+        crew: Option<&str>,
+    ) -> Result<(), Error> {
+        if self.lifecycle == GroupLifecycleState::Suspended {
+            return Err(Failure::GroupState(
+                "cannot apply new assignments while group is suspended",
+            )
+            .into());
+        }
+        self.conn
+            .execute(
+                "INSERT INTO group_roster_seat
+                    (group_id, name, role, workspace, reports_to, model, effort, record, crew, unit)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                 ON CONFLICT(group_id, name) DO UPDATE SET
+                    role = excluded.role,
+                    workspace = excluded.workspace,
+                    reports_to = excluded.reports_to,
+                    model = excluded.model,
+                    effort = excluded.effort,
+                    record = excluded.record,
+                    crew = excluded.crew,
+                    unit = excluded.unit",
+                params![
+                    self.group_id.as_str(),
+                    seat.name,
+                    seat.role,
+                    seat.workspace,
+                    seat.reports_to,
+                    seat.model,
+                    seat.effort,
+                    seat.record,
+                    crew,
+                    unit,
+                ],
+            )
+            .map_err(error::sql)?;
+        self.conn
+            .execute(
+                "DELETE FROM group_roster_seat_workspace WHERE group_id = ?1 AND seat = ?2",
+                params![self.group_id.as_str(), seat.name],
+            )
+            .map_err(error::sql)?;
+        for (index, workspace) in seat.assigned_workspaces().iter().enumerate() {
+            let position = i64::try_from(index)
+                .map_err(|_| error::procedure_state("workspace position overflow"))?;
+            self.conn
+                .execute(
+                    "INSERT INTO group_roster_seat_workspace
+                        (group_id, seat, position, workspace)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![self.group_id.as_str(), seat.name, position, workspace],
+                )
+                .map_err(error::sql)?;
+        }
+        Ok(())
+    }
+
+    /// Update only the stored unit identifier on an existing seat in this group.
+    pub fn set_unit(&self, seat: &str, unit: Option<&str>) -> Result<(), Error> {
+        self.conn
+            .execute(
+                "UPDATE group_roster_seat SET unit = ?3 WHERE group_id = ?1 AND name = ?2",
+                params![self.group_id.as_str(), seat, unit],
+            )
+            .map_err(error::sql)?;
+        Ok(())
     }
 
     /// Record who applied the roster for this group and when.

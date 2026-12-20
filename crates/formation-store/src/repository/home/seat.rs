@@ -444,6 +444,52 @@ impl GroupSeats<'_> {
         })
     }
 
+    /// Permanently retire a planned seat that has never joined, recording generation 1 with
+    /// `retired_at = Some(now)` and a `Retire` history entry so the seat ID cannot be reused.
+    pub fn retire_planned(&self, name: &str, now: i64) -> Result<GroupSeatState, Error> {
+        if let Some(current) = load_seat(self.conn, self.group_id, name)? {
+            if current.retired_at.is_some() {
+                return Err(Failure::SeatRetired(name.to_owned()).into());
+            }
+            return Err(Failure::StaleSeatGeneration {
+                seat: name.to_owned(),
+                expected: 0,
+                actual: current.generation,
+            }
+            .into());
+        }
+        self.conn
+            .execute(
+                "INSERT INTO group_seat
+                    (group_id, name, generation, session_id, seen,
+                     hook_provider, hook_busy, wake_requested, retired_at)
+                 VALUES (?1, ?2, 1, NULL, 0, NULL, NULL, 0, ?3)",
+                params![self.group_id.as_str(), name, now],
+            )
+            .map_err(error::sql)?;
+        insert_history(
+            self.conn,
+            self.group_id,
+            name,
+            1,
+            SeatHistoryEvent::Retire,
+            None,
+            None,
+            now,
+        )?;
+        Ok(GroupSeatState {
+            group_id: self.group_id.clone(),
+            name: name.to_owned(),
+            generation: 1,
+            session_id: None,
+            seen: 0,
+            hook_provider: None,
+            hook_busy: None,
+            wake_requested: false,
+            retired_at: Some(now),
+        })
+    }
+
     /// Record a hook lifecycle event only for a session currently bound inside this group.
     pub fn mark_hook(
         &self,

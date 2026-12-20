@@ -147,6 +147,11 @@ impl Env {
         self.cli_v2
     }
 
+    /// Whether stdin, stdout or stderr is attached to a terminal.
+    pub(crate) fn is_terminal(&self) -> bool {
+        self.terminal
+    }
+
     /// Resolve an unnamed join from the caller's open Scribe group.
     ///
     /// # Errors

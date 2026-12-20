@@ -1238,39 +1238,30 @@ fn bare_roster_list_stays_legacy_v2_blocks_unsupported_actions_and_warns_to_stde
     assert!(bare_human.stdout.contains("ROOM"), "{}", bare_human.stdout);
     assert!(bare_human.stdout.contains("trial"), "{}", bare_human.stdout);
 
-    // Unsupported v2 actions (`roster *` and `card *`) cannot fall through to v1 in either flag
-    // position and refuse before reading stdin or opening the store.
+    // Unsupported v2 actions (`roster check|apply|close`, `roster list --status`, and `card *`)
+    // cannot fall through to v1 in either flag position and refuse before reading stdin or opening
+    // the store.
     for args in [
-        vec!["--cli-version", "2", "roster", "list", "--json"],
-        vec!["roster", "list", "--cli-version", "2", "--json"],
         vec![
             "--cli-version",
             "2",
             "roster",
             "list",
-            "--group",
-            "trial",
-            "--json",
-        ],
-        vec![
-            "--cli-version",
-            "2",
-            "roster",
-            "show",
-            "--group",
-            "trial",
+            "--status",
+            "active",
             "--json",
         ],
         vec![
             "roster",
-            "show",
+            "list",
             "--cli-version",
             "2",
-            "--group",
-            "trial",
+            "--status",
+            "active",
             "--json",
         ],
         vec!["--cli-version", "2", "roster", "check", "--json"],
+        vec!["roster", "check", "--cli-version", "2", "--json"],
         vec![
             "--cli-version",
             "2",

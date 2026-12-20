@@ -236,7 +236,7 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
     let home_conn = Connection::open(root.path().join("home").join(HOME_DB_FILENAME))?;
     assert_eq!(
         home_conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
-        5
+        6
     );
     let mut home_tables = home_conn.prepare(
         "SELECT name FROM sqlite_schema
@@ -427,7 +427,7 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
     );
     drop(snap);
 
-    // First write upgrades schema v1 -> v5, preserves v1 group rows and persists coordination data.
+    // First write upgrades schema v1 -> v6, preserves v1 group rows and persists coordination data.
     home.write_group(&g_v1, |tx| {
         let bound = tx.seats().bind("captain", Some(&session))?;
         assert_eq!(bound.seat.generation, 1);
@@ -443,7 +443,7 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 5,
+            schema_version: 6,
         }
     );
     let after_group = after.group(&g_v1)?;
@@ -486,6 +486,7 @@ fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_roster_seat DROP COLUMN unit;
          DROP TABLE group_seat_start;
          DROP TABLE group_plan;
          DROP TABLE group_duty_snapshot;
@@ -555,14 +556,14 @@ fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
     );
     drop(before);
 
-    // First write migrates v2 -> v5 and backfills group_session_route and group_seat_history.
+    // First write migrates v2 -> v6 and backfills group_session_route and group_seat_history.
     home.write(|_| Ok(()))?;
     let after = home.read()?;
     assert_eq!(
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 5,
+            schema_version: 6,
         }
     );
     assert!(after.verify_session_route(&g_active, "captain", 2, &live_sess)?);
@@ -601,11 +602,12 @@ fn upgrade_v3_home_database_enables_artifacts_without_modifying_existing_groups(
     home.write(|_| Ok(()))?;
     drop(home);
 
-    // Strip the v5 staffing and v4 group_artifact tables and rewind PRAGMA user_version = 3.
+    // Strip the v6 unit column, v5 staffing and v4 group_artifact tables and rewind to v3.
     let db_path = home_dir.join(HOME_DB_FILENAME);
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_roster_seat DROP COLUMN unit;
          DROP TABLE group_seat_start;
          DROP TABLE group_plan;
          DROP TABLE group_duty_snapshot;
@@ -674,7 +676,7 @@ fn upgrade_v3_home_database_enables_artifacts_without_modifying_existing_groups(
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 5,
+            schema_version: 6,
         }
     );
     assert_eq!(
@@ -705,11 +707,12 @@ fn upgrade_v4_home_database_adds_staffing_without_modifying_existing_groups()
     home.write(|_| Ok(()))?;
     drop(home);
 
-    // Strip the v5 staffing tables, carry one group and rewind PRAGMA user_version = 4.
+    // Strip the v6 unit column and v5 staffing tables, carry one group and rewind to v4.
     let db_path = home_dir.join(HOME_DB_FILENAME);
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_roster_seat DROP COLUMN unit;
          DROP TABLE group_seat_start;
          DROP TABLE group_plan;
          DROP TABLE group_duty_snapshot;
@@ -783,7 +786,7 @@ fn upgrade_v4_home_database_adds_staffing_without_modifying_existing_groups()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 5,
+            schema_version: 6,
         }
     );
     let carried = after.group(&g_v4)?;
@@ -814,6 +817,93 @@ fn upgrade_v4_home_database_adds_staffing_without_modifying_existing_groups()
             .is_err()
     );
     assert!(conn.execute("DELETE FROM group_duty_snapshot", []).is_err());
+    Ok(())
+}
+
+#[test]
+fn upgrade_v5_home_database_adds_roster_unit_without_modifying_existing_groups()
+-> Result<(), Box<dyn std::error::Error>> {
+    use formation_store::contract::{
+        GroupId, HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo,
+    };
+    use formation_store::{HomeStore, RosterSeat};
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home_dir = root.path().join("home-v5");
+    let home = HomeStore::create(&home_dir)?;
+    home.write(|_| Ok(()))?;
+    drop(home);
+
+    let db_path = home_dir.join(HOME_DB_FILENAME);
+    let conn = Connection::open(&db_path)?;
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_roster_seat DROP COLUMN unit;
+         INSERT INTO group_record(
+             group_id, id_origin, format_version, revision, opening_attempt, lifecycle, title,
+             opened_at, opened_by, updated_at, updated_by, close_successors
+         ) VALUES (
+             'g-v5', 'local', 2, 1, 'att-v5-carry', 'active', 'carried from v5',
+             100, '0-colonel', 100, '0-colonel', '[]'
+         );
+         INSERT INTO opening_attempt(
+             attempt_id, group_id, id_origin, format_version, title, reason, affected_ids,
+             evidence_refs, opened_at, opened_by
+         ) VALUES (
+             'att-v5-carry', 'g-v5', 'local', 2, 'carried from v5', 'open', '[]', '[]',
+             100, '0-colonel'
+         );
+         INSERT INTO group_roster_seat(
+             group_id, name, role, workspace, reports_to, model, effort, record, crew
+         ) VALUES (
+             'g-v5', 'orbit-lt', 'lieutenant', 'orbit', '0-colonel', NULL, NULL, 'orbit', NULL
+         );
+         PRAGMA user_version = 5;",
+    )?;
+    drop(conn);
+
+    // Read-only access against schema v5 reports no stored units without migrating.
+    let g_v5 = GroupId::try_new("g-v5")?;
+    let home = HomeStore::open(&home_dir)?;
+    let before = home.read()?;
+    assert_eq!(before.info()?.schema_version, 5);
+    assert!(before.group(&g_v5)?.roster().units()?.is_empty());
+    assert_eq!(before.group(&g_v5)?.roster().seats()?.len(), 1);
+    drop(before);
+
+    // The first write migrates v5 -> v6 and stores per-seat unit metadata without altering legacy
+    // card storage or existing rows.
+    let seat = RosterSeat {
+        name: "orbit-sgt-1".to_owned(),
+        role: "sergeant".to_owned(),
+        workspace: Some("orbit".to_owned()),
+        workspaces: vec!["orbit".to_owned()],
+        model: None,
+        effort: None,
+        record: Some("task-1".to_owned()),
+        reports_to: Some("orbit-lt".to_owned()),
+    };
+    home.write_group(&g_v5, |tx| {
+        tx.roster()
+            .upsert_seat(&seat, Some("orbit-squad-1"), None)?;
+        Ok(())
+    })?;
+    let after = home.read()?;
+    assert_eq!(
+        after.info()?,
+        HomeStoreInfo {
+            format_version: HOME_FORMAT_VERSION,
+            schema_version: 6,
+        }
+    );
+    let group = after.group(&g_v5)?;
+    assert_eq!(group.roster().seats()?.len(), 2);
+    let units = group.roster().units()?;
+    assert_eq!(units.get("orbit-lt"), None);
+    assert_eq!(
+        units.get("orbit-sgt-1").map(String::as_str),
+        Some("orbit-squad-1")
+    );
     Ok(())
 }
 
