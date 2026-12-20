@@ -108,6 +108,10 @@ fn help_and_roster_output() {
         ("help/rank.txt", vec!["rank", "--help"]),
         ("help/rank-list.txt", vec!["rank", "list", "--help"]),
         ("help/rank-show.txt", vec!["rank", "show", "--help"]),
+        ("help/duty.txt", vec!["duty", "--help"]),
+        ("help/duty-check.txt", vec!["duty", "check", "--help"]),
+        ("help/duty-list.txt", vec!["duty", "list", "--help"]),
+        ("help/duty-show.txt", vec!["duty", "show", "--help"]),
         ("help/watch.txt", vec!["watch", "--help"]),
         ("help/watch-add.txt", vec!["watch", "add", "--help"]),
         ("help/watch-remove.txt", vec!["watch", "remove", "--help"]),
@@ -179,6 +183,34 @@ fn help_and_roster_output() {
     }
 }
 
+/// `duty show` over the shipped example `duty.toml`: global text, then the colonel's addition,
+/// by phase, with the pinning digest of the exact example bytes.
+#[test]
+fn duty_show_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        home.join("duty.toml"),
+        include_bytes!("../../../examples/duty.toml"),
+    )
+    .unwrap();
+    for (path, mode) in [(home.clone(), 0o700), (home.join("duty.toml"), 0o600)] {
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    }
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command.args(["duty", "show", "colonel", "--json"]);
+    let result = support::output_with_input(&mut command, root.path(), b"");
+    assert!(result.status.success(), "{:?}", result.stderr);
+    assert!(result.stderr.is_empty());
+    let text = String::from_utf8(result.stdout)
+        .unwrap()
+        .replace(root.home().to_str().unwrap(), "<home>");
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+        .check("output/duty-show.json", &text)
+        .unwrap();
+}
+
 #[test]
 fn root_help_aliases_and_usage_errors() {
     let expected = run_help(&["--help"]);
@@ -216,11 +248,12 @@ fn root_help_aliases_and_usage_errors() {
 /// `help help` invocation runs here, through the input-free bounded guard; the
 /// overlapping `--help` outputs are not launched again (STD-04 §R31).
 fn root_help_matches_subcommands(captures: &[(&str, String)]) {
-    const COMMANDS: [&str; 16] = [
+    const COMMANDS: [&str; 17] = [
         "status",
         "roster",
         "unit",
         "rank",
+        "duty",
         "card",
         "mail",
         "watch",
@@ -288,9 +321,9 @@ fn capture<'a>(captures: &'a [(&str, String)], name: &str) -> &'a str {
 /// Each shell's script names every top-level command, in the form that shell uses for one.
 #[test]
 fn completions_name_every_command_for_each_shell() {
-    const COMMANDS: [&str; 14] = [
-        "init", "update", "status", "roster", "unit", "rank", "card", "mail", "hook", "watch",
-        "grant", "house", "rule", "request",
+    const COMMANDS: [&str; 15] = [
+        "init", "update", "status", "roster", "unit", "rank", "duty", "card", "mail", "hook",
+        "watch", "grant", "house", "rule", "request",
     ];
     for shell in ["bash", "zsh", "fish"] {
         let result = run(&["completions", shell], &[]);

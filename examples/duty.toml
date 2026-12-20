@@ -1,0 +1,18 @@
+# Formation duties: plain instructions each seat reads by phase.
+#
+# Edit this file directly; a new group pins the text it reads, and edits take effect next group.
+# [duty.global] is required. Add a table for any full rank name: general, colonel, major,
+# captain, lieutenant, sergeant or private. Each table may set starting, during and closing.
+# A rank receives the global text first, then its own; blank or absent text adds nothing.
+# Instructions are text only: they never run, and they grant no authority, waiver or route.
+# Check your edits with `formation duty check`.
+
+[duty.global]
+starting = "Read the prior handoff and verify your seat."
+during = "Keep evidence with the work."
+closing = "Preserve what the next shift needs before cleanup."
+
+[duty.colonel]
+starting = "Reconcile outstanding decisions and brief the lieutenants."
+during = "Resolve escalations within your grants."
+closing = "Review platoon handoffs and write the group summary."

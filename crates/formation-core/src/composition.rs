@@ -46,6 +46,9 @@ const ENV_CODEX_HOME: &str = "CODEX_HOME";
 /// The search path `formation update` resolves `curl` and `openssl` on.
 const ENV_PATH: &str = "PATH";
 
+/// The file name of the operator's duty catalog in the Formation home.
+pub(crate) const DUTY_FILE: &str = "duty.toml";
+
 /// Host inputs for one invocation.
 #[derive(Clone, Default)]
 pub struct Env {
@@ -296,6 +299,11 @@ pub(crate) fn init_roots(env: &Env) -> Result<InitRoots, Error> {
         agents_skills: home.join(".agents").join("skills"),
         gemini: home.join(".gemini"),
     })
+}
+
+/// The operator's duty catalog in the Formation home.
+pub(crate) fn duty_file(env: &Env) -> Result<PathBuf, Error> {
+    Ok(formation_home(env)?.join(DUTY_FILE))
 }
 
 pub(crate) fn compose_join(env: &Env, seat: &str) -> Result<MailContext, Error> {

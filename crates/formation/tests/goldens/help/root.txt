@@ -7,6 +7,7 @@ Shift:
   roster       Inspect a shift roster
   unit         Inspect unit definitions
   rank         Inspect rank definitions
+  duty         Validate and read duties by rank and phase from duty.toml
   card         File and read seat cards
 
 Communication:

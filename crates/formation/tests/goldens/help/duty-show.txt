@@ -1,0 +1,17 @@
+Show the duty text one scope receives in each phase
+
+Usage: formation duty show [OPTIONS] <SCOPE>
+
+Arguments:
+  <SCOPE>  global or a full rank name
+
+Options:
+      --json                   Print a JSON document
+      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                   Print help
+
+Use global for shared text only, or a full rank name (general, colonel, major, captain, lieutenant, sergeant, private) for the global text followed by that rank's addition. A blank rank field never cancels a global instruction.
+
+Example:
+  formation duty show lieutenant --json

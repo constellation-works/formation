@@ -52,7 +52,8 @@ const SKILL: &[(&str, &[u8])] = skill_files![
 #[derive(Args)]
 #[command(after_help = concat!(
     "Writes the skill and hooks embedded in this binary into each provider's user configuration ",
-    "and creates the Formation home. Without --provider it installs for every provider whose ",
+    "and creates the Formation home with an example duty.toml when none exists; an existing ",
+    "duty.toml is never replaced. Without --provider it installs for every provider whose ",
     "configuration directory exists. A directory writable by group or other users is refused, not ",
     "treated as absent: it is reported as skipped with the reason, or the command fails with the ",
     "refusal when no provider can install. Rerunning updates what formation init wrote and preserves ",
@@ -103,6 +104,7 @@ pub(crate) fn run(env: &Env, args: Init) -> ExitCode {
             antigravity_manifest: include_bytes!("../../../../plugin/plugin.json"),
         },
         version: env!("CARGO_PKG_VERSION"),
+        duty_example: include_bytes!("../../../../examples/duty.toml"),
     };
     init::exec(env, command, |result| output::init(result, mode))
 }

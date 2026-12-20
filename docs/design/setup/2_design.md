@@ -2,7 +2,7 @@
 title: Formation — Setup design
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-15
+updated_date: 2026-12-20
 last_validated: 2026-12-13
 status: Draft
 feature: setup
@@ -57,7 +57,7 @@ A file in the receipt that the payload no longer ships is removed when unedited 
 
 Hook documents are merged as JSON. Per event, Formation's previous groups are replaced in place by the payload's; groups already present are left in place, and matching groups not already recorded in `init.json` remain unowned. If the user removed or changed a previous group, the event is preserved and the file reported `preserved` with the events named. Every other key, event and group is kept. No trust state is written: Codex asks for review and trust of new or changed hooks, and the report's `next` steps say so.
 
-The Formation home gets `rooms/` and `sessions/` when missing. Existing rooms and seats are not read or changed.
+The Formation home gets `rooms/` and `sessions/` when missing. Existing rooms and seats are not read or changed. Under `init.lock`, `init` also creates the example `duty.toml` from the binary (the shipped `examples/duty.toml`) only when nothing exists at that path, with a no-replace publish, and reports it `created`. An existing file, edited, invalid, a link or anything else, is never replaced or recorded in `init.json`: it is reported `unchanged` when it equals the example and `preserved` otherwise. `formation update` converges through `init`, so it follows the same rule.
 
 ## 4. Coexisting with the plugins
 

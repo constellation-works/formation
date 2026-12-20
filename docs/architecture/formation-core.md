@@ -38,6 +38,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | Module | Owns |
 | --- | --- |
 | `app/card/` | **Seat-card** (per-seat summary) filing and reading, with pure parsing rules in `rule.rs` |
+| `app/duty/` | Offline reading and validation of the operator's duty file in the Formation home (`file.rs`: the global and rank tables, three phases, additive composition) and the exact text and SHA-256 digest a group pins; the text is inert and grants nothing |
 | `app/grant/` | Authority grants, withholds, house catalogs (`house` commands) and room rules (`rule` commands), with pure rules in `rule.rs`. Reach collects the store's borrowed `RosterSeat` workspace view into sorted sets |
 | `app/hook.rs` | Mail delivery into client **hooks** (Claude Code, Codex and Antigravity callbacks), including Claude waiter leases |
 | `app/init/` | Offline installation and reconciliation of the embedded skill, provider hooks and the init receipt |

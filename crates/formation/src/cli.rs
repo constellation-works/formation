@@ -43,7 +43,10 @@ pub(crate) fn root() -> clap::Command {
 /// drift from `Command` or attach a summary to the wrong command by position.
 fn root_help_template(command: &clap::Command) -> String {
     const SECTIONS: [(&str, &[&str]); 4] = [
-        ("Shift", &["status", "roster", "unit", "rank", "card"]),
+        (
+            "Shift",
+            &["status", "roster", "unit", "rank", "duty", "card"],
+        ),
         ("Communication", &["mail", "watch", "hook"]),
         ("Authority", &["grant", "house", "rule", "request"]),
         ("Setup and help", &["init", "update", "completions", "help"]),

@@ -196,6 +196,27 @@ pub fn create_new(path: &Path) -> Result<bool, Error> {
     }
 }
 
+/// Durably create `path` (`0600`) holding `bytes` where nothing of that name exists, never
+/// replacing anything, a link included. Returns `false`, writing nothing, when the name is taken:
+/// a name already taken is never staged beside, and one taken during the write is not replaced.
+///
+/// # Errors
+/// I/O when the path cannot be inspected, or the file cannot be staged, published or flushed.
+pub fn create_file(path: &Path, bytes: &[u8]) -> Result<bool, Error> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => return Ok(false),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {}
+        Err(source) => return Err(io_error("inspect", path, source)),
+    }
+    match cw_fs::create_new(path, bytes) {
+        Ok(()) => Ok(true),
+        Err(cw_fs::Error::Io { source, .. }) if source.kind() == io::ErrorKind::AlreadyExists => {
+            Ok(false)
+        }
+        Err(source) => Err(fs_error(source)),
+    }
+}
+
 /// Whether `path` is a regular file with an execute bit, following links.
 #[must_use]
 pub fn is_executable(path: &Path) -> bool {
