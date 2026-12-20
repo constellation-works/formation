@@ -411,6 +411,21 @@ impl HomeStore {
             .map_err(|error| error.0)
     }
 
+    /// Run `apply` while holding the advisory start lock of `seat` in group `id`, so one run at a
+    /// time sends that seat's host requests. The kernel releases the lock if the holder dies.
+    ///
+    /// # Errors
+    /// Busy with `start_in_flight`, naming the holder, when another run holds the seat; otherwise
+    /// what `apply` returns.
+    pub fn hold_seat_start<T>(
+        &self,
+        id: &GroupId,
+        seat: &str,
+        apply: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        crate::repository::start_hold::hold(&self.root, id, seat, apply)
+    }
+
     /// Commit one atomic write transaction permanently scoped to a single non-closed group;
     /// refusals roll it back without exposing any other group's handle.
     pub fn write_group<T>(

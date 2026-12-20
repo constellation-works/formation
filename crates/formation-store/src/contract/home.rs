@@ -576,6 +576,11 @@ pub struct BeginSeatStart<'a> {
     pub expected_generation: u64,
     /// Whether the request replaces the verified occupant of an online seat.
     pub replace: bool,
+    /// Token of the `starting` request this one supersedes, which the caller reconciled with the
+    /// host while holding the seat's start; `None` when it found the start in any other state.
+    /// A start that no longer matches refuses with `stale_seat_start`, so an in-flight request
+    /// keeps its token.
+    pub supersedes: Option<&'a str>,
     /// Unix timestamp in seconds supplied by the caller.
     pub at: i64,
 }

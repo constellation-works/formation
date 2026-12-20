@@ -13,7 +13,7 @@ mod support;
 
 use cw_testkit::TempRoot;
 use formation_store::contract::{
-    ArtifactAuthorRequest, ArtifactOperationId, ArtifactSource, ArtifactVisibility,
+    ArtifactAuthorRequest, ArtifactOperationId, ArtifactSource, ArtifactVisibility, BeginSeatStart,
     ConfirmSeatStart, GroupChangeKind, GroupPlanRecord, SaveArtifact, SeatStart, SeatStartState,
 };
 use formation_store::{GroupId, HomeStore, SessionId};
@@ -351,9 +351,11 @@ impl Home {
         !out.stdout.is_empty()
     }
 
-    /// No session pointer, lock file, room database or seat or group folder anywhere in the home.
+    /// No session pointer, room database or seat or group folder anywhere in the home, and no
+    /// lock file but a planned seat's start lock.
     fn assert_no_pointer_or_lock_files(&self) {
         self.assert_only_the_database();
+        let starts = self.path().join("starts").join("g-23");
         let mut pending = vec![self.path()];
         while let Some(dir) = pending.pop() {
             for entry in std::fs::read_dir(&dir).unwrap() {
@@ -362,7 +364,14 @@ impl Home {
                     pending.push(path);
                 } else {
                     let name = path.file_name().unwrap().to_string_lossy().into_owned();
-                    assert!(!name.ends_with(".lock"), "lock file {}", path.display());
+                    let start_lock = name
+                        .strip_suffix(".lock")
+                        .is_some_and(|seat| dir == starts && ORDER.contains(&seat));
+                    assert!(
+                        start_lock || !name.ends_with(".lock"),
+                        "lock file {}",
+                        path.display()
+                    );
                 }
             }
         }
@@ -1848,6 +1857,98 @@ fn pickup_and_replacement_read_identity_and_generation_from_the_database_not_fro
         &["--seat", "0-colonel", "--replace", "--generation", "1"],
     );
     assert_eq!(pickup(&replaced, "0-colonel")["generation"], 2);
+    home.assert_no_pointer_or_lock_files();
+}
+
+#[test]
+fn overlapping_runs_send_one_launch_per_seat_and_keep_the_in_flight_token() {
+    let bin = env!("CARGO_BIN_EXE_formation");
+    let home = Home::new();
+    home.open_staffed();
+    // While the first run's launch of orbit-lt is in flight, other runs pick up and replace the
+    // same seat and pick up another one.
+    let out = home.root.path();
+    let mut hook =
+        String::from("unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n");
+    for (name, args) in [
+        ("pickup", "--seat orbit-lt"),
+        ("replace", "--seat orbit-lt --replace --generation 0"),
+        ("other", "--seat formation-lt"),
+    ] {
+        hook.push_str(&format!(
+            "'{bin}' --cli-version 2 group start g-23 {args} --json > '{}/{name}.json'\n",
+            out.display()
+        ));
+    }
+    home.steer("orbit-lt.hook", &hook);
+    let first = home.start_as(None, &["--seat", "orbit-lt"]);
+    let read = |name: &str| -> Value {
+        serde_json::from_slice(&std::fs::read(out.join(name)).unwrap()).unwrap()
+    };
+    for (name, overlapping) in [
+        ("pickup.json", read("pickup.json")),
+        ("replace.json", read("replace.json")),
+    ] {
+        let entry = pickup(&overlapping, "orbit-lt");
+        assert_eq!(entry["outcome"], "uncertain", "{name}: {entry}");
+        assert_eq!(entry["start"], "starting", "{name}: {entry}");
+        assert_eq!(entry["reason"], "start_in_flight", "{name}: {entry}");
+        let action = entry["action"].as_str().unwrap();
+        assert!(action.contains("orbit-lt.lock"), "{name}: {action}");
+        assert!(
+            action.contains("group start g-23 --seat orbit-lt"),
+            "{name}: {action}"
+        );
+        assert_eq!(overlapping["uncertain"], 1, "{name}");
+    }
+    assert_eq!(
+        pickup(&read("other.json"), "formation-lt")["outcome"],
+        "launched"
+    );
+    // The first run's request kept its token, so its reply bound the seat.
+    let entry = pickup(&first, "orbit-lt");
+    assert_eq!(entry["outcome"], "launched", "{entry}");
+    assert_eq!(entry["session_id"], "codex-orbit-lt-1");
+    assert_eq!(home.requests("start", "orbit-lt").len(), 1);
+    let token = stored_start(&stored_starts(&home.path()), "orbit-lt")
+        .token
+        .clone()
+        .unwrap();
+    assert!(home.fake_dir().join("sessions").join(token).is_file());
+    let again = home.start_as(None, &["--seat", "orbit-lt"]);
+    assert_eq!(pickup(&again, "orbit-lt")["outcome"], "online");
+    assert_eq!(home.requests("start", "orbit-lt").len(), 1);
+
+    // At the store, a new request supersedes an uncertain start only by naming its token.
+    home.steer("scribe-lt.fail", "");
+    let failed = home.start_as(None, &["--seat", "scribe-lt"]);
+    assert_eq!(pickup(&failed, "scribe-lt")["start"], "starting");
+    let pending = stored_start(&stored_starts(&home.path()), "scribe-lt")
+        .token
+        .clone()
+        .unwrap();
+    let store = HomeStore::open(&home.path()).unwrap();
+    let id = GroupId::try_new("g-23").unwrap();
+    let begin = |supersedes: Option<&str>| {
+        store.write_group(&id, |tx| {
+            tx.begin_start(&BeginSeatStart {
+                seat: "scribe-lt",
+                token: "overlapping",
+                expected_generation: 0,
+                replace: false,
+                supersedes,
+                at: 0,
+            })
+        })
+    };
+    for supersedes in [None, Some("another")] {
+        let error = begin(supersedes).unwrap_err();
+        assert_eq!(error.code(), "stale_seat_start", "{supersedes:?}");
+    }
+    let stored = stored_start(&stored_starts(&home.path()), "scribe-lt").clone();
+    assert_eq!(stored.token.as_deref(), Some(pending.as_str()));
+    let superseded = begin(Some(&pending)).unwrap();
+    assert_eq!(superseded.token.as_deref(), Some("overlapping"));
     home.assert_no_pointer_or_lock_files();
 }
 

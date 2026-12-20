@@ -209,8 +209,10 @@ fn validate_raw_start(raw: RawStart) -> Result<SeatStart, Error> {
 
 /// Persist a host request on one seat's start before the host is invoked.
 ///
-/// A planned, failed or uncertain (`starting`) start takes the new token. An online start takes
-/// it only for a replacement, and its verified identity stays until a successor is confirmed.
+/// A planned or failed start takes the new token. An uncertain (`starting`) start takes it only
+/// from a caller that names its token in `supersedes`: a compare-and-set against the request the
+/// caller reconciled, so a caller that read an older start is refused. An online start takes it
+/// only for a replacement, and its verified identity stays until a successor is confirmed.
 pub(super) fn begin_start(
     conn: &Connection,
     group_id: &GroupId,
@@ -225,6 +227,24 @@ pub(super) fn begin_start(
         return Err(Failure::StaleSeatStart {
             seat: begin.seat.to_owned(),
             reason: "the seat is already online",
+        }
+        .into());
+    }
+    // Every request this build begins carries a token; a tokenless `starting` row predates
+    // tokens and names no request that could still be in flight.
+    let pending = if current.state == SeatStartState::Starting {
+        current.token.as_deref()
+    } else {
+        None
+    };
+    if pending != begin.supersedes {
+        return Err(Failure::StaleSeatStart {
+            seat: begin.seat.to_owned(),
+            reason: if pending.is_some() {
+                "another host request is in flight"
+            } else {
+                "the superseded host request has already settled"
+            },
         }
         .into());
     }

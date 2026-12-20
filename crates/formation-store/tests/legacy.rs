@@ -1013,6 +1013,7 @@ fn upgrade_v6_home_database_adds_host_pickup_to_existing_starts()
             token: "token-1",
             expected_generation: 0,
             replace: false,
+            supersedes: None,
             at: 200,
         })?;
         tx.confirm_start(&ConfirmSeatStart {
@@ -1276,12 +1277,14 @@ fn upgrade_v8_home_database_adds_pickup_assignment_fence() -> Result<(), Box<dyn
                 ));
             }
         }
-        // A new request snapshots the bumped revision and can then confirm cleanly.
+        // A new request that supersedes the fenced one snapshots the bumped revision and can
+        // then confirm cleanly.
         tx.begin_start(&BeginSeatStart {
             seat: "orbit-lt",
             token: "t-2",
             expected_generation: 0,
             replace: false,
+            supersedes: Some("t-1"),
             at: 210,
         })?;
         assert!(tx.seat_start_assignment_current("orbit-lt")?);

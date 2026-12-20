@@ -482,7 +482,12 @@ and the store owns snapshots, transactions and compatibility readers per
 [Architecture](../../../ARCHITECTURE.md). Keep host starts, renames and external
 task effects outside database locks. Persist pending work before invoking a
 host. If pickup is uncertain, reconcile by session identity before retrying.
-`group start` reaches each host through a `formation-host-<provider>` adapter
+One run at a time sends a seat's host requests: it holds the seat's advisory
+start lock, `starts/<group>/<seat>.lock` in the Formation home, from its first
+read of the start until the last reply is recorded, and the kernel releases
+the lock if that run dies. An overlapping run reports the seat
+`start_in_flight` and leaves the request alone, and a new request replaces a
+`starting` one only by naming its token. `group start` reaches each host through a `formation-host-<provider>` adapter
 with `start`, `status` and `rename` requests; see the
 [pickup decision](4_decisions.md#host-pickup-goes-through-a-per-provider-adapter).
 

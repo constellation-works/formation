@@ -7,6 +7,9 @@
 //! seat, and the binding, indexed session route, occupant generation and start's verified
 //! identity commit together. A seat in `starting` is reconciled with the host by its token before
 //! any new launch; a host that cannot answer leaves it pending instead of starting a duplicate.
+//! One run at a time sends a seat's host requests, holding the seat's start lock from its first
+//! read to its last recorded reply; an overlapping run reports the seat in flight and leaves the
+//! request alone. A new request supersedes a `starting` one only by naming its token.
 
 use cw_base::{Error, Kind};
 use formation_store::contract::roster::Rank;
@@ -37,6 +40,9 @@ pub const HOST_PROGRAM_PREFIX: &str = "formation-host-";
 
 /// Longest stored host reason code, in bytes.
 const MAX_REASON_LEN: usize = 64;
+
+/// Error code, and reported reason, of a seat whose host requests another live run is sending.
+const START_IN_FLIGHT: &str = "start_in_flight";
 
 /// What a host adapter process produced.
 pub enum HostOutput {
@@ -274,6 +280,7 @@ impl Run<'_> {
         token: &str,
         expected_generation: u64,
         replace: bool,
+        supersedes: Option<&str>,
     ) -> Result<(), Error> {
         self.store.write_group(self.id, |tx| {
             tx.begin_start(&BeginSeatStart {
@@ -281,6 +288,7 @@ impl Run<'_> {
                 token,
                 expected_generation,
                 replace,
+                supersedes,
                 at: self.now(),
             })
             .map(|_| ())
@@ -367,8 +375,49 @@ impl Run<'_> {
         }
     }
 
-    /// Start or reconcile one seat, retrying only a start that is missing.
+    /// Report a seat whose host requests another live run is sending, leaving its start as that
+    /// run recorded it.
+    fn in_flight(
+        &self,
+        seat: &ExpandedSeat,
+        error: &Error,
+        replacing: bool,
+    ) -> Result<SeatPickup, Error> {
+        let (start, state) = self.read(seat)?;
+        let bound = state.as_ref().filter(|state| holds_session(state));
+        if !replacing && start.as_ref().is_some_and(|start| verified(start, bound)) {
+            return Ok(self.report(seat, PickupOutcome::Online, start.as_ref(), bound));
+        }
+        let mut report = self.report(seat, PickupOutcome::Uncertain, start.as_ref(), bound);
+        report.reason = Some(START_IN_FLIGHT.to_owned());
+        report.action = Some(format!(
+            "{error}; rerun `formation --cli-version 2 group start {} --seat {}` once it finishes",
+            self.id, seat.name
+        ));
+        Ok(report)
+    }
+
+    /// Start or reconcile one seat while holding its start lock, so an overlapping run never
+    /// launches it a second time.
     fn pick_up(&mut self, seat: &ExpandedSeat) -> Result<SeatPickup, Error> {
+        let (store, id) = (self.store, self.id);
+        match store.hold_seat_start(id, &seat.name, || self.pick_up_held(seat)) {
+            Err(error) if error.code() == START_IN_FLIGHT => self.in_flight(seat, &error, false),
+            result => result,
+        }
+    }
+
+    /// Replace the occupant at `generation` while holding the seat's start lock.
+    fn replace(&mut self, seat: &ExpandedSeat, generation: u64) -> Result<SeatPickup, Error> {
+        let (store, id) = (self.store, self.id);
+        match store.hold_seat_start(id, &seat.name, || self.replace_held(seat, generation)) {
+            Err(error) if error.code() == START_IN_FLIGHT => self.in_flight(seat, &error, true),
+            result => result,
+        }
+    }
+
+    /// Start or reconcile one seat, retrying only a start that is missing.
+    fn pick_up_held(&mut self, seat: &ExpandedSeat) -> Result<SeatPickup, Error> {
         let (start, state) = self.read(seat)?;
         let bound = state.as_ref().filter(|state| holds_session(state));
         let Some(start) = start else {
@@ -388,6 +437,7 @@ impl Run<'_> {
             return Ok(self.report(seat, outcome, Some(&start), bound));
         };
         let was_online = start.state == SeatStartState::Online;
+        let mut supersedes = None;
         if start.state == SeatStartState::Starting {
             // A start without a token cannot be matched to a host session; never relaunch it.
             let Some(token) = start.token.clone() else {
@@ -403,7 +453,9 @@ impl Run<'_> {
                         PickupOutcome::Reconciled,
                     );
                 }
-                Reply::NoSession => {}
+                // This run holds the seat's start lock, so the run that sent the request has
+                // ended, and the host started no session for it: this run supersedes it.
+                Reply::NoSession => supersedes = Some(token),
                 Reply::Refused(..) | Reply::Unsupported | Reply::Renamed | Reply::Unknown(_) => {
                     return Ok(self.report(seat, PickupOutcome::Uncertain, Some(&start), bound));
                 }
@@ -414,17 +466,27 @@ impl Run<'_> {
             return self.reconcile_joined(seat, &program, state, &session, was_online);
         }
         let expected = state.as_ref().map_or(0, |state| state.generation);
-        self.launch(seat, &program, expected, Launch::Start { was_online })
+        self.launch(
+            seat,
+            &program,
+            expected,
+            Launch::Start { was_online },
+            supersedes.as_deref(),
+        )
     }
 
     /// Replace the occupant at `generation` with a session the host starts.
-    fn replace(&mut self, seat: &ExpandedSeat, generation: u64) -> Result<SeatPickup, Error> {
+    fn replace_held(&mut self, seat: &ExpandedSeat, generation: u64) -> Result<SeatPickup, Error> {
         let (_, state) = self.read(seat)?;
         let current = state.as_ref().map_or(0, |state| state.generation);
         if current != generation {
             return Err(stale_generation(&seat.name, generation, current));
         }
         let (start, state) = self.read(seat)?;
+        let mut supersedes = start
+            .as_ref()
+            .filter(|start| start.state == SeatStartState::Starting)
+            .and_then(|start| start.token.clone());
         if let Some(program) = self.program(seat)
             && let Some(start) = start.filter(|start| start.state == SeatStartState::Starting)
             && let Some(token) = start.token.clone()
@@ -439,7 +501,7 @@ impl Run<'_> {
                         PickupOutcome::Reconciled,
                     );
                 }
-                Reply::NoSession => {}
+                Reply::NoSession => supersedes = Some(token),
                 Reply::Refused(..) | Reply::Unsupported | Reply::Renamed | Reply::Unknown(_) => {
                     return Ok(self.report(
                         seat,
@@ -463,6 +525,7 @@ impl Run<'_> {
                     token: &token,
                     expected_generation: generation,
                     replace: true,
+                    supersedes: supersedes.as_deref(),
                     at: self.now(),
                 })?;
                 tx.release_start(&seat.name, &token, &action, self.now())?;
@@ -471,7 +534,13 @@ impl Run<'_> {
             let (_, state) = self.read(seat)?;
             return Ok(self.report(seat, PickupOutcome::Manual, start.as_ref(), state.as_ref()));
         };
-        self.launch(seat, &program, generation, Launch::Replace)
+        self.launch(
+            seat,
+            &program,
+            generation,
+            Launch::Replace,
+            supersedes.as_deref(),
+        )
     }
 
     /// Ask the host which session a joined seat holds before trusting it.
@@ -484,7 +553,7 @@ impl Run<'_> {
         was_online: bool,
     ) -> Result<SeatPickup, Error> {
         let token = self.token(seat);
-        self.begin(seat, &token, state.generation, was_online)?;
+        self.begin(seat, &token, state.generation, was_online, None)?;
         match self.status(program, seat, &token, Some(session.as_str())) {
             Reply::Session(identity) if identity.session == session.as_str() => {
                 self.confirm(seat, program, &token, &identity, PickupOutcome::Reconciled)
@@ -517,18 +586,26 @@ impl Run<'_> {
         }
     }
 
-    /// Persist a fresh host request, run the host outside the store, then verify its reply.
+    /// Persist a fresh host request, superseding the reconciled `starting` request when there is
+    /// one, run the host outside the store, then verify its reply.
     fn launch(
         &mut self,
         seat: &ExpandedSeat,
         program: &Path,
         expected_generation: u64,
         launch: Launch,
+        supersedes: Option<&str>,
     ) -> Result<SeatPickup, Error> {
         let token = self.token(seat);
         let replace = matches!(launch, Launch::Replace);
         let was_online = matches!(launch, Launch::Start { was_online: true });
-        self.begin(seat, &token, expected_generation, replace || was_online)?;
+        self.begin(
+            seat,
+            &token,
+            expected_generation,
+            replace || was_online,
+            supersedes,
+        )?;
         let title = self.title(seat).ok();
         let mut args = vec![
             "start".to_owned(),
