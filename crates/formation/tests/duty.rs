@@ -285,6 +285,34 @@ fn duty_check_returns_exact_text_and_digest_for_pinning() {
     );
 }
 
+/// A `duty.toml` whose tables hold no non-blank phase text is still valid. `duty list` then exits
+/// `0` and prints one stderr line naming the file it searched, in the piped and human forms
+/// (stdout empty) and in `--json` (the one document, with no instructions, still on stdout).
+#[test]
+fn duty_list_names_the_searched_file_when_every_phase_is_blank() {
+    let home = Home::new();
+    home.write(b"[duty.global]\nstarting = \"  \"\n\n[duty.colonel]\nduring = \"\"\n");
+    let notice = format!(
+        "No duty instructions in {}: every phase is blank.\n",
+        home.duty().to_string_lossy()
+    );
+    let modes: [&[(&str, &str)]; 2] = [&[], &[("FORMATION_FORMAT", "human")]];
+    for env in modes {
+        let output = home.run_with(&["duty", "list"], env);
+        assert!(output.status.success(), "{env:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{env:?}: {output:?}");
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(stderr, notice, "{env:?}");
+    }
+    let output = home.run(&["duty", "list", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(document["instructions"], json!([]));
+    assert_eq!(document["grants_authority"], json!(false));
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(stderr, notice, "--json");
+}
+
 /// Reading duties is offline and inert: no group, session or database is needed or created,
 /// instruction text never runs or grants anything, and `--group` is refused before any read.
 #[test]
