@@ -2,20 +2,6 @@
 
 ## Unreleased
 
-### Added
-
-- `formation duty check`, `formation duty list` and `formation duty show <global|rank>` validate and read duties from `duty.toml` in the Formation home, offline and without a group or database. `[duty.global]` is required, other tables use full rank names, and each sets optional `starting`, `during` and `closing` text that a rank receives after the global text; blank text adds nothing. `duty check --json` returns the exact text and its SHA-256 digest. Duty text is inert and grants no authority.
-- `formation init` creates an example `duty.toml` in the Formation home when none exists and never replaces an existing one; its report lists the file as `created`, `unchanged` or `preserved`.
-- `formation --cli-version 2 group add --attempt <key> [--scribe-id <id>]` opens a group from a platoon plan on stdin (see `examples/plan.json`). It validates the plan and one read of `duty.toml` first, then records the group, the exact duty text and digest, the planned seats and their pending host starts in one transaction; repeating the attempt returns the same group from that snapshot. `group check` validates a plan offline, `group apply --revision <n>` previews a full plan and commits it with `--confirm`, and `group update --revision <n>` changes the title or suspends and resumes a group while keeping its seats, claims and history.
-- `formation --cli-version 2 group start <group> [--seat <seat>]...` picks up planned seats through a per-provider host adapter, `formation-host-<provider>` on `PATH`. Before launching a seat (`start`) or checking a hand-joined seat (`status --session`), it records a fresh start token and the expected occupant generation before running the adapter outside any database lock; a `status` retry for a `starting` seat reuses the stored token, and `rename` sends the session and title with no pre-call start record. Only a session with the planned provider, model and effort binds the seat, together with its session route and occupant generation; Formation never substitutes a provider or model. An interrupted start is reconciled by its token before any relaunch, a seat with no adapter stays a pending manual start, chats get one `[<group>]` title prefix and an unavailable rename is reported once. `--replace --generation <n>` hands a seat to a new session from the seat's own session, the colonel or the general; the replaced session can no longer write, deliver hooks or rejoin.
-- `formation --cli-version 2 unit add <platoon|squad> <id>` and `formation --cli-version 2 unit retire <platoon|squad> <id> --confirm` add repository platoons (attack with LT + initial sergeant; defend with LT alone), reinforce platoons with disjoint feature squads (recording reason, disjoint scope, exit condition, superior consolidation via `--via`, and up to two same-family private helpers without allocating Formation seats; idempotent on replay), and permanently retire units with confirmed pickup of remaining claims, verified evidence, worktree and helper results without touching seat folders or artifact authors while refusing abandonment, removal of the last required attack squad, and reactivation of retired IDs. The first write upgrades `formation.sqlite3` to schema 10 -> upgrade every client of a Formation home together.
-
-### Changed and fixed
-
-- `formation --cli-version 2 mail join` refuses a seat whose host start is pending (`start_pending`) and an online seat held by another session (`seat_occupied`).
-- `formation rank show` lists `duty` rather than the removed `procedure` among each rank's eligible commands.
-- Overlapping `formation --cli-version 2 group start` runs, with or without `--replace`, no longer launch one seat twice. The run sending a seat's adapter requests holds the advisory lock `starts/<group>/<seat>.lock` in the Formation home; another run returns that seat as `uncertain` (`reason: start_in_flight`) and the in-flight request keeps its token.
-
 ## 0.6.0 - 2026-12-17
 
 This release fixes two security advisories, signs releases with a new key, binds each
