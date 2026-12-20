@@ -86,6 +86,27 @@ impl ConcurrentFixture {
         )?;
         Ok(())
     }
+
+    fn dest_path(&self) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let record = self.only_artifact()?;
+        Ok(artifact_file_path(
+            self.home.root(),
+            &record.group_id,
+            &record.artifact_id,
+            &record.file_name,
+        ))
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "unit test inspects the destination file's mode without following links"
+    )]
+    fn dest_mode(&self) -> Result<u32, Box<dyn std::error::Error>> {
+        Ok(std::fs::symlink_metadata(self.dest_path()?)?
+            .permissions()
+            .mode()
+            & 0o777)
+    }
 }
 
 fn open_test_group(
@@ -409,6 +430,126 @@ fn publish_race_lost_to_a_different_peer_file_still_refuses_and_records_failure(
         .ok_or("mismatching destination must be refused")?;
     assert_eq!(err.kind(), Kind::Refused);
     assert_eq!(fixture.only_artifact()?.status, ArtifactStatus::Failed);
+    Ok(())
+}
+
+#[test]
+fn publish_race_lost_to_a_0o600_foreign_file_refuses_without_narrowing_its_mode()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = concurrent_fixture("pub-race-mode")?;
+    let request = fixture.request();
+
+    // The peer wins the exclusive create with a writable foreign file: the
+    // refusal must not narrow that file to read-only before verifying it.
+    let hooks = PublishHooks {
+        publish_file: &|dest, _| {
+            crate::repository::scaffold::write(dest, b"foreign bytes\n", 0o600)?;
+            default_publish_file(dest, b"foreign bytes\n")
+        },
+        read_back: &default_read_back,
+        after_publish_before_commit: &|_| Ok(()),
+    };
+    let err = save_with_hooks(&fixture.home, &request, &hooks)
+        .err()
+        .ok_or("mismatching destination must be refused")?;
+    assert_eq!(err.kind(), Kind::Refused);
+    assert_eq!(fixture.only_artifact()?.status, ArtifactStatus::Failed);
+    assert_eq!(fixture.dest_mode()?, 0o600);
+    Ok(())
+}
+
+#[test]
+fn publish_race_lost_to_an_identical_0o600_peer_file_narrows_it_to_0o400_after_verification()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = concurrent_fixture("pub-race-match-mode")?;
+    let request = fixture.request();
+
+    // The peer wins with the identical bytes still writable: adoption is
+    // verified first, then the file becomes read-only before ready.
+    let hooks = PublishHooks {
+        publish_file: &|dest, bytes| {
+            crate::repository::scaffold::write(dest, bytes, 0o600)?;
+            default_publish_file(dest, bytes)
+        },
+        read_back: &default_read_back,
+        after_publish_before_commit: &|_| Ok(()),
+    };
+    let outcome = save_with_hooks(&fixture.home, &request, &hooks)?;
+    let (SaveArtifactOutcome::Created(record) | SaveArtifactOutcome::Reconciled(record)) = outcome;
+    assert_eq!(record.status, ArtifactStatus::Ready);
+    assert_eq!(fixture.dest_mode()?, 0o400);
+    fixture.assert_ready_with_private_file()?;
+    Ok(())
+}
+
+/// Fail the first publish without writing any file, leaving a failed intent
+/// whose destination the test can then occupy before a retry.
+fn fail_first_publish(fixture: &ConcurrentFixture) -> Result<(), Box<dyn std::error::Error>> {
+    let owned_request = fixture.request();
+    let hooks = PublishHooks {
+        publish_file: &|dest, _| {
+            Err(Failure::ArtifactFile {
+                action: "publish",
+                path: dest.to_path_buf(),
+                source: Box::new(cw_fs::Error::Io {
+                    action: "write",
+                    path: dest.to_path_buf(),
+                    source: io::Error::from(io::ErrorKind::StorageFull),
+                }),
+            }
+            .into())
+        },
+        read_back: &default_read_back,
+        after_publish_before_commit: &|_| Ok(()),
+    };
+    let err = save_with_hooks(&fixture.home, &owned_request, &hooks)
+        .err()
+        .ok_or("full disk must fail")?;
+    assert_eq!(err.kind(), Kind::Io);
+    assert_eq!(fixture.only_artifact()?.status, ArtifactStatus::Failed);
+    Ok(())
+}
+
+#[test]
+fn preexisting_0o600_foreign_file_refuses_without_narrowing_its_mode_on_retry()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = concurrent_fixture("preexist-mode")?;
+    fail_first_publish(&fixture)?;
+
+    let dest = fixture.dest_path()?;
+    crate::repository::scaffold::write(&dest, b"foreign bytes\n", 0o600)
+        .map_err(|err| err.to_string())?;
+    assert_eq!(fixture.dest_mode()?, 0o600);
+
+    let request = fixture.request();
+    let err = save(&fixture.home, &request)
+        .err()
+        .ok_or("mismatching destination must be refused")?;
+    assert_eq!(err.kind(), Kind::Corrupt);
+    assert_eq!(fixture.only_artifact()?.status, ArtifactStatus::Failed);
+    assert_eq!(fixture.dest_mode()?, 0o600);
+    Ok(())
+}
+
+#[test]
+fn preexisting_identical_0o600_file_is_adopted_and_narrowed_to_0o400_on_retry()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = concurrent_fixture("preexist-match-mode")?;
+    fail_first_publish(&fixture)?;
+
+    let dest = fixture.dest_path()?;
+    crate::repository::scaffold::write(&dest, b"same bytes\n", 0o600)
+        .map_err(|err| err.to_string())?;
+    assert_eq!(fixture.dest_mode()?, 0o600);
+
+    let request = fixture.request();
+    let outcome = save(&fixture.home, &request)?;
+    let SaveArtifactOutcome::Reconciled(record) = outcome else {
+        return Err("retry adopting the identical file must reconcile".into());
+    };
+    assert_eq!(record.status, ArtifactStatus::Ready);
+    assert_eq!(fixture.dest_mode()?, 0o400);
+    fixture.assert_ready_with_private_file()?;
     Ok(())
 }
 
