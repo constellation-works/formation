@@ -1468,6 +1468,196 @@ fn upgrade_v9_home_database_persists_pickup_replacement_intent()
 }
 
 #[test]
+fn upgrade_v9_home_database_protects_pending_replacement_against_incumbent()
+-> Result<(), Box<dyn std::error::Error>> {
+    use formation_store::HomeStore;
+    use formation_store::contract::{
+        ConfirmSeatStart, GroupId, HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo,
+        SeatStartState, SessionId,
+    };
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home_dir = root.path().join("home-v9-pending");
+    let home = HomeStore::create(&home_dir)?;
+    home.write(|_| Ok(()))?;
+    drop(home);
+
+    // Strip the v10 replacement-intent column and rewind to v9 with three rows:
+    // - orbit-lt: tokenized in-flight replacement on an online incumbent (ambiguous in v9)
+    // - orbit-sgt-1: tokenized in-flight initial start with expected_generation = 0
+    // - orbit-sgt-2: settled online row
+    let db_path = home_dir.join(HOME_DB_FILENAME);
+    let conn = Connection::open(&db_path)?;
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_seat_start DROP COLUMN replacing;
+         INSERT INTO group_record(
+             group_id, id_origin, format_version, revision, opening_attempt, lifecycle, title,
+             opened_at, opened_by, updated_at, updated_by, close_successors
+         ) VALUES (
+             'g-v9-pend', 'local', 2, 1, 'att-v9-pend', 'active', 'pending v9',
+             100, '0-colonel', 100, '0-colonel', '[]'
+         );
+         INSERT INTO opening_attempt(
+             attempt_id, group_id, id_origin, format_version, title, reason, affected_ids,
+             evidence_refs, opened_at, opened_by
+         ) VALUES (
+             'att-v9-pend', 'g-v9-pend', 'local', 2, 'pending v9', 'open', '[]', '[]',
+             100, '0-colonel'
+         );
+         INSERT INTO group_seat(group_id, name, generation, session_id, seen, retired_at)
+         VALUES
+             ('g-v9-pend', 'orbit-lt', 1, 'codex-orbit-lt-1', 100, NULL),
+             ('g-v9-pend', 'orbit-sgt-2', 1, 'codex-orbit-sgt-2', 100, NULL);
+         INSERT INTO group_session_route(session_id, group_id, seat, generation, bound_at)
+         VALUES
+             ('codex-orbit-lt-1', 'g-v9-pend', 'orbit-lt', 1, 100),
+             ('codex-orbit-sgt-2', 'g-v9-pend', 'orbit-sgt-2', 1, 100);
+         INSERT INTO group_seat_start(
+             group_id, seat, state, action, planned_revision, updated_at, token,
+             expected_generation, session_id, host_provider, generation
+         ) VALUES
+             ('g-v9-pend', 'orbit-lt', 'starting', 'join', 1, 120, 't-ambig',
+              1, 'codex-orbit-lt-1', 'codex', 1),
+             ('g-v9-pend', 'orbit-sgt-1', 'starting', 'join', 1, 120, 't-fresh',
+              0, NULL, NULL, NULL),
+             ('g-v9-pend', 'orbit-sgt-2', 'online', 'join', 1, 100, 't-done',
+              0, 'codex-orbit-sgt-2', 'codex', 1);
+         PRAGMA user_version = 9;",
+    )?;
+    drop(conn);
+
+    // Pre-v10 reads do not migrate and conservatively flag only the occupied in-flight start.
+    let group_id = GroupId::try_new("g-v9-pend")?;
+    let home = HomeStore::open(&home_dir)?;
+    let before = home.read()?;
+    assert_eq!(before.info()?.schema_version, 9);
+    let starts = before.group(&group_id)?.seat_starts()?;
+    assert_eq!(starts.len(), 3);
+    assert!(starts[0].replacing);
+    assert_eq!(
+        starts[0].reason.as_deref(),
+        Some("replacement_intent_unknown")
+    );
+    assert!(!starts[1].replacing);
+    assert_eq!(starts[1].reason, None);
+    assert!(!starts[2].replacing);
+    assert_eq!(starts[2].reason, None);
+    drop(before);
+
+    // Upgrading v9 -> v10 persists the conservative flag and rejects confirming the incumbent
+    // while leaving the pending request and incumbent untouched; non-replacement and distinct
+    // successor confirmations succeed and clear the marker.
+    let incumbent = SessionId::try_new("codex-orbit-lt-1")?;
+    let successor = SessionId::try_new("codex-orbit-lt-2")?;
+    let fresh = SessionId::try_new("codex-orbit-sgt-1")?;
+    home.write_group(&group_id, |tx| {
+        let missing = |what: &'static str| {
+            cw_base::Error::new(
+                cw_base::Kind::Refused,
+                "missing_row",
+                std::io::Error::other(what),
+            )
+        };
+        let ambig = tx
+            .seat_start("orbit-lt")?
+            .ok_or_else(|| missing("missing orbit-lt start"))?;
+        assert_eq!(ambig.state, SeatStartState::Starting);
+        assert!(ambig.replacing);
+        assert_eq!(ambig.reason.as_deref(), Some("replacement_intent_unknown"));
+
+        let err = tx.confirm_start(&ConfirmSeatStart {
+            seat: "orbit-lt",
+            token: "t-ambig",
+            session: &incumbent,
+            provider: "codex",
+            model: Some("sol"),
+            effort: Some("high"),
+            headless: false,
+            at: 200,
+        });
+        match err {
+            Err(error) => assert_eq!(error.code(), "replacement_not_distinct"),
+            Ok(_) => {
+                return Err(cw_base::Error::new(
+                    cw_base::Kind::Refused,
+                    "unexpected_confirm",
+                    std::io::Error::other("expected replacement_not_distinct for incumbent"),
+                ));
+            }
+        }
+        let still_pending = tx
+            .seat_start("orbit-lt")?
+            .ok_or_else(|| missing("missing orbit-lt start"))?;
+        assert_eq!(still_pending.state, SeatStartState::Starting);
+        assert_eq!(still_pending.token.as_deref(), Some("t-ambig"));
+        assert!(still_pending.replacing);
+        assert_eq!(
+            still_pending.reason.as_deref(),
+            Some("replacement_intent_unknown")
+        );
+        let seat = tx
+            .seats()
+            .get("orbit-lt")?
+            .ok_or_else(|| missing("missing orbit-lt seat"))?;
+        assert_eq!(seat.session_id.as_ref(), Some(&incumbent));
+        assert_eq!(seat.generation, 1);
+
+        let fresh_bound = tx.confirm_start(&ConfirmSeatStart {
+            seat: "orbit-sgt-1",
+            token: "t-fresh",
+            session: &fresh,
+            provider: "codex",
+            model: Some("sol"),
+            effort: Some("high"),
+            headless: false,
+            at: 210,
+        })?;
+        assert_eq!(fresh_bound.seat.generation, 1);
+
+        let replaced = tx.confirm_start(&ConfirmSeatStart {
+            seat: "orbit-lt",
+            token: "t-ambig",
+            session: &successor,
+            provider: "codex",
+            model: Some("sol"),
+            effort: Some("high"),
+            headless: false,
+            at: 220,
+        })?;
+        assert_eq!(replaced.seat.generation, 2);
+        assert_eq!(
+            replaced.replaced_session.as_deref(),
+            Some("codex-orbit-lt-1")
+        );
+        Ok(())
+    })?;
+
+    let after = home.read()?;
+    assert_eq!(
+        after.info()?,
+        HomeStoreInfo {
+            format_version: HOME_FORMAT_VERSION,
+            schema_version: 10,
+        }
+    );
+    let starts = after.group(&group_id)?.seat_starts()?;
+    assert_eq!(starts[0].state, SeatStartState::Online);
+    assert!(!starts[0].replacing);
+    assert_eq!(starts[0].reason, None);
+    assert_eq!(starts[0].session_id.as_ref(), Some(&successor));
+    assert_eq!(starts[0].generation, Some(2));
+    assert_eq!(starts[1].state, SeatStartState::Online);
+    assert!(!starts[1].replacing);
+    assert_eq!(starts[1].reason, None);
+    assert_eq!(starts[1].session_id.as_ref(), Some(&fresh));
+    assert_eq!(starts[2].state, SeatStartState::Online);
+    assert!(!starts[2].replacing);
+    assert_eq!(starts[2].reason, None);
+    Ok(())
+}
+
+#[test]
 fn upgrade_to_the_watch_set_retains_mail_and_handovers() -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let store = Store::create(root.path())?;

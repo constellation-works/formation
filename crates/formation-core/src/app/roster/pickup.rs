@@ -48,6 +48,10 @@ const START_IN_FLIGHT: &str = "start_in_flight";
 /// missing from `PATH`.
 const HOST_ADAPTER_MISSING: &str = "host_adapter_missing";
 
+/// Stored reason marking a tokenized pre-v10 `starting` row with `expected_generation > 0`
+/// whose replacement intent cannot be determined after upgrade.
+const REPLACEMENT_INTENT_UNKNOWN: &str = "replacement_intent_unknown";
+
 /// What a host adapter process produced.
 pub enum HostOutput {
     /// The adapter exited 0 with this standard output.
@@ -613,6 +617,34 @@ impl Run<'_> {
                         Authority::Start,
                     );
                 }
+                // An ambiguous pre-v10 pending start with no session reported by the host stays
+                // uncertain instead of downgrading to a plain launch or claiming it was definitely
+                // a replacement.
+                Reply::NoSession
+                    if start.replacing
+                        && start.reason.as_deref() == Some(REPLACEMENT_INTENT_UNKNOWN) =>
+                {
+                    let generation = state
+                        .as_ref()
+                        .map_or(start.expected_generation.unwrap_or(0), |state| {
+                            state.generation
+                        });
+                    let mut report =
+                        self.report(seat, PickupOutcome::Uncertain, Some(&start), bound);
+                    report.reason = Some(REPLACEMENT_INTENT_UNKNOWN.to_owned());
+                    report.action = Some(format!(
+                        "pending start for seat {} predates replacement-intent tracking \
+                         (ambiguous legacy state) and the {} host reported no session for it; \
+                         the pending request was preserved; rerun `formation --cli-version 2 \
+                         group start {} --seat {} --replace --generation {generation}` to \
+                         supersede it with a replacement",
+                        seat.name,
+                        provider_name(seat),
+                        self.id,
+                        seat.name,
+                    ));
+                    return Ok(report);
+                }
                 // A saved replacement that never started on the host fails closed instead of
                 // downgrading to a plain start against an occupied seat.
                 Reply::NoSession if start.replacing => {
@@ -974,11 +1006,34 @@ impl Run<'_> {
                 return fail_or_stale(tx, &seat.name, token, rejection, now);
             }
             if (matches!(authority, Authority::Replace { .. }) || current_start.replacing)
-                && tx
+                && let Some(current) = tx
                     .seats()
                     .get(&seat.name)?
-                    .is_some_and(|current| current.session_id.as_ref() == Some(&session))
+                    .filter(|current| current.session_id.as_ref() == Some(&session))
             {
+                if !matches!(authority, Authority::Replace { .. })
+                    && current_start.reason.as_deref() == Some(REPLACEMENT_INTENT_UNKNOWN)
+                {
+                    let generation = current.generation;
+                    return Ok(ConfirmStep::Uncertain(Rejection {
+                        reason: REPLACEMENT_INTENT_UNKNOWN.to_owned(),
+                        action: format!(
+                            "pending start for seat {} predates replacement-intent tracking \
+                             (ambiguous legacy state) and the {} host reported incumbent session \
+                             {}; the pending request and incumbent at generation {generation} \
+                             were preserved; run `formation --cli-version 2 group start {} \
+                             --seat {} --replace --generation {generation}` to reconcile it as a \
+                             replacement (or clear the ambiguous pending request if rejected as \
+                             `replacement_not_distinct`, after which plain `group start` can \
+                             reconcile the incumbent)",
+                            seat.name,
+                            provider_name(seat),
+                            session.as_str(),
+                            self.id,
+                            seat.name,
+                        ),
+                    }));
+                }
                 let rejection = Rejection {
                     reason: "replacement_not_distinct".to_owned(),
                     action: format!(
@@ -1024,6 +1079,18 @@ impl Run<'_> {
         })?;
         let bound = match step {
             ConfirmStep::Bound(bound) => bound,
+            ConfirmStep::Uncertain(rejection) => {
+                let (start, state) = self.read(seat)?;
+                let mut report = self.report(
+                    seat,
+                    PickupOutcome::Uncertain,
+                    start.as_ref(),
+                    state.as_ref(),
+                );
+                report.reason = Some(rejection.reason);
+                report.action = Some(rejection.action);
+                return Ok(report);
+            }
             ConfirmStep::Failed(rejection) => {
                 let (start, state) = self.read(seat)?;
                 let mut report =
@@ -1194,6 +1261,7 @@ struct Rejection {
 /// Outcome of the transactional confirmation check.
 enum ConfirmStep {
     Bound(SeatBindResult),
+    Uncertain(Rejection),
     Failed(Rejection),
     Stale(String),
 }
