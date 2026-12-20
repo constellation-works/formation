@@ -14,6 +14,16 @@ pub(crate) enum Failure {
     Query(#[from] cw_sqlite::rusqlite::Error),
     #[error("room not found: {}; run `formation mail join` first", .0.display())]
     RoomNotFound(PathBuf),
+    #[error("formation home store not found: {}", .0.display())]
+    HomeNotFound(PathBuf),
+    #[error("invalid formation home path: {0}")]
+    InvalidHomePath(&'static str),
+    #[error(
+        "home store format version {found} is not supported by this build (expected {supported})"
+    )]
+    UnsupportedHomeFormat { found: u32, supported: u32 },
+    #[error("corrupt home store: {0}")]
+    HomeCorrupt(String),
     #[error("cannot create seat folder {}", .0.display())]
     SeatDir(PathBuf, #[source] cw_fs::Error),
     #[error("cannot resolve seat folder {}", .0.display())]
@@ -52,6 +62,8 @@ pub(crate) enum Failure {
     GroupNotFound,
     #[error("group identity conflict: {0}")]
     GroupIdentityConflict(&'static str),
+    #[error("opening attempt plan conflict: {0}")]
+    GroupPlanConflict(&'static str),
     #[error("stale group revision: expected {expected}, current is {actual}")]
     StaleGroupRevision { expected: u64, actual: u64 },
     #[error("invalid group state transition: {0}")]
@@ -74,6 +86,12 @@ impl From<Failure> for Error {
             Failure::SeatDirPath(..) => (Kind::Io, "seat_dir_unavailable"),
             Failure::SeatDirMode { .. } => (Kind::Refused, "seat_dir_unavailable"),
             Failure::RoomNotFound(_) => (Kind::NotFound, "room_not_found"),
+            Failure::HomeNotFound(_) => (Kind::NotFound, "home_not_found"),
+            Failure::InvalidHomePath(_) => (Kind::Usage, "invalid_home_path"),
+            Failure::UnsupportedHomeFormat { .. } => {
+                (Kind::Incompatible, "unsupported_home_format")
+            }
+            Failure::HomeCorrupt(_) => (Kind::Corrupt, "home_corrupt"),
             Failure::InvalidSessionFile(_) => (Kind::Config, "invalid_session_file"),
             Failure::Encode(_) => (Kind::Internal, "audit_encode"),
             Failure::RequestEncode(_) => (Kind::Internal, "request_encode"),
@@ -91,6 +109,7 @@ impl From<Failure> for Error {
             }
             Failure::GroupNotFound => (Kind::NotFound, "group_not_found"),
             Failure::GroupIdentityConflict(_) => (Kind::Refused, "group_identity_conflict"),
+            Failure::GroupPlanConflict(_) => (Kind::Refused, "group_plan_conflict"),
             Failure::StaleGroupRevision { .. } => (Kind::Refused, "stale_group_revision"),
             Failure::GroupState(_) => (Kind::Refused, "group_state"),
             Failure::InvalidGroupInput(_) => (Kind::Usage, "invalid_group_input"),

@@ -4,6 +4,7 @@ mod audit;
 mod card;
 mod grant;
 mod group;
+mod home;
 mod message;
 mod procedure;
 mod request;
@@ -55,6 +56,10 @@ pub(crate) const REQUEST_BINDS_SCHEMA_VERSION: u32 = 28;
 pub(crate) const ROSTER_SEAT_WORKSPACE_SCHEMA_VERSION: u32 = 29;
 
 pub(crate) const GROUP_SCHEMA_VERSION: u32 = 33;
+
+pub(crate) const HOME_SCHEMA_VERSION: u32 = 1;
+
+pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[home::CREATE];
 
 pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[
     seat::CREATE,

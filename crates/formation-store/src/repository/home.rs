@@ -1,0 +1,814 @@
+//! Per-home versioned group records, transactional opening attempts and ID-keyed history.
+
+use cw_base::Error;
+use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
+
+use crate::contract::{
+    CloseGroup, GROUP_FORMAT_VERSION, GroupChange, GroupChangeKind, GroupClosure, GroupId,
+    GroupIdOrigin, GroupIdentityRequest, GroupLifecycle, GroupRecord, GroupSuspension,
+    GroupTransition, GroupUpdate, HOME_FORMAT_VERSION, HomeStoreInfo, OpenGroup, OpenGroupOutcome,
+    OpeningAttempt, OpeningAttemptRecord,
+};
+use crate::driver::sqlite;
+use crate::error;
+use crate::error::Failure;
+use crate::repository::group;
+
+const ATTEMPT_COLUMNS: &str = "attempt_id, group_id, id_origin, format_version, title, reason,
+    affected_ids, evidence_refs, opened_at, opened_by";
+
+/// One committed read-only snapshot of a Formation home database (`formation.sqlite3`).
+pub struct HomeSnapshot {
+    pub(crate) reader: cw_sqlite::Reader,
+}
+
+impl HomeSnapshot {
+    /// Home container format version and SQLite schema version visible at this snapshot.
+    pub fn info(&self) -> Result<HomeStoreInfo, Error> {
+        verify_home_format(&self.reader, self.reader.version())
+    }
+
+    /// Group records, opening attempts and ID-keyed history visible at this snapshot.
+    pub fn groups(&self) -> HomeGroupRead<'_> {
+        HomeGroupRead { conn: &self.reader }
+    }
+}
+
+/// One atomic write transaction on a Formation home database (`formation.sqlite3`).
+pub struct HomeTx<'a> {
+    pub(crate) conn: &'a Connection,
+}
+
+impl HomeTx<'_> {
+    /// Group records, opening attempts and ID-keyed history inside this write transaction.
+    pub fn groups(&self) -> HomeGroupMut<'_> {
+        HomeGroupMut { conn: self.conn }
+    }
+}
+
+/// Read-only view of all versioned groups inside a Formation home snapshot.
+pub struct HomeGroupRead<'a> {
+    pub(crate) conn: &'a Connection,
+}
+
+impl HomeGroupRead<'_> {
+    /// Read one versioned group by ID, if present.
+    pub fn get(&self, id: &GroupId) -> Result<Option<GroupRecord>, Error> {
+        load_record_by_id(self.conn, id)
+    }
+
+    /// List all versioned groups stored in this home in ascending open-time and ID order.
+    pub fn list(&self) -> Result<Vec<GroupRecord>, Error> {
+        load_all_records(self.conn)
+    }
+
+    /// Look up the group bound to `attempt`, if any.
+    pub fn by_opening_attempt(
+        &self,
+        attempt: &OpeningAttempt,
+    ) -> Result<Option<GroupRecord>, Error> {
+        let Some(entry) = load_opening_attempt(self.conn, attempt)? else {
+            return Ok(None);
+        };
+        let record = load_record_by_id(self.conn, &entry.group_id)?.ok_or_else(|| {
+            Failure::HomeCorrupt(format!(
+                "opening attempt {} references missing group {}",
+                entry.attempt, entry.group_id
+            ))
+        })?;
+        Ok(Some(record))
+    }
+
+    /// Read the immutable opening-attempt record bound to `attempt`, if any.
+    pub fn opening_attempt(
+        &self,
+        attempt: &OpeningAttempt,
+    ) -> Result<Option<OpeningAttemptRecord>, Error> {
+        load_opening_attempt(self.conn, attempt)
+    }
+
+    /// Read all committed transaction history entries for `id` in ascending revision order.
+    pub fn history(&self, id: &GroupId) -> Result<Vec<GroupChange>, Error> {
+        verify_group_format_for(self.conn, id)?;
+        load_history_for(self.conn, id, None, None)
+    }
+
+    /// Read committed transaction history for `id` strictly after `after_revision`, bounded by
+    /// `limit`.
+    pub fn history_page(
+        &self,
+        id: &GroupId,
+        after_revision: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<GroupChange>, Error> {
+        verify_group_format_for(self.conn, id)?;
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        load_history_for(self.conn, id, after_revision, Some(limit))
+    }
+}
+
+/// Transactional mutations over versioned groups inside a Formation home database.
+pub struct HomeGroupMut<'a> {
+    pub(crate) conn: &'a Connection,
+}
+
+impl HomeGroupMut<'_> {
+    /// Read one versioned group by ID inside this write transaction.
+    pub fn get(&self, id: &GroupId) -> Result<Option<GroupRecord>, Error> {
+        load_record_by_id(self.conn, id)
+    }
+
+    /// List all versioned groups inside this write transaction.
+    pub fn list(&self) -> Result<Vec<GroupRecord>, Error> {
+        load_all_records(self.conn)
+    }
+
+    /// Read the immutable opening-attempt record bound to `attempt`, if any.
+    pub fn opening_attempt(
+        &self,
+        attempt: &OpeningAttempt,
+    ) -> Result<Option<OpeningAttemptRecord>, Error> {
+        load_opening_attempt(self.conn, attempt)
+    }
+
+    /// Read all committed transaction history entries for `id` inside this write transaction.
+    pub fn history(&self, id: &GroupId) -> Result<Vec<GroupChange>, Error> {
+        verify_group_format_for(self.conn, id)?;
+        load_history_for(self.conn, id, None, None)
+    }
+
+    /// Read paged transaction history for `id` strictly after `after_revision`, bounded by
+    /// `limit`.
+    pub fn history_page(
+        &self,
+        id: &GroupId,
+        after_revision: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<GroupChange>, Error> {
+        verify_group_format_for(self.conn, id)?;
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        load_history_for(self.conn, id, after_revision, Some(limit))
+    }
+
+    /// Open a new versioned group in this home or idempotently resume a matching opening attempt.
+    ///
+    /// Allocates local IDs and binds the opening attempt atomically inside the active SQLite write
+    /// transaction, leaving zero partial rows on conflict or unsupported versions.
+    pub fn open(&self, request: &OpenGroup<'_>) -> Result<OpenGroupOutcome, Error> {
+        group::validate_requested_format(request.format_version)?;
+        if let Some(existing_attempt) = load_opening_attempt(self.conn, request.opening_attempt)? {
+            return resume_existing_attempt(self.conn, existing_attempt, request);
+        }
+
+        let (id, id_origin) = match request.identity {
+            GroupIdentityRequest::Scribe(id) => {
+                if group_id_exists(self.conn, id)? {
+                    return Err(Failure::GroupIdentityConflict(
+                        "group id already belongs to another opening attempt",
+                    )
+                    .into());
+                }
+                (id.clone(), GroupIdOrigin::Scribe)
+            }
+            GroupIdentityRequest::Local(Some(id)) => {
+                if group_id_exists(self.conn, id)? {
+                    return Err(Failure::GroupIdentityConflict(
+                        "group id already belongs to another opening attempt",
+                    )
+                    .into());
+                }
+                (id.clone(), GroupIdOrigin::Local)
+            }
+            GroupIdentityRequest::Local(None) => {
+                (allocate_unique_local_id(self.conn)?, GroupIdOrigin::Local)
+            }
+        };
+
+        let record = GroupRecord {
+            id,
+            id_origin,
+            format_version: GROUP_FORMAT_VERSION,
+            revision: 1,
+            opening_attempt: request.opening_attempt.clone(),
+            lifecycle: GroupLifecycle::Active,
+            title: request.title.map(str::to_owned),
+            opened_at: request.at,
+            opened_by: request.actor.map(str::to_owned),
+            updated_at: request.at,
+            updated_by: request.actor.map(str::to_owned),
+        };
+        let affected_json =
+            serde_json::to_string(request.affected_ids).map_err(error::group_encode)?;
+        let evidence_json =
+            serde_json::to_string(request.evidence_refs).map_err(error::group_encode)?;
+
+        self.conn
+            .execute(
+                "INSERT INTO group_record(
+                    group_id, id_origin, format_version, revision, opening_attempt, lifecycle,
+                    title, opened_at, opened_by, updated_at, updated_by, close_successors
+                 ) VALUES (?1, ?2, ?3, 1, ?4, 'active', ?5, ?6, ?7, ?8, ?9, '[]')",
+                params![
+                    record.id.as_str(),
+                    record.id_origin.as_str(),
+                    i64::from(record.format_version),
+                    record.opening_attempt.as_str(),
+                    record.title,
+                    record.opened_at,
+                    record.opened_by,
+                    record.updated_at,
+                    record.updated_by,
+                ],
+            )
+            .map_err(error::sql)?;
+
+        self.conn
+            .execute(
+                "INSERT INTO opening_attempt(
+                    attempt_id, group_id, id_origin, format_version, title, reason, affected_ids,
+                    evidence_refs, opened_at, opened_by
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    record.opening_attempt.as_str(),
+                    record.id.as_str(),
+                    record.id_origin.as_str(),
+                    i64::from(record.format_version),
+                    record.title,
+                    request.reason,
+                    affected_json,
+                    evidence_json,
+                    record.opened_at,
+                    record.opened_by,
+                ],
+            )
+            .map_err(error::sql)?;
+
+        group::append_history(
+            self.conn,
+            &group::NewHistoryRow {
+                revision: 1,
+                group_id: &record.id,
+                kind: GroupChangeKind::Open,
+                at: request.at,
+                actor: request.actor,
+                reason: request.reason,
+                affected_ids: request.affected_ids,
+                evidence_refs: request.evidence_refs,
+            },
+        )?;
+        Ok(OpenGroupOutcome::Created(record))
+    }
+
+    /// Commit a metadata or staffing transaction for `id` against `expected_revision`.
+    pub fn update(&self, id: &GroupId, change: &GroupUpdate<'_>) -> Result<GroupRecord, Error> {
+        if !matches!(
+            change.kind,
+            GroupChangeKind::Update | GroupChangeKind::Apply
+        ) {
+            return Err(Failure::InvalidGroupInput(
+                "group update requires the update or apply change kind",
+            )
+            .into());
+        }
+        let existing = require_record_by_id(self.conn, id)?;
+        group::check_expected_revision(change.expected_revision, existing.revision)?;
+        match existing.lifecycle {
+            GroupLifecycle::Closed(_) => {
+                return Err(Failure::GroupState("group is closed").into());
+            }
+            GroupLifecycle::Suspended(_) if change.kind == GroupChangeKind::Apply => {
+                return Err(Failure::GroupState(
+                    "cannot apply new assignments while group is suspended",
+                )
+                .into());
+            }
+            GroupLifecycle::Active | GroupLifecycle::Suspended(_) => {}
+        }
+        let next_revision = group::checked_next_revision(existing.revision)?;
+        let title = match change.title {
+            Some(replacement) => replacement.map(str::to_owned),
+            None => existing.title.clone(),
+        };
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE group_record
+                 SET revision = ?1, title = ?2, updated_at = ?3, updated_by = ?4
+                 WHERE group_id = ?5 AND revision = ?6",
+                params![
+                    group::revision_to_sql(next_revision)?,
+                    title,
+                    change.at,
+                    change.actor,
+                    existing.id.as_str(),
+                    group::revision_to_sql(existing.revision)?,
+                ],
+            )
+            .map_err(error::sql)?;
+        group::ensure_updated(changed, change.expected_revision, existing.revision)?;
+        group::append_history(
+            self.conn,
+            &group::NewHistoryRow {
+                revision: next_revision,
+                group_id: &existing.id,
+                kind: change.kind,
+                at: change.at,
+                actor: change.actor,
+                reason: change.reason,
+                affected_ids: change.affected_ids,
+                evidence_refs: change.evidence_refs,
+            },
+        )?;
+        Ok(GroupRecord {
+            revision: next_revision,
+            title,
+            updated_at: change.at,
+            updated_by: change.actor.map(str::to_owned),
+            ..existing
+        })
+    }
+
+    /// Suspend an active group `id` against `expected_revision`.
+    pub fn suspend(
+        &self,
+        id: &GroupId,
+        change: &GroupTransition<'_>,
+    ) -> Result<GroupRecord, Error> {
+        let existing = require_record_by_id(self.conn, id)?;
+        group::check_expected_revision(change.expected_revision, existing.revision)?;
+        match existing.lifecycle {
+            GroupLifecycle::Active => {}
+            GroupLifecycle::Suspended(_) => {
+                return Err(Failure::GroupState("group is already suspended").into());
+            }
+            GroupLifecycle::Closed(_) => {
+                return Err(Failure::GroupState("group is closed").into());
+            }
+        }
+        let next_revision = group::checked_next_revision(existing.revision)?;
+        let reason = group::non_empty_owned(change.reason);
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE group_record
+                 SET revision = ?1, lifecycle = 'suspended', updated_at = ?2, updated_by = ?3,
+                     suspended_at = ?2, suspended_by = ?3, suspended_reason = ?4
+                 WHERE group_id = ?5 AND revision = ?6",
+                params![
+                    group::revision_to_sql(next_revision)?,
+                    change.at,
+                    change.actor,
+                    reason,
+                    existing.id.as_str(),
+                    group::revision_to_sql(existing.revision)?,
+                ],
+            )
+            .map_err(error::sql)?;
+        group::ensure_updated(changed, change.expected_revision, existing.revision)?;
+        group::append_history(
+            self.conn,
+            &group::NewHistoryRow {
+                revision: next_revision,
+                group_id: &existing.id,
+                kind: GroupChangeKind::Suspend,
+                at: change.at,
+                actor: change.actor,
+                reason: change.reason,
+                affected_ids: change.affected_ids,
+                evidence_refs: change.evidence_refs,
+            },
+        )?;
+        Ok(GroupRecord {
+            revision: next_revision,
+            lifecycle: GroupLifecycle::Suspended(GroupSuspension {
+                at: change.at,
+                by: change.actor.map(str::to_owned),
+                reason,
+            }),
+            updated_at: change.at,
+            updated_by: change.actor.map(str::to_owned),
+            ..existing
+        })
+    }
+
+    /// Resume a suspended group `id` against `expected_revision`.
+    pub fn resume(&self, id: &GroupId, change: &GroupTransition<'_>) -> Result<GroupRecord, Error> {
+        let existing = require_record_by_id(self.conn, id)?;
+        group::check_expected_revision(change.expected_revision, existing.revision)?;
+        match existing.lifecycle {
+            GroupLifecycle::Suspended(_) => {}
+            GroupLifecycle::Active => {
+                return Err(Failure::GroupState("group is not suspended").into());
+            }
+            GroupLifecycle::Closed(_) => {
+                return Err(Failure::GroupState("group is closed").into());
+            }
+        }
+        let next_revision = group::checked_next_revision(existing.revision)?;
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE group_record
+                 SET revision = ?1, lifecycle = 'active', updated_at = ?2, updated_by = ?3,
+                     suspended_at = NULL, suspended_by = NULL, suspended_reason = NULL
+                 WHERE group_id = ?4 AND revision = ?5",
+                params![
+                    group::revision_to_sql(next_revision)?,
+                    change.at,
+                    change.actor,
+                    existing.id.as_str(),
+                    group::revision_to_sql(existing.revision)?,
+                ],
+            )
+            .map_err(error::sql)?;
+        group::ensure_updated(changed, change.expected_revision, existing.revision)?;
+        group::append_history(
+            self.conn,
+            &group::NewHistoryRow {
+                revision: next_revision,
+                group_id: &existing.id,
+                kind: GroupChangeKind::Resume,
+                at: change.at,
+                actor: change.actor,
+                reason: change.reason,
+                affected_ids: change.affected_ids,
+                evidence_refs: change.evidence_refs,
+            },
+        )?;
+        Ok(GroupRecord {
+            revision: next_revision,
+            lifecycle: GroupLifecycle::Active,
+            updated_at: change.at,
+            updated_by: change.actor.map(str::to_owned),
+            ..existing
+        })
+    }
+
+    /// Record final closure of group `id` against `expected_revision`.
+    pub fn close(&self, id: &GroupId, change: &CloseGroup<'_>) -> Result<GroupRecord, Error> {
+        group::validate_close_successors(change.kind, change.successors)?;
+        let existing = require_record_by_id(self.conn, id)?;
+        group::check_expected_revision(change.expected_revision, existing.revision)?;
+        match existing.lifecycle {
+            GroupLifecycle::Active | GroupLifecycle::Suspended(_) => {}
+            GroupLifecycle::Closed(_) => {
+                return Err(Failure::GroupState("group is already closed").into());
+            }
+        }
+        let next_revision = group::checked_next_revision(existing.revision)?;
+        let reason = group::non_empty_owned(change.reason);
+        let successors_json =
+            serde_json::to_string(change.successors).map_err(error::group_encode)?;
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE group_record
+                 SET revision = ?1, lifecycle = 'closed', updated_at = ?2, updated_by = ?3,
+                     suspended_at = NULL, suspended_by = NULL, suspended_reason = NULL,
+                     closed_at = ?2, closed_by = ?3, close_kind = ?4, close_reason = ?5,
+                     close_successors = ?6
+                 WHERE group_id = ?7 AND revision = ?8",
+                params![
+                    group::revision_to_sql(next_revision)?,
+                    change.at,
+                    change.actor,
+                    change.kind.as_str(),
+                    reason,
+                    successors_json,
+                    existing.id.as_str(),
+                    group::revision_to_sql(existing.revision)?,
+                ],
+            )
+            .map_err(error::sql)?;
+        group::ensure_updated(changed, change.expected_revision, existing.revision)?;
+        group::append_history(
+            self.conn,
+            &group::NewHistoryRow {
+                revision: next_revision,
+                group_id: &existing.id,
+                kind: GroupChangeKind::Close,
+                at: change.at,
+                actor: change.actor,
+                reason: change.reason,
+                affected_ids: change.affected_ids,
+                evidence_refs: change.evidence_refs,
+            },
+        )?;
+        Ok(GroupRecord {
+            revision: next_revision,
+            lifecycle: GroupLifecycle::Closed(GroupClosure {
+                at: change.at,
+                by: change.actor.map(str::to_owned),
+                kind: change.kind,
+                reason,
+                successors: change.successors.to_vec(),
+            }),
+            updated_at: change.at,
+            updated_by: change.actor.map(str::to_owned),
+            ..existing
+        })
+    }
+}
+
+struct RawAttemptRow {
+    attempt_id: String,
+    group_id: String,
+    id_origin: String,
+    format_version: i64,
+    title: Option<String>,
+    reason: String,
+    affected_ids: String,
+    evidence_refs: String,
+    opened_at: i64,
+    opened_by: Option<String>,
+}
+
+/// Verify that a Formation home snapshot has the expected schema table and container format.
+pub(crate) fn verify_home_format(
+    conn: &Connection,
+    schema_version: u32,
+) -> Result<HomeStoreInfo, Error> {
+    if !sqlite::has_home_store(schema_version) {
+        return Err(Failure::HomeCorrupt(format!(
+            "unsupported home schema version {schema_version}"
+        ))
+        .into());
+    }
+    let format_version = verify_home_table_format(conn)?;
+    Ok(HomeStoreInfo {
+        format_version,
+        schema_version,
+    })
+}
+
+/// Verify that a migrated Formation home write connection has a supported container format.
+pub(crate) fn verify_home_table_format(conn: &Connection) -> Result<u32, Error> {
+    let has_table: bool = conn
+        .query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'home_store'
+             )",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(error::sql)?;
+    if !has_table {
+        return Err(Failure::HomeCorrupt(
+            "database is missing home_store metadata table".to_owned(),
+        )
+        .into());
+    }
+    let raw: Option<i64> = conn
+        .query_row(
+            "SELECT format_version FROM home_store WHERE singleton = 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(error::sql)?;
+    let Some(raw) = raw else {
+        return Err(Failure::HomeCorrupt("home_store metadata row is missing".to_owned()).into());
+    };
+    let found = u32::try_from(raw).map_err(|_| {
+        Failure::HomeCorrupt(format!("home store format version out of range: {raw}"))
+    })?;
+    if found != HOME_FORMAT_VERSION {
+        return Err(Failure::UnsupportedHomeFormat {
+            found,
+            supported: HOME_FORMAT_VERSION,
+        }
+        .into());
+    }
+    Ok(found)
+}
+
+fn resume_existing_attempt(
+    conn: &Connection,
+    existing: OpeningAttemptRecord,
+    request: &OpenGroup<'_>,
+) -> Result<OpenGroupOutcome, Error> {
+    let matches_identity = match request.identity {
+        GroupIdentityRequest::Scribe(id) => {
+            existing.id_origin == GroupIdOrigin::Scribe && existing.group_id == *id
+        }
+        GroupIdentityRequest::Local(Some(id)) => {
+            existing.id_origin == GroupIdOrigin::Local && existing.group_id == *id
+        }
+        GroupIdentityRequest::Local(None) => existing.id_origin == GroupIdOrigin::Local,
+    };
+    if !matches_identity {
+        return Err(Failure::GroupIdentityConflict(
+            "opening attempt is already bound to a different group identity",
+        )
+        .into());
+    }
+    let matches_plan = existing.format_version == request.format_version
+        && existing.title.as_deref() == request.title
+        && existing.reason == request.reason
+        && existing.affected_ids.as_slice() == request.affected_ids
+        && existing.evidence_refs.as_slice() == request.evidence_refs
+        && existing.opened_by.as_deref() == request.actor;
+    if !matches_plan {
+        return Err(Failure::GroupPlanConflict(
+            "opening attempt is already bound to a different opening plan",
+        )
+        .into());
+    }
+    let record = load_record_by_id(conn, &existing.group_id)?.ok_or_else(|| {
+        Failure::HomeCorrupt(format!(
+            "opening attempt {} references missing group {}",
+            existing.attempt, existing.group_id
+        ))
+    })?;
+    if record.opening_attempt != existing.attempt {
+        return Err(Failure::HomeCorrupt(format!(
+            "group {} opening attempt does not match attempt table",
+            record.id
+        ))
+        .into());
+    }
+    Ok(OpenGroupOutcome::Resumed(record))
+}
+
+fn group_id_exists(conn: &Connection, id: &GroupId) -> Result<bool, Error> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM group_record WHERE group_id = ?1)",
+        [id.as_str()],
+        |row| row.get(0),
+    )
+    .map_err(error::sql)
+}
+
+fn allocate_unique_local_id(conn: &Connection) -> Result<GroupId, Error> {
+    loop {
+        let candidate = group::allocate_local_id_on(conn)?;
+        if !group_id_exists(conn, &candidate)? {
+            return Ok(candidate);
+        }
+    }
+}
+
+fn require_record_by_id(conn: &Connection, id: &GroupId) -> Result<GroupRecord, Error> {
+    load_record_by_id(conn, id)?.ok_or_else(|| Failure::GroupNotFound.into())
+}
+
+fn load_record_by_id(conn: &Connection, id: &GroupId) -> Result<Option<GroupRecord>, Error> {
+    let query = format!(
+        "SELECT {} FROM group_record WHERE group_id = ?1",
+        group::RECORD_COLUMNS
+    );
+    let raw = conn
+        .query_row(&query, [id.as_str()], group::decode_raw_record)
+        .optional()
+        .map_err(error::sql)?;
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    Ok(Some(group::validate_raw_record(raw)?))
+}
+
+fn load_all_records(conn: &Connection) -> Result<Vec<GroupRecord>, Error> {
+    let query = format!(
+        "SELECT {} FROM group_record ORDER BY opened_at ASC, group_id ASC",
+        group::RECORD_COLUMNS
+    );
+    let mut stmt = conn.prepare(&query).map_err(error::sql)?;
+    let mapped = stmt
+        .query_map([], group::decode_raw_record)
+        .map_err(error::sql)?;
+    let raw_rows = mapped.collect::<Result<Vec<_>, _>>().map_err(error::sql)?;
+    let mut records = Vec::with_capacity(raw_rows.len());
+    for raw in raw_rows {
+        records.push(group::validate_raw_record(raw)?);
+    }
+    Ok(records)
+}
+
+fn verify_group_format_for(conn: &Connection, id: &GroupId) -> Result<(), Error> {
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT format_version FROM group_record WHERE group_id = ?1",
+            [id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(error::sql)?;
+    let Some(raw) = existing else {
+        return Ok(());
+    };
+    let found = group::decode_format_version(raw)?;
+    group::validate_requested_format(found)
+}
+
+fn load_opening_attempt(
+    conn: &Connection,
+    attempt: &OpeningAttempt,
+) -> Result<Option<OpeningAttemptRecord>, Error> {
+    let query = format!("SELECT {ATTEMPT_COLUMNS} FROM opening_attempt WHERE attempt_id = ?1");
+    let raw = conn
+        .query_row(&query, [attempt.as_str()], decode_raw_attempt)
+        .optional()
+        .map_err(error::sql)?;
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    Ok(Some(validate_raw_attempt(raw)?))
+}
+
+fn decode_raw_attempt(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<RawAttemptRow> {
+    Ok(RawAttemptRow {
+        attempt_id: row.get(0)?,
+        group_id: row.get(1)?,
+        id_origin: row.get(2)?,
+        format_version: row.get(3)?,
+        title: row.get(4)?,
+        reason: row.get(5)?,
+        affected_ids: row.get(6)?,
+        evidence_refs: row.get(7)?,
+        opened_at: row.get(8)?,
+        opened_by: row.get(9)?,
+    })
+}
+
+fn validate_raw_attempt(raw: RawAttemptRow) -> Result<OpeningAttemptRecord, Error> {
+    let format_version = group::decode_format_version(raw.format_version)?;
+    group::validate_requested_format(format_version)?;
+    let attempt = OpeningAttempt::try_new(raw.attempt_id)
+        .map_err(|_| Failure::HomeCorrupt("invalid stored opening_attempt id".to_owned()))?;
+    let group_id = GroupId::try_new(raw.group_id)
+        .map_err(|_| Failure::HomeCorrupt("invalid stored opening_attempt group_id".to_owned()))?;
+    let id_origin = GroupIdOrigin::from_wire(&raw.id_origin).ok_or_else(|| {
+        Failure::HomeCorrupt(format!("invalid stored id_origin: {}", raw.id_origin))
+    })?;
+    let affected_ids: Vec<String> = serde_json::from_str(&raw.affected_ids).map_err(|err| {
+        Failure::HomeCorrupt(format!("invalid opening_attempt affected_ids: {err}"))
+    })?;
+    let evidence_refs: Vec<String> = serde_json::from_str(&raw.evidence_refs).map_err(|err| {
+        Failure::HomeCorrupt(format!("invalid opening_attempt evidence_refs: {err}"))
+    })?;
+    Ok(OpeningAttemptRecord {
+        attempt,
+        group_id,
+        id_origin,
+        format_version,
+        title: raw.title,
+        reason: raw.reason,
+        affected_ids,
+        evidence_refs,
+        opened_at: raw.opened_at,
+        opened_by: raw.opened_by,
+    })
+}
+
+fn load_history_for(
+    conn: &Connection,
+    id: &GroupId,
+    after_revision: Option<u64>,
+    limit: Option<usize>,
+) -> Result<Vec<GroupChange>, Error> {
+    let after = match after_revision {
+        Some(rev) => group::revision_to_sql(rev)?,
+        None => 0,
+    };
+    let raw_rows: Vec<group::RawHistoryRow> = match limit {
+        Some(limit) => {
+            let limit_sql = i64::try_from(limit).unwrap_or(i64::MAX);
+            let query = format!(
+                "SELECT {} FROM group_history
+                 WHERE group_id = ?1 AND revision > ?2
+                 ORDER BY revision ASC LIMIT ?3",
+                group::HISTORY_COLUMNS
+            );
+            let mut stmt = conn.prepare(&query).map_err(error::sql)?;
+            let mapped = stmt
+                .query_map(
+                    params![id.as_str(), after, limit_sql],
+                    group::decode_raw_history,
+                )
+                .map_err(error::sql)?;
+            mapped.collect::<Result<Vec<_>, _>>().map_err(error::sql)?
+        }
+        None => {
+            let query = format!(
+                "SELECT {} FROM group_history
+                 WHERE group_id = ?1 AND revision > ?2
+                 ORDER BY revision ASC",
+                group::HISTORY_COLUMNS
+            );
+            let mut stmt = conn.prepare(&query).map_err(error::sql)?;
+            let mapped = stmt
+                .query_map(params![id.as_str(), after], group::decode_raw_history)
+                .map_err(error::sql)?;
+            mapped.collect::<Result<Vec<_>, _>>().map_err(error::sql)?
+        }
+    };
+    let mut rows = Vec::with_capacity(raw_rows.len());
+    for raw in raw_rows {
+        rows.push(group::validate_raw_history(raw)?);
+    }
+    Ok(rows)
+}

@@ -15,11 +15,12 @@ use crate::error;
 use crate::error::Failure;
 use crate::repository::room;
 
-const RECORD_COLUMNS: &str = "group_id, id_origin, format_version, revision, opening_attempt,
-    lifecycle, title, opened_at, opened_by, updated_at, updated_by, suspended_at, suspended_by,
-    suspended_reason, closed_at, closed_by, close_kind, close_reason, close_successors";
+pub(super) const RECORD_COLUMNS: &str = "group_id, id_origin, format_version, revision,
+    opening_attempt, lifecycle, title, opened_at, opened_by, updated_at, updated_by, suspended_at,
+    suspended_by, suspended_reason, closed_at, closed_by, close_kind, close_reason,
+    close_successors";
 
-const HISTORY_COLUMNS: &str =
+pub(super) const HISTORY_COLUMNS: &str =
     "revision, group_id, kind, at, actor, reason, affected_ids, evidence_refs";
 
 const OPEN_LOCK_WAIT: Duration = Duration::from_secs(15);
@@ -433,18 +434,18 @@ impl GroupMut<'_> {
     }
 }
 
-struct NewHistoryRow<'a> {
-    revision: u64,
-    group_id: &'a GroupId,
-    kind: GroupChangeKind,
-    at: i64,
-    actor: Option<&'a str>,
-    reason: &'a str,
-    affected_ids: &'a [String],
-    evidence_refs: &'a [String],
+pub(super) struct NewHistoryRow<'a> {
+    pub(super) revision: u64,
+    pub(super) group_id: &'a GroupId,
+    pub(super) kind: GroupChangeKind,
+    pub(super) at: i64,
+    pub(super) actor: Option<&'a str>,
+    pub(super) reason: &'a str,
+    pub(super) affected_ids: &'a [String],
+    pub(super) evidence_refs: &'a [String],
 }
 
-struct RawRecord {
+pub(super) struct RawRecord {
     group_id: String,
     id_origin: String,
     format_version: i64,
@@ -466,7 +467,7 @@ struct RawRecord {
     close_successors: String,
 }
 
-struct RawHistoryRow {
+pub(super) struct RawHistoryRow {
     revision: i64,
     group_id: String,
     kind: String,
@@ -557,7 +558,7 @@ pub(crate) fn write_attempt_pointer(
         .map_err(|err| Failure::from(err).into())
 }
 
-fn allocate_local_id_on(conn: &Connection) -> Result<GroupId, Error> {
+pub(super) fn allocate_local_id_on(conn: &Connection) -> Result<GroupId, Error> {
     let suffix: String = conn
         .query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))
         .map_err(error::sql)?;
@@ -610,7 +611,7 @@ fn load_record(conn: &Connection) -> Result<Option<GroupRecord>, Error> {
     Ok(Some(validate_raw_record(raw)?))
 }
 
-fn decode_raw_record(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<RawRecord> {
+pub(super) fn decode_raw_record(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<RawRecord> {
     Ok(RawRecord {
         group_id: row.get(0)?,
         id_origin: row.get(1)?,
@@ -634,7 +635,7 @@ fn decode_raw_record(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<RawRecord> {
     })
 }
 
-fn validate_raw_record(raw: RawRecord) -> Result<GroupRecord, Error> {
+pub(super) fn validate_raw_record(raw: RawRecord) -> Result<GroupRecord, Error> {
     let format_version = decode_format_version(raw.format_version)?;
     validate_requested_format(format_version)?;
     let id = GroupId::try_new(raw.group_id)
@@ -737,7 +738,7 @@ fn load_history(
     Ok(rows)
 }
 
-fn decode_raw_history(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<RawHistoryRow> {
+pub(super) fn decode_raw_history(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<RawHistoryRow> {
     Ok(RawHistoryRow {
         revision: row.get(0)?,
         group_id: row.get(1)?,
@@ -750,7 +751,7 @@ fn decode_raw_history(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<RawHistoryRo
     })
 }
 
-fn validate_raw_history(raw: RawHistoryRow) -> Result<GroupChange, Error> {
+pub(super) fn validate_raw_history(raw: RawHistoryRow) -> Result<GroupChange, Error> {
     let revision = decode_revision(raw.revision)?;
     let group_id = GroupId::try_new(raw.group_id)
         .map_err(|_| Failure::GroupCorrupt("invalid group_id in group_history".to_owned()))?;
@@ -773,7 +774,7 @@ fn validate_raw_history(raw: RawHistoryRow) -> Result<GroupChange, Error> {
     })
 }
 
-fn append_history(conn: &Connection, entry: &NewHistoryRow<'_>) -> Result<(), Error> {
+pub(super) fn append_history(conn: &Connection, entry: &NewHistoryRow<'_>) -> Result<(), Error> {
     let affected_json = serde_json::to_string(entry.affected_ids).map_err(error::group_encode)?;
     let evidence_json = serde_json::to_string(entry.evidence_refs).map_err(error::group_encode)?;
     conn.execute(
@@ -795,7 +796,7 @@ fn append_history(conn: &Connection, entry: &NewHistoryRow<'_>) -> Result<(), Er
     Ok(())
 }
 
-fn decode_format_version(raw: i64) -> Result<u32, Error> {
+pub(super) fn decode_format_version(raw: i64) -> Result<u32, Error> {
     u32::try_from(raw).map_err(|_| {
         Failure::GroupCorrupt(format!("group format version out of range: {raw}")).into()
     })
@@ -809,12 +810,12 @@ fn decode_revision(raw: i64) -> Result<u64, Error> {
         .map_err(|_| Failure::GroupCorrupt(format!("invalid group revision: {raw}")).into())
 }
 
-fn revision_to_sql(revision: u64) -> Result<i64, Error> {
+pub(super) fn revision_to_sql(revision: u64) -> Result<i64, Error> {
     i64::try_from(revision)
         .map_err(|_| Failure::GroupState("group revision exceeds storage range").into())
 }
 
-fn checked_next_revision(current: u64) -> Result<u64, Error> {
+pub(super) fn checked_next_revision(current: u64) -> Result<u64, Error> {
     let next = current
         .checked_add(1)
         .ok_or_else(|| Failure::GroupState("group revision overflow"))?;
@@ -822,21 +823,24 @@ fn checked_next_revision(current: u64) -> Result<u64, Error> {
     Ok(next)
 }
 
-fn check_expected_revision(expected: u64, actual: u64) -> Result<(), Error> {
+pub(super) fn check_expected_revision(expected: u64, actual: u64) -> Result<(), Error> {
     if expected != actual {
         return Err(Failure::StaleGroupRevision { expected, actual }.into());
     }
     Ok(())
 }
 
-fn ensure_updated(changed: usize, expected: u64, actual: u64) -> Result<(), Error> {
+pub(super) fn ensure_updated(changed: usize, expected: u64, actual: u64) -> Result<(), Error> {
     if changed != 1 {
         return Err(Failure::StaleGroupRevision { expected, actual }.into());
     }
     Ok(())
 }
 
-fn validate_close_successors(kind: GroupCloseKind, successors: &[String]) -> Result<(), Error> {
+pub(super) fn validate_close_successors(
+    kind: GroupCloseKind,
+    successors: &[String],
+) -> Result<(), Error> {
     match kind {
         GroupCloseKind::Verified => {
             if !successors.is_empty() {
@@ -858,7 +862,7 @@ fn validate_close_successors(kind: GroupCloseKind, successors: &[String]) -> Res
     Ok(())
 }
 
-fn non_empty_owned(text: &str) -> Option<String> {
+pub(super) fn non_empty_owned(text: &str) -> Option<String> {
     if text.trim().is_empty() {
         None
     } else {

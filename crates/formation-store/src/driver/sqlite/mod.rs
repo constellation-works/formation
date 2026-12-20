@@ -5,8 +5,15 @@ mod schema;
 use std::path::Path;
 use std::time::Duration;
 
+use crate::contract::HOME_DB_FILENAME;
+
 pub(crate) fn open(root: &Path) -> cw_sqlite::Db {
     cw_sqlite::Db::new(root.join("inbox.sqlite3"), schema::MIGRATIONS)
+        .lock_wait(Duration::from_secs(5))
+}
+
+pub(crate) fn open_home(root: &Path) -> cw_sqlite::Db {
+    cw_sqlite::Db::new(root.join(HOME_DB_FILENAME), schema::HOME_MIGRATIONS)
         .lock_wait(Duration::from_secs(5))
 }
 
@@ -92,4 +99,8 @@ pub(crate) fn has_roster_seat_workspace(version: u32) -> bool {
 
 pub(crate) fn has_group(version: u32) -> bool {
     version >= schema::GROUP_SCHEMA_VERSION
+}
+
+pub(crate) fn has_home_store(version: u32) -> bool {
+    version >= schema::HOME_SCHEMA_VERSION
 }

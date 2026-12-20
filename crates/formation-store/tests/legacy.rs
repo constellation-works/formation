@@ -224,6 +224,54 @@ fn new_room_tables_have_singular_names() -> Result<(), Box<dyn std::error::Error
 }
 
 #[test]
+fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
+-> Result<(), Box<dyn std::error::Error>> {
+    use formation_store::HomeStore;
+    use formation_store::contract::HOME_DB_FILENAME;
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home = HomeStore::create(&root.path().join("home"))?;
+    home.write(|_| Ok(()))?;
+
+    let home_conn = Connection::open(root.path().join("home").join(HOME_DB_FILENAME))?;
+    assert_eq!(
+        home_conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
+        1
+    );
+    let mut home_tables = home_conn.prepare(
+        "SELECT name FROM sqlite_schema
+          WHERE type = 'table' AND name NOT GLOB 'sqlite_*'
+          ORDER BY name ASC",
+    )?;
+    let names = home_tables
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(
+        names,
+        vec![
+            "group_history",
+            "group_record",
+            "home_store",
+            "opening_attempt",
+        ]
+    );
+    for name in &names {
+        assert!(!name.ends_with('s'), "plural home table: {name}");
+    }
+
+    // Room schema migrations remain at version 33 untouched.
+    let room_root = root.path().join("room");
+    let room = Store::create(&room_root)?;
+    room.write(|_| Ok(()))?;
+    let room_conn = Connection::open(room_root.join("inbox.sqlite3"))?;
+    assert_eq!(
+        room_conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
+        33
+    );
+    Ok(())
+}
+
+#[test]
 fn upgrade_to_the_watch_set_retains_mail_and_handovers() -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let store = Store::create(root.path())?;

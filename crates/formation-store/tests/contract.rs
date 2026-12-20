@@ -5,8 +5,8 @@ use formation_store::Store;
 use formation_store::contract::{
     CloseGroup, GROUP_FORMAT_VERSION, GroupChangeKind, GroupCloseKind, GroupId, GroupIdOrigin,
     GroupIdentityRequest, GroupLifecycle, GroupLifecycleState, GroupTransition, GroupUpdate,
-    LEGACY_ROOM_FORMAT_VERSION, OpenGroup, OpenGroupOutcome, OpeningAttempt, StoreFormat,
-    bounded_identifier, group_id, opening_attempt,
+    HOME_DB_FILENAME, HOME_FORMAT_VERSION, LEGACY_ROOM_FORMAT_VERSION, OpenGroup, OpenGroupOutcome,
+    OpeningAttempt, StoreFormat, bounded_identifier, group_id, opening_attempt,
 };
 
 #[test]
@@ -26,6 +26,8 @@ fn bounded_identifier_rejects_overlong_empty_and_punctuated_names() {
 fn group_contract_validators_and_wire_names_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(LEGACY_ROOM_FORMAT_VERSION, 1);
     assert_eq!(GROUP_FORMAT_VERSION, 2);
+    assert_eq!(HOME_DB_FILENAME, "formation.sqlite3");
+    assert_eq!(HOME_FORMAT_VERSION, 1);
 
     assert!(group_id("g-23"));
     assert!(group_id(&"g".repeat(96)));
