@@ -7,7 +7,9 @@ Arguments:
   [ROOM]     Room name or directory path
 
 Options:
-      --room <NAME|PATH>  Room name or directory path (default: $FORMATION_ROOM or session file)
-      --as <SEAT>         Joined seat to act as (default: session seat; terminal settle and reopen use admiral)
-      --json              Print machine-readable JSON
-  -h, --help              Print help
+      --room <NAME|PATH>       Room name or directory path (default: $FORMATION_ROOM or session file)
+      --as <SEAT>              Joined seat to act as (default: session seat; terminal settle and reopen use admiral)
+      --json                   Print machine-readable JSON
+      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                   Print help

@@ -6,6 +6,8 @@ use std::fmt::Display;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
+use super::Mode;
+
 pub(crate) fn error(error: &formation_core::Error) -> ExitCode {
     write_json_error(&error_payload(error))
 }
@@ -67,6 +69,24 @@ pub(crate) fn plain_usage_error(error: &dyn Display) -> ExitCode {
     let single = single_line(&error.to_string());
     let _ = writeln!(io::stderr().lock(), "error: {}", cw_cli::escape(&single));
     ExitCode::from(2)
+}
+
+/// Print a contract or selector usage error on stderr and exit 2.
+pub(crate) fn contract_usage_error(code: &str, message: &str, mode: Mode) -> ExitCode {
+    if mode == Mode::Human {
+        plain_usage_error(&message)
+    } else {
+        write_usage_error(&serde_json::json!({
+            "code": code,
+            "error": message,
+        }))
+    }
+}
+
+/// Print `warning: <message>` on one stderr line so stdout payloads stay intact.
+pub(crate) fn warning(message: &dyn Display) {
+    let single = single_line(&message.to_string());
+    let _ = writeln!(io::stderr().lock(), "warning: {}", cw_cli::escape(&single));
 }
 
 /// Collapse line separators to spaces so a human diagnostic stays on one stderr line.

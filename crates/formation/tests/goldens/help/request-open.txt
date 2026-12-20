@@ -19,4 +19,6 @@ Options:
       --binds <WORKSPACE>      Workspace this decision binds. Repeat for each bound workspace (default: target workspace)
       --settle <LABEL>         Open and settle with this option under your own authority
       --after <REQUEST>        Open anyway, as a follow-up, when the record already has a ruling: name the request the refusal prints
+      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
   -h, --help                   Print help

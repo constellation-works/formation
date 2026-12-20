@@ -70,6 +70,7 @@ impl Home {
     pub(crate) fn command(&self, session: Option<&str>) -> Command {
         let mut cmd = self.0.command(env!("CARGO_BIN_EXE_formation"));
         cmd.env("FORMATION_HOME", self.0.path())
+            .env_remove("FORMATION_GROUP")
             .env_remove("FORMATION_ROOM")
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("CODEX_THREAD_ID")

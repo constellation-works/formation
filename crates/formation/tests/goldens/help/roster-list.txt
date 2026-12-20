@@ -3,6 +3,8 @@ List rooms in the Formation home, newest first
 Usage: formation roster list [OPTIONS]
 
 Options:
-      --status <STATUS>  Keep rooms of this status. Defaults to both statuses [possible values: active, closed]
-      --json             Print the result as JSON
-  -h, --help             Print help
+      --status <STATUS>        Keep rooms of this status. Defaults to both statuses [possible values: active, closed]
+      --json                   Print the result as JSON
+      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                   Print help

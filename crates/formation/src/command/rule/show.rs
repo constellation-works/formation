@@ -20,7 +20,7 @@ pub(super) struct Show {
     id: String,
     /// Print a JSON document.
     #[arg(long)]
-    json: bool,
+    pub(super) json: bool,
     /// Room name or directory path.
     #[arg(value_name = "ROOM", conflicts_with = "room")]
     pub(super) room_pos: Option<String>,

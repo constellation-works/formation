@@ -5,6 +5,7 @@ use formation_core::Env;
 use formation_core::app::grant;
 use std::process::ExitCode;
 
+use crate::command::common::contract::{self, GlobalOptions, TargetInput};
 use crate::command::common::stdin;
 use crate::output;
 
@@ -38,9 +39,30 @@ pub(super) struct Load {
     room_pos: Option<String>,
 }
 
-pub(super) fn run(env: Env, args: Load, queue: &dyn Fn(&str) -> bool) -> ExitCode {
-    let env = env.with_mail_options(args.room.or(args.room_pos), args.as_seat);
+pub(super) fn run(
+    env: Env,
+    global: &GlobalOptions,
+    args: Load,
+    queue: &dyn Fn(&str) -> bool,
+) -> ExitCode {
     let mode = output::resolve_mode(false);
+    let target = match contract::resolve_target(
+        &env,
+        global,
+        TargetInput {
+            room_flag: args.room,
+            room_pos: args.room_pos,
+            require_explicit: false,
+            command_name: "house load",
+            legacy_mail_conflict: false,
+            uses_env_default: true,
+            mode,
+        },
+    ) {
+        Ok(target) => target,
+        Err(code) => return code,
+    };
+    let env = env.with_mail_options(target, args.as_seat);
     match stdin::read_bounded(MAX_BYTES) {
         Ok(bytes) => grant::exec(
             &env,

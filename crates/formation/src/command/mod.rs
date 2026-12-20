@@ -21,6 +21,8 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use common::contract::{self, CliVersion, GlobalOptions};
+
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// Show a read-only overview of the room.
@@ -54,37 +56,73 @@ pub(crate) enum Command {
 /// current executable, and passes them in.
 pub(crate) fn dispatch(
     command: Command,
+    global: GlobalOptions,
     env: Env,
     queue: &dyn Fn(&str) -> bool,
     update_env: &[(&'static str, OsString)],
     current_exe: Option<PathBuf>,
 ) -> ExitCode {
-    match command {
-        Command::Init(args) => init::run(&env, args),
-        Command::Update(args) => update::run(&env, args, current_exe, update_env),
-        Command::Status(args) => status::run(env, args),
-        Command::Roster(args) => roster::run(&env, args),
-        Command::Card(args) => card::run(env, args),
-        Command::Mail(args) => mail::run(env, args, queue),
-        Command::Hook(args) => hook::run(&env, args),
-        Command::Watch(args) => watch::run(env, args, queue),
-        Command::Grant(args) => grant::run(env, args, queue),
-        Command::House(args) => house::run(env, args, queue),
-        Command::Rule(args) => rule::run(env, args),
-        Command::Request(args) => request::run(env, args, queue),
+    if global.cli_version == CliVersion::V2 {
+        match &command {
+            Command::Roster(args) => {
+                return contract::reject_unsupported_v2(
+                    args.verb_name(),
+                    "room",
+                    crate::output::resolve_mode(args.json()),
+                );
+            }
+            Command::Card(args) => {
+                return contract::reject_unsupported_v2(
+                    args.verb_name(),
+                    "seat-card",
+                    crate::output::resolve_mode(args.json()),
+                );
+            }
+            Command::Init(_)
+            | Command::Update(_)
+            | Command::Status(_)
+            | Command::Mail(_)
+            | Command::Hook(_)
+            | Command::Watch(_)
+            | Command::Grant(_)
+            | Command::House(_)
+            | Command::Rule(_)
+            | Command::Request(_) => {}
+        }
     }
-}
-
-/// Refuse selectors split across a parent global flag and its subcommand.
-fn duplicate_room(flag: &Option<String>, positional: &Option<String>) -> bool {
-    if flag.is_some() && positional.is_some() {
-        let _ = clap::Error::raw(
-            clap::error::ErrorKind::ArgumentConflict,
-            "ROOM cannot be used with --room\n",
-        )
-        .print();
-        true
-    } else {
-        false
+    match command {
+        Command::Init(args) => {
+            if global.group.is_some() {
+                return contract::reject_group_for_command(
+                    "init",
+                    crate::output::resolve_mode(args.json()),
+                );
+            }
+            init::run(&env, args)
+        }
+        Command::Update(args) => {
+            if global.group.is_some() {
+                return contract::reject_group_for_command(
+                    "update",
+                    crate::output::resolve_mode(args.json()),
+                );
+            }
+            update::run(&env, args, current_exe, update_env)
+        }
+        Command::Status(args) => status::run(env, &global, args),
+        Command::Roster(args) => roster::run(&env, &global, args),
+        Command::Card(args) => card::run(env, &global, args),
+        Command::Mail(args) => mail::run(env, &global, args, queue),
+        Command::Hook(args) => {
+            if global.group.is_some() {
+                return crate::output::hook_error("hook_usage", "--group cannot be used with hook");
+            }
+            hook::run(&env, args)
+        }
+        Command::Watch(args) => watch::run(env, &global, args, queue),
+        Command::Grant(args) => grant::run(env, &global, args, queue),
+        Command::House(args) => house::run(env, &global, args, queue),
+        Command::Rule(args) => rule::run(env, &global, args),
+        Command::Request(args) => request::run(env, &global, args, queue),
     }
 }

@@ -285,6 +285,22 @@ fn completions_name_every_command_for_each_shell() {
             script.contains(if shell == "fish" { "-l room" } else { "--room" }),
             "{shell}: missing room option"
         );
+        assert!(
+            script.contains(if shell == "fish" {
+                "-l group"
+            } else {
+                "--group"
+            }),
+            "{shell}: missing group option"
+        );
+        assert!(
+            script.contains(if shell == "fish" {
+                "-l cli-version"
+            } else {
+                "--cli-version"
+            }),
+            "{shell}: missing cli-version option"
+        );
         if shell == "zsh" {
             assert!(script.contains("::room_pos -- Room name or directory path"));
         }
@@ -4409,6 +4425,14 @@ fn room_positionals_and_conflicts_cover_room_scoped_parsers() {
         duplicate.splice(insert..insert, ["--room", "trial"]);
         let out = run(&duplicate, b"");
         assert_eq!(out.status.code(), Some(2), "{duplicate:?}: {out:?}");
+        let mut group_before = vec!["--group", "trial"];
+        group_before.extend_from_slice(args);
+        let out = run(&group_before, b"");
+        assert_eq!(out.status.code(), Some(2), "{group_before:?}: {out:?}");
+        let mut group_after = args.to_vec();
+        group_after.splice(insert..insert, ["--group", "trial"]);
+        let out = run(&group_after, b"");
+        assert_eq!(out.status.code(), Some(2), "{group_after:?}: {out:?}");
         if matches!(
             args[0],
             "card" | "mail" | "watch" | "grant" | "rule" | "request"
