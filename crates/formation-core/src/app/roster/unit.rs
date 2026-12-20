@@ -3047,40 +3047,98 @@ fn validate_pickup_evidence(items: &[String]) -> Result<Vec<String>, Error> {
 
 fn indicates_abandonment(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    for phrase in [
-        "left behind",
-        "not collected",
-        "not verified",
-        "not picked up",
-        "still open",
-        "still active",
-    ] {
-        if lower.contains(phrase) {
-            return true;
+    // `None` marks a strong clause boundary (`.` `;` `:` `!` `?`).
+    let mut tokens: Vec<Option<String>> = Vec::new();
+    let mut current = String::new();
+    for ch in lower.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            current.push(ch);
+        } else {
+            if !current.is_empty() {
+                tokens.push(Some(std::mem::take(&mut current)));
+            }
+            if matches!(ch, '.' | ';' | ':' | '!' | '?') {
+                tokens.push(None);
+            }
         }
     }
-    lower
-        .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-' && ch != '_')
-        .any(|token| {
-            matches!(
-                token,
-                "abandon"
-                    | "abandoned"
-                    | "abandoning"
-                    | "abandons"
-                    | "unclaimed"
-                    | "dropped"
-                    | "lost"
-                    | "discarded"
-                    | "unverified"
-                    | "skipped"
-                    | "pending"
-                    | "unresolved"
-                    | "unfinished"
-                    | "dirty"
-                    | "missing"
-            )
-        })
+    if !current.is_empty() {
+        tokens.push(Some(current));
+    }
+
+    let is_negator = |token: &str| {
+        matches!(
+            token,
+            "0" | "never"
+                | "neither"
+                | "no"
+                | "nobody"
+                | "none"
+                | "nor"
+                | "not"
+                | "nothing"
+                | "zero"
+        )
+    };
+    // A negator negates only within the previous four tokens of the same clause.
+    let is_negated = |index: usize| {
+        let start = index.saturating_sub(4);
+        for slot in tokens[start..index].iter().rev() {
+            match slot {
+                None => return false,
+                Some(token) if token == "but" || token == "however" => return false,
+                Some(token) if is_negator(token) => return true,
+                Some(_) => {}
+            }
+        }
+        false
+    };
+
+    let phrases: &[&[&str]] = &[
+        &["left", "behind"],
+        &["not", "collected"],
+        &["not", "verified"],
+        &["not", "picked", "up"],
+        &["still", "open"],
+        &["still", "active"],
+    ];
+    for index in 0..tokens.len() {
+        let Some(token) = &tokens[index] else {
+            continue;
+        };
+        if matches!(
+            token.as_str(),
+            "abandon"
+                | "abandoned"
+                | "abandoning"
+                | "abandons"
+                | "unclaimed"
+                | "dropped"
+                | "lost"
+                | "discarded"
+                | "unverified"
+                | "skipped"
+                | "pending"
+                | "unresolved"
+                | "unfinished"
+                | "dirty"
+                | "missing"
+        ) && !is_negated(index)
+        {
+            return true;
+        }
+        for phrase in phrases {
+            let matches_phrase = phrase.iter().enumerate().all(|(offset, word)| {
+                tokens
+                    .get(index + offset)
+                    .is_some_and(|slot| slot.as_deref() == Some(*word))
+            });
+            if matches_phrase && !is_negated(index) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn is_empty_helper_pickup(text: &str) -> bool {
