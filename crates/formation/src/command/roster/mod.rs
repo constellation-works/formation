@@ -11,10 +11,35 @@ use clap::{Args, Subcommand};
 use formation_core::Env;
 use std::process::ExitCode;
 
+use crate::command::common::contract::{self, GlobalOptions};
+use crate::output;
+
 #[derive(Args)]
 pub(crate) struct Roster {
     #[command(subcommand)]
     action: Action,
+}
+
+impl Roster {
+    pub(crate) fn verb_name(&self) -> &'static str {
+        match self.action {
+            Action::Check(_) => "roster check",
+            Action::Show(_) => "roster show",
+            Action::Apply(_) => "roster apply",
+            Action::List(_) => "roster list",
+            Action::Close(_) => "roster close",
+        }
+    }
+
+    pub(crate) fn json(&self) -> bool {
+        match &self.action {
+            Action::Check(args) => args.json,
+            Action::Show(args) => args.json,
+            Action::Apply(args) => args.json,
+            Action::List(args) => args.json,
+            Action::Close(args) => args.json,
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -26,12 +51,28 @@ enum Action {
     Close(close::Close),
 }
 
-pub(crate) fn run(env: &Env, args: Roster) -> ExitCode {
+pub(crate) fn run(env: &Env, global: &GlobalOptions, args: Roster) -> ExitCode {
     match args.action {
-        Action::Check(args) => check::run(env, args),
-        Action::Show(args) => show::run(env, args),
-        Action::Apply(args) => apply::run(env, args),
-        Action::List(args) => list::run(env, args),
-        Action::Close(args) => close::run(env, args),
+        Action::Check(args) => {
+            if global.group.is_some() {
+                return contract::reject_group_for_command(
+                    "roster check",
+                    output::resolve_mode(args.json),
+                );
+            }
+            check::run(env, args)
+        }
+        Action::Show(args) => show::run(env, global, args),
+        Action::Apply(args) => apply::run(env, global, args),
+        Action::List(args) => {
+            if global.group.is_some() {
+                return contract::reject_group_for_command(
+                    "roster list",
+                    output::resolve_mode(args.json),
+                );
+            }
+            list::run(env, args)
+        }
+        Action::Close(args) => close::run(env, global, args),
     }
 }

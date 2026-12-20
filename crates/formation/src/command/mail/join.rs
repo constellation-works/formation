@@ -17,7 +17,7 @@ use crate::output::{self, Mode};
 #[derive(Args)]
 pub(super) struct Join {
     /// Seat name to register or rebind.
-    name: Option<String>,
+    pub(super) name: Option<String>,
     /// Room name or directory path.
     #[arg(value_name = "ROOM", conflicts_with = "room")]
     pub(super) room_pos: Option<String>,

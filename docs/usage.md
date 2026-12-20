@@ -4,8 +4,8 @@ summary: How an operator runs a shift in practice — what to say to the chief, 
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-19
-last_validated: 2026-12-16
+updated_date: 2026-12-20
+last_validated: 2026-12-20
 ---
 
 # Using Formation
@@ -59,19 +59,23 @@ formation status
 watch -n 5 formation status   # keep it open in a pane
 ```
 
-When exactly one active, readable room exists on your machine and no room is unreadable, terminal commands for status, mail, cards, requests and grants find it on their own. Otherwise pass `--room <name>` or set `FORMATION_ROOM`. Run `formation roster list` to list active and closed rooms. Use `formation roster show <room>` to inspect its planned seats and presence; text shows each seat's ordered, deduplicated assigned workspaces, and JSON carries them in `workspaces` while retaining `workspace` as the primary assignment.
+When exactly one active, readable group/room exists on your machine and no room is unreadable, contextual terminal commands (`status`, `roster show`, `roster close`, `card`, `mail`, `watch`, `grant`, `house load`, `rule`, and `request`) find it on their own. Otherwise pass `--group <name>` (or `--room <name>`) or set `FORMATION_GROUP` (or `FORMATION_ROOM`). Run `formation roster list` to list active and closed rooms. Use `formation roster show` (or `formation roster show <room>`) to inspect its planned seats and presence; text shows each seat's ordered, deduplicated assigned workspaces, and JSON carries them in `workspaces` while retaining `workspace` as the primary assignment.
 
-Room-scoped commands accept a trailing room name or path after their existing positional operands,
+Global flags `--cli-version <1|2>` (default `1`, independent of stored room schema) and `--group <NAME|PATH>` are accepted before or after subcommands. Target resolution across contextual commands follows one order: explicit CLI selector (`--group`, `--room`, or positional `ROOM`), then environment (`FORMATION_GROUP` or `FORMATION_ROOM`), then a verified joined session, then the sole active readable group on a terminal without an agent session or non-admiral `--as`. Conflicting selectors (such as `--group` with `--room` or `ROOM`, repeated `--group`/`--room`/`--cli-version`, both `FORMATION_GROUP` and `FORMATION_ROOM` without a CLI override, or `--group` on non-group commands such as `init`, `update`, `completions`, `hook`, `roster check`, `roster list`, and `house check`), ambiguous active targets, and unsupported `--cli-version` values refuse before reading stdin or opening storage.
+
+Under `--cli-version 1` (the default), bare `formation roster list` and legacy room/card commands keep their legacy output. Under `--cli-version 2`, legacy `roster` and `card` subcommands are refused before access instead of falling through to v1; preserved commands (`status`, `mail`, `watch`, `grant`, `house`, `rule`, `request`, `hook`, `init`, `update`, `completions`) accept `--group` and `FORMATION_GROUP`, and continue to accept legacy `--room`, positional `ROOM`, and `FORMATION_ROOM` with deprecation warnings on stderr while leaving stdout machine payloads intact.
+
+Room-scoped commands still accept a trailing room name or path after their existing positional operands,
 for example `formation mail inbox g-21`, `formation mail show 42 g-21`,
 `formation mail send captain g-21 --id note-1 --body ready`, and
 `formation watch add ci g-21 -- ./check.sh`. The room precedes `--`; everything after it is
-literal command input. `--room NAME|PATH` remains available, but cannot be combined with a
-positional room. `formation roster apply ROOM` requires one explicit room (or `--room NAME|PATH`),
-even in a joined session or with `FORMATION_ROOM`; `roster show` accepts either or neither.
+literal command input. `--room NAME|PATH` and `--group NAME|PATH` cannot be combined with each other or with a
+positional room. `formation roster apply` requires one explicit `--group NAME|PATH`, `--room NAME|PATH`, or `ROOM`,
+even in a joined session or with `FORMATION_GROUP` or `FORMATION_ROOM`; `roster show` accepts either or neither.
 A single positional to `formation mail join` is always the seat: to discover the seat while
-selecting a room use `formation mail join --room g-21`. A named seat can use
-`formation mail join captain g-21`. `request carry --from SOURCE ROOM` selects the destination
-with ROOM; `--from` remains the source. Selection affects the invocation and does not change
+selecting a group use `formation mail join --group g-21` (or `--room g-21`). A named seat can use
+`formation mail join captain g-21`. `request carry --from SOURCE` selects the destination
+with `--group`, `--room`, or trailing `ROOM`; `--from` remains the source. Selection affects the invocation and does not change
 the session binding, except that `mail join` intentionally binds its session.
 
 ## Local inbox

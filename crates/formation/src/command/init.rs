@@ -69,6 +69,12 @@ pub(crate) struct Init {
     json: bool,
 }
 
+impl Init {
+    pub(crate) fn json(&self) -> bool {
+        self.json
+    }
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Provider {
     Claude,

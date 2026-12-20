@@ -3,11 +3,26 @@
 use clap::{CommandFactory, Parser};
 
 use crate::command::Command;
+use crate::command::common::contract::CliVersion;
 
 /// Coordinate agent sessions, shifts and communication.
 #[derive(Parser)]
 #[command(version)]
 pub(crate) struct Cli {
+    /// CLI contract version (independent of stored format).
+    #[arg(
+        long,
+        global = true,
+        value_name = "VERSION",
+        value_enum,
+        default_value_t = CliVersion::V1,
+        display_order = 900
+    )]
+    pub(crate) cli_version: CliVersion,
+    /// Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal
+    /// group).
+    #[arg(long, global = true, value_name = "NAME|PATH", display_order = 901)]
+    pub(crate) group: Option<String>,
     #[command(subcommand)]
     pub(crate) command: Command,
 }

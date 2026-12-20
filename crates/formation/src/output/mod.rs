@@ -26,10 +26,12 @@ mod watch;
 pub(crate) use card::result as card_result;
 pub(crate) use common::Mode;
 pub(crate) use common::attached_to_terminal;
+pub(crate) use common::contract_usage_error;
 pub(crate) use common::error;
 pub(crate) use common::failure;
 pub(crate) use common::init_logging;
 pub(crate) use common::mode::resolve as resolve_mode;
+pub(crate) use common::warning;
 pub(crate) use completion::write as completions;
 pub(crate) use grant::{
     authority_list as grant_authority_list, refusal as grant_refusal, room_list as grant_room_list,

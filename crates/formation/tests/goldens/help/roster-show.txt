@@ -6,6 +6,8 @@ Arguments:
   [ROOM]  Room name or directory path; defaults to the joined session room
 
 Options:
-      --room <NAME|PATH>  Room name or directory path
-      --json              Print the result as JSON
-  -h, --help              Print help
+      --room <NAME|PATH>       Room name or directory path
+      --json                   Print the result as JSON
+      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                   Print help

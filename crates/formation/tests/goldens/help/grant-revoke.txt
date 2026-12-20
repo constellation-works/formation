@@ -7,10 +7,12 @@ Arguments:
   [ROOM]   Room name or directory path
 
 Options:
-      --json              Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json)
-      --room <NAME|PATH>  Room name or directory path (default: $FORMATION_ROOM or session file)
-      --as <SEAT>         Seat name for this command (default: seat recorded for this session, or admiral at a terminal)
-  -h, --help              Print help
+      --json                   Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json)
+      --room <NAME|PATH>       Room name or directory path (default: $FORMATION_ROOM or session file)
+      --as <SEAT>              Seat name for this command (default: seat recorded for this session, or admiral at a terminal)
+      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                   Print help
 
 Every joined seat whose effective authority changes receives one mail envelope.
 

@@ -14,7 +14,7 @@ use crate::output;
 pub(super) struct Check {
     /// Print the result as JSON.
     #[arg(long)]
-    json: bool,
+    pub(super) json: bool,
 }
 
 pub(super) fn run(env: &Env, args: Check) -> ExitCode {

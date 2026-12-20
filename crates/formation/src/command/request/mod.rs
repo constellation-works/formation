@@ -13,6 +13,7 @@ use clap::{Args, Subcommand};
 use formation_core::Env;
 use std::process::ExitCode;
 
+use crate::command::common::contract::{self, GlobalOptions, TargetInput};
 use crate::output::{self, RequestFormat};
 
 #[derive(Args)]
@@ -42,7 +43,12 @@ enum Verb {
     Show(show::Show),
 }
 
-pub(crate) fn run(env: Env, args: Request, queue: &dyn Fn(&str) -> bool) -> ExitCode {
+pub(crate) fn run(
+    env: Env,
+    global: &GlobalOptions,
+    args: Request,
+    queue: &dyn Fn(&str) -> bool,
+) -> ExitCode {
     let mode = output::resolve_mode(args.json);
     let format = match mode {
         output::Mode::Json => RequestFormat::Json,
@@ -58,10 +64,23 @@ pub(crate) fn run(env: Env, args: Request, queue: &dyn Fn(&str) -> bool) -> Exit
         Verb::List(value) => value.room_pos.clone(),
         Verb::Show(value) => value.room_pos.clone(),
     };
-    if super::duplicate_room(&args.room, &positional_room) {
-        return ExitCode::from(2);
-    }
-    let env = env.with_mail_options(args.room.or(positional_room), args.as_seat);
+    let target = match contract::resolve_target(
+        &env,
+        global,
+        TargetInput {
+            room_flag: args.room,
+            room_pos: positional_room,
+            require_explicit: false,
+            command_name: "request",
+            legacy_mail_conflict: false,
+            uses_env_default: true,
+            mode,
+        },
+    ) {
+        Ok(target) => target,
+        Err(code) => return code,
+    };
+    let env = env.with_mail_options(target, args.as_seat);
     match args.verb {
         Verb::Open(args) => open::run(&env, args, queue, format),
         Verb::Advise(args) => advise::run(&env, args, queue, format),

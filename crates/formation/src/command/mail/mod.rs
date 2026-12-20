@@ -13,6 +13,7 @@ use clap::{Args, Subcommand};
 use formation_core::Env;
 use std::process::ExitCode;
 
+use crate::command::common::contract::{self, GlobalOptions, TargetInput};
 use crate::output;
 
 #[derive(Args)]
@@ -43,7 +44,12 @@ enum Action {
     Ack(ack::Ack),
 }
 
-pub(crate) fn run(env: Env, args: Mail, queue: &dyn Fn(&str) -> bool) -> ExitCode {
+pub(crate) fn run(
+    env: Env,
+    global: &GlobalOptions,
+    args: Mail,
+    queue: &dyn Fn(&str) -> bool,
+) -> ExitCode {
     let mode = output::resolve_mode(args.json);
     let positional_room = match &args.action {
         Action::Join(value) => value.room_pos.clone(),
@@ -55,15 +61,25 @@ pub(crate) fn run(env: Env, args: Mail, queue: &dyn Fn(&str) -> bool) -> ExitCod
         Action::Show(value) => value.room_pos.clone(),
         Action::Ack(value) => value.room_pos.clone(),
     };
-    if args.room.is_some() && positional_room.is_some() {
-        if mode == output::Mode::Human {
-            super::duplicate_room(&args.room, &positional_room);
-            return ExitCode::from(2);
-        }
-        return output::mail_room_conflict();
-    }
-    let explicit_room = args.room.is_some() || positional_room.is_some();
-    let env = env.with_mail_options(args.room.or(positional_room), args.seat);
+    let uses_env_default = !matches!(&args.action, Action::Join(join) if join.name.is_none());
+    let target = match contract::resolve_target(
+        &env,
+        global,
+        TargetInput {
+            room_flag: args.room,
+            room_pos: positional_room,
+            require_explicit: false,
+            command_name: "mail",
+            legacy_mail_conflict: true,
+            uses_env_default,
+            mode,
+        },
+    ) {
+        Ok(target) => target,
+        Err(code) => return code,
+    };
+    let explicit_room = target.is_some();
+    let env = env.with_mail_options(target, args.seat);
     match args.action {
         Action::Join(args) => join::run(env, explicit_room, args, mode),
         Action::Who(_) => who::run(&env, mode),
