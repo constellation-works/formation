@@ -1767,3 +1767,346 @@ fn reinforce_and_retire_preserve_artifact_original_author_and_touch_no_seat_fold
     assert_eq!(listed_dashboard["status"], "active");
     assert!(listed_dashboard["retired_at"].is_string());
 }
+
+#[test]
+fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
+    let home = Home::new();
+    home.open_plan("g-41", "mode-switch", PLAN);
+    home.ok_v2(
+        None,
+        &[
+            "unit",
+            "add",
+            "squad",
+            "docs",
+            "--parent",
+            "scribe",
+            "--scope",
+            "docs",
+            "--reason",
+            "backlog",
+            "--exit-condition",
+            "merged",
+            "--group",
+            "g-41",
+            "--json",
+        ],
+        b"",
+    );
+    home.join("g-41", "scribe-lt", "lt-session");
+    home.join("g-41", "scribe-sgt-1", "sgt-session");
+    for (mode, old, receiver, session) in [
+        ("attack", "defend", "scribe-sgt-1", "sgt-session"),
+        ("defend", "attack", "scribe-lt", "lt-session"),
+    ] {
+        let args = [
+            "unit", "update", "scribe", "--mode", mode, "--group", "g-41", "--json",
+        ];
+        let request = home.ok_v2(None, &args, b"");
+        assert_eq!(request["effective"], old);
+        let text = "evidence Bearer abcdefghijklmnopqrstuvwx";
+        let mut receipt = json!({
+            "attention_owner":"resident",
+            "attention_watch":text,
+            "ci_watch":text,
+            "helper_results":{"private-1":text},
+            "receiver":receiver,
+            "admission_fence":format!("fence-{mode}"),
+            "drain_idle":true,
+            "tasks":[{
+                "id":"example-task",
+                "owner":if mode=="attack"{"worker"}else{"scribe-sgt-1"},
+                "running":true,
+                "worktree":"docs",
+                "holds":["operator"],
+                "candidate":{
+                    "branch":"fix","head":"abc","checks":text,"next_action":text
+                }
+            }]
+        });
+        let submit = |state: &Value, input: &Value| {
+            let revision = state["revision"].to_string();
+            let mut cmd = args.to_vec();
+            cmd.extend(["--receipt", &revision]);
+            home.ok_v2(None, &cmd, &serde_json::to_vec(input).unwrap())
+        };
+        let mut invalid = receipt.clone();
+        invalid["tasks"][0]["owner"] = json!("invalid owner");
+        let mut entry = args.to_vec();
+        let expected_revision = request["revision"].to_string();
+        entry.extend(["--receipt", &expected_revision]);
+        home.refused_v2(
+            None,
+            &entry,
+            &serde_json::to_vec(&invalid).unwrap(),
+            "mode_handoff",
+        );
+        let mut command = home.command(None);
+        command
+            .env("FIXTURE_TOKEN", "pending handoff evidence")
+            .args(["--cli-version", "2"])
+            .args(&entry);
+        let result = support::output_with_input(
+            &mut command,
+            home.root.path(),
+            &serde_json::to_vec(&receipt).unwrap(),
+        );
+        assert!(result.status.success(), "{result:?}");
+        let blocked: Value = serde_json::from_slice(&result.stdout).unwrap();
+        let stored = home.ok_v2(None, &args, b"");
+        assert!(
+            stored["blockers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|message| message.as_str().unwrap().ends_with("[REDACTED]"))
+        );
+        assert_eq!(
+            stored["inventory"]["tasks"][0]["owner"],
+            receipt["tasks"][0]["owner"]
+        );
+
+        assert_eq!(blocked["effective"], old);
+        assert_eq!(blocked["release_holds"], json!([]));
+        assert!(blocked["blockers"].as_array().unwrap().len() >= 2);
+        assert_eq!(stored, blocked);
+        let revision = blocked["revision"].to_string();
+        let mut accept = args.to_vec();
+        accept.extend(["--accept", &revision]);
+        home.refused_v2(Some(session), &accept, b"", "mode_handoff");
+        receipt["attention_owner"] = json!("scribe-lt");
+        receipt["drain_idle"] = json!(false);
+        receipt["tasks"][0]["running"] = json!(false);
+        receipt["tasks"][0]["handoff"] = json!(text);
+        receipt["tasks"][0]["holds"] = json!(["operator", "reserved"]);
+        receipt["tasks"][0]["reservation"] = json!("reserved");
+        let mut retry = args.to_vec();
+        retry.extend(["--receipt", &revision]);
+        let mut replacement = receipt.clone();
+        replacement["tasks"][0]["candidate"]["head"] = json!("changed");
+        home.refused_v2(
+            None,
+            &retry,
+            &serde_json::to_vec(&replacement).unwrap(),
+            "mode_handoff",
+        );
+        assert_eq!(stored, blocked);
+        let ready = submit(&blocked, &receipt);
+        assert_eq!(ready["effective"], old);
+        assert_eq!(ready["blockers"], json!([]));
+        home.refused_v2(Some(session), &accept, b"", "mode_handoff");
+        let rev = ready["revision"].to_string();
+        let mut current = args.to_vec();
+        current.extend(["--accept", &rev]);
+        home.refused_v2(None, &current, b"", "mode_handoff");
+        let done = home.ok_v2(Some(session), &current, b"");
+        assert_eq!(done["effective"], mode);
+        assert_eq!(done["accepted_by"], receiver);
+        assert_eq!(done["release_holds"], json!([format!("fence-{mode}")]));
+        // STD-05 R13 writer inventory: all free-text paths in a mode checkpoint.
+        let inventory = &done["inventory"];
+        for path in [
+            "/attention_watch",
+            "/ci_watch",
+            "/helper_results/private-1",
+            "/tasks/0/handoff",
+            "/tasks/0/candidate/checks",
+            "/tasks/0/candidate/next_action",
+        ] {
+            assert_eq!(
+                inventory.pointer(path).unwrap(),
+                "evidence Bearer [REDACTED]",
+                "{path}"
+            );
+        }
+        assert_eq!(inventory["tasks"][0]["candidate"]["branch"], "fix");
+        assert_eq!(inventory["tasks"][0]["candidate"]["head"], "abc");
+        assert_eq!(inventory["tasks"][0]["holds"], receipt["tasks"][0]["holds"]);
+        assert_eq!(home.ok_v2(None, &args, b""), done);
+    }
+}
+
+#[test]
+fn company_cutover_preserves_the_request_and_retries_offline_pickup() {
+    let home = Home::new();
+    home.open_plan("g-81", "company-cutover", PLAN);
+    let colonel = Some("session-hq");
+    home.join("g-81", "0-colonel", "session-hq");
+    let create = [
+        "unit",
+        "add",
+        "company",
+        "tools",
+        "--platoon",
+        "scribe",
+        "--revision",
+        "1",
+        "--generation",
+        "1",
+        "--reason",
+        "coordinate shared releases Bearer abcdefghijklmnopqrstuvwx",
+        "--group",
+        "g-81",
+        "--json",
+        "--authorize-expansion",
+    ];
+    home.refused_v2(colonel, &create, b"", "receiver_required");
+    home.join("g-81", "tools-capt", "session-tools");
+    home.refused_v2(
+        colonel,
+        &create[..create.len() - 1],
+        b"",
+        "expansion_required",
+    );
+    let result = home.ok_v2(colonel, &create, b"");
+    let company = home.ok_v2(
+        colonel,
+        &["unit", "show", "tools", "--group", "g-81", "--json"],
+        b"",
+    );
+    assert_eq!(
+        company["reason"],
+        "coordinate shared releases Bearer [REDACTED]"
+    );
+    assert_eq!(result["revision"], 2);
+    assert_eq!(result["pending"], json!(["scribe-lt"]));
+    home.refused_v2(colonel, &create, b"", "stale_revision");
+    home.join("g-81", "scribe-lt", "session-scribe");
+    for _ in 0..2 {
+        let retry = home.ok_v2(
+            colonel,
+            &[
+                "unit",
+                "move",
+                "--retry",
+                "--revision",
+                "2",
+                "--group",
+                "g-81",
+                "--json",
+            ],
+            b"",
+        );
+        assert_eq!(retry["pending"], json!([]));
+    }
+    let opened = home.ok_v2(
+        Some("session-scribe"),
+        &[
+            "request",
+            "open",
+            "--class",
+            "ship",
+            "--record",
+            "PR-81",
+            "--ask",
+            "Ship release?",
+            "--option",
+            "a:ship",
+            "--option",
+            "b:hold",
+            "--recommend",
+            "a",
+            "--group",
+            "g-81",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(opened["holder"], "tools-capt");
+    let request = opened["id"].as_str().unwrap();
+    let movement = [
+        "unit",
+        "move",
+        "scribe",
+        "--parent",
+        "hq",
+        "--revision",
+        "2",
+        "--reason",
+        "release complete",
+        "--group",
+        "g-81",
+        "--json",
+    ];
+    home.refused_v2(Some("session-tools"), &movement, b"", "colonel_required");
+    let moved = home.ok_v2(colonel, &movement, b"");
+    assert_eq!(moved["revision"], 3);
+    let current = home.ok_v2(
+        Some("session-scribe"),
+        &["request", "show", request, "--group", "g-81", "--json"],
+        b"",
+    );
+    assert_eq!(current["holder"], "0-colonel");
+    assert_eq!(current["id"], request);
+    home.refused_v2(
+        Some("session-tools"),
+        &movement,
+        b"",
+        "unauthorized_session",
+    );
+}
+
+#[test]
+fn company_capacity_and_confirmed_dissolution() {
+    let home = Home::new();
+    let mut plan: Value = serde_json::from_slice(&minimal_battalion_plan()).unwrap();
+    for index in 1..=6 {
+        let name = format!("repo{index}");
+        plan["units"].as_array_mut().unwrap().push(json!({
+            "id":name, "repo":name, "parent":"hq",
+            "kind":"platoon", "provider":"codex", "mode":"defend"
+        }));
+    }
+    home.open_plan("g-82", "six-quiet", &serde_json::to_vec(&plan).unwrap());
+    home.join("g-82", "0-colonel", "session-hq");
+    home.join("g-82", "tools-capt", "session-tools");
+    let colonel = Some("session-hq");
+    for index in 1..=6 {
+        let mut args = if index == 1 {
+            vec!["unit", "add", "company", "tools", "--platoon", "repo1"]
+        } else {
+            vec!["unit", "move", "repo", "--parent", "tools"]
+        };
+        let name = format!("repo{index}");
+        if index > 1 {
+            args[2] = &name;
+        }
+        let revision = index.to_string();
+        args.extend([
+            "--revision",
+            &revision,
+            "--generation",
+            "1",
+            "--authorize-expansion",
+            "--reason",
+            "shared releases",
+            "--group",
+            "g-82",
+            "--json",
+        ]);
+        if index == 6 {
+            home.refused_v2(colonel, &args, b"", "company_platoon_limit");
+        } else {
+            home.ok_v2(colonel, &args, b"");
+        }
+    }
+    let result = home.ok_v2(
+        colonel,
+        &[
+            "unit",
+            "retire",
+            "company",
+            "tools",
+            "--revision",
+            "6",
+            "--confirm",
+            "--reason",
+            "members independent",
+            "--group",
+            "g-82",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(result["revision"], 7);
+}

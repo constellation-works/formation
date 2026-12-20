@@ -415,8 +415,8 @@ impl HomeStore {
     /// time sends that seat's host requests. The kernel releases the lock if the holder dies.
     ///
     /// # Errors
-    /// Busy with `start_in_flight`, naming the holder, when another run holds the seat; otherwise
-    /// what `apply` returns.
+    /// Busy with `start_in_flight` when another run holds the seat, naming the holder when
+    /// available. Otherwise returns the result of `apply`.
     pub fn hold_seat_start<T>(
         &self,
         id: &GroupId,

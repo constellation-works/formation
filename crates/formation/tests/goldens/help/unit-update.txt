@@ -1,0 +1,17 @@
+Request, inspect or accept a platoon mode handoff (--cli-version 2)
+
+Usage: formation unit update [OPTIONS] --mode <MODE> <ID>
+
+Arguments:
+  <ID>  Deployed platoon
+
+Options:
+      --mode <MODE>            Requested mode [possible values: attack, defend]
+      --receipt <REVISION>     Read an owner-verified inventory from stdin for this group revision
+      --accept <REVISION>      Accept the recorded inventory as its receiving seat
+      --json                   Print a JSON document
+      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                   Print help
+
+The colonel or general records external task and drain receipts. The bound receiving seat accepts the inspected revision. See docs/usage.md for the JSON format.

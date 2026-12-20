@@ -3,8 +3,8 @@
 use clap::{Args, Subcommand, ValueEnum};
 use formation_core::Env;
 use formation_core::app::roster::{
-    self, AddUnitRequest, Command, PlatoonMode, PrivateHelperSpec, RetireUnitRequest,
-    UnitManageKind, catalog,
+    self, AddUnitRequest, Command, CompanyAction, CompanyRequest, PlatoonMode, PrivateHelperSpec,
+    RetireUnitRequest, UnitManageKind, catalog,
 };
 use std::process::ExitCode;
 
@@ -19,29 +19,53 @@ pub(crate) struct Unit {
 
 #[derive(Subcommand)]
 enum Action {
-    /// Add a repository platoon or reinforce a platoon with a feature squad (--cli-version 2).
-    Add(Add),
+    /// Add a company, platoon or feature squad (--cli-version 2).
+    Add(Box<Add>),
+    /// Move a platoon or retry notices for a committed revision as colonel.
+    Move(Move),
+    /// Request, inspect or accept a platoon mode handoff (--cli-version 2).
+    Update(Update),
     /// List unit kind definitions, or deployed unit instances with --deployed.
     List(List),
     /// Explain a unit kind definition, or show a deployed unit instance under --cli-version 2.
     Show(Show),
-    /// Permanently retire a platoon or squad with confirmed pickup (--cli-version 2).
+    /// Dissolve a company or retire a platoon or squad (--cli-version 2).
     Retire(Retire),
 }
 
 #[derive(Clone, Copy, ValueEnum)]
 enum UnitKindArg {
+    Company,
     Platoon,
     Squad,
 }
 
-impl From<UnitKindArg> for UnitManageKind {
-    fn from(kind: UnitKindArg) -> Self {
-        match kind {
-            UnitKindArg::Platoon => Self::Platoon,
-            UnitKindArg::Squad => Self::Squad,
-        }
-    }
+#[derive(Args)]
+struct Move {
+    /// Existing platoon. Omit for notice retries.
+    #[arg(required_unless_present = "retry", conflicts_with = "retry")]
+    platoon: Option<String>,
+    /// Receiving battalion or company.
+    #[arg(long, required_unless_present = "retry", conflicts_with = "retry")]
+    parent: Option<String>,
+    /// Retry notice pickup for the specified committed revision.
+    #[arg(long)]
+    retry: bool,
+    /// Current group revision or committed notice revision.
+    #[arg(long)]
+    revision: u64,
+    /// Verified receiving captain generation.
+    #[arg(long)]
+    generation: Option<u64>,
+    /// Authorize captain reach into the incoming repository.
+    #[arg(long)]
+    authorize_expansion: bool,
+    /// Record why the platoon is moving.
+    #[arg(long, required_unless_present = "retry")]
+    reason: Option<String>,
+    /// Print a JSON document.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -73,6 +97,18 @@ Examples:
   formation --cli-version 2 unit add squad dashboard --parent orbit --reason \"UI backlog\" \\
     --scope crates/ui --exit-condition \"dashboard PR merged\" --group g-23")]
 struct Add {
+    /// Initial member of a new company.
+    #[arg(long, requires = "revision")]
+    platoon: Option<String>,
+    /// Expected group revision for company creation.
+    #[arg(long)]
+    revision: Option<u64>,
+    /// Bound generation of the prepared captain.
+    #[arg(long)]
+    generation: Option<u64>,
+    /// Authorize captain reach into the incoming repository.
+    #[arg(long)]
+    authorize_expansion: bool,
     /// Unit kind to add.
     #[arg(value_name = "KIND", value_enum)]
     kind: UnitKindArg,
@@ -170,6 +206,9 @@ Examples:
     --claims \"all claims closed\" --evidence \"PR #42 green\" \\
     --worktree \"removed after verify\" --helper-results \"none\" --group g-23")]
 struct Retire {
+    /// Expected group revision for dissolution.
+    #[arg(long)]
+    revision: Option<u64>,
     /// Unit kind to retire.
     #[arg(value_name = "KIND", value_enum)]
     kind: UnitKindArg,
@@ -202,9 +241,34 @@ struct Retire {
     json: bool,
 }
 
+#[derive(Args)]
+#[command(
+    after_help = "The colonel or general records external task and drain receipts. \
+    The bound receiving seat accepts the inspected revision. \
+    See docs/usage.md for the JSON format."
+)]
+struct Update {
+    /// Deployed platoon.
+    id: String,
+    /// Requested mode.
+    #[arg(long)]
+    mode: ModeArg,
+    /// Read an owner-verified inventory from stdin for this group revision.
+    #[arg(long, value_name = "REVISION", conflicts_with = "accept")]
+    receipt: Option<u64>,
+    /// Accept the recorded inventory as its receiving seat.
+    #[arg(long, value_name = "REVISION")]
+    accept: Option<u64>,
+    /// Print a JSON document.
+    #[arg(long)]
+    json: bool,
+}
+
 pub(crate) fn run(env: &Env, global: &GlobalOptions, args: Unit) -> ExitCode {
     match args.action {
-        Action::Add(args) => run_add(env, global, args),
+        Action::Update(args) => run_update(env, global, args),
+        Action::Move(args) => run_move(env, global, args),
+        Action::Add(args) => run_add(env, global, *args),
         Action::List(args) => run_list(env, global, args),
         Action::Show(args) => run_show(env, global, args),
         Action::Retire(args) => run_retire(env, global, args),
@@ -243,8 +307,69 @@ fn run_add(env: &Env, global: &GlobalOptions, args: Add) -> ExitCode {
         Err(code) => return code,
     };
     let env = env.clone().with_mail_options(target, None);
+    let kind = match args.kind {
+        UnitKindArg::Squad => UnitManageKind::Squad,
+        UnitKindArg::Platoon => UnitManageKind::Platoon,
+        UnitKindArg::Company => {
+            let Some(revision) = args.revision else {
+                return output::contract_usage_error(
+                    "missing_revision",
+                    "company changes require --revision",
+                    mode,
+                );
+            };
+            if args.parent.is_some()
+                || args.repo.is_some()
+                || args.provider.is_some()
+                || args.mode.is_some()
+                || args.model.is_some()
+                || args.effort.is_some()
+                || !args.scopes.is_empty()
+                || args.worktree.is_some()
+                || args.exit_condition.is_some()
+                || args.via.is_some()
+                || args.request_id.is_some()
+                || !privates.is_empty()
+            {
+                return output::contract_usage_error(
+                    "unexpected_field",
+                    "company creation accepts only captain and cutover options",
+                    mode,
+                );
+            }
+            let Some(platoon) = args.platoon else {
+                return output::contract_usage_error("missing_platoon", "provide --platoon", mode);
+            };
+            let captain = args.seat.unwrap_or_else(|| format!("{}-capt", args.id));
+            let request = CompanyRequest {
+                revision,
+                reason: args.reason,
+                generation: args.generation,
+                authorize_expansion: args.authorize_expansion,
+                action: CompanyAction::Create {
+                    company: args.id,
+                    platoon,
+                    captain,
+                },
+            };
+            return roster::exec(&env, Command::Company(request), |result| {
+                output::roster_result(result, mode)
+            });
+        }
+    };
+    if args.revision.is_some()
+        || args.generation.is_some()
+        || args.authorize_expansion
+        || args.platoon.is_some()
+    {
+        return output::contract_usage_error(
+            "unexpected_field",
+            "company options require company kind",
+            mode,
+        );
+    }
     let request = AddUnitRequest {
-        kind: args.kind.into(),
+        kind,
         id: args.id,
         parent: args.parent,
         repo: args.repo,
@@ -292,8 +417,57 @@ fn run_retire(env: &Env, global: &GlobalOptions, args: Retire) -> ExitCode {
         Err(code) => return code,
     };
     let env = env.clone().with_mail_options(target, None);
+    let kind = match args.kind {
+        UnitKindArg::Squad => UnitManageKind::Squad,
+        UnitKindArg::Platoon => UnitManageKind::Platoon,
+        UnitKindArg::Company => {
+            let Some(revision) = args.revision else {
+                return output::contract_usage_error(
+                    "missing_revision",
+                    "company changes require --revision",
+                    mode,
+                );
+            };
+            if !args.confirm {
+                return output::contract_usage_error(
+                    "confirmation_required",
+                    "confirm dissolution with --confirm",
+                    mode,
+                );
+            }
+            if args.claims.is_some()
+                || !args.evidence.is_empty()
+                || args.worktree.is_some()
+                || args.helper_results.is_some()
+                || args.pickup_by.is_some()
+            {
+                return output::contract_usage_error(
+                    "unexpected_field",
+                    "company dissolution returns all members to the colonel",
+                    mode,
+                );
+            }
+            let request = CompanyRequest {
+                revision,
+                reason: args.reason,
+                generation: None,
+                authorize_expansion: false,
+                action: CompanyAction::Dissolve(args.id),
+            };
+            return roster::exec(&env, Command::Company(request), |result| {
+                output::roster_result(result, mode)
+            });
+        }
+    };
+    if args.revision.is_some() {
+        return output::contract_usage_error(
+            "unexpected_field",
+            "company options require company kind",
+            mode,
+        );
+    }
     let request = RetireUnitRequest {
-        kind: args.kind.into(),
+        kind,
         id: args.id,
         confirm: args.confirm,
         claims: args.claims,
@@ -403,4 +577,91 @@ fn parse_privates(raw: &[String]) -> Result<Vec<PrivateHelperSpec>, String> {
         });
     }
     Ok(specs)
+}
+
+fn run_move(env: &Env, global: &GlobalOptions, args: Move) -> ExitCode {
+    let mode = output::resolve_mode(args.json);
+    if global.cli_version != CliVersion::V2 {
+        return output::contract_usage_error(
+            "unsupported_cli_version_action",
+            "unit move requires --cli-version 2",
+            mode,
+        );
+    }
+    let target = match contract::resolve_target(
+        env,
+        global,
+        TargetInput {
+            room_flag: None,
+            room_pos: None,
+            require_explicit: false,
+            command_name: "unit move",
+            legacy_mail_conflict: false,
+            uses_env_default: true,
+            mode,
+        },
+    ) {
+        Ok(target) => target,
+        Err(code) => return code,
+    };
+    let env = env.clone().with_mail_options(target, None);
+
+    let action = match (args.platoon, args.parent) {
+        (Some(platoon), Some(parent)) => CompanyAction::Move { platoon, parent },
+        _ => CompanyAction::Retry,
+    };
+    let request = CompanyRequest {
+        action,
+        revision: args.revision,
+        reason: args.reason,
+        generation: args.generation,
+        authorize_expansion: args.authorize_expansion,
+    };
+    roster::exec(&env, Command::Company(request), |result| {
+        output::roster_result(result, mode)
+    })
+}
+
+fn run_update(env: &Env, global: &GlobalOptions, args: Update) -> ExitCode {
+    let mode = output::resolve_mode(args.json);
+    if global.cli_version != CliVersion::V2 {
+        return output::contract_usage_error(
+            "unsupported_cli_version_action",
+            "unit update requires --cli-version 2",
+            mode,
+        );
+    }
+    let target = match contract::resolve_target(
+        env,
+        global,
+        TargetInput {
+            room_flag: None,
+            room_pos: None,
+            require_explicit: false,
+            command_name: "unit update",
+            legacy_mail_conflict: false,
+            uses_env_default: true,
+            mode,
+        },
+    ) {
+        Ok(target) => target,
+        Err(code) => return code,
+    };
+    let env = env.clone().with_mail_options(target, None);
+
+    let command = |receipt| {
+        Command::UpdateUnit(roster::ModeRequest {
+            id: args.id,
+            mode: args.mode.into(),
+            receipt_revision: args.receipt,
+            accept: args.accept,
+            receipt,
+        })
+    };
+    if args.receipt.is_some() {
+        return super::input::run(&env, command, mode);
+    }
+    roster::exec(&env, command(Vec::new()), |result| {
+        output::roster_result(result, mode)
+    })
 }

@@ -14,6 +14,66 @@ const INERT: &str = "text only; grants no authority, waiver or route";
 
 pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode) -> ExitCode {
     match result {
+        Ok(Outcome::Assigned(seats)) => {
+            if mode == Mode::Json {
+                return json::write_json(&serde_json::json!(seats));
+            }
+            let mut out = io::stdout().lock();
+            stdout_result((|| {
+                for seat in seats {
+                    writeln!(
+                        out,
+                        "{} {} ({}) generation {} {}",
+                        seat.group,
+                        seat.seat,
+                        seat.rank,
+                        seat.generation.map_or_else(
+                            || "unbound".to_owned(),
+                            |generation| generation.to_string()
+                        ),
+                        seat.digest
+                    )?;
+                    for phase in seat.phases {
+                        for item in phase.instructions {
+                            writeln!(
+                                out,
+                                "  {} [{}] {}",
+                                phase.phase.name(),
+                                item.scope.name(),
+                                display_line(&item.text)
+                            )?;
+                        }
+                    }
+                    writeln!(out, "  verified phases: {}", seat.verified.join(", "))?;
+                    for event in seat.history {
+                        writeln!(
+                            out,
+                            "  generation {} {} {:?} by {}: {} {} {}",
+                            event.generation,
+                            event.phase,
+                            event.action,
+                            event.actor.seat,
+                            display_line(&event.reason),
+                            event.artifact.as_deref().unwrap_or_default(),
+                            event.recipient.map(|to| to.seat).unwrap_or_default()
+                        )?;
+                    }
+                }
+                Ok(())
+            })())
+        }
+        Ok(Outcome::Recorded(event)) => {
+            if mode == Mode::Json {
+                return json::write_json(&serde_json::json!(event));
+            }
+            stdout_result(writeln!(
+                io::stdout().lock(),
+                "recorded {:?} for {} generation {}",
+                event.action,
+                event.phase,
+                event.generation
+            ))
+        }
         Ok(Outcome::Checked(check)) => check_output(&check, mode),
         Ok(Outcome::Listed(listing)) => list_output(&listing, mode),
         Ok(Outcome::Shown(view)) => show_output(&view, mode),

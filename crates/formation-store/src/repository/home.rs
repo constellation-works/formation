@@ -80,6 +80,7 @@ impl HomeSnapshot {
             has_coordination: sqlite::has_home_coordination(version),
             has_session_routing: sqlite::has_home_session_routing(version),
             has_artifact: sqlite::has_home_artifact(version),
+            has_duty: sqlite::has_home_duty(version),
             has_staffing: sqlite::has_home_staffing(version),
             has_roster_unit: sqlite::has_home_roster_unit(version),
             has_pickup: sqlite::has_home_pickup(version),
@@ -207,6 +208,7 @@ pub struct GroupSnapshot<'a> {
     has_coordination: bool,
     has_session_routing: bool,
     has_artifact: bool,
+    has_duty: bool,
     has_staffing: bool,
     has_roster_unit: bool,
     has_pickup: bool,
@@ -215,6 +217,14 @@ pub struct GroupSnapshot<'a> {
 }
 
 impl GroupSnapshot<'_> {
+    /// Evidence for every generation of one seat, oldest first.
+    pub fn duty_history(&self, seat: &str) -> Result<Vec<crate::contract::duty::Event>, Error> {
+        if !self.has_duty {
+            return Ok(Vec::new());
+        }
+        super::duty::history(self.conn, self.group_id(), seat)
+    }
+
     /// Stable group identifier this snapshot is scoped to.
     #[must_use]
     pub fn group_id(&self) -> &GroupId {
@@ -418,6 +428,16 @@ pub struct GroupTx<'a> {
 }
 
 impl GroupTx<'_> {
+    /// Append only if the evidence reviewed by the caller remains current.
+    pub fn append_duty(
+        &self,
+        seat: &str,
+        expected: &[crate::contract::duty::Event],
+        event: &crate::contract::duty::Event,
+    ) -> Result<bool, Error> {
+        super::duty::append(self.conn, self.group_id(), seat, expected, event)
+    }
+
     /// Stable group identifier this transaction is scoped to.
     #[must_use]
     pub fn group_id(&self) -> &GroupId {
@@ -680,6 +700,43 @@ impl GroupTx<'_> {
         squad_id: Option<&str>,
     ) -> Result<Vec<GroupUnitPrivateRecord>, Error> {
         unit::list_privates(self.conn, &self.record.id, squad_id)
+    }
+
+    /// Read the most recent mode handoff inside this transaction.
+    pub fn mode_checkpoint(&self, unit: &str) -> Result<Option<String>, Error> {
+        self.conn
+            .query_row(
+                "SELECT checkpoint FROM group_mode WHERE group_id=?1 AND unit_id=?2 ORDER BY revision DESC LIMIT 1",
+                params![self.record.id.as_str(), unit],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(error::sql)
+    }
+
+    /// Append the checkpoint alongside group history and any resulting plan change.
+    pub fn save_mode_checkpoint(&self, unit: &str, value: &str) -> Result<(), Error> {
+        self.conn
+            .execute(
+                "INSERT INTO group_mode(group_id,unit_id,checkpoint,revision) VALUES (?1,?2,?3,?4)",
+                params![
+                    self.record.id.as_str(),
+                    unit,
+                    value,
+                    group::revision_to_sql(self.record.revision)?
+                ],
+            )
+            .map_err(error::sql)?;
+        Ok(())
+    }
+
+    /// Convert the staged squad to regular attack staffing in the handoff transaction.
+    pub fn activate_squad(&self, unit: &str) -> Result<(), Error> {
+        self.conn.execute(
+            "UPDATE group_unit SET temporary=0 WHERE group_id=?1 AND unit_id=?2 AND kind='squad' AND retired_at IS NULL",
+            params![self.record.id.as_str(),unit]
+        ).map_err(error::sql)?;
+        Ok(())
     }
 
     /// Insert one deployed unit record inside this write transaction.

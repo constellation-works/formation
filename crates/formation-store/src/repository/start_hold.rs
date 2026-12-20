@@ -5,7 +5,7 @@
 //! the advisory lock on `<seat>.lock` from before it reads the start until its last host reply is
 //! recorded. The kernel releases the lock when that process dies, so an interrupted request can be
 //! reconciled by the next run, and only by one. The lock file is never deleted; group and seat IDs
-//! are identifiers, so the names never collide.
+//! preserve case even on a case-insensitive volume.
 
 use cw_base::Error;
 use std::path::Path;
@@ -18,6 +18,19 @@ use crate::error::Failure;
 /// at once instead of queueing behind it.
 const LOCK_WAIT: Duration = Duration::ZERO;
 
+/// Identifiers exclude `~`, so an escaped capital cannot alias a literal sequence.
+/// Even a 96-byte all-uppercase identifier fits in a single filename with its suffix.
+fn lock_name(id: &str) -> String {
+    let mut name = String::with_capacity(id.len());
+    for ch in id.chars() {
+        if ch.is_ascii_uppercase() {
+            name.push('~');
+        }
+        name.push(ch.to_ascii_lowercase());
+    }
+    name
+}
+
 /// Run `apply` while holding the start lock of `seat` in `group`.
 pub(crate) fn hold<T>(
     home: &Path,
@@ -29,7 +42,7 @@ pub(crate) fn hold<T>(
         return Err(Failure::InvalidGroupInput("seat name must be a bounded identifier").into());
     }
     let starts = home.join("starts");
-    let dir = starts.join(group.as_str());
+    let dir = starts.join(lock_name(group.as_str()));
     for dir in [&starts, &dir] {
         if !cw_fs::inspect_dir(dir).map_err(Failure::from)? {
             cw_fs::create_private_dir(dir).map_err(Failure::from)?;
@@ -37,7 +50,8 @@ pub(crate) fn hold<T>(
         }
     }
     let label = format!("group start {group} --seat {seat}");
-    let _lock = match cw_fs::Lock::acquire(&dir.join(format!("{seat}.lock")), &label, LOCK_WAIT) {
+    let path = dir.join(format!("{}.lock", lock_name(seat)));
+    let _lock = match cw_fs::Lock::acquire(&path, &label, LOCK_WAIT) {
         Ok(lock) => lock,
         Err(error @ cw_fs::Error::Locked { .. }) => {
             return Err(Failure::SeatStartInFlight {

@@ -860,15 +860,40 @@ fn explicitly_selected_retired_seat_is_refused_while_start_all_skips_it() {
         })
         .unwrap();
 
-    let explicit = home.run(
-        &["group", "start", "g-23", "--seat", "orbit-lt", "--json"],
+    let args = &["group", "start", "g-23", "--seat", "orbit-lt", "--json"];
+    home.refused_as(Some("unbound"), args, b"", "unauthorized_session");
+    home.ok(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--revision",
+            "1",
+            "--suspend",
+            "--json",
+        ],
         b"",
     );
+    home.refused(args, b"", "group_state");
+    home.ok(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--revision",
+            "2",
+            "--resume",
+            "--json",
+        ],
+        b"",
+    );
+    let explicit = home.run(args, b"");
     assert!(!explicit.status.success(), "{explicit:?}");
     let error: Value = serde_json::from_slice(&explicit.stderr).unwrap();
     assert_eq!(error["code"], "seat_retired", "{error}");
     assert!(error.to_string().contains("orbit-lt"), "{error}");
 
+    assert!(home.ledger().is_empty());
     let started = home.start();
     assert_eq!(started["seats"].as_array().unwrap().len(), 7);
     assert!(
@@ -2065,14 +2090,12 @@ fn a_title_changed_during_its_rename_stays_pending_until_a_later_rename_acknowle
     home.open_staffed();
     // The rename hook edits the live title while the rename request is in flight; the host
     // then acknowledges that request, which carried the previous title.
-    home.steer(
-        "orbit-lt.rename-hook",
-        &format!(
-            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+    let rename_hook = format!(
+        "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
              '{bin}' --cli-version 2 roster update orbit-lt --group g-23 \
                --title '[g-23] orbit-lt: renamed' --json >/dev/null\n"
-        ),
     );
+    home.steer("orbit-lt.rename-hook", &rename_hook);
     let started = home.start_as(None, &["--seat", "orbit-lt"]);
     let entry = pickup(&started, "orbit-lt");
     assert_eq!(entry["outcome"], "launched", "{entry}");
@@ -2100,6 +2123,23 @@ fn a_title_changed_during_its_rename_stays_pending_until_a_later_rename_acknowle
     );
     home.start_as(None, &["--seat", "orbit-lt"]);
     assert_eq!(home.requests("rename", "orbit-lt").len(), 2);
+    // An unsupported reply instead owes the user the current title, exactly once.
+    let home = Home::new();
+    home.open_staffed();
+    home.steer("orbit-lt.rename-hook", &rename_hook);
+    home.steer("codex.rename-unsupported", "");
+    let unsupported = home.start_as(None, &["--seat", "orbit-lt"]);
+    let notices = unsupported["notices"].as_array().unwrap();
+    assert_eq!(notices.len(), 1);
+    assert!(
+        notices[0]
+            .as_str()
+            .unwrap()
+            .contains("[g-23] orbit-lt: renamed"),
+        "{notices:?}"
+    );
+    let retry = home.start_as(None, &["--seat", "orbit-lt"]);
+    assert_eq!(retry["notices"], json!([]));
 }
 
 #[test]
@@ -2164,6 +2204,33 @@ fn pickup_and_replacement_read_identity_and_generation_from_the_database_not_fro
 }
 
 #[test]
+fn case_distinct_start_locks_remain_independent_after_filesystem_case_folding() {
+    let home = Home::new();
+    home.open_staffed();
+    let store = HomeStore::open(&home.path()).unwrap();
+    let group = GroupId::try_new("g-23").unwrap();
+    let other = GroupId::try_new("G-23").unwrap();
+    store
+        .hold_seat_start(&group, "orbit-lt", || {
+            store.hold_seat_start(&other, "orbit-lt", || Ok(()))?;
+            store.hold_seat_start(&group, "Orbit-lt", || Ok(()))?;
+            let overlap = home.start_as(None, &["--seat", "orbit-lt"]);
+            assert_eq!(pickup(&overlap, "orbit-lt")["reason"], "start_in_flight");
+            Ok(())
+        })
+        .unwrap();
+    // Check folded names on case-sensitive CI too.
+    let starts = home.path().join("starts");
+    let mut paths = std::collections::BTreeSet::new();
+    for group in std::fs::read_dir(starts).unwrap() {
+        for seat in std::fs::read_dir(group.unwrap().path()).unwrap() {
+            paths.insert(seat.unwrap().path().to_string_lossy().to_ascii_lowercase());
+        }
+    }
+    assert_eq!(paths.len(), 3, "{paths:?}");
+}
+
+#[test]
 fn overlapping_runs_send_one_launch_per_seat_and_keep_the_in_flight_token() {
     let bin = env!("CARGO_BIN_EXE_formation");
     let home = Home::new();
@@ -2171,19 +2238,29 @@ fn overlapping_runs_send_one_launch_per_seat_and_keep_the_in_flight_token() {
     // While the first run's launch of orbit-lt is in flight, other runs pick up and replace the
     // same seat and pick up another one.
     let out = home.root.path();
-    let mut hook =
-        String::from("unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n");
-    for (name, args) in [
-        ("pickup", "--seat orbit-lt"),
-        ("replace", "--seat orbit-lt --replace --generation 0"),
-        ("other", "--seat formation-lt"),
+    for (phase, generation, pickup_file, replace_file) in [
+        ("hook", 0, "pickup", "replace"),
+        ("rename-hook", 1, "online", "handoff"),
     ] {
-        hook.push_str(&format!(
-            "'{bin}' --cli-version 2 group start g-23 {args} --json > '{}/{name}.json'\n",
-            out.display()
-        ));
+        let mut hook = String::from(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n",
+        );
+        let replacement = format!("--seat orbit-lt --replace --generation {generation}");
+        let mut requests = vec![
+            (pickup_file, "--seat orbit-lt"),
+            (replace_file, replacement.as_str()),
+        ];
+        if phase == "hook" {
+            requests.push(("other", "--seat formation-lt"));
+        }
+        for (name, args) in requests {
+            hook.push_str(&format!(
+                "'{bin}' --cli-version 2 group start g-23 {args} --json > '{}/{name}.json'\n",
+                out.display()
+            ));
+        }
+        home.steer(&format!("orbit-lt.{phase}"), &hook);
     }
-    home.steer("orbit-lt.hook", &hook);
     let first = home.start_as(None, &["--seat", "orbit-lt"]);
     let read = |name: &str| -> Value {
         serde_json::from_slice(&std::fs::read(out.join(name)).unwrap()).unwrap()
@@ -2207,6 +2284,24 @@ fn overlapping_runs_send_one_launch_per_seat_and_keep_the_in_flight_token() {
     assert_eq!(
         pickup(&read("other.json"), "formation-lt")["outcome"],
         "launched"
+    );
+    // Rename runs after binding, while the original start lock is still held.
+    let online = read("online.json");
+    let ordinary = pickup(&online, "orbit-lt");
+    assert_eq!(ordinary["outcome"], "online");
+    assert!(ordinary["reason"].is_null() && ordinary["action"].is_null());
+    let handoff = read("handoff.json");
+    let replacement = pickup(&handoff, "orbit-lt");
+    assert_eq!(replacement["outcome"], "uncertain");
+    assert_eq!(replacement["reason"], "start_in_flight");
+    let advice = replacement["action"].as_str().unwrap();
+    assert!(
+        advice.contains("recheck the occupant generation"),
+        "{advice}"
+    );
+    assert!(
+        advice.contains("--seat orbit-lt --replace --generation <n>"),
+        "{advice}"
     );
     // The first run's request kept its token, so its reply bound the seat.
     let entry = pickup(&first, "orbit-lt");
@@ -2405,7 +2500,7 @@ fn overlapping_assignment_changes_fence_host_confirmations_without_blocking_unre
                 units[index]["model"] = json!(model);
                 units[index]["effort"] = json!(effort);
             }
-            units[1]["mode"] = json!("defend");
+            units.remove(1);
             let advisor = &mut plan["advisors"][0];
             advisor["provider"] = json!("claude");
             advisor["model"] = json!("opus");
@@ -3095,7 +3190,9 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
         .unwrap();
 
     home.sql(
-        "ALTER TABLE group_seat_start DROP COLUMN replacing;
+        "DROP TABLE group_mode;
+         DROP TABLE group_duty_event;
+         ALTER TABLE group_seat_start DROP COLUMN replacing;
          PRAGMA user_version = 9;",
     );
     {
@@ -3114,7 +3211,7 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
         assert_eq!(start.reason.as_deref(), Some("replacement_intent_unknown"));
     }
 
-    // Plain `group start` receiving the incumbent upgrades to v10 without reporting a handoff,
+    // Plain `group start` receiving the incumbent upgrades to v11 without reporting a handoff,
     // clearing the pending request, or changing the incumbent/generation.
     home.steer(
         "orbit-lt.status-reply",
@@ -3133,7 +3230,7 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
     assert!(action.contains("--replace --generation 1"), "{action}");
     {
         let snapshot = HomeStore::open(&home.path()).unwrap().read().unwrap();
-        assert_eq!(snapshot.info().unwrap().schema_version, 10);
+        assert_eq!(snapshot.info().unwrap().schema_version, 12);
         let start = snapshot
             .group(&id)
             .unwrap()
@@ -3242,7 +3339,9 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
         "uncertain"
     );
     home2.sql(
-        "ALTER TABLE group_seat_start DROP COLUMN replacing;
+        "DROP TABLE group_mode;
+         DROP TABLE group_duty_event;
+         ALTER TABLE group_seat_start DROP COLUMN replacing;
          PRAGMA user_version = 9;",
     );
 
@@ -4007,7 +4106,7 @@ fn group_apply_syncs_updated_planned_units_and_enforces_in_unit_add() {
             {
                 "id": "orbit",
                 "kind": "platoon",
-                "parent": "hq",
+                "parent": "tools",
                 "repo": "orbit",
                 "provider": "codex",
                 "mode": "attack"
@@ -4023,7 +4122,7 @@ fn group_apply_syncs_updated_planned_units_and_enforces_in_unit_add() {
     .unwrap();
     home.open("opening-1", &initial);
 
-    // 1. Update provider, parent, repo and commander_seat on unjoined planned platoon `orbit`.
+    // 1. Update provider, repo and commander_seat on unjoined planned platoon `orbit`.
     let updated = serde_json::to_vec(&json!({
         "version": 1,
         "units": [
@@ -4064,7 +4163,7 @@ fn group_apply_syncs_updated_planned_units_and_enforces_in_unit_add() {
     assert_eq!(preview["confirm_required"], true);
     let before = home.ok(&["unit", "show", "orbit", "--group", "g-23", "--json"], b"");
     assert_eq!(before["provider"], "codex");
-    assert_eq!(before["parent"], "hq");
+    assert_eq!(before["parent"], "tools");
     assert_eq!(before["repo"], "orbit");
     assert_eq!(before["commander"], "orbit-lt");
 
@@ -4202,8 +4301,7 @@ fn group_apply_syncs_updated_planned_units_and_enforces_in_unit_add() {
     assert_eq!(added["temporary"], false);
     assert_eq!(added["seats"][0]["reports_to"], "orbit-lead");
 
-    // 2. Mode-only change (attack -> defend) with explicit squads still present updates group_unit
-    // even though expanded seats are unchanged.
+    // Plan edits must use the same handoff as the dedicated command even with identical seats.
     let mode_only = serde_json::to_vec(&json!({
         "version": 1,
         "units": [
@@ -4241,33 +4339,19 @@ fn group_apply_syncs_updated_planned_units_and_enforces_in_unit_add() {
         ]
     }))
     .unwrap();
-    let mode_preview = home.ok(
-        &["group", "apply", "g-23", "--revision", "3", "--json"],
-        &mode_only,
-    );
-    assert_eq!(mode_preview["applied"], false);
-    assert_eq!(mode_preview["confirm_required"], true);
-    assert_eq!(mode_preview["added"], json!([]));
-    assert_eq!(mode_preview["changed"], json!([]));
-    assert_eq!(mode_preview["removed"], json!([]));
-
-    let mode_applied = home.ok(
-        &[
-            "group",
-            "apply",
-            "g-23",
-            "--revision",
-            "3",
-            "--confirm",
-            "--json",
-        ],
-        &mode_only,
-    );
-    assert_eq!(mode_applied["applied"], true);
-    assert_eq!(mode_applied["revision"], 4);
-
-    let orbit_defend = home.ok(&["unit", "show", "orbit", "--group", "g-23", "--json"], b"");
-    assert_eq!(orbit_defend["mode"], "defend");
+    let mut moved: Value = serde_json::from_slice(&mode_only).unwrap();
+    moved["units"][3]["parent"] = json!("hq");
+    moved["units"][3]["mode"] = json!("attack");
+    let parent_only = serde_json::to_vec(&moved).unwrap();
+    for proposal in [&mode_only, &parent_only] {
+        let mut args = vec!["group", "apply", "g-23", "--revision", "3", "--json"];
+        home.refused(&args, proposal, "handoff_required");
+        args.push("--confirm");
+        home.refused(&args, proposal, "handoff_required");
+    }
+    let unchanged = home.ok(&["unit", "show", "orbit", "--group", "g-23", "--json"], b"");
+    assert_eq!(unchanged["mode"], "attack");
+    assert_eq!(unchanged["parent"], "tools");
 
     let temp_squad = home.ok(
         &[
@@ -4276,7 +4360,7 @@ fn group_apply_syncs_updated_planned_units_and_enforces_in_unit_add() {
             "squad",
             "feat-temp",
             "--parent",
-            "orbit",
+            "canon",
             "--via",
             "tools-capt",
             "--scope",

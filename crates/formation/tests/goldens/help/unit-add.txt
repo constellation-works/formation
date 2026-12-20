@@ -1,12 +1,16 @@
-Add a repository platoon or reinforce a platoon with a feature squad (--cli-version 2)
+Add a company, platoon or feature squad (--cli-version 2)
 
 Usage: formation unit add [OPTIONS] <KIND> <ID>
 
 Arguments:
-  <KIND>  Unit kind to add [possible values: platoon, squad]
+  <KIND>  Unit kind to add [possible values: company, platoon, squad]
   <ID>    Unique non-reserved unit identifier (never reuses a retired ID)
 
 Options:
+      --platoon <PLATOON>        Initial member of a new company
+      --revision <REVISION>      Expected group revision for company creation
+      --generation <GENERATION>  Bound generation of the prepared captain
+      --authorize-expansion      Authorize captain reach into the incoming repository
       --parent <UNIT>            Parent unit ID (battalion or company for platoon; parent platoon for squad)
       --repo <REPO>              Repository owned by a platoon (defaults to ID; platoon only)
       --provider <PROVIDER>      Provider family (required for platoon; optional and must match parent platoon for squad)

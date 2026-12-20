@@ -1,0 +1,15 @@
+Independently check the latest report and its stored artifact
+
+Usage: formation duty verify [OPTIONS] --phase <PHASE> --generation <GENERATION> --reason <REASON> <SEAT>
+
+Arguments:
+  <SEAT>  Seat holding the duty
+
+Options:
+      --phase <PHASE>            Phase in the group's pinned instructions [possible values: starting, during, closing]
+      --generation <GENERATION>  Expected occupant generation from duty show --assigned
+      --reason <REASON>          Explanation saved in the duty history
+      --json                     Print a JSON document
+      --cli-version <VERSION>    CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>        Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                     Print help

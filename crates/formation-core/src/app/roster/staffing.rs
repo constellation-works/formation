@@ -547,6 +547,7 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
     guard_membership(&diff, |name| {
         Ok(seats.iter().find(|seat| seat.name == name).cloned())
     })?;
+    guard_handoff(&current, &checked)?;
     let existing_seats = roster_seat_map(group.roster().seats()?);
     guard_roster_collisions(&diff, |name| Ok(existing_seats.contains_key(name)))?;
     let retired: BTreeSet<&str> = seats
@@ -601,6 +602,7 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
         keep_command(&current, &checked)?;
         let diff = Diff::of(&current.expanded, &checked.expanded);
         guard_membership(&diff, |name| group.seats().get(name))?;
+        guard_handoff(&current, &checked)?;
         let existing_seats = roster_seat_map(group.roster().seats()?);
         guard_roster_collisions(&diff, |name| Ok(existing_seats.contains_key(name)))?;
         let all = group.seats().all_names()?;
@@ -991,6 +993,36 @@ fn keep_command(current: &Checked, proposed: &Checked) -> Result<(), Error> {
             ),
         )
         .into());
+    }
+    Ok(())
+}
+
+fn guard_handoff(current: &Checked, proposed: &Checked) -> Result<(), Error> {
+    for member in current
+        .expanded
+        .units
+        .iter()
+        .filter(|unit| unit.kind == UnitKind::Platoon)
+    {
+        let Some(next) = proposed
+            .expanded
+            .units
+            .iter()
+            .find(|unit| unit.id == member.id)
+        else {
+            continue;
+        };
+        if member.mode != next.mode || member.parent != next.parent {
+            return Err(Failure::Refused(
+                "handoff_required",
+                format!(
+                    "platoon {} requires unit update --mode for a mode change or unit move \
+                     for a parent change",
+                    member.id
+                ),
+            )
+            .into());
+        }
     }
     Ok(())
 }

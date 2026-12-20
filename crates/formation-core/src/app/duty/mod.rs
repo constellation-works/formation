@@ -6,6 +6,7 @@
 //! Reading it needs no group, session or database. [`load`] returns the exact text and its
 //! SHA-256 digest so group opening can pin one complete, validated read.
 
+mod assigned;
 mod file;
 
 use cw_base::{Error, Kind};
@@ -17,7 +18,9 @@ use crate::Env;
 use crate::composition;
 use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 
+pub use assigned::{Assignment, Change};
 pub use file::{Duties, Instruction, Phase, PhaseDuty, Scope, Sourced, parse};
+pub use formation_store::contract::duty::Action;
 
 /// Largest `duty.toml` read.
 pub const MAX_BYTES: usize = 64 * 1024;
@@ -35,7 +38,7 @@ pub struct DutyFile {
     pub duties: Duties,
 }
 
-/// Duty commands. Each reads the file and changes nothing.
+/// Offline catalog and group-scoped assignment commands.
 pub enum Command {
     /// Validate the whole file.
     Check,
@@ -43,6 +46,10 @@ pub enum Command {
     List,
     /// Show the text one scope receives by phase: `global` or a full rank name.
     Show(String),
+    /// Read one or all assigned seats.
+    Assigned(Option<String>),
+    /// Append an event against a current assignment.
+    Record(Change),
 }
 
 /// What `duty check` reports.
@@ -100,6 +107,10 @@ pub enum Outcome {
     Listed(Listing),
     /// One scope's composed text.
     Shown(View),
+    /// Frozen assignments and evidence history.
+    Assigned(Vec<Assignment>),
+    /// Committed event.
+    Recorded(formation_store::contract::duty::Event),
 }
 
 struct DutyApp;
@@ -119,6 +130,8 @@ impl App for DutyApp {
 
     fn run(ctx: &Ctx<'_>, cmd: Command) -> Result<Outcome, Error> {
         match cmd {
+            Command::Assigned(seat) => assigned::read(ctx, seat.as_deref()).map(Outcome::Assigned),
+            Command::Record(change) => assigned::record(ctx, change).map(Outcome::Recorded),
             Command::Check => {
                 let file = load(ctx.env)?;
                 let size = file.text.len();

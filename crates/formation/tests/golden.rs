@@ -127,13 +127,20 @@ fn help_and_roster_output() {
         ("help/roster-list.txt", vec!["roster", "list", "--help"]),
         ("help/roster-close.txt", vec!["roster", "close", "--help"]),
         ("help/unit.txt", vec!["unit", "--help"]),
+        ("help/unit-update.txt", vec!["unit", "update", "--help"]),
         ("help/unit-add.txt", vec!["unit", "add", "--help"]),
+        ("help/unit-move.txt", vec!["unit", "move", "--help"]),
         ("help/unit-list.txt", vec!["unit", "list", "--help"]),
         ("help/unit-show.txt", vec!["unit", "show", "--help"]),
         ("help/unit-retire.txt", vec!["unit", "retire", "--help"]),
         ("help/rank.txt", vec!["rank", "--help"]),
         ("help/rank-list.txt", vec!["rank", "list", "--help"]),
         ("help/rank-show.txt", vec!["rank", "show", "--help"]),
+        ("help/duty-report.txt", vec!["duty", "report", "--help"]),
+        ("help/duty-verify.txt", vec!["duty", "verify", "--help"]),
+        ("help/duty-block.txt", vec!["duty", "block", "--help"]),
+        ("help/duty-waive.txt", vec!["duty", "waive", "--help"]),
+        ("help/duty-handoff.txt", vec!["duty", "handoff", "--help"]),
         ("help/duty.txt", vec!["duty", "--help"]),
         ("help/duty-check.txt", vec!["duty", "check", "--help"]),
         ("help/duty-list.txt", vec!["duty", "list", "--help"]),
@@ -336,6 +343,26 @@ fn group_apply_output() {
         text = String::from_utf8(result.stdout).unwrap();
     }
     assert!(!home.join("groups").exists());
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command.args([
+        "--cli-version",
+        "2",
+        "duty",
+        "show",
+        "orbit-lt",
+        "--assigned",
+        "--group",
+        "g-23",
+        "--json",
+    ]);
+    let assigned = support::output_with_input(&mut command, root.path(), b"");
+    assert!(assigned.status.success(), "{assigned:?}");
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+        .check(
+            "output/duty-assigned.json",
+            &String::from_utf8(assigned.stdout).unwrap(),
+        )
+        .unwrap();
     let text = redact_timestamps(&text.replace(root.home().to_str().unwrap(), "<home>"));
     Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
         .check("output/group-apply.json", &text)
@@ -415,6 +442,80 @@ fn unit_add_output() {
     let text = redact_timestamps(&text.replace(root.home().to_str().unwrap(), "<home>"));
     Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
         .check("output/unit-add.json", &text)
+        .unwrap();
+    for (seat, session) in [("0-colonel", "session-hq"), ("tools-capt", "session-tools")] {
+        let result = support::output_with_input(
+            root.command(env!("CARGO_BIN_EXE_formation"))
+                .env("CODEX_THREAD_ID", session)
+                .args([
+                    "--cli-version",
+                    "2",
+                    "mail",
+                    "join",
+                    seat,
+                    "--group",
+                    "g-23",
+                    "--json",
+                ]),
+            root.path(),
+            b"",
+        );
+        assert!(result.status.success(), "{result:?}");
+    }
+    for (revision, args) in [
+        ("2", vec!["add", "company", "tools", "--platoon", "canon"]),
+        ("3", vec!["move", "scribe", "--parent", "tools"]),
+    ] {
+        let result = support::output_with_input(
+            root.command(env!("CARGO_BIN_EXE_formation"))
+                .env("CODEX_THREAD_ID", "session-hq")
+                .args(["--cli-version", "2", "unit"])
+                .args(args)
+                .args([
+                    "--revision",
+                    revision,
+                    "--generation",
+                    "1",
+                    "--authorize-expansion",
+                    "--reason",
+                    "coordinate releases",
+                    "--group",
+                    "g-23",
+                    "--json",
+                ]),
+            root.path(),
+            b"",
+        );
+        assert!(result.status.success(), "{result:?}");
+        if revision == "3" {
+            Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+                .check(
+                    "output/unit-move.json",
+                    &String::from_utf8(result.stdout).unwrap(),
+                )
+                .unwrap();
+        }
+    }
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command.args([
+        "--cli-version",
+        "2",
+        "unit",
+        "update",
+        "orbit",
+        "--mode",
+        "defend",
+        "--group",
+        "g-23",
+        "--json",
+    ]);
+    let result = support::output_with_input(&mut command, root.path(), b"");
+    assert!(result.status.success(), "{result:?}");
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+        .check(
+            "output/unit-update.json",
+            &String::from_utf8(result.stdout).unwrap(),
+        )
         .unwrap();
 }
 

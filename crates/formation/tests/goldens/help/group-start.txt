@@ -6,7 +6,7 @@ Arguments:
   [GROUP]  Group ID
 
 Options:
-      --seat <SEAT>            Start only this seat; repeat for more. Defaults to every planned seat
+      --seat <SEAT>            Start only this seat; repeat for more. Defaults to all non-retired planned seats. After admission, selecting a retired planned seat returns seat_retired
       --replace                Replace the seat's current occupant; requires one --seat and --generation
       --generation <N>         Occupant generation the replacement expects to find
       --json                   Print the result as JSON

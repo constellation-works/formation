@@ -5,7 +5,7 @@ use formation_core::Env;
 use formation_core::app::duty::{self, Command};
 use std::process::ExitCode;
 
-use crate::command::common::contract::{self, GlobalOptions};
+use crate::command::common::contract::{self, GlobalOptions, TargetInput};
 use crate::output;
 
 #[derive(Args)]
@@ -22,6 +22,52 @@ enum Action {
     List(List),
     /// Show the duty text one scope receives in each phase.
     Show(Show),
+    /// File evidence for your assigned phase.
+    Report(Evidence),
+    /// Independently check the latest report and its stored artifact.
+    Verify(Target),
+    /// Record a blocker on your phase.
+    Block(Target),
+    /// Waive a direct report's phase with an explicit reason.
+    Waive(Target),
+    /// Name a different joined recipient and preserve handoff evidence.
+    Handoff(Handoff),
+}
+
+#[derive(Args)]
+struct Target {
+    /// Seat holding the duty.
+    seat: String,
+    /// Phase in the group's pinned instructions.
+    #[arg(long,value_parser=["starting","during","closing"])]
+    phase: String,
+    /// Expected occupant generation from duty show --assigned.
+    #[arg(long)]
+    generation: u64,
+    /// Explanation saved in the duty history.
+    #[arg(long)]
+    reason: String,
+    /// Print a JSON document.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+struct Evidence {
+    #[command(flatten)]
+    target: Target,
+    /// Immutable ID saved with artifact add in this group.
+    #[arg(long)]
+    artifact: String,
+}
+
+#[derive(Args)]
+struct Handoff {
+    #[command(flatten)]
+    evidence: Evidence,
+    /// Active recipient seat.
+    #[arg(long)]
+    to: String,
 }
 
 #[derive(Args)]
@@ -47,6 +93,9 @@ Shows each non-blank instruction with the table it came from. Needs no group or 
 Example:
   formation duty list --json")]
 struct List {
+    /// Read pinned group assignments and occupant history.
+    #[arg(long)]
+    assigned: bool,
     /// Print a JSON document.
     #[arg(long)]
     json: bool,
@@ -61,7 +110,10 @@ rank field never cancels a global instruction.
 Example:
   formation duty show lieutenant --json")]
 struct Show {
-    /// global or a full rank name.
+    /// Read pinned group assignments and occupant history.
+    #[arg(long)]
+    assigned: bool,
+    /// global or a full rank name, or a seat with --assigned.
     #[arg(value_name = "SCOPE")]
     scope: String,
     /// Print a JSON document.
@@ -72,12 +124,75 @@ struct Show {
 pub(crate) fn run(env: &Env, global: &GlobalOptions, args: Duty) -> ExitCode {
     let (verb, json, command) = match args.action {
         Action::Check(args) => ("duty check", args.json, Command::Check),
+        Action::List(args) if args.assigned => ("duty list", args.json, Command::Assigned(None)),
+        Action::Show(args) if args.assigned => {
+            ("duty show", args.json, Command::Assigned(Some(args.scope)))
+        }
+        Action::Report(args) => record(
+            "duty report",
+            args.target,
+            duty::Action::Report,
+            Some(args.artifact),
+            None,
+        ),
+        Action::Verify(args) => record("duty verify", args, duty::Action::Verify, None, None),
+        Action::Block(args) => record("duty block", args, duty::Action::Block, None, None),
+        Action::Waive(args) => record("duty waive", args, duty::Action::Waive, None, None),
+        Action::Handoff(args) => record(
+            "duty handoff",
+            args.evidence.target,
+            duty::Action::Handoff,
+            Some(args.evidence.artifact),
+            Some(args.to),
+        ),
         Action::List(args) => ("duty list", args.json, Command::List),
         Action::Show(args) => ("duty show", args.json, Command::Show(args.scope)),
     };
     let mode = output::resolve_mode(json);
+    if matches!(command, Command::Assigned(_) | Command::Record(_)) {
+        let target = match contract::resolve_target(
+            env,
+            global,
+            TargetInput {
+                room_flag: None,
+                room_pos: None,
+                require_explicit: false,
+                command_name: verb,
+                legacy_mail_conflict: false,
+                uses_env_default: true,
+                mode,
+            },
+        ) {
+            Ok(target) => target,
+            Err(code) => return code,
+        };
+        let scoped = env.clone().with_mail_options(target, None);
+        return duty::exec(&scoped, command, |result| output::duty_result(result, mode));
+    }
     if global.group.is_some() {
         return contract::reject_group_for_command(verb, mode);
     }
     duty::exec(env, command, |result| output::duty_result(result, mode))
+}
+
+fn record(
+    verb: &'static str,
+    target: Target,
+    action: duty::Action,
+    artifact: Option<String>,
+    recipient: Option<String>,
+) -> (&'static str, bool, Command) {
+    (
+        verb,
+        target.json,
+        Command::Record(duty::Change {
+            seat: target.seat,
+            phase: target.phase,
+            generation: target.generation,
+            reason: target.reason,
+            action,
+            artifact,
+            recipient,
+        }),
+    )
 }

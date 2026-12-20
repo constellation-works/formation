@@ -3,6 +3,7 @@ List every duty instruction by source scope and phase
 Usage: formation duty list [OPTIONS]
 
 Options:
+      --assigned               Read pinned group assignments and occupant history
       --json                   Print a JSON document
       --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
       --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)

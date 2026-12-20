@@ -50,7 +50,7 @@ The inbox flow releases each read snapshot before sleeping between polls. Presen
 
 ### Storage, locks and compatibility
 
-Each repository in `formation-store` owns one record family's SQL queries and row mappings. The SQLite driver opens the room database through `cw-sqlite`, and its [schema](../../crates/formation-store/src/driver/sqlite/schema/mod.rs) lists append-only migration steps from thirteen modules: rooms, seats, messages, requests, grants, rules, seat cards, watches, audit events, the inert tables of the removed seat procedures, artifacts, versioned groups and the per-home database.
+Each repository in `formation-store` owns one record family's SQL queries and row mappings. The SQLite driver opens the room database through `cw-sqlite`, and its [schema](../../crates/formation-store/src/driver/sqlite/schema/mod.rs) lists append-only migration steps from fourteen modules: rooms, seats, messages, requests, grants, rules, seat cards, watches, audit events, the inert tables of the removed seat procedures, artifacts, duty events, versioned groups and the per-home database.
 
 The session repository uses `cw-fs` to read and write private **session pointers** (files mapping a provider session id to its current room). A join from a provider session holds that session's advisory lock while replacing the pointer and restores the prior pointer if the join fails.
 

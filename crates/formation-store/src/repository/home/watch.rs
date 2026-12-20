@@ -80,6 +80,22 @@ pub struct GroupWatch<'a> {
 }
 
 impl GroupWatch<'_> {
+    /// Fence old reads and retain probe history when reporting responsibility moves.
+    pub fn transfer(&self, old: &str, new: &str, name: &str) -> Result<(), Error> {
+        for statement in [
+            "UPDATE group_watch_set SET recipient=?4, revision=revision+1 WHERE group_id=?1 AND recipient=?2 AND name=?3",
+            "UPDATE group_watch_handover SET seat=?4 WHERE group_id=?1 AND seat=?2 AND probe=?3",
+            "UPDATE group_watch_failure SET seat=?4 WHERE group_id=?1 AND seat=?2 AND probe=?3",
+        ] {
+            self.conn
+                .execute(statement, params![self.group_id.as_str(), old, name, new])
+                .map_err(error::sql)?;
+        }
+        Ok(())
+    }
+}
+
+impl GroupWatch<'_> {
     /// Every watch in this group, ordered by name and then recipient.
     pub fn list(&self) -> Result<Vec<WatchEntry>, Error> {
         list(self.conn, self.group_id)

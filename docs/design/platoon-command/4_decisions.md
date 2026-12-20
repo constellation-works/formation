@@ -150,6 +150,10 @@ and `--title` with no start token for `rename`, and run every adapter call
 outside any database lock. Bind a seat only from a reply whose session ID is
 valid and free and whose provider, model and effort match the plan, together
 with the session route, generation and verified identity in one transaction.
+After identity verification, check the start state and token, then recheck
+the launch assignment and its revision before binding at the expected
+occupant generation. A changed, restored or removed assignment on a current
+request fails with `assignment_changed` and creates no binding.
 Reconcile a `starting` seat by its token, and a hand-joined seat by its
 session ID, before launching; an unrecognized hand-joined session reports
 `outcome: failed` (`reason: unverified_session`) and persists a `failed` start

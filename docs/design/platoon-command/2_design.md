@@ -485,8 +485,12 @@ host. If pickup is uncertain, reconcile by session identity before retrying.
 One run at a time sends a seat's host requests: it holds the seat's advisory
 start lock, `starts/<group>/<seat>.lock` in the Formation home, from its first
 read of the start until the last reply is recorded, and the kernel releases
-the lock if that run dies. An overlapping run reports the seat
-`start_in_flight` and leaves the request alone, and a new request replaces a
+the lock if that run dies. Both path components escape each uppercase letter
+as `~` plus its lowercase form. An overlapping run leaves the request alone.
+Ordinary pickup of an already verified occupant reports `online` even during
+rename. Other overlaps report `start_in_flight` with holder detail when
+available. A replacement retry requires rechecking the generation and keeping
+`--replace --generation <n>`. A new request replaces a
 `starting` one only by naming its token. `group start` reaches each host through a `formation-host-<provider>` adapter
 with `start`, `status` and `rename` requests; see the
 [pickup decision](4_decisions.md#host-pickup-goes-through-a-per-provider-adapter).
