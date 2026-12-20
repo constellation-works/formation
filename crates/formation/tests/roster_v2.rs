@@ -1466,3 +1466,269 @@ fn group_apply_preserves_roster_added_seats_and_updated_fields() {
     assert_eq!(sgt9_after["crew"], "green");
     assert_eq!(sgt9_after["model"], "m-sgt");
 }
+
+#[test]
+fn group_apply_refuses_stranding_active_direct_reports() {
+    let home = Home::new();
+    home.open("g-24", "att-24");
+
+    // Add an offline out-of-plan sergeant reporting to planned `orbit-lt`.
+    let _ = home.ok_v2(
+        None,
+        &[
+            "roster",
+            "add",
+            "orbit-sgt-9",
+            "--rank",
+            "sergeant",
+            "--unit",
+            "orbit",
+            "--workspace",
+            "orbit",
+            "--reports-to",
+            "orbit-lt",
+            "--group",
+            "g-24",
+            "--json",
+        ],
+        b"",
+    );
+    let drop_orbit = edited_plan(|plan| {
+        plan["units"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|unit| unit["id"] != "orbit");
+    });
+
+    // Both preview and confirmation refuse to remove `orbit-lt` while offline `orbit-sgt-9`
+    // actively reports to it, leaving both seats and the group revision unchanged.
+    for args in [
+        &["group", "apply", "g-24", "--revision", "2", "--json"][..],
+        &[
+            "group",
+            "apply",
+            "g-24",
+            "--revision",
+            "2",
+            "--confirm",
+            "--json",
+        ][..],
+    ] {
+        let out = home.run_v2(None, args, &drop_orbit);
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        let err: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(err["code"], "membership_lifecycle", "{args:?}: {err}");
+        let message = err["error"].as_str().unwrap();
+        assert!(message.contains("orbit-lt"), "{args:?}: {err}");
+        assert!(message.contains("orbit-sgt-9"), "{args:?}: {err}");
+    }
+    let shown = home.ok_v2(None, &["group", "show", "g-24", "--json"], b"");
+    assert_eq!(shown["revision"], 2);
+    let orbit_lt = home.ok_v2(
+        None,
+        &["roster", "show", "orbit-lt", "--group", "g-24", "--json"],
+        b"",
+    );
+    assert_eq!(orbit_lt["active"], true);
+    let sgt9 = home.ok_v2(
+        None,
+        &["roster", "show", "orbit-sgt-9", "--group", "g-24", "--json"],
+        b"",
+    );
+    assert_eq!(sgt9["active"], true);
+    assert_eq!(sgt9["reports_to"], "orbit-lt");
+
+    // Retiring `orbit-sgt-9` clears the active direct report; removing `orbit-lt` then still
+    // protects an in-plan seat overridden via `roster update --reports-to orbit-lt`.
+    let _ = home.ok_v2(
+        None,
+        &[
+            "roster",
+            "retire",
+            "orbit-sgt-9",
+            "--group",
+            "g-24",
+            "--confirm",
+            "--json",
+        ],
+        b"",
+    );
+    let _ = home.ok_v2(
+        None,
+        &[
+            "roster",
+            "update",
+            "formation-sgt-1",
+            "--reports-to",
+            "orbit-lt",
+            "--group",
+            "g-24",
+            "--json",
+        ],
+        b"",
+    );
+    for args in [
+        &["group", "apply", "g-24", "--revision", "4", "--json"][..],
+        &[
+            "group",
+            "apply",
+            "g-24",
+            "--revision",
+            "4",
+            "--confirm",
+            "--json",
+        ][..],
+    ] {
+        let out = home.run_v2(None, args, &drop_orbit);
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        let err: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(err["code"], "membership_lifecycle", "{args:?}: {err}");
+        let message = err["error"].as_str().unwrap();
+        assert!(message.contains("orbit-lt"), "{args:?}: {err}");
+        assert!(message.contains("formation-sgt-1"), "{args:?}: {err}");
+    }
+    let shown_after = home.ok_v2(None, &["group", "show", "g-24", "--json"], b"");
+    assert_eq!(shown_after["revision"], 4);
+    let form_sgt_before = home.ok_v2(
+        None,
+        &[
+            "roster",
+            "show",
+            "formation-sgt-1",
+            "--group",
+            "g-24",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(form_sgt_before["reports_to"], "orbit-lt");
+    let orbit_lt_still = home.ok_v2(
+        None,
+        &["roster", "show", "orbit-lt", "--group", "g-24", "--json"],
+        b"",
+    );
+    assert_eq!(orbit_lt_still["active"], true);
+
+    // Retiring `canon-lt` makes it an invalid reporting target for a plan change.
+    let _ = home.ok_v2(
+        None,
+        &[
+            "roster",
+            "retire",
+            "canon-lt",
+            "--group",
+            "g-24",
+            "--confirm",
+            "--json",
+        ],
+        b"",
+    );
+    let reparent_to_retired = edited_plan(|plan| {
+        plan["units"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|unit| unit["id"] != "orbit");
+        for unit in plan["units"].as_array_mut().unwrap() {
+            if unit["id"] == "formation" {
+                unit["mode"] = json!("defend");
+            }
+        }
+        plan["units"].as_array_mut().unwrap().push(json!({
+            "id": "formation-squad-1",
+            "kind": "squad",
+            "parent": "canon",
+            "seat": "formation-sgt-1"
+        }));
+    });
+    for args in [
+        &["group", "apply", "g-24", "--revision", "5", "--json"][..],
+        &[
+            "group",
+            "apply",
+            "g-24",
+            "--revision",
+            "5",
+            "--confirm",
+            "--json",
+        ][..],
+    ] {
+        let out = home.run_v2(None, args, &reparent_to_retired);
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        let err: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(err["code"], "membership_lifecycle", "{args:?}: {err}");
+        let message = err["error"].as_str().unwrap();
+        assert!(message.contains("formation-sgt-1"), "{args:?}: {err}");
+        assert!(message.contains("canon-lt"), "{args:?}: {err}");
+    }
+    let shown_retired = home.ok_v2(None, &["group", "show", "g-24", "--json"], b"");
+    assert_eq!(shown_retired["revision"], 5);
+
+    // Supplying a valid reporting change to active `scribe-lt` allows the apply to remove
+    // `orbit-lt` while preserving the retired `orbit-sgt-9` and reparenting `formation-sgt-1`.
+    let reparent_to_scribe = edited_plan(|plan| {
+        plan["units"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|unit| unit["id"] != "orbit");
+        for unit in plan["units"].as_array_mut().unwrap() {
+            if unit["id"] == "formation" {
+                unit["mode"] = json!("defend");
+            }
+        }
+        plan["units"].as_array_mut().unwrap().push(json!({
+            "id": "formation-squad-1",
+            "kind": "squad",
+            "parent": "scribe",
+            "seat": "formation-sgt-1"
+        }));
+    });
+    let preview = home.ok_v2(
+        None,
+        &["group", "apply", "g-24", "--revision", "5", "--json"],
+        &reparent_to_scribe,
+    );
+    assert_eq!(preview["applied"], false);
+    assert_eq!(preview["confirm_required"], true);
+    assert_eq!(preview["removed"], json!(["orbit-lt", "orbit-sgt-1"]));
+    let applied = home.ok_v2(
+        None,
+        &[
+            "group",
+            "apply",
+            "g-24",
+            "--revision",
+            "5",
+            "--confirm",
+            "--json",
+        ],
+        &reparent_to_scribe,
+    );
+    assert_eq!(applied["applied"], true);
+    assert_eq!(applied["revision"], 6);
+    let form_sgt_after = home.ok_v2(
+        None,
+        &[
+            "roster",
+            "show",
+            "formation-sgt-1",
+            "--group",
+            "g-24",
+            "--json",
+        ],
+        b"",
+    );
+    assert_eq!(form_sgt_after["reports_to"], "scribe-lt");
+    let listed = home.ok_v2(None, &["roster", "list", "--group", "g-24", "--json"], b"");
+    assert!(
+        !seat_ids(&listed).contains(&"orbit-lt"),
+        "{}",
+        listed["seats"]
+    );
+    let sgt9_after = home.ok_v2(
+        None,
+        &["roster", "show", "orbit-sgt-9", "--group", "g-24", "--json"],
+        b"",
+    );
+    assert_eq!(sgt9_after["active"], false);
+    assert_eq!(sgt9_after["reports_to"], "orbit-lt");
+}
