@@ -252,6 +252,11 @@ pub(super) fn delete_planned_unit(
             "DELETE FROM group_unit
               WHERE group_id = ?1 AND unit_id = ?2 AND retired_at IS NULL
                 AND NOT EXISTS (
+                    SELECT 1 FROM group_unit child
+                     WHERE child.group_id = group_unit.group_id
+                       AND child.parent_id = group_unit.unit_id
+                )
+                AND NOT EXISTS (
                     SELECT 1 FROM group_unit_private p
                      WHERE p.group_id = group_unit.group_id
                        AND p.squad_id = group_unit.unit_id

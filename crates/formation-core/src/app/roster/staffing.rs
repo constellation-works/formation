@@ -333,7 +333,7 @@ impl Diff {
                 None => diff.added.push(seat.name.clone()),
                 Some(old) if same_assignment(old, seat) => diff.unchanged += 1,
                 Some(old) => {
-                    if old.rank != seat.rank {
+                    if old.rank != seat.rank || old.unit != seat.unit {
                         diff.reassigned.push(seat.name.clone());
                     }
                     if old.provider != seat.provider || old.rank != seat.rank {
