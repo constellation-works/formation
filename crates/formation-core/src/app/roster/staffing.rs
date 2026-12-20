@@ -12,7 +12,7 @@ use formation_store::contract::{
     GroupLifecycle, GroupRecord, GroupSeatState, GroupTransition, GroupUpdate, NewSeatStart,
     OpenGroup, OpeningAttempt, PinnedDuty, SeatStart, StageOpening, rfc3339,
 };
-use formation_store::{GroupSnapshot, HomeSnapshot, HomeStore, HomeTx, RosterSeat};
+use formation_store::{GroupSnapshot, HomeStore, HomeTx, RosterSeat, SessionId};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -499,7 +499,14 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
     let snapshot = store.read()?;
     let group = snapshot.group(&id)?;
     let current = staffed_plan(&group)?;
-    let actor = authorize(ctx.env, &snapshot, &id, current.colonel())?;
+    let session = composition::known_session(ctx.env)?;
+    let colonel = current.colonel().to_owned();
+    authorize(
+        session.as_ref(),
+        |session| snapshot.session_route(session),
+        &id,
+        &colonel,
+    )?;
     keep_command(&current, &checked)?;
     check_revision(request.revision, group.record().revision)?;
     check_assignable(group.record())?;
@@ -524,6 +531,12 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
     let now = (ctx.clock)().unix_timestamp();
     let evidence = [checked.digest.clone()];
     let applied = store.write(|tx| {
+        let actor = authorize(
+            session.as_ref(),
+            |session| tx.session_route(session),
+            &id,
+            &colonel,
+        )?;
         let record = tx
             .groups()
             .get(&id)?
@@ -594,58 +607,73 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateRequest) -> Result<GroupChang
         UpdateChange::Title(None) | UpdateChange::Suspend(_) | UpdateChange::Resume(_) => None,
     };
     let store = existing_group(ctx.env, &id)?;
-    let actor = {
+    let session = composition::known_session(ctx.env)?;
+    let colonel = {
         let snapshot = store.read()?;
         let group = snapshot.group(&id)?;
         let colonel = match group.plan()? {
             Some(_) => staffed_plan(&group)?.colonel().to_owned(),
             None => String::new(),
         };
-        authorize(ctx.env, &snapshot, &id, &colonel)?
+        authorize(
+            session.as_ref(),
+            |session| snapshot.session_route(session),
+            &id,
+            &colonel,
+        )?;
+        colonel
     };
     let now = (ctx.clock)().unix_timestamp();
-    let actor = Some(actor.as_str());
     let change = match &request.change {
         UpdateChange::Title(_) => "title",
         UpdateChange::Suspend(_) => "suspend",
         UpdateChange::Resume(_) => "resume",
     };
-    store.write(|tx| match &request.change {
-        UpdateChange::Title(_) => tx.groups().update(
+    store.write(|tx| {
+        let actor = authorize(
+            session.as_ref(),
+            |session| tx.session_route(session),
             &id,
-            &GroupUpdate {
-                expected_revision: request.revision,
-                kind: GroupChangeKind::Update,
-                title: Some(title),
-                actor,
-                reason: "group update",
-                at: now,
-                affected_ids: &[],
-                evidence_refs: &[],
-            },
-        ),
-        UpdateChange::Suspend(reason) => tx.groups().suspend(
-            &id,
-            &GroupTransition {
-                expected_revision: request.revision,
-                actor,
-                reason: reason.as_deref().unwrap_or(""),
-                at: now,
-                affected_ids: &[],
-                evidence_refs: &[],
-            },
-        ),
-        UpdateChange::Resume(reason) => tx.groups().resume(
-            &id,
-            &GroupTransition {
-                expected_revision: request.revision,
-                actor,
-                reason: reason.as_deref().unwrap_or(""),
-                at: now,
-                affected_ids: &[],
-                evidence_refs: &[],
-            },
-        ),
+            &colonel,
+        )?;
+        let actor = Some(actor.as_str());
+        match &request.change {
+            UpdateChange::Title(_) => tx.groups().update(
+                &id,
+                &GroupUpdate {
+                    expected_revision: request.revision,
+                    kind: GroupChangeKind::Update,
+                    title: Some(title),
+                    actor,
+                    reason: "group update",
+                    at: now,
+                    affected_ids: &[],
+                    evidence_refs: &[],
+                },
+            ),
+            UpdateChange::Suspend(reason) => tx.groups().suspend(
+                &id,
+                &GroupTransition {
+                    expected_revision: request.revision,
+                    actor,
+                    reason: reason.as_deref().unwrap_or(""),
+                    at: now,
+                    affected_ids: &[],
+                    evidence_refs: &[],
+                },
+            ),
+            UpdateChange::Resume(reason) => tx.groups().resume(
+                &id,
+                &GroupTransition {
+                    expected_revision: request.revision,
+                    actor,
+                    reason: reason.as_deref().unwrap_or(""),
+                    at: now,
+                    affected_ids: &[],
+                    evidence_refs: &[],
+                },
+            ),
+        }
     })?;
     let snapshot = store.read()?;
     let group = snapshot.group(&id)?;
@@ -911,19 +939,26 @@ fn same_assignment(left: &RosterSeat, right: &RosterSeat) -> bool {
         && left.record == right.record
 }
 
-/// Only the colonel's session or a caller holding no seat (the general) may change a group.
+/// Only the colonel's session or a caller with no agent session (the general) may change a group.
+/// A session that holds no active seat (unbound, retired or superseded by a newer join) refuses
+/// with `unauthorized_session`. `route` resolves the session's current seat, so the check runs
+/// against a snapshot before the write and again against the write transaction.
 /// Returns the actor credited with the change.
 fn authorize(
-    env: &crate::Env,
-    snapshot: &HomeSnapshot,
+    session: Option<&SessionId>,
+    route: impl FnOnce(&SessionId) -> Result<Option<GroupSeatState>, Error>,
     id: &GroupId,
     colonel: &str,
 ) -> Result<String, Error> {
-    let Some(session) = composition::known_session(env)? else {
+    let Some(session) = session else {
         return Ok(GENERAL.to_owned());
     };
-    let Some(bound) = snapshot.session_route(&session)? else {
-        return Ok(GENERAL.to_owned());
+    let Some(bound) = route(session)? else {
+        return Err(Failure::Refused(
+            "unauthorized_session",
+            "session is not bound to an active seat".to_owned(),
+        )
+        .into());
     };
     if bound.group_id == *id && !colonel.is_empty() && bound.name == colonel {
         return Ok(bound.name);
