@@ -69,8 +69,11 @@ gh run list -R "$repo" --branch "$base" --limit 40 \
 # check counts (keeping producer kind, workflow, known CheckRun URL origin and raw
 # name/context separate from display text), so a completed re-run can supersede an
 # earlier failure without letting an independent check hide it. A missing details URL
-# on one attempt of a named-workflow CheckRun matches a known origin in that workflow
-# instead of splitting the retry from its failure. A new push changes the fingerprint.
+# on one attempt of a named-workflow CheckRun matches a lone known origin in that
+# workflow instead of splitting the retry from its failure; when two or more distinct
+# known origins share the same workflow and check name, missing-URL entries stay
+# separate so they cannot hide another origin's unresolved failure. A new push changes
+# the fingerprint.
 # A conflict with the base is listed at once: nothing clears it by waiting. `mergeable`
 # is UNKNOWN while the forge is still computing it, and that is not a conflict. A rollup
 # entry with no usable name/context label fails the read; lines are collected before
@@ -119,31 +122,16 @@ gh pr list -R "$repo" --state open --limit 100 \
                  timestamp: (((.completedAt // "") | if . == "" then null else . end) // .createdAt // ""
                              | if . == "" then 0 else fromdateiso8601 end) }
            ]
-           | sort_by([.timestamp, (if (.result | is_failure) then 0 else 1 end),
-                      .kind, .workflow, .raw, .origin])
-           | reduce .[] as $entry ([];
-               . as $clusters
-               | ([ $clusters | to_entries[]
-                    | select(.value.kind == $entry.kind
-                             and .value.workflow == $entry.workflow
-                             and .value.raw == $entry.raw
-                             and (.value.origin == $entry.origin
-                                  or ($entry.workflow != ""
-                                      and (.value.origin == "" or $entry.origin == ""))))
-                    | .key ] | .[0]) as $index
-               | if $index == null then
-                   $clusters + [{ kind: $entry.kind, workflow: $entry.workflow,
-                                  origin: $entry.origin, raw: $entry.raw,
-                                  entries: [$entry] }]
-                 else
-                   $clusters | .[$index] |= (.entries += [$entry]
-                                             | .origin |= (if . == "" then $entry.origin else . end))
-                 end)
-           | map(.entries
-                 | max_by([.timestamp, (if (.result | is_failure) then 1 else 0 end)])
-                 | select(.result | is_failure)
-                 | select(.timestamp < (now - $grace_seconds))
-                 | .check)) }
+           | group_by([.kind, .workflow, .raw])
+           | map(
+               ([.[] | .origin | select(. != "")] | unique | length) as $known
+               | (if (.[0].workflow != "" and $known <= 1) then [.]
+                  else group_by(.origin)
+                  end)[]
+               | max_by([.timestamp, (if (.result | is_failure) then 1 else 0 end)])
+               | select(.result | is_failure)
+               | select(.timestamp < (now - $grace_seconds))
+               | .check)) }
     | ( select(.f | length > 0)
         | "pr:\(.n):\(.h)\tci_red | medium | PR #\(.n) | \(.f | unique | join(", ") | .[0:100]) failed at \(.h) | gh pr checks \(.n) -R \($repo)" ),
       ( select(.m == "CONFLICTING")

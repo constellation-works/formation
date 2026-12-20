@@ -115,11 +115,14 @@ CI_READ_WORKFLOWS='{"total_count":0,"workflows":[]}'
 # Independent producers sharing a label must not hide each other's unresolved failures;
 # retries for the same logical check must still supersede, and raw identity must stay
 # separate from control-character display cleanup. A details URL missing on one attempt
-# of a named-workflow CheckRun is not a distinct origin, so a newer retry supersedes
-# either way round; distinct known origins still separate, as does a missing URL on an
-# unnamed CheckRun, whose origin is its only producer evidence.
+# of a named-workflow CheckRun matches only when that workflow and check name have at
+# most one distinct known origin; when two or more distinct known origins share them,
+# missing-URL entries stay separate regardless of completion order or timestamp ties.
+# A missing URL on an unnamed CheckRun stays separate too, since origin is its only
+# producer evidence.
 CI_READ_FIXTURE=$(jq -cn '
   (now - 120 | todateiso8601) as $recent
+  | (now - 1140 | todateiso8601) as $mid
   | (now - 1200 | todateiso8601) as $old
   | [
       {number: 4, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
@@ -183,10 +186,47 @@ CI_READ_FIXTURE=$(jq -cn '
        statusCheckRollup: [
          {__typename: "CheckRun", name: "verify", detailsUrl: "", conclusion: "FAILURE", completedAt: $old},
          {__typename: "CheckRun", name: "verify", detailsUrl: "https://builds.example/runs/21", conclusion: "SUCCESS", completedAt: $recent}
+       ]},
+      {number: 18, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+       statusCheckRollup: [
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-a.example/runs/1", conclusion: "FAILURE", completedAt: $old},
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-b.example/runs/1", conclusion: "SUCCESS", completedAt: $mid},
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "", conclusion: "SUCCESS", completedAt: $recent}
+       ]},
+      {number: 19, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+       statusCheckRollup: [
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-a.example/runs/1", conclusion: "SUCCESS", completedAt: $old},
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-b.example/runs/1", conclusion: "FAILURE", completedAt: $old},
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "", conclusion: "SUCCESS", completedAt: $recent}
+       ]},
+      {number: 20, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+       statusCheckRollup: [
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-a.example/runs/1", conclusion: "SUCCESS", completedAt: $old},
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-b.example/runs/1", conclusion: "FAILURE", completedAt: $mid},
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "", conclusion: "SUCCESS", completedAt: $recent}
+       ]},
+      {number: 21, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+       statusCheckRollup: [
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "", conclusion: "FAILURE", completedAt: $old},
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-a.example/runs/1", conclusion: "SUCCESS", completedAt: $mid},
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-b.example/runs/1", conclusion: "SUCCESS", completedAt: $recent}
+       ]},
+      {number: 22, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+       statusCheckRollup: [
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-a.example/runs/1", conclusion: "FAILURE", completedAt: $old},
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://CI-A.example/runs/2", conclusion: "FAILURE", completedAt: $mid},
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "", conclusion: "SUCCESS", completedAt: $recent}
+       ]},
+      {number: 23, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+       statusCheckRollup: [
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "", conclusion: "FAILURE", completedAt: $old},
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-a.example/runs/1", conclusion: "FAILURE", completedAt: $mid},
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "https://ci-b.example/runs/1", conclusion: "SUCCESS", completedAt: $mid},
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", detailsUrl: "", conclusion: "SUCCESS", completedAt: $recent}
        ]}
     ]')
 identity_output=$(bash "$reader" example/repo main)
-expected=$'pr:4:abcdef012\tci_red | medium | PR #4 | verify failed at abcdef012 | gh pr checks 4 -R example/repo\npr:5:abcdef012\tci_red | medium | PR #5 | verify failed at abcdef012 | gh pr checks 5 -R example/repo\npr:6:abcdef012\tci_red | medium | PR #6 | verify failed at abcdef012 | gh pr checks 6 -R example/repo\npr:8:abcdef012\tci_red | medium | PR #8 | verify failed at abcdef012 | gh pr checks 8 -R example/repo\npr:9:abcdef012\tci_red | medium | PR #9 | verify job failed at abcdef012 | gh pr checks 9 -R example/repo\npr:11:abcdef012\tci_red | medium | PR #11 | verify failed at abcdef012 | gh pr checks 11 -R example/repo\npr:14:abcdef012\tci_red | medium | PR #14 | verify failed at abcdef012 | gh pr checks 14 -R example/repo\npr:15:abcdef012\tci_red | medium | PR #15 | verify failed at abcdef012 | gh pr checks 15 -R example/repo'
+expected=$'pr:4:abcdef012\tci_red | medium | PR #4 | verify failed at abcdef012 | gh pr checks 4 -R example/repo\npr:5:abcdef012\tci_red | medium | PR #5 | verify failed at abcdef012 | gh pr checks 5 -R example/repo\npr:6:abcdef012\tci_red | medium | PR #6 | verify failed at abcdef012 | gh pr checks 6 -R example/repo\npr:8:abcdef012\tci_red | medium | PR #8 | verify failed at abcdef012 | gh pr checks 8 -R example/repo\npr:9:abcdef012\tci_red | medium | PR #9 | verify job failed at abcdef012 | gh pr checks 9 -R example/repo\npr:11:abcdef012\tci_red | medium | PR #11 | verify failed at abcdef012 | gh pr checks 11 -R example/repo\npr:14:abcdef012\tci_red | medium | PR #14 | verify failed at abcdef012 | gh pr checks 14 -R example/repo\npr:15:abcdef012\tci_red | medium | PR #15 | verify failed at abcdef012 | gh pr checks 15 -R example/repo\npr:18:abcdef012\tci_red | medium | PR #18 | verify failed at abcdef012 | gh pr checks 18 -R example/repo\npr:19:abcdef012\tci_red | medium | PR #19 | verify failed at abcdef012 | gh pr checks 19 -R example/repo\npr:20:abcdef012\tci_red | medium | PR #20 | verify failed at abcdef012 | gh pr checks 20 -R example/repo\npr:21:abcdef012\tci_red | medium | PR #21 | verify failed at abcdef012 | gh pr checks 21 -R example/repo\npr:23:abcdef012\tci_red | medium | PR #23 | verify failed at abcdef012 | gh pr checks 23 -R example/repo'
 if [[ "$identity_output" != "$expected" ]]; then
   printf 'check identity: expected %q, got %q\n' "$expected" "$identity_output" >&2
   exit 1
