@@ -9,11 +9,12 @@
 //! any new launch; a host that cannot answer leaves it pending instead of starting a duplicate.
 
 use cw_base::{Error, Kind};
+use formation_store::contract::roster::Rank;
 use formation_store::contract::{
     BeginSeatStart, ConfirmSeatStart, GroupId, GroupSeatState, SeatBindResult, SeatStart,
     SeatStartState, TitleState,
 };
-use formation_store::{GroupTx, HomeStore, SessionId};
+use formation_store::{GroupTx, HomeStore, RosterSeat, SessionId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -617,6 +618,8 @@ impl Run<'_> {
                 )));
             }
             let current_plan = staffing::decode_staffed_plan(self.id, tx.plan()?)?;
+            let current_roster = tx.roster().seats()?;
+            let roster_seat = current_roster.iter().find(|entry| entry.name == seat.name);
             match current_plan
                 .expanded
                 .seats
@@ -627,12 +630,21 @@ impl Run<'_> {
                     let rejection = seat_removed(self.id, seat);
                     return fail_or_stale(tx, &seat.name, token, rejection, now);
                 }
-                Some(current_seat) if !staffing::same_launch_assignment(seat, current_seat) => {
-                    let fields = assignment_diff(seat, current_seat).join(", ");
-                    let rejection = assignment_changed(self.id, seat, &format!("changed {fields}"));
-                    return fail_or_stale(tx, &seat.name, token, rejection, now);
+                Some(plan_seat) => {
+                    let current_seat = match overlay_roster(self.id, plan_seat, roster_seat) {
+                        Ok(current_seat) => current_seat,
+                        Err(error) => {
+                            let rejection = assignment_changed(self.id, seat, &error.to_string());
+                            return fail_or_stale(tx, &seat.name, token, rejection, now);
+                        }
+                    };
+                    if !staffing::same_launch_assignment(seat, &current_seat) {
+                        let fields = assignment_diff(seat, &current_seat).join(", ");
+                        let rejection =
+                            assignment_changed(self.id, seat, &format!("changed {fields}"));
+                        return fail_or_stale(tx, &seat.name, token, rejection, now);
+                    }
                 }
-                Some(_) => {}
             }
             if !tx.seat_start_assignment_current(&seat.name)? {
                 let rejection =
@@ -905,6 +917,12 @@ pub(super) fn start(ctx: &Ctx<'_>, request: StartRequest) -> Result<StartReport,
         let group = snapshot.group(&id)?;
         staffing::check_assignable(group.record())?;
         let checked = staffing::staffed_plan(&group)?;
+        let roster_seats: BTreeMap<String, RosterSeat> = group
+            .roster()
+            .seats()?
+            .into_iter()
+            .map(|seat| (seat.name.clone(), seat))
+            .collect();
         let colonel = checked.colonel().to_owned();
         let retired: Vec<String> = group
             .seats()
@@ -934,6 +952,9 @@ pub(super) fn start(ctx: &Ctx<'_>, request: StartRequest) -> Result<StartReport,
                     &colonel,
                 )?;
             }
+        }
+        for target in &mut targets {
+            *target = overlay_roster(&id, target, roster_seats.get(&target.name))?;
         }
         (checked, targets)
     };
@@ -996,6 +1017,86 @@ fn select(checked: &Checked, wanted: &[String]) -> Result<Vec<ExpandedSeat>, Err
         .filter(|seat| wanted.is_empty() || wanted.contains(&seat.name))
         .cloned()
         .collect())
+}
+
+/// Overlay the seat's effective roster assignment (`model`, `effort` and primary `workspace`)
+/// onto its planned entry, refusing unusable roster state before any host runs.
+fn overlay_roster(
+    id: &GroupId,
+    planned: &ExpandedSeat,
+    roster: Option<&RosterSeat>,
+) -> Result<ExpandedSeat, Error> {
+    let Some(row) = roster else {
+        return Err(Failure::Refused(
+            "invalid_seat_assignment",
+            format!(
+                "seat {} in group {id} is missing from the roster; inspect it with \
+                 `formation --cli-version 2 roster show {} --group {id}`",
+                planned.name, planned.name
+            ),
+        )
+        .into());
+    };
+    if Rank::from_wire(&row.role) != Some(planned.rank) {
+        return Err(Failure::Refused(
+            "invalid_seat_assignment",
+            format!(
+                "seat {} in group {id} has roster rank `{}` but plan rank `{}`; align the \
+                 seat assignment before running `group start`",
+                planned.name,
+                row.role,
+                planned.rank.as_str()
+            ),
+        )
+        .into());
+    }
+    if let Some(model) = row.model.as_deref() {
+        validate_assignment_text(&planned.name, "model", model, id)?;
+    }
+    if let Some(effort) = row.effort.as_deref() {
+        validate_assignment_text(&planned.name, "effort", effort, id)?;
+    }
+    let repo = row.assigned_workspaces().into_iter().next();
+    if let Some(workspace) = repo.as_deref()
+        && (workspace.is_empty()
+            || workspace.chars().any(char::is_control)
+            || workspace.chars().any(char::is_whitespace))
+    {
+        return Err(Failure::Refused(
+            "invalid_seat_assignment",
+            format!(
+                "seat {} in group {id} has invalid roster workspace {workspace:?}; update it \
+                 with `formation --cli-version 2 roster update {} --group {id} --workspace <name>`",
+                planned.name, planned.name
+            ),
+        )
+        .into());
+    }
+    let mut effective = planned.clone();
+    effective.model = row.model.clone();
+    effective.effort = row.effort.clone();
+    effective.repo = repo;
+    Ok(effective)
+}
+
+fn validate_assignment_text(
+    seat: &str,
+    field: &str,
+    value: &str,
+    id: &GroupId,
+) -> Result<(), Error> {
+    if value.trim().is_empty() || value.chars().any(char::is_control) {
+        return Err(Failure::Refused(
+            "invalid_seat_assignment",
+            format!(
+                "seat {seat} in group {id} has invalid roster {field} {value:?}; update it with \
+                 `formation --cli-version 2 roster update {seat} --group {id} --{field} <value>` \
+                 or clear it with `--clear-{field}`"
+            ),
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// A replacement is handed off by the seat's own verified session, the colonel or the general,

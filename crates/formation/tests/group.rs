@@ -56,8 +56,8 @@ while [ $# -gt 0 ]; do
   esac
   shift 2
 done
-printf '%s|%s|%s|model=%s|workspace=%s|title=%s\n' "$op" "$seat" "$provider" "$model" \
-  "$workspace" "$title" >> "$dir/ledger"
+printf '%s|%s|%s|model=%s|effort=%s|workspace=%s|title=%s\n' "$op" "$seat" "$provider" "$model" \
+  "$effort" "$workspace" "$title" >> "$dir/ledger"
 case $op in
 start)
   if [ -f "$dir/$seat.fail" ]; then
@@ -300,7 +300,7 @@ impl Home {
         std::fs::remove_file(self.fake_dir().join(name)).unwrap();
     }
 
-    /// Every host request so far, as `op|seat|provider|model=..|workspace=..|title=..`.
+    /// Every host request so far, as `op|seat|provider|model=..|effort=..|workspace=..|title=..`.
     fn ledger(&self) -> Vec<String> {
         std::fs::read_to_string(self.fake_dir().join("ledger"))
             .unwrap_or_default()
@@ -2226,4 +2226,299 @@ fn failed_host_handoff_keeps_verified_occupant_fenced_against_other_joins() {
     );
     assert!(!home.hook_delivers("codex-orbit-lt-1"));
     assert!(home.hook_delivers("manual-replacement"));
+}
+
+#[test]
+fn pickup_and_replacement_honor_effective_roster_assignment_and_refuse_unusable_edits() {
+    let home = Home::new();
+    home.open_staffed();
+
+    // Edit model, effort and workspace on a planned seat and confirm via `roster show`.
+    home.ok(
+        &[
+            "roster",
+            "update",
+            "orbit-lt",
+            "--group",
+            "g-23",
+            "--model",
+            "terra",
+            "--effort",
+            "low",
+            "--workspace",
+            "dashboard",
+            "--json",
+        ],
+        b"",
+    );
+    let shown = home.ok(
+        &["roster", "show", "orbit-lt", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(shown["model"], "terra");
+    assert_eq!(shown["effort"], "low");
+    assert_eq!(shown["workspace"], "dashboard");
+    assert_eq!(shown["workspaces"], json!(["dashboard"]));
+
+    // Pickup honors the edited model, effort and workspace.
+    let started = home.start_as(None, &["--seat", "orbit-lt"]);
+    let launched = pickup(&started, "orbit-lt");
+    assert_eq!(launched["outcome"], "launched", "{launched}");
+    assert_eq!(launched["model"], "terra");
+    assert_eq!(launched["effort"], "low");
+    assert_eq!(launched["host_model"], "terra");
+    assert_eq!(launched["host_effort"], "low");
+    assert_eq!(launched["generation"], 1);
+    let first_start = home.requests("start", "orbit-lt");
+    assert_eq!(first_start.len(), 1, "{first_start:?}");
+    assert!(
+        first_start[0].contains("|model=terra|effort=low|workspace=dashboard|"),
+        "{first_start:?}"
+    );
+
+    // A reply matching only the stale opening plan model is refused.
+    home.steer(
+        "orbit-lt.reply",
+        r#"{"session_id":"codex-old","provider":"codex","model":"sol","effort":"high"}"#,
+    );
+    let mismatched = home.start_as(
+        None,
+        &["--seat", "orbit-lt", "--replace", "--generation", "1"],
+    );
+    let mismatch = pickup(&mismatched, "orbit-lt");
+    assert_eq!(mismatch["outcome"], "failed", "{mismatch}");
+    assert_eq!(mismatch["reason"], "model_mismatch", "{mismatch}");
+    assert!(
+        mismatch["action"].as_str().unwrap().contains("terra"),
+        "{mismatch}"
+    );
+    home.unsteer("orbit-lt.reply");
+
+    // Edit again with multiple workspaces and verify replacement honors the primary workspace.
+    home.ok(
+        &[
+            "roster",
+            "update",
+            "orbit-lt",
+            "--group",
+            "g-23",
+            "--model",
+            "nebula",
+            "--effort",
+            "max",
+            "--workspace",
+            "canon",
+            "--workspace",
+            "dashboard",
+            "--json",
+        ],
+        b"",
+    );
+    let replaced_shown = home.ok(
+        &["roster", "show", "orbit-lt", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(replaced_shown["model"], "nebula");
+    assert_eq!(replaced_shown["effort"], "max");
+    assert_eq!(replaced_shown["workspace"], "canon");
+    assert_eq!(replaced_shown["workspaces"], json!(["canon", "dashboard"]));
+
+    let replaced = home.start_as(
+        None,
+        &["--seat", "orbit-lt", "--replace", "--generation", "1"],
+    );
+    let successor = pickup(&replaced, "orbit-lt");
+    assert_eq!(successor["outcome"], "launched", "{successor}");
+    assert_eq!(successor["model"], "nebula");
+    assert_eq!(successor["effort"], "max");
+    assert_eq!(successor["host_model"], "nebula");
+    assert_eq!(successor["host_effort"], "max");
+    assert_eq!(successor["generation"], 2);
+    assert_eq!(successor["replaced_session"], "codex-orbit-lt-1");
+    let orbit_starts = home.requests("start", "orbit-lt");
+    assert_eq!(orbit_starts.len(), 3, "{orbit_starts:?}");
+    assert!(
+        orbit_starts[2].contains("|model=nebula|effort=max|workspace=canon|"),
+        "{orbit_starts:?}"
+    );
+
+    // Clearing model, effort and workspace omits those flags and drops the old plan constraints.
+    home.ok(
+        &[
+            "roster",
+            "update",
+            "scribe-lt",
+            "--group",
+            "g-23",
+            "--clear-model",
+            "--clear-effort",
+            "--clear-workspace",
+            "--json",
+        ],
+        b"",
+    );
+    let cleared_shown = home.ok(
+        &["roster", "show", "scribe-lt", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(cleared_shown["model"], Value::Null);
+    assert_eq!(cleared_shown["effort"], Value::Null);
+    assert_eq!(cleared_shown["workspace"], Value::Null);
+    assert_eq!(cleared_shown["workspaces"], json!([]));
+
+    let cleared = home.start_as(None, &["--seat", "scribe-lt"]);
+    let cleared_entry = pickup(&cleared, "scribe-lt");
+    assert_eq!(cleared_entry["outcome"], "launched", "{cleared_entry}");
+    assert_eq!(cleared_entry["model"], Value::Null);
+    assert_eq!(cleared_entry["effort"], Value::Null);
+    let scribe_starts = home.requests("start", "scribe-lt");
+    assert_eq!(scribe_starts.len(), 1, "{scribe_starts:?}");
+    assert!(
+        scribe_starts[0].contains("|model=|effort=|workspace=|"),
+        "{scribe_starts:?}"
+    );
+
+    // Unusable roster assignments refuse before invoking the host adapter.
+    let assert_refused_actionable = |args: &[&str], expected_fragment: &str| {
+        let out = home.run(args, b"");
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+        let err: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(err["code"], "invalid_seat_assignment", "{args:?}: {err}");
+        let message = err["error"].as_str().unwrap();
+        assert!(
+            message.contains(expected_fragment),
+            "{args:?}: expected {expected_fragment:?} in {message:?}"
+        );
+    };
+
+    home.sql(
+        "UPDATE group_roster_seat SET model = '   '
+          WHERE group_id = 'g-23' AND name = 'formation-lt';",
+    );
+    assert_refused_actionable(
+        &["group", "start", "g-23", "--seat", "formation-lt", "--json"],
+        "roster update formation-lt",
+    );
+    assert!(home.requests("start", "formation-lt").is_empty());
+
+    home.sql(
+        "UPDATE group_roster_seat SET model = 'opus', workspace = 'bad workspace'
+          WHERE group_id = 'g-23' AND name = 'formation-lt';",
+    );
+    assert_refused_actionable(
+        &["group", "start", "g-23", "--seat", "formation-lt", "--json"],
+        "workspace",
+    );
+    assert!(home.requests("start", "formation-lt").is_empty());
+
+    home.sql(
+        "UPDATE group_roster_seat SET workspace = 'formation', role = 'sergeant'
+          WHERE group_id = 'g-23' AND name = 'formation-lt';",
+    );
+    assert_refused_actionable(
+        &["group", "start", "g-23", "--seat", "formation-lt", "--json"],
+        "plan rank `lieutenant`",
+    );
+    assert!(home.requests("start", "formation-lt").is_empty());
+
+    home.sql(
+        "DELETE FROM group_roster_seat_workspace
+          WHERE group_id = 'g-23' AND seat = 'canon-lt';
+         DELETE FROM group_roster_seat
+          WHERE group_id = 'g-23' AND name = 'canon-lt';",
+    );
+    assert_refused_actionable(
+        &["group", "start", "g-23", "--seat", "canon-lt", "--json"],
+        "roster show canon-lt",
+    );
+    assert!(home.requests("start", "canon-lt").is_empty());
+
+    // Replacement also refuses when the current roster assignment is unusable.
+    home.sql(
+        "UPDATE group_roster_seat SET effort = 'bad' || char(10) || 'effort'
+          WHERE group_id = 'g-23' AND name = 'orbit-lt';",
+    );
+    assert_refused_actionable(
+        &[
+            "group",
+            "start",
+            "g-23",
+            "--seat",
+            "orbit-lt",
+            "--replace",
+            "--generation",
+            "2",
+            "--json",
+        ],
+        "effort",
+    );
+    assert_eq!(home.requests("start", "orbit-lt").len(), 3);
+}
+
+#[test]
+fn overlapping_roster_updates_fence_in_flight_host_confirmations() {
+    let bin = env!("CARGO_BIN_EXE_formation");
+
+    // 1. Overlapping `roster update` changing model/effort/workspace fences the old reply.
+    let home = Home::new();
+    home.open_staffed();
+    home.steer(
+        "orbit-lt.hook",
+        &format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 roster update orbit-lt --group g-23 \
+               --model terra --effort low --workspace dashboard --json >/dev/null\n"
+        ),
+    );
+    let report = home.start_as(None, &["--seat", "orbit-lt"]);
+    let entry = pickup(&report, "orbit-lt");
+    assert_eq!(entry["outcome"], "failed", "{entry}");
+    assert_eq!(entry["reason"], "assignment_changed", "{entry}");
+    assert_eq!(entry["session_id"], Value::Null, "{entry}");
+    let retry = home.start_as(None, &["--seat", "orbit-lt"]);
+    let retried = pickup(&retry, "orbit-lt");
+    assert_eq!(retried["outcome"], "launched", "{retried}");
+    assert_eq!(retried["host_model"], "terra");
+    assert_eq!(retried["host_effort"], "low");
+    assert!(
+        home.requests("start", "orbit-lt")[1]
+            .contains("|model=terra|effort=low|workspace=dashboard|")
+    );
+
+    // 2. Overlapping ABA `roster update` (sol -> terra -> sol) also fences the old reply.
+    home.steer(
+        "scribe-lt.hook",
+        &format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 roster update scribe-lt --group g-23 \
+               --model terra --json >/dev/null\n\
+             '{bin}' --cli-version 2 roster update scribe-lt --group g-23 \
+               --model sol --json >/dev/null\n"
+        ),
+    );
+    let aba = home.start_as(None, &["--seat", "scribe-lt"]);
+    let aba_entry = pickup(&aba, "scribe-lt");
+    assert_eq!(aba_entry["outcome"], "failed", "{aba_entry}");
+    assert_eq!(aba_entry["reason"], "assignment_changed", "{aba_entry}");
+    assert_eq!(aba_entry["session_id"], Value::Null, "{aba_entry}");
+    let aba_retry = home.start_as(None, &["--seat", "scribe-lt"]);
+    let aba_retried = pickup(&aba_retry, "scribe-lt");
+    assert_eq!(aba_retried["outcome"], "launched", "{aba_retried}");
+    assert_eq!(aba_retried["host_model"], "sol");
+
+    // 3. Unrelated roster edits (record, crew, secondary workspace) do not fence confirmation.
+    home.steer(
+        "formation-lt.hook",
+        &format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 roster update formation-lt --group g-23 \
+               --record rec-1 --crew blue --workspace formation --workspace canon \
+               --json >/dev/null\n"
+        ),
+    );
+    let unrelated = home.start_as(None, &["--seat", "formation-lt"]);
+    let ok_entry = pickup(&unrelated, "formation-lt");
+    assert_eq!(ok_entry["outcome"], "launched", "{ok_entry}");
+    assert_eq!(ok_entry["host_model"], "opus");
 }

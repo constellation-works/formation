@@ -892,6 +892,13 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<SeatMu
             group
                 .roster()
                 .upsert_seat(&next_seat, next_unit.as_deref(), next_crew.as_deref())?;
+            let launch_changed = next_seat.assigned_workspaces().first()
+                != target.assigned_workspaces().first()
+                || next_seat.model != target.model
+                || next_seat.effort != target.effort;
+            if launch_changed {
+                group.invalidate_start_assignments(std::slice::from_ref(&target.name))?;
+            }
         }
         let mut notified = false;
         if brief_changed {
