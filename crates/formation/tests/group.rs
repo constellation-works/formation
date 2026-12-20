@@ -34,6 +34,7 @@ const LIEUTENANT: &str = "orbit-lt-session";
 /// start token or session ID, and renames chats. Files under `~/fake-host/` steer one request:
 /// `<seat>.reply` replaces the start reply, `<seat>.fail` makes one start exit non-zero before
 /// any session exists, `<seat>.kill` records the session and then kills Formation mid-launch,
+/// `<seat>.hook` runs one shell snippet inside the in-flight start request before replying,
 /// `<seat>.headless` reports a headless session and `<provider>.rename-unsupported` refuses
 /// renames.
 const FAKE_HOST: &str = r#"#!/bin/sh
@@ -79,6 +80,11 @@ start)
     rm -f "$dir/$seat.kill"
     kill -9 "$PPID"
     exit 0
+  fi
+  if [ -f "$dir/$seat.hook" ]; then
+    hook="$dir/$seat.hook"
+    mv "$hook" "$hook.ran"
+    sh "$hook.ran" || exit 1
   fi
   printf '%s\n' "$reply"
   ;;
@@ -1843,4 +1849,241 @@ fn pickup_and_replacement_read_identity_and_generation_from_the_database_not_fro
     );
     assert_eq!(pickup(&replaced, "0-colonel")["generation"], 2);
     home.assert_no_pointer_or_lock_files();
+}
+
+#[test]
+fn overlapping_assignment_changes_fence_host_confirmations_without_blocking_unrelated_edits() {
+    let bin = env!("CARGO_BIN_EXE_formation");
+
+    // Helper: write a shell hook that runs inside the fake adapter's in-flight `start` request.
+    let write_hook = |home: &Home, seat: &str, script: String| {
+        home.steer(&format!("{seat}.hook"), &script);
+    };
+
+    // 1. Overlapping provider-only plan apply (`codex -> claude`) must not bind the Codex reply.
+    let home = Home::new();
+    home.open_staffed();
+    let claude_plan = home.root.path().join("orbit-claude.json");
+    std::fs::write(
+        &claude_plan,
+        edited(|plan| {
+            let units = plan["units"].as_array_mut().unwrap();
+            units[0]["provider"] = json!("claude");
+            units[0]["model"] = json!("opus");
+            units[0]["effort"] = json!("high");
+            for (index, model, effort) in [
+                (1, "sol", "high"),
+                (2, "opus", "high"),
+                (3, "sol", "medium"),
+                (4, "sonnet", "medium"),
+            ] {
+                units[index]["model"] = json!(model);
+                units[index]["effort"] = json!(effort);
+            }
+            units[1]["provider"] = json!("claude");
+            units[1]["model"] = json!("sonnet");
+            let advisor = &mut plan["advisors"][0];
+            advisor["provider"] = json!("claude");
+            advisor["model"] = json!("opus");
+            advisor["effort"] = json!("high");
+        }),
+    )
+    .unwrap();
+    write_hook(
+        &home,
+        "orbit-lt",
+        format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 group apply g-23 --revision 1 --confirm --json \
+               < '{}' >/dev/null\n",
+            claude_plan.display()
+        ),
+    );
+    let report = home.start_as(None, &["--seat", "orbit-lt"]);
+    let entry = pickup(&report, "orbit-lt");
+    assert_eq!(entry["outcome"], "failed", "{entry}");
+    assert_eq!(entry["start"], "failed", "{entry}");
+    assert_eq!(entry["reason"], "assignment_changed", "{entry}");
+    assert_eq!(entry["session_id"], Value::Null, "{entry}");
+    assert_eq!(entry["host_provider"], Value::Null, "{entry}");
+    let shown = home.ok(
+        &["roster", "show", "orbit-lt", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(shown["provider"], "claude");
+    let store = HomeStore::open(&home.path()).unwrap();
+    let id = GroupId::try_new("g-23").unwrap();
+    {
+        let snapshot = store.read().unwrap();
+        let group = snapshot.group(&id).unwrap();
+        assert_eq!(group.seats().get("orbit-lt").unwrap(), None);
+        let start = stored_start(&group.seat_starts().unwrap(), "orbit-lt").clone();
+        assert_eq!(start.state, SeatStartState::Failed);
+        assert_eq!(start.session_id, None);
+        assert_eq!(start.host_provider, None);
+    }
+    // Follow-up pickup starts the new provider cleanly instead of staying stuck.
+    let healed = home.start_as(None, &["--seat", "orbit-lt"]);
+    let healed_entry = pickup(&healed, "orbit-lt");
+    assert_eq!(healed_entry["outcome"], "launched", "{healed_entry}");
+    assert_eq!(healed_entry["host_provider"], "claude");
+    assert_eq!(healed_entry["host_model"], "sonnet");
+
+    // 2. Overlapping ABA provider change (`codex -> claude -> codex`) also fences the old reply.
+    let home = Home::new();
+    home.open_staffed();
+    let plan_claude = home.root.path().join("aba-claude.json");
+    let plan_codex = home.root.path().join("aba-codex.json");
+    let make_plan = |provider: &str| {
+        edited(|plan| {
+            let units = plan["units"].as_array_mut().unwrap();
+            units[0]["provider"] = json!("claude");
+            units[0]["model"] = json!("opus");
+            units[0]["effort"] = json!("high");
+            for (index, model, effort) in [
+                (1, "sol", "high"),
+                (2, "opus", "high"),
+                (3, "sol", "medium"),
+                (4, "sonnet", "medium"),
+            ] {
+                units[index]["model"] = json!(model);
+                units[index]["effort"] = json!(effort);
+            }
+            units[1]["provider"] = json!(provider);
+            let advisor = &mut plan["advisors"][0];
+            advisor["provider"] = json!("claude");
+            advisor["model"] = json!("opus");
+            advisor["effort"] = json!("high");
+        })
+    };
+    std::fs::write(&plan_claude, make_plan("claude")).unwrap();
+    std::fs::write(&plan_codex, make_plan("codex")).unwrap();
+    write_hook(
+        &home,
+        "orbit-lt",
+        format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 group apply g-23 --revision 1 --confirm --json \
+               < '{}' >/dev/null\n\
+             '{bin}' --cli-version 2 group apply g-23 --revision 2 --confirm --json \
+               < '{}' >/dev/null\n",
+            plan_claude.display(),
+            plan_codex.display()
+        ),
+    );
+    let aba = home.start_as(None, &["--seat", "orbit-lt"]);
+    let aba_entry = pickup(&aba, "orbit-lt");
+    assert_eq!(aba_entry["outcome"], "failed", "{aba_entry}");
+    assert_eq!(aba_entry["reason"], "assignment_changed", "{aba_entry}");
+    assert_eq!(aba_entry["session_id"], Value::Null, "{aba_entry}");
+    let aba_retry = home.start_as(None, &["--seat", "orbit-lt"]);
+    let aba_retry_entry = pickup(&aba_retry, "orbit-lt");
+    assert_eq!(aba_retry_entry["outcome"], "launched", "{aba_retry_entry}");
+    assert_eq!(aba_retry_entry["host_provider"], "codex");
+
+    // 3. Overlapping removal of an unbound seat during its start request cannot bind it.
+    let home = Home::new();
+    home.open_staffed();
+    let without_squad = home.root.path().join("without-orbit-squad.json");
+    std::fs::write(
+        &without_squad,
+        edited(|plan| {
+            let units = plan["units"].as_array_mut().unwrap();
+            units[0]["provider"] = json!("claude");
+            units[0]["model"] = json!("opus");
+            units[0]["effort"] = json!("high");
+            for (index, model, effort) in [
+                (1, "sol", "high"),
+                (2, "opus", "high"),
+                (3, "sol", "medium"),
+                (4, "sonnet", "medium"),
+            ] {
+                units[index]["model"] = json!(model);
+                units[index]["effort"] = json!(effort);
+            }
+            units[1]["mode"] = json!("defend");
+            let advisor = &mut plan["advisors"][0];
+            advisor["provider"] = json!("claude");
+            advisor["model"] = json!("opus");
+            advisor["effort"] = json!("high");
+        }),
+    )
+    .unwrap();
+    write_hook(
+        &home,
+        "orbit-sgt-1",
+        format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 group apply g-23 --revision 1 --confirm --json \
+               < '{}' >/dev/null\n",
+            without_squad.display()
+        ),
+    );
+    let removed = home.start_as(None, &["--seat", "orbit-sgt-1"]);
+    let removed_entry = pickup(&removed, "orbit-sgt-1");
+    assert_eq!(removed_entry["outcome"], "failed", "{removed_entry}");
+    assert_eq!(
+        removed_entry["reason"], "assignment_changed",
+        "{removed_entry}"
+    );
+    assert_eq!(removed_entry["session_id"], Value::Null, "{removed_entry}");
+    let store = HomeStore::open(&home.path()).unwrap();
+    {
+        let snapshot = store.read().unwrap();
+        let group = snapshot.group(&id).unwrap();
+        assert_eq!(group.seats().get("orbit-sgt-1").unwrap(), None);
+        assert_eq!(
+            stored_start(&group.seat_starts().unwrap(), "orbit-sgt-1").state,
+            SeatStartState::Failed
+        );
+    }
+
+    // 4. Unrelated overlapping edits (another seat changed, group title, own seat title) do not
+    // invalidate the in-flight request.
+    let home = Home::new();
+    home.open_staffed();
+    let unrelated_plan = home.root.path().join("scribe-changed.json");
+    std::fs::write(
+        &unrelated_plan,
+        edited(|plan| {
+            let units = plan["units"].as_array_mut().unwrap();
+            units[0]["provider"] = json!("claude");
+            units[0]["model"] = json!("opus");
+            units[0]["effort"] = json!("high");
+            for (index, model, effort) in [
+                (1, "sol", "high"),
+                (2, "opus", "high"),
+                (3, "sol", "medium"),
+                (4, "sonnet", "medium"),
+            ] {
+                units[index]["model"] = json!(model);
+                units[index]["effort"] = json!(effort);
+            }
+            units[3]["provider"] = json!("claude");
+            let advisor = &mut plan["advisors"][0];
+            advisor["provider"] = json!("claude");
+            advisor["model"] = json!("opus");
+            advisor["effort"] = json!("high");
+        }),
+    )
+    .unwrap();
+    write_hook(
+        &home,
+        "orbit-lt",
+        format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 group apply g-23 --revision 1 --confirm --json \
+               < '{}' >/dev/null\n\
+             '{bin}' --cli-version 2 group update g-23 --revision 2 --title 'renamed' --json \
+               >/dev/null\n\
+             '{bin}' --cli-version 2 roster update orbit-lt --group g-23 \
+               --title '[g-23] orbit-lt: renamed' --json >/dev/null\n",
+            unrelated_plan.display()
+        ),
+    );
+    let unrelated = home.start_as(None, &["--seat", "orbit-lt"]);
+    let ok_entry = pickup(&unrelated, "orbit-lt");
+    assert_eq!(ok_entry["outcome"], "launched", "{ok_entry}");
+    assert_eq!(ok_entry["host_provider"], "codex");
+    assert_eq!(ok_entry["session_id"], "codex-orbit-lt-1");
 }

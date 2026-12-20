@@ -236,7 +236,7 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
     let home_conn = Connection::open(root.path().join("home").join(HOME_DB_FILENAME))?;
     assert_eq!(
         home_conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
-        8
+        9
     );
     let mut home_tables = home_conn.prepare(
         "SELECT name FROM sqlite_schema
@@ -445,7 +445,7 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 8,
+            schema_version: 9,
         }
     );
     let after_group = after.group(&g_v1)?;
@@ -488,6 +488,8 @@ fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
+         ALTER TABLE group_seat_start DROP COLUMN expected_assignment_rev;
          DROP TABLE group_unit_private;
          DROP TABLE group_unit;
          ALTER TABLE group_roster_seat DROP COLUMN unit;
@@ -567,7 +569,7 @@ fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 8,
+            schema_version: 9,
         }
     );
     assert!(after.verify_session_route(&g_active, "captain", 2, &live_sess)?);
@@ -611,6 +613,8 @@ fn upgrade_v3_home_database_enables_artifacts_without_modifying_existing_groups(
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
+         ALTER TABLE group_seat_start DROP COLUMN expected_assignment_rev;
          DROP TABLE group_unit_private;
          DROP TABLE group_unit;
          ALTER TABLE group_roster_seat DROP COLUMN unit;
@@ -682,7 +686,7 @@ fn upgrade_v3_home_database_enables_artifacts_without_modifying_existing_groups(
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 8,
+            schema_version: 9,
         }
     );
     assert_eq!(
@@ -718,6 +722,8 @@ fn upgrade_v4_home_database_adds_staffing_without_modifying_existing_groups()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
+         ALTER TABLE group_seat_start DROP COLUMN expected_assignment_rev;
          DROP TABLE group_unit_private;
          DROP TABLE group_unit;
          ALTER TABLE group_roster_seat DROP COLUMN unit;
@@ -794,7 +800,7 @@ fn upgrade_v4_home_database_adds_staffing_without_modifying_existing_groups()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 8,
+            schema_version: 9,
         }
     );
     let carried = after.group(&g_v4)?;
@@ -846,6 +852,8 @@ fn upgrade_v5_home_database_adds_roster_unit_without_modifying_existing_groups()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
+         ALTER TABLE group_seat_start DROP COLUMN expected_assignment_rev;
          DROP TABLE group_unit_private;
          DROP TABLE group_unit;
          ALTER TABLE group_roster_seat DROP COLUMN unit;
@@ -914,7 +922,7 @@ fn upgrade_v5_home_database_adds_roster_unit_without_modifying_existing_groups()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 8,
+            schema_version: 9,
         }
     );
     let group = after.group(&g_v5)?;
@@ -948,6 +956,8 @@ fn upgrade_v6_home_database_adds_host_pickup_to_existing_starts()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
+         ALTER TABLE group_seat_start DROP COLUMN expected_assignment_rev;
          DROP TABLE group_unit_private;
          DROP TABLE group_unit;
          ALTER TABLE group_seat_start DROP COLUMN token;
@@ -1022,7 +1032,7 @@ fn upgrade_v6_home_database_adds_host_pickup_to_existing_starts()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 8,
+            schema_version: 9,
         }
     );
     let group = after.group(&g_v6)?;
@@ -1065,6 +1075,8 @@ fn upgrade_v7_home_database_adds_units_and_privates() -> Result<(), Box<dyn std:
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
+         ALTER TABLE group_seat_start DROP COLUMN expected_assignment_rev;
          DROP TABLE group_unit_private;
          DROP TABLE group_unit;
          INSERT INTO group_record(
@@ -1163,7 +1175,7 @@ fn upgrade_v7_home_database_adds_units_and_privates() -> Result<(), Box<dyn std:
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 8,
+            schema_version: 9,
         }
     );
     let group = after.group(&g_v7)?;
@@ -1181,6 +1193,122 @@ fn upgrade_v7_home_database_adds_units_and_privates() -> Result<(), Box<dyn std:
         helpers[0].result_summary.as_deref(),
         Some("helper-1 diff merged and tested")
     );
+    Ok(())
+}
+
+#[test]
+fn upgrade_v8_home_database_adds_pickup_assignment_fence() -> Result<(), Box<dyn std::error::Error>>
+{
+    use formation_store::HomeStore;
+    use formation_store::contract::{
+        BeginSeatStart, ConfirmSeatStart, GroupId, HOME_DB_FILENAME, HOME_FORMAT_VERSION,
+        HomeStoreInfo, SeatStartState, SessionId,
+    };
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home_dir = root.path().join("home-v8");
+    let home = HomeStore::create(&home_dir)?;
+    home.write(|_| Ok(()))?;
+    drop(home);
+
+    // Strip the v9 assignment fence columns, carry one starting seat and rewind to v8.
+    let db_path = home_dir.join(HOME_DB_FILENAME);
+    let conn = Connection::open(&db_path)?;
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
+         ALTER TABLE group_seat_start DROP COLUMN expected_assignment_rev;
+         INSERT INTO group_record(
+             group_id, id_origin, format_version, revision, opening_attempt, lifecycle, title,
+             opened_at, opened_by, updated_at, updated_by, close_successors
+         ) VALUES (
+             'g-v8', 'local', 2, 1, 'att-v8', 'active', 'carried from v8',
+             100, '0-colonel', 100, '0-colonel', '[]'
+         );
+         INSERT INTO opening_attempt(
+             attempt_id, group_id, id_origin, format_version, title, reason, affected_ids,
+             evidence_refs, opened_at, opened_by
+         ) VALUES (
+             'att-v8', 'g-v8', 'local', 2, 'carried from v8', 'open', '[]', '[]',
+             100, '0-colonel'
+         );
+         INSERT INTO group_seat_start(
+             group_id, seat, state, action, planned_revision, updated_at, token, expected_generation
+         ) VALUES ('g-v8', 'orbit-lt', 'starting', 'join in a codex session', 1, 100, 't-1', 0);
+         PRAGMA user_version = 8;",
+    )?;
+    drop(conn);
+
+    // A v8 read succeeds without migrating and still exposes the starting row.
+    let g_v8 = GroupId::try_new("g-v8")?;
+    let home = HomeStore::open(&home_dir)?;
+    let before = home.read()?;
+    assert_eq!(before.info()?.schema_version, 8);
+    let starts = before.group(&g_v8)?.seat_starts()?;
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].state, SeatStartState::Starting);
+    assert_eq!(starts[0].token.as_deref(), Some("t-1"));
+    drop(before);
+
+    // Migrating v8 -> v9 fences an in-flight request once its assignment revision advances.
+    let session = SessionId::try_new("codex-orbit-lt-1")?;
+    home.write_group(&g_v8, |tx| {
+        assert!(tx.seat_start_assignment_current("orbit-lt")?);
+        tx.invalidate_start_assignments(&["orbit-lt".to_owned()])?;
+        assert!(!tx.seat_start_assignment_current("orbit-lt")?);
+        let err = tx.confirm_start(&ConfirmSeatStart {
+            seat: "orbit-lt",
+            token: "t-1",
+            session: &session,
+            provider: "codex",
+            model: Some("sol"),
+            effort: Some("high"),
+            headless: false,
+            at: 200,
+        });
+        match err {
+            Err(error) => assert_eq!(error.code(), "stale_seat_start"),
+            Ok(_) => {
+                return Err(cw_base::Error::new(
+                    cw_base::Kind::Refused,
+                    "unexpected_confirm",
+                    std::io::Error::other("expected stale_seat_start after assignment change"),
+                ));
+            }
+        }
+        // A new request snapshots the bumped revision and can then confirm cleanly.
+        tx.begin_start(&BeginSeatStart {
+            seat: "orbit-lt",
+            token: "t-2",
+            expected_generation: 0,
+            replace: false,
+            at: 210,
+        })?;
+        assert!(tx.seat_start_assignment_current("orbit-lt")?);
+        tx.confirm_start(&ConfirmSeatStart {
+            seat: "orbit-lt",
+            token: "t-2",
+            session: &session,
+            provider: "codex",
+            model: Some("sol"),
+            effort: Some("high"),
+            headless: false,
+            at: 210,
+        })?;
+        Ok(())
+    })?;
+    let after = home.read()?;
+    assert_eq!(
+        after.info()?,
+        HomeStoreInfo {
+            format_version: HOME_FORMAT_VERSION,
+            schema_version: 9,
+        }
+    );
+    let group = after.group(&g_v8)?;
+    let start = group.seat_starts()?.remove(0);
+    assert_eq!(start.state, SeatStartState::Online);
+    assert_eq!(start.session_id.as_ref(), Some(&session));
     Ok(())
 }
 

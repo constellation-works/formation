@@ -620,6 +620,17 @@ impl GroupTx<'_> {
         staffing::drop_planned_starts(self.conn, &self.record.id, seats)
     }
 
+    /// Record that the named seats' launch assignments changed or left the plan so an in-flight
+    /// host confirmation cannot bind for an obsolete assignment.
+    pub fn invalidate_start_assignments(&self, seats: &[String]) -> Result<(), Error> {
+        staffing::invalidate_start_assignments(self.conn, &self.record.id, seats)
+    }
+
+    /// Whether the seat's start still holds the assignment revision recorded when it began.
+    pub fn seat_start_assignment_current(&self, seat: &str) -> Result<bool, Error> {
+        staffing::seat_start_assignment_current(self.conn, &self.record.id, seat)
+    }
+
     /// Durable verification artifact metadata readable inside this write transaction.
     pub fn artifacts(&self) -> GroupArtifactRead<'_> {
         GroupArtifactRead {

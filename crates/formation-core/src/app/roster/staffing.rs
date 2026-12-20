@@ -300,6 +300,7 @@ struct Diff {
     changed: Vec<String>,
     reassigned: Vec<String>,
     refresh_starts: Vec<String>,
+    invalidated: Vec<String>,
     removed: Vec<String>,
     unchanged: usize,
 }
@@ -316,6 +317,7 @@ impl Diff {
             changed: Vec::new(),
             reassigned: Vec::new(),
             refresh_starts: Vec::new(),
+            invalidated: Vec::new(),
             removed: Vec::new(),
             unchanged: 0,
         };
@@ -330,6 +332,9 @@ impl Diff {
                     if old.provider != seat.provider || old.rank != seat.rank {
                         diff.refresh_starts.push(seat.name.clone());
                     }
+                    if !same_launch_assignment(old, seat) {
+                        diff.invalidated.push(seat.name.clone());
+                    }
                     diff.changed.push(seat.name.clone());
                 }
             }
@@ -339,6 +344,7 @@ impl Diff {
             .filter(|seat| !after.contains(seat.name.as_str()))
             .map(|seat| seat.name.clone())
             .collect();
+        diff.invalidated.extend(diff.removed.iter().cloned());
         diff
     }
 
@@ -603,6 +609,7 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
         )?;
         group.replace_plan(&checked.digest, &checked.canonical, updated.revision)?;
         group.drop_planned_starts(&diff.removed)?;
+        group.invalidate_start_assignments(&diff.invalidated)?;
         let starts_to_plan: Vec<&ExpandedSeat> = checked
             .expanded
             .seats
@@ -896,7 +903,10 @@ pub(super) fn staffed_plan(group: &GroupSnapshot<'_>) -> Result<Checked, Error> 
     decode_staffed_plan(group.group_id(), group.plan()?)
 }
 
-fn decode_staffed_plan(id: &GroupId, stored: Option<GroupPlanRecord>) -> Result<Checked, Error> {
+pub(super) fn decode_staffed_plan(
+    id: &GroupId,
+    stored: Option<GroupPlanRecord>,
+) -> Result<Checked, Error> {
     let stored = stored.ok_or_else(|| {
         Failure::Refused(
             "group_unstaffed",
@@ -1105,6 +1115,18 @@ fn merge_plan_seat<'a>(
 
 fn same_assignment(left: &ExpandedSeat, right: &ExpandedSeat) -> bool {
     left == right
+}
+
+/// Whether two plan entries describe the same host launch assignment.
+///
+/// Compares only the fields that affect a host launch or identity verification, so unrelated
+/// edits (such as reparenting or advisory labels) do not invalidate an in-flight request.
+pub(super) fn same_launch_assignment(left: &ExpandedSeat, right: &ExpandedSeat) -> bool {
+    left.rank == right.rank
+        && left.provider == right.provider
+        && left.model == right.model
+        && left.effort == right.effort
+        && left.repo == right.repo
 }
 
 /// Only the colonel's session or a caller with no agent session (the general) may change a group.
