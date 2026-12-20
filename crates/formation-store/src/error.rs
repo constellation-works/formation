@@ -96,6 +96,36 @@ pub(crate) enum Failure {
     RequestNotFound(String),
     #[error("request conflict: {0}")]
     RequestConflict(&'static str),
+    #[error("artifact `{artifact_id}` not found in group `{group_id}`")]
+    ArtifactNotFound {
+        group_id: String,
+        artifact_id: String,
+    },
+    #[error("invalid artifact input: {0}")]
+    ArtifactInvalidInput(&'static str),
+    #[error("artifact access unauthorized: {0}")]
+    ArtifactUnauthorized(&'static str),
+    #[error("artifact conflict: {0}")]
+    ArtifactConflict(&'static str),
+    #[error("artifact `{artifact_id}` is not ready (status: {status})")]
+    ArtifactNotReady { artifact_id: String, status: String },
+    #[error("artifact verification failed: {0}")]
+    ArtifactVerificationFailed(String),
+    #[error("artifact `{0}` is a restricted reference and stores no local bytes")]
+    ArtifactRestrictedContent(String),
+    #[error("cannot {action} artifact path {}: {source}", path.display())]
+    ArtifactFile {
+        action: &'static str,
+        path: PathBuf,
+        #[source]
+        source: Box<cw_fs::Error>,
+    },
+    #[error("cannot encode artifact manifest: {0}")]
+    ArtifactEncode(#[source] serde_json::Error),
+    #[error("backup conflict: {0}")]
+    BackupConflict(&'static str),
+    #[error("corrupt home backup: {0}")]
+    BackupCorrupt(String),
 }
 
 impl From<Failure> for Error {
@@ -146,6 +176,19 @@ impl From<Failure> for Error {
             Failure::TransferUnauthorized(_) => (Kind::Refused, "transfer_unauthorized"),
             Failure::RequestNotFound(_) => (Kind::NotFound, "request_not_found"),
             Failure::RequestConflict(_) => (Kind::Refused, "request_conflict"),
+            Failure::ArtifactNotFound { .. } => (Kind::NotFound, "artifact_not_found"),
+            Failure::ArtifactInvalidInput(_) => (Kind::Usage, "invalid_artifact_input"),
+            Failure::ArtifactUnauthorized(_) => (Kind::Refused, "artifact_unauthorized"),
+            Failure::ArtifactConflict(_) => (Kind::Refused, "artifact_conflict"),
+            Failure::ArtifactNotReady { .. } => (Kind::Refused, "artifact_not_ready"),
+            Failure::ArtifactVerificationFailed(_) => {
+                (Kind::Corrupt, "artifact_verification_failed")
+            }
+            Failure::ArtifactRestrictedContent(_) => (Kind::Refused, "artifact_restricted_content"),
+            Failure::ArtifactFile { source, .. } => (source.kind(), "artifact_file"),
+            Failure::ArtifactEncode(_) => (Kind::Internal, "artifact_encode"),
+            Failure::BackupConflict(_) => (Kind::Refused, "backup_conflict"),
+            Failure::BackupCorrupt(_) => (Kind::Corrupt, "backup_corrupt"),
         };
         Self::new(kind, code, error)
     }

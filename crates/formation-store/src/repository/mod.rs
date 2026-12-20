@@ -1,6 +1,7 @@
 //! Owns record repositories over read and write transactions and may import contract,
-//! driver, error, cw-base, cw-fs, cw-sqlite, serde, serde_json and time.
+//! driver, error, cw-base, cw-fs, cw-sqlite, serde, serde_json, sha2 and time.
 
+pub(crate) mod artifact;
 mod audit;
 mod card;
 mod grant;
@@ -23,6 +24,7 @@ use cw_sqlite::rusqlite::Connection;
 
 use crate::driver::sqlite;
 
+pub use artifact::{GroupArtifactRead, HomeArtifactRead};
 pub(crate) use audit::Audit;
 pub use grant::{GrantMut, GrantRead};
 pub use group::{GroupMut, GroupRead};

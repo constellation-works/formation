@@ -1,5 +1,6 @@
 //! Append-only schema steps. The first two adopt pre-versioned Formation rooms.
 
+mod artifact;
 mod audit;
 mod card;
 mod grant;
@@ -63,8 +64,14 @@ pub(crate) const HOME_COORDINATION_SCHEMA_VERSION: u32 = 2;
 
 pub(crate) const HOME_SESSION_ROUTING_SCHEMA_VERSION: u32 = 3;
 
-pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] =
-    &[home::CREATE, home::COORDINATION, home::SESSION_ROUTING];
+pub(crate) const HOME_ARTIFACT_SCHEMA_VERSION: u32 = 4;
+
+pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[
+    home::CREATE,
+    home::COORDINATION,
+    home::SESSION_ROUTING,
+    artifact::CREATE,
+];
 
 pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[
     seat::CREATE,

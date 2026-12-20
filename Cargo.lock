@@ -313,8 +313,10 @@ dependencies = [
  "cw-fs",
  "cw-sqlite",
  "cw-testkit",
+ "libc",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
  "time",
 ]
