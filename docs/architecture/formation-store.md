@@ -57,7 +57,7 @@ One module can create several tables. For example, `seat` creates `seats`, `hook
 
 `cw-fs` enforces private permissions for Formation's own data directory, whereas provider configuration directories are shared user configuration (commonly `0755` or `0644`).
 
-`repository/scaffold.rs` is therefore the sole module exempt from the file rules in `clippy.toml`. It never follows symbolic links, refuses entries writable by group or other users, and performs locked durable binary replacement for `formation update`.
+`repository/scaffold.rs` is therefore the sole module exempt from the file rules in `clippy.toml`. It never follows symbolic links, refuses entries writable by group or other users (a plugin registry read through `peek` is the one exception), and performs locked durable binary replacement for `formation update`.
 
 ## Dependencies
 

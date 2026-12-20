@@ -34,7 +34,7 @@ The output module owns JSON payloads, human tables and diagnostics. It resolves 
 
 ### Composition, the admiral seat and auditing
 
-Composition resolves the target room (by name or path), caller session id and seat. For `mail`, `request`, `grant`, `card` and `status`, a terminal call with no agent session and no `--as` resolves as the reserved `admiral` seat (the human operator).
+Composition resolves the target room (by name or path), caller session id and seat. For `mail`, `request`, `grant`, `card`, `status`, `roster apply` and `roster close`, and `watch`, a terminal call with no agent session and no `--as` resolves as the reserved `admiral` seat (the human operator).
 
 The runtime supplies execution context, the UTC clock and a fail-open audit guard for selected commands across apps: writes such as `mail` join, send and acknowledge, `roster apply`, `grant` or `house` writes, `request` changes and `watch` set mutations, plus the admiral's `mail who` and `inbox` reads.
 
@@ -75,7 +75,7 @@ Both setup commands run offline with respect to rooms and operate on the Formati
 
 The [init app](../../crates/formation-core/src/app/init/mod.rs) needs no room. Its [CLI handler](../../crates/formation/src/command/init.rs) embeds the plugin payload at compile time (`include_bytes!` and `include_str!`) and passes it in, while composition resolves the Formation home and each provider's configuration directory.
 
-Provider directories are shared user configuration that `cw-fs` refuses as not private. The store's [scaffold repository](../../crates/formation-store/src/repository/scaffold.rs) is therefore the one module exempt from the file rules in `clippy.toml`: it never follows symbolic links and refuses entries writable by group or other users.
+Provider directories are shared user configuration that `cw-fs` refuses as not private. The store's [scaffold repository](../../crates/formation-store/src/repository/scaffold.rs) is therefore the one module exempt from the file rules in `clippy.toml`: it never follows symbolic links and refuses entries writable by group or other users (a plugin registry read through `peek` is the one exception).
 
 ### Updating the binary
 
