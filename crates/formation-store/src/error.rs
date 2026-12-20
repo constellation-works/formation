@@ -74,6 +74,28 @@ pub(crate) enum Failure {
     GroupEncode(#[source] serde_json::Error),
     #[error("corrupt group store: {0}")]
     GroupCorrupt(String),
+    #[error("seat `{0}` not found in group")]
+    SeatNotFound(String),
+    #[error("seat `{0}` is retired and cannot be reused")]
+    SeatRetired(String),
+    #[error("stale seat generation for `{seat}`: expected {expected}, current is {actual}")]
+    StaleSeatGeneration {
+        seat: String,
+        expected: u64,
+        actual: u64,
+    },
+    #[error("seat `{seat}` is not bound to the supplied session")]
+    SeatSessionMismatch { seat: String },
+    #[error("cross-group conflict: {0}")]
+    CrossGroupConflict(&'static str),
+    #[error("invalid cross-group transfer: {0}")]
+    InvalidTransfer(&'static str),
+    #[error("cross-group transfer unauthorized: {0}")]
+    TransferUnauthorized(&'static str),
+    #[error("request `{0}` not found in group")]
+    RequestNotFound(String),
+    #[error("request conflict: {0}")]
+    RequestConflict(&'static str),
 }
 
 impl From<Failure> for Error {
@@ -115,6 +137,15 @@ impl From<Failure> for Error {
             Failure::InvalidGroupInput(_) => (Kind::Usage, "invalid_group_input"),
             Failure::GroupEncode(_) => (Kind::Internal, "group_encode"),
             Failure::GroupCorrupt(_) => (Kind::Corrupt, "group_corrupt"),
+            Failure::SeatNotFound(_) => (Kind::NotFound, "seat_not_found"),
+            Failure::SeatRetired(_) => (Kind::Refused, "seat_retired"),
+            Failure::StaleSeatGeneration { .. } => (Kind::Refused, "stale_seat_generation"),
+            Failure::SeatSessionMismatch { .. } => (Kind::Refused, "seat_session_mismatch"),
+            Failure::CrossGroupConflict(_) => (Kind::Refused, "cross_group_conflict"),
+            Failure::InvalidTransfer(_) => (Kind::Usage, "invalid_transfer"),
+            Failure::TransferUnauthorized(_) => (Kind::Refused, "transfer_unauthorized"),
+            Failure::RequestNotFound(_) => (Kind::NotFound, "request_not_found"),
+            Failure::RequestConflict(_) => (Kind::Refused, "request_conflict"),
         };
         Self::new(kind, code, error)
     }

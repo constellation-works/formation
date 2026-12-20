@@ -26,7 +26,13 @@ use crate::driver::sqlite;
 pub(crate) use audit::Audit;
 pub use grant::{GrantMut, GrantRead};
 pub use group::{GroupMut, GroupRead};
-pub use home::{HomeGroupMut, HomeGroupRead, HomeSnapshot, HomeTx};
+pub use home::{
+    GroupAudit, GroupAuditRead, GroupCardMut, GroupCardRead, GroupGrantMut, GroupGrantRead,
+    GroupHookWaiter, GroupHookWaiterRead, GroupMessages, GroupMessagesMut, GroupRequestMut,
+    GroupRequestRead, GroupRosterRead, GroupRosterSeats, GroupRuleMut, GroupRuleRead, GroupSeats,
+    GroupSeatsRead, GroupSnapshot, GroupTx, GroupWatch, GroupWatchLease, GroupWatchRead,
+    HomeGroupMut, HomeGroupRead, HomeSnapshot, HomeTransferMut, HomeTransferRead, HomeTx,
+};
 pub use hook_waiter::{HookWaiter, HookWaiterRead};
 pub use message::{LogQuery, PriorDelivery};
 pub(crate) use message::{Messages, MessagesMut};

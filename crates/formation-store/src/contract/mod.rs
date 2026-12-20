@@ -27,7 +27,9 @@ pub use group::{
     OpeningAttempt, StoreFormat, group_id, opening_attempt,
 };
 pub use home::{
-    CompatRoomEntry, HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo, OpeningAttemptRecord,
+    CompatRoomEntry, GroupSeatState, HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo,
+    OpeningAttemptRecord, SeatBindResult, SessionTransferOutcome, TransferAuthorization,
+    TransferKind, TransferRecord, TransferRequest, TransferSession,
 };
 pub use message::{DeliveryState, LogMessage, Mailbox, Message, SentMessage, ThreadLink, rfc3339};
 pub use request::{

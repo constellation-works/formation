@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::group::{GroupId, GroupIdOrigin, OpeningAttempt, StoreFormat};
+use super::{HookProvider, SessionId};
 
 /// Canonical SQLite database file stored inside a Formation home directory.
 pub const HOME_DB_FILENAME: &str = "formation.sqlite3";
@@ -51,4 +52,174 @@ pub struct CompatRoomEntry {
     pub name: String,
     /// Detected legacy room or interim singleton group format.
     pub format: StoreFormat,
+}
+
+/// Current seat binding, lifecycle and monotonic occupant generation inside a versioned group.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupSeatState {
+    /// Owning group identifier.
+    pub group_id: GroupId,
+    /// Seat name within the group.
+    pub name: String,
+    /// Strictly monotonic occupant generation, starting at 1.
+    pub generation: u64,
+    /// Host session currently bound to this seat, if any.
+    pub session_id: Option<SessionId>,
+    /// Unix seconds when the seat last renewed presence (0 for never).
+    pub seen: i64,
+    /// Host hook provider for the current binding, if observed.
+    pub hook_provider: Option<HookProvider>,
+    /// Whether the bound host session is currently busy, if observed.
+    pub hook_busy: Option<bool>,
+    /// Whether a wake has already been reserved for this idle period.
+    pub wake_requested: bool,
+    /// Unix seconds when the seat was retired, if retired.
+    pub retired_at: Option<i64>,
+}
+
+/// Outcome of binding or rebinding a seat inside a versioned group.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeatBindResult {
+    /// Committed seat state after the bind.
+    pub seat: GroupSeatState,
+    /// Session ID replaced on this seat, if a different session previously held it.
+    pub replaced_session: Option<String>,
+}
+
+/// Kind of explicit cross-group transfer recorded in the home database.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransferKind {
+    /// Live host session moved from a source group seat to a destination group seat.
+    Session,
+    /// Open request moved from a source group to a destination group.
+    Request,
+}
+
+impl TransferKind {
+    /// Parse a stored wire value.
+    #[must_use]
+    pub fn from_wire(value: &str) -> Option<Self> {
+        match value {
+            "session" => Some(Self::Session),
+            "request" => Some(Self::Request),
+            _ => None,
+        }
+    }
+
+    /// Stable wire value of this transfer kind.
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Session => "session",
+            Self::Request => "request",
+        }
+    }
+}
+
+/// Explicit authorization evidence required for a cross-group transfer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransferAuthorization<'a> {
+    /// Direct operator/general authorization naming the acting seat and direction source.
+    Operator {
+        /// Validated actor identifier recording the transfer.
+        actor: &'a str,
+        /// Non-empty operator direction or approval source.
+        source: &'a str,
+    },
+    /// Delegated authority backed by active grants verified in both source and destination groups.
+    Delegated {
+        /// Validated actor identifier executing the transfer.
+        actor: &'a str,
+        /// Active grant ID in the source group authorizing release.
+        source_grant_id: i64,
+        /// Active grant ID in the destination group authorizing acceptance.
+        destination_grant_id: i64,
+    },
+}
+
+/// Explicit cross-group transfer of a live host session between two distinct groups.
+#[derive(Clone, Copy, Debug)]
+pub struct TransferSession<'a> {
+    /// Source group currently holding the session.
+    pub source_group: &'a GroupId,
+    /// Source seat currently bound to `session`.
+    pub source_seat: &'a str,
+    /// Optimistic occupant generation expected on `source_seat`.
+    pub expected_source_generation: u64,
+    /// Destination group receiving the session (must differ from `source_group` and be active).
+    pub destination_group: &'a GroupId,
+    /// Destination seat receiving `session`.
+    pub destination_seat: &'a str,
+    /// Optional optimistic occupant generation expected on an existing `destination_seat`.
+    pub expected_destination_generation: Option<u64>,
+    /// Host session being moved.
+    pub session: &'a SessionId,
+    /// Explicit authorization evidence verified against both groups.
+    pub authorization: TransferAuthorization<'a>,
+    /// Non-empty reason recorded on the immutable transfer record.
+    pub reason: &'a str,
+    /// Unix timestamp in seconds supplied by the caller.
+    pub at: i64,
+}
+
+/// Committed result of an explicit cross-group session transfer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionTransferOutcome {
+    /// Source seat state after release (unbound with bumped generation).
+    pub source: GroupSeatState,
+    /// Destination seat state after binding.
+    pub destination: GroupSeatState,
+    /// Session ID previously bound to `destination_seat`, if any was replaced.
+    pub replaced_destination_session: Option<String>,
+    /// Immutable cross-group transfer audit row recorded in `group_transfer`.
+    pub transfer: TransferRecord,
+}
+
+/// Explicit cross-group transfer of an open request between two distinct groups.
+#[derive(Clone, Copy, Debug)]
+pub struct TransferRequest<'a> {
+    /// Source group currently holding the open request.
+    pub source_group: &'a GroupId,
+    /// Destination group receiving the request (must differ from `source_group` and be active).
+    pub destination_group: &'a GroupId,
+    /// Request identifier in `source_group`.
+    pub request_id: &'a str,
+    /// Explicit holder in `destination_group` (never implicitly carried from `source_group`).
+    pub destination_holder: Option<&'a str>,
+    /// Explicit authorization evidence verified against both groups.
+    pub authorization: TransferAuthorization<'a>,
+    /// Non-empty reason recorded on the immutable transfer record.
+    pub reason: &'a str,
+    /// Unix timestamp in seconds supplied by the caller.
+    pub at: i64,
+}
+
+/// Stored immutable record of one committed cross-group transfer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransferRecord {
+    /// Monotonic transfer identifier within the home database.
+    pub transfer_id: i64,
+    /// Kind of transferred coordination record.
+    pub kind: TransferKind,
+    /// Originating group identifier.
+    pub source_group_id: GroupId,
+    /// Receiving group identifier.
+    pub destination_group_id: GroupId,
+    /// Transferred subject identifier (session ID or request ID).
+    pub subject: String,
+    /// Actor that executed the transfer.
+    pub actor: String,
+    /// Authorization mode (`operator` or `delegated`).
+    pub auth_kind: String,
+    /// Operator source reference for operator-authorized transfers.
+    pub auth_source: Option<String>,
+    /// Active source grant ID verified for delegated transfers.
+    pub source_grant_id: Option<i64>,
+    /// Active destination grant ID verified for delegated transfers.
+    pub destination_grant_id: Option<i64>,
+    /// Recorded transfer reason.
+    pub reason: String,
+    /// Unix timestamp in seconds when the transfer committed.
+    pub at: i64,
 }

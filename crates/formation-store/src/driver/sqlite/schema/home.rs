@@ -77,3 +77,311 @@ pub(super) const CREATE: cw_sqlite::Step = cw_sqlite::Step::sql(
         PRIMARY KEY (group_id, revision)
     ) STRICT;",
 );
+
+/// Group-scoped coordination tables: sequences, seat state with occupant generations, hook
+/// waiters, mail, applied roster and seat cards, grants and house catalog, requests, rules and
+/// house subjects, audit log, watches and watch reader leases, and explicit cross-group transfers.
+pub(super) const COORDINATION: cw_sqlite::Step = cw_sqlite::Step::sql(
+    "CREATE TABLE group_sequence(
+        group_id TEXT PRIMARY KEY REFERENCES group_record(group_id),
+        last_receipt INTEGER NOT NULL DEFAULT 0 CHECK(last_receipt >= 0),
+        last_grant_id INTEGER NOT NULL DEFAULT 0 CHECK(last_grant_id >= 0),
+        last_rule_seq INTEGER NOT NULL DEFAULT 0 CHECK(last_rule_seq >= 0),
+        last_audit_seq INTEGER NOT NULL DEFAULT 0 CHECK(last_audit_seq >= 0),
+        last_watch_participant_id INTEGER NOT NULL DEFAULT 0 CHECK(last_watch_participant_id >= 0)
+    ) STRICT;
+    CREATE TABLE group_seat(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        name TEXT NOT NULL,
+        generation INTEGER NOT NULL DEFAULT 1 CHECK(generation >= 1),
+        session_id TEXT UNIQUE,
+        seen INTEGER NOT NULL DEFAULT 0,
+        hook_provider TEXT CHECK(hook_provider IN ('claude', 'codex', 'antigravity')),
+        hook_busy INTEGER CHECK(hook_busy IN (0, 1)),
+        wake_requested INTEGER NOT NULL DEFAULT 0 CHECK(wake_requested IN (0, 1)),
+        retired_at INTEGER,
+        PRIMARY KEY (group_id, name),
+        CHECK(
+            retired_at IS NULL
+            OR (session_id IS NULL
+                AND hook_provider IS NULL
+                AND hook_busy IS NULL
+                AND wake_requested = 0)
+        )
+    ) STRICT;
+    CREATE TABLE group_hook_waiter(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        seat TEXT NOT NULL,
+        token INTEGER NOT NULL CHECK(token >= 1),
+        generation INTEGER CHECK(generation IS NULL OR generation >= 1),
+        session_id TEXT,
+        pid INTEGER,
+        heartbeat INTEGER,
+        expires_at INTEGER,
+        PRIMARY KEY (group_id, seat),
+        FOREIGN KEY (group_id, seat) REFERENCES group_seat(group_id, name),
+        CHECK(
+            (session_id IS NULL AND generation IS NULL AND pid IS NULL
+                AND heartbeat IS NULL AND expires_at IS NULL)
+            OR (session_id IS NOT NULL AND generation IS NOT NULL AND pid IS NOT NULL
+                AND heartbeat IS NOT NULL AND expires_at IS NOT NULL)
+        )
+    ) STRICT;
+    CREATE TABLE group_message(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        receipt INTEGER NOT NULL CHECK(receipt >= 1),
+        sender TEXT NOT NULL,
+        recipient TEXT NOT NULL,
+        id TEXT NOT NULL,
+        body TEXT NOT NULL,
+        ack INTEGER NOT NULL DEFAULT 0 CHECK(ack IN (0, 1)),
+        sent INTEGER,
+        delivered INTEGER,
+        watch_name TEXT,
+        watch_added_by TEXT,
+        terminal INTEGER NOT NULL DEFAULT 0 CHECK(terminal IN (0, 1)),
+        request_id TEXT,
+        reply_to INTEGER,
+        PRIMARY KEY (group_id, receipt),
+        UNIQUE (group_id, sender, id),
+        FOREIGN KEY (group_id, reply_to) REFERENCES group_message(group_id, receipt)
+    ) STRICT;
+    CREATE INDEX group_message_unread
+        ON group_message(group_id, recipient, ack, receipt);
+    CREATE INDEX group_message_undelivered
+        ON group_message(group_id, recipient, receipt)
+        WHERE ack = 0 AND delivered IS NULL;
+    CREATE INDEX group_message_sent
+        ON group_message(group_id, sender, receipt);
+    CREATE TABLE group_audit(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        seq INTEGER NOT NULL CHECK(seq >= 1),
+        event TEXT NOT NULL,
+        PRIMARY KEY (group_id, seq)
+    ) STRICT;
+    CREATE TABLE group_roster_seat(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        workspace TEXT,
+        reports_to TEXT,
+        model TEXT,
+        effort TEXT,
+        record TEXT,
+        crew TEXT,
+        PRIMARY KEY (group_id, name)
+    ) STRICT;
+    CREATE TABLE group_roster_seat_workspace(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        seat TEXT NOT NULL,
+        position INTEGER NOT NULL CHECK(position >= 0),
+        workspace TEXT NOT NULL,
+        PRIMARY KEY (group_id, seat, workspace),
+        UNIQUE (group_id, seat, position),
+        FOREIGN KEY (group_id, seat)
+            REFERENCES group_roster_seat(group_id, name) ON DELETE CASCADE
+    ) STRICT;
+    CREATE TABLE group_roster_application(
+        group_id TEXT PRIMARY KEY REFERENCES group_record(group_id),
+        applied_at INTEGER NOT NULL,
+        applied_by TEXT,
+        version INTEGER,
+        skill TEXT,
+        house_rules TEXT
+    ) STRICT;
+    CREATE TABLE group_roster_route(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        from_seat TEXT NOT NULL,
+        to_seat TEXT NOT NULL,
+        PRIMARY KEY (group_id, from_seat, to_seat)
+    ) STRICT;
+    CREATE TABLE group_roster_workspace(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        name TEXT NOT NULL,
+        selector TEXT,
+        repo TEXT,
+        base TEXT,
+        PRIMARY KEY (group_id, name)
+    ) STRICT;
+    CREATE TABLE group_seat_card(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        seat TEXT NOT NULL,
+        filed_at INTEGER NOT NULL,
+        filed_by TEXT NOT NULL,
+        PRIMARY KEY (group_id, seat)
+    ) STRICT;
+    CREATE TABLE group_seat_card_line(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        seat TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        label TEXT NOT NULL,
+        text TEXT NOT NULL,
+        PRIMARY KEY (group_id, seat, label),
+        FOREIGN KEY (group_id, seat)
+            REFERENCES group_seat_card(group_id, seat) ON DELETE CASCADE
+    ) STRICT;
+    CREATE TABLE group_grant(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        id INTEGER NOT NULL CHECK(id >= 1),
+        effect TEXT NOT NULL CHECK(effect IN ('grant', 'withhold')),
+        target_kind TEXT NOT NULL CHECK(target_kind IN ('seat', 'rank')),
+        target TEXT NOT NULL,
+        class TEXT NOT NULL,
+        workspace TEXT NOT NULL,
+        limit_text TEXT,
+        lifetime TEXT NOT NULL CHECK(lifetime IN ('day', 'standing')),
+        source TEXT NOT NULL,
+        entered_by TEXT,
+        entered_at INTEGER NOT NULL,
+        entered_at_ns INTEGER NOT NULL DEFAULT 0
+            CHECK(entered_at_ns >= 0 AND entered_at_ns < 1000000000),
+        revoked_at INTEGER,
+        revoked_by TEXT,
+        origin TEXT NOT NULL DEFAULT 'room' CHECK(origin IN ('room', 'house_file')),
+        PRIMARY KEY (group_id, id)
+    ) STRICT;
+    CREATE TABLE group_house_catalog(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        name TEXT NOT NULL,
+        covers TEXT NOT NULL,
+        holder TEXT NOT NULL,
+        note TEXT,
+        PRIMARY KEY (group_id, name)
+    ) STRICT;
+    CREATE TABLE group_request(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        id TEXT NOT NULL,
+        asker TEXT NOT NULL,
+        class TEXT NOT NULL,
+        workspace TEXT NOT NULL,
+        record TEXT NOT NULL,
+        ask TEXT NOT NULL,
+        options TEXT NOT NULL,
+        recommendation TEXT NOT NULL,
+        blocking INTEGER NOT NULL CHECK(blocking IN (0, 1)),
+        opened_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        holder TEXT,
+        settlement TEXT,
+        advice TEXT NOT NULL,
+        overturned TEXT NOT NULL DEFAULT '[]',
+        binds TEXT NOT NULL DEFAULT '[]',
+        PRIMARY KEY (group_id, id),
+        CHECK(holder IS NULL OR settlement IS NULL)
+    ) STRICT;
+    CREATE TABLE group_house_subject(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        name TEXT NOT NULL,
+        covers TEXT NOT NULL,
+        PRIMARY KEY (group_id, name)
+    ) STRICT;
+    CREATE TABLE group_rule(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        seq INTEGER NOT NULL CHECK(seq >= 1),
+        id TEXT NOT NULL,
+        rule TEXT NOT NULL,
+        targets TEXT NOT NULL,
+        workspaces TEXT NOT NULL,
+        about TEXT NOT NULL,
+        source TEXT NOT NULL,
+        supersedes TEXT NOT NULL,
+        instead_of TEXT NOT NULL,
+        beside TEXT NOT NULL,
+        enforced_by TEXT,
+        lifetime TEXT NOT NULL CHECK(lifetime IN ('day', 'standing')),
+        origin TEXT NOT NULL CHECK(origin IN ('house', 'day')),
+        entered_by TEXT,
+        entered_at INTEGER NOT NULL,
+        entered_at_ns INTEGER NOT NULL DEFAULT 0
+            CHECK(entered_at_ns >= 0 AND entered_at_ns < 1000000000),
+        retired_at INTEGER,
+        retired_by TEXT,
+        PRIMARY KEY (group_id, seq)
+    ) STRICT;
+    CREATE UNIQUE INDEX group_rule_active_id
+        ON group_rule(group_id, id) WHERE retired_at IS NULL;
+    CREATE TABLE group_watch_set(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        recipient TEXT NOT NULL,
+        name TEXT NOT NULL,
+        command TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        every INTEGER NOT NULL CHECK(every >= 10),
+        state TEXT NOT NULL CHECK(state IN ('on', 'paused')),
+        added_by TEXT NOT NULL,
+        added_at INTEGER NOT NULL,
+        last_read INTEGER,
+        last_result TEXT,
+        revision INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (group_id, recipient, name)
+    ) STRICT;
+    CREATE TABLE group_watch_handover(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        seat TEXT NOT NULL,
+        probe TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        handed_at INTEGER NOT NULL,
+        absent_reads INTEGER NOT NULL DEFAULT 0 CHECK(absent_reads >= 0),
+        PRIMARY KEY (group_id, seat, probe, fingerprint)
+    ) STRICT;
+    CREATE TABLE group_watch_failure(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        seat TEXT NOT NULL,
+        probe TEXT NOT NULL,
+        error TEXT NOT NULL,
+        failed_at INTEGER NOT NULL,
+        PRIMARY KEY (group_id, seat, probe)
+    ) STRICT;
+    CREATE TABLE group_watch_participant(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        id INTEGER NOT NULL CHECK(id >= 1),
+        seat TEXT NOT NULL,
+        pid INTEGER NOT NULL,
+        heartbeat INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        PRIMARY KEY (group_id, id)
+    ) STRICT;
+    CREATE TABLE group_watch_reader(
+        group_id TEXT PRIMARY KEY REFERENCES group_record(group_id),
+        reader_id INTEGER,
+        stopped_at INTEGER,
+        released_at INTEGER,
+        revision INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (group_id, reader_id)
+            REFERENCES group_watch_participant(group_id, id)
+    ) STRICT;
+    CREATE TABLE group_watch_notice(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        seat TEXT NOT NULL,
+        PRIMARY KEY (group_id, seat)
+    ) STRICT;
+    CREATE TABLE group_transfer(
+        transfer_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL CHECK(kind IN ('session', 'request')),
+        source_group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        destination_group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        subject TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        auth_kind TEXT NOT NULL CHECK(auth_kind IN ('operator', 'delegated')),
+        auth_source TEXT,
+        source_grant_id INTEGER,
+        destination_grant_id INTEGER,
+        reason TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        CHECK(source_group_id != destination_group_id),
+        CHECK(
+            (auth_kind = 'operator'
+                AND auth_source IS NOT NULL
+                AND source_grant_id IS NULL
+                AND destination_grant_id IS NULL)
+            OR (auth_kind = 'delegated'
+                AND auth_source IS NULL
+                AND source_grant_id IS NOT NULL
+                AND destination_grant_id IS NOT NULL)
+        ),
+        FOREIGN KEY (source_group_id, source_grant_id)
+            REFERENCES group_grant(group_id, id),
+        FOREIGN KEY (destination_group_id, destination_grant_id)
+            REFERENCES group_grant(group_id, id)
+    ) STRICT;",
+);

@@ -12,9 +12,8 @@ pub(crate) fn open(root: &Path) -> cw_sqlite::Db {
         .lock_wait(Duration::from_secs(5))
 }
 
-pub(crate) fn open_home(root: &Path) -> cw_sqlite::Db {
-    cw_sqlite::Db::new(root.join(HOME_DB_FILENAME), schema::HOME_MIGRATIONS)
-        .lock_wait(Duration::from_secs(5))
+pub(crate) fn open_home(root: &Path, lock_wait: Duration) -> cw_sqlite::Db {
+    cw_sqlite::Db::new(root.join(HOME_DB_FILENAME), schema::HOME_MIGRATIONS).lock_wait(lock_wait)
 }
 
 pub(crate) fn has_session_column(version: u32) -> bool {
@@ -103,4 +102,8 @@ pub(crate) fn has_group(version: u32) -> bool {
 
 pub(crate) fn has_home_store(version: u32) -> bool {
     version >= schema::HOME_SCHEMA_VERSION
+}
+
+pub(crate) fn has_home_coordination(version: u32) -> bool {
+    version >= schema::HOME_COORDINATION_SCHEMA_VERSION
 }
