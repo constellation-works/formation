@@ -9,8 +9,9 @@ use cw_base::{Error, Kind};
 use formation_store::contract::roster::{PlatoonPlan, Rank, UnitKind};
 use formation_store::contract::{
     GENERAL, GROUP_FORMAT_VERSION, GroupChangeKind, GroupId, GroupIdOrigin, GroupIdentityRequest,
-    GroupLifecycle, GroupRecord, GroupSeatState, GroupTransition, GroupUpdate, NewSeatStart,
-    OpenGroup, OpeningAttempt, PinnedDuty, SeatStart, StageOpening, rfc3339,
+    GroupLifecycle, GroupPlanRecord, GroupRecord, GroupSeatState, GroupTransition, GroupUpdate,
+    NewSeatStart, OpenGroup, OpeningAttempt, PinnedDuty, SeatStart, SeatStartState, StageOpening,
+    rfc3339,
 };
 use formation_store::{GroupSnapshot, HomeStore, HomeTx, RosterSeat, SessionId};
 use serde::Serialize;
@@ -292,18 +293,19 @@ impl Checked {
     }
 }
 
-/// Seat changes between the applied roster and a proposed plan.
+/// Seat changes between the applied plan and a proposed plan.
 struct Diff {
     added: Vec<String>,
     changed: Vec<String>,
     reassigned: Vec<String>,
+    refresh_starts: Vec<String>,
     removed: Vec<String>,
     unchanged: usize,
 }
 
 impl Diff {
-    fn of(current: &[RosterSeat], proposed: &[RosterSeat]) -> Self {
-        let before: BTreeMap<&str, &RosterSeat> = current
+    fn of(current: &[ExpandedSeat], proposed: &[ExpandedSeat]) -> Self {
+        let before: BTreeMap<&str, &ExpandedSeat> = current
             .iter()
             .map(|seat| (seat.name.as_str(), seat))
             .collect();
@@ -312,6 +314,7 @@ impl Diff {
             added: Vec::new(),
             changed: Vec::new(),
             reassigned: Vec::new(),
+            refresh_starts: Vec::new(),
             removed: Vec::new(),
             unchanged: 0,
         };
@@ -320,8 +323,11 @@ impl Diff {
                 None => diff.added.push(seat.name.clone()),
                 Some(old) if same_assignment(old, seat) => diff.unchanged += 1,
                 Some(old) => {
-                    if old.role != seat.role {
+                    if old.rank != seat.rank {
                         diff.reassigned.push(seat.name.clone());
+                    }
+                    if old.provider != seat.provider || old.rank != seat.rank {
+                        diff.refresh_starts.push(seat.name.clone());
                     }
                     diff.changed.push(seat.name.clone());
                 }
@@ -511,18 +517,15 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
     check_revision(request.revision, group.record().revision)?;
     check_assignable(group.record())?;
     let seats = group.seats().list()?;
-    let diff = Diff::of(&group.roster().seats()?, &checked.roster());
+    let diff = Diff::of(&current.expanded.seats, &checked.expanded.seats);
     guard_membership(&diff, |name| {
         Ok(seats.iter().find(|seat| seat.name == name).cloned())
     })?;
 
     if !request.confirm {
-        let staffing = staffing(
-            &group,
-            &checked,
-            &seat_map(seats),
-            &start_map(group.seat_starts()?),
-        )?;
+        let mut starts = start_map(group.seat_starts()?);
+        refresh_preview_starts(&id, &checked.expanded.seats, &diff, &mut starts);
+        let staffing = staffing(&group, &checked, &seat_map(seats), &starts)?;
         return Ok(diff.into_application(false, request.revision, staffing));
     }
     drop(group);
@@ -544,7 +547,9 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
         check_revision(request.revision, record.revision)?;
         check_assignable(&record)?;
         let group = tx.group(&id)?;
-        let diff = Diff::of(&group.roster().seats()?, &checked.roster());
+        let current = decode_staffed_plan(group.group_id(), group.plan()?)?;
+        keep_command(&current, &checked)?;
+        let diff = Diff::of(&current.expanded.seats, &checked.expanded.seats);
         guard_membership(&diff, |name| group.seats().get(name))?;
         if diff.is_empty() {
             return Ok(diff);
@@ -569,14 +574,19 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
             .apply_seats(&checked.roster(), now, Some(&actor), None)?;
         group.replace_plan(&checked.digest, &checked.canonical, updated.revision)?;
         group.drop_planned_starts(&diff.removed)?;
-        let added: Vec<&ExpandedSeat> = checked
+        let starts_to_plan: Vec<&ExpandedSeat> = checked
             .expanded
             .seats
             .iter()
-            .filter(|seat| diff.added.contains(&seat.name))
+            .filter(|seat| {
+                diff.added.contains(&seat.name) || diff.refresh_starts.contains(&seat.name)
+            })
             .collect();
-        let actions: Vec<String> = added.iter().map(|seat| start_action(&id, seat)).collect();
-        let starts: Vec<NewSeatStart<'_>> = added
+        let actions: Vec<String> = starts_to_plan
+            .iter()
+            .map(|seat| start_action(&id, seat))
+            .collect();
+        let starts: Vec<NewSeatStart<'_>> = starts_to_plan
             .iter()
             .zip(&actions)
             .map(|(seat, action)| NewSeatStart {
@@ -845,8 +855,11 @@ fn staffing(
 
 /// The group's current plan, re-validated from its canonical stored text.
 fn staffed_plan(group: &GroupSnapshot<'_>) -> Result<Checked, Error> {
-    let id = group.group_id();
-    let stored = group.plan()?.ok_or_else(|| {
+    decode_staffed_plan(group.group_id(), group.plan()?)
+}
+
+fn decode_staffed_plan(id: &GroupId, stored: Option<GroupPlanRecord>) -> Result<Checked, Error> {
+    let stored = stored.ok_or_else(|| {
         Failure::Refused(
             "group_unstaffed",
             format!(
@@ -930,13 +943,8 @@ fn guard_membership(
     Ok(())
 }
 
-fn same_assignment(left: &RosterSeat, right: &RosterSeat) -> bool {
-    left.role == right.role
-        && left.assigned_workspaces() == right.assigned_workspaces()
-        && left.reports_to == right.reports_to
-        && left.model == right.model
-        && left.effort == right.effort
-        && left.record == right.record
+fn same_assignment(left: &ExpandedSeat, right: &ExpandedSeat) -> bool {
+    left == right
 }
 
 /// Only the colonel's session or a caller with no agent session (the general) may change a group.
@@ -1026,6 +1034,24 @@ fn start_map(starts: Vec<SeatStart>) -> BTreeMap<String, SeatStart> {
         .into_iter()
         .map(|start| (start.seat.clone(), start))
         .collect()
+}
+
+fn refresh_preview_starts(
+    group: &GroupId,
+    seats: &[ExpandedSeat],
+    diff: &Diff,
+    starts: &mut BTreeMap<String, SeatStart>,
+) {
+    for seat in seats {
+        if !diff.refresh_starts.contains(&seat.name) {
+            continue;
+        }
+        if let Some(start) = starts.get_mut(&seat.name)
+            && start.state == SeatStartState::Planned
+        {
+            start.action = start_action(group, seat);
+        }
+    }
 }
 
 fn start_action(group: &GroupId, seat: &ExpandedSeat) -> String {

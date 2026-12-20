@@ -14,7 +14,7 @@ mod support;
 use cw_testkit::TempRoot;
 use formation_store::contract::{
     ArtifactAuthorRequest, ArtifactOperationId, ArtifactSource, ArtifactVisibility,
-    GroupChangeKind, SaveArtifact,
+    GroupChangeKind, GroupPlanRecord, SaveArtifact, SeatStart, SeatStartState,
 };
 use formation_store::{GroupId, HomeStore, SessionId};
 use serde_json::{Value, json};
@@ -797,4 +797,298 @@ fn a_legacy_room_stays_on_its_existing_writer() {
     let shown = home.show("trial");
     assert_eq!(shown["source"], "legacy_room");
     assert_eq!(shown["status"], "active");
+}
+
+fn seat_json<'a>(staffing: &'a Value, name: &str) -> &'a Value {
+    staffing["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seat| seat["name"] == name)
+        .unwrap()
+}
+
+fn stored_plan(home: &Path) -> GroupPlanRecord {
+    let store = HomeStore::open(home).unwrap();
+    let snapshot = store.read().unwrap();
+    let group = snapshot.group(&GroupId::try_new("g-23").unwrap()).unwrap();
+    group.plan().unwrap().unwrap()
+}
+
+fn stored_starts(home: &Path) -> Vec<SeatStart> {
+    let store = HomeStore::open(home).unwrap();
+    let snapshot = store.read().unwrap();
+    let group = snapshot.group(&GroupId::try_new("g-23").unwrap()).unwrap();
+    group.seat_starts().unwrap()
+}
+
+fn stored_start<'a>(starts: &'a [SeatStart], name: &str) -> &'a SeatStart {
+    starts.iter().find(|start| start.seat == name).unwrap()
+}
+
+#[test]
+fn provider_only_apply_previews_commits_and_refreshes_still_planned_starts() {
+    let home = Home::new();
+    let opened = home.open("opening-1", PLAN);
+    let old_digest = opened["plan_digest"].as_str().unwrap().to_owned();
+    let before_starts = stored_starts(&home.path());
+    assert_eq!(
+        stored_start(&before_starts, "orbit-lt").action,
+        "join in a codex session: formation --cli-version 2 mail join orbit-lt --group g-23"
+    );
+    assert_eq!(
+        stored_start(&before_starts, "orbit-sgt-1").action,
+        "join in a codex session: formation --cli-version 2 mail join orbit-sgt-1 --group g-23"
+    );
+
+    let reprovided = edited(|plan| {
+        plan["units"][1]["provider"] = json!("claude");
+    });
+
+    let preview = home.ok(
+        &["group", "apply", "g-23", "--revision", "1", "--json"],
+        &reprovided,
+    );
+    let new_digest = preview["plan_digest"].as_str().unwrap().to_owned();
+    assert_ne!(new_digest, old_digest);
+    assert_eq!(preview["applied"], false);
+    assert_eq!(preview["confirm_required"], true);
+    assert_eq!(preview["added"], json!([]));
+    assert_eq!(preview["changed"], json!(["orbit-lt", "orbit-sgt-1"]));
+    assert_eq!(preview["removed"], json!([]));
+    assert_eq!(preview["unchanged"], 6);
+    for seat in ["orbit-lt", "orbit-sgt-1"] {
+        let entry = seat_json(&preview, seat);
+        assert_eq!(entry["provider"], "claude");
+        assert_eq!(
+            entry["action"],
+            format!(
+                "join in a claude session: formation --cli-version 2 mail join {seat} --group g-23"
+            )
+        );
+    }
+
+    // Preview commits nothing to group_plan or group_seat_start.
+    let unapplied = home.show("g-23");
+    assert_eq!(unapplied["revision"], 1);
+    let plan_before = stored_plan(&home.path());
+    assert_eq!(plan_before.revision, 1);
+    assert_eq!(plan_before.digest, old_digest);
+    let plan_before_json: Value = serde_json::from_str(&plan_before.plan).unwrap();
+    assert_eq!(plan_before_json["units"][1]["provider"], "codex");
+    assert!(
+        stored_start(&stored_starts(&home.path()), "orbit-lt")
+            .action
+            .contains("in a codex session")
+    );
+
+    let applied = home.ok(
+        &[
+            "group",
+            "apply",
+            "g-23",
+            "--revision",
+            "1",
+            "--confirm",
+            "--json",
+        ],
+        &reprovided,
+    );
+    assert_eq!(applied["applied"], true);
+    assert_eq!(applied["confirm_required"], false);
+    assert_eq!(applied["revision"], 2);
+    assert_eq!(applied["plan_digest"], new_digest.as_str());
+    assert_eq!(applied["added"], json!([]));
+    assert_eq!(applied["changed"], json!(["orbit-lt", "orbit-sgt-1"]));
+    assert_eq!(applied["removed"], json!([]));
+    assert_eq!(applied["unchanged"], 6);
+
+    let after_starts = stored_starts(&home.path());
+    for seat in ["orbit-lt", "orbit-sgt-1"] {
+        let start = stored_start(&after_starts, seat);
+        assert_eq!(start.state, SeatStartState::Planned);
+        assert_eq!(start.planned_revision, 2);
+        assert_eq!(
+            start.action,
+            format!(
+                "join in a claude session: formation --cli-version 2 mail join {seat} --group g-23"
+            )
+        );
+    }
+    let untouched = stored_start(&after_starts, "scribe-lt");
+    assert_eq!(untouched.planned_revision, 1);
+    assert_eq!(
+        untouched.action,
+        "join in a codex session: formation --cli-version 2 mail join scribe-lt --group g-23"
+    );
+
+    let shown = home.show("g-23");
+    assert_eq!(shown["revision"], 2);
+    let plan_after = stored_plan(&home.path());
+    assert_eq!(plan_after.revision, 2);
+    assert_eq!(plan_after.digest, new_digest);
+    let plan_after_json: Value = serde_json::from_str(&plan_after.plan).unwrap();
+    assert_eq!(plan_after_json["units"][1]["provider"], "claude");
+
+    // Re-applying the same plan at the new revision is a no-op.
+    let replay = home.ok(
+        &[
+            "group",
+            "apply",
+            "g-23",
+            "--revision",
+            "2",
+            "--confirm",
+            "--json",
+        ],
+        &reprovided,
+    );
+    assert_eq!(replay["applied"], false);
+    assert_eq!(replay["confirm_required"], false);
+    assert_eq!(replay["changed"], json!([]));
+    assert_eq!(replay["unchanged"], 8);
+    assert_eq!(replay["revision"], 2);
+}
+
+#[test]
+fn combined_provider_change_updates_added_removed_and_still_planned_starts() {
+    let home = Home::new();
+    home.open("opening-1", PLAN);
+    home.join("orbit-lt", LIEUTENANT);
+    home.sql(
+        "UPDATE group_seat_start SET state = 'starting'
+          WHERE group_id = 'g-23' AND seat = 'scribe-lt';",
+    );
+
+    let added_and_reprovided = edited(|plan| {
+        let units = plan["units"].as_array_mut().unwrap();
+        units[1]["provider"] = json!("claude");
+        units[3]["provider"] = json!("gemini");
+        units.push(json!({"id": "orbit-squad-1", "kind": "squad", "parent": "orbit"}));
+        units.push(json!({"id": "dashboard", "kind": "squad", "parent": "orbit"}));
+    });
+
+    let preview = home.ok(
+        &["group", "apply", "g-23", "--revision", "1", "--json"],
+        &added_and_reprovided,
+    );
+    assert_eq!(preview["applied"], false);
+    assert_eq!(preview["confirm_required"], true);
+    assert_eq!(preview["added"], json!(["orbit-sgt-2"]));
+    assert_eq!(
+        preview["changed"],
+        json!(["orbit-lt", "orbit-sgt-1", "scribe-lt"])
+    );
+    assert_eq!(preview["removed"], json!([]));
+    assert_eq!(preview["unchanged"], 5);
+    assert_eq!(seat_json(&preview, "orbit-lt")["start"], "joined");
+    assert_eq!(seat_json(&preview, "orbit-lt")["action"], Value::Null);
+    assert_eq!(seat_json(&preview, "orbit-lt")["provider"], "claude");
+    for seat in ["orbit-sgt-1", "orbit-sgt-2"] {
+        let entry = seat_json(&preview, seat);
+        assert_eq!(entry["start"], "planned");
+        assert_eq!(entry["provider"], "claude");
+        assert_eq!(
+            entry["action"],
+            format!(
+                "join in a claude session: formation --cli-version 2 mail join {seat} --group g-23"
+            )
+        );
+    }
+    let scribe_preview = seat_json(&preview, "scribe-lt");
+    assert_eq!(scribe_preview["start"], "starting");
+    assert_eq!(scribe_preview["provider"], "gemini");
+    assert_eq!(
+        scribe_preview["action"],
+        "join in a codex session: formation --cli-version 2 mail join scribe-lt --group g-23"
+    );
+
+    let applied = home.ok(
+        &[
+            "group",
+            "apply",
+            "g-23",
+            "--revision",
+            "1",
+            "--confirm",
+            "--json",
+        ],
+        &added_and_reprovided,
+    );
+    assert_eq!(applied["applied"], true);
+    assert_eq!(applied["revision"], 2);
+    assert_eq!(applied["added"], json!(["orbit-sgt-2"]));
+    assert_eq!(
+        applied["changed"],
+        json!(["orbit-lt", "orbit-sgt-1", "scribe-lt"])
+    );
+    assert_eq!(applied["removed"], json!([]));
+    assert_eq!(applied["unchanged"], 5);
+
+    let starts_after_add = stored_starts(&home.path());
+    for seat in ["orbit-lt", "orbit-sgt-1", "orbit-sgt-2"] {
+        let start = stored_start(&starts_after_add, seat);
+        assert_eq!(start.state, SeatStartState::Planned);
+        assert_eq!(start.planned_revision, 2);
+        assert_eq!(
+            start.action,
+            format!(
+                "join in a claude session: formation --cli-version 2 mail join {seat} --group g-23"
+            )
+        );
+    }
+    let scribe_after_add = stored_start(&starts_after_add, "scribe-lt");
+    assert_eq!(scribe_after_add.state, SeatStartState::Starting);
+    assert_eq!(scribe_after_add.planned_revision, 1);
+    assert_eq!(
+        scribe_after_add.action,
+        "join in a codex session: formation --cli-version 2 mail join scribe-lt --group g-23"
+    );
+
+    // Combine removing the unjoined seat with another provider change.
+    let removed_and_reprovided = edited(|plan| {
+        let units = plan["units"].as_array_mut().unwrap();
+        units[1]["provider"] = json!("gemini");
+        units[3]["provider"] = json!("gemini");
+    });
+    let removed = home.ok(
+        &[
+            "group",
+            "apply",
+            "g-23",
+            "--revision",
+            "2",
+            "--confirm",
+            "--json",
+        ],
+        &removed_and_reprovided,
+    );
+    assert_eq!(removed["applied"], true);
+    assert_eq!(removed["revision"], 3);
+    assert_eq!(removed["added"], json!([]));
+    assert_eq!(removed["changed"], json!(["orbit-lt", "orbit-sgt-1"]));
+    assert_eq!(removed["removed"], json!(["orbit-sgt-2"]));
+    assert_eq!(removed["unchanged"], 6);
+    assert_eq!(
+        seat_json(&removed, "orbit-sgt-1")["action"],
+        "join in a gemini session: formation --cli-version 2 mail join orbit-sgt-1 --group g-23"
+    );
+
+    let starts_after_remove = stored_starts(&home.path());
+    assert!(
+        !starts_after_remove
+            .iter()
+            .any(|start| start.seat == "orbit-sgt-2")
+    );
+    for seat in ["orbit-lt", "orbit-sgt-1"] {
+        let start = stored_start(&starts_after_remove, seat);
+        assert_eq!(start.state, SeatStartState::Planned);
+        assert_eq!(start.planned_revision, 3);
+        assert_eq!(
+            start.action,
+            format!(
+                "join in a gemini session: formation --cli-version 2 mail join {seat} --group g-23"
+            )
+        );
+    }
 }

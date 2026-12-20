@@ -190,7 +190,12 @@ pub(super) fn plan_starts(
             "INSERT INTO group_seat_start
                 (group_id, seat, state, action, planned_revision, updated_at)
              VALUES (?1, ?2, 'planned', ?3, ?4, ?5)
-             ON CONFLICT(group_id, seat) DO NOTHING",
+             ON CONFLICT(group_id, seat) DO UPDATE
+                SET action = excluded.action,
+                    planned_revision = excluded.planned_revision,
+                    updated_at = excluded.updated_at
+              WHERE group_seat_start.state = 'planned'
+                AND group_seat_start.action != excluded.action",
             params![group_id.as_str(), start.seat, start.action, revision, at],
         )
         .map_err(error::sql)?;
