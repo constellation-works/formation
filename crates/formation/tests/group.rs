@@ -6970,6 +6970,8 @@ fn v2_status_reports_pending_replacements_overdue_requests_and_missing_evidence(
             Ok(())
         })
         .unwrap();
+    let qualified = format!("g-23/{artifact}");
+    let other_group = format!("unrelated/{artifact}");
     store
         .write(|tx| {
             tx.groups().update(
@@ -6982,7 +6984,12 @@ fn v2_status_reports_pending_replacements_overdue_requests_and_missing_evidence(
                     reason: "preserve original intervention",
                     at: now.unix_timestamp(),
                     affected_ids: &[],
-                    evidence_refs: &[artifact.to_owned(), "private-external-reference".to_owned()],
+                    evidence_refs: &[
+                        artifact.to_owned(),
+                        qualified.clone(),
+                        other_group.clone(),
+                        "private-external-reference".to_owned(),
+                    ],
                 },
             )
         })
@@ -7012,18 +7019,29 @@ fn v2_status_reports_pending_replacements_overdue_requests_and_missing_evidence(
     );
     assert_eq!(
         view["changes"][1]["evidence_refs"],
-        json!([artifact, "private-external-reference"])
+        json!([
+            artifact,
+            qualified,
+            other_group,
+            "private-external-reference"
+        ])
     );
     let author = status(Some(LIEUTENANT));
     assert_eq!(
         author["changes"][1]["reason"],
         "preserve original intervention"
     );
-    assert_eq!(author["changes"][1]["evidence_refs"], json!([artifact]));
+    assert_eq!(
+        author["changes"][1]["evidence_refs"],
+        json!([artifact, qualified])
+    );
     let other = status(Some(OPENING));
     assert_eq!(other["missed_follow_ups"], json!([]));
     assert!(other["changes"][1]["reason"].is_null());
-    assert_eq!(other["changes"][1]["evidence_refs"], json!([artifact]));
+    assert_eq!(
+        other["changes"][1]["evidence_refs"],
+        json!([artifact, qualified])
+    );
     let repeat = status(None);
     assert_eq!(repeat["changes"], view["changes"]);
     assert_eq!(repeat["revision"], view["revision"]);

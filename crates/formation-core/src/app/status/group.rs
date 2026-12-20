@@ -4,10 +4,10 @@ use cw_base::{Error, Kind};
 use formation_store::contract::duty::Action;
 use formation_store::contract::roster::{GENERAL, PlatoonMode, UnitKind};
 use formation_store::contract::{
-    ArtifactAccess, ArtifactId, GroupLifecycleState, LogMessage, Message, Request, RequestState,
-    SeatStartState, WatchState,
+    ArtifactAccess, ArtifactId, GroupId, GroupLifecycleState, LogMessage, Message, Request,
+    RequestState, SeatStartState, WatchState,
 };
-use formation_store::{GroupSnapshot, RosterSeat};
+use formation_store::{GroupSnapshot, HomeSnapshot, RosterSeat};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -119,6 +119,21 @@ pub struct Change {
     pub evidence_refs: Vec<String>,
 }
 
+struct Coordination<'a> {
+    available: bool,
+    gaps: &'a mut Vec<String>,
+}
+
+impl Coordination<'_> {
+    fn source<T>(&mut self, name: &str, read: impl FnOnce() -> Result<T, Error>) -> Option<T> {
+        if self.available {
+            return available(read(), name, self.gaps);
+        }
+        self.gaps.push(format!("{name} unavailable"));
+        None
+    }
+}
+
 pub(super) fn run(
     ctx: &Ctx<'_>,
     home: &HomeGroupContext,
@@ -200,28 +215,23 @@ pub(super) fn run(
     let changes = group
         .history_page(options.after_revision, HISTORY_PAGE)?
         .into_iter()
-        .map(|change| Change {
-            revision: change.revision,
-            kind: change.kind.as_str().to_owned(),
-            reason: (visible.is_none() || visible == change.actor).then_some(change.reason),
-            actor: change.actor,
-            at: change.at,
-            affected: change.affected_ids,
-            evidence_refs: change
-                .evidence_refs
-                .into_iter()
-                .filter(|key| {
-                    visible.is_none()
-                        || ArtifactId::try_new(key).ok().is_some_and(|id| {
-                            snapshot
-                                .artifacts()
-                                .get(&home.group, &id, access)
-                                .ok()
-                                .flatten()
-                                .is_some()
-                        })
-                })
-                .collect(),
+        .map(|change| {
+            let show_reason = visible.is_none() || visible == change.actor;
+            Change {
+                revision: change.revision,
+                kind: change.kind.as_str().to_owned(),
+                actor: change.actor,
+                at: change.at,
+                affected: change.affected_ids,
+                reason: show_reason.then_some(change.reason),
+                evidence_refs: change
+                    .evidence_refs
+                    .into_iter()
+                    .filter(|key| {
+                        visible.is_none() || readable_reference(&snapshot, &home.group, key, access)
+                    })
+                    .collect(),
+            }
         })
         .collect::<Vec<_>>();
     let next_after = changes
@@ -246,19 +256,23 @@ pub(super) fn run(
     })
 }
 
-struct Coordination<'a> {
-    available: bool,
-    gaps: &'a mut Vec<String>,
-}
-
-impl Coordination<'_> {
-    fn source<T>(&mut self, name: &str, read: impl FnOnce() -> Result<T, Error>) -> Option<T> {
-        if self.available {
-            return available(read(), name, self.gaps);
-        }
-        self.gaps.push(format!("{name} unavailable"));
-        None
-    }
+fn readable_reference(
+    snapshot: &HomeSnapshot,
+    default_group: &GroupId,
+    reference: &str,
+    access: ArtifactAccess<'_>,
+) -> bool {
+    let (group, key) = reference.split_once('/').map_or_else(
+        || (Ok(default_group.clone()), reference),
+        |(group, key)| (GroupId::try_new(group), key),
+    );
+    let (Ok(group), Ok(id)) = (group, ArtifactId::try_new(key)) else {
+        return false;
+    };
+    snapshot
+        .artifacts()
+        .get(&group, &id, access)
+        .is_ok_and(|record| record.is_some())
 }
 
 fn open_requests(
