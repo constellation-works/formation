@@ -346,7 +346,11 @@ impl HomeStore {
         if !bounded_identifier(room_name) {
             return Err(Failure::InvalidHomePath("room name must be a valid identifier").into());
         }
-        let room_root = self.root.join("rooms").join(room_name);
+        let rooms_dir = self.root.join("rooms");
+        if !cw_fs::inspect_dir(&rooms_dir).map_err(Failure::from)? {
+            return Err(Failure::RoomNotFound(rooms_dir.join(room_name)).into());
+        }
+        let room_root = rooms_dir.join(room_name);
         let _ = Store::open(&room_root)?;
         let db = sqlite::open(&room_root);
         let reader = match db.read_strict() {
