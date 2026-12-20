@@ -66,6 +66,10 @@ pub(crate) enum Failure {
     GroupPlanConflict(&'static str),
     #[error("stale group revision: expected {expected}, current is {actual}")]
     StaleGroupRevision { expected: u64, actual: u64 },
+    #[error("stale handoff revision: expected {expected}, current is {actual}")]
+    StaleHandoffRevision { expected: u64, actual: u64 },
+    #[error("invalid handoff: {0}")]
+    InvalidHandoff(&'static str),
     #[error("invalid group state transition: {0}")]
     GroupState(&'static str),
     #[error("invalid group input: {0}")]
@@ -171,6 +175,8 @@ impl From<Failure> for Error {
             Failure::GroupIdentityConflict(_) => (Kind::Refused, "group_identity_conflict"),
             Failure::GroupPlanConflict(_) => (Kind::Refused, "group_plan_conflict"),
             Failure::StaleGroupRevision { .. } => (Kind::Refused, "stale_group_revision"),
+            Failure::StaleHandoffRevision { .. } => (Kind::Refused, "stale_handoff_revision"),
+            Failure::InvalidHandoff(_) => (Kind::Refused, "invalid_handoff"),
             Failure::GroupState(_) => (Kind::Refused, "group_state"),
             Failure::InvalidGroupInput(_) => (Kind::Usage, "invalid_group_input"),
             Failure::GroupEncode(_) => (Kind::Internal, "group_encode"),

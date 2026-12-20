@@ -236,7 +236,7 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
     let home_conn = Connection::open(root.path().join("home").join(HOME_DB_FILENAME))?;
     assert_eq!(
         home_conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
-        13
+        14
     );
     let mut home_tables = home_conn.prepare(
         "SELECT name FROM sqlite_schema
@@ -254,6 +254,8 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
             "group_duty_event",
             "group_duty_snapshot",
             "group_grant",
+            "group_handoff_archive",
+            "group_handoff_draft",
             "group_history",
             "group_hook_waiter",
             "group_house_catalog",
@@ -416,6 +418,8 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
     let group_snap = snap.group(&g_v1)?;
     assert_eq!(group_snap.record().format_version, GROUP_FORMAT_VERSION);
     assert_eq!(group_snap.history()?.len(), 1);
+    assert!(group_snap.handoff_drafts()?.is_empty());
+    assert_eq!(group_snap.handoff_archive()?, None);
     assert!(group_snap.seats().names()?.is_empty());
     assert!(group_snap.messages().unread("captain")?.is_empty());
     assert!(group_snap.grants().active()?.is_empty());
@@ -448,7 +452,7 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 13,
+            schema_version: 14,
         }
     );
     let after_group = after.group(&g_v1)?;
@@ -491,6 +495,8 @@ fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_handoff_archive;
+         DROP TABLE group_handoff_draft;
          DROP TABLE group_import;
          DROP TABLE group_mode;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
@@ -576,7 +582,7 @@ fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 13,
+            schema_version: 14,
         }
     );
     assert!(after.verify_session_route(&g_active, "captain", 2, &live_sess)?);
@@ -620,6 +626,8 @@ fn upgrade_v3_home_database_enables_artifacts_without_modifying_existing_groups(
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_handoff_archive;
+         DROP TABLE group_handoff_draft;
          DROP TABLE group_import;
          DROP TABLE group_mode;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
@@ -697,7 +705,7 @@ fn upgrade_v3_home_database_enables_artifacts_without_modifying_existing_groups(
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 13,
+            schema_version: 14,
         }
     );
     assert_eq!(
@@ -733,6 +741,8 @@ fn upgrade_v4_home_database_adds_staffing_without_modifying_existing_groups()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_handoff_archive;
+         DROP TABLE group_handoff_draft;
          DROP TABLE group_import;
          DROP TABLE group_mode;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
@@ -815,7 +825,7 @@ fn upgrade_v4_home_database_adds_staffing_without_modifying_existing_groups()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 13,
+            schema_version: 14,
         }
     );
     let carried = after.group(&g_v4)?;
@@ -867,6 +877,8 @@ fn upgrade_v5_home_database_adds_roster_unit_without_modifying_existing_groups()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_handoff_archive;
+         DROP TABLE group_handoff_draft;
          DROP TABLE group_import;
          DROP TABLE group_mode;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
@@ -941,7 +953,7 @@ fn upgrade_v5_home_database_adds_roster_unit_without_modifying_existing_groups()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 13,
+            schema_version: 14,
         }
     );
     let group = after.group(&g_v5)?;
@@ -975,6 +987,8 @@ fn upgrade_v6_home_database_adds_host_pickup_to_existing_starts()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_handoff_archive;
+         DROP TABLE group_handoff_draft;
          DROP TABLE group_import;
          DROP TABLE group_mode;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
@@ -1056,7 +1070,7 @@ fn upgrade_v6_home_database_adds_host_pickup_to_existing_starts()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 13,
+            schema_version: 14,
         }
     );
     let group = after.group(&g_v6)?;
@@ -1099,6 +1113,8 @@ fn upgrade_v7_home_database_adds_units_and_privates() -> Result<(), Box<dyn std:
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_handoff_archive;
+         DROP TABLE group_handoff_draft;
          DROP TABLE group_import;
          DROP TABLE group_mode;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
@@ -1203,7 +1219,7 @@ fn upgrade_v7_home_database_adds_units_and_privates() -> Result<(), Box<dyn std:
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 13,
+            schema_version: 14,
         }
     );
     let group = after.group(&g_v7)?;
@@ -1244,6 +1260,8 @@ fn upgrade_v8_home_database_adds_pickup_assignment_fence() -> Result<(), Box<dyn
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_handoff_archive;
+         DROP TABLE group_handoff_draft;
          DROP TABLE group_import;
          DROP TABLE group_mode;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
@@ -1336,7 +1354,7 @@ fn upgrade_v8_home_database_adds_pickup_assignment_fence() -> Result<(), Box<dyn
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 13,
+            schema_version: 14,
         }
     );
     let group = after.group(&g_v8)?;
@@ -1366,6 +1384,8 @@ fn upgrade_v9_home_database_persists_pickup_replacement_intent()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_handoff_archive;
+         DROP TABLE group_handoff_draft;
          DROP TABLE group_import;
          DROP TABLE group_mode;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
@@ -1482,7 +1502,7 @@ fn upgrade_v9_home_database_persists_pickup_replacement_intent()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 13,
+            schema_version: 14,
         }
     );
     let group = after.group(&g_v9)?;
@@ -1517,6 +1537,8 @@ fn upgrade_v9_home_database_protects_pending_replacement_against_incumbent()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_handoff_archive;
+         DROP TABLE group_handoff_draft;
          DROP TABLE group_import;
          DROP TABLE group_mode;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
@@ -1668,7 +1690,7 @@ fn upgrade_v9_home_database_protects_pending_replacement_against_incumbent()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 13,
+            schema_version: 14,
         }
     );
     let starts = after.group(&group_id)?.seat_starts()?;

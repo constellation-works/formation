@@ -3235,7 +3235,7 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
     assert!(action.contains("--replace --generation 1"), "{action}");
     {
         let snapshot = HomeStore::open(&home.path()).unwrap().read().unwrap();
-        assert_eq!(snapshot.info().unwrap().schema_version, 13);
+        assert_eq!(snapshot.info().unwrap().schema_version, 14);
         let start = snapshot
             .group(&id)
             .unwrap()

@@ -6,6 +6,7 @@ mod card;
 pub mod duty;
 mod grant;
 mod group;
+pub mod handoff;
 mod home;
 pub mod import;
 mod message;

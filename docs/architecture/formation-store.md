@@ -25,6 +25,12 @@ The independently verified recovery directory retains unselected files as inacti
 A compatibility reader uses the pinned archive for the original group view. Restore
 writes a complete room snapshot to an empty private directory.
 
+Handoff storage appends one revision per platoon report or colonel summary. Each revision binds
+the author to an active seat generation and records the staffing revision, pinned duty digest
+and source-group artifact IDs. A group close freezes the latest drafts, roster, deployed units
+and historical occupants before releasing that group's bindings. Existing homes without a
+handoff document return no archive.
+
 ## Main modules
 
 | Unit | Ownership and allowed imports |
