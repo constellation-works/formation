@@ -9,7 +9,11 @@ Formation staffs groups of AI sessions and coordinates them with seat mail and s
 
 For a request solely about previously recorded group sessions, select the Scribe skill directly.
 
-For an order that explicitly opts into CLI version 2 platoon command, or activity in an already selected version 2 group, use [platoon command](references/platoon-command.md) for opening, staffing, first turns, changes and close. One colonel owns the group. If the target is ambiguous, resolve it before writing. Use the following workflow for a legacy room, where the opening session is chief, and apply the [division rules](references/units.md#divisions) when the order names divisions.
+For an order that explicitly opts into CLI version 2, or activity in an already selected version 2 group, follow [platoon command](references/platoon-command.md) for the complete group workflow, including authority and first turns. One colonel owns the group. Resolve an ambiguous target before writing.
+
+## Legacy rooms
+
+Use the following routing and first-turn workflow for legacy rooms. The opening session is chief. Apply the [division rules](references/units.md#divisions) when the order names divisions.
 
 1. If your first message is `formation seat <seat> <room>`, run `formation card show <seat> --room <room>` and take its output as your seat card. From there (or if you received a printed seat card directly), open the role file named on it (`references/role-<role>.md`) and follow its **First turn**; skip steps 2–5 below.
 2. Parse the order using [units and ranks](references/units.md), then read [Role: chief](references/role-chief.md), [startup](references/start.md) and [authority](references/authority.md). When the instruction file of the checkout the chief runs in names a Formation house file, read it after this skill. For an existing shift, resolve seats from its roster record.
@@ -19,7 +23,7 @@ For an order that explicitly opts into CLI version 2 platoon command, or activit
 
 The admiral talks to the chief, aide and captains. Keep one attention owner per workspace, one writer per file set and one active reader lease per room (with standby readers). Resolve Orbit through MCP first. Use the owner’s CLI over SSH only when the operation or host is unavailable through MCP. Respect a capability refusal on either route.
 
-**Request routing:** Settle a decision only when `formation grant check` confirms your effective authority and limit (`--settle` bypasses routing only under that verified authority). Route every remaining ask through `formation request open` following the [tested request routing table](https://github.com/constellation-works/formation/blob/agent-main/docs/design/delegated-authority/2_design.md#request-routing-table):
+**Legacy request routing:** Settle a decision only when `formation grant check` confirms your effective authority and limit (`--settle` bypasses routing only under that verified authority). Route every remaining ask through `formation request open` following the [tested request routing table](https://github.com/constellation-works/formation/blob/agent-main/docs/design/delegated-authority/2_design.md#request-routing-table):
 - Unit subordinates route via `reports_to` to their captain; captains, advisors and aides route to their assigned chief (`reports_to`, or the sole chief in a one-chief room), even for admiral-reserved decisions.
 - A chief settles under verified grants, optionally seeks advisor advice (`request advise`, leaving the holder unchanged), passes unresolved requests up through any parent chief (`request pass`), and only a top chief with no parent brings them to the admiral.
 - Answer the admiral’s direct questions in your chat without adding new approval prompts or repeating pending asks (cite the open request ID unless the admiral explicitly redirects that ask, or a host-confirmed act requires confirmation in the performing seat’s chat).

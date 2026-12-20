@@ -18,19 +18,21 @@ Use this procedure for an explicitly opted-in version 2 group. Supply `--cli-ver
 
 ### Worked mixed-provider order
 
-The general asks for Orbit and Formation in attack mode, Scribe and Canon in defend mode, Codex for Orbit and Scribe, Claude for Formation and Canon, and an architecture advisor. Use the following initial plan and fill the lineup before pickup.
+The general asks for Orbit and Formation in attack mode, Scribe and Canon in defend mode, Codex for Orbit and Scribe, Claude for Formation and Canon, and an architecture advisor. In this example the house supplied the permitted model and effort for each seat. Explicit squad entries set each sergeant's model and effort.
 
 ```json
 {
   "version": 1,
   "units": [
-    { "id": "hq", "kind": "battalion" },
-    { "id": "orbit", "kind": "platoon", "parent": "hq", "repo": "orbit", "provider": "codex", "mode": "attack" },
-    { "id": "formation", "kind": "platoon", "parent": "hq", "repo": "formation", "provider": "claude", "mode": "attack" },
-    { "id": "scribe", "kind": "platoon", "parent": "hq", "repo": "scribe", "provider": "codex", "mode": "defend" },
-    { "id": "canon", "kind": "platoon", "parent": "hq", "repo": "canon", "provider": "claude", "mode": "defend" }
+    { "id": "hq", "kind": "battalion", "provider": "claude", "model": "opus", "effort": "high" },
+    { "id": "orbit", "kind": "platoon", "parent": "hq", "repo": "orbit", "provider": "codex", "mode": "attack", "model": "sol", "effort": "high" },
+    { "id": "formation", "kind": "platoon", "parent": "hq", "repo": "formation", "provider": "claude", "mode": "attack", "model": "opus", "effort": "high" },
+    { "id": "scribe", "kind": "platoon", "parent": "hq", "repo": "scribe", "provider": "codex", "mode": "defend", "model": "sol", "effort": "medium" },
+    { "id": "canon", "kind": "platoon", "parent": "hq", "repo": "canon", "provider": "claude", "mode": "defend", "model": "sonnet", "effort": "medium" },
+    { "id": "orbit-squad-1", "kind": "squad", "parent": "orbit", "seat": "orbit-sgt-1", "model": "terra", "effort": "medium" },
+    { "id": "formation-squad-1", "kind": "squad", "parent": "formation", "seat": "formation-sgt-1", "model": "sonnet", "effort": "medium" }
   ],
-  "advisors": [{ "id": "architecture", "rank": "major", "subject": "architecture" }]
+  "advisors": [{ "id": "architecture", "rank": "major", "subject": "architecture", "provider": "claude", "model": "opus", "effort": "high" }]
 }
 ```
 
@@ -71,12 +73,14 @@ From a joined seat in the successor group, verify the original with `formation -
 
 On authenticated close direction, stop admitting new group work through the authorized owner and preserve unrelated holds. Reconcile work from the leaves up. Check claims, leases, pending starts, mode handoffs, required duties and reviewed evidence. Record independent duty verification against the stored artifact and seat generation.
 
-Suspend the group with `formation --cli-version 2 group update <group> --revision <revision> --suspend`. Use the owner-established external admission fence and the new suspended revision in the close inventory. Include required artifact IDs and the writer check. Save and verify the inventory before closing.
+Suspend the group with `formation --cli-version 2 group update <group> --revision <revision> --suspend`. Use the returned suspended revision to save and close. The external owner must hold an active admission fence for that revision. The system administrator configures the independent verifier and owner declaration. See the [close inventory and fence contract](https://github.com/constellation-works/formation/blob/agent-main/docs/usage.md#closing-a-version-2-group).
 
 ```sh
+formation --cli-version 2 artifact add ./tmp/close.json --group <group> --revision <revision>
+formation --cli-version 2 artifact show <artifact> --group <group> --verify
 formation --cli-version 2 group close <group> --revision <revision> --inventory <artifact> --confirm
 ```
 
-If required evidence remains missing, read the refusal's exact gap IDs. For authorized incomplete close, bind each gap to an accepting successor and next action using their saved acceptance artifact, then
-include `--incomplete <reason>`. An unverified or expired writer fence leaves closure pending. Record the returned closure revision and whether it was verified or incomplete. Preserve the stored artifact and
-historical seat records through cleanup.
+For authorized incomplete close, include `--incomplete <reason>`. For each exact gap ID, include `item`, `successor`, `next_action` and `acceptance` in the inventory. The successor saves a JSON acceptance artifact naming the same `group`, suspended `revision` and `item`. Cite their artifact as `GROUP/ARTIFACT`.
+
+An unverified or expired writer fence leaves closure pending. Record the final revision and returned outcome. Preserve the stored artifacts and historical seat records through cleanup.

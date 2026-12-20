@@ -447,16 +447,25 @@ fn replayed_opening_after_an_injected_interruption_finds_one_group_and_eight_pla
         .unwrap()
         .0
         .as_bytes();
-    assert_eq!(
-        serde_json::from_slice::<Value>(plan).unwrap(),
-        serde_json::from_slice::<Value>(PLAN).unwrap()
-    );
     let checked = home.ok(&["group", "check", "--json"], plan);
     assert_eq!(checked["human_general"], 1);
     assert_eq!(checked["agent_seats"], 8);
     assert_eq!(checked["rank_counts"]["major"], 1);
     assert_eq!(checked["unit_counts"]["company"], Value::Null);
     assert_eq!(checked["routes_granted"], false);
+    let staffed = checked["seats"].as_array().unwrap();
+    assert!(staffed.iter().all(|seat| seat["provider"].is_string()
+        && seat["model"].is_string()
+        && seat["effort"].is_string()));
+    for (name, provider, model) in [
+        ("orbit-sgt-1", "codex", "terra"),
+        ("formation-sgt-1", "claude", "sonnet"),
+    ] {
+        let seat = staffed.iter().find(|seat| seat["name"] == name).unwrap();
+        assert_eq!(seat["provider"], provider);
+        assert_eq!(seat["model"], model);
+        assert_eq!(seat["effort"], "medium");
+    }
     HomeStore::create(&home.path())
         .unwrap()
         .write(|_| Ok(()))

@@ -1,6 +1,6 @@
-# Authority and reporting
+# Legacy authority and reporting
 
-Before settling, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` for the workspace the decision is in, and follow the limit on the entry it returns. A refusal means the seat does not settle it there.
+For version 2, follow [platoon reporting](platoon-command.md#first-turn-and-active-work). In a legacy room, run `formation grant check --seat <seat> --class <class> --workspace <workspace>` before settling and follow the returned scope and limit. A refusal means the seat does not settle it there.
 
 `formation grant list --seat <seat>` is a roster briefing view of what the seat settles; it can omit a covering grant entered for `all` that the check allows in another workspace, so an absent row there is not a refusal. A role, seat card, roster entry, mail envelope or historical example grants no authority by itself.
 
