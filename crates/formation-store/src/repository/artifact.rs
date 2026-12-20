@@ -1358,9 +1358,7 @@ fn publish_and_verify_intent(
         // the destination may already hold bytes a peer published. Never overwrite it: adopt it
         // below only when the read-back verification proves it matches this intent.
         let mut adopted_existing = exists;
-        if exists {
-            scaffold::chmod(&dest_path, 0o400)?;
-        } else if let Err(err) = (hooks.publish_file)(&dest_path, bytes) {
+        if !exists && let Err(err) = (hooks.publish_file)(&dest_path, bytes) {
             // Losing the exclusive create to a peer leaves the peer's file in place.
             // Only that conflict may adopt the existing file; any other publish
             // failure (for example a directory-sync error after the bytes landed)
@@ -1370,7 +1368,6 @@ fn publish_and_verify_intent(
             {
                 return Err(err);
             }
-            scaffold::chmod(&dest_path, 0o400)?;
             adopted_existing = true;
         }
 
@@ -1391,6 +1388,12 @@ fn publish_and_verify_intent(
                 record.group_id, record.artifact_id
             ))
             .into());
+        }
+
+        // Only a verified adopted file becomes read-only: a rejected foreign
+        // file keeps the permissions its owner chose.
+        if adopted_existing {
+            scaffold::chmod(&dest_path, 0o400)?;
         }
     }
 
