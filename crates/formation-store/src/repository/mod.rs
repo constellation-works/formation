@@ -17,6 +17,7 @@ pub mod scaffold;
 mod seat;
 pub(crate) mod seat_dir;
 pub(crate) mod session;
+pub(crate) mod start_hold;
 mod watch;
 mod watch_reader;
 

@@ -14,6 +14,7 @@
 
 - `formation --cli-version 2 mail join` refuses a seat whose host start is pending (`start_pending`) and an online seat held by another session (`seat_occupied`).
 - `formation rank show` lists `duty` rather than the removed `procedure` among each rank's eligible commands.
+- Overlapping `formation --cli-version 2 group start` runs, with or without `--replace`, no longer launch one seat twice. The run sending a seat's adapter requests holds the advisory lock `starts/<group>/<seat>.lock` in the Formation home; another run returns that seat as `uncertain` (`reason: start_in_flight`) and the in-flight request keeps its token.
 
 ## 0.6.0 - 2026-12-17
 
