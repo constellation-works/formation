@@ -346,6 +346,12 @@ struct PlatoonPlanEntry<'a> {
     revision: u64,
 }
 
+enum PickupToken {
+    Word(String),
+    Comma,
+    Boundary,
+}
+
 /// Add a repository platoon or reinforce a platoon with a feature squad.
 pub(super) fn add(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, Error> {
     match request.kind {
@@ -3047,24 +3053,7 @@ fn validate_pickup_evidence(items: &[String]) -> Result<Vec<String>, Error> {
 
 fn indicates_abandonment(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    // `None` marks a clause boundary (`.` `;` `:` `!` `?` `,`).
-    let mut tokens: Vec<Option<String>> = Vec::new();
-    let mut current = String::new();
-    for ch in lower.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
-            current.push(ch);
-        } else {
-            if !current.is_empty() {
-                tokens.push(Some(std::mem::take(&mut current)));
-            }
-            if matches!(ch, '.' | ';' | ':' | '!' | '?' | ',') {
-                tokens.push(None);
-            }
-        }
-    }
-    if !current.is_empty() {
-        tokens.push(Some(current));
-    }
+    let tokens = tokens_for_negation(tokenize_pickup(&lower));
 
     let is_negator = |token: &str| {
         matches!(
@@ -3080,7 +3069,8 @@ fn indicates_abandonment(text: &str) -> bool {
                 | "zero"
         )
     };
-    // A negator negates only within the previous four tokens of the same clause.
+    // A negator covers only the previous four tokens of the same clause.
+    // A comma stays inside that clause only for a coordinated list.
     let is_negated = |index: usize| {
         let start = index.saturating_sub(4);
         for slot in tokens[start..index].iter().rev() {
@@ -3094,40 +3084,14 @@ fn indicates_abandonment(text: &str) -> bool {
         false
     };
 
-    let phrases: &[&[&str]] = &[
-        &["left", "behind"],
-        &["not", "collected"],
-        &["not", "verified"],
-        &["not", "picked", "up"],
-        &["still", "open"],
-        &["still", "active"],
-    ];
     for index in 0..tokens.len() {
         let Some(token) = &tokens[index] else {
             continue;
         };
-        if matches!(
-            token.as_str(),
-            "abandon"
-                | "abandoned"
-                | "abandoning"
-                | "abandons"
-                | "unclaimed"
-                | "dropped"
-                | "lost"
-                | "discarded"
-                | "unverified"
-                | "skipped"
-                | "pending"
-                | "unresolved"
-                | "unfinished"
-                | "dirty"
-                | "missing"
-        ) && !is_negated(index)
-        {
+        if is_abandonment_word(token) && !is_negated(index) {
             return true;
         }
-        for phrase in phrases {
+        for phrase in abandonment_phrases() {
             let matches_phrase = phrase.iter().enumerate().all(|(offset, word)| {
                 tokens
                     .get(index + offset)
@@ -3139,6 +3103,219 @@ fn indicates_abandonment(text: &str) -> bool {
         }
     }
     false
+}
+
+fn is_abandonment_word(token: &str) -> bool {
+    matches!(
+        token,
+        "abandon"
+            | "abandoned"
+            | "abandoning"
+            | "abandons"
+            | "unclaimed"
+            | "dropped"
+            | "lost"
+            | "discarded"
+            | "unverified"
+            | "skipped"
+            | "pending"
+            | "unresolved"
+            | "unfinished"
+            | "dirty"
+            | "missing"
+    )
+}
+
+fn abandonment_phrases() -> &'static [&'static [&'static str]] {
+    &[
+        &["left", "behind"],
+        &["not", "collected"],
+        &["not", "verified"],
+        &["not", "picked", "up"],
+        &["still", "open"],
+        &["still", "active"],
+    ]
+}
+
+fn tokenize_pickup(lower: &str) -> Vec<PickupToken> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    for ch in lower.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            current.push(ch);
+        } else {
+            if !current.is_empty() {
+                tokens.push(PickupToken::Word(std::mem::take(&mut current)));
+            }
+            if ch == ',' {
+                tokens.push(PickupToken::Comma);
+            } else if matches!(ch, '.' | ';' | ':' | '!' | '?') {
+                tokens.push(PickupToken::Boundary);
+            }
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(PickupToken::Word(current));
+    }
+    tokens
+}
+
+fn tokens_for_negation(raw: Vec<PickupToken>) -> Vec<Option<String>> {
+    let mut out = Vec::new();
+    let mut clause = Vec::new();
+    for token in raw {
+        if matches!(token, PickupToken::Boundary) {
+            push_pickup_clause(&mut out, &mut clause);
+            out.push(None);
+        } else {
+            clause.push(token);
+        }
+    }
+    push_pickup_clause(&mut out, &mut clause);
+    out
+}
+
+fn push_pickup_clause(out: &mut Vec<Option<String>>, clause: &mut Vec<PickupToken>) {
+    let keep_commas = commas_keep_negation(clause);
+    for token in clause.drain(..) {
+        match token {
+            PickupToken::Word(word) => out.push(Some(word)),
+            PickupToken::Comma if keep_commas => {}
+            PickupToken::Comma => out.push(None),
+            PickupToken::Boundary => {}
+        }
+    }
+}
+
+// A comma keeps the surrounding negation only inside one coordinated list:
+// the last item opens with `and`, `or` or `nor`, and each later item is a
+// noun phrase (`no pending cleanup, unresolved claims, or losses`). A
+// predicative item (`cleanup pending`), an abandonment phrase, or a small
+// clause stays a boundary, so `No conflicts, cleanup pending.` still refuses.
+fn commas_keep_negation(clause: &[PickupToken]) -> bool {
+    if !clause
+        .iter()
+        .any(|token| matches!(token, PickupToken::Comma))
+    {
+        return false;
+    }
+    let mut segments: Vec<Vec<&str>> = vec![Vec::new()];
+    for token in clause {
+        match token {
+            PickupToken::Word(word) => {
+                if let Some(segment) = segments.last_mut() {
+                    segment.push(word.as_str());
+                }
+            }
+            PickupToken::Comma => segments.push(Vec::new()),
+            PickupToken::Boundary => {}
+        }
+    }
+    match segments.split_last() {
+        Some((last, earlier)) if !earlier.is_empty() => {
+            last.first().is_some_and(|word| is_list_coordinator(word))
+                && segments.iter().skip(1).all(|segment| is_list_item(segment))
+        }
+        _ => false,
+    }
+}
+
+fn is_list_coordinator(word: &str) -> bool {
+    matches!(word, "and" | "or" | "nor")
+}
+
+fn is_list_item(segment: &[&str]) -> bool {
+    let content = match segment.first().copied() {
+        Some(word) if is_list_coordinator(word) => &segment[1..],
+        _ => segment,
+    };
+    if content.is_empty() || content.iter().any(|word| is_clause_breaker(word)) {
+        return false;
+    }
+    if (0..content.len()).any(|index| abandonment_phrase_at(content, index)) {
+        return false;
+    }
+    let mut seen_head = false;
+    for word in content {
+        if is_abandonment_word(word) && seen_head {
+            return false;
+        }
+        if !is_abandonment_word(word) {
+            seen_head = true;
+        }
+    }
+    true
+}
+
+fn abandonment_phrase_at(tokens: &[&str], index: usize) -> bool {
+    abandonment_phrases().iter().any(|phrase| {
+        phrase.iter().enumerate().all(|(offset, word)| {
+            tokens
+                .get(index + offset)
+                .is_some_and(|token| *token == *word)
+        })
+    })
+}
+
+fn is_clause_breaker(word: &str) -> bool {
+    matches!(
+        word,
+        "although"
+            | "am"
+            | "are"
+            | "be"
+            | "because"
+            | "been"
+            | "before"
+            | "being"
+            | "but"
+            | "continue"
+            | "continued"
+            | "continues"
+            | "did"
+            | "do"
+            | "does"
+            | "during"
+            | "get"
+            | "gets"
+            | "got"
+            | "had"
+            | "has"
+            | "have"
+            | "however"
+            | "if"
+            | "is"
+            | "leave"
+            | "leaves"
+            | "leaving"
+            | "need"
+            | "needed"
+            | "needs"
+            | "remain"
+            | "remained"
+            | "remains"
+            | "stay"
+            | "stayed"
+            | "stays"
+            | "still"
+            | "that"
+            | "these"
+            | "this"
+            | "those"
+            | "though"
+            | "until"
+            | "wait"
+            | "waited"
+            | "waits"
+            | "was"
+            | "were"
+            | "when"
+            | "where"
+            | "which"
+            | "while"
+            | "with"
+            | "without"
+    )
 }
 
 fn is_empty_helper_pickup(text: &str) -> bool {
