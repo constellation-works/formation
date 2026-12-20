@@ -3194,7 +3194,9 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
         .unwrap();
 
     home.sql(
-        "DROP TABLE group_import;
+        "DROP TABLE group_handoff_archive;
+         DROP TABLE group_handoff_draft;
+         DROP TABLE group_import;
          DROP TABLE group_mode;
          DROP TABLE group_duty_event;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
@@ -3344,7 +3346,9 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
         "uncertain"
     );
     home2.sql(
-        "DROP TABLE group_import;
+        "DROP TABLE group_handoff_archive;
+         DROP TABLE group_handoff_draft;
+         DROP TABLE group_import;
          DROP TABLE group_mode;
          DROP TABLE group_duty_event;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
