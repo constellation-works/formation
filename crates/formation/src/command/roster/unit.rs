@@ -21,6 +21,8 @@ pub(crate) struct Unit {
 enum Action {
     /// Add a repository platoon or reinforce a platoon with a feature squad (--cli-version 2).
     Add(Add),
+    /// Request, inspect or accept a platoon mode handoff (--cli-version 2).
+    Update(Update),
     /// List unit kind definitions, or deployed unit instances with --deployed.
     List(List),
     /// Explain a unit kind definition, or show a deployed unit instance under --cli-version 2.
@@ -202,8 +204,32 @@ struct Retire {
     json: bool,
 }
 
+#[derive(Args)]
+#[command(
+    after_help = "The colonel or general records external task and drain receipts. \
+    The bound receiving seat accepts the inspected revision. \
+    See docs/usage.md for the JSON format."
+)]
+struct Update {
+    /// Deployed platoon.
+    id: String,
+    /// Requested mode.
+    #[arg(long)]
+    mode: ModeArg,
+    /// Read an owner-verified inventory from stdin for this group revision.
+    #[arg(long, value_name = "REVISION", conflicts_with = "accept")]
+    receipt: Option<u64>,
+    /// Accept the recorded inventory as its receiving seat.
+    #[arg(long, value_name = "REVISION")]
+    accept: Option<u64>,
+    /// Print a JSON document.
+    #[arg(long)]
+    json: bool,
+}
+
 pub(crate) fn run(env: &Env, global: &GlobalOptions, args: Unit) -> ExitCode {
     match args.action {
+        Action::Update(args) => run_update(env, global, args),
         Action::Add(args) => run_add(env, global, args),
         Action::List(args) => run_list(env, global, args),
         Action::Show(args) => run_show(env, global, args),
@@ -403,4 +429,48 @@ fn parse_privates(raw: &[String]) -> Result<Vec<PrivateHelperSpec>, String> {
         });
     }
     Ok(specs)
+}
+
+fn run_update(env: &Env, global: &GlobalOptions, args: Update) -> ExitCode {
+    let mode = output::resolve_mode(args.json);
+    if global.cli_version != CliVersion::V2 {
+        return output::contract_usage_error(
+            "unsupported_cli_version_action",
+            "unit update requires --cli-version 2",
+            mode,
+        );
+    }
+    let target = match contract::resolve_target(
+        env,
+        global,
+        TargetInput {
+            room_flag: None,
+            room_pos: None,
+            require_explicit: false,
+            command_name: "unit update",
+            legacy_mail_conflict: false,
+            uses_env_default: true,
+            mode,
+        },
+    ) {
+        Ok(target) => target,
+        Err(code) => return code,
+    };
+    let env = env.clone().with_mail_options(target, None);
+
+    let command = |receipt| {
+        Command::UpdateUnit(roster::ModeRequest {
+            id: args.id,
+            mode: args.mode.into(),
+            receipt_revision: args.receipt,
+            accept: args.accept,
+            receipt,
+        })
+    };
+    if args.receipt.is_some() {
+        return super::input::run(&env, command, mode);
+    }
+    roster::exec(&env, command(Vec::new()), |result| {
+        output::roster_result(result, mode)
+    })
 }

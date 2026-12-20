@@ -702,6 +702,43 @@ impl GroupTx<'_> {
         unit::list_privates(self.conn, &self.record.id, squad_id)
     }
 
+    /// Read the most recent mode handoff inside this transaction.
+    pub fn mode_checkpoint(&self, unit: &str) -> Result<Option<String>, Error> {
+        self.conn
+            .query_row(
+                "SELECT checkpoint FROM group_mode WHERE group_id=?1 AND unit_id=?2 ORDER BY revision DESC LIMIT 1",
+                params![self.record.id.as_str(), unit],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(error::sql)
+    }
+
+    /// Append the checkpoint alongside group history and any resulting plan change.
+    pub fn save_mode_checkpoint(&self, unit: &str, value: &str) -> Result<(), Error> {
+        self.conn
+            .execute(
+                "INSERT INTO group_mode(group_id,unit_id,checkpoint,revision) VALUES (?1,?2,?3,?4)",
+                params![
+                    self.record.id.as_str(),
+                    unit,
+                    value,
+                    group::revision_to_sql(self.record.revision)?
+                ],
+            )
+            .map_err(error::sql)?;
+        Ok(())
+    }
+
+    /// Convert the staged squad to regular attack staffing in the handoff transaction.
+    pub fn activate_squad(&self, unit: &str) -> Result<(), Error> {
+        self.conn.execute(
+            "UPDATE group_unit SET temporary=0 WHERE group_id=?1 AND unit_id=?2 AND kind='squad' AND retired_at IS NULL",
+            params![self.record.id.as_str(),unit]
+        ).map_err(error::sql)?;
+        Ok(())
+    }
+
     /// Insert one deployed unit record inside this write transaction.
     pub fn insert_unit(&self, record: &NewGroupUnit<'_>) -> Result<(), Error> {
         unit::insert_unit(self.conn, &self.record.id, record)

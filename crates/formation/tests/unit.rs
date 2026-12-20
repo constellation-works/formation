@@ -1767,3 +1767,109 @@ fn reinforce_and_retire_preserve_artifact_original_author_and_touch_no_seat_fold
     assert_eq!(listed_dashboard["status"], "active");
     assert!(listed_dashboard["retired_at"].is_string());
 }
+
+#[test]
+fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
+    let home = Home::new();
+    home.open_plan("g-41", "mode-switch", PLAN);
+    home.ok_v2(
+        None,
+        &[
+            "unit",
+            "add",
+            "squad",
+            "docs",
+            "--parent",
+            "scribe",
+            "--scope",
+            "docs",
+            "--reason",
+            "backlog",
+            "--exit-condition",
+            "merged",
+            "--group",
+            "g-41",
+            "--json",
+        ],
+        b"",
+    );
+    home.join("g-41", "scribe-lt", "lt-session");
+    home.join("g-41", "scribe-sgt-1", "sgt-session");
+    for (mode, old, receiver, session) in [
+        ("attack", "defend", "scribe-sgt-1", "sgt-session"),
+        ("defend", "attack", "scribe-lt", "lt-session"),
+    ] {
+        let args = [
+            "unit", "update", "scribe", "--mode", mode, "--group", "g-41", "--json",
+        ];
+        let request = home.ok_v2(None, &args, b"");
+        assert_eq!(request["effective"], old);
+        let mut receipt = json!({
+            "attention_owner":"resident",
+            "attention_watch":"attention-receipt",
+            "ci_watch":"ci-receipt",
+            "receiver":receiver,
+            "admission_fence":format!("fence-{mode}"),
+            "drain_idle":true,
+            "tasks":[{
+                "id":"example-task",
+                "owner":if mode=="attack"{"worker"}else{"scribe-sgt-1"},
+                "running":true,
+                "worktree":"docs",
+                "holds":["operator"],
+                "candidate":{
+                    "branch":"fix","head":"abc","checks":"CI queued","next_action":"review"
+                }
+            }]
+        });
+        let submit = |state: &Value, input: &Value| {
+            let revision = state["revision"].to_string();
+            let mut cmd = args.to_vec();
+            cmd.extend(["--receipt", &revision]);
+            home.ok_v2(None, &cmd, &serde_json::to_vec(input).unwrap())
+        };
+        let blocked = submit(&request, &receipt);
+        assert_eq!(blocked["effective"], old);
+        assert_eq!(blocked["release_holds"], json!([]));
+        assert!(blocked["blockers"].as_array().unwrap().len() >= 2);
+        assert_eq!(home.ok_v2(None, &args, b""), blocked);
+        let revision = blocked["revision"].to_string();
+        let mut accept = args.to_vec();
+        accept.extend(["--accept", &revision]);
+        home.refused_v2(Some(session), &accept, b"", "mode_handoff");
+        receipt["attention_owner"] = json!("scribe-lt");
+        receipt["drain_idle"] = json!(false);
+        receipt["tasks"][0]["running"] = json!(false);
+        receipt["tasks"][0]["handoff"] = json!("owner-verified");
+        receipt["tasks"][0]["holds"] = json!(["operator", "reserved"]);
+        receipt["tasks"][0]["reservation"] = json!("reserved");
+        let mut retry = args.to_vec();
+        retry.extend(["--receipt", &revision]);
+        let mut replacement = receipt.clone();
+        replacement["tasks"][0]["candidate"]["head"] = json!("changed");
+        home.refused_v2(
+            None,
+            &retry,
+            &serde_json::to_vec(&replacement).unwrap(),
+            "mode_handoff",
+        );
+        assert_eq!(home.ok_v2(None, &args, b""), blocked);
+        let ready = submit(&blocked, &receipt);
+        assert_eq!(ready["effective"], old);
+        assert_eq!(ready["blockers"], json!([]));
+        home.refused_v2(Some(session), &accept, b"", "mode_handoff");
+        let rev = ready["revision"].to_string();
+        let mut current = args.to_vec();
+        current.extend(["--accept", &rev]);
+        home.refused_v2(None, &current, b"", "mode_handoff");
+        let done = home.ok_v2(Some(session), &current, b"");
+        assert_eq!(done["effective"], mode);
+        assert_eq!(done["accepted_by"], receiver);
+        assert_eq!(done["release_holds"], json!([format!("fence-{mode}")]));
+        assert_eq!(
+            done["inventory"]["tasks"][0]["candidate"],
+            receipt["tasks"][0]["candidate"]
+        );
+        assert_eq!(home.ok_v2(None, &args, b""), done);
+    }
+}

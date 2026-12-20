@@ -127,6 +127,7 @@ fn help_and_roster_output() {
         ("help/roster-list.txt", vec!["roster", "list", "--help"]),
         ("help/roster-close.txt", vec!["roster", "close", "--help"]),
         ("help/unit.txt", vec!["unit", "--help"]),
+        ("help/unit-update.txt", vec!["unit", "update", "--help"]),
         ("help/unit-add.txt", vec!["unit", "add", "--help"]),
         ("help/unit-list.txt", vec!["unit", "list", "--help"]),
         ("help/unit-show.txt", vec!["unit", "show", "--help"]),
@@ -440,6 +441,27 @@ fn unit_add_output() {
     let text = redact_timestamps(&text.replace(root.home().to_str().unwrap(), "<home>"));
     Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
         .check("output/unit-add.json", &text)
+        .unwrap();
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command.args([
+        "--cli-version",
+        "2",
+        "unit",
+        "update",
+        "orbit",
+        "--mode",
+        "defend",
+        "--group",
+        "g-23",
+        "--json",
+    ]);
+    let result = support::output_with_input(&mut command, root.path(), b"");
+    assert!(result.status.success(), "{result:?}");
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+        .check(
+            "output/unit-update.json",
+            &String::from_utf8(result.stdout).unwrap(),
+        )
         .unwrap();
 }
 

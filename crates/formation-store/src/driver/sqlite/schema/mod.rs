@@ -91,6 +91,7 @@ pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[
     home::PICKUP_ASSIGNMENT,
     home::PICKUP_REPLACE,
     duty::CREATE,
+    home::MODE,
 ];
 
 pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[

@@ -50,6 +50,7 @@ pub use staffing::{
     ApplyRequest, DutyPin, GroupChangeReport, GroupOpening, OpenRequest, OpeningOutcome,
     PlanApplication, StaffedSeat, Staffing, UpdateChange, UpdateRequest,
 };
+pub use unit::mode::{ModeRequest, ModeState};
 pub use unit::{
     AddUnitRequest, PrivateHelperSpec, RetireUnitRequest, UnitAddOutcome, UnitAddition,
     UnitManageKind, UnitPickupRecord, UnitPrivateSummary, UnitRetirement, UnitSeatSummary,
@@ -79,6 +80,8 @@ pub enum Command {
     ShowDeployedUnit(String),
     /// Add a repository platoon or reinforce a platoon with a feature squad (v2).
     AddUnit(AddUnitRequest),
+    /// Prepare or accept a platoon handoff.
+    UpdateUnit(ModeRequest),
     /// Permanently retire an active platoon or squad with confirmed pickup (v2).
     RetireUnit(RetireUnitRequest),
     /// Open a group from a platoon plan, or resume the group its opening attempt created.
@@ -133,6 +136,8 @@ pub enum Outcome {
     DeployedUnit(Box<DeployedUnit>),
     /// A repository platoon or feature squad added or replayed in a versioned group.
     UnitAdded(Box<UnitAddition>),
+    /// Durable mode checkpoint.
+    UnitUpdated(Box<ModeState>),
     /// A platoon or squad permanently retired with confirmed pickup.
     UnitRetired(Box<UnitRetirement>),
     /// A group opened or resumed from its opening attempt.
@@ -225,6 +230,7 @@ impl App for Roster {
             | Command::ListDeployedUnits
             | Command::ShowDeployedUnit(_)
             | Command::AddUnit(_)
+            | Command::UpdateUnit(_)
             | Command::RetireUnit(_)
             | Command::OpenGroup(_)
             | Command::ApplyGroupPlan(_)
@@ -255,6 +261,7 @@ impl App for Roster {
             | Command::ListDeployedUnits
             | Command::ShowDeployedUnit(_)
             | Command::AddUnit(_)
+            | Command::UpdateUnit(_)
             | Command::RetireUnit(_)
             | Command::OpenGroup(_)
             | Command::ApplyGroupPlan(_)
@@ -289,6 +296,9 @@ impl App for Roster {
             }
             Command::ShowDeployedUnit(name) => group::show_deployed_unit(ctx, &name)
                 .map(|unit| Outcome::DeployedUnit(Box::new(unit))),
+            Command::UpdateUnit(request) => {
+                unit::mode::update(ctx, request).map(|state| Outcome::UnitUpdated(Box::new(state)))
+            }
             Command::AddUnit(request) => {
                 unit::add(ctx, request).map(|added| Outcome::UnitAdded(Box::new(added)))
             }

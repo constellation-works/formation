@@ -6,6 +6,8 @@
 //! sergeant without allocating Formation seats, and preserve every durable artifact's original
 //! author and attribution.
 
+pub(super) mod mode;
+
 use cw_base::{Error, Kind};
 use formation_store::contract::roster::{
     GENERAL, PlanPrivate, PlanUnit, PlatoonMode, PlatoonPlan, Rank, UnitKind,
@@ -455,6 +457,14 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireUnitRequest) -> Result<UnitRe
             .into());
         }
 
+        mode::guard_pending(
+            &group,
+            target
+                .parent_id
+                .as_deref()
+                .filter(|_| target.kind == UnitKind::Squad)
+                .unwrap_or(&target.unit_id),
+        )?;
         verify_artifact_evidence(&group, &evidence)?;
 
         let (retiring_units, default_owner) = plan_retirement(&units, &target, group_id.as_str())?;
@@ -970,6 +980,27 @@ pub(super) fn sync_units_from_expanded(
         })
         .collect();
 
+    for existing in existing_units
+        .values()
+        .filter(|unit| unit.retired_at.is_none())
+    {
+        let proposed_unit = proposed
+            .units
+            .iter()
+            .find(|unit| unit.id == existing.unit_id);
+        if proposed_unit.is_none_or(|unit| {
+            unit.mode != existing.mode
+                || unit.commander_seat != existing.commander_seat
+                || unit.parent != existing.parent_id
+        }) {
+            let platoon = existing
+                .parent_id
+                .as_deref()
+                .filter(|_| existing.kind == UnitKind::Squad)
+                .unwrap_or(&existing.unit_id);
+            mode::guard_pending(group, platoon)?;
+        }
+    }
     // 1. Insert new units and update changed plan-owned fields on active units.
     for unit in &proposed.units {
         let repo = resolved_unit_repo(unit, &repo_by_unit);

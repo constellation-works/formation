@@ -4,6 +4,7 @@ Usage: formation unit [OPTIONS] <COMMAND>
 
 Commands:
   add     Add a repository platoon or reinforce a platoon with a feature squad (--cli-version 2)
+  update  Request, inspect or accept a platoon mode handoff (--cli-version 2)
   list    List unit kind definitions, or deployed unit instances with --deployed
   show    Explain a unit kind definition, or show a deployed unit instance under --cli-version 2
   retire  Permanently retire a platoon or squad with confirmed pickup (--cli-version 2)

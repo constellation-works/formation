@@ -143,3 +143,14 @@ fn write_retired(out: &mut impl Write, retired: &UnitRetirement) -> io::Result<(
     writeln!(out, "artifacts     original authors preserved")?;
     Ok(())
 }
+
+pub(super) fn mode_output(state: &formation_core::app::roster::ModeState, mode: Mode) -> ExitCode {
+    if mode == Mode::Json {
+        return json::write_json(&serde_json::json!(state));
+    }
+    stdout_result(writeln!(
+        io::stdout().lock(),
+        "{}",
+        serde_json::to_string_pretty(state).unwrap_or_default()
+    ))
+}

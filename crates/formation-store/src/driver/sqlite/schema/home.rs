@@ -595,3 +595,14 @@ pub(super) const PICKUP_REPLACE: cw_sqlite::Step = cw_sqlite::Step::sql(
        AND token IS NOT NULL
        AND expected_generation > 0;",
 );
+
+/// Group-scoped mode handoff history, including unreleased reservations.
+pub(super) const MODE: cw_sqlite::Step = cw_sqlite::Step::sql(
+    "CREATE TABLE group_mode(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        unit_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        checkpoint TEXT NOT NULL,
+        PRIMARY KEY (group_id, unit_id, revision)
+    );",
+);

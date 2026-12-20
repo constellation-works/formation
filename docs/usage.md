@@ -139,6 +139,55 @@ active room; with none active it refuses and says to pass `--room NAME|PATH`, wh
 destination with `--group`, `--room`, or trailing `ROOM`; `--from` remains the source. Selection affects the invocation and does not change
 the session binding, except that `mail join` intentionally binds its session.
 
+### Switching platoon modes
+
+The colonel or general requests a handoff with
+`formation --cli-version 2 unit update scribe --mode attack --group g-23 --json`.
+Repeat it to inspect the checkpoint. Keep the old owner in charge until acceptance.
+Coordinate with any standing resident. Have the external owner fence new pickups,
+verify the full task inventory and reserve the selected tasks against drain admission.
+Stage a disjoint receiving squad with `unit add squad` and bind its sergeant.
+The lieutenant stays bound and owns both attention and CI coverage.
+
+The colonel or general adds `--receipt <revision>` to the same command and supplies
+the verified inventory on stdin. For example, after a worker hands off a candidate:
+
+```json
+{
+  "attention_owner": "scribe-lt",
+  "attention_watch": "attention-read-42",
+  "ci_watch": "ci-read-42",
+  "receiver": "scribe-sgt-1",
+  "drain_idle": false,
+  "admission_fence": "transition-42",
+  "tasks": [{
+    "id": "docs",
+    "owner": "worker",
+    "worktree": "docs",
+    "running": false,
+    "handoff": "worker-finished-42",
+    "holds": ["operator", "docs-reservation"],
+    "reservation": "docs-reservation",
+    "candidate": {
+      "branch": "fix-docs", "head": "abc123", "checks": "CI pending",
+      "next_action": "verify CI and review the existing PR"
+    }
+  }]
+}
+```
+
+Use an empty task list only after verifying an empty scope. Omit `candidate`
+when absent. A running claim or missing handoff keeps the original owner.
+For `--mode defend`, use the lieutenant as receiver, reconcile squad obligations
+and report an idle drain to its operator. Include `helper_results` mapping each
+active private ID to its verified pickup summary. Refresh the receipt after a
+receiver or lieutenant replacement.
+Resubmit receipts at the current revision after resolving blockers.
+The receiving seat inspects the same command, then adds `--accept <revision>`
+for that inventory. Acceptance publishes the mode and retires outgoing squads
+on defense. Ask the external owner to release only the returned `release_holds`.
+Formation records owner attestations and never starts or resumes a drain.
+
 ## Local inbox
 
 Seats talk through a mailbox per room on your machine. **Hooks** (client steps that run between turns) deliver mail into each agent chat, so agents rarely read it by hand.
