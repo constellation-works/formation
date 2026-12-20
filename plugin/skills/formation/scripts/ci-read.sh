@@ -65,7 +65,9 @@ gh run list -R "$repo" --branch "$base" --limit 40 \
 
 # Pull requests: a check that failed on the current head and has stayed failed for the
 # grace period. A delivery run's own re-run settles a flake within minutes; one that is
-# still red after that waits for the sergeant. A new push changes the fingerprint.
+# still red after that waits for the sergeant. Only the newest rollup result per check
+# name/context counts, so a completed re-run can supersede an earlier failure. A new push
+# changes the fingerprint.
 # A conflict with the base is listed at once: nothing clears it by waiting. `mergeable`
 # is UNKNOWN while the forge is still computing it, and that is not a conflict.
 gh pr list -R "$repo" --state open --limit 100 \
@@ -74,13 +76,21 @@ gh pr list -R "$repo" --state open --limit 100 \
     def clean: gsub("[\u0000-\u001f\u007f-\u009f\u2028\u2029]"; " ");
     .[]
     | { n: .number, h: .headRefOid[0:9], b: (.baseRefName | clean), m: .mergeable,
-        f: [ .statusCheckRollup[]?
-             | select((.conclusion // .state) as $c
-                      | ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"] | index($c))
-             | select((((.completedAt // "") | if . == "" then null else . end) // .createdAt // ""
-                       | if . == "" then 0 else fromdateiso8601 end)
-                      < (now - $grace_seconds))
-             | (.name // .context | clean) ] }
+        f: ([ .statusCheckRollup[]?
+             | { check: (.name // .context | clean),
+                 result: (.conclusion // .state),
+                 timestamp: (((.completedAt // "") | if . == "" then null else . end) // .createdAt // ""
+                             | if . == "" then 0 else fromdateiso8601 end) }
+           ]
+           | sort_by(.check) | group_by(.check)
+           | map(max_by([.timestamp,
+                        (if (.result as $c
+                             | ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"] | index($c))
+                         then 1 else 0 end)])
+                | select(.result as $c
+                         | ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"] | index($c))
+                | select(.timestamp < (now - $grace_seconds))
+                | .check)) }
     | ( select(.f | length > 0)
         | "pr:\(.n):\(.h)\tci_red | medium | PR #\(.n) | \(.f | unique | join(", ") | .[0:100]) failed at \(.h) | gh pr checks \(.n) -R \($repo)" ),
       ( select(.m == "CONFLICTING")

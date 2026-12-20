@@ -33,18 +33,21 @@ CI_READ_FIXTURE=$(jq -cn '
         {context: "old-status", state: "ERROR", createdAt: $old},
         {name: "recent-check", conclusion: "FAILURE", completedAt: $recent},
         {name: "old-check", conclusion: "TIMED_OUT", completedAt: $old},
+        {name: "other-old-check", conclusion: "FAILURE", completedAt: $old},
+        {name: "superseded-check", conclusion: "FAILURE", completedAt: $old},
+        {name: "superseded-check", conclusion: "SUCCESS", completedAt: $recent},
         {name: "successful-check", conclusion: "SUCCESS", completedAt: $old}
       ]}]')
 
 reader="$root/plugin/skills/formation/scripts/ci-read.sh"
 default_output=$(bash "$reader" example/repo main)
-expected=$'pr:1:abcdef012\tci_red | medium | PR #1 | old-check, old-status failed at abcdef012 | gh pr checks 1 -R example/repo'
+expected=$'pr:1:abcdef012\tci_red | medium | PR #1 | old-check, old-status, other-old-check failed at abcdef012 | gh pr checks 1 -R example/repo'
 if [[ "$default_output" != "$expected" ]]; then
   printf 'default grace: expected %q, got %q\n' "$expected" "$default_output" >&2
   exit 1
 fi
 short_output=$(bash "$reader" example/repo main 1)
-expected=$'pr:1:abcdef012\tci_red | medium | PR #1 | old-check, old-status, recent-check, recent-status failed at abcdef012 | gh pr checks 1 -R example/repo'
+expected=$'pr:1:abcdef012\tci_red | medium | PR #1 | old-check, old-status, other-old-check, recent-check, recent-status failed at abcdef012 | gh pr checks 1 -R example/repo'
 if [[ "$short_output" != "$expected" ]]; then
   printf 'one-minute grace: expected %q, got %q\n' "$expected" "$short_output" >&2
   exit 1
@@ -106,4 +109,23 @@ if [[ "$controls_output" != "$expected" ]]; then
   printf 'control characters in names: expected %q, got %q\n' "$expected" "$controls_output" >&2
   exit 1
 fi
-printf '%s\n' 'ci-read grace, repository, active-workflow and control-character regressions passed'
+# Conflicts are immediate and independent of check rollup results.
+CI_READ_RUNS='[]'
+CI_READ_WORKFLOWS='{"total_count":0,"workflows":[]}'
+CI_READ_FIXTURE='[{"number":3,"headRefOid":"fedcba987654","baseRefName":"main","mergeable":"CONFLICTING","statusCheckRollup":[]}]'
+conflict_output=$(bash "$reader" example/repo main)
+expected=$'conflict:3:fedcba987\tpr_conflict | medium | PR #3 | conflicts with main at fedcba987 | gh pr view 3 -R example/repo --json mergeable,headRefName,baseRefName'
+if [[ "$conflict_output" != "$expected" ]]; then
+  printf 'conflict: expected %q, got %q\n' "$expected" "$conflict_output" >&2
+  exit 1
+fi
+# Malformed forge output must still fail the read instead of looking clean.
+CI_READ_FIXTURE='['
+status=0
+malformed_output=$(bash "$reader" example/repo main 2>"$scratch/stderr") || status=$?
+if [[ "$status" -eq 0 || -n "$malformed_output" || ! -s "$scratch/stderr" ]]; then
+  printf 'malformed PR output: expected nonzero status, empty stdout and nonempty stderr, got status %s and stdout %q\n' \
+    "$status" "$malformed_output" >&2
+  exit 1
+fi
+printf '%s\n' 'ci-read grace, supersession, conflict, malformed-output, repository, active-workflow and control-character regressions passed'
