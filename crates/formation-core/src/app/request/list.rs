@@ -1,26 +1,45 @@
-//! The room's request list: filtered, blocking requests first, each with its asker's chief.
+//! The room/group request list: filtered, blocking requests first, each with its division chief.
 
 use cw_base::Error;
-use formation_store::Snapshot;
+use formation_store::contract::Request;
+use formation_store::{GroupSnapshot, RosterSeat, Snapshot};
 
 use super::{Filter, Listed, Listing, rule};
+use crate::app::roster::catalog::GroupVersion;
 
 const CHIEF: &str = "chief";
 
-/// Read the requests that match `filter`.
-///
-/// Blocking requests come first, each group newest first. `by_chief` is set when the roster
-/// has more than one chief: only then does a request's chief tell a reader anything.
-pub(super) fn read(snapshot: &Snapshot, mut filter: Filter) -> Result<Listing, Error> {
-    let chief = filter.chief.take();
+/// Read the requests that match `filter` from a legacy room snapshot.
+pub(super) fn read(snapshot: &Snapshot, filter: Filter) -> Result<Listing, Error> {
+    let version = GroupVersion::from_store_format(&snapshot.group().store_format()?);
     let roster = crate::app::grant::require_roster_snapshot(snapshot)?;
+    let requests = super::list_snapshot(snapshot)?;
+    build_listing(version, &roster, requests, filter)
+}
+
+/// Read the requests that match `filter` from a versioned group snapshot.
+pub(super) fn read_group(snapshot: &GroupSnapshot<'_>, filter: Filter) -> Result<Listing, Error> {
+    let version = GroupVersion::from_format(snapshot.record().format_version);
+    let roster = crate::app::grant::require_roster_group_snapshot(snapshot)?;
+    let requests = snapshot.requests().list()?;
+    build_listing(version, &roster, requests, filter)
+}
+
+fn build_listing(
+    version: GroupVersion,
+    roster: &[RosterSeat],
+    requests: Vec<Request>,
+    mut filter: Filter,
+) -> Result<Listing, Error> {
+    let chief = filter.chief.take();
     let filter = rule::ListFilter::parse(filter)?;
-    let by_chief = roster.iter().filter(|seat| seat.role == CHIEF).count() > 1;
-    let mut rows: Vec<Listed> = super::list_snapshot(snapshot)?
+    let by_chief =
+        !version.is_platoon() && roster.iter().filter(|seat| seat.role == CHIEF).count() > 1;
+    let mut rows: Vec<Listed> = requests
         .into_iter()
-        .filter(|request| filter.matches(request))
+        .filter(|request| filter.matches_for(version, request))
         .map(|request| {
-            let chief = rule::chief_of(&request.asker, &roster);
+            let chief = rule::commander_of(version, &request.asker, roster);
             Listed { request, chief }
         })
         .filter(|row| {

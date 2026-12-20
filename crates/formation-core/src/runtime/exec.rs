@@ -4,7 +4,7 @@ use cw_base::Error;
 
 use super::Ctx;
 use super::audit::{AuditAction, AuditGuard};
-use crate::composition::{Caller, HookContext, JoinContext};
+use crate::composition::{Caller, HookContext, JoinContext, TargetContext};
 use crate::{Env, composition};
 
 /// Group/room target access required by an app command.
@@ -60,6 +60,7 @@ pub(crate) fn exec<A: App, R>(
         return finish(Err(error));
     }
     let mut mail = None;
+    let mut home_group = None;
     let mut home_join = None;
     let mut home_hook = None;
     let resolved = match A::room_access(&cmd) {
@@ -68,15 +69,22 @@ pub(crate) fn exec<A: App, R>(
             JoinContext::Legacy(context) => mail = Some(context),
             JoinContext::Home(context) => home_join = Some(context),
         }),
-        RoomAccess::Member => composition::compose_existing(env, true).map(|context| {
-            mail = Some(context);
+        RoomAccess::Member => composition::compose_existing(env, true).map(|target| match target {
+            TargetContext::Legacy(context) => mail = Some(context),
+            TargetContext::Home(context) => home_group = Some(context),
         }),
-        RoomAccess::OptionalSeat => composition::compose_optional_seat(env).map(|context| {
-            mail = Some(context);
-        }),
-        RoomAccess::OptionalMember => composition::compose_optional_member(env).map(|context| {
-            mail = Some(context);
-        }),
+        RoomAccess::OptionalSeat => {
+            composition::compose_optional_seat(env).map(|target| match target {
+                TargetContext::Legacy(context) => mail = Some(context),
+                TargetContext::Home(context) => home_group = Some(context),
+            })
+        }
+        RoomAccess::OptionalMember => {
+            composition::compose_optional_member(env).map(|target| match target {
+                TargetContext::Legacy(context) => mail = Some(context),
+                TargetContext::Home(context) => home_group = Some(context),
+            })
+        }
         RoomAccess::Hook(session) => {
             composition::compose_hook(env, session).map(|hook| match hook {
                 Some(HookContext::Legacy(context)) => mail = Some(context),
@@ -91,6 +99,7 @@ pub(crate) fn exec<A: App, R>(
     let ctx = Ctx {
         env,
         mail,
+        home_group,
         home_join,
         home_hook,
         actor: env.actor.as_deref(),
@@ -105,6 +114,13 @@ pub(crate) fn exec<A: App, R>(
             A::audit(&cmd)
         };
         action.map(|action| AuditGuard::new(&mail.store, action, &ctx))
+    } else if let Some(group) = ctx.home_group.as_ref() {
+        let action = if matches!(group.caller, Caller::Admiral) {
+            A::admiral_audit(&cmd)
+        } else {
+            A::audit(&cmd)
+        };
+        action.map(|action| AuditGuard::new_home(&group.home, &group.group, action, &ctx))
     } else if let Some(joined) = ctx.home_join.as_ref() {
         A::audit(&cmd).map(|action| AuditGuard::new_home(&joined.home, &joined.group, action, &ctx))
     } else {

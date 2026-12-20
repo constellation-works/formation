@@ -279,7 +279,8 @@ pub(super) fn verify_active_grant_for_actor(
 fn house_classes(conn: &Connection, group_id: &GroupId) -> Result<Vec<HouseClass>, Error> {
     let mut stmt = conn
         .prepare(
-            "SELECT name, covers, CASE WHEN holder = 'admiral' THEN holder ELSE 'nobody' END,
+            "SELECT name, covers,
+                    CASE WHEN holder IN ('admiral', 'general') THEN holder ELSE 'nobody' END,
                     note
                FROM group_house_catalog
               WHERE group_id = ?1

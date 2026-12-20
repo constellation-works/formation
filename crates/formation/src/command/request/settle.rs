@@ -21,7 +21,7 @@ pub(super) struct Settle {
     #[arg(long, value_name = "TEXT")]
     note: Option<String>,
     /// Record the admiral's chat answer from a joined seat.
-    #[arg(long, requires = "source")]
+    #[arg(long, alias = "general", requires = "source")]
     admiral: bool,
     /// Where the admiral gave the answer (required with --admiral).
     #[arg(long, requires = "admiral", value_name = "TEXT")]

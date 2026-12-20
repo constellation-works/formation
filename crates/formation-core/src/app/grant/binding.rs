@@ -1,13 +1,14 @@
 //! Pure rule binding evaluation, filtering, one-line formatting and seat size checks.
 
+use formation_store::RosterSeat;
 use formation_store::contract::{RuleLifetime, RuleOrigin, RuleRecord, rfc3339};
-use formation_store::{Role, RosterSeat};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
 
 use super::house::RuleEntry;
 use super::rule::ALL_WORKSPACES;
+use crate::app::roster::catalog::GroupVersion;
 
 /// Maximum rules per seat before `house load` warns (design §4, STD-08 §R1).
 pub const MAX_SEAT_RULES: usize = 32;
@@ -330,6 +331,7 @@ pub(super) fn filter_room_rules(
         .collect()
 }
 
+#[cfg(test)]
 pub(super) fn seat_rules(
     seat: &RosterSeat,
     records: &[RuleRecord],
@@ -337,7 +339,25 @@ pub(super) fn seat_rules(
     about: Option<&str>,
     retired: bool,
 ) -> SeatRuleList {
-    let resolved = resolve_seat(seat, records, workspace, about, retired);
+    seat_rules_for(
+        GroupVersion::Legacy,
+        seat,
+        records,
+        workspace,
+        about,
+        retired,
+    )
+}
+
+pub(super) fn seat_rules_for(
+    version: GroupVersion,
+    seat: &RosterSeat,
+    records: &[RuleRecord],
+    workspace: Option<&str>,
+    about: Option<&str>,
+    retired: bool,
+) -> SeatRuleList {
+    let resolved = resolve_seat(version, seat, records, workspace, about, retired);
     SeatRuleList {
         seat: seat.name.clone(),
         role: seat.role.clone(),
@@ -372,13 +392,22 @@ pub(super) fn unstaffed_workspaces(roster: &[RosterSeat], rules: &[RuleEntry]) -
     missing.into_iter().collect()
 }
 
+#[cfg(test)]
 pub(super) fn seat_size_warnings(
+    roster: &[RosterSeat],
+    active_rules: &[RuleRecord],
+) -> Vec<RuleListWarning> {
+    seat_size_warnings_for(GroupVersion::Legacy, roster, active_rules)
+}
+
+pub(super) fn seat_size_warnings_for(
+    version: GroupVersion,
     roster: &[RosterSeat],
     active_rules: &[RuleRecord],
 ) -> Vec<RuleListWarning> {
     let mut warnings = Vec::new();
     for seat in roster {
-        let resolved = resolve_seat(seat, active_rules, None, None, false);
+        let resolved = resolve_seat(version, seat, active_rules, None, None, false);
         let (rules, bytes) = measure_resolved_seat(&resolved);
         if rules > MAX_SEAT_RULES || bytes > MAX_SEAT_BYTES {
             warnings.push(RuleListWarning {
@@ -392,6 +421,7 @@ pub(super) fn seat_size_warnings(
 }
 
 fn resolve_seat<'a>(
+    version: GroupVersion,
     seat: &RosterSeat,
     records: &'a [RuleRecord],
     workspace: Option<&str>,
@@ -400,7 +430,7 @@ fn resolve_seat<'a>(
 ) -> ResolvedSeat<'a> {
     let seat_workspaces = seat.assigned_workspaces();
     if !seat_workspaces.is_empty() {
-        let candidates = unit_seat_candidates(seat, &seat_workspaces, records, workspace);
+        let candidates = unit_seat_candidates(version, seat, &seat_workspaces, records, workspace);
         let resolved = resolve(candidates, retired);
         return ResolvedSeat {
             rules: filter_about(&resolved, about),
@@ -413,14 +443,15 @@ fn resolve_seat<'a>(
             ALL_WORKSPACES => records
                 .iter()
                 .filter(|record| {
-                    target_matches(&record.to, seat)
+                    target_matches(version, &record.to, seat)
                         && record.workspaces.iter().any(|item| item == ALL_WORKSPACES)
                 })
                 .collect(),
             _ => records
                 .iter()
                 .filter(|record| {
-                    target_matches(&record.to, seat) && workspace_matches(&record.workspaces, ws)
+                    target_matches(version, &record.to, seat)
+                        && workspace_matches(&record.workspaces, ws)
                 })
                 .collect(),
         };
@@ -431,10 +462,11 @@ fn resolve_seat<'a>(
         };
     }
 
-    resolve_cross_room_unfiltered(seat, records, about, retired)
+    resolve_cross_room_unfiltered(version, seat, records, about, retired)
 }
 
 fn unit_seat_candidates<'a>(
+    version: GroupVersion,
     seat: &RosterSeat,
     seat_workspaces: &[String],
     records: &'a [RuleRecord],
@@ -448,31 +480,34 @@ fn unit_seat_candidates<'a>(
     match workspace {
         None => records
             .iter()
-            .filter(|record| target_matches(&record.to, seat) && covers_seat(record))
+            .filter(|record| target_matches(version, &record.to, seat) && covers_seat(record))
             .collect(),
         Some(ALL_WORKSPACES) => records
             .iter()
             .filter(|record| {
-                target_matches(&record.to, seat)
+                target_matches(version, &record.to, seat)
                     && record.workspaces.iter().any(|ws| ws == ALL_WORKSPACES)
             })
             .collect(),
         Some(ws) if seat_workspaces.iter().any(|seat_ws| seat_ws == ws) => records
             .iter()
             .filter(|record| {
-                target_matches(&record.to, seat) && workspace_matches(&record.workspaces, ws)
+                target_matches(version, &record.to, seat)
+                    && workspace_matches(&record.workspaces, ws)
             })
             .collect(),
         Some(ws) => records
             .iter()
             .filter(|record| {
-                explicit_seat_target(&record.to, seat) && workspace_matches(&record.workspaces, ws)
+                explicit_seat_target(version, &record.to, seat)
+                    && workspace_matches(&record.workspaces, ws)
             })
             .collect(),
     }
 }
 
 fn resolve_cross_room_unfiltered<'a>(
+    version: GroupVersion,
     seat: &RosterSeat,
     records: &'a [RuleRecord],
     about: Option<&str>,
@@ -481,7 +516,7 @@ fn resolve_cross_room_unfiltered<'a>(
     let mut global_candidates = Vec::new();
     let mut grouped: BTreeMap<&str, Vec<&RuleRecord>> = BTreeMap::new();
     for record in records {
-        if !target_matches(&record.to, seat) {
+        if !target_matches(version, &record.to, seat) {
             continue;
         }
         if record.workspaces.iter().any(|ws| ws == ALL_WORKSPACES) {
@@ -594,17 +629,17 @@ fn measure_resolved_seat(resolved: &ResolvedSeat<'_>) -> (usize, usize) {
     (unique.len(), bytes.0)
 }
 
-fn target_matches(targets: &[String], seat: &RosterSeat) -> bool {
+fn target_matches(version: GroupVersion, targets: &[String], seat: &RosterSeat) -> bool {
     targets.iter().any(|target| {
         target == ALL_WORKSPACES
-            || (Role::from_wire(target).is_some() && target == &seat.role)
-            || (Role::from_wire(target).is_none() && target == &seat.name)
+            || (version.is_seated_rank(target) && target == &seat.role)
+            || (!version.is_seated_rank(target) && target == &seat.name)
     })
 }
 
-fn explicit_seat_target(targets: &[String], seat: &RosterSeat) -> bool {
+fn explicit_seat_target(version: GroupVersion, targets: &[String], seat: &RosterSeat) -> bool {
     targets.iter().any(|target| {
-        target != ALL_WORKSPACES && Role::from_wire(target).is_none() && target == &seat.name
+        target != ALL_WORKSPACES && !version.is_seated_rank(target) && target == &seat.name
     })
 }
 

@@ -18,3 +18,16 @@
 | sentry | `chief` | `chief` | `chief` |
 | specialist | none | refused `request_parent_required` | refused `request_parent_required` |
 | specialist | `chief` | `chief` | `chief` |
+| colonel (v2) | none | `general` | `general` |
+| colonel (v2) | `general` | `general` | `general` |
+| major (v2) | none | `colonel` | refused `request_parent_required` |
+| major (v2) | `colonel` | `colonel` | `colonel` |
+| captain (v2) | none | `colonel` | refused `request_parent_required` |
+| captain (v2) | `colonel` | `colonel` | `colonel` |
+| lieutenant (v2) | none | refused `request_parent_required` | refused `request_parent_required` |
+| lieutenant (v2) | `captain` | `captain` | `captain` |
+| lieutenant (v2) | `colonel` | `colonel` | `colonel` |
+| sergeant (v2) | none | refused `request_parent_required` | refused `request_parent_required` |
+| sergeant (v2) | `lieutenant` | `lieutenant` | `lieutenant` |
+| sergeant (v2) | `colonel` | refused `request_parent_invalid` | refused `request_parent_invalid` |
+| private (v2) | `sergeant` | refused `private_no_seat` | refused `private_no_seat` |

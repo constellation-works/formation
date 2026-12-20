@@ -2,6 +2,9 @@
 
 use formation_store::Role;
 use formation_store::contract::HouseClass;
+use formation_store::contract::roster::{GENERAL, Rank};
+
+use crate::app::roster::catalog::GroupVersion;
 
 /// Built-in authority classes in canonical scope order.
 pub const CATALOG: &[ClassSpec<'static>] = &[
@@ -109,24 +112,49 @@ pub enum DefaultHolder {
 }
 
 impl DefaultHolder {
-    /// Human-readable description of the default holder for diagnostics.
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::SergeantOrCaptain => "sergeant (or captain where none)",
-            Self::Role(role) => role.as_str(),
-            Self::Admiral => "admiral",
-            Self::Nobody => "nobody",
-        }
-    }
-}
-
-impl DefaultHolder {
-    /// Parse a house file's holder token: `admiral`, `nobody` or a rank name.
+    /// Parse a house file's holder token: `admiral`, `nobody` or a legacy rank name.
     pub fn from_wire(value: &str) -> Option<Self> {
         match value {
             "admiral" => Some(Self::Admiral),
             "nobody" => Some(Self::Nobody),
             _ => Role::from_wire(value).map(Self::Role),
+        }
+    }
+
+    /// Parse a house file's holder token under `version` (also accepting `general` as operator
+    /// in platoon command and distinguishing rank tokens for `standing_grant_removed`).
+    pub(crate) fn from_wire_for(value: &str, version: GroupVersion) -> Option<Self> {
+        match version {
+            GroupVersion::Legacy => Self::from_wire(value),
+            GroupVersion::Platoon => match value {
+                "general" | "admiral" => Some(Self::Admiral),
+                "nobody" => Some(Self::Nobody),
+                _ => Rank::from_wire(value)
+                    .map(|_| Self::Role(Role::Chief))
+                    .or_else(|| Role::from_wire(value).map(Self::Role)),
+            },
+        }
+    }
+
+    /// Human-readable description of the default holder for diagnostics.
+    pub fn label(&self) -> &'static str {
+        self.label_for(GroupVersion::Legacy)
+    }
+
+    /// Human-readable description of the default holder for `version`.
+    pub(crate) fn label_for(&self, version: GroupVersion) -> &'static str {
+        match (version, self) {
+            (GroupVersion::Legacy, Self::SergeantOrCaptain) => "sergeant (or captain where none)",
+            (GroupVersion::Platoon, Self::SergeantOrCaptain) => {
+                "sergeant (or lieutenant where none)"
+            }
+            (GroupVersion::Legacy, Self::Role(role)) => role.as_str(),
+            (GroupVersion::Platoon, Self::Role(Role::Captain)) => Rank::Lieutenant.as_str(),
+            (GroupVersion::Platoon, Self::Role(Role::Chief)) => Rank::Colonel.as_str(),
+            (GroupVersion::Platoon, Self::Role(role)) => role.as_str(),
+            (GroupVersion::Legacy, Self::Admiral) => "admiral",
+            (GroupVersion::Platoon, Self::Admiral) => GENERAL,
+            (_, Self::Nobody) => "nobody",
         }
     }
 }
@@ -152,7 +180,11 @@ pub fn with_house(house: &[HouseClass]) -> Vec<ClassSpec<'_>> {
     classes.extend(house.iter().map(|class| ClassSpec {
         name: &class.name,
         covers: &class.covers,
-        default_holder: DefaultHolder::from_wire(&class.holder).unwrap_or(DefaultHolder::Admiral),
+        default_holder: match class.holder.as_str() {
+            "admiral" | GENERAL => DefaultHolder::Admiral,
+            "nobody" => DefaultHolder::Nobody,
+            other => DefaultHolder::from_wire(other).unwrap_or(DefaultHolder::Admiral),
+        },
         grantable: true,
         note: class.note.as_deref(),
     }));

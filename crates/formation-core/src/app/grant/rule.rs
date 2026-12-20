@@ -1,14 +1,16 @@
 //! Pure validation, precedence evaluation and notification formatting for grants.
 
 use cw_base::{Error, Kind};
+use formation_store::contract::roster::Rank;
 use formation_store::contract::{
-    ADMIRAL, GrantEffect, GrantLifetime, GrantOrigin, GrantRecord, GrantTargetKind,
+    ADMIRAL, GENERAL, GrantEffect, GrantLifetime, GrantOrigin, GrantRecord, GrantTargetKind,
     bounded_identifier,
 };
 use formation_store::{Role, RosterSeat};
 use std::collections::BTreeSet;
 
 use super::catalog::{ClassSpec, DefaultHolder, names_list};
+use crate::app::roster::catalog::GroupVersion;
 use crate::app::roster::chain;
 
 /// Wildcard workspace matching every workspace in the room.
@@ -106,7 +108,8 @@ pub(super) fn refused(code: &'static str, message: impl Into<String>) -> Error {
     Error::new(Kind::Refused, code, Refusal(message.into()))
 }
 
-pub(super) fn validate_class_for_mutation<'a>(
+pub(super) fn validate_class_for_mutation_for<'a>(
+    version: GroupVersion,
     class: &str,
     catalog: &'a [ClassSpec<'a>],
 ) -> Result<&'a ClassSpec<'a>, Error> {
@@ -120,9 +123,10 @@ pub(super) fn validate_class_for_mutation<'a>(
         ));
     };
     if !spec.grantable {
+        let operator = version.operator();
         return Err(refused(
             "class_not_grantable",
-            format!("class `{class}` stays with the admiral and can never be granted"),
+            format!("class `{class}` stays with the {operator} and can never be granted"),
         ));
     }
     Ok(spec)
@@ -206,13 +210,20 @@ pub(super) fn validate_lifetime(lifetime: &str) -> Result<GrantLifetime, Error> 
     }
 }
 
-pub(super) fn resolve_source(source: Option<&str>, admiral: bool) -> Result<&str, Error> {
+pub(super) fn resolve_source_for(
+    version: GroupVersion,
+    source: Option<&str>,
+    operator: bool,
+) -> Result<&str, Error> {
     match source {
         Some(value) => validate_source(value),
-        None if admiral => Ok(ADMIRAL),
+        None if operator => Ok(version.operator()),
         None => Err(refused(
             "source_required",
-            "`--source` must name where the admiral gave this direction",
+            format!(
+                "`--source` must name where the {} gave this direction",
+                version.operator()
+            ),
         )),
     }
 }
@@ -251,7 +262,8 @@ pub(super) fn validate_limit(limit: Option<&str>) -> Result<Option<&str>, Error>
     Ok(Some(trimmed))
 }
 
-pub(super) fn resolve_holder(
+pub(super) fn resolve_holder_for(
+    version: GroupVersion,
     to: &str,
     roster: &[RosterSeat],
 ) -> Result<(GrantTargetKind, String), Error> {
@@ -259,6 +271,34 @@ pub(super) fn resolve_holder(
         return Err(refused(
             "unknown_seat",
             format!("invalid holder `{to}`; name a rank or a seat in the applied roster"),
+        ));
+    }
+    if version.is_platoon() {
+        if to == Rank::Private.as_str() {
+            return Err(private_no_seat());
+        }
+        if matches!(to, ADMIRAL | GENERAL) {
+            return Err(refused(
+                "unknown_seat",
+                format!(
+                    "`{to}` is reserved and can never be a rank or a seat; name a seated rank \
+                     (colonel, major, captain, lieutenant, sergeant) or a seat in the applied \
+                     roster"
+                ),
+            ));
+        }
+        if version.is_seated_rank(to) {
+            return Ok((GrantTargetKind::Rank, to.to_owned()));
+        }
+        if let Some(seat) = roster.iter().find(|seat| seat.name == to) {
+            if seat.role == Rank::Private.as_str() {
+                return Err(private_no_seat());
+            }
+            return Ok((GrantTargetKind::Seat, to.to_owned()));
+        }
+        return Err(refused(
+            "unknown_seat",
+            format!("`{to}` is neither a known rank nor a seat in the applied roster"),
         ));
     }
     if let Some(role) = Role::from_wire(to) {
@@ -273,6 +313,13 @@ pub(super) fn resolve_holder(
     ))
 }
 
+pub(super) fn private_no_seat() -> Error {
+    refused(
+        "private_no_seat",
+        "private subagents hold no Formation seat, mailbox, grant or independent assignment",
+    )
+}
+
 pub(super) fn is_self_entered(grant: &GrantRecord, roster: &[RosterSeat]) -> bool {
     if grant.effect != GrantEffect::Grant || grant.origin == GrantOrigin::HouseFile {
         return false;
@@ -280,7 +327,7 @@ pub(super) fn is_self_entered(grant: &GrantRecord, roster: &[RosterSeat]) -> boo
     let Some(entered_by) = grant.entered_by.as_deref() else {
         return false;
     };
-    if entered_by == ADMIRAL {
+    if matches!(entered_by, ADMIRAL | GENERAL) {
         return false;
     }
     match grant.target_kind {
@@ -292,36 +339,73 @@ pub(super) fn is_self_entered(grant: &GrantRecord, roster: &[RosterSeat]) -> boo
     }
 }
 
-/// Resolve where a seat's authority reaches.
+/// Resolve where a seat's authority reaches under `version`.
 ///
-/// A room's only chief serves the whole room, so its roster workspace (where it happens to sit)
-/// never narrows what its rank holds. With several chiefs each reaches the workspaces of the
-/// seats whose `reports_to` chain leads to it; a literal `all` workspace is never part of it.
-pub(super) fn reach<'a>(seat: &'a RosterSeat, roster: &'a [RosterSeat]) -> Reach<'a> {
-    if seat.role != Role::Chief.as_str() {
-        let assigned = assigned_workspaces(seat);
-        return if assigned.is_empty() {
-            Reach::Room
-        } else {
-            Reach::Workspaces(assigned)
-        };
+/// In legacy rooms a room's only chief serves the whole room while multi-chief rooms confine each
+/// chief to its division. In platoon command the sole colonel serves the whole group, each
+/// company captain is confined to the workspaces of platoons currently reporting to it (so moving
+/// a platoon out immediately drops that platoon from the former parent's reach), lieutenants and
+/// sergeants are confined to their assigned platoon workspaces, and privates reach nothing.
+pub(super) fn reach_for<'a>(
+    version: GroupVersion,
+    seat: &'a RosterSeat,
+    roster: &'a [RosterSeat],
+) -> Reach<'a> {
+    match version {
+        GroupVersion::Legacy => {
+            if seat.role != Role::Chief.as_str() {
+                let assigned = assigned_workspaces(seat);
+                return if assigned.is_empty() {
+                    Reach::Room
+                } else {
+                    Reach::Workspaces(assigned)
+                };
+            }
+            let chiefs = roster
+                .iter()
+                .filter(|other| other.role == Role::Chief.as_str())
+                .count();
+            if chiefs <= 1 {
+                return Reach::Room;
+            }
+            Reach::Division(subordinate_workspaces(seat, roster))
+        }
+        GroupVersion::Platoon => match seat.role.as_str() {
+            "colonel" => {
+                let colonels = roster
+                    .iter()
+                    .filter(|other| other.role == Rank::Colonel.as_str())
+                    .count();
+                if colonels <= 1 {
+                    Reach::Room
+                } else {
+                    Reach::Division(subordinate_workspaces(seat, roster))
+                }
+            }
+            "captain" => Reach::Division(subordinate_workspaces(seat, roster)),
+            "lieutenant" | "sergeant" => Reach::Workspaces(assigned_workspaces(seat)),
+            "major" => {
+                let assigned = assigned_workspaces(seat);
+                if assigned.is_empty() {
+                    Reach::Room
+                } else {
+                    Reach::Workspaces(assigned)
+                }
+            }
+            _ => Reach::Division(BTreeSet::new()),
+        },
     }
-    let chiefs = roster
-        .iter()
-        .filter(|other| other.role == Role::Chief.as_str())
-        .count();
-    if chiefs <= 1 {
-        return Reach::Room;
-    }
-    let staffed = roster
+}
+
+fn subordinate_workspaces<'a>(seat: &'a RosterSeat, roster: &'a [RosterSeat]) -> BTreeSet<&'a str> {
+    roster
         .iter()
         .filter(|other| {
             other.name != seat.name && chain(roster, other).any(|name| name == seat.name)
         })
         .flat_map(assigned_workspaces)
         .filter(|workspace| *workspace != ALL_WORKSPACES)
-        .collect();
-    Reach::Division(staffed)
+        .collect()
 }
 
 /// The workspaces `seat` is assigned, borrowed: the set `RosterSeat::assigned_workspaces`
@@ -330,13 +414,33 @@ fn assigned_workspaces(seat: &RosterSeat) -> BTreeSet<&str> {
     seat.assigned_workspace_names().collect()
 }
 
+#[cfg(test)]
 pub(super) fn effective_for_seat(
     seat: &RosterSeat,
     roster: &[RosterSeat],
     grants: &[GrantRecord],
     catalog: &[ClassSpec<'_>],
 ) -> EffectiveSeat {
-    let reach = reach(seat, roster);
+    effective_for_seat_for(GroupVersion::Legacy, seat, roster, grants, catalog)
+}
+
+pub(super) fn effective_for_seat_for(
+    version: GroupVersion,
+    seat: &RosterSeat,
+    roster: &[RosterSeat],
+    grants: &[GrantRecord],
+    catalog: &[ClassSpec<'_>],
+) -> EffectiveSeat {
+    if version.is_platoon() && seat.role == Rank::Private.as_str() {
+        return EffectiveSeat {
+            seat: seat.name.clone(),
+            role: seat.role.clone(),
+            workspace: seat.workspace.clone(),
+            settles: Vec::new(),
+            withheld: Vec::new(),
+        };
+    }
+    let reach = reach_for(version, seat, roster);
     let base_workspaces: Vec<&str> = match &reach {
         Reach::Room => vec![ALL_WORKSPACES],
         Reach::Workspaces(own) => own.iter().copied().collect(),
@@ -367,9 +471,12 @@ pub(super) fn effective_for_seat(
                 continue;
             }
             let applies_extra = match grant.target_kind {
-                GrantTargetKind::Seat => grant.target == seat.name,
+                GrantTargetKind::Seat => {
+                    !matches!(reach, Reach::Division(_)) && grant.target == seat.name
+                }
                 GrantTargetKind::Rank => {
-                    !matches!(reach, Reach::Workspaces(_)) && grant.target == seat.role
+                    !matches!(reach, Reach::Workspaces(_) | Reach::Division(_))
+                        && grant.target == seat.role
                 }
             };
             if applies_extra {
@@ -379,9 +486,9 @@ pub(super) fn effective_for_seat(
         workspaces.extend(extra_workspaces);
 
         for workspace in workspaces {
-            let Some(winner) =
-                evaluate_in(seat, &reach, class_name, workspace, roster, grants, catalog)
-            else {
+            let Some(winner) = evaluate_in(
+                version, seat, &reach, class_name, workspace, roster, grants, catalog,
+            ) else {
                 continue;
             };
             match winner.effect {
@@ -401,9 +508,7 @@ pub(super) fn effective_for_seat(
 }
 
 /// The entry that decides whether `seat` settles `class` in `query_workspace`, if any.
-///
-/// A chief in a room with several chiefs holds nothing outside its reach: no rank grant, seat
-/// grant, withhold or catalog default applies there.
+#[cfg(test)]
 pub(super) fn evaluate_one(
     seat: &RosterSeat,
     class: &str,
@@ -412,8 +517,30 @@ pub(super) fn evaluate_one(
     grants: &[GrantRecord],
     catalog: &[ClassSpec<'_>],
 ) -> Option<EffectiveEntry> {
-    let reach = reach(seat, roster);
+    evaluate_one_for(
+        GroupVersion::Legacy,
+        seat,
+        class,
+        query_workspace,
+        roster,
+        grants,
+        catalog,
+    )
+}
+
+/// The entry that decides whether `seat` settles `class` in `query_workspace` under `version`.
+pub(super) fn evaluate_one_for(
+    version: GroupVersion,
+    seat: &RosterSeat,
+    class: &str,
+    query_workspace: &str,
+    roster: &[RosterSeat],
+    grants: &[GrantRecord],
+    catalog: &[ClassSpec<'_>],
+) -> Option<EffectiveEntry> {
+    let reach = reach_for(version, seat, roster);
     evaluate_in(
+        version,
         seat,
         &reach,
         class,
@@ -424,7 +551,9 @@ pub(super) fn evaluate_one(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn evaluate_in(
+    version: GroupVersion,
     seat: &RosterSeat,
     reach: &Reach<'_>,
     class: &str,
@@ -433,13 +562,23 @@ fn evaluate_in(
     grants: &[GrantRecord],
     catalog: &[ClassSpec<'_>],
 ) -> Option<EffectiveEntry> {
+    if version.is_platoon() && seat.role == Rank::Private.as_str() {
+        return None;
+    }
     if matches!(reach, Reach::Division(_)) && !reach.covers(query_workspace) {
         return None;
     }
     let mut best: Option<(Precedence, EffectiveEntry)> = None;
 
     if let Some(spec) = catalog.iter().find(|entry| entry.name == class)
-        && holds_catalog_default(seat, reach, spec.default_holder, query_workspace, roster)
+        && holds_catalog_default(
+            version,
+            seat,
+            reach,
+            spec.default_holder,
+            query_workspace,
+            roster,
+        )
     {
         let precedence = Precedence {
             target_rank: 1,
@@ -494,6 +633,7 @@ fn evaluate_in(
 }
 
 pub(super) fn check_refusal<'a>(
+    version: GroupVersion,
     seat: &RosterSeat,
     class: &str,
     query_workspace: &str,
@@ -502,7 +642,7 @@ pub(super) fn check_refusal<'a>(
     holders: impl Iterator<Item = &'a RosterSeat>,
 ) -> Error {
     let names: Vec<_> = holders.map(|holder| holder.name.as_str()).collect();
-    let default = spec.map_or("nobody", |spec| spec.default_holder.label());
+    let default = spec.map_or("nobody", |spec| spec.default_holder.label_for(version));
     let holder = if names.is_empty() {
         format!("default holder: {default}")
     } else {
@@ -582,16 +722,26 @@ fn settle_lines(seat: &str, after: &EffectiveSeat) -> [String; 2] {
 }
 
 fn holds_catalog_default(
+    version: GroupVersion,
     seat: &RosterSeat,
     reach: &Reach<'_>,
     holder: DefaultHolder,
     query_workspace: &str,
     roster: &[RosterSeat],
 ) -> bool {
-    match holder {
-        DefaultHolder::Admiral | DefaultHolder::Nobody => false,
-        DefaultHolder::Role(role) => seat.role == role.as_str() && reach.covers(query_workspace),
-        DefaultHolder::SergeantOrCaptain => {
+    match (version, holder) {
+        (_, DefaultHolder::Admiral | DefaultHolder::Nobody) => false,
+        (GroupVersion::Legacy, DefaultHolder::Role(role)) => {
+            seat.role == role.as_str() && reach.covers(query_workspace)
+        }
+        (GroupVersion::Platoon, DefaultHolder::Role(Role::Chief)) => {
+            seat.role == Rank::Colonel.as_str() && reach.covers(query_workspace)
+        }
+        (GroupVersion::Platoon, DefaultHolder::Role(Role::Captain)) => {
+            seat.role == Rank::Lieutenant.as_str() && reach.covers(query_workspace)
+        }
+        (GroupVersion::Platoon, DefaultHolder::Role(_)) => false,
+        (GroupVersion::Legacy, DefaultHolder::SergeantOrCaptain) => {
             if seat.role == Role::Sergeant.as_str() {
                 reach.covers(query_workspace)
             } else if seat.role == Role::Captain.as_str() {
@@ -600,6 +750,23 @@ fn holds_catalog_default(
                 }
                 let has_sergeant = roster.iter().any(|other| {
                     other.role == Role::Sergeant.as_str()
+                        && (assigned_workspaces(other).contains(query_workspace)
+                            || other.reports_to.as_deref() == Some(seat.name.as_str()))
+                });
+                !has_sergeant
+            } else {
+                false
+            }
+        }
+        (GroupVersion::Platoon, DefaultHolder::SergeantOrCaptain) => {
+            if seat.role == Rank::Sergeant.as_str() {
+                reach.covers(query_workspace)
+            } else if seat.role == Rank::Lieutenant.as_str() {
+                if !assigned_workspaces(seat).contains(query_workspace) {
+                    return false;
+                }
+                let has_sergeant = roster.iter().any(|other| {
+                    other.role == Rank::Sergeant.as_str()
                         && (assigned_workspaces(other).contains(query_workspace)
                             || other.reports_to.as_deref() == Some(seat.name.as_str()))
                 });

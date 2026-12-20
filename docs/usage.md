@@ -209,6 +209,15 @@ This limit applies to grants to the `chief` rank (`all` or one workspace), grant
 formation grant check --seat 0-chief-core --class staffing --workspace site   # refused: site belongs to another chief
 ```
 
+### Platoon-command groups (version 2)
+
+Version 2 groups stored in `formation.sqlite3` run mail, request and grant operations in group-scoped transactions keyed by `(group_id, ...)` so identical seat, request, receipt, grant or rule IDs in different groups never leak authority, delivery, acknowledgments or rule history.
+
+- **Operator identity and direct answers:** The reserved operator identity is `general` (and `--general` aliases `--admiral` on `request settle` and `request reopen`). Only the `colonel` initiates mail or escalates unresolved requests to `general`. Another seat may reply in place only with `formation mail send general --re <receipt>` referencing a direct, non-request question `general` sent to that seat in the same group; every other send to `general` refuses with `general_via_colonel`.
+- **Escalation and advice:** Requests route strictly along `sergeant → lieutenant → optional captain → colonel → general` and `major → colonel → general` (see the [tested request routing table](design/delegated-authority/2_design.md#request-routing-table)). `request advise` appends advice without changing the holder.
+- **Defaults, reach and refusals:** Built-in defaults are `repair` for `sergeant` (or `lieutenant` where no sergeant is staffed), `ship` and `land` for `lieutenant`, and `staffing` for `colonel`. A `captain` or `major` holds no catalog defaults and settles only under an explicit grant rechecked against current reach, limits and withholds. A `captain`'s reach is strictly the workspaces of platoons currently reporting to it: moving a platoon out immediately revokes former-parent settlement and pass authority (`not_authorized`). `private` holds no seat, mailbox or grant (`private_no_seat`), and unbound, retired, stale-generation, cross-group or `--as`-mismatched sessions refuse with `unauthorized_session`.
+- **Cross-group carry:** Carrying open requests into a version 2 group requires both explicit named endpoints (`formation request carry --from <source> --group <destination>`), refusing omitted destination (`carry_endpoints_required`) or identical endpoints (`invalid_transfer`). Carry never transfers source grants and reassigns former-parent holders to the destination colonel or `general`.
+
 ### Grant lists and precedence
 
 Every `grant list` form uses the flags below to ask either what is entered or who settles what. In the grouped view, a grant entered for `all` reads `all` on every seat it reaches; the seat-only view shows the workspace each seat settles it in instead. [JSON fields](#json-fields-for-grant-lists) names the workspace field each form gives.

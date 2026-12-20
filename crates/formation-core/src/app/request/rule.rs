@@ -2,13 +2,17 @@
 
 use cw_base::{Error, Kind};
 use formation_store::RosterSeat;
-use formation_store::contract::{ADMIRAL, Request, RequestOption, RequestState, identifier};
+use formation_store::contract::roster::Rank;
+use formation_store::contract::{
+    ADMIRAL, GENERAL, Request, RequestOption, RequestState, identifier,
+};
 use std::collections::BTreeSet;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::Filter;
 use crate::app::grant::ALL_WORKSPACES;
+use crate::app::roster::catalog::GroupVersion;
 use crate::app::roster::chain;
 
 const MAX_TEXT_BYTES: usize = 4096;
@@ -26,10 +30,24 @@ const CHIEF: &str = "chief";
 
 const CAPTAIN: &str = "captain";
 
+const COLONEL: &str = "colonel";
+
+const LIEUTENANT: &str = "lieutenant";
+
+const SERGEANT: &str = "sergeant";
+
+const MAJOR: &str = "major";
+
+const PRIVATE: &str = "private";
+
 #[derive(Debug, thiserror::Error)]
 pub(super) enum Failure {
     #[error("pass --as <seat> or join this room from your session before changing a request")]
     SeatRequired,
+    #[error("unauthorized session: {0}")]
+    UnauthorizedSession(String),
+    #[error("private subagents hold no Formation seat, mailbox, grant or independent assignment")]
+    PrivateNoSeat,
     #[error("seat `{0}` has not joined this room; run `formation mail join` first")]
     UnjoinedSeat(String),
     #[error("no request {0:?} in this room; use `formation request list` to see ids")]
@@ -38,6 +56,8 @@ pub(super) enum Failure {
     Settled(String),
     #[error("seat `{0}` does not hold request `{1}` (holder: {2})")]
     NotHolder(String, String, String),
+    #[error("seat `{0}` is a former parent no longer in `{1}`'s reporting chain")]
+    FormerParent(String, String),
     #[error("`--{0}` must contain one line of text of at most {MAX_TEXT_BYTES} bytes")]
     InvalidText(&'static str),
     #[error("provide two to four `--option 'label: text'` flags with distinct ASCII labels")]
@@ -47,9 +67,9 @@ pub(super) enum Failure {
     #[error("workspace {0:?} is not in the applied roster; choose `all`{1}")]
     UnknownWorkspace(String, String),
     #[error(
-        "room-wide binding `all` cannot be settled by a seat; ask the admiral or open a request naming each bound workspace"
+        "room-wide binding `all` cannot be settled by a seat; ask the {0} or open a request naming each bound workspace"
     )]
-    RoomWideBinding,
+    RoomWideBinding(&'static str),
     #[error(
         "record {record:?} already has a ruling: {ruling}; open with `--after {id}` to follow it up"
     )]
@@ -66,8 +86,8 @@ pub(super) enum Failure {
     InvalidSince(String),
     #[error("a joined seat must pass --admiral to reopen a request")]
     AdmiralRequired,
-    #[error("`--source` is for a joined seat recording the admiral's chat answer")]
-    AdmiralSourceFromTerminal,
+    #[error("`--source` is for a joined seat recording the {0}'s chat answer")]
+    AdmiralSourceFromTerminal(&'static str),
     #[error("request `{0}` is not settled")]
     NotSettled(String),
     #[error("the current roster has no chief")]
@@ -76,37 +96,67 @@ pub(super) enum Failure {
     AmbiguousChief(String, String),
     #[error("`{0}` reports to `{1}`, which is not a chief seat; a request must go to the chief")]
     ParentNotChief(String, String),
+    #[error("the current group roster has no colonel")]
+    NoColonel,
+    #[error(
+        "the current group roster has more than one colonel ({0}); name one as `reports_to` for `{1}`"
+    )]
+    AmbiguousColonel(String, String),
+    #[error(
+        "`{0}` reports to `{1}`, which is not a colonel seat; a request must go to the colonel"
+    )]
+    ParentNotColonel(String, String),
+    #[error("`{0}` reports to `{1}`, which is not a valid parent ({2})")]
+    InvalidParent(String, String, &'static str),
+    #[error("seat `{0}` has unsupported rank `{1}` for this group version")]
+    UnsupportedRank(String, String),
     #[error(
         "`{0}` is a {1} with no `reports_to`, so its request has no holder; \
          set `reports_to` for `{0}` in the roster and retry"
     )]
     ParentRequired(String, String),
+    #[error(
+        "cross-group carry requires explicit named source (`--from <group>`) and destination (`--group <group>`) endpoints"
+    )]
+    CarryEndpointsRequired,
+    #[error("source and destination groups must be distinct for cross-group carry (`{0}`)")]
+    CarrySameEndpoint(String),
 }
 
 impl From<Failure> for Error {
     fn from(failure: Failure) -> Self {
         let code = match &failure {
             Failure::AdmiralRequired => "admiral_required",
-            Failure::AdmiralSourceFromTerminal => "source_from_terminal",
+            Failure::AdmiralSourceFromTerminal(_) => "source_from_terminal",
             Failure::NotSettled(_) => "request_not_settled",
             Failure::NoChief => "chief_required",
             Failure::AmbiguousChief(..) => "chief_ambiguous",
             Failure::ParentNotChief(..) => "request_parent_not_chief",
+            Failure::NoColonel => "colonel_required",
+            Failure::AmbiguousColonel(..) => "colonel_ambiguous",
+            Failure::ParentNotColonel(..) => "request_parent_not_colonel",
+            Failure::InvalidParent(..) => "request_parent_invalid",
+            Failure::UnsupportedRank(..) => "unknown_rank",
             Failure::ParentRequired(..) => "request_parent_required",
             Failure::SeatRequired => "seat_required",
+            Failure::UnauthorizedSession(_) => "unauthorized_session",
+            Failure::PrivateNoSeat => "private_no_seat",
             Failure::UnjoinedSeat(_) => "unknown_seat",
             Failure::UnknownRequest(_) => "unknown_request",
             Failure::Settled(_) => "request_settled",
             Failure::NotHolder(..) => "request_not_holder",
+            Failure::FormerParent(..) => "not_authorized",
             Failure::InvalidText(_) => "invalid_request_text",
             Failure::InvalidOptions => "invalid_options",
             Failure::UnknownOption(..) => "unknown_option",
             Failure::UnknownWorkspace(..) => "unknown_workspace",
-            Failure::RoomWideBinding => "room_wide_binding",
+            Failure::RoomWideBinding(_) => "room_wide_binding",
             Failure::RulingExists { .. } => "ruling_exists",
             Failure::NoRulingToFollow => "invalid_after",
             Failure::NoteRequiresRecommendation => "note_requires_recommendation",
             Failure::InvalidSince(_) => "invalid_since",
+            Failure::CarryEndpointsRequired => "carry_endpoints_required",
+            Failure::CarrySameEndpoint(_) => "invalid_transfer",
         };
         Self::new(Kind::Refused, code, failure)
     }
@@ -133,7 +183,8 @@ impl ListFilter {
         })
     }
 
-    pub(super) fn matches(&self, request: &Request) -> bool {
+    pub(super) fn matches_for(&self, version: GroupVersion, request: &Request) -> bool {
+        let operator = version.operator();
         let overturned_by = |seat: &String| {
             request.overturned.iter().any(|entry| {
                 &entry.seat == seat && self.since.is_none_or(|since| entry.at >= since)
@@ -146,8 +197,8 @@ impl ListFilter {
                     .as_ref()
                     .is_some_and(|seat| !overturned_by(seat))
                     || self.waiting.as_ref().is_some_and(|name| {
-                        if name == ADMIRAL {
-                            holder.as_deref().is_some_and(|seat| seat != ADMIRAL)
+                        if name == operator {
+                            holder.as_deref().is_some_and(|seat| seat != operator)
                         } else {
                             holder.as_deref() != Some(name.as_str())
                         }
@@ -174,16 +225,22 @@ impl ListFilter {
     }
 }
 
-/// Pick who holds a request the asker opens.
-///
-/// A captain, advisor or aide goes to the chief: its explicit parent when that seat is a
-/// chief, otherwise the sole chief in the roster. A chief with no parent leaves no holder,
-/// which the caller gives to the admiral. Any other seat keeps its parent, and one with no
-/// parent is refused: the request would otherwise wait on the admiral without mailing it.
-pub(super) fn holder(asker: &RosterSeat, roster: &[RosterSeat]) -> Result<Option<String>, Error> {
+/// Pick who holds a request the asker opens under `version`.
+pub(super) fn holder_for(
+    version: GroupVersion,
+    asker: &RosterSeat,
+    roster: &[RosterSeat],
+) -> Result<Option<String>, Error> {
+    match version {
+        GroupVersion::Legacy => holder_legacy(asker, roster),
+        GroupVersion::Platoon => holder_platoon(asker, roster),
+    }
+}
+
+fn holder_legacy(asker: &RosterSeat, roster: &[RosterSeat]) -> Result<Option<String>, Error> {
     if !CHIEF_ROUTED.contains(&asker.role.as_str()) {
         return match (&asker.reports_to, asker.role.as_str()) {
-            (None, role) if role != "chief" => {
+            (None, role) if role != CHIEF => {
                 Err(Failure::ParentRequired(asker.name.clone(), asker.role.clone()).into())
             }
             (parent, _) => Ok(parent.clone()),
@@ -192,7 +249,7 @@ pub(super) fn holder(asker: &RosterSeat, roster: &[RosterSeat]) -> Result<Option
     let is_chief = |name: &str| {
         roster
             .iter()
-            .any(|seat| seat.name == name && seat.role == "chief")
+            .any(|seat| seat.name == name && seat.role == CHIEF)
     };
     if let Some(parent) = &asker.reports_to {
         if is_chief(parent) {
@@ -200,7 +257,7 @@ pub(super) fn holder(asker: &RosterSeat, roster: &[RosterSeat]) -> Result<Option
         }
         return Err(Failure::ParentNotChief(asker.name.clone(), parent.clone()).into());
     }
-    let mut chiefs = roster.iter().filter(|seat| seat.role == "chief");
+    let mut chiefs = roster.iter().filter(|seat| seat.role == CHIEF);
     match (chiefs.next(), chiefs.next()) {
         (None, _) => Err(Failure::NoChief.into()),
         (Some(chief), None) => Ok(Some(chief.name.clone())),
@@ -210,6 +267,198 @@ pub(super) fn holder(asker: &RosterSeat, roster: &[RosterSeat]) -> Result<Option
         )
         .into()),
     }
+}
+
+/// Platoon-command open routing:
+/// `sergeant -> lieutenant -> optional captain -> colonel -> general` and `major -> colonel`.
+fn holder_platoon(asker: &RosterSeat, roster: &[RosterSeat]) -> Result<Option<String>, Error> {
+    let find_parent = |name: &str| roster.iter().find(|seat| seat.name == name);
+    match asker.role.as_str() {
+        PRIVATE => Err(Failure::PrivateNoSeat.into()),
+        COLONEL => match asker.reports_to.as_deref() {
+            None | Some(GENERAL) => Ok(Some(GENERAL.to_owned())),
+            Some(other) => Err(Failure::InvalidParent(
+                asker.name.clone(),
+                other.to_owned(),
+                "colonel may report only to `general`",
+            )
+            .into()),
+        },
+        MAJOR | CAPTAIN => {
+            if let Some(parent) = asker.reports_to.as_deref() {
+                if find_parent(parent).is_some_and(|seat| seat.role == COLONEL) {
+                    return Ok(Some(parent.to_owned()));
+                }
+                return Err(
+                    Failure::ParentNotColonel(asker.name.clone(), parent.to_owned()).into(),
+                );
+            }
+            let mut colonels = roster.iter().filter(|seat| seat.role == COLONEL);
+            match (colonels.next(), colonels.next()) {
+                (None, _) => Err(Failure::NoColonel.into()),
+                (Some(colonel), None) => Ok(Some(colonel.name.clone())),
+                (Some(first), Some(second)) => Err(Failure::AmbiguousColonel(
+                    format!("{}, {}", first.name, second.name),
+                    asker.name.clone(),
+                )
+                .into()),
+            }
+        }
+        LIEUTENANT => {
+            let Some(parent) = asker.reports_to.as_deref() else {
+                return Err(Failure::ParentRequired(asker.name.clone(), asker.role.clone()).into());
+            };
+            if find_parent(parent)
+                .is_some_and(|seat| matches!(seat.role.as_str(), CAPTAIN | COLONEL))
+            {
+                Ok(Some(parent.to_owned()))
+            } else {
+                Err(Failure::InvalidParent(
+                    asker.name.clone(),
+                    parent.to_owned(),
+                    "lieutenant must report to a captain or colonel",
+                )
+                .into())
+            }
+        }
+        SERGEANT => {
+            let Some(parent) = asker.reports_to.as_deref() else {
+                return Err(Failure::ParentRequired(asker.name.clone(), asker.role.clone()).into());
+            };
+            if find_parent(parent).is_some_and(|seat| seat.role == LIEUTENANT) {
+                Ok(Some(parent.to_owned()))
+            } else {
+                Err(Failure::InvalidParent(
+                    asker.name.clone(),
+                    parent.to_owned(),
+                    "sergeant must report to a lieutenant",
+                )
+                .into())
+            }
+        }
+        _ => Err(Failure::UnsupportedRank(asker.name.clone(), asker.role.clone()).into()),
+    }
+}
+
+/// Choose the next holder when `actor` passes `request` under `version`.
+pub(super) fn pass_holder_for(
+    version: GroupVersion,
+    actor: &RosterSeat,
+    request: &Request,
+    roster: &[RosterSeat],
+) -> Result<Option<String>, Error> {
+    match version {
+        GroupVersion::Legacy => match (actor.reports_to.clone(), actor.role.as_str()) {
+            (None, CHIEF) => Ok(Some(ADMIRAL.to_owned())),
+            (None, _) => {
+                Err(Failure::ParentRequired(actor.name.clone(), actor.role.clone()).into())
+            }
+            (Some(parent), _) => Ok(Some(parent)),
+        },
+        GroupVersion::Platoon => {
+            if actor.role == PRIVATE {
+                return Err(Failure::PrivateNoSeat.into());
+            }
+            check_not_former_parent(version, actor, request, roster)?;
+            let find_parent = |name: &str| roster.iter().find(|seat| seat.name == name);
+            match actor.role.as_str() {
+                COLONEL => match actor.reports_to.as_deref() {
+                    None | Some(GENERAL) => Ok(Some(GENERAL.to_owned())),
+                    Some(other) => Err(Failure::InvalidParent(
+                        actor.name.clone(),
+                        other.to_owned(),
+                        "colonel may report only to `general`",
+                    )
+                    .into()),
+                },
+                MAJOR | CAPTAIN => {
+                    let Some(parent) = actor.reports_to.as_deref() else {
+                        return Err(Failure::ParentRequired(
+                            actor.name.clone(),
+                            actor.role.clone(),
+                        )
+                        .into());
+                    };
+                    if find_parent(parent).is_some_and(|seat| seat.role == COLONEL) {
+                        Ok(Some(parent.to_owned()))
+                    } else {
+                        Err(Failure::ParentNotColonel(actor.name.clone(), parent.to_owned()).into())
+                    }
+                }
+                LIEUTENANT => {
+                    let Some(parent) = actor.reports_to.as_deref() else {
+                        return Err(Failure::ParentRequired(
+                            actor.name.clone(),
+                            actor.role.clone(),
+                        )
+                        .into());
+                    };
+                    if find_parent(parent)
+                        .is_some_and(|seat| matches!(seat.role.as_str(), CAPTAIN | COLONEL))
+                    {
+                        Ok(Some(parent.to_owned()))
+                    } else {
+                        Err(Failure::InvalidParent(
+                            actor.name.clone(),
+                            parent.to_owned(),
+                            "lieutenant must report to a captain or colonel",
+                        )
+                        .into())
+                    }
+                }
+                SERGEANT => {
+                    let Some(parent) = actor.reports_to.as_deref() else {
+                        return Err(Failure::ParentRequired(
+                            actor.name.clone(),
+                            actor.role.clone(),
+                        )
+                        .into());
+                    };
+                    if find_parent(parent).is_some_and(|seat| seat.role == LIEUTENANT) {
+                        Ok(Some(parent.to_owned()))
+                    } else {
+                        Err(Failure::InvalidParent(
+                            actor.name.clone(),
+                            parent.to_owned(),
+                            "sergeant must report to a lieutenant",
+                        )
+                        .into())
+                    }
+                }
+                _ => Err(Failure::UnsupportedRank(actor.name.clone(), actor.role.clone()).into()),
+            }
+        }
+    }
+}
+
+/// Refuse a former parent acting as holder on a platoon-command request after its subordinate
+/// moved to another parent in the current roster.
+pub(super) fn check_not_former_parent(
+    version: GroupVersion,
+    actor: &RosterSeat,
+    request: &Request,
+    roster: &[RosterSeat],
+) -> Result<(), Error> {
+    if !version.is_platoon() {
+        return Ok(());
+    }
+    if actor.role == PRIVATE {
+        return Err(Failure::PrivateNoSeat.into());
+    }
+    if actor.role == COLONEL || actor.name == request.asker {
+        return Ok(());
+    }
+    let is_holder = matches!(
+        &request.state,
+        RequestState::Open { holder: Some(holder) } if holder == &actor.name
+    );
+    if is_holder
+        && let Some(asker_seat) = roster.iter().find(|seat| seat.name == request.asker)
+        && !chain(roster, asker_seat).any(|name| name == actor.name)
+    {
+        return Err(Failure::FormerParent(actor.name.clone(), request.asker.clone()).into());
+    }
+    Ok(())
 }
 
 /// Choose the workspace a new request targets.
@@ -368,26 +617,29 @@ pub(super) fn require_option(options: &[RequestOption], label: &str) -> Result<(
     Err(Failure::UnknownOption(label.to_owned(), labels).into())
 }
 
-/// The chief of the division a seat belongs to.
-///
-/// A chief is its own division's chief. Another seat's chief is the first chief up its
-/// `reports_to` chain. A room's only chief commands every seat, as request routing does, so a
-/// seat the chain does not lead anywhere still has it. With several chiefs a seat outside
-/// every division, or no longer in the roster, has none.
-pub(super) fn chief_of(seat: &str, roster: &[RosterSeat]) -> Option<String> {
-    let mut chiefs = roster.iter().filter(|entry| entry.role == CHIEF);
-    if let (Some(only), None) = (chiefs.next(), chiefs.next()) {
+/// The top commander of the division/battalion a seat belongs to under `version`.
+pub(super) fn commander_of(
+    version: GroupVersion,
+    seat: &str,
+    roster: &[RosterSeat],
+) -> Option<String> {
+    let rank = match version {
+        GroupVersion::Legacy => CHIEF,
+        GroupVersion::Platoon => Rank::Colonel.as_str(),
+    };
+    let mut leaders = roster.iter().filter(|entry| entry.role == rank);
+    if let (Some(only), None) = (leaders.next(), leaders.next()) {
         return Some(only.name.clone());
     }
     let entry = roster.iter().find(|entry| entry.name == seat)?;
-    if entry.role == CHIEF {
+    if entry.role == rank {
         return Some(entry.name.clone());
     }
     chain(roster, entry).find_map(|name| {
         roster
             .iter()
-            .find(|entry| entry.name == name && entry.role == CHIEF)
-            .map(|chief| chief.name.clone())
+            .find(|entry| entry.name == name && entry.role == rank)
+            .map(|leader| leader.name.clone())
     })
 }
 
@@ -398,8 +650,12 @@ fn assigned_to(seat: &RosterSeat, workspace: &str) -> bool {
 }
 
 /// Seats that a settlement envelope for `request` is addressed to, once each, before the join
-/// check: the asker, the captain of every bound workspace and the chief of every bound division.
-pub(super) fn settlement_recipients(request: &Request, roster: &[RosterSeat]) -> Vec<String> {
+/// check, under `version`.
+pub(super) fn settlement_recipients_for(
+    version: GroupVersion,
+    request: &Request,
+    roster: &[RosterSeat],
+) -> Vec<String> {
     let mut recipients = Vec::new();
     let mut push = |name: &str| {
         if !recipients.iter().any(|existing| existing == name) {
@@ -411,39 +667,81 @@ pub(super) fn settlement_recipients(request: &Request, roster: &[RosterSeat]) ->
 
     let bound: &[String] = &request.binds;
 
-    for workspace in bound {
-        if workspace == ALL_WORKSPACES {
-            for seat in roster.iter().filter(|seat| seat.role == CAPTAIN) {
-                push(&seat.name);
-            }
-            for seat in roster.iter().filter(|seat| seat.role == CHIEF) {
-                push(&seat.name);
-            }
-            continue;
-        }
+    match version {
+        GroupVersion::Legacy => {
+            for workspace in bound {
+                if workspace == ALL_WORKSPACES {
+                    for seat in roster.iter().filter(|seat| seat.role == CAPTAIN) {
+                        push(&seat.name);
+                    }
+                    for seat in roster.iter().filter(|seat| seat.role == CHIEF) {
+                        push(&seat.name);
+                    }
+                    continue;
+                }
 
-        for seat in roster
-            .iter()
-            .filter(|seat| seat.role == CAPTAIN && assigned_to(seat, workspace))
-        {
-            push(&seat.name);
-        }
+                for seat in roster
+                    .iter()
+                    .filter(|seat| seat.role == CAPTAIN && assigned_to(seat, workspace))
+                {
+                    push(&seat.name);
+                }
 
-        // A chief's own workspace never places it in its own division: only
-        // subordinate seats resolve to their division chief. A lone chief
-        // reaches the whole room, so it is mailed for every bound workspace.
-        for seat in roster
-            .iter()
-            .filter(|seat| seat.role != CHIEF && assigned_to(seat, workspace))
-        {
-            if let Some(chief) = chief_of(&seat.name, roster) {
-                push(&chief);
+                // A chief's own workspace never places it in its own division: only
+                // subordinate seats resolve to their division chief. A lone chief
+                // reaches the whole room, so it is mailed for every bound workspace.
+                for seat in roster
+                    .iter()
+                    .filter(|seat| seat.role != CHIEF && assigned_to(seat, workspace))
+                {
+                    if let Some(chief) = commander_of(GroupVersion::Legacy, &seat.name, roster) {
+                        push(&chief);
+                    }
+                }
+
+                let mut chiefs = roster.iter().filter(|seat| seat.role == CHIEF);
+                if let (Some(only), None) = (chiefs.next(), chiefs.next()) {
+                    push(&only.name);
+                }
             }
         }
+        GroupVersion::Platoon => {
+            for workspace in bound {
+                if workspace == ALL_WORKSPACES {
+                    for seat in roster
+                        .iter()
+                        .filter(|seat| matches!(seat.role.as_str(), LIEUTENANT | CAPTAIN | COLONEL))
+                    {
+                        push(&seat.name);
+                    }
+                    continue;
+                }
 
-        let mut chiefs = roster.iter().filter(|seat| seat.role == CHIEF);
-        if let (Some(only), None) = (chiefs.next(), chiefs.next()) {
-            push(&only.name);
+                for seat in roster
+                    .iter()
+                    .filter(|seat| seat.role == LIEUTENANT && assigned_to(seat, workspace))
+                {
+                    push(&seat.name);
+                }
+
+                // Notify any company captain whose current reporting tree covers this workspace.
+                for seat in roster
+                    .iter()
+                    .filter(|seat| seat.role != COLONEL && assigned_to(seat, workspace))
+                {
+                    for ancestor in chain(roster, seat) {
+                        if let Some(parent) = roster.iter().find(|entry| entry.name == ancestor)
+                            && parent.role == CAPTAIN
+                        {
+                            push(&parent.name);
+                        }
+                    }
+                }
+
+                for seat in roster.iter().filter(|seat| seat.role == COLONEL) {
+                    push(&seat.name);
+                }
+            }
         }
     }
 

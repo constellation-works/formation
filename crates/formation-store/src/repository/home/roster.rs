@@ -241,6 +241,86 @@ impl GroupRosterSeats<'_> {
         Ok(())
     }
 
+    /// Replace this group's roster seats directly from [`RosterSeat`] records (supporting
+    /// versioned platoon-command ranks) and stamp the application metadata atomically.
+    pub fn apply_seats(
+        &self,
+        seats: &[RosterSeat],
+        now: i64,
+        seat: Option<&str>,
+        version: Option<u32>,
+    ) -> Result<(), Error> {
+        self.replace_seats(seats)?;
+        self.conn
+            .execute(
+                "INSERT INTO group_roster_application
+                    (group_id, applied_at, applied_by, version, skill, house_rules)
+                 VALUES (?1, ?2, ?3, ?4, NULL, NULL)
+                 ON CONFLICT(group_id) DO UPDATE SET
+                    applied_at = excluded.applied_at,
+                    applied_by = excluded.applied_by,
+                    version = excluded.version",
+                params![self.group_id.as_str(), now, seat, version],
+            )
+            .map_err(error::sql)?;
+        Ok(())
+    }
+
+    /// Replace this group's applied roster seats from [`RosterSeat`] records without touching
+    /// other groups.
+    pub fn replace_seats(&self, seats: &[RosterSeat]) -> Result<(), Error> {
+        if self.lifecycle == GroupLifecycleState::Suspended {
+            return Err(Failure::GroupState(
+                "cannot apply new assignments while group is suspended",
+            )
+            .into());
+        }
+        self.conn
+            .execute(
+                "DELETE FROM group_roster_seat_workspace WHERE group_id = ?1",
+                [self.group_id.as_str()],
+            )
+            .map_err(error::sql)?;
+        self.conn
+            .execute(
+                "DELETE FROM group_roster_seat WHERE group_id = ?1",
+                [self.group_id.as_str()],
+            )
+            .map_err(error::sql)?;
+        for seat in seats {
+            self.conn
+                .execute(
+                    "INSERT INTO group_roster_seat
+                        (group_id, name, role, workspace, reports_to, model, effort, record, crew)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)",
+                    params![
+                        self.group_id.as_str(),
+                        seat.name,
+                        seat.role,
+                        seat.workspace,
+                        seat.reports_to,
+                        seat.model,
+                        seat.effort,
+                        seat.record,
+                    ],
+                )
+                .map_err(error::sql)?;
+            for (index, workspace) in seat.assigned_workspaces().iter().enumerate() {
+                let position = i64::try_from(index)
+                    .map_err(|_| error::procedure_state("workspace position overflow"))?;
+                self.conn
+                    .execute(
+                        "INSERT INTO group_roster_seat_workspace
+                            (group_id, seat, position, workspace)
+                         VALUES (?1, ?2, ?3, ?4)",
+                        params![self.group_id.as_str(), seat.name, position, workspace],
+                    )
+                    .map_err(error::sql)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Replace this group's seats, routes and workspaces atomically without touching other groups.
     pub fn replace(&self, roster: &crate::Roster) -> Result<(), Error> {
         if self.lifecycle == GroupLifecycleState::Suspended {

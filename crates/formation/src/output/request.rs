@@ -52,6 +52,9 @@ impl<'a> Payload<'a> {
             RequestState::Open { holder: Some(seat) } if seat == "admiral" => {
                 ("open", Some("admiral"), Some("admiral"), None)
             }
+            RequestState::Open { holder: Some(seat) } if seat == "general" => {
+                ("open", Some("general"), Some("general"), None)
+            }
             RequestState::Open { holder: Some(seat) } => {
                 ("open", Some(seat.as_str()), Some("seat"), None)
             }
@@ -358,8 +361,11 @@ fn request_table(records: &[Payload<'_>], by_chief: bool) -> Table {
 }
 
 fn grant(settlement: &RequestSettlement) -> String {
-    if settlement.terminal || settlement.source.is_some() || settlement.seat == "admiral" {
-        return "admiral".to_owned();
+    if settlement.terminal
+        || settlement.source.is_some()
+        || matches!(settlement.seat.as_str(), "admiral" | "general")
+    {
+        return settlement.seat.clone();
     }
     if !settlement.workspaces.is_empty() {
         return settlement

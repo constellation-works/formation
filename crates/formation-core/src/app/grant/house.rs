@@ -5,8 +5,9 @@
 //! Version 3 has the version 2 shape; its seat procedure sections were removed and are refused.
 
 use cw_base::{Error, Kind};
+use formation_store::contract::roster::Rank;
 use formation_store::contract::{
-    ADMIRAL, GrantEffect, GrantTargetKind, HouseClass, HouseSubject, bounded_identifier,
+    ADMIRAL, GENERAL, GrantEffect, GrantTargetKind, HouseClass, HouseSubject, bounded_identifier,
 };
 use formation_store::{Role, RosterSeat};
 use serde::Deserialize;
@@ -14,6 +15,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use super::catalog::{self, CATALOG, ClassSpec, DefaultHolder};
 use super::rule::{self, ALL_WORKSPACES};
+use crate::app::roster::catalog::GroupVersion;
 
 const VERSION_ONE: u32 = 1;
 
@@ -197,9 +199,19 @@ pub(super) struct HouseFile {
 pub(super) struct Decoded(WireDoc);
 
 impl Decoded {
-    /// Validate every entry against the catalog and the applied roster.
+    /// Validate every entry against the catalog and the applied roster under legacy room rules.
+    #[cfg(test)]
     pub(super) fn validate(self, roster: &[RosterSeat]) -> Result<HouseFile, Error> {
-        self.validate_with(Some(roster))
+        self.validate_for(GroupVersion::Legacy, roster)
+    }
+
+    /// Validate every entry against the catalog and the applied roster under `version`.
+    pub(super) fn validate_for(
+        self,
+        version: GroupVersion,
+        roster: &[RosterSeat],
+    ) -> Result<HouseFile, Error> {
+        self.validate_with(Some((version, roster)))
     }
 
     /// Validate every entry offline without a room or roster.
@@ -207,7 +219,10 @@ impl Decoded {
         self.validate_with(None)
     }
 
-    fn validate_with(self, roster: Option<&[RosterSeat]>) -> Result<HouseFile, Error> {
+    fn validate_with(
+        self,
+        context: Option<(GroupVersion, &[RosterSeat])>,
+    ) -> Result<HouseFile, Error> {
         let wire = self.0;
         if !wire.remove_classes.is_empty() {
             return Err(rule::refused(
@@ -228,11 +243,11 @@ impl Decoded {
                 ),
             ));
         }
-        let classes = classes(wire.classes)?;
+        let classes = classes(wire.classes, context.map(|(version, _)| version))?;
         let subjects = subjects(wire.subjects)?;
         let known_classes = catalog::with_house(&classes);
-        let entries = entries(wire.grants, &known_classes, roster)?;
-        let rules = rules(wire.rules, &subjects, roster)?;
+        let entries = entries(wire.grants, &known_classes, context)?;
+        let rules = rules(wire.rules, &subjects, context)?;
         Ok(HouseFile {
             version: wire.version,
             classes,
@@ -304,9 +319,13 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Decoded, Error> {
     Ok(Decoded(doc))
 }
 
-fn classes(wire: Vec<WireClass>) -> Result<Vec<HouseClass>, Error> {
+fn classes(wire: Vec<WireClass>, version: Option<GroupVersion>) -> Result<Vec<HouseClass>, Error> {
     let mut seen = BTreeSet::new();
     let mut classes = Vec::new();
+    let default_op = match version {
+        Some(GroupVersion::Platoon) => GENERAL,
+        Some(GroupVersion::Legacy) | None => ADMIRAL,
+    };
     for class in wire {
         if !bounded_identifier(&class.name) {
             return Err(rule::refused(
@@ -323,20 +342,43 @@ fn classes(wire: Vec<WireClass>) -> Result<Vec<HouseClass>, Error> {
                 ),
             ));
         }
-        let holder = class.holder.unwrap_or_else(|| "admiral".to_owned());
-        if DefaultHolder::from_wire(&holder).is_none() {
+        let holder = class.holder.unwrap_or_else(|| default_op.to_owned());
+        let parsed = match version {
+            Some(GroupVersion::Legacy) => DefaultHolder::from_wire(&holder),
+            Some(GroupVersion::Platoon) | None => {
+                DefaultHolder::from_wire_for(&holder, GroupVersion::Platoon)
+            }
+        };
+        if parsed.is_none() {
+            let expected = match version {
+                Some(GroupVersion::Legacy) => "`admiral` or `nobody`",
+                Some(GroupVersion::Platoon) => "`general` or `nobody`",
+                None => "`general`, `admiral` or `nobody`",
+            };
             return Err(rule::refused(
                 "invalid_class",
                 format!(
-                    "class `{}` names holder `{holder}`; use `admiral` or `nobody`",
+                    "class `{}` names holder `{holder}`; use {expected}",
                     class.name
                 ),
             ));
         }
-        if !matches!(holder.as_str(), "admiral" | "nobody") {
+        let allowed_operator = match version {
+            Some(GroupVersion::Legacy) => matches!(holder.as_str(), "admiral" | "nobody"),
+            Some(GroupVersion::Platoon) | None => {
+                matches!(holder.as_str(), "admiral" | "general" | "nobody")
+            }
+        };
+        if !allowed_operator {
+            let expected = match version {
+                Some(GroupVersion::Platoon) => "general or nobody",
+                Some(GroupVersion::Legacy) | None => "admiral or nobody",
+            };
             return Err(rule::refused(
                 "standing_grant_removed",
-                "house classes can only name admiral or nobody as holder; use grant add for a day grant",
+                format!(
+                    "house classes can only name {expected} as holder; use grant add for a day grant"
+                ),
             ));
         }
         let covers = text(&class.covers, "`covers`", "invalid_class")?;
@@ -383,10 +425,11 @@ fn subjects(wire: Vec<WireSubject>) -> Result<Vec<HouseSubject>, Error> {
 }
 
 fn resolve_catalog_holder(
+    version: GroupVersion,
     to: &str,
     roster: &[RosterSeat],
 ) -> Result<(GrantTargetKind, String), Error> {
-    rule::resolve_holder(to, roster).map_err(|error| {
+    rule::resolve_holder_for(version, to, roster).map_err(|error| {
         if error.code() == "unknown_seat" {
             rule::refused("unknown_holder", error.to_string())
         } else {
@@ -398,32 +441,57 @@ fn resolve_catalog_holder(
 fn entries(
     wire: Vec<WireGrant>,
     known: &[ClassSpec<'_>],
-    roster: Option<&[RosterSeat]>,
+    context: Option<(GroupVersion, &[RosterSeat])>,
 ) -> Result<Vec<Entry>, Error> {
     let mut entries: Vec<Entry> = Vec::new();
+    let mut_version = context.map_or(GroupVersion::Legacy, |(version, _)| version);
     for grant in wire {
-        rule::validate_class_for_mutation(&grant.class, known)?;
+        rule::validate_class_for_mutation_for(mut_version, &grant.class, known)?;
         let workspace =
             rule::validate_workspace(grant.workspace.as_deref().unwrap_or(ALL_WORKSPACES))?;
         let limit = rule::validate_limit(grant.limit.as_deref())?;
         let source = rule::validate_source(&grant.source)?;
-        if grant.to == ADMIRAL {
+        if grant.to == ADMIRAL || (grant.to == GENERAL && mut_version.is_platoon()) {
             return Err(rule::refused(
                 "unknown_holder",
                 format!(
-                    "grant holder `{ADMIRAL}` is reserved and can never be a rank or a seat; name a rank (chief, captain, ...) or a seat name"
+                    "grant holder `{}` is reserved and can never be a rank or a seat; name a rank or a seat name",
+                    grant.to
                 ),
             ));
         }
-        let (target_kind, target) = match roster {
-            Some(seats) => resolve_catalog_holder(&grant.to, seats)?,
-            None => match resolve_catalog_holder(&grant.to, &[]) {
-                Ok(holder) => holder,
-                Err(_) if bounded_identifier(&grant.to) => {
+        if grant.to == GENERAL && context.is_none() {
+            return Err(rule::refused(
+                "unknown_holder",
+                format!(
+                    "grant holder `{GENERAL}` is reserved and can never be a rank or a seat; name a rank or a seat name"
+                ),
+            ));
+        }
+        if grant.to == Rank::Private.as_str()
+            && context.is_none_or(|(version, _)| version.is_platoon())
+        {
+            return Err(rule::private_no_seat());
+        }
+        let (target_kind, target) = match context {
+            Some((version, seats)) => resolve_catalog_holder(version, &grant.to, seats)?,
+            None => {
+                if Role::from_wire(&grant.to).is_some()
+                    || GroupVersion::Platoon.is_seated_rank(&grant.to)
+                {
+                    (GrantTargetKind::Rank, grant.to.clone())
+                } else if bounded_identifier(&grant.to) {
                     (GrantTargetKind::Seat, grant.to.clone())
+                } else {
+                    return Err(rule::refused(
+                        "unknown_holder",
+                        format!(
+                            "invalid holder `{}`; name a rank or a seat in the applied roster",
+                            grant.to
+                        ),
+                    ));
                 }
-                Err(error) => return Err(error),
-            },
+            }
         };
         let entry = Entry {
             effect: match grant.effect {
@@ -452,7 +520,7 @@ fn entries(
 fn rules(
     wire: Vec<WireRule>,
     declared_subjects: &[HouseSubject],
-    roster: Option<&[RosterSeat]>,
+    context: Option<(GroupVersion, &[RosterSeat])>,
 ) -> Result<Vec<RuleEntry>, Error> {
     let subject_set: HashSet<&str> = declared_subjects
         .iter()
@@ -475,7 +543,7 @@ fn rules(
             ));
         }
         let rule_text = validate_rule_text(&item.id, &item.rule)?;
-        let to = validate_rule_targets(&item.id, item.to, roster)?;
+        let to = validate_rule_targets(&item.id, item.to, context)?;
         let workspaces = validate_rule_workspaces(&item.id, item.workspace)?;
         let about = validate_rule_about(&item.id, item.about, &subject_set, declared_subjects)?;
         let source = rule::validate_source(&item.source)?.to_owned();
@@ -539,7 +607,7 @@ fn contains_line_break(text: &str) -> bool {
 fn validate_rule_targets(
     id: &str,
     scope: WireScope,
-    roster: Option<&[RosterSeat]>,
+    context: Option<(GroupVersion, &[RosterSeat])>,
 ) -> Result<Vec<String>, Error> {
     let raw = match scope {
         WireScope::One(value) if value == ALL_WORKSPACES => {
@@ -576,23 +644,37 @@ fn validate_rule_targets(
                 format!("rule `{id}` names unknown rank or seat `{target}`"),
             ));
         }
-        let known_rank = Role::from_wire(&target).is_some();
-        let known_seat = roster.is_some_and(|seats| seats.iter().any(|seat| seat.name == target));
-        if target == ADMIRAL {
+        if target == ADMIRAL
+            || (target == GENERAL && context.is_none_or(|(version, _)| version.is_platoon()))
+        {
             return Err(rule::refused(
                 "unknown_rank",
                 format!(
-                    "rule `{id}` `to` names `{ADMIRAL}`, which is reserved and can never be a rank or a seat; name a rank (chief, captain, ...) or a seat name"
+                    "rule `{id}` `to` names `{target}`, which is reserved and can never be a rank or a seat; name a rank or a seat name"
                 ),
             ));
         }
-        if roster.is_some() && !known_rank && !known_seat {
-            return Err(rule::refused(
-                "unknown_rank",
-                format!(
-                    "rule `{id}` names `{target}`, which is not a known rank or a seat in the applied roster"
-                ),
-            ));
+        if target == Rank::Private.as_str()
+            && context.is_none_or(|(version, _)| version.is_platoon())
+        {
+            return Err(rule::private_no_seat());
+        }
+        if let Some((version, seats)) = context {
+            let known_rank = version.is_seated_rank(&target);
+            let known_seat = seats.iter().find(|seat| seat.name == target);
+            if version.is_platoon()
+                && known_seat.is_some_and(|seat| seat.role == Rank::Private.as_str())
+            {
+                return Err(rule::private_no_seat());
+            }
+            if !known_rank && known_seat.is_none() {
+                return Err(rule::refused(
+                    "unknown_rank",
+                    format!(
+                        "rule `{id}` names `{target}`, which is not a known rank or a seat in the applied roster"
+                    ),
+                ));
+            }
         }
         if !targets.contains(&target) {
             targets.push(target);

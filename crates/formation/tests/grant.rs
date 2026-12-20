@@ -3374,3 +3374,408 @@ fn a_closed_room_ends_its_day_grants_and_refuses_grant_writes() {
         mail
     );
 }
+
+#[test]
+fn v2_platoon_grant_defaults_reach_withholds_and_house_bindings() {
+    use formation_store::{GroupId, HomeStore, RosterSeat};
+
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.path().join("formation-home");
+    let group = "g-grants";
+
+    let run = |session: Option<&str>, args: &[&str]| {
+        let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+        cmd.env("FORMATION_HOME", &home)
+            .env_remove("FORMATION_ROOM")
+            .env_remove("FORMATION_GROUP")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("CODEX_THREAD_ID")
+            .env_remove("ANTIGRAVITY_CONVERSATION_ID");
+        if let Some(session) = session {
+            cmd.env("CODEX_THREAD_ID", session);
+        }
+        cmd.args(args);
+        support::SpawnedChild::spawn(&mut cmd).wait_within(std::time::Duration::from_secs(30))
+    };
+
+    let seat = |name: &str, role: &str, ws: Option<&str>, parent: Option<&str>| RosterSeat {
+        name: name.to_owned(),
+        role: role.to_owned(),
+        workspace: ws.map(str::to_owned),
+        workspaces: Vec::new(),
+        reports_to: parent.map(str::to_owned),
+        model: None,
+        effort: None,
+        record: None,
+    };
+    let seats = [
+        seat("0-colonel", "colonel", None, Some("general")),
+        seat("arch-major", "major", None, Some("0-colonel")),
+        seat("tools-capt", "captain", None, Some("0-colonel")),
+        seat("orbit-lt", "lieutenant", Some("orbit"), Some("tools-capt")),
+        seat("orbit-sgt", "sergeant", Some("orbit"), Some("orbit-lt")),
+        seat("canon-lt", "lieutenant", Some("canon"), Some("0-colonel")),
+    ];
+    for entry in &seats {
+        let out = run(
+            Some(&format!("sess-{}", entry.name)),
+            &[
+                "--cli-version",
+                "2",
+                "mail",
+                "join",
+                &entry.name,
+                "--group",
+                group,
+            ],
+        );
+        assert!(out.status.success(), "{out:?}");
+    }
+    let gid = GroupId::try_new(group).unwrap();
+    HomeStore::open(&home)
+        .unwrap()
+        .write_group(&gid, |tx| {
+            tx.roster()
+                .apply_seats(&seats, 1, Some("0-colonel"), Some(2))
+        })
+        .unwrap();
+
+    let ok_v2 = |session: Option<&str>, args: &[&str]| -> Value {
+        let out = run(session, args);
+        assert!(
+            out.status.success(),
+            "failed: {args:?} -> {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let err_v2 = |session: Option<&str>, args: &[&str]| -> String {
+        let out = run(session, args);
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        serde_json::from_slice::<Value>(&out.stderr).unwrap()["code"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+
+    // Catalog defaults by v2 rank:
+    // - orbit-sgt settles repair in orbit
+    // - orbit-lt settles ship & land in orbit (not repair because orbit-sgt exists)
+    // - canon-lt settles repair, ship & land in canon (no sergeant in canon)
+    // - tools-capt & arch-major have NO catalog defaults
+    // - 0-colonel settles staffing across the group
+    let sgt_list = ok_v2(
+        None,
+        &[
+            "grant",
+            "list",
+            "--group",
+            group,
+            "--seat",
+            "orbit-sgt",
+            "--json",
+        ],
+    );
+    let sgt_classes: Vec<&str> = sgt_list["settles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["class"].as_str().unwrap())
+        .collect();
+    assert_eq!(sgt_classes, vec!["repair"]);
+
+    let orbit_lt_list = ok_v2(
+        None,
+        &[
+            "grant", "list", "--group", group, "--seat", "orbit-lt", "--json",
+        ],
+    );
+    let orbit_lt_classes: Vec<&str> = orbit_lt_list["settles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["class"].as_str().unwrap())
+        .collect();
+    assert_eq!(orbit_lt_classes, vec!["ship", "land"]);
+
+    let canon_lt_list = ok_v2(
+        None,
+        &[
+            "grant", "list", "--group", group, "--seat", "canon-lt", "--json",
+        ],
+    );
+    let canon_lt_classes: Vec<&str> = canon_lt_list["settles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["class"].as_str().unwrap())
+        .collect();
+    assert_eq!(canon_lt_classes, vec!["repair", "ship", "land"]);
+
+    for empty_seat in ["tools-capt", "arch-major"] {
+        let list = ok_v2(
+            None,
+            &[
+                "grant", "list", "--group", group, "--seat", empty_seat, "--json",
+            ],
+        );
+        assert_eq!(list["settles"], json!([]), "{empty_seat}: {list}");
+    }
+
+    let col_list = ok_v2(
+        None,
+        &[
+            "grant",
+            "list",
+            "--group",
+            group,
+            "--seat",
+            "0-colonel",
+            "--json",
+        ],
+    );
+    let col_classes: Vec<&str> = col_list["settles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["class"].as_str().unwrap())
+        .collect();
+    assert_eq!(col_classes, vec!["staffing"]);
+
+    // Grouped view reports `general` as the operator default holder for operator-held classes.
+    let by_class = ok_v2(
+        None,
+        &[
+            "grant", "list", "--group", group, "--by", "class", "--class", "design", "--json",
+        ],
+    );
+    assert_eq!(by_class["groups"][0]["default_holder"], "general");
+
+    // Non-grantable classes and reserved/private targets are refused.
+    assert_eq!(
+        err_v2(
+            Some("sess-0-colonel"),
+            &[
+                "grant",
+                "add",
+                "--group",
+                group,
+                "--to",
+                "private",
+                "--class",
+                "repair",
+                "--workspace",
+                "orbit",
+                "--source",
+                "chat",
+                "--json",
+            ],
+        ),
+        "private_no_seat"
+    );
+    assert_eq!(
+        err_v2(
+            Some("sess-0-colonel"),
+            &[
+                "grant",
+                "add",
+                "--group",
+                group,
+                "--to",
+                "general",
+                "--class",
+                "design",
+                "--workspace",
+                "orbit",
+                "--source",
+                "chat",
+                "--json",
+            ],
+        ),
+        "unknown_seat"
+    );
+    assert_eq!(
+        err_v2(
+            Some("sess-0-colonel"),
+            &[
+                "grant",
+                "add",
+                "--group",
+                group,
+                "--to",
+                "chief",
+                "--class",
+                "design",
+                "--workspace",
+                "orbit",
+                "--source",
+                "chat",
+                "--json",
+            ],
+        ),
+        "unknown_seat"
+    );
+
+    // House file with v2 ranks, `general` class holder, and a withhold on lieutenant/land/orbit.
+    let house = json!({
+        "version": 2,
+        "classes": [
+            {"name": "wording", "covers": "Shared copy edits", "holder": "general"}
+        ],
+        "grants": [
+            {
+                "effect": "withhold",
+                "to": "lieutenant",
+                "class": "land",
+                "workspace": "orbit",
+                "source": "general order"
+            }
+        ],
+        "subjects": [
+            {"name": "review", "covers": "Review rules"}
+        ],
+        "rules": [
+            {
+                "id": "r-colonel",
+                "to": ["colonel", "major"],
+                "about": ["review"],
+                "rule": "Check architecture notes before approving.",
+                "source": "general order"
+            }
+        ]
+    });
+    let mut load = root.command(env!("CARGO_BIN_EXE_formation"));
+    load.env("FORMATION_HOME", &home)
+        .env("CODEX_THREAD_ID", "sess-0-colonel")
+        .args(["house", "load", "--group", group]);
+    let load_out =
+        support::output_with_input(&mut load, root.path(), &serde_json::to_vec(&house).unwrap());
+    assert!(
+        load_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&load_out.stderr)
+    );
+
+    // House withhold blocks orbit-lt from landing in orbit while canon-lt keeps land in canon.
+    assert_eq!(
+        err_v2(
+            None,
+            &[
+                "grant",
+                "check",
+                "--group",
+                group,
+                "--seat",
+                "orbit-lt",
+                "--class",
+                "land",
+                "--workspace",
+                "orbit",
+                "--json",
+            ],
+        ),
+        "not_authorized"
+    );
+    let canon_ok = ok_v2(
+        None,
+        &[
+            "grant",
+            "check",
+            "--group",
+            group,
+            "--seat",
+            "canon-lt",
+            "--class",
+            "land",
+            "--workspace",
+            "canon",
+            "--json",
+        ],
+    );
+    assert_eq!(canon_ok["class"], "land");
+
+    // House rule binds to colonel & major and is visible to both.
+    let col_rules = ok_v2(
+        None,
+        &[
+            "rule",
+            "list",
+            "--group",
+            group,
+            "--seat",
+            "0-colonel",
+            "--json",
+        ],
+    );
+    assert_eq!(col_rules["rules"].as_array().unwrap().len(), 1);
+    assert_eq!(col_rules["rules"][0]["id"], "r-colonel");
+    let maj_rules = ok_v2(
+        None,
+        &[
+            "rule",
+            "list",
+            "--group",
+            group,
+            "--seat",
+            "arch-major",
+            "--json",
+        ],
+    );
+    assert_eq!(maj_rules["rules"].as_array().unwrap().len(), 1);
+    assert_eq!(maj_rules["rules"][0]["id"], "r-colonel");
+
+    // Granting a captain `design` on `all` reaches only its company (`orbit`), not `canon`.
+    let mut add = root.command(env!("CARGO_BIN_EXE_formation"));
+    add.env("FORMATION_HOME", &home).args([
+        "grant",
+        "add",
+        "--group",
+        group,
+        "--to",
+        "tools-capt",
+        "--class",
+        "design",
+        "--workspace",
+        "all",
+        "--json",
+    ]);
+    let add_out = support::on_terminal(add);
+    assert!(add_out.status.success(), "{}", add_out.stderr);
+
+    let orbit_check = ok_v2(
+        None,
+        &[
+            "grant",
+            "check",
+            "--group",
+            group,
+            "--seat",
+            "tools-capt",
+            "--class",
+            "design",
+            "--workspace",
+            "orbit",
+            "--json",
+        ],
+    );
+    assert_eq!(orbit_check["class"], "design");
+    assert_eq!(
+        err_v2(
+            None,
+            &[
+                "grant",
+                "check",
+                "--group",
+                group,
+                "--seat",
+                "tools-capt",
+                "--class",
+                "design",
+                "--workspace",
+                "canon",
+                "--json",
+            ],
+        ),
+        "not_authorized"
+    );
+}
