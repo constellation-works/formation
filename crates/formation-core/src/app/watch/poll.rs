@@ -16,7 +16,7 @@ use crate::app::mail::send::only_the_chief;
 const SLEEP_SLICE: Duration = Duration::from_millis(50);
 
 pub(super) enum ProbeVerdict {
-    Ok(Vec<rule::ParsedLine>),
+    Read(rule::ProbeRead),
     Failed(String),
 }
 
@@ -26,7 +26,7 @@ impl ProbeVerdict {
             ProbeOutput::Cancelled => None,
             ProbeOutput::Failed(message) => Some(Self::Failed(rule::first_line(&message))),
             ProbeOutput::Success { stdout } => Some(match rule::parse_output(&stdout) {
-                Ok(lines) => Self::Ok(lines),
+                Ok(read) => Self::Read(read),
                 Err(message) => Self::Failed(rule::first_line(&message)),
             }),
         }
@@ -34,9 +34,15 @@ impl ProbeVerdict {
 
     pub(super) fn summary(&self) -> String {
         match self {
-            Self::Ok(lines) => {
-                let unit = if lines.len() == 1 { "item" } else { "items" };
-                format!("ok, {} {unit}", lines.len())
+            Self::Read(read) => {
+                let count = read.items.len();
+                let unit = if count == 1 { "item" } else { "items" };
+                let state = if read.warning.is_some() {
+                    "partial"
+                } else {
+                    "ok"
+                };
+                format!("{state}, {count} {unit}")
             }
             Self::Failed(_) => "read failed".to_owned(),
         }
@@ -312,11 +318,11 @@ fn collect_change(
     new_items: &mut Vec<Item>,
     new_failures: &mut Vec<Failure>,
 ) -> Result<(), Error> {
-    match verdict {
-        ProbeVerdict::Ok(lines) => {
-            tx.watch().clear_failure(target_seat, probe_name)?;
-            let handed = reconcile_remembered(tx, target_seat, probe_name, lines)?;
-            for line in lines {
+    let failure = match verdict {
+        ProbeVerdict::Read(read) => {
+            let complete = read.warning.is_none();
+            let handed = reconcile_remembered(tx, target_seat, probe_name, &read.items, complete)?;
+            for line in &read.items {
                 if !handed.contains(&line.fingerprint) {
                     new_items.push(Item {
                         probe: probe_name.to_owned(),
@@ -325,18 +331,22 @@ fn collect_change(
                     });
                 }
             }
+            read.warning.as_ref()
         }
-        ProbeVerdict::Failed(error) => {
-            if tx
-                .watch()
-                .record_failure(target_seat, probe_name, error, now)?
-            {
-                new_failures.push(Failure {
-                    probe: probe_name.to_owned(),
-                    error: error.clone(),
-                });
-            }
+        ProbeVerdict::Failed(error) => Some(error),
+    };
+    if let Some(error) = failure {
+        if tx
+            .watch()
+            .record_failure(target_seat, probe_name, error, now)?
+        {
+            new_failures.push(Failure {
+                probe: probe_name.to_owned(),
+                error: error.clone(),
+            });
         }
+    } else {
+        tx.watch().clear_failure(target_seat, probe_name)?;
     }
     Ok(())
 }
@@ -348,6 +358,7 @@ fn reconcile_remembered(
     target_seat: &str,
     probe_name: &str,
     lines: &[rule::ParsedLine],
+    complete: bool,
 ) -> Result<HashSet<String>, Error> {
     let present: HashSet<&str> = lines.iter().map(|line| line.fingerprint.as_str()).collect();
     let remembered = tx.watch().remembered(target_seat, probe_name)?;
@@ -359,7 +370,7 @@ fn reconcile_remembered(
                     .set_absent_reads(target_seat, probe_name, &entry.fingerprint, 0)?;
             }
             handed.insert(entry.fingerprint);
-        } else {
+        } else if complete {
             let next_absent = entry.absent_reads.saturating_add(1);
             if next_absent >= rule::FORGET_AFTER_ABSENT_READS {
                 tx.watch()

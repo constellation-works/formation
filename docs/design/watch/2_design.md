@@ -2,7 +2,7 @@
 title: Formation — Watch set design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-19
+updated_date: 2026-12-20
 status: Accepted
 feature: watch
 doc_role: design
@@ -89,13 +89,15 @@ Each seat gets the line once per stoppage. A seat that neither receives nor adde
 
 ### Writing a probe
 
-The contract stays: one line per item as `<fingerprint><TAB><text>`, exit 0 with no output for nothing to report, and a non-zero exit for a failed read. One rule is added under [A condition that returns](#a-condition-that-returns): a probe prints every item of the condition it reports, on every read.
+A probe prints one line per item as `<fingerprint><TAB><text>`. Exit 0 with no output reports a complete empty read. A non-zero exit reports a failed read.
+
+Exit 0 may carry a first line `!formation-watch-partial <warning>` without a tab before one or more usable item lines. The reader delivers new items and one failure notice per episode. A partial read cannot prove absence. `watch list` reports a partial result and `watch check` carries a JSON `warning` with the inspected items. A reader that predates partial results rejects the control line as invalid probe output.
 
 `formation watch check -- <command>` runs the command once under the reader's limits and prints the parsed items, or the line that broke the contract. It hands nothing over and mails nobody, so a seat can test a script before adding it.
 
 ### A condition that returns
 
-Today a fingerprint that was sent once is never sent again. In this design a fingerprint missing from two successful reads in a row is forgotten, and if the item comes back it is mailed as new. A failed read counts for nothing, and an item that flickers for a single read stays quiet.
+Today a fingerprint that was sent once is never sent again. In this design a fingerprint missing from two successful reads in a row is forgotten, and if the item comes back it is mailed as new. A failed or partial read cannot age an unseen fingerprint. A fingerprint seen during a partial read clears its prior absence count. An item that flickers for a single complete read stays quiet.
 
 The cost falls on probes that list only part of a condition, because an unlisted item looks cleared. The shipped attention probe reads the first 20 items, so it changes to read them all.
 

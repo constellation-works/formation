@@ -28,6 +28,8 @@ pub struct Line {
 pub struct Outcome {
     /// Parsed items in the order the command printed them, with repeated fingerprints dropped.
     pub items: Vec<Line>,
+    /// Explanation when items came from a partial read.
+    pub warning: Option<String>,
 }
 
 struct Check<'a>(PhantomData<&'a ()>);
@@ -67,20 +69,22 @@ impl<'a> App for Check<'a> {
             .run(&command, Some(Path::new(cwd)), limits, &|| false)
         {
             ProbeOutput::Success { stdout } => {
-                let lines = rule::parse_output(&stdout).map_err(|message| {
+                let read = rule::parse_output(&stdout).map_err(|message| {
                     refused(
                         "probe_contract",
                         format!("probe output breaks the contract: {message}"),
                     )
                 })?;
                 Ok(Outcome {
-                    items: lines
+                    items: read
+                        .items
                         .into_iter()
                         .map(|line| Line {
                             fingerprint: line.fingerprint,
                             text: line.text,
                         })
                         .collect(),
+                    warning: read.warning,
                 })
             }
             ProbeOutput::Failed(message) => {
