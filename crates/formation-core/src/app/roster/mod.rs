@@ -27,7 +27,7 @@ use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
 
 pub use catalog::{RankDefinition, UnitDefinition};
-pub use close::{CloseRequest, ClosedGroup};
+pub use close::{CloseRequest, ClosedGroup, FencePort, host_close_fence};
 pub use formation_store::contract::roster::PlatoonMode;
 pub use group::{
     DeployedUnit, DeployedUnitListing, GroupListing, GroupSource, GroupStatus, GroupSummary,

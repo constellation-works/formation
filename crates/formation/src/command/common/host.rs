@@ -1,6 +1,6 @@
 //! Run one host adapter request through the supervised subprocess boundary.
 
-use formation_core::app::roster::{HostOutput, HostPort};
+use formation_core::app::roster::{FencePort, HostOutput, HostPort, host_close_fence};
 use formation_core::app::watch::{ProbeLimits, ProbeOutput};
 use std::ffi::OsString;
 use std::path::Path;
@@ -62,6 +62,26 @@ impl HostPort for Host {
             ProbeOutput::Success { stdout } => HostOutput::Success(stdout),
             ProbeOutput::Failed(message) => HostOutput::Failed(message),
             ProbeOutput::Cancelled => HostOutput::Failed("host request cancelled".to_owned()),
+        }
+    }
+}
+
+pub(crate) struct HostFence;
+
+impl FencePort for HostFence {
+    fn observe(
+        &self,
+        args: &[String],
+        timeout: Duration,
+    ) -> Result<(String, Vec<u8>), formation_core::Error> {
+        let (program, owner) = host_close_fence()?;
+        match Host::fence().run(&program, args, timeout) {
+            HostOutput::Success(bytes) => Ok((owner, bytes)),
+            HostOutput::Failed(_) => Err(formation_core::Error::new(
+                formation_core::Kind::Refused,
+                "group_close_refused",
+                std::io::Error::other("external fence verifier failed"),
+            )),
         }
     }
 }

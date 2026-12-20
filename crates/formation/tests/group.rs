@@ -174,10 +174,10 @@ impl Home {
     }
 
     fn command(&self, session: Option<&str>) -> Command {
-        self.command_for(PathBuf::from(env!("CARGO_BIN_EXE_formation")), session)
+        self.command_for(Path::new(env!("CARGO_BIN_EXE_formation")), session)
     }
 
-    fn command_for(&self, binary: PathBuf, session: Option<&str>) -> Command {
+    fn command_for(&self, binary: &Path, session: Option<&str>) -> Command {
         let mut command = self.root.command(binary);
         command
             .env_remove("FORMATION_HOME")
@@ -194,9 +194,6 @@ impl Home {
 
     fn run_as(&self, session: Option<&str>, args: &[&str], input: &[u8]) -> Output {
         let mut command = self.command(session);
-        if args.starts_with(&["group", "close"]) {
-            command = self.command_for(support::close_binary(&self.root), session);
-        }
         command.args(["--cli-version", "2"]).args(args);
         support::output_with_input(&mut command, self.root.path(), input)
     }
@@ -6433,19 +6430,25 @@ fn group_close_checks_authority_leases_and_durable_evidence_before_a_retryable_a
     let output = home.run_as(Some(OPENING), &close, b"");
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("trusted close fence configuration"));
-    support::close_fence(&home.root, true, 1);
-    home.refused_as(Some(OPENING), &close, b"", "group_close_refused");
-    support::close_fence(&home.root, false, i64::MAX);
-    home.refused_as(Some(OPENING), &close, b"", "group_close_refused");
-    support::close_fence(&home.root, true, i64::MAX);
-    let tool = support::close_binary(&home.root);
-    let owner_file = tool.parent().unwrap().join("formation-close-fence-owner");
-    std::fs::write(&owner_file, "different-owner").unwrap();
-    let output = home.run_as(Some(OPENING), &close, b"");
+    // Relocating the Formation executable beside a caller-owned verifier cannot
+    // change the system authority path either.
+    let relocated = caller_bin.join("formation");
+    std::fs::copy(env!("CARGO_BIN_EXE_formation"), &relocated).unwrap();
+    std::fs::write(caller_bin.join("owner"), "external-owner\n").unwrap();
+    let mut command = home.command_for(&relocated, Some(OPENING));
+    command.args(["--cli-version", "2"]).args(&close);
+    let output = support::output_with_input(&mut command, home.root.path(), b"");
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("host configuration"));
-    support::close_fence(&home.root, true, i64::MAX);
-    let archived = home.ok_as(Some(OPENING), &close, b"");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("trusted close fence configuration"));
+    for (owner, active, valid_until) in [
+        ("external-owner", true, 1),
+        ("external-owner", false, i64::MAX),
+        ("different-owner", true, i64::MAX),
+    ] {
+        let error = close_with_port(&home, key, None, owner, active, valid_until).unwrap_err();
+        assert_eq!(error["code"], "group_close_refused");
+    }
+    let archived = close_with_port(&home, key, None, "external-owner", true, i64::MAX).unwrap();
     assert_eq!(archived["revision"], 3);
     assert_eq!(archived["closure"]["kind"], "verified");
     assert_eq!(archived["evidence"].as_array().unwrap().len(), 2);
@@ -6497,7 +6500,6 @@ fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
     home.open("incomplete-fixture", PLAN);
     home.join("0-colonel", OPENING);
     home.join("orbit-lt", LIEUTENANT);
-    support::close_fence(&home.root, true, i64::MAX);
     let store = HomeStore::open(&home.path()).unwrap();
     let id = GroupId::try_new("g-23").unwrap();
     let snap = store.read().unwrap();
@@ -6621,7 +6623,15 @@ fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
     home.refused_as(Some(OPENING), &args(&key), b"", "group_close_refused");
     let mut incomplete = args(&key).to_vec();
     incomplete.extend(["--incomplete", "Duty audit pending"]);
-    let archived = home.ok_as(Some(OPENING), &incomplete, b"");
+    let archived = close_with_port(
+        &home,
+        &key,
+        Some("Duty audit pending"),
+        "external-owner",
+        true,
+        i64::MAX,
+    )
+    .unwrap();
     assert_eq!(archived["closure"]["kind"], "incomplete");
     assert_eq!(archived["closure"]["successors"], json!(["orbit-lt"]));
     assert!(
@@ -6699,4 +6709,94 @@ fn verified_group_close_reports_pending_mode_handoffs_as_gaps() {
     let error: Value = serde_json::from_slice(&refusal.stderr).unwrap();
     assert!(error["error"].as_str().unwrap().contains("mode/orbit"));
     assert_eq!(home.show("g-23")["status"], "suspended");
+}
+
+// A system-wide installation requires root. Run the public core command through its
+// host port in a fixture subprocess so the test never alters process env or /etc.
+fn close_with_port(
+    home: &Home,
+    inventory: &str,
+    incomplete: Option<&str>,
+    owner: &str,
+    active: bool,
+    valid_until: i64,
+) -> Result<Value, Value> {
+    let observation = json!({
+        "id": "close-fence", "owner": "external-owner", "group": "g-23",
+        "revision": 2, "active": active, "valid_until": valid_until, "active_writers": []
+    });
+    let result_path = home.root.path().join("close-port-result.json");
+    let input = json!({
+        "result_path": result_path,
+        "inventory": inventory, "incomplete": incomplete, "owner": owner,
+        "observation": observation,
+    });
+    let test_binary = std::env::current_exe().unwrap();
+    let mut command = home.command_for(&test_binary, Some(OPENING));
+    command
+        .env("FORMATION_CLOSE_PORT_FIXTURE", input.to_string())
+        .args([
+            "--exact",
+            "close_port_fixture_entry",
+            "--nocapture",
+            "--ignored",
+        ]);
+    let out = support::output_with_input(&mut command, home.root.path(), b"");
+    assert!(out.status.success(), "{out:?}");
+    let result: Value = serde_json::from_slice(&std::fs::read(result_path).unwrap()).unwrap();
+    if let Some(error) = result.get("error") {
+        Err(error.clone())
+    } else {
+        Ok(result["ok"].clone())
+    }
+}
+
+#[test]
+#[ignore = "fixture subprocess used by the group close tests"]
+fn close_port_fixture_entry() {
+    use formation_core::app::roster::{self, CloseRequest, Command, FencePort, Outcome};
+
+    struct ObservedPort(String, Vec<u8>);
+
+    impl FencePort for ObservedPort {
+        fn observe(
+            &self,
+            args: &[String],
+            _: std::time::Duration,
+        ) -> Result<(String, Vec<u8>), formation_core::Error> {
+            assert_eq!(
+                args,
+                [
+                    "status",
+                    "--group",
+                    "g-23",
+                    "--revision",
+                    "2",
+                    "--fence",
+                    "close-fence"
+                ],
+            );
+            Ok((self.0.clone(), self.1.clone()))
+        }
+    }
+
+    let input = std::env::var("FORMATION_CLOSE_PORT_FIXTURE").unwrap();
+    let fixture: Value = serde_json::from_str(&input).unwrap();
+    let command = Command::CloseGroup(CloseRequest {
+        group: "g-23".into(),
+        revision: 2,
+        inventory: fixture["inventory"].as_str().unwrap().into(),
+        incomplete: fixture["incomplete"].as_str().map(str::to_owned),
+        host: Box::new(ObservedPort(
+            fixture["owner"].as_str().unwrap().into(),
+            serde_json::to_vec(&fixture["observation"]).unwrap(),
+        )),
+    });
+    let env = formation_core::Env::from_process().with_cli_v2(true);
+    let value = roster::exec(&env, command, |result| match result {
+        Ok(Outcome::GroupClosed(archive)) => json!({"ok": archive}),
+        Ok(_) => panic!("unexpected roster outcome"),
+        Err(error) => json!({"error": {"code": error.code(), "message": error.to_string()}}),
+    });
+    std::fs::write(fixture["result_path"].as_str().unwrap(), value.to_string()).unwrap();
 }

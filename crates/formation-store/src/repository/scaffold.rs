@@ -589,48 +589,44 @@ fn refused(path: &Path, why: &'static str) -> Error {
     Failure::ScaffoldRefused(path.to_path_buf(), why).into()
 }
 
-/// Resolve an administrator-provisioned close verifier and owner beside the running executable.
-///
-/// The installed program and owner declaration must share the executable's owner. A relative
-/// command, a symlink at either verifier file, or mutable shared installation paths are refused.
+/// Resolve the verifier and external owner from a root-controlled system directory.
 #[cfg(unix)]
-pub fn close_fence_config(executable: &Path) -> Result<(std::path::PathBuf, String), Error> {
-    use std::os::unix::fs::MetadataExt;
+pub fn close_fence_config() -> Result<(std::path::PathBuf, String), Error> {
+    // /etc is a documented system alias on macOS. Resolve that alias alone, then
+    // inspect the untrusted suffix's components without following any other link.
+    let system = canonical(Path::new("/etc"))?;
+    let directory = system.join("formation").join("close-fence");
+    load_close_fence_config(&directory)
+}
 
-    let executable = canonical(executable)?;
-    let directory = executable
-        .parent()
-        .ok_or_else(|| refused(&executable, "has no install parent"))?;
-    let binary = std::fs::symlink_metadata(&executable)
-        .map_err(|source| io_error("inspect", &executable, source))?;
-    if !binary.is_file() || mode_of(&binary) & 0o022 != 0 {
-        return Err(refused(
-            &executable,
-            "is not a protected installed executable",
-        ));
-    }
-    for path in directory.ancestors() {
+/// Refuse verification when file ownership guarantees are unavailable.
+#[cfg(not(unix))]
+pub fn close_fence_config() -> Result<(std::path::PathBuf, String), Error> {
+    Err(refused(
+        Path::new("/etc/formation/close-fence"),
+        "host verifier ownership is unavailable on this platform",
+    ))
+}
+
+#[cfg(unix)]
+fn load_close_fence_config(directory: &Path) -> Result<(std::path::PathBuf, String), Error> {
+    use std::os::unix::fs::MetadataExt;
+    for path in directory.ancestors().collect::<Vec<_>>().into_iter().rev() {
         let meta =
             std::fs::symlink_metadata(path).map_err(|source| io_error("inspect", path, source))?;
-        let mode = mode_of(&meta);
-        let shared_writable = mode & 0o022 != 0;
-        let sticky_ancestor = path != directory && meta.mode() & 0o1000 != 0;
-        if !meta.is_dir()
-            || path == directory && meta.uid() != binary.uid()
-            || shared_writable && !sticky_ancestor
-        {
-            return Err(refused(path, "is not a protected installation directory"));
+        if !meta.is_dir() || meta.uid() != 0 || mode_of(&meta) & 0o022 != 0 {
+            return Err(refused(path, "is not a protected system directory"));
         }
     }
     let path = directory.join("formation-close-fence");
-    let owner_file = directory.join("formation-close-fence-owner");
+    let owner_file = directory.join("owner");
     for file in [&path, &owner_file] {
         let meta =
             std::fs::symlink_metadata(file).map_err(|source| io_error("inspect", file, source))?;
-        if !meta.is_file() || meta.uid() != binary.uid() || mode_of(&meta) & 0o022 != 0 {
+        if !meta.is_file() || meta.uid() != 0 || mode_of(&meta) & 0o022 != 0 {
             return Err(refused(
                 file,
-                "must be a protected file owned by the installer",
+                "must be a protected file owned by the host administrator",
             ));
         }
     }
@@ -645,13 +641,4 @@ pub fn close_fence_config(executable: &Path) -> Result<(std::path::PathBuf, Stri
         return Err(refused(&owner_file, "does not name a valid owner"));
     }
     Ok((path, owner.to_owned()))
-}
-
-/// Refuse verification when file ownership guarantees are unavailable.
-#[cfg(not(unix))]
-pub fn close_fence_config(executable: &Path) -> Result<(std::path::PathBuf, String), Error> {
-    Err(refused(
-        executable,
-        "host verifier ownership is unavailable on this platform",
-    ))
 }

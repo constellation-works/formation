@@ -6371,7 +6371,7 @@ fn group_close_output() {
     std::fs::write(&duty, "[duty.global]\n").unwrap();
     std::fs::set_permissions(&duty, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
     let run = |args: &[&str], input: &[u8]| {
-        let mut command = root.command(support::close_binary(&root));
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
         command.args(["--cli-version", "2"]).args(args);
         let output = support::output_with_input(&mut command, root.path(), input);
         assert!(output.status.success(), "{args:?}: {output:?}");
@@ -6406,7 +6406,6 @@ fn group_close_output() {
         ],
         b"",
     );
-    support::close_fence(&root, true, i64::MAX);
     let inventory = root.path().join("close.json");
     std::fs::write(
         &inventory,
@@ -6437,6 +6436,25 @@ fn group_close_output() {
         b"",
     );
     let key = save["artifact_id"].as_str().unwrap();
+    // Exercise the same CLI wire shape through the idempotent read of a prior archive.
+    let store = formation_store::HomeStore::open(&home).unwrap();
+    let id = formation_store::GroupId::try_new("g-23").unwrap();
+    store
+        .close_group(
+            &id,
+            &formation_store::contract::CloseGroup {
+                expected_revision: 2,
+                kind: formation_store::contract::GroupCloseKind::Verified,
+                actor: Some("general"),
+                reason: "verified close",
+                successors: &[],
+                at: 0,
+                affected_ids: &[],
+                evidence_refs: &[key.to_owned()],
+            },
+            Duration::ZERO,
+        )
+        .unwrap();
     let mut close = run(
         &[
             "group",

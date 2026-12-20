@@ -122,10 +122,10 @@ closure, the inventory has this shape:
 
 The external owner must already have established the fence. Formation calls a separately
 installed `formation-close-fence status --group <id> --revision <n> --fence <id>` adapter.
-Place the adapter and a one-line `formation-close-fence-owner` declaration beside the
-installed Formation executable under the same owner. Formation checks that these files
-aren't links or writable by other users, uses an absolute path and a fixed system PATH,
-and checks the inventory owner against the declaration. The adapter reads the external owner's current
+The system administrator installs the adapter and its one-line `owner` declaration
+in the root-owned directory `/etc/formation/close-fence/`. Formation refuses links and
+directories or files writable by other users. The verifier runs from its absolute path
+with a fixed system PATH, and the inventory owner must match the declaration. The adapter reads the external owner's current
 lease and returns a JSON object containing `id`, `owner`, `group`, `revision`, `active`,
 `active_writers` and `valid_until` (Unix seconds). An active lease guarantees that the
 external owner keeps admission fenced until that time. A missing adapter, mismatched

@@ -3,11 +3,16 @@
 use cw_base::Error;
 use formation_store::contract::bounded_identifier;
 use serde::Deserialize;
-use std::path::Path;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use super::refusal;
-use crate::app::roster::{HostOutput, HostPort};
+
+/// Port for a host-qualified external admission observation.
+pub trait FencePort {
+    /// Return the host-configured owner and the externally observed lease.
+    fn observe(&self, args: &[String], timeout: Duration) -> Result<(String, Vec<u8>), Error>;
+}
 
 /// Fence identity, as named in the closing inventory.
 #[derive(Deserialize)]
@@ -20,8 +25,7 @@ pub(super) struct Fence {
 impl Fence {
     pub(super) fn verify(
         &self,
-        host: &dyn HostPort,
-        executable: Option<&Path>,
+        host: &dyn FencePort,
         group: &str,
         revision: u64,
         now: i64,
@@ -29,15 +33,6 @@ impl Fence {
         if !bounded_identifier(&self.id) || !bounded_identifier(&self.owner) {
             return Err(refusal(
                 "inventory must name the external fence ID and owner",
-            ));
-        }
-        let executable =
-            executable.ok_or_else(|| refusal("installed verifier location unavailable"))?;
-        let (program, owner) = formation_store::scaffold::close_fence_config(executable)
-            .map_err(|_| refusal("the host has no trusted close fence configuration"))?;
-        if owner != self.owner {
-            return Err(refusal(
-                "inventory fence owner differs from the host configuration",
             ));
         }
         let args = [
@@ -49,9 +44,12 @@ impl Fence {
             "--fence".to_owned(),
             self.id.clone(),
         ];
-        let HostOutput::Success(bytes) = host.run(&program, &args, Duration::from_secs(5)) else {
-            return Err(refusal("the external admission fence could not be checked"));
-        };
+        let (owner, bytes) = host.observe(&args, Duration::from_secs(5))?;
+        if owner != self.owner {
+            return Err(refusal(
+                "inventory fence owner differs from the host configuration",
+            ));
+        }
         let observed: Observed = serde_json::from_slice(&bytes)
             .map_err(|_| refusal("the external fence adapter returned invalid evidence"))?;
         if observed.id != self.id
@@ -80,4 +78,10 @@ struct Observed {
     valid_until: i64,
     active: bool,
     active_writers: Vec<String>,
+}
+
+/// Load the host's root-owned verifier and owner declaration. No caller path is accepted.
+pub fn host_close_fence() -> Result<(PathBuf, String), Error> {
+    formation_store::scaffold::close_fence_config()
+        .map_err(|_| refusal("the host has no trusted close fence configuration"))
 }
