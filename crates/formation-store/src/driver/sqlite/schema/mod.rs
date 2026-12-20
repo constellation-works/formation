@@ -3,6 +3,7 @@
 mod artifact;
 mod audit;
 mod card;
+mod duty;
 mod grant;
 mod group;
 mod home;
@@ -76,6 +77,8 @@ pub(crate) const HOME_UNIT_SCHEMA_VERSION: u32 = 8;
 
 pub(crate) const HOME_PICKUP_REPLACE_SCHEMA_VERSION: u32 = 10;
 
+pub(crate) const HOME_DUTY_SCHEMA_VERSION: u32 = 11;
+
 pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[
     home::CREATE,
     home::COORDINATION,
@@ -87,6 +90,7 @@ pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[
     home::UNIT,
     home::PICKUP_ASSIGNMENT,
     home::PICKUP_REPLACE,
+    duty::CREATE,
 ];
 
 pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[

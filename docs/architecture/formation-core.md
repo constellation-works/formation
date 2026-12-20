@@ -39,7 +39,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | --- | --- |
 | `app/artifact/` | Durable shift evidence workflows (`add`, `list`, `show --verify`) backed by `HomeStore` with real seat/session/successor access checks, immutable originating seat metadata, redacted restricted references and pure validation/projection rules in `rule.rs` |
 | `app/card/` | **Seat-card** (per-seat summary) filing and reading, with pure parsing rules in `rule.rs` |
-| `app/duty/` | Offline reading and validation of the operator's duty file in the Formation home (`file.rs`: the global and rank tables, three phases, additive composition) and the exact text and SHA-256 digest a group pins; the text is inert and grants nothing |
+| `app/duty/` | Offline reading and validation of the operator's duty file in the Formation home (`file.rs`: the global and rank tables, three phases, additive composition) and the exact text and SHA-256 digest a group pins. `assigned.rs` checks occupant generations, independent verification and stored evidence for phase events |
 | `app/grant/` | Authority grants, withholds, house catalogs (`house` commands) and room rules (`rule` commands), with pure rules in `rule.rs`. Reach collects the store's borrowed `RosterSeat` workspace view into sorted sets |
 | `app/hook.rs` | Mail delivery into client **hooks** (Claude Code, Codex and Antigravity callbacks), including generation-fenced Claude waiter leases across both indexed `formation.sqlite3` session routes and verified pre-cutover legacy rooms |
 | `app/init/` | Offline installation and reconciliation of the embedded skill, provider hooks and the init receipt |

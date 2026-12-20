@@ -3,10 +3,15 @@ Validate and read duties by rank and phase from duty.toml
 Usage: formation duty [OPTIONS] <COMMAND>
 
 Commands:
-  check  Validate duty.toml in the Formation home offline
-  list   List every duty instruction by source scope and phase
-  show   Show the duty text one scope receives in each phase
-  help   Print this message or the help of the given subcommand(s)
+  check    Validate duty.toml in the Formation home offline
+  list     List every duty instruction by source scope and phase
+  show     Show the duty text one scope receives in each phase
+  report   File evidence for your assigned phase
+  verify   Independently check the latest report and its stored artifact
+  block    Record a blocker on your phase
+  waive    Waive a direct report's phase with an explicit reason
+  handoff  Name a different joined recipient and preserve handoff evidence
+  help     Print this message or the help of the given subcommand(s)
 
 Options:
       --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]

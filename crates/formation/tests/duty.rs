@@ -524,3 +524,130 @@ fn init_creates_the_duty_example_only_when_missing() {
     assert_eq!(init(&home), json!("preserved"));
     assert_eq!(std::fs::read(home.duty()).unwrap(), invalid);
 }
+
+#[test]
+fn assigned_duties_follow_the_pinned_file_and_the_actual_occupant() {
+    let home = Home::new();
+    home.write(EXAMPLE);
+    let invoke = |session: &str, args: &[&str], ok: bool| {
+        let mut command = home.root.command(env!("CARGO_BIN_EXE_formation"));
+        command
+            .args(["--cli-version", "2"])
+            .args(args)
+            .arg("--json");
+        if !session.is_empty() {
+            command.env("CODEX_THREAD_ID", session);
+        }
+        let input: &[u8] = if args[0] == "group" {
+            include_bytes!("../../../examples/plan.json")
+        } else {
+            command.args(["--group", "g-23"]);
+            b""
+        };
+        let out = support::output_with_input(&mut command, home.root.path(), input);
+        assert_eq!(out.status.success(), ok, "{args:?}: {out:?}");
+        serde_json::from_slice::<Value>(if ok { &out.stdout } else { &out.stderr }).unwrap()
+    };
+    invoke(
+        "",
+        &[
+            "group",
+            "add",
+            "--attempt",
+            "open-duties",
+            "--scribe-id",
+            "g-23",
+        ],
+        true,
+    );
+    for (session, seat) in [("owner", "orbit-sgt-1"), ("lead", "orbit-lt")] {
+        invoke(session, &["mail", "join", seat], true);
+    }
+    let show = || invoke("lead", &["duty", "show", "orbit-sgt-1", "--assigned"], true)[0].clone();
+    let frozen = show();
+    home.write(b"[duty.global]\nduring='changed'");
+    assert_eq!(show(), frozen);
+    std::fs::remove_file(home.duty()).unwrap();
+    assert_eq!(show(), frozen);
+    assert_eq!(frozen["generation"], 1);
+    assert_eq!(
+        frozen["phases"][1]["instructions"][0]["text"],
+        "Keep evidence with the work."
+    );
+    std::fs::write(home.root.path().join("log.txt"), "proof").unwrap();
+    let saved = invoke("owner", &["artifact", "add", "./log.txt"], true);
+    let id = saved["artifact_id"].as_str().unwrap();
+    let act = |session: &str, verb: &str, phase: &str, extra: &[&str], ok: bool| {
+        let mut args = vec![
+            "duty",
+            verb,
+            "orbit-sgt-1",
+            "--phase",
+            phase,
+            "--generation",
+            "1",
+            "--reason",
+            "checked",
+        ];
+        args.extend_from_slice(extra);
+        invoke(session, &args, ok)
+    };
+    act("owner", "block", "starting", &[], true);
+    act("owner", "waive", "starting", &[], false);
+    act("lead", "waive", "starting", &[], true);
+    act(
+        "owner",
+        "report",
+        "during",
+        &["--artifact", "missing"],
+        false,
+    );
+    act("owner", "report", "during", &["--artifact", id], true);
+    act("owner", "verify", "during", &[], false);
+    assert_eq!(show()["verified"], json!([]));
+    act("lead", "verify", "during", &[], true);
+    assert_eq!(show()["verified"], json!(["during"]));
+    act(
+        "owner",
+        "handoff",
+        "closing",
+        &["--artifact", id, "--to", "absent"],
+        false,
+    );
+    let handoff = act(
+        "owner",
+        "handoff",
+        "closing",
+        &["--artifact", id, "--to", "orbit-lt"],
+        true,
+    );
+    assert_eq!(
+        handoff["recipient"],
+        json!({"seat":"orbit-lt","generation":1})
+    );
+    act("owner", "report", "closing", &["--artifact", id], true);
+    let stored = home
+        .formation()
+        .join("groups/g-23/artifacts")
+        .join(id)
+        .join("log.txt");
+    set_mode(&stored, 0o600);
+    std::fs::write(&stored, "other").unwrap();
+    set_mode(&stored, 0o400);
+    act("lead", "verify", "closing", &[], false);
+    invoke("replacement", &["mail", "join", "orbit-sgt-1"], true);
+    act("replacement", "block", "starting", &[], false);
+    let current = show();
+    assert_eq!(current["generation"], 2);
+    assert_eq!(current["verified"], json!([]));
+    assert_eq!(current["history"][1]["action"], "waive");
+    assert_eq!(current["history"][1]["generation"], 1);
+    assert_eq!(current["history"][1]["digest"], frozen["digest"]);
+    assert_eq!(current["history"].as_array().unwrap().len(), 6);
+    assert!(
+        invoke("lead", &["duty", "list", "--assigned"], true)
+            .as_array()
+            .unwrap()
+            .contains(&current)
+    );
+}

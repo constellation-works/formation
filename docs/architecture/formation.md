@@ -43,7 +43,7 @@ output/
 | --- | --- |
 | `artifact` | Preserve, list and verify durable shift evidence artifacts (`add`, `list`, `show`) |
 | `card` | File and read **seat cards** (structured per-seat summaries) |
-| `duty` | Validate and read the Formation home's duty file by scope and phase (`check`, `list`, `show`) |
+| `duty` | Validate and read the Formation home's duty file by scope and phase (`check`, `list`, `show`), inspect group assignments (`--assigned`) and record evidence (`report`, `verify`, `block`, `waive`, `handoff`) |
 | `grant` | Add, withhold, revoke, list and check **grants** (permissions delegated by the operator) |
 | `hook` | Deliver unread mail through client **hooks** (Claude Code, Codex or Antigravity callbacks) |
 | `house` | Validate and load the house catalog of grants, classes, subjects and rules |

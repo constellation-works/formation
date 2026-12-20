@@ -3191,6 +3191,7 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
 
     home.sql(
         "ALTER TABLE group_seat_start DROP COLUMN replacing;
+         DROP TABLE group_duty_event;
          PRAGMA user_version = 9;",
     );
     {
@@ -3209,7 +3210,7 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
         assert_eq!(start.reason.as_deref(), Some("replacement_intent_unknown"));
     }
 
-    // Plain `group start` receiving the incumbent upgrades to v10 without reporting a handoff,
+    // Plain `group start` receiving the incumbent upgrades to v11 without reporting a handoff,
     // clearing the pending request, or changing the incumbent/generation.
     home.steer(
         "orbit-lt.status-reply",
@@ -3228,7 +3229,7 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
     assert!(action.contains("--replace --generation 1"), "{action}");
     {
         let snapshot = HomeStore::open(&home.path()).unwrap().read().unwrap();
-        assert_eq!(snapshot.info().unwrap().schema_version, 10);
+        assert_eq!(snapshot.info().unwrap().schema_version, 11);
         let start = snapshot
             .group(&id)
             .unwrap()
@@ -3338,6 +3339,7 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
     );
     home2.sql(
         "ALTER TABLE group_seat_start DROP COLUMN replacing;
+         DROP TABLE group_duty_event;
          PRAGMA user_version = 9;",
     );
 

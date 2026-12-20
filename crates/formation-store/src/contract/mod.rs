@@ -3,6 +3,7 @@
 mod artifact;
 mod audit;
 mod card;
+pub mod duty;
 mod grant;
 mod group;
 mod home;

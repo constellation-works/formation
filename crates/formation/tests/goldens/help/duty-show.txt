@@ -3,9 +3,10 @@ Show the duty text one scope receives in each phase
 Usage: formation duty show [OPTIONS] <SCOPE>
 
 Arguments:
-  <SCOPE>  global or a full rank name
+  <SCOPE>  global or a full rank name, or a seat with --assigned
 
 Options:
+      --assigned               Read pinned group assignments and occupant history
       --json                   Print a JSON document
       --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
       --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)

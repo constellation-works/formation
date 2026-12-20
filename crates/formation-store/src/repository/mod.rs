@@ -4,6 +4,7 @@
 pub(crate) mod artifact;
 mod audit;
 mod card;
+mod duty;
 mod grant;
 pub(crate) mod group;
 pub(crate) mod home;

@@ -658,7 +658,7 @@ fn show(ctx: &Ctx<'_>, request: ShowRequest) -> Result<ArtifactDetail, Error> {
     })
 }
 
-fn resolve_home_group(env: &Env) -> Result<(HomeStore, GroupId), Error> {
+pub(crate) fn resolve_home_group(env: &Env) -> Result<(HomeStore, GroupId), Error> {
     match composition::resolve_read_target(env)? {
         ReadTarget::Path(_) => Err(Failure::Usage(
             "invalid_group_id",

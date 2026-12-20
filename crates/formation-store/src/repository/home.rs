@@ -80,6 +80,7 @@ impl HomeSnapshot {
             has_coordination: sqlite::has_home_coordination(version),
             has_session_routing: sqlite::has_home_session_routing(version),
             has_artifact: sqlite::has_home_artifact(version),
+            has_duty: sqlite::has_home_duty(version),
             has_staffing: sqlite::has_home_staffing(version),
             has_roster_unit: sqlite::has_home_roster_unit(version),
             has_pickup: sqlite::has_home_pickup(version),
@@ -207,6 +208,7 @@ pub struct GroupSnapshot<'a> {
     has_coordination: bool,
     has_session_routing: bool,
     has_artifact: bool,
+    has_duty: bool,
     has_staffing: bool,
     has_roster_unit: bool,
     has_pickup: bool,
@@ -215,6 +217,14 @@ pub struct GroupSnapshot<'a> {
 }
 
 impl GroupSnapshot<'_> {
+    /// Evidence for every generation of one seat, oldest first.
+    pub fn duty_history(&self, seat: &str) -> Result<Vec<crate::contract::duty::Event>, Error> {
+        if !self.has_duty {
+            return Ok(Vec::new());
+        }
+        super::duty::history(self.conn, self.group_id(), seat)
+    }
+
     /// Stable group identifier this snapshot is scoped to.
     #[must_use]
     pub fn group_id(&self) -> &GroupId {
@@ -418,6 +428,16 @@ pub struct GroupTx<'a> {
 }
 
 impl GroupTx<'_> {
+    /// Append only if the evidence reviewed by the caller remains current.
+    pub fn append_duty(
+        &self,
+        seat: &str,
+        expected: &[crate::contract::duty::Event],
+        event: &crate::contract::duty::Event,
+    ) -> Result<bool, Error> {
+        super::duty::append(self.conn, self.group_id(), seat, expected, event)
+    }
+
     /// Stable group identifier this transaction is scoped to.
     #[must_use]
     pub fn group_id(&self) -> &GroupId {

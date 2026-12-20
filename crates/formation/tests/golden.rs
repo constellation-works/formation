@@ -134,6 +134,11 @@ fn help_and_roster_output() {
         ("help/rank.txt", vec!["rank", "--help"]),
         ("help/rank-list.txt", vec!["rank", "list", "--help"]),
         ("help/rank-show.txt", vec!["rank", "show", "--help"]),
+        ("help/duty-report.txt", vec!["duty", "report", "--help"]),
+        ("help/duty-verify.txt", vec!["duty", "verify", "--help"]),
+        ("help/duty-block.txt", vec!["duty", "block", "--help"]),
+        ("help/duty-waive.txt", vec!["duty", "waive", "--help"]),
+        ("help/duty-handoff.txt", vec!["duty", "handoff", "--help"]),
         ("help/duty.txt", vec!["duty", "--help"]),
         ("help/duty-check.txt", vec!["duty", "check", "--help"]),
         ("help/duty-list.txt", vec!["duty", "list", "--help"]),
@@ -336,6 +341,26 @@ fn group_apply_output() {
         text = String::from_utf8(result.stdout).unwrap();
     }
     assert!(!home.join("groups").exists());
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command.args([
+        "--cli-version",
+        "2",
+        "duty",
+        "show",
+        "orbit-lt",
+        "--assigned",
+        "--group",
+        "g-23",
+        "--json",
+    ]);
+    let assigned = support::output_with_input(&mut command, root.path(), b"");
+    assert!(assigned.status.success(), "{assigned:?}");
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+        .check(
+            "output/duty-assigned.json",
+            &String::from_utf8(assigned.stdout).unwrap(),
+        )
+        .unwrap();
     let text = redact_timestamps(&text.replace(root.home().to_str().unwrap(), "<home>"));
     Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
         .check("output/group-apply.json", &text)
