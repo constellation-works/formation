@@ -1867,6 +1867,50 @@ fn an_authenticated_handoff_replaces_the_colonel_and_fences_stale_writers_launch
 }
 
 #[test]
+fn a_title_changed_during_its_rename_stays_pending_until_a_later_rename_acknowledges_it() {
+    let bin = env!("CARGO_BIN_EXE_formation");
+    let home = Home::new();
+    home.open_staffed();
+    // The rename hook edits the live title while the rename request is in flight; the host
+    // then acknowledges that request, which carried the previous title.
+    home.steer(
+        "orbit-lt.rename-hook",
+        &format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 roster update orbit-lt --group g-23 \
+               --title '[g-23] orbit-lt: renamed' --json >/dev/null\n"
+        ),
+    );
+    let started = home.start_as(None, &["--seat", "orbit-lt"]);
+    let entry = pickup(&started, "orbit-lt");
+    assert_eq!(entry["outcome"], "launched", "{entry}");
+    assert_eq!(entry["title_state"], "renamed", "{entry}");
+    let renames = home.requests("rename", "orbit-lt");
+    assert_eq!(renames.len(), 1, "{renames:?}");
+    let sent = renames[0].rsplit("|title=").next().unwrap();
+    assert_ne!(sent, "[g-23] orbit-lt: renamed", "{renames:?}");
+    // The acknowledgement records the title actually sent, not the later live title.
+    assert_eq!(entry["title"], sent, "{entry}");
+
+    // The next run still owes the current title a rename; the run after that owes none.
+    let refreshed = home.start_as(None, &["--seat", "orbit-lt"]);
+    let refreshed_entry = pickup(&refreshed, "orbit-lt");
+    assert_eq!(refreshed_entry["outcome"], "online", "{refreshed_entry}");
+    assert_eq!(
+        refreshed_entry["title"], "[g-23] orbit-lt: renamed",
+        "{refreshed_entry}"
+    );
+    let renames = home.requests("rename", "orbit-lt");
+    assert_eq!(renames.len(), 2, "{renames:?}");
+    assert!(
+        renames[1].ends_with("|title=[g-23] orbit-lt: renamed"),
+        "{renames:?}"
+    );
+    home.start_as(None, &["--seat", "orbit-lt"]);
+    assert_eq!(home.requests("rename", "orbit-lt").len(), 2);
+}
+
+#[test]
 fn pickup_and_replacement_read_identity_and_generation_from_the_database_not_from_paths() {
     let home = Home::new();
     home.open_staffed();
