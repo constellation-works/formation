@@ -1,7 +1,7 @@
 //! Owns the room facade over snapshots, transactions and session pointers and may import
 //! contract, driver, error, repository, cw-base, cw-fs and cw-sqlite.
 
-use cw_base::Error;
+use cw_base::{Error, Kind};
 use std::path::{Path, PathBuf};
 
 use crate::contract::{GroupId, GroupIdentityRequest, OpenGroup, OpenGroupOutcome, SessionId};
@@ -205,7 +205,9 @@ fn scan_existing_groups(
         let snapshot = match store.read() {
             Ok(snapshot) => snapshot,
             Err(error) => {
-                if explicit_id.is_some_and(|id| id.as_str() == name) {
+                if explicit_id.is_some_and(|id| id.as_str() == name)
+                    || error.kind() == Kind::Incompatible
+                {
                     return Err(error);
                 }
                 continue;
@@ -238,7 +240,9 @@ fn scan_existing_groups(
                 }
             }
             Err(error) => {
-                if explicit_id.is_some_and(|id| id.as_str() == name) {
+                if explicit_id.is_some_and(|id| id.as_str() == name)
+                    || error.kind() == Kind::Incompatible
+                {
                     return Err(error);
                 }
             }

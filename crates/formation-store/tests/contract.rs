@@ -547,3 +547,92 @@ fn conflicts_unsupported_versions_and_stale_revisions_preserve_snapshot_across_r
     assert_eq!(final_snap.group().history()?.len(), 7);
     Ok(())
 }
+
+#[test]
+fn open_group_refuses_incompatible_stores_during_missing_pointer_recovery()
+-> Result<(), Box<dyn std::error::Error>> {
+    use cw_sqlite::rusqlite::Connection;
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let rooms = root.path().join("rooms");
+    let attempts = root.path().join("attempts");
+    let missing_attempts = root.path().join("attempts-after-crash");
+
+    let attempt = OpeningAttempt::try_new("order-local-incompatible")?;
+    let other_id = GroupId::try_new("g-other")?;
+    let local_open = OpenGroup {
+        format_version: GROUP_FORMAT_VERSION,
+        opening_attempt: &attempt,
+        identity: GroupIdentityRequest::Local(None),
+        title: Some("local shift"),
+        actor: Some("0-colonel"),
+        reason: "initial local open",
+        at: 1000,
+        affected_ids: &[],
+        evidence_refs: &[],
+    };
+    let explicit_open = OpenGroup {
+        format_version: GROUP_FORMAT_VERSION,
+        opening_attempt: &attempt,
+        identity: GroupIdentityRequest::Scribe(&other_id),
+        title: Some("mismatched explicit id"),
+        actor: Some("0-colonel"),
+        reason: "retry with mismatched id",
+        at: 1001,
+        affected_ids: &[],
+        evidence_refs: &[],
+    };
+
+    let (store, created) = Store::open_group(&rooms, &attempts, &local_open)?;
+    let local_record = created.into_record();
+    let expected_rooms = [local_record.id.as_str().to_owned()];
+    let db_path = rooms.join(local_record.id.as_str()).join("inbox.sqlite3");
+    drop(store);
+
+    // Unsupported group_record.format_version at the current SQLite user_version.
+    let conn = Connection::open(&db_path)?;
+    let current_user_version: u32 =
+        conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    conn.execute(
+        "UPDATE group_record SET format_version = ?1 WHERE singleton = 1",
+        [GROUP_FORMAT_VERSION + 1],
+    )?;
+    drop(conn);
+
+    for req in [&local_open, &explicit_open] {
+        let err = Store::open_group(&rooms, &missing_attempts, req)
+            .err()
+            .ok_or("unsupported stored format_version must refuse missing-pointer recovery")?;
+        assert_eq!(err.kind(), Kind::Incompatible);
+        assert_eq!(err.code(), "unsupported_group_format");
+        assert_eq!(Store::room_names(&rooms)?, expected_rooms);
+    }
+
+    // Restore format_version and simulate a newer SQLite schema user_version.
+    let conn = Connection::open(&db_path)?;
+    conn.execute(
+        "UPDATE group_record SET format_version = ?1 WHERE singleton = 1",
+        [GROUP_FORMAT_VERSION],
+    )?;
+    conn.pragma_update(None, "user_version", current_user_version + 1)?;
+    drop(conn);
+
+    for req in [&local_open, &explicit_open] {
+        let err = Store::open_group(&rooms, &missing_attempts, req)
+            .err()
+            .ok_or("newer SQLite user_version must refuse missing-pointer recovery")?;
+        assert_eq!(err.kind(), Kind::Incompatible);
+        assert_eq!(Store::room_names(&rooms)?, expected_rooms);
+    }
+
+    // Restoring user_version proves the refused retries left the store intact and recoverable.
+    let conn = Connection::open(&db_path)?;
+    conn.pragma_update(None, "user_version", current_user_version)?;
+    drop(conn);
+
+    let (recovered_store, recovered) = Store::open_group(&rooms, &missing_attempts, &local_open)?;
+    assert_eq!(recovered, OpenGroupOutcome::Resumed(local_record));
+    assert_eq!(Store::room_names(&rooms)?, expected_rooms);
+    assert_eq!(recovered_store.read()?.group().history()?.len(), 1);
+    Ok(())
+}
