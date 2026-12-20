@@ -849,6 +849,38 @@ fn unbound_retired_and_stale_sessions_cannot_change_a_group_as_the_general() {
 }
 
 #[test]
+fn explicitly_selected_retired_seat_is_refused_while_start_all_skips_it() {
+    let home = Home::new();
+    home.open_staffed();
+    let group = GroupId::try_new("g-23").unwrap();
+    HomeStore::open(&home.path())
+        .unwrap()
+        .write_group(&group, |tx| {
+            tx.seats().retire_planned("orbit-lt", 1_700_000_000)
+        })
+        .unwrap();
+
+    let explicit = home.run(
+        &["group", "start", "g-23", "--seat", "orbit-lt", "--json"],
+        b"",
+    );
+    assert!(!explicit.status.success(), "{explicit:?}");
+    let error: Value = serde_json::from_slice(&explicit.stderr).unwrap();
+    assert_eq!(error["code"], "seat_retired", "{error}");
+    assert!(error.to_string().contains("orbit-lt"), "{error}");
+
+    let started = home.start();
+    assert_eq!(started["seats"].as_array().unwrap().len(), 7);
+    assert!(
+        started["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|seat| seat["seat"] != "orbit-lt")
+    );
+}
+
+#[test]
 fn a_failed_first_read_creates_no_group_and_later_staffing_keeps_the_pinned_duties() {
     let home = Home::new();
     std::fs::remove_file(home.path().join("duty.toml")).unwrap();
