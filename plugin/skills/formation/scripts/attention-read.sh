@@ -148,7 +148,9 @@ def truncation_error(counts: dict, item_count: int) -> str:
     return f"truncated attention read: response reported truncated after {item_count} items"
 
 
-def snapshot_warning(payload: dict, items: list, allow_ci_outage: bool) -> Optional[str]:
+def snapshot_warning(
+    payload: dict, items: list, allow_ci_outage: bool, require_counts: bool
+) -> Optional[str]:
     if payload.get("truncated") is True:
         fail("truncated attention read")
     if payload.get("incomplete") is True or payload.get("complete") is False:
@@ -161,18 +163,22 @@ def snapshot_warning(payload: dict, items: list, allow_ci_outage: bool) -> Optio
         if counts.get("truncated") is True:
             fail(truncation_error(counts, len(items)))
         returned = counts.get("returned")
-        if is_int(returned) and returned != len(items):
+        matching = counts.get("matching")
+        if not is_int(returned) or not is_int(matching) or counts.get("truncated") is not False:
+            fail("unexpected counts metadata from orbit.attention")
+        if returned != len(items):
             fail(
                 f"incomplete attention read: counts.returned={returned} "
                 f"does not match items={len(items)}"
             )
-        matching = counts.get("matching")
-        if is_int(matching) and matching > len(items):
-            fail(
-                f"truncated attention read: returned {len(items)} of {matching} matching items"
-            )
+        if matching > len(items):
+            fail(truncation_error(counts, len(items)))
+        if matching < len(items):
+            fail("incomplete attention read: counts.matching is below the returned item count")
     elif len(items) >= QUERY_LIMIT:
         fail(f"truncated attention read: reached limit {QUERY_LIMIT} without counts metadata")
+    elif require_counts:
+        fail("missing counts metadata for partial attention read")
 
     degraded = payload.get("degraded")
     if degraded is not None:
@@ -182,10 +188,6 @@ def snapshot_warning(payload: dict, items: list, allow_ci_outage: bool) -> Optio
             if (
                 allow_ci_outage
                 and counts is not None
-                and counts.get("truncated") is False
-                and is_int(counts.get("returned"))
-                and is_int(counts.get("matching"))
-                and counts["matching"] == counts["returned"] == len(items)
                 and all(
                     isinstance(entry, dict)
                     and entry.get("kind") == "ci_red"
@@ -211,7 +213,11 @@ def owner_host(selector: str) -> str:
 
 
 def read_attention(
-    selector: str, query: dict, *, allow_ci_outage: bool = False
+    selector: str,
+    query: dict,
+    *,
+    allow_ci_outage: bool = False,
+    require_counts: bool = False,
 ) -> tuple[list, Optional[str]]:
     proc = subprocess.run(
         [
@@ -239,7 +245,7 @@ def read_attention(
             fail(payload["error"])
         fail("unexpected response from orbit.attention")
     items = payload["items"]
-    return items, snapshot_warning(payload, items, allow_ci_outage)
+    return items, snapshot_warning(payload, items, allow_ci_outage, require_counts)
 
 
 def clean_field(value: str) -> str:
@@ -306,6 +312,7 @@ def main() -> None:
             "host": [owner],
             "limit": QUERY_LIMIT,
         },
+        require_counts=warning is not None,
     )
 
     seen: set[str] = set()

@@ -1278,6 +1278,14 @@ if is_crit:
                 "message": "host unreachable",
             }}],
         }}))
+    elif mode == "malformed_crit_partial":
+        print(json.dumps({{
+            "items": [],
+            "counts": {{"matching": "12", "returned": "0", "truncated": False}},
+            "degraded": [],
+        }}))
+    elif mode == "missing_crit_partial":
+        print(json.dumps({{"items": [], "degraded": []}}))
     elif mode == "truncated_crit":
         print(json.dumps({{
             "items": [],
@@ -1338,7 +1346,7 @@ elif mode == "complete_seed_ci":
     snapshot([*make_items(25), ci_item("old")])
 elif mode == "recovered_ci":
     snapshot([*make_items(26), ci_item("old"), ci_item("new")])
-elif mode == "partial_ci":
+elif mode in ("partial_ci", "malformed_crit_partial", "missing_crit_partial"):
     snapshot([make_items(26)[-1], ci_item("old")], [ci_outage])
 elif mode == "ci_only_empty":
     snapshot([], [ci_outage])
@@ -1383,6 +1391,8 @@ else:
         ("ci_only_empty", "incomplete CI"),
         ("ci_with_truncation", "truncated"),
         ("ci_and_owner_degraded", "host_unhealthy"),
+        ("malformed_crit_partial", "unexpected counts"),
+        ("missing_crit_partial", "missing counts"),
     ] {
         fs::write(&mode_file, mode).unwrap();
         let out = Command::new(&script)
@@ -1514,6 +1524,20 @@ else:
     let seed = wait_once();
     assert_eq!(seed["items"].as_array().unwrap().len(), 1);
     assert_eq!(seed["items"][0]["fingerprint"], "fp_ci_old");
+
+    // Malformed critical counts must discard the fast rows before handing them over.
+    fs::write(&mode_file, "malformed_crit_partial").unwrap();
+    let malformed = wait_once();
+    assert_eq!(malformed["items"], serde_json::json!([]));
+    assert_eq!(malformed["failed"].as_array().unwrap().len(), 1);
+    assert!(
+        malformed["failed"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("unexpected counts")
+    );
+    fs::write(&mode_file, "complete_seed_ci").unwrap();
+    assert_eq!(wait_once()["expired"], true);
 
     // A partial read delivers a healthy new item and an explicit notice once.
     // Neither repeated partial polls nor the dry run age unseen fingerprints.
