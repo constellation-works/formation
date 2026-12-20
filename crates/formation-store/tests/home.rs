@@ -8,16 +8,26 @@
 
 use cw_base::Kind;
 use cw_sqlite::rusqlite::Connection;
+use formation_store::contract::roster::{Host, Route, Seat as RosterSeatDef, Workspace};
 use formation_store::contract::{
-    CloseGroup, CompatRoomEntry, GROUP_FORMAT_VERSION, GroupChangeKind, GroupCloseKind, GroupId,
-    GroupIdOrigin, GroupIdentityRequest, GroupLifecycle, GroupLifecycleState, GroupTransition,
-    GroupUpdate, HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo, OpenGroup, OpenGroupOutcome,
-    OpeningAttempt, StoreFormat,
+    AuditEvent, AuditStatus, CardLine, CloseGroup, CompatRoomEntry, DeliveryState,
+    GROUP_FORMAT_VERSION, GrantEffect, GrantLifetime, GrantOrigin, GrantTargetKind,
+    GroupChangeKind, GroupCloseKind, GroupId, GroupIdOrigin, GroupIdentityRequest, GroupLifecycle,
+    GroupLifecycleState, GroupTransition, GroupUpdate, HOME_DB_FILENAME, HOME_FORMAT_VERSION,
+    HomeStoreInfo, HookProvider, HouseClass, HouseSubject, NewGrant, NewRule, NewWatch, OpenGroup,
+    OpenGroupOutcome, OpeningAttempt, Request, RequestOption, RequestSettlement, RequestState,
+    RevokeStatus, RuleLifetime, RuleOrigin, StoreFormat, TransferAuthorization, TransferKind,
+    TransferRequest, TransferSession, WatchRole, WatchState,
 };
-use formation_store::{HomeStore, SessionId, Store};
+use formation_store::{HomeStore, LogQuery, Role, Roster, SessionId, Store};
+use std::collections::BTreeMap;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+use time::OffsetDateTime;
 
 fn list_entries(dir: &Path) -> Result<Vec<String>, std::io::Error> {
     let mut names = Vec::new();
@@ -84,7 +94,7 @@ fn open_two_groups_and_replay_crashed_open_against_one_private_home_db()
         snap.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 1,
+            schema_version: 2,
         }
     );
     assert!(snap.groups().list()?.is_empty());
@@ -1017,5 +1027,1360 @@ fn legacy_rooms_and_interim_singleton_files_stay_readable_and_unmodified()
         verify_legacy.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
         32
     );
+    Ok(())
+}
+
+fn open_scribe_group(
+    home: &HomeStore,
+    id_str: &str,
+    attempt_str: &str,
+    at: i64,
+) -> Result<GroupId, Box<dyn std::error::Error>> {
+    let id = GroupId::try_new(id_str)?;
+    let attempt = OpeningAttempt::try_new(attempt_str)?;
+    let _ = home.open_group(&OpenGroup {
+        format_version: GROUP_FORMAT_VERSION,
+        opening_attempt: &attempt,
+        identity: GroupIdentityRequest::Scribe(&id),
+        title: Some(id_str),
+        actor: Some("0-colonel"),
+        reason: "test group open",
+        at,
+        affected_ids: &[],
+        evidence_refs: &[],
+    })?;
+    Ok(id)
+}
+
+fn test_err(message: &'static str) -> cw_base::Error {
+    cw_base::Error::new(
+        Kind::Internal,
+        "test_assert",
+        std::io::Error::other(message),
+    )
+}
+
+fn sample_roster(workspace_repo: &str) -> Roster {
+    let mut workspaces = BTreeMap::new();
+    workspaces.insert(
+        "orbit".to_owned(),
+        Workspace {
+            selector: Some("ws-orbit".to_owned()),
+            repo: Some(workspace_repo.to_owned()),
+            base: Some("agent-main".to_owned()),
+        },
+    );
+    Roster {
+        version: 2,
+        skill: Some("/skills/formation".to_owned()),
+        house_rules: Some("/house/rules.toml".to_owned()),
+        workspaces,
+        seats: vec![
+            RosterSeatDef {
+                name: "captain".to_owned(),
+                role: Role::Captain,
+                workspace: Some("orbit".to_owned()),
+                workspaces: Some(vec!["orbit".to_owned(), "canon".to_owned()]),
+                model: Some("neon".to_owned()),
+                effort: Some("high".to_owned()),
+                record: Some("plan-1".to_owned()),
+                reports_to: Some("0-colonel".to_owned()),
+                crew: Some("neon@high".to_owned()),
+                host: Host::CodexDesktop,
+            },
+            RosterSeatDef {
+                name: "sergeant".to_owned(),
+                role: Role::Sergeant,
+                workspace: Some("orbit".to_owned()),
+                workspaces: None,
+                model: Some("neon".to_owned()),
+                effort: Some("medium".to_owned()),
+                record: None,
+                reports_to: Some("captain".to_owned()),
+                crew: None,
+                host: Host::CodexDesktop,
+            },
+        ],
+        routes: vec![Route {
+            from: "captain".to_owned(),
+            to: "sergeant".to_owned(),
+        }],
+    }
+}
+
+fn sample_request(id: &str, ask: &str, holder: &str, at: i64) -> Request {
+    let ts = OffsetDateTime::from_unix_timestamp(at).unwrap_or(OffsetDateTime::UNIX_EPOCH);
+    Request {
+        id: id.to_owned(),
+        asker: "sergeant".to_owned(),
+        class: "deploy".to_owned(),
+        workspace: "orbit".to_owned(),
+        binds: vec!["orbit".to_owned()],
+        record: "task-shared-1".to_owned(),
+        ask: ask.to_owned(),
+        options: vec![
+            RequestOption {
+                label: "a".to_owned(),
+                text: "proceed".to_owned(),
+            },
+            RequestOption {
+                label: "b".to_owned(),
+                text: "hold".to_owned(),
+            },
+        ],
+        recommendation: "a".to_owned(),
+        blocking: true,
+        opened_at: ts,
+        updated_at: ts,
+        state: RequestState::Open {
+            holder: Some(holder.to_owned()),
+        },
+        advice: Vec::new(),
+        overturned: Vec::new(),
+    }
+}
+
+fn sample_audit(command: &str, target: &str, at: i64) -> AuditEvent {
+    AuditEvent {
+        at: OffsetDateTime::from_unix_timestamp(at).unwrap_or(OffsetDateTime::UNIX_EPOCH),
+        actor: Some("tester".to_owned()),
+        caller: Some("captain".to_owned()),
+        terminal: false,
+        command: command.to_owned(),
+        inputs: None,
+        status: AuditStatus::Success,
+        target: Some(target.to_owned()),
+        error_code: None,
+        duration_ms: 2,
+    }
+}
+
+#[test]
+fn interleave_two_groups_reusing_ids_without_cross_group_leakage()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home = HomeStore::create(&root.path().join("home"))?;
+    let alpha = open_scribe_group(&home, "g-alpha", "open-alpha", 100)?;
+    let beta = open_scribe_group(&home, "g-beta", "open-beta", 101)?;
+
+    let alpha_cap_sess = SessionId::try_new("sess-alpha-cap")?;
+    let alpha_sgt_sess = SessionId::try_new("sess-alpha-sgt")?;
+    let beta_cap_sess = SessionId::try_new("sess-beta-cap")?;
+    let beta_sgt_sess = SessionId::try_new("sess-beta-sgt")?;
+
+    // Interleave joins, rosters, cards, grants, rules, requests, mail, audit, watches, leases
+    // and hook waiters using identical seat, receipt, message, lease, grant, rule and request IDs.
+    home.write_group(&alpha, |tx| {
+        let cap = tx.seats().bind("captain", Some(&alpha_cap_sess))?;
+        assert_eq!(cap.seat.generation, 1);
+        let _ = tx.seats().bind("sergeant", Some(&alpha_sgt_sess))?;
+        assert!(
+            tx.seats()
+                .mark_hook(&alpha_cap_sess, HookProvider::Codex, false)?
+        );
+        assert!(tx.seats().touch("captain", 110)?);
+
+        tx.roster()
+            .apply(&sample_roster("repo-alpha"), 110, Some("0-colonel"))?;
+        tx.cards().stamp("captain", 111, "0-colonel")?;
+        tx.cards().set(
+            "captain",
+            &CardLine {
+                position: 0,
+                label: "focus".to_owned(),
+                text: "alpha focus".to_owned(),
+            },
+        )?;
+
+        tx.grants().replace_house_classes(&[HouseClass {
+            name: "deploy".to_owned(),
+            covers: "alpha deploys".to_owned(),
+            holder: "admiral".to_owned(),
+            note: None,
+        }])?;
+        let grant = tx.grants().insert(&NewGrant {
+            effect: GrantEffect::Grant,
+            target_kind: GrantTargetKind::Seat,
+            target: "captain",
+            class: "deploy",
+            workspace: "orbit",
+            limit: Some("alpha only"),
+            lifetime: GrantLifetime::Day,
+            origin: GrantOrigin::Room,
+            source: "alpha direction",
+            entered_by: Some("admiral"),
+            entered_at: 112,
+            entered_at_ns: 0,
+        })?;
+        assert_eq!(grant.id, 1);
+
+        tx.rules().replace_subjects(&[HouseSubject {
+            name: "git".to_owned(),
+            covers: "alpha git".to_owned(),
+        }])?;
+        let rule_seq = tx.rules().insert(&NewRule {
+            id: "no-force-push",
+            rule: "Alpha rule text",
+            to: &["all".to_owned()],
+            workspaces: &["orbit".to_owned()],
+            about: &["git".to_owned()],
+            source: "alpha house",
+            supersedes: &[],
+            instead_of: &[],
+            beside: &[],
+            enforced_by: None,
+            lifetime: RuleLifetime::Standing,
+            origin: RuleOrigin::House,
+            entered_by: Some("admiral"),
+            entered_at: 113,
+            entered_at_ns: 0,
+        })?;
+        assert_eq!(rule_seq, 1);
+
+        tx.requests()
+            .insert(&sample_request("req-1", "Alpha deploy?", "captain", 114))?;
+        let r1 = tx
+            .messages()
+            .insert("sergeant", "captain", "msg-1", "alpha body 1", 115)?;
+        assert_eq!(r1, 1);
+        tx.messages().mark_request(r1, "req-1")?;
+        let r2 = tx
+            .messages()
+            .insert("captain", "sergeant", "msg-2", "alpha reply", 116)?;
+        assert_eq!(r2, 2);
+        tx.messages().mark_reply(r2, r1)?;
+
+        assert_eq!(
+            tx.audit()
+                .append(&sample_audit("mail join", "captain", 117))?,
+            1
+        );
+
+        assert!(!tx.watch().put(&NewWatch {
+            recipient: "captain",
+            name: "ci",
+            command: "echo alpha",
+            cwd: "/alpha",
+            every: 60,
+            added_by: "captain",
+            added_at: 118,
+        })?);
+        assert!(tx.watch().mark_handed("captain", "ci", "fp-1", 118)?);
+        assert!(
+            tx.watch()
+                .record_failure("captain", "ci", "alpha fail", 118)?
+        );
+        let (lease_id, role) = tx.watch_reader().register("captain", 1001, 118, 200)?;
+        assert_eq!(lease_id, 1);
+        assert!(matches!(role, WatchRole::Reader));
+
+        let token = tx
+            .hook_waiter()
+            .claim("captain", &alpha_cap_sess, 1001, 118, 200)?;
+        assert_eq!(token, Some(1));
+        Ok(())
+    })?;
+
+    // Now write the exact same IDs into g-beta with distinct payloads.
+    home.write_group(&beta, |tx| {
+        let cap = tx.seats().bind("captain", Some(&beta_cap_sess))?;
+        assert_eq!(cap.seat.generation, 1);
+        let _ = tx.seats().bind("sergeant", Some(&beta_sgt_sess))?;
+        assert!(
+            tx.seats()
+                .mark_hook(&beta_cap_sess, HookProvider::Claude, true)?
+        );
+        assert!(tx.seats().touch("captain", 210)?);
+
+        tx.roster()
+            .apply(&sample_roster("repo-beta"), 210, Some("0-colonel"))?;
+        tx.cards().stamp("captain", 211, "0-colonel")?;
+        tx.cards().set(
+            "captain",
+            &CardLine {
+                position: 0,
+                label: "focus".to_owned(),
+                text: "beta focus".to_owned(),
+            },
+        )?;
+
+        tx.grants().replace_house_classes(&[HouseClass {
+            name: "deploy".to_owned(),
+            covers: "beta deploys".to_owned(),
+            holder: "admiral".to_owned(),
+            note: None,
+        }])?;
+        let grant = tx.grants().insert(&NewGrant {
+            effect: GrantEffect::Grant,
+            target_kind: GrantTargetKind::Seat,
+            target: "captain",
+            class: "deploy",
+            workspace: "orbit",
+            limit: Some("beta only"),
+            lifetime: GrantLifetime::Day,
+            origin: GrantOrigin::Room,
+            source: "beta direction",
+            entered_by: Some("admiral"),
+            entered_at: 212,
+            entered_at_ns: 0,
+        })?;
+        assert_eq!(grant.id, 1);
+
+        tx.rules().replace_subjects(&[HouseSubject {
+            name: "git".to_owned(),
+            covers: "beta git".to_owned(),
+        }])?;
+        let rule_seq = tx.rules().insert(&NewRule {
+            id: "no-force-push",
+            rule: "Beta rule text",
+            to: &["all".to_owned()],
+            workspaces: &["orbit".to_owned()],
+            about: &["git".to_owned()],
+            source: "beta house",
+            supersedes: &[],
+            instead_of: &[],
+            beside: &[],
+            enforced_by: None,
+            lifetime: RuleLifetime::Standing,
+            origin: RuleOrigin::House,
+            entered_by: Some("admiral"),
+            entered_at: 213,
+            entered_at_ns: 0,
+        })?;
+        assert_eq!(rule_seq, 1);
+
+        tx.requests()
+            .insert(&sample_request("req-1", "Beta deploy?", "captain", 214))?;
+        let r1 = tx
+            .messages()
+            .insert("sergeant", "captain", "msg-1", "beta body 1", 215)?;
+        assert_eq!(r1, 1);
+        tx.messages().mark_request(r1, "req-1")?;
+        let r2 = tx
+            .messages()
+            .insert("captain", "sergeant", "msg-2", "beta reply", 216)?;
+        assert_eq!(r2, 2);
+        tx.messages().mark_reply(r2, r1)?;
+
+        assert_eq!(
+            tx.audit()
+                .append(&sample_audit("mail join", "captain", 217))?,
+            1
+        );
+
+        assert!(!tx.watch().put(&NewWatch {
+            recipient: "captain",
+            name: "ci",
+            command: "echo beta",
+            cwd: "/beta",
+            every: 90,
+            added_by: "captain",
+            added_at: 218,
+        })?);
+        assert!(tx.watch().mark_handed("captain", "ci", "fp-1", 218)?);
+        assert!(
+            tx.watch()
+                .record_failure("captain", "ci", "beta fail", 218)?
+        );
+        let (lease_id, role) = tx.watch_reader().register("captain", 2002, 218, 300)?;
+        assert_eq!(lease_id, 1);
+        assert!(matches!(role, WatchRole::Reader));
+
+        let token = tx
+            .hook_waiter()
+            .claim("captain", &beta_cap_sess, 2002, 218, 300)?;
+        assert_eq!(token, Some(1));
+        Ok(())
+    })?;
+
+    // Mutate g-alpha heavily (retries, deliver, ack, grant revoke, rule replace, request settle,
+    // watch stop/remove, hook waiter release) and verify g-beta is 100% untouched.
+    home.write_group(&alpha, |tx| {
+        // Replay lookup sees only g-alpha's original send.
+        let prior = tx
+            .messages()
+            .prior_delivery("sergeant", "msg-1")?
+            .ok_or_else(|| test_err("expected alpha prior delivery"))?;
+        assert_eq!(prior.receipt, 1);
+        assert_eq!(prior.body, "alpha body 1");
+
+        // Hook delivery and ack in g-alpha.
+        assert!(tx.messages().deliver(1, 130)?);
+        assert!(tx.messages().ack("captain", 1)?);
+        assert!(tx.messages().ack("sergeant", 2)?);
+
+        // Revoke grant 1 in g-alpha.
+        assert!(matches!(
+            tx.grants().revoke(1, Some("admiral"), 131)?,
+            RevokeStatus::Revoked(_)
+        ));
+        // Retire house rule in g-alpha.
+        assert_eq!(
+            tx.rules().replace_house_rules(&[], Some("admiral"), 132)?,
+            1
+        );
+
+        // Settle req-1 in g-alpha.
+        let mut req = tx
+            .requests()
+            .get("req-1")?
+            .ok_or_else(|| test_err("expected alpha req-1"))?;
+        req.state = RequestState::Settled(RequestSettlement {
+            option: "a".to_owned(),
+            seat: "captain".to_owned(),
+            grant_id: Some(1),
+            limit: Some("alpha only".to_owned()),
+            workspaces: Vec::new(),
+            note: Some("settled in alpha".to_owned()),
+            source: None,
+            entered_by: None,
+            terminal: false,
+            at: OffsetDateTime::from_unix_timestamp(133).unwrap_or(OffsetDateTime::UNIX_EPOCH),
+        });
+        req.updated_at =
+            OffsetDateTime::from_unix_timestamp(133).unwrap_or(OffsetDateTime::UNIX_EPOCH);
+        tx.requests().update(&req)?;
+
+        // Stop watch reader, remove watch and release hook waiter in g-alpha.
+        tx.watch_reader().stop(134)?;
+        assert_eq!(tx.watch().remove("captain", "ci")?, Some(1));
+        assert!(tx.hook_waiter().release("captain", 1)?);
+        tx.cards().remove("captain", "focus")?;
+        Ok(())
+    })?;
+
+    // Inspect committed snapshots of both groups: zero cross-group leakage.
+    let snap = home.read_strict()?;
+    let alpha_snap = snap.group(&alpha)?;
+    let beta_snap = snap.group(&beta)?;
+
+    assert!(alpha_snap.messages().unread("captain")?.is_empty());
+    assert!(alpha_snap.grants().active()?.is_empty());
+    assert!(alpha_snap.rules().active()?.is_empty());
+    assert_eq!(alpha_snap.rules().retired()?.len(), 1);
+    assert_eq!(
+        alpha_snap
+            .requests()
+            .standing_rulings("task-shared-1")?
+            .len(),
+        1
+    );
+    assert!(alpha_snap.watch().list()?.is_empty());
+    assert!(!alpha_snap.watch().holds_lease(1, 150)?);
+    assert!(
+        !alpha_snap
+            .hook_waiter()
+            .holds_lease("captain", 1, &alpha_cap_sess, 150)?
+    );
+    assert_eq!(
+        alpha_snap
+            .cards()
+            .get("captain")?
+            .map(|card| card.lines.len()),
+        Some(0)
+    );
+
+    // Every record in g-beta must remain completely intact with its own values.
+    let beta_unread = beta_snap.messages().unread("captain")?;
+    assert_eq!(beta_unread.len(), 1);
+    assert_eq!(beta_unread[0].receipt, 1);
+    assert_eq!(beta_unread[0].body, "beta body 1");
+    assert_eq!(beta_unread[0].request_id.as_deref(), Some("req-1"));
+    let beta_log = beta_snap.messages().log(&LogQuery {
+        caller: None,
+        seat: None,
+        with: None,
+        since: None,
+        no_watch: false,
+        limit: 10,
+        receipts: None,
+    })?;
+    assert_eq!(beta_log.len(), 2);
+    assert!(matches!(beta_log[0].state, DeliveryState::Stored));
+    assert_eq!(beta_snap.messages().thread_links()?.len(), 2);
+
+    let beta_grants = beta_snap.grants().active()?;
+    assert_eq!(beta_grants.len(), 1);
+    assert_eq!(beta_grants[0].id, 1);
+    assert_eq!(beta_grants[0].limit.as_deref(), Some("beta only"));
+    assert_eq!(
+        beta_snap.grants().house_classes()?[0].covers,
+        "beta deploys"
+    );
+
+    let beta_rules = beta_snap.rules().active()?;
+    assert_eq!(beta_rules.len(), 1);
+    assert_eq!(beta_rules[0].rule, "Beta rule text");
+    assert!(beta_snap.rules().retired()?.is_empty());
+    assert_eq!(beta_snap.rules().subjects()?[0].covers, "beta git");
+
+    let beta_req = beta_snap
+        .requests()
+        .get("req-1")?
+        .ok_or("beta req-1 must still exist")?;
+    assert_eq!(beta_req.ask, "Beta deploy?");
+    assert!(matches!(beta_req.state, RequestState::Open { .. }));
+    assert!(
+        beta_snap
+            .requests()
+            .standing_rulings("task-shared-1")?
+            .is_empty()
+    );
+
+    let beta_watches = beta_snap.watch().list()?;
+    assert_eq!(beta_watches.len(), 1);
+    assert_eq!(beta_watches[0].command, "echo beta");
+    assert_eq!(beta_watches[0].remembered, 1);
+    assert!(beta_snap.watch().holds_lease(1, 250)?);
+    assert!(
+        beta_snap
+            .hook_waiter()
+            .holds_lease("captain", 1, &beta_cap_sess, 250)?
+    );
+    assert!(
+        !beta_snap
+            .hook_waiter()
+            .holds_lease("captain", 1, &alpha_cap_sess, 250)?
+    );
+    assert_eq!(
+        beta_snap
+            .cards()
+            .get("captain")?
+            .and_then(|card| card.lines.into_iter().next())
+            .map(|line| line.text),
+        Some("beta focus".to_owned())
+    );
+    let beta_roster = beta_snap.roster().seats()?;
+    assert_eq!(
+        beta_snap
+            .roster()
+            .card_context(&beta_roster[0])?
+            .workspace
+            .and_then(|workspace| workspace.repo),
+        Some("repo-beta".to_owned())
+    );
+    assert_eq!(beta_snap.audit().list()?.len(), 1);
+    assert_ne!(alpha_snap.first_join()?, beta_snap.first_join()?);
+    assert_eq!(beta_snap.seats().by_session(&alpha_cap_sess)?, None);
+    assert_eq!(
+        beta_snap.seats().by_session(&beta_cap_sess)?.as_deref(),
+        Some("captain")
+    );
+    drop(snap);
+
+    // Closing g-alpha releases its sessions and refuses subsequent writes while g-beta stays live.
+    home.write(|tx| {
+        tx.groups().close(
+            &alpha,
+            &CloseGroup {
+                expected_revision: 1,
+                kind: GroupCloseKind::Verified,
+                actor: Some("0-colonel"),
+                reason: "alpha done",
+                successors: &[],
+                at: 260,
+                affected_ids: &[],
+                evidence_refs: &[],
+            },
+        )
+    })?;
+    let closed_write_err = home
+        .write_group(&alpha, |tx| {
+            tx.messages()
+                .insert("captain", "sergeant", "late", "no", 261)
+        })
+        .err()
+        .ok_or("writing to a closed group must fail")?;
+    assert_eq!(closed_write_err.kind(), Kind::Refused);
+    assert_eq!(closed_write_err.code(), "group_state");
+
+    let after_close = home.read_strict()?;
+    assert_eq!(after_close.session_route(&alpha_cap_sess)?, None);
+    assert_eq!(
+        after_close
+            .session_route(&beta_cap_sess)?
+            .map(|seat| (seat.group_id, seat.name)),
+        Some((beta.clone(), "captain".to_owned()))
+    );
+    assert!(after_close.group(&beta)?.watch().holds_lease(1, 265)?);
+    Ok(())
+}
+
+#[test]
+fn constraints_and_multi_table_transaction_rollback_leave_zero_partial_state()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home = HomeStore::create(&root.path().join("home"))?;
+    let alpha = open_scribe_group(&home, "g-alpha", "open-alpha", 100)?;
+    let beta = open_scribe_group(&home, "g-beta", "open-beta", 101)?;
+    let sess_a = SessionId::try_new("sess-a")?;
+    let sess_b = SessionId::try_new("sess-b")?;
+
+    // Seed baseline state in g-beta (receipt 1 and req-beta-only).
+    home.write_group(&beta, |tx| {
+        let _ = tx.seats().bind("captain", Some(&sess_b))?;
+        tx.requests().insert(&sample_request(
+            "req-beta-only",
+            "Beta only",
+            "captain",
+            110,
+        ))?;
+        let r1 = tx
+            .messages()
+            .insert("sergeant", "captain", "beta-1", "beta msg", 110)?;
+        assert_eq!(r1, 1);
+        Ok(())
+    })?;
+
+    // 1. Multi-table rollback on application refusal: mutate every table then fail.
+    let abort_err = home.write_group(&alpha, |tx| {
+        let _ = tx.seats().bind("captain", Some(&sess_a))?;
+        tx.roster()
+            .apply(&sample_roster("repo-alpha"), 120, Some("0-colonel"))?;
+        tx.cards().stamp("captain", 120, "0-colonel")?;
+        let _ = tx.grants().insert(&NewGrant {
+            effect: GrantEffect::Grant,
+            target_kind: GrantTargetKind::Seat,
+            target: "captain",
+            class: "deploy",
+            workspace: "orbit",
+            limit: None,
+            lifetime: GrantLifetime::Day,
+            origin: GrantOrigin::Room,
+            source: "rolled back",
+            entered_by: Some("admiral"),
+            entered_at: 120,
+            entered_at_ns: 0,
+        })?;
+        tx.requests()
+            .insert(&sample_request("req-rb", "Roll back", "captain", 120))?;
+        let _ = tx
+            .messages()
+            .insert("sergeant", "captain", "msg-rb", "rolled back", 120)?;
+        let _ = tx
+            .audit()
+            .append(&sample_audit("mail send", "captain", 120))?;
+        let _ = tx.watch().put(&NewWatch {
+            recipient: "captain",
+            name: "ci",
+            command: "true",
+            cwd: "/",
+            every: 60,
+            added_by: "captain",
+            added_at: 120,
+        })?;
+        let _ = tx.watch_reader().register("captain", 10, 120, 200)?;
+        let _ = tx.hook_waiter().claim("captain", &sess_a, 10, 120, 200)?;
+        Err::<(), cw_base::Error>(cw_base::Error::new(
+            Kind::Refused,
+            "simulated_abort",
+            std::io::Error::other("abort multi-table tx"),
+        ))
+    });
+    assert!(abort_err.is_err());
+
+    let snap = home.read_strict()?;
+    let alpha_group = snap.group(&alpha)?;
+    assert!(alpha_group.seats().list()?.is_empty());
+    assert!(alpha_group.roster().seats()?.is_empty());
+    assert!(alpha_group.cards().get("captain")?.is_none());
+    assert!(alpha_group.grants().active()?.is_empty());
+    assert!(alpha_group.requests().list()?.is_empty());
+    assert!(alpha_group.messages().unread("captain")?.is_empty());
+    assert!(alpha_group.audit().list()?.is_empty());
+    assert!(alpha_group.watch().list()?.is_empty());
+    assert!(alpha_group.watch().readers(125)?.reader.is_none());
+    assert!(
+        !alpha_group
+            .hook_waiter()
+            .holds_lease("captain", 1, &sess_a, 125)?
+    );
+    drop(snap);
+
+    // Next write after rollback allocates receipt 1 and grant 1 (sequences rolled back too).
+    home.write_group(&alpha, |tx| {
+        assert_eq!(tx.messages().next_receipt()?, 1);
+        let r1 = tx
+            .messages()
+            .insert("sergeant", "captain", "msg-1", "first", 130)?;
+        assert_eq!(r1, 1);
+        Ok(())
+    })?;
+
+    // 2. Duplicate (group_id, sender, id) fails UNIQUE constraint and rolls back prior inserts.
+    let dup_msg = home.write_group(&alpha, |tx| {
+        let _ = tx.seats().bind("ghost", None)?;
+        let _ = tx
+            .messages()
+            .insert("sergeant", "captain", "msg-1", "duplicate", 131)?;
+        Ok(())
+    });
+    assert!(dup_msg.is_err());
+    assert!(
+        !home
+            .read_strict()?
+            .group(&alpha)?
+            .seats()
+            .contains("ghost")?
+    );
+
+    // 3. Cross-group reply_to violates composite FOREIGN KEY (group_id, reply_to).
+    let bad_reply = home.write_group(&alpha, |tx| {
+        let r2 = tx
+            .messages()
+            .insert("captain", "sergeant", "msg-reply", "bad fk", 132)?;
+        tx.messages().mark_reply(r2, 999)
+    });
+    assert!(bad_reply.is_err());
+    assert_eq!(
+        home.read_strict()?
+            .group(&alpha)?
+            .messages()
+            .sent("captain", 10)?
+            .0,
+        0
+    );
+
+    // 4. Cross-group mark_request cannot reference a request that only exists in g-beta.
+    let cross_req = home
+        .write_group(&alpha, |tx| {
+            let r2 = tx
+                .messages()
+                .insert("captain", "sergeant", "msg-req", "cross req", 133)?;
+            tx.messages().mark_request(r2, "req-beta-only")
+        })
+        .err()
+        .ok_or("cross-group mark_request must fail")?;
+    assert_eq!(cross_req.kind(), Kind::NotFound);
+    assert_eq!(cross_req.code(), "request_not_found");
+    assert_eq!(
+        home.read_strict()?
+            .group(&alpha)?
+            .messages()
+            .sent("captain", 10)?
+            .0,
+        0
+    );
+
+    // 5. Single-group bind refuses stealing a session held by g-beta.
+    let steal_err = home
+        .write_group(&alpha, |tx| tx.seats().bind("captain", Some(&sess_b)))
+        .err()
+        .ok_or("single-group bind must refuse stealing a session from another group")?;
+    assert_eq!(steal_err.kind(), Kind::Refused);
+    assert_eq!(steal_err.code(), "cross_group_conflict");
+    assert_eq!(
+        home.read_strict()?
+            .session_route(&sess_b)?
+            .map(|seat| seat.group_id),
+        Some(beta.clone())
+    );
+
+    // 6. Duplicate active rule id and invalid watch interval fail SQLite constraints and roll back.
+    let dup_rule = home.write_group(&alpha, |tx| {
+        let rule = NewRule {
+            id: "dup-rule",
+            rule: "Rule one",
+            to: &["all".to_owned()],
+            workspaces: &["all".to_owned()],
+            about: &["git".to_owned()],
+            source: "house",
+            supersedes: &[],
+            instead_of: &[],
+            beside: &[],
+            enforced_by: None,
+            lifetime: RuleLifetime::Day,
+            origin: RuleOrigin::Day,
+            entered_by: Some("admiral"),
+            entered_at: 134,
+            entered_at_ns: 0,
+        };
+        let _ = tx.rules().insert(&rule)?;
+        let _ = tx.rules().insert(&rule)?;
+        Ok(())
+    });
+    assert!(dup_rule.is_err());
+    assert!(
+        home.read_strict()?
+            .group(&alpha)?
+            .rules()
+            .active()?
+            .is_empty()
+    );
+
+    let bad_watch = home.write_group(&alpha, |tx| {
+        tx.watch().put(&NewWatch {
+            recipient: "captain",
+            name: "too-fast",
+            command: "true",
+            cwd: "/",
+            every: 5,
+            added_by: "captain",
+            added_at: 135,
+        })
+    });
+    assert!(bad_watch.is_err());
+
+    // 7. Suspended group refuses new roster assignments while preserving existing state.
+    home.write(|tx| {
+        tx.groups().suspend(
+            &alpha,
+            &GroupTransition {
+                expected_revision: 1,
+                actor: Some("general"),
+                reason: "pause assignments",
+                at: 140,
+                affected_ids: &[],
+                evidence_refs: &[],
+            },
+        )
+    })?;
+    let suspended_apply = home
+        .write_group(&alpha, |tx| {
+            tx.roster()
+                .apply(&sample_roster("repo-alpha"), 141, Some("0-colonel"))
+        })
+        .err()
+        .ok_or("suspended group must refuse roster apply")?;
+    assert_eq!(suspended_apply.kind(), Kind::Refused);
+    assert_eq!(suspended_apply.code(), "group_state");
+
+    // 8. Raw SQLite FK enforcement rejects orphan group_id and cross-group waiter references.
+    let conn = Connection::open(home.db_path())?;
+    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    assert!(
+        conn.execute(
+            "INSERT INTO group_seat (group_id, name, generation, seen)
+             VALUES ('g-nonexistent', 'captain', 1, 0)",
+            [],
+        )
+        .is_err()
+    );
+    assert!(
+        conn.execute(
+            "INSERT INTO group_hook_waiter
+                (group_id, seat, token, generation, session_id, pid, heartbeat, expires_at)
+             VALUES ('g-alpha', 'captain', 1, 1, 'sess-b', 1, 100, 200)",
+            [],
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn stale_generation_rejection_and_explicit_cross_group_transfer_boundaries()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home = HomeStore::create(&root.path().join("home"))?;
+    let alpha = open_scribe_group(&home, "g-alpha", "open-alpha", 100)?;
+    let beta = open_scribe_group(&home, "g-beta", "open-beta", 101)?;
+
+    let sess_1 = SessionId::try_new("sess-occupant-1")?;
+    let sess_2 = SessionId::try_new("sess-occupant-2")?;
+
+    // Generation 1 join, idempotent re-join, waiter claim, then replacement -> generation 2,
+    // then ABA rebind back to sess_1 -> generation 3.
+    home.write_group(&alpha, |tx| {
+        let first = tx.seats().bind("captain", Some(&sess_1))?;
+        assert_eq!(first.seat.generation, 1);
+        assert_eq!(first.replaced_session, None);
+
+        let token1 = tx
+            .hook_waiter()
+            .claim_for_generation("captain", 1, &sess_1, 10, 110, 200)?;
+        assert_eq!(token1, Some(1));
+
+        // Idempotent re-join keeps generation 1 and live waiter token 1.
+        let retry = tx.seats().bind("captain", Some(&sess_1))?;
+        assert_eq!(retry.seat.generation, 1);
+        assert!(
+            tx.hook_waiter()
+                .holds_lease_for_generation("captain", 1, 1, &sess_1, 120)?
+        );
+
+        let r1 = tx
+            .messages()
+            .insert("sergeant", "captain", "m-gen", "check generation", 120)?;
+        assert_eq!(r1, 1);
+
+        // Replacement advances generation 1 -> 2 and fences token 1 immediately.
+        let replaced = tx.seats().bind_if_generation("captain", 1, Some(&sess_2))?;
+        assert_eq!(replaced.seat.generation, 2);
+        assert_eq!(
+            replaced.replaced_session.as_deref(),
+            Some("sess-occupant-1")
+        );
+        assert!(
+            !tx.hook_waiter()
+                .holds_lease_for_generation("captain", 1, 1, &sess_1, 125)?
+        );
+        assert!(
+            !tx.hook_waiter()
+                .renew_for_generation("captain", 1, 1, &sess_1, 125, 250)?
+        );
+
+        // Stale generation 1 is rejected across seat, hook, wake, ack and waiter writes.
+        let stale_bind = tx
+            .seats()
+            .bind_if_generation("captain", 1, Some(&sess_1))
+            .err()
+            .ok_or_else(|| test_err("stale bind_if_generation must fail"))?;
+        assert_eq!(stale_bind.code(), "stale_seat_generation");
+
+        let stale_touch = tx
+            .seats()
+            .touch_for_generation("captain", 1, 126)
+            .err()
+            .ok_or_else(|| test_err("stale touch_for_generation must fail"))?;
+        assert_eq!(stale_touch.code(), "stale_seat_generation");
+
+        let stale_hook = tx
+            .seats()
+            .mark_hook_for_generation("captain", 1, &sess_1, HookProvider::Codex, false)
+            .err()
+            .ok_or_else(|| test_err("stale mark_hook_for_generation must fail"))?;
+        assert_eq!(stale_hook.code(), "stale_seat_generation");
+
+        let stale_wake = tx
+            .seats()
+            .claim_codex_wake_for_generation("captain", 1, &sess_1)
+            .err()
+            .ok_or_else(|| test_err("stale claim_codex_wake_for_generation must fail"))?;
+        assert_eq!(stale_wake.code(), "stale_seat_generation");
+
+        let stale_ack = tx
+            .messages()
+            .ack_for_generation("captain", 1, r1)
+            .err()
+            .ok_or_else(|| test_err("stale ack_for_generation must fail"))?;
+        assert_eq!(stale_ack.code(), "stale_seat_generation");
+
+        let stale_claim = tx
+            .hook_waiter()
+            .claim_for_generation("captain", 1, &sess_1, 11, 126, 250)
+            .err()
+            .ok_or_else(|| test_err("stale claim_for_generation must fail"))?;
+        assert_eq!(stale_claim.code(), "stale_seat_generation");
+
+        // ABA: rebinding back to sess_1 advances generation 2 -> 3; gen 1 stays permanently fenced.
+        let aba = tx.seats().bind_if_generation("captain", 2, Some(&sess_1))?;
+        assert_eq!(aba.seat.generation, 3);
+        assert!(
+            !tx.hook_waiter()
+                .holds_lease_for_generation("captain", 1, 1, &sess_1, 130)?
+        );
+        assert_eq!(
+            tx.seats()
+                .verify_occupant("captain", 1, &sess_1)
+                .err()
+                .map(|err| err.code().to_owned()),
+            Some("stale_seat_generation".to_owned())
+        );
+
+        // Current generation 3 succeeds cleanly.
+        assert!(tx.messages().ack_for_generation("captain", 3, r1)?);
+        tx.seats()
+            .mark_hook_for_generation("captain", 3, &sess_1, HookProvider::Codex, false)?;
+        assert!(
+            tx.seats()
+                .claim_codex_wake_for_generation("captain", 3, &sess_1)?
+        );
+        Ok(())
+    })?;
+
+    // Retire an independent seat and verify retired seats reject reuse and stale retire calls.
+    home.write_group(&alpha, |tx| {
+        let sgt = tx.seats().bind("sergeant", Some(&sess_2))?;
+        assert_eq!(sgt.seat.generation, 1);
+        let stale_retire = tx
+            .seats()
+            .retire("sergeant", 9, 140)
+            .err()
+            .ok_or_else(|| test_err("stale retire must fail"))?;
+        assert_eq!(stale_retire.code(), "stale_seat_generation");
+
+        let retired = tx.seats().retire("sergeant", 1, 140)?;
+        assert_eq!(retired.generation, 2);
+        assert_eq!(retired.session_id, None);
+        assert_eq!(retired.retired_at, Some(140));
+
+        let reuse_err = tx
+            .seats()
+            .bind("sergeant", Some(&sess_2))
+            .err()
+            .ok_or_else(|| test_err("reusing a retired seat must fail"))?;
+        assert_eq!(reuse_err.kind(), Kind::Refused);
+        assert_eq!(reuse_err.code(), "seat_retired");
+        Ok(())
+    })?;
+
+    // Seed delegated grants & rosters in alpha and beta to test explicit cross-group transfers.
+    let (alpha_grant_id, beta_grant_id) = home.write(|tx| {
+        let g_a = tx.group(&alpha)?;
+        let g_b = tx.group(&beta)?;
+        g_b.roster()
+            .apply(&sample_roster("repo-beta"), 150, Some("0-colonel"))?;
+        let alpha_grant = g_a.grants().insert(&NewGrant {
+            effect: GrantEffect::Grant,
+            target_kind: GrantTargetKind::Seat,
+            target: "captain",
+            class: "transfer",
+            workspace: "orbit",
+            limit: None,
+            lifetime: GrantLifetime::Day,
+            origin: GrantOrigin::Room,
+            source: "alpha transfer grant",
+            entered_by: Some("admiral"),
+            entered_at: 150,
+            entered_at_ns: 0,
+        })?;
+        // Grant by rank in beta (captain holds Role::Captain in beta's roster).
+        let beta_grant = g_b.grants().insert(&NewGrant {
+            effect: GrantEffect::Grant,
+            target_kind: GrantTargetKind::Rank,
+            target: "captain",
+            class: "transfer",
+            workspace: "orbit",
+            limit: None,
+            lifetime: GrantLifetime::Day,
+            origin: GrantOrigin::Room,
+            source: "beta transfer grant",
+            entered_by: Some("admiral"),
+            entered_at: 150,
+            entered_at_ns: 0,
+        })?;
+        g_a.requests()
+            .insert(&sample_request("req-move", "Move me", "captain", 150))?;
+        Ok((alpha_grant.id, beta_grant.id))
+    })?;
+
+    // Refused transfer cases: self-transfer, stale source generation, missing/withheld grant.
+    let self_transfer = home
+        .write(|tx| {
+            tx.transfer().transfer_session(&TransferSession {
+                source_group: &alpha,
+                source_seat: "captain",
+                expected_source_generation: 3,
+                destination_group: &alpha,
+                destination_seat: "other",
+                expected_destination_generation: None,
+                session: &sess_1,
+                authorization: TransferAuthorization::Operator {
+                    actor: "admiral",
+                    source: "direct order",
+                },
+                reason: "invalid same group",
+                at: 155,
+            })
+        })
+        .err()
+        .ok_or("same-group transfer must fail")?;
+    assert_eq!(self_transfer.kind(), Kind::Usage);
+    assert_eq!(self_transfer.code(), "invalid_transfer");
+
+    let stale_transfer = home
+        .write(|tx| {
+            tx.transfer().transfer_session(&TransferSession {
+                source_group: &alpha,
+                source_seat: "captain",
+                expected_source_generation: 2,
+                destination_group: &beta,
+                destination_seat: "captain",
+                expected_destination_generation: None,
+                session: &sess_1,
+                authorization: TransferAuthorization::Delegated {
+                    actor: "captain",
+                    source_grant_id: alpha_grant_id,
+                    destination_grant_id: beta_grant_id,
+                },
+                reason: "stale source gen",
+                at: 156,
+            })
+        })
+        .err()
+        .ok_or("stale source generation transfer must fail")?;
+    assert_eq!(stale_transfer.code(), "stale_seat_generation");
+
+    // Unauthorized actor (sergeant is not covered by captain's seat/rank grants).
+    let wrong_actor = home
+        .write(|tx| {
+            tx.transfer().transfer_session(&TransferSession {
+                source_group: &alpha,
+                source_seat: "captain",
+                expected_source_generation: 3,
+                destination_group: &beta,
+                destination_seat: "captain",
+                expected_destination_generation: None,
+                session: &sess_1,
+                authorization: TransferAuthorization::Delegated {
+                    actor: "sergeant",
+                    source_grant_id: alpha_grant_id,
+                    destination_grant_id: beta_grant_id,
+                },
+                reason: "unauthorized actor",
+                at: 157,
+            })
+        })
+        .err()
+        .ok_or("unauthorized delegated actor must fail")?;
+    assert_eq!(wrong_actor.kind(), Kind::Refused);
+    assert_eq!(wrong_actor.code(), "transfer_unauthorized");
+
+    // Active withhold in destination overrides the destination grant.
+    let withhold_id = home.write_group(&beta, |tx| {
+        Ok(tx
+            .grants()
+            .insert(&NewGrant {
+                effect: GrantEffect::Withhold,
+                target_kind: GrantTargetKind::Rank,
+                target: "captain",
+                class: "transfer",
+                workspace: "all",
+                limit: None,
+                lifetime: GrantLifetime::Day,
+                origin: GrantOrigin::Room,
+                source: "temporary withhold",
+                entered_by: Some("admiral"),
+                entered_at: 158,
+                entered_at_ns: 0,
+            })?
+            .id)
+    })?;
+    let withheld_err = home
+        .write(|tx| {
+            tx.transfer().transfer_session(&TransferSession {
+                source_group: &alpha,
+                source_seat: "captain",
+                expected_source_generation: 3,
+                destination_group: &beta,
+                destination_seat: "captain",
+                expected_destination_generation: None,
+                session: &sess_1,
+                authorization: TransferAuthorization::Delegated {
+                    actor: "captain",
+                    source_grant_id: alpha_grant_id,
+                    destination_grant_id: beta_grant_id,
+                },
+                reason: "blocked by withhold",
+                at: 159,
+            })
+        })
+        .err()
+        .ok_or("withheld destination grant must block transfer")?;
+    assert_eq!(withheld_err.code(), "transfer_unauthorized");
+
+    // Revoke the withhold; now delegated cross-group session transfer succeeds atomically.
+    home.write_group(&beta, |tx| {
+        let _ = tx.grants().revoke(withhold_id, Some("admiral"), 160)?;
+        Ok(())
+    })?;
+    let outcome = home.write(|tx| {
+        tx.transfer().transfer_session(&TransferSession {
+            source_group: &alpha,
+            source_seat: "captain",
+            expected_source_generation: 3,
+            destination_group: &beta,
+            destination_seat: "captain",
+            expected_destination_generation: None,
+            session: &sess_1,
+            authorization: TransferAuthorization::Delegated {
+                actor: "captain",
+                source_grant_id: alpha_grant_id,
+                destination_grant_id: beta_grant_id,
+            },
+            reason: "reassigned platoon captain",
+            at: 161,
+        })
+    })?;
+    assert_eq!(outcome.source.generation, 4);
+    assert_eq!(outcome.source.session_id, None);
+    assert_eq!(outcome.destination.group_id, beta);
+    assert_eq!(outcome.destination.generation, 1);
+    assert_eq!(outcome.destination.session_id.as_ref(), Some(&sess_1));
+    assert_eq!(outcome.transfer.kind, TransferKind::Session);
+    assert_eq!(outcome.transfer.source_grant_id, Some(alpha_grant_id));
+    assert_eq!(outcome.transfer.destination_grant_id, Some(beta_grant_id));
+
+    // Explicit cross-group request transfer moves the open request with an explicit new holder.
+    let req_transfer = home.write(|tx| {
+        tx.transfer().transfer_request(&TransferRequest {
+            source_group: &alpha,
+            destination_group: &beta,
+            request_id: "req-move",
+            destination_holder: Some("0-colonel"),
+            authorization: TransferAuthorization::Operator {
+                actor: "admiral",
+                source: "operator reassignment",
+            },
+            reason: "carry open decision to beta",
+            at: 162,
+        })
+    })?;
+    assert_eq!(req_transfer.kind, TransferKind::Request);
+    assert_eq!(req_transfer.subject, "req-move");
+
+    let snap = home.read_strict()?;
+    assert_eq!(
+        snap.session_route(&sess_1)?
+            .map(|seat| (seat.group_id, seat.name, seat.generation)),
+        Some((beta.clone(), "captain".to_owned(), 1))
+    );
+    assert!(snap.group(&alpha)?.requests().get("req-move")?.is_none());
+    let moved_req = snap
+        .group(&beta)?
+        .requests()
+        .get("req-move")?
+        .ok_or("moved request should exist in beta")?;
+    assert!(matches!(
+        moved_req.state,
+        RequestState::Open {
+            holder: Some(ref holder)
+        } if holder == "0-colonel"
+    ));
+    assert_eq!(snap.transfers().list()?.len(), 2);
+    assert_eq!(snap.transfers().for_group(&alpha)?.len(), 2);
+    assert_eq!(snap.transfers().for_group(&beta)?.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn long_polls_and_host_work_run_outside_write_locks_with_bounded_contention()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home_dir = root.path().join("home");
+    let home = HomeStore::create(&home_dir)?;
+    let alpha = open_scribe_group(&home, "g-alpha", "open-alpha", 100)?;
+    let beta = open_scribe_group(&home, "g-beta", "open-beta", 101)?;
+    let sess_a1 = SessionId::try_new("sess-alpha-1")?;
+    let sess_a2 = SessionId::try_new("sess-alpha-2")?;
+    let sess_b = SessionId::try_new("sess-beta-1")?;
+
+    // Short write tx 1: bind seats, claim hook waiter and watch reader lease, add watch.
+    let (waiter_token, watch_lease_id) = home.write_group(&alpha, |tx| {
+        let bound = tx.seats().bind("captain", Some(&sess_a1))?;
+        assert_eq!(bound.seat.generation, 1);
+        let token = tx
+            .hook_waiter()
+            .claim_for_generation("captain", 1, &sess_a1, 501, 110, 300)?
+            .ok_or_else(|| test_err("expected waiter token"))?;
+        let _ = tx.watch().put(&NewWatch {
+            recipient: "captain",
+            name: "ci",
+            command: "echo probe",
+            cwd: "/work",
+            every: 60,
+            added_by: "captain",
+            added_at: 110,
+        })?;
+        let (lease, role) = tx.watch_reader().register("captain", 501, 110, 300)?;
+        assert!(matches!(role, WatchRole::Reader));
+        Ok((token, lease))
+    })?;
+
+    // 1. Long poll snapshot + simulated host work happen OUTSIDE any write lock.
+    let poll_snapshot = home.read()?;
+    let observed_watch = poll_snapshot.group(&alpha)?.watch().list()?.remove(0);
+    assert!(
+        poll_snapshot
+            .group(&alpha)?
+            .hook_waiter()
+            .holds_lease_for_generation("captain", waiter_token, 1, &sess_a1, 115)?
+    );
+
+    // While poll_snapshot stays open and host work is in flight, writes to g-beta and g-alpha
+    // commit freely without blocking on the read snapshot.
+    let writer_dir = home_dir.clone();
+    let alpha_for_thread = alpha.clone();
+    let beta_for_thread = beta.clone();
+    let sess_a2_for_thread = sess_a2.clone();
+    let sess_b_for_thread = sess_b.clone();
+    let concurrent_writes = thread::spawn(move || -> Result<(), cw_base::Error> {
+        let writer_home = HomeStore::open(&writer_dir)?;
+        writer_home.write_group(&beta_for_thread, |tx| {
+            let _ = tx.seats().bind("captain", Some(&sess_b_for_thread))?;
+            let _ = tx
+                .messages()
+                .insert("0-colonel", "captain", "beta-live", "unblocked", 120)?;
+            Ok(())
+        })?;
+        writer_home.write_group(&alpha_for_thread, |tx| {
+            let _ = tx.messages().insert(
+                "0-colonel",
+                "captain",
+                "alpha-live",
+                "arrived during poll",
+                121,
+            )?;
+            // Replace occupant (gen 1 -> 2) and edit the watch definition while host work runs.
+            let _ = tx
+                .seats()
+                .bind_if_generation("captain", 1, Some(&sess_a2_for_thread))?;
+            let _ = tx.watch().set_state("captain", "ci", WatchState::Paused)?;
+            let _ = tx.watch().set_state("captain", "ci", WatchState::On)?;
+            Ok(())
+        })?;
+        Ok(())
+    });
+    concurrent_writes
+        .join()
+        .map_err(|_| "concurrent writer thread panicked")??;
+    drop(poll_snapshot);
+
+    // After host work returns, the short commit tx detects both stale occupant generation and
+    // stale watch revision and commits neither stale mutation.
+    home.write_group(&alpha, |tx| {
+        assert!(!tx.hook_waiter().holds_lease_for_generation(
+            "captain",
+            waiter_token,
+            1,
+            &sess_a1,
+            125
+        )?);
+        assert!(tx.watch_reader().holds_lease(watch_lease_id, 125)?);
+        assert!(
+            !tx.watch()
+                .record_read(&observed_watch, 125, "stale probe")?
+        );
+        Ok(())
+    })?;
+    assert_eq!(
+        home.read_strict()?.group(&alpha)?.watch().list()?[0].last_read,
+        None
+    );
+
+    // 2. Bounded lock wait reports Kind::Busy deterministically when a writer holds the lock.
+    let (locked_tx, locked_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let holder_dir = home_dir.clone();
+    let alpha_holder = alpha.clone();
+    let lock_holder = thread::spawn(move || -> Result<(), cw_base::Error> {
+        let holder_home = HomeStore::open(&holder_dir)?;
+        holder_home.write_group(&alpha_holder, |tx| {
+            let _ = tx.seats().touch("captain", 130)?;
+            let _ = locked_tx.send(());
+            let _ = release_rx.recv();
+            Ok(())
+        })
+    });
+
+    locked_rx
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_| "lock holder never entered write transaction")?;
+
+    let contender = HomeStore::open(&home_dir)?.with_lock_wait(Duration::from_millis(50));
+    let busy_err = contender
+        .write_group(&beta, |tx| tx.seats().touch("captain", 131))
+        .err()
+        .ok_or("contending writer should hit bounded lock wait")?;
+    assert_eq!(busy_err.kind(), Kind::Busy);
+
+    let _ = release_tx.send(());
+    lock_holder
+        .join()
+        .map_err(|_| "lock holder thread panicked")??;
+
+    // Once the holder commits and releases the lock, retrying the idempotent write succeeds.
+    assert!(contender.write_group(&beta, |tx| tx.seats().touch("captain", 132))?);
     Ok(())
 }

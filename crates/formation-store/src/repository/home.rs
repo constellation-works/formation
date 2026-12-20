@@ -1,18 +1,43 @@
-//! Per-home versioned group records, transactional opening attempts and ID-keyed history.
+//! Per-home versioned group records, transactional opening attempts, ID-keyed history and
+//! single-group scoped coordination repositories.
+
+mod audit;
+mod card;
+mod grant;
+mod hook_waiter;
+mod message;
+mod request;
+mod roster;
+mod rule;
+mod seat;
+mod transfer;
+mod watch;
 
 use cw_base::Error;
 use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::contract::{
     CloseGroup, GROUP_FORMAT_VERSION, GroupChange, GroupChangeKind, GroupClosure, GroupId,
-    GroupIdOrigin, GroupIdentityRequest, GroupLifecycle, GroupRecord, GroupSuspension,
-    GroupTransition, GroupUpdate, HOME_FORMAT_VERSION, HomeStoreInfo, OpenGroup, OpenGroupOutcome,
-    OpeningAttempt, OpeningAttemptRecord,
+    GroupIdOrigin, GroupIdentityRequest, GroupLifecycle, GroupRecord, GroupSeatState,
+    GroupSuspension, GroupTransition, GroupUpdate, HOME_FORMAT_VERSION, HomeStoreInfo, OpenGroup,
+    OpenGroupOutcome, OpeningAttempt, OpeningAttemptRecord, SessionId,
 };
 use crate::driver::sqlite;
 use crate::error;
 use crate::error::Failure;
 use crate::repository::group;
+
+pub use audit::{GroupAudit, GroupAuditRead};
+pub use card::{GroupCardMut, GroupCardRead};
+pub use grant::{GroupGrantMut, GroupGrantRead};
+pub use hook_waiter::{GroupHookWaiter, GroupHookWaiterRead};
+pub use message::{GroupMessages, GroupMessagesMut};
+pub use request::{GroupRequestMut, GroupRequestRead};
+pub use roster::{GroupRosterRead, GroupRosterSeats};
+pub use rule::{GroupRuleMut, GroupRuleRead};
+pub use seat::{GroupSeats, GroupSeatsRead};
+pub use transfer::{HomeTransferMut, HomeTransferRead};
+pub use watch::{GroupWatch, GroupWatchLease, GroupWatchRead};
 
 const ATTEMPT_COLUMNS: &str = "attempt_id, group_id, id_origin, format_version, title, reason,
     affected_ids, evidence_refs, opened_at, opened_by";
@@ -32,6 +57,33 @@ impl HomeSnapshot {
     pub fn groups(&self) -> HomeGroupRead<'_> {
         HomeGroupRead { conn: &self.reader }
     }
+
+    /// Scope this read-only snapshot to one existing versioned group.
+    pub fn group(&self, id: &GroupId) -> Result<GroupSnapshot<'_>, Error> {
+        let record = require_record_by_id(&self.reader, id)?;
+        Ok(GroupSnapshot {
+            conn: &self.reader,
+            record,
+            has_coordination: sqlite::has_home_coordination(self.reader.version()),
+        })
+    }
+
+    /// Resolve which active, non-retired seat in a non-closed group currently holds `session`.
+    pub fn session_route(&self, session: &SessionId) -> Result<Option<GroupSeatState>, Error> {
+        seat::session_route(
+            &self.reader,
+            session,
+            sqlite::has_home_coordination(self.reader.version()),
+        )
+    }
+
+    /// Committed explicit cross-group transfer records visible at this snapshot.
+    pub fn transfers(&self) -> HomeTransferRead<'_> {
+        HomeTransferRead {
+            conn: &self.reader,
+            available: sqlite::has_home_coordination(self.reader.version()),
+        }
+    }
 }
 
 /// One atomic write transaction on a Formation home database (`formation.sqlite3`).
@@ -43,6 +95,273 @@ impl HomeTx<'_> {
     /// Group records, opening attempts and ID-keyed history inside this write transaction.
     pub fn groups(&self) -> HomeGroupMut<'_> {
         HomeGroupMut { conn: self.conn }
+    }
+
+    /// Scope this write transaction to one existing, non-closed versioned group.
+    pub fn group(&self, id: &GroupId) -> Result<GroupTx<'_>, Error> {
+        let record = require_record_by_id(self.conn, id)?;
+        if matches!(record.lifecycle, GroupLifecycle::Closed(_)) {
+            return Err(Failure::GroupState("group is closed").into());
+        }
+        Ok(GroupTx {
+            conn: self.conn,
+            record,
+        })
+    }
+
+    /// Resolve which active, non-retired seat in a non-closed group currently holds `session`.
+    pub fn session_route(&self, session: &SessionId) -> Result<Option<GroupSeatState>, Error> {
+        seat::session_route(self.conn, session, true)
+    }
+
+    /// Explicit cross-group transfer operations requiring source, destination and authority checks.
+    pub fn transfer(&self) -> HomeTransferMut<'_> {
+        HomeTransferMut { conn: self.conn }
+    }
+}
+
+/// Committed read-only view permanently scoped to a single versioned group.
+pub struct GroupSnapshot<'a> {
+    conn: &'a Connection,
+    record: GroupRecord,
+    has_coordination: bool,
+}
+
+impl GroupSnapshot<'_> {
+    /// Stable group identifier this snapshot is scoped to.
+    #[must_use]
+    pub fn group_id(&self) -> &GroupId {
+        &self.record.id
+    }
+
+    /// Committed metadata record for this group.
+    #[must_use]
+    pub fn record(&self) -> &GroupRecord {
+        &self.record
+    }
+
+    /// All committed transaction history entries for this group in ascending revision order.
+    pub fn history(&self) -> Result<Vec<GroupChange>, Error> {
+        load_history_for(self.conn, &self.record.id, None, None)
+    }
+
+    /// Committed transaction history for this group strictly after `after_revision`.
+    pub fn history_page(
+        &self,
+        after_revision: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<GroupChange>, Error> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        load_history_for(self.conn, &self.record.id, after_revision, Some(limit))
+    }
+
+    /// First successful join recorded in this group's audit log, if available.
+    pub fn first_join(&self) -> Result<Option<String>, Error> {
+        if !self.has_coordination {
+            return Ok(None);
+        }
+        audit::first_join(self.conn, &self.record.id)
+    }
+
+    /// Audit log records scoped to this group.
+    pub fn audit(&self) -> GroupAuditRead<'_> {
+        GroupAuditRead {
+            conn: self.conn,
+            group_id: &self.record.id,
+            available: self.has_coordination,
+        }
+    }
+
+    /// Seat bindings and occupant generations scoped to this group.
+    pub fn seats(&self) -> GroupSeatsRead<'_> {
+        GroupSeatsRead {
+            conn: self.conn,
+            group_id: &self.record.id,
+            available: self.has_coordination,
+        }
+    }
+
+    /// Applied roster records scoped to this group.
+    pub fn roster(&self) -> GroupRosterRead<'_> {
+        GroupRosterRead {
+            conn: self.conn,
+            group_id: &self.record.id,
+            available: self.has_coordination,
+        }
+    }
+
+    /// Filed seat cards scoped to this group.
+    pub fn cards(&self) -> GroupCardRead<'_> {
+        GroupCardRead {
+            conn: self.conn,
+            group_id: &self.record.id,
+            available: self.has_coordination,
+        }
+    }
+
+    /// Authority grants and house classes scoped to this group.
+    pub fn grants(&self) -> GroupGrantRead<'_> {
+        GroupGrantRead {
+            conn: self.conn,
+            group_id: &self.record.id,
+            available: self.has_coordination,
+        }
+    }
+
+    /// House subjects and rules scoped to this group.
+    pub fn rules(&self) -> GroupRuleRead<'_> {
+        GroupRuleRead {
+            conn: self.conn,
+            group_id: &self.record.id,
+            available: self.has_coordination,
+        }
+    }
+
+    /// Requests and standing rulings scoped to this group.
+    pub fn requests(&self) -> GroupRequestRead<'_> {
+        GroupRequestRead {
+            conn: self.conn,
+            group_id: &self.record.id,
+            available: self.has_coordination,
+        }
+    }
+
+    /// Mail envelopes and thread links scoped to this group.
+    pub fn messages(&self) -> GroupMessages<'_> {
+        GroupMessages {
+            conn: self.conn,
+            group_id: &self.record.id,
+            available: self.has_coordination,
+        }
+    }
+
+    /// Watches and reader lease status scoped to this group.
+    pub fn watch(&self) -> GroupWatchRead<'_> {
+        GroupWatchRead {
+            conn: self.conn,
+            group_id: &self.record.id,
+            available: self.has_coordination,
+        }
+    }
+
+    /// Per-seat hook waiter lease status scoped to this group.
+    pub fn hook_waiter(&self) -> GroupHookWaiterRead<'_> {
+        GroupHookWaiterRead {
+            conn: self.conn,
+            group_id: &self.record.id,
+            available: self.has_coordination,
+        }
+    }
+}
+
+/// Atomic write transaction permanently scoped to a single non-closed versioned group.
+pub struct GroupTx<'a> {
+    conn: &'a Connection,
+    record: GroupRecord,
+}
+
+impl GroupTx<'_> {
+    /// Stable group identifier this transaction is scoped to.
+    #[must_use]
+    pub fn group_id(&self) -> &GroupId {
+        &self.record.id
+    }
+
+    /// Committed metadata record visible when this scoped transaction opened.
+    #[must_use]
+    pub fn record(&self) -> &GroupRecord {
+        &self.record
+    }
+
+    /// Seat bindings, occupant generations and wake reservations scoped to this group.
+    pub fn seats(&self) -> GroupSeats<'_> {
+        GroupSeats {
+            conn: self.conn,
+            group_id: &self.record.id,
+        }
+    }
+
+    /// Applied roster mutations scoped to this group.
+    pub fn roster(&self) -> GroupRosterSeats<'_> {
+        GroupRosterSeats {
+            conn: self.conn,
+            group_id: &self.record.id,
+            lifecycle: self.record.lifecycle.state(),
+        }
+    }
+
+    /// Filed seat card mutations scoped to this group.
+    pub fn cards(&self) -> GroupCardMut<'_> {
+        GroupCardMut {
+            conn: self.conn,
+            group_id: &self.record.id,
+        }
+    }
+
+    /// Authority grant and house class mutations scoped to this group.
+    pub fn grants(&self) -> GroupGrantMut<'_> {
+        GroupGrantMut {
+            conn: self.conn,
+            group_id: &self.record.id,
+        }
+    }
+
+    /// House subject and rule mutations scoped to this group.
+    pub fn rules(&self) -> GroupRuleMut<'_> {
+        GroupRuleMut {
+            conn: self.conn,
+            group_id: &self.record.id,
+        }
+    }
+
+    /// Request mutations scoped to this group.
+    pub fn requests(&self) -> GroupRequestMut<'_> {
+        GroupRequestMut {
+            conn: self.conn,
+            group_id: &self.record.id,
+        }
+    }
+
+    /// Mail mutations scoped to this group.
+    pub fn messages(&self) -> GroupMessagesMut<'_> {
+        GroupMessagesMut {
+            conn: self.conn,
+            group_id: &self.record.id,
+        }
+    }
+
+    /// Watch set, handover and probe failure mutations scoped to this group.
+    pub fn watch(&self) -> GroupWatch<'_> {
+        GroupWatch {
+            conn: self.conn,
+            group_id: &self.record.id,
+        }
+    }
+
+    /// Watch reader lease mutations scoped to this group.
+    pub fn watch_reader(&self) -> GroupWatchLease<'_> {
+        GroupWatchLease {
+            conn: self.conn,
+            group_id: &self.record.id,
+        }
+    }
+
+    /// Per-seat hook waiter lease mutations scoped to this group.
+    pub fn hook_waiter(&self) -> GroupHookWaiter<'_> {
+        GroupHookWaiter {
+            conn: self.conn,
+            group_id: &self.record.id,
+        }
+    }
+
+    /// Append-only audit writer scoped to this group.
+    pub fn audit(&self) -> GroupAudit<'_> {
+        GroupAudit {
+            conn: self.conn,
+            group_id: &self.record.id,
+        }
     }
 }
 
@@ -498,6 +817,8 @@ impl HomeGroupMut<'_> {
                 evidence_refs: change.evidence_refs,
             },
         )?;
+        seat::release_sessions_on_close(self.conn, &existing.id)?;
+        watch::stop_reader_on_close(self.conn, &existing.id, change.at)?;
         Ok(GroupRecord {
             revision: next_revision,
             lifecycle: GroupLifecycle::Closed(GroupClosure {
@@ -811,4 +1132,74 @@ fn load_history_for(
         rows.push(group::validate_raw_history(raw)?);
     }
     Ok(rows)
+}
+
+fn next_receipt(conn: &Connection, group_id: &GroupId) -> Result<i64, Error> {
+    conn.query_row(
+        "INSERT INTO group_sequence (group_id, last_receipt) VALUES (?1, 1)
+         ON CONFLICT(group_id) DO UPDATE SET last_receipt = group_sequence.last_receipt + 1
+         RETURNING last_receipt",
+        [group_id.as_str()],
+        |row| row.get(0),
+    )
+    .map_err(error::sql)
+}
+
+fn peek_next_receipt(conn: &Connection, group_id: &GroupId) -> Result<i64, Error> {
+    let last: i64 = conn
+        .query_row(
+            "SELECT last_receipt FROM group_sequence WHERE group_id = ?1",
+            [group_id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(error::sql)?
+        .unwrap_or(0);
+    last.checked_add(1)
+        .ok_or_else(|| Failure::HomeCorrupt("receipt sequence overflow".to_owned()).into())
+}
+
+fn next_grant_id(conn: &Connection, group_id: &GroupId) -> Result<i64, Error> {
+    conn.query_row(
+        "INSERT INTO group_sequence (group_id, last_grant_id) VALUES (?1, 1)
+         ON CONFLICT(group_id) DO UPDATE SET last_grant_id = group_sequence.last_grant_id + 1
+         RETURNING last_grant_id",
+        [group_id.as_str()],
+        |row| row.get(0),
+    )
+    .map_err(error::sql)
+}
+
+fn next_rule_seq(conn: &Connection, group_id: &GroupId) -> Result<i64, Error> {
+    conn.query_row(
+        "INSERT INTO group_sequence (group_id, last_rule_seq) VALUES (?1, 1)
+         ON CONFLICT(group_id) DO UPDATE SET last_rule_seq = group_sequence.last_rule_seq + 1
+         RETURNING last_rule_seq",
+        [group_id.as_str()],
+        |row| row.get(0),
+    )
+    .map_err(error::sql)
+}
+
+fn next_audit_seq(conn: &Connection, group_id: &GroupId) -> Result<i64, Error> {
+    conn.query_row(
+        "INSERT INTO group_sequence (group_id, last_audit_seq) VALUES (?1, 1)
+         ON CONFLICT(group_id) DO UPDATE SET last_audit_seq = group_sequence.last_audit_seq + 1
+         RETURNING last_audit_seq",
+        [group_id.as_str()],
+        |row| row.get(0),
+    )
+    .map_err(error::sql)
+}
+
+fn next_watch_participant_id(conn: &Connection, group_id: &GroupId) -> Result<i64, Error> {
+    conn.query_row(
+        "INSERT INTO group_sequence (group_id, last_watch_participant_id) VALUES (?1, 1)
+         ON CONFLICT(group_id) DO UPDATE
+            SET last_watch_participant_id = group_sequence.last_watch_participant_id + 1
+         RETURNING last_watch_participant_id",
+        [group_id.as_str()],
+        |row| row.get(0),
+    )
+    .map_err(error::sql)
 }

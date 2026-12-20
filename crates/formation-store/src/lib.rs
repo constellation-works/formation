@@ -13,9 +13,13 @@ pub use contract::{
 };
 pub use repository::scaffold;
 pub use repository::{
-    GrantMut, GrantRead, GroupMut, GroupRead, HomeGroupMut, HomeGroupRead, HomeSnapshot, HomeTx,
-    HookWaiter, HookWaiterRead, LogQuery, PriorDelivery, RequestMut, RequestRead, RosterRead,
-    RosterSeat, RosterSeats, RuleMut, RuleRead, Seats, SeatsRead, SessionPointer, SessionRoute,
-    Snapshot, Tx, Watch, WatchLease, WatchRead,
+    GrantMut, GrantRead, GroupAudit, GroupAuditRead, GroupCardMut, GroupCardRead, GroupGrantMut,
+    GroupGrantRead, GroupHookWaiter, GroupHookWaiterRead, GroupMessages, GroupMessagesMut,
+    GroupMut, GroupRead, GroupRequestMut, GroupRequestRead, GroupRosterRead, GroupRosterSeats,
+    GroupRuleMut, GroupRuleRead, GroupSeats, GroupSeatsRead, GroupSnapshot, GroupTx, GroupWatch,
+    GroupWatchLease, GroupWatchRead, HomeGroupMut, HomeGroupRead, HomeSnapshot, HomeTransferMut,
+    HomeTransferRead, HomeTx, HookWaiter, HookWaiterRead, LogQuery, PriorDelivery, RequestMut,
+    RequestRead, RosterRead, RosterSeat, RosterSeats, RuleMut, RuleRead, Seats, SeatsRead,
+    SessionPointer, SessionRoute, Snapshot, Tx, Watch, WatchLease, WatchRead,
 };
 pub use store::{HomeStore, Store};

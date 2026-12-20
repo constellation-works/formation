@@ -236,7 +236,7 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
     let home_conn = Connection::open(root.path().join("home").join(HOME_DB_FILENAME))?;
     assert_eq!(
         home_conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
-        1
+        2
     );
     let mut home_tables = home_conn.prepare(
         "SELECT name FROM sqlite_schema
@@ -249,8 +249,32 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
     assert_eq!(
         names,
         vec![
+            "group_audit",
+            "group_grant",
             "group_history",
+            "group_hook_waiter",
+            "group_house_catalog",
+            "group_house_subject",
+            "group_message",
             "group_record",
+            "group_request",
+            "group_roster_application",
+            "group_roster_route",
+            "group_roster_seat",
+            "group_roster_seat_workspace",
+            "group_roster_workspace",
+            "group_rule",
+            "group_seat",
+            "group_seat_card",
+            "group_seat_card_line",
+            "group_sequence",
+            "group_transfer",
+            "group_watch_failure",
+            "group_watch_handover",
+            "group_watch_notice",
+            "group_watch_participant",
+            "group_watch_reader",
+            "group_watch_set",
             "home_store",
             "opening_attempt",
         ]
@@ -268,6 +292,163 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
         room_conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
         33
     );
+    Ok(())
+}
+
+#[test]
+fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
+-> Result<(), Box<dyn std::error::Error>> {
+    use formation_store::HomeStore;
+    use formation_store::contract::{
+        GROUP_FORMAT_VERSION, GroupId, HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo,
+    };
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home_dir = root.path().join("home-v1");
+    std::fs::create_dir(&home_dir)?;
+    std::fs::set_permissions(&home_dir, std::fs::Permissions::from_mode(0o700))?;
+    let db_path = home_dir.join(HOME_DB_FILENAME);
+
+    let conn = Connection::open(&db_path)?;
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA foreign_keys = ON;
+         CREATE TABLE home_store(
+             singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+             format_version INTEGER NOT NULL CHECK(format_version >= 1)
+         ) STRICT;
+         INSERT INTO home_store(singleton, format_version) VALUES (1, 1);
+         CREATE TABLE group_record(
+             group_id TEXT PRIMARY KEY,
+             id_origin TEXT NOT NULL CHECK(id_origin IN ('scribe', 'local')),
+             format_version INTEGER NOT NULL CHECK(format_version >= 2),
+             revision INTEGER NOT NULL CHECK(revision >= 1),
+             opening_attempt TEXT NOT NULL UNIQUE,
+             lifecycle TEXT NOT NULL CHECK(lifecycle IN ('active', 'suspended', 'closed')),
+             title TEXT,
+             opened_at INTEGER NOT NULL,
+             opened_by TEXT,
+             updated_at INTEGER NOT NULL,
+             updated_by TEXT,
+             suspended_at INTEGER,
+             suspended_by TEXT,
+             suspended_reason TEXT,
+             closed_at INTEGER,
+             closed_by TEXT,
+             close_kind TEXT CHECK(close_kind IS NULL OR close_kind IN ('verified', 'incomplete')),
+             close_reason TEXT,
+             close_successors TEXT NOT NULL DEFAULT '[]'
+         ) STRICT;
+         CREATE TABLE opening_attempt(
+             attempt_id TEXT PRIMARY KEY,
+             group_id TEXT NOT NULL UNIQUE REFERENCES group_record(group_id),
+             id_origin TEXT NOT NULL CHECK(id_origin IN ('scribe', 'local')),
+             format_version INTEGER NOT NULL CHECK(format_version >= 2),
+             title TEXT,
+             reason TEXT NOT NULL,
+             affected_ids TEXT NOT NULL DEFAULT '[]',
+             evidence_refs TEXT NOT NULL DEFAULT '[]',
+             opened_at INTEGER NOT NULL,
+             opened_by TEXT
+         ) STRICT;
+         CREATE TABLE group_history(
+             group_id TEXT NOT NULL REFERENCES group_record(group_id),
+             revision INTEGER NOT NULL CHECK(revision >= 1),
+             kind TEXT NOT NULL
+                 CHECK(kind IN ('open', 'update', 'apply', 'suspend', 'resume', 'close')),
+             at INTEGER NOT NULL,
+             actor TEXT,
+             reason TEXT NOT NULL,
+             affected_ids TEXT NOT NULL DEFAULT '[]',
+             evidence_refs TEXT NOT NULL DEFAULT '[]',
+             PRIMARY KEY (group_id, revision)
+         ) STRICT;
+         INSERT INTO group_record(
+             group_id, id_origin, format_version, revision, opening_attempt, lifecycle,
+             title, opened_at, opened_by, updated_at, updated_by, close_successors
+         ) VALUES (
+             'g-v1', 'scribe', 2, 1, 'attempt-v1', 'active',
+             'carried from v1', 100, '0-colonel', 100, '0-colonel', '[]'
+         );
+         INSERT INTO opening_attempt(
+             attempt_id, group_id, id_origin, format_version, title, reason,
+             affected_ids, evidence_refs, opened_at, opened_by
+         ) VALUES (
+             'attempt-v1', 'g-v1', 'scribe', 2, 'carried from v1', 'v1 open',
+             '[]', '[]', 100, '0-colonel'
+         );
+         INSERT INTO group_history(
+             group_id, revision, kind, at, actor, reason, affected_ids, evidence_refs
+         ) VALUES (
+             'g-v1', 1, 'open', 100, '0-colonel', 'v1 open', '[]', '[]'
+         );
+         PRAGMA user_version = 1;",
+    )?;
+    drop(conn);
+    std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600))?;
+
+    let home = HomeStore::open(&home_dir)?;
+    let g_v1 = GroupId::try_new("g-v1")?;
+    let session = SessionId::try_new("sess-v1-upgrade")?;
+
+    // Read against schema v1 degrades coordination views cleanly without upgrading.
+    let snap = home.read()?;
+    assert_eq!(
+        snap.info()?,
+        HomeStoreInfo {
+            format_version: HOME_FORMAT_VERSION,
+            schema_version: 1,
+        }
+    );
+    assert_eq!(snap.session_route(&session)?, None);
+    assert!(snap.transfers().list()?.is_empty());
+    let group_snap = snap.group(&g_v1)?;
+    assert_eq!(group_snap.record().format_version, GROUP_FORMAT_VERSION);
+    assert_eq!(group_snap.history()?.len(), 1);
+    assert!(group_snap.seats().names()?.is_empty());
+    assert!(group_snap.messages().unread("captain")?.is_empty());
+    assert!(group_snap.grants().active()?.is_empty());
+    assert!(group_snap.requests().list()?.is_empty());
+    assert!(group_snap.rules().active()?.is_empty());
+    assert!(group_snap.watch().list()?.is_empty());
+    assert!(group_snap.audit().list()?.is_empty());
+    assert!(
+        !group_snap
+            .hook_waiter()
+            .holds_lease("captain", 1, &session, 100)?
+    );
+    drop(snap);
+
+    // First write upgrades schema v1 -> v2, preserves v1 group rows and persists coordination data.
+    home.write_group(&g_v1, |tx| {
+        let bound = tx.seats().bind("captain", Some(&session))?;
+        assert_eq!(bound.seat.generation, 1);
+        let receipt = tx
+            .messages()
+            .insert("0-colonel", "captain", "m-1", "upgraded ok", 110)?;
+        assert_eq!(receipt, 1);
+        Ok(())
+    })?;
+
+    let after = home.read()?;
+    assert_eq!(
+        after.info()?,
+        HomeStoreInfo {
+            format_version: HOME_FORMAT_VERSION,
+            schema_version: 2,
+        }
+    );
+    let after_group = after.group(&g_v1)?;
+    assert_eq!(
+        after_group.record().title.as_deref(),
+        Some("carried from v1")
+    );
+    assert_eq!(after_group.history()?.len(), 1);
+    assert_eq!(
+        after_group.seats().by_session(&session)?.as_deref(),
+        Some("captain")
+    );
+    assert_eq!(after_group.messages().unread("captain")?.len(), 1);
     Ok(())
 }
 

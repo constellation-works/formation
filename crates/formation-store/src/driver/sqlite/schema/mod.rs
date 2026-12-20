@@ -59,7 +59,9 @@ pub(crate) const GROUP_SCHEMA_VERSION: u32 = 33;
 
 pub(crate) const HOME_SCHEMA_VERSION: u32 = 1;
 
-pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[home::CREATE];
+pub(crate) const HOME_COORDINATION_SCHEMA_VERSION: u32 = 2;
+
+pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[home::CREATE, home::COORDINATION];
 
 pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[
     seat::CREATE,

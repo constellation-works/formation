@@ -3,6 +3,7 @@
 
 use cw_base::{Error, Kind};
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use crate::contract::{
     CompatRoomEntry, GroupId, GroupIdentityRequest, HOME_DB_FILENAME, OpenGroup, OpenGroupOutcome,
@@ -10,7 +11,11 @@ use crate::contract::{
 };
 use crate::driver::sqlite;
 use crate::error::Failure;
-use crate::repository::{HomeSnapshot, HomeTx, SessionRoute, Snapshot, Tx, group, home, room};
+use crate::repository::{
+    GroupTx, HomeSnapshot, HomeTx, SessionRoute, Snapshot, Tx, group, home, room,
+};
+
+const DEFAULT_HOME_LOCK_WAIT: Duration = Duration::from_secs(5);
 
 /// A private, same-user local room or versioned group store.
 pub struct Store {
@@ -203,6 +208,7 @@ impl Store {
 /// A private, same-user Formation home backed by one versioned `formation.sqlite3` database.
 pub struct HomeStore {
     root: PathBuf,
+    lock_wait: Duration,
 }
 
 impl HomeStore {
@@ -217,6 +223,7 @@ impl HomeStore {
         }
         Ok(Self {
             root: root.to_owned(),
+            lock_wait: DEFAULT_HOME_LOCK_WAIT,
         })
     }
 
@@ -234,7 +241,15 @@ impl HomeStore {
         let _ = cw_fs::inspect_file(&root.join(HOME_DB_FILENAME)).map_err(Failure::from)?;
         Ok(Self {
             root: root.to_owned(),
+            lock_wait: DEFAULT_HOME_LOCK_WAIT,
         })
+    }
+
+    /// Override the bounded SQLite write-lock wait duration on this handle.
+    #[must_use]
+    pub fn with_lock_wait(mut self, wait: Duration) -> Self {
+        self.lock_wait = wait;
+        self
     }
 
     /// The Formation home directory backing this store.
@@ -252,7 +267,7 @@ impl HomeStore {
     /// Check whether `formation.sqlite3` has a compatible schema version without creating or
     /// modifying any file.
     pub fn preflight(&self) -> Result<(), Error> {
-        sqlite::open_home(&self.root)
+        sqlite::open_home(&self.root, self.lock_wait)
             .preflight()
             .map_err(|error| Failure::from(error).into())
     }
@@ -270,7 +285,7 @@ impl HomeStore {
 
     /// Open one committed read-only snapshot of `formation.sqlite3`.
     pub fn read(&self) -> Result<HomeSnapshot, Error> {
-        let reader = sqlite::open_home(&self.root)
+        let reader = sqlite::open_home(&self.root, self.lock_wait)
             .read()
             .map_err(Failure::from)?;
         let _ = home::verify_home_format(&reader, reader.version())?;
@@ -279,7 +294,7 @@ impl HomeStore {
 
     /// Open one committed read-only snapshot without creating or updating WAL sidecars.
     pub fn read_strict(&self) -> Result<HomeSnapshot, Error> {
-        let reader = sqlite::open_home(&self.root)
+        let reader = sqlite::open_home(&self.root, self.lock_wait)
             .read_strict()
             .map_err(Failure::from)?;
         let _ = home::verify_home_format(&reader, reader.version())?;
@@ -297,12 +312,25 @@ impl HomeStore {
                 Self(Failure::from(error).into())
             }
         }
-        sqlite::open_home(&self.root)
+        sqlite::open_home(&self.root, self.lock_wait)
             .write(|conn| {
                 home::verify_home_table_format(conn).map_err(Abort)?;
                 apply(&HomeTx { conn }).map_err(Abort)
             })
             .map_err(|error| error.0)
+    }
+
+    /// Commit one atomic write transaction permanently scoped to a single non-closed group;
+    /// refusals roll it back without exposing any other group's handle.
+    pub fn write_group<T>(
+        &self,
+        id: &GroupId,
+        apply: impl FnOnce(&GroupTx<'_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.write(|tx| {
+            let group = tx.group(id)?;
+            apply(&group)
+        })
     }
 
     /// Read-only compatibility classification of one legacy room or interim singleton group under
