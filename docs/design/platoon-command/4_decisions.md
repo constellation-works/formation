@@ -153,8 +153,12 @@ with the session route, generation and verified identity in one transaction.
 Reconcile a `starting` seat by its token, and a hand-joined seat by its
 session ID, before launching; an unrecognized hand-joined session reports
 `outcome: failed` (`reason: unverified_session`) and persists a `failed` start
-while the separate staffing view stays `joined`. A missing adapter leaves
-a pending manual start. A replacement is an authenticated handoff by the seat's
+while the separate staffing view stays `joined`. A missing adapter on a
+planned (non-`starting`) seat leaves a pending manual start, whereas a
+missing adapter while a `starting` request is pending leaves the seat
+`uncertain` (`reason: host_adapter_missing`) with its pending token intact
+and names the reconciliation command rather than `mail join`. A replacement
+is an authenticated handoff by the seat's
 own session, the colonel or the general at the observed generation; a joined
 or stale session cannot take an online seat back. Rename online chats to the
 live brief title with one group prefix and record an unavailable rename once
