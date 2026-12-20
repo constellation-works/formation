@@ -8,11 +8,13 @@ mod repository;
 mod store;
 
 pub use contract::roster::{DecodeError, Role, Roster, decode};
-pub use contract::{InvalidSessionId, SessionId};
+pub use contract::{
+    GroupId, InvalidGroupId, InvalidOpeningAttempt, InvalidSessionId, OpeningAttempt, SessionId,
+};
 pub use repository::scaffold;
 pub use repository::{
-    GrantMut, GrantRead, HookWaiter, HookWaiterRead, LogQuery, PriorDelivery, RequestMut,
-    RequestRead, RosterRead, RosterSeat, RosterSeats, RuleMut, RuleRead, Seats, SeatsRead,
-    SessionPointer, SessionRoute, Snapshot, Tx, Watch, WatchLease, WatchRead,
+    GrantMut, GrantRead, GroupMut, GroupRead, HookWaiter, HookWaiterRead, LogQuery, PriorDelivery,
+    RequestMut, RequestRead, RosterRead, RosterSeat, RosterSeats, RuleMut, RuleRead, Seats,
+    SeatsRead, SessionPointer, SessionRoute, Snapshot, Tx, Watch, WatchLease, WatchRead,
 };
 pub use store::Store;

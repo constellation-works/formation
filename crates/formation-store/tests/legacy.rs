@@ -13,6 +13,9 @@ use formation_store::contract::{
 use formation_store::{SessionId, Store};
 use std::os::unix::fs::PermissionsExt;
 
+/// 32 dummy steps modeling a pre-change binary (schema version 32 before versioned groups).
+const PRE_CHANGE_SCHEMA_STEPS: &[cw_sqlite::Step] = &[cw_sqlite::Step::sql("SELECT 1;"); 32];
+
 fn drop_hook_state(connection: &Connection) -> cw_sqlite::rusqlite::Result<()> {
     connection.execute_batch(
         "DROP TABLE room_request;
@@ -27,8 +30,17 @@ fn drop_hook_state(connection: &Connection) -> cw_sqlite::rusqlite::Result<()> {
     )
 }
 
+/// Undo the versioned-group step, so the file matches release 32's schema.
+fn drop_groups(connection: &Connection) -> cw_sqlite::rusqlite::Result<()> {
+    connection.execute_batch(
+        "DROP TABLE group_history;
+         DROP TABLE group_record;",
+    )
+}
+
 /// Undo the procedure and roster-seat-workspace steps, so the file matches release 28's schema.
 fn drop_procedures(connection: &Connection) -> cw_sqlite::rusqlite::Result<()> {
+    drop_groups(connection)?;
     connection.execute_batch(
         "DROP TABLE procedure_handoff;
          DROP TABLE procedure_attempt;
@@ -1173,10 +1185,641 @@ fn a_release_twenty_eight_room_reads_without_migrating_and_backfills_seat_worksp
     drop(snapshot);
     assert_eq!(std::fs::read(&path)?, before);
 
-    // Next write upgrades to version 30 and backfills `roster_seat_workspace` from `roster_seat`.
+    // Next write upgrades to version 30+ and backfills `roster_seat_workspace` from `roster_seat`.
     store.write(|_| Ok(()))?;
     let upgraded = store.read()?;
     let seats_after = upgraded.roster().seats()?;
     assert_eq!(seats_after[1].workspaces, ["orbit"]);
+    Ok(())
+}
+
+fn populate_divided_room_fixture(
+    store: &Store,
+    close_at: Option<i64>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use formation_store::contract::{
+        GrantEffect, GrantLifetime, GrantOrigin, GrantTargetKind, NewGrant, Request, RequestAdvice,
+        RequestOption, RequestSettlement, RequestState,
+    };
+
+    let roster = formation_store::decode(
+        br#"{
+            "version": 3,
+            "seats": [
+                {"name": "0-chief-core", "role": "chief",
+                 "host": "claude-desktop", "workspace": "hq"},
+                {"name": "0-chief-web", "role": "chief",
+                 "host": "codex-desktop", "workspace": "hq"},
+                {"name": "0-aide", "role": "aide",
+                 "host": "headless", "reports_to": "0-chief-core"},
+                {"name": "arch-adv", "role": "advisor",
+                 "host": "claude-desktop", "reports_to": "0-chief-core"},
+                {"name": "orbit-capt", "role": "captain",
+                 "host": "codex-desktop", "workspace": "orbit", "reports_to": "0-chief-core"},
+                {"name": "orbit-sgt", "role": "sergeant",
+                 "host": "headless", "workspace": "orbit", "reports_to": "orbit-capt"},
+                {"name": "scribe-capt", "role": "captain",
+                 "host": "codex-desktop", "workspace": "scribe", "reports_to": "0-chief-core"},
+                {"name": "site-capt", "role": "captain",
+                 "host": "claude-desktop", "workspace": "site", "reports_to": "0-chief-web"}
+            ],
+            "routes": [
+                {"from": "orbit-capt", "to": "0-chief-core"},
+                {"from": "site-capt", "to": "0-chief-web"}
+            ]
+        }"#,
+    )?;
+    let opened = time::OffsetDateTime::from_unix_timestamp_nanos(500_000_000_001)?;
+    let settled_at = time::OffsetDateTime::from_unix_timestamp_nanos(600_000_000_001)?;
+    let open_request = Request {
+        id: "req-div-open".to_owned(),
+        asker: "orbit-capt".to_owned(),
+        class: "direction".to_owned(),
+        workspace: "orbit".to_owned(),
+        binds: vec!["orbit".to_owned(), "scribe".to_owned()],
+        record: "task-101".to_owned(),
+        ask: "Approve cross-repo schema prep?".to_owned(),
+        options: vec![
+            RequestOption {
+                label: "a".to_owned(),
+                text: "Proceed".to_owned(),
+            },
+            RequestOption {
+                label: "b".to_owned(),
+                text: "Hold".to_owned(),
+            },
+        ],
+        recommendation: "a".to_owned(),
+        blocking: true,
+        opened_at: opened,
+        updated_at: opened,
+        state: RequestState::Open {
+            holder: Some("0-chief-core".to_owned()),
+        },
+        advice: vec![RequestAdvice {
+            seat: "arch-adv".to_owned(),
+            option: "a".to_owned(),
+            note: Some("Keep append-only migrations.".to_owned()),
+            at: opened,
+        }],
+        overturned: Vec::new(),
+    };
+    let settled_request = Request {
+        id: "req-div-settled".to_owned(),
+        asker: "site-capt".to_owned(),
+        class: "staffing".to_owned(),
+        workspace: "site".to_owned(),
+        binds: vec!["site".to_owned()],
+        record: "task-102".to_owned(),
+        ask: "Pause site drain?".to_owned(),
+        options: vec![
+            RequestOption {
+                label: "a".to_owned(),
+                text: "Pause".to_owned(),
+            },
+            RequestOption {
+                label: "b".to_owned(),
+                text: "Continue".to_owned(),
+            },
+        ],
+        recommendation: "a".to_owned(),
+        blocking: false,
+        opened_at: opened,
+        updated_at: settled_at,
+        state: RequestState::Settled(RequestSettlement {
+            option: "a".to_owned(),
+            seat: "0-chief-web".to_owned(),
+            grant_id: Some(1),
+            limit: Some("reversible".to_owned()),
+            workspaces: Vec::new(),
+            note: Some("paused cleanly".to_owned()),
+            source: None,
+            entered_by: None,
+            terminal: false,
+            at: settled_at,
+        }),
+        advice: Vec::new(),
+        overturned: Vec::new(),
+    };
+
+    store.write(|tx| {
+        tx.seats().bind("0-chief-core", None)?;
+        tx.seats().bind("0-chief-web", None)?;
+        tx.seats().bind("orbit-capt", None)?;
+        tx.seats().bind("site-capt", None)?;
+        tx.roster().apply(&roster, 400, Some("0-chief-core"))?;
+        tx.grants().insert(&NewGrant {
+            effect: GrantEffect::Grant,
+            target_kind: GrantTargetKind::Rank,
+            target: "chief",
+            class: "direction",
+            workspace: "orbit",
+            limit: Some("reversible"),
+            lifetime: GrantLifetime::Day,
+            origin: GrantOrigin::Room,
+            source: "opening chat",
+            entered_by: Some("admiral"),
+            entered_at: 410,
+            entered_at_ns: 0,
+        })?;
+        tx.grants().insert(&NewGrant {
+            effect: GrantEffect::Withhold,
+            target_kind: GrantTargetKind::Seat,
+            target: "site-capt",
+            class: "merge",
+            workspace: "site",
+            limit: None,
+            lifetime: GrantLifetime::Day,
+            origin: GrantOrigin::Room,
+            source: "opening chat",
+            entered_by: Some("admiral"),
+            entered_at: 411,
+            entered_at_ns: 0,
+        })?;
+        tx.requests().insert(&open_request)?;
+        tx.requests().insert(&settled_request)?;
+        let first = tx.messages().insert(
+            "orbit-capt",
+            "0-chief-core",
+            "m-1",
+            "Core division ready.",
+            510,
+        )?;
+        tx.messages().mark_request(first, "req-div-open")?;
+        let reply =
+            tx.messages()
+                .insert("0-chief-core", "orbit-capt", "m-2", "Acknowledged.", 520)?;
+        tx.messages().mark_reply(reply, first)?;
+        tx.messages().ack("0-chief-core", first)?;
+        if let Some(at) = close_at {
+            tx.close_room(at, "0-chief-core")?;
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+#[test]
+fn a_pre_change_divided_room_fixture_preserves_labels_grants_decisions_mail_and_close_state()
+-> Result<(), Box<dyn std::error::Error>> {
+    use formation_store::contract::{GrantEffect, RequestState, StoreFormat};
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let store = Store::create(root.path())?;
+    populate_divided_room_fixture(&store, Some(900))?;
+
+    // Rewind the fixture to the exact pre-change release 32 schema (no group tables).
+    let path = root.path().join("inbox.sqlite3");
+    let db = Connection::open(&path)?;
+    drop_groups(&db)?;
+    db.execute_batch("PRAGMA user_version = 32;")?;
+    drop(db);
+
+    // Ensure WAL sidecars exist so read_strict succeeds without touching bytes.
+    store.read()?;
+    let before = std::fs::read(&path)?;
+
+    let snapshot = store.read_strict()?;
+    assert_eq!(snapshot.group().record()?, None);
+    assert!(snapshot.group().history()?.is_empty());
+    assert_eq!(
+        snapshot.group().store_format()?,
+        StoreFormat::LegacyRoom {
+            schema_version: 32,
+            closed: Some((900, "0-chief-core".to_owned())),
+        }
+    );
+
+    let seats = snapshot.roster().seats()?;
+    let labels: Vec<(&str, &str)> = seats
+        .iter()
+        .map(|seat| (seat.name.as_str(), seat.role.as_str()))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            ("0-aide", "aide"),
+            ("0-chief-core", "chief"),
+            ("0-chief-web", "chief"),
+            ("arch-adv", "advisor"),
+            ("orbit-capt", "captain"),
+            ("orbit-sgt", "sergeant"),
+            ("scribe-capt", "captain"),
+            ("site-capt", "captain"),
+        ]
+    );
+
+    let grants = snapshot.grants().active()?;
+    assert_eq!(grants.len(), 2);
+    assert_eq!(grants[0].effect, GrantEffect::Grant);
+    assert_eq!(grants[0].target, "chief");
+    assert_eq!(grants[1].effect, GrantEffect::Withhold);
+    assert_eq!(grants[1].target, "site-capt");
+
+    let requests = snapshot.requests().list()?;
+    assert_eq!(requests.len(), 2);
+    let open = snapshot
+        .requests()
+        .get("req-div-open")?
+        .ok_or("missing open request")?;
+    assert_eq!(open.binds, ["orbit", "scribe"]);
+    assert_eq!(open.advice.len(), 1);
+    assert!(matches!(
+        open.state,
+        RequestState::Open {
+            holder: Some(ref holder)
+        } if holder == "0-chief-core"
+    ));
+    let settled = snapshot
+        .requests()
+        .get("req-div-settled")?
+        .ok_or("missing settled request")?;
+    assert!(matches!(
+        settled.state,
+        RequestState::Settled(ref settlement) if settlement.seat == "0-chief-web"
+    ));
+
+    let unread = snapshot.messages().unread("orbit-capt")?;
+    assert_eq!(unread.len(), 1);
+    assert_eq!(unread[0].body, "Acknowledged.");
+    assert_eq!(snapshot.closure()?, Some((900, "0-chief-core".to_owned())));
+    drop(snapshot);
+
+    // Read-only access never migrates the pre-change divided room.
+    assert_eq!(std::fs::read(&path)?, before);
+    let verify = Connection::open(&path)?;
+    assert_eq!(
+        verify.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
+        32
+    );
+    Ok(())
+}
+
+#[test]
+fn an_active_legacy_divided_room_finishes_and_refuses_in_place_conversion()
+-> Result<(), Box<dyn std::error::Error>> {
+    use cw_base::Kind;
+    use formation_store::contract::{
+        GROUP_FORMAT_VERSION, GroupId, GroupIdentityRequest, OpenGroup, OpeningAttempt,
+        RequestSettlement, RequestState, StoreFormat,
+    };
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let rooms = root.path().join("rooms");
+    let attempts = root.path().join("attempts");
+    let room_root = rooms.join("legacy-div");
+    let store = Store::create(&room_root)?;
+    populate_divided_room_fixture(&store, None)?;
+
+    let path = room_root.join("inbox.sqlite3");
+    let db = Connection::open(&path)?;
+    drop_groups(&db)?;
+    db.execute_batch("PRAGMA user_version = 32;")?;
+    drop(db);
+
+    // Attempting to open a versioned group over an active legacy room is refused without
+    // migrating or altering the legacy room.
+    let legacy_id = GroupId::try_new("legacy-div")?;
+    let attempt = OpeningAttempt::try_new("convert-attempt")?;
+    let open_req = OpenGroup {
+        format_version: GROUP_FORMAT_VERSION,
+        opening_attempt: &attempt,
+        identity: GroupIdentityRequest::Scribe(&legacy_id),
+        title: Some("illegal conversion"),
+        actor: Some("0-colonel"),
+        reason: "must not convert in place",
+        at: 950,
+        affected_ids: &[],
+        evidence_refs: &[],
+    };
+    let convert_err = Store::open_group(&rooms, &attempts, &open_req)
+        .err()
+        .ok_or("converting active legacy room via open_group should fail")?;
+    assert_eq!(convert_err.kind(), Kind::Refused);
+    assert_eq!(convert_err.code(), "legacy_room_conversion_refused");
+
+    // Pre-change binary (32 migrations) can still write after the new binary read the room.
+    cw_sqlite::Db::new(&path, PRE_CHANGE_SCHEMA_STEPS).write(|tx| {
+        tx.execute(
+            "INSERT INTO messages(sender, recipient, id, body, ack, sent)
+             VALUES ('0-chief-web', 'site-capt', 'm-old-writer', 'Finish site.', 0, 960)",
+            [],
+        )
+        .map_err(|err| cw_sqlite::Error::sqlite("insert legacy mail", &path, err))?;
+        Ok::<(), cw_sqlite::Error>(())
+    })?;
+
+    // The active legacy room can also finish through the new binary's legacy write contract.
+    let settled_at = time::OffsetDateTime::from_unix_timestamp_nanos(980_000_000_001)?;
+    store.write(|tx| {
+        let Some(mut req) = tx.requests().get("req-div-open")? else {
+            return Err(cw_base::Error::new(
+                Kind::NotFound,
+                "missing",
+                std::io::Error::other("missing open request"),
+            ));
+        };
+        req.updated_at = settled_at;
+        req.state = RequestState::Settled(RequestSettlement {
+            option: "a".to_owned(),
+            seat: "0-chief-core".to_owned(),
+            grant_id: Some(1),
+            limit: Some("reversible".to_owned()),
+            workspaces: Vec::new(),
+            note: Some("approved before close".to_owned()),
+            source: None,
+            entered_by: None,
+            terminal: false,
+            at: settled_at,
+        });
+        tx.requests().update(&req)?;
+        tx.messages()
+            .insert("0-chief-core", "admiral", "m-close", "Shift complete.", 990)?;
+        tx.close_room(1000, "0-chief-core")?;
+        Ok(())
+    })?;
+
+    // Even after upgrading to version 33, the finished room stays a legacy room and still refuses
+    // in-place conversion into a versioned group.
+    let direct_convert = store
+        .write_group(|tx| tx.group().open(&open_req))
+        .err()
+        .ok_or("converting upgraded legacy room should fail")?;
+    assert_eq!(direct_convert.kind(), Kind::Refused);
+    assert_eq!(direct_convert.code(), "legacy_room_conversion_refused");
+
+    let snap = store.read()?;
+    assert_eq!(snap.group().record()?, None);
+    assert_eq!(
+        snap.group().store_format()?,
+        StoreFormat::LegacyRoom {
+            schema_version: 33,
+            closed: Some((1000, "0-chief-core".to_owned())),
+        }
+    );
+    assert_eq!(snap.messages().unread("site-capt")?.len(), 1);
+    assert_eq!(snap.messages().unread("admiral")?.len(), 1);
+    assert!(matches!(
+        snap.requests()
+            .get("req-div-open")?
+            .ok_or("missing settled request")?
+            .state,
+        RequestState::Settled(_)
+    ));
+    Ok(())
+}
+
+#[test]
+fn legacy_clients_and_legacy_room_writes_cannot_mutate_a_new_group()
+-> Result<(), Box<dyn std::error::Error>> {
+    use cw_base::Kind;
+    use formation_store::contract::{
+        GROUP_FORMAT_VERSION, GroupId, GroupIdentityRequest, GroupLifecycle, OpenGroup,
+        OpeningAttempt,
+    };
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let rooms = root.path().join("rooms");
+    let attempts = root.path().join("attempts");
+    let id = GroupId::try_new("g-23")?;
+    let attempt = OpeningAttempt::try_new("open-g23")?;
+
+    let (store, outcome) = Store::open_group(
+        &rooms,
+        &attempts,
+        &OpenGroup {
+            format_version: GROUP_FORMAT_VERSION,
+            opening_attempt: &attempt,
+            identity: GroupIdentityRequest::Scribe(&id),
+            title: Some("platoon group"),
+            actor: Some("0-colonel"),
+            reason: "open new group",
+            at: 500,
+            affected_ids: &["g-23".to_owned()],
+            evidence_refs: &[],
+        },
+    )?;
+    let initial = outcome.into_record();
+    let db_path = rooms.join("g-23").join("inbox.sqlite3");
+
+    // Pre-change binary (32 schema steps) cannot read, preflight or write the new group store.
+    let old_client = cw_sqlite::Db::new(&db_path, PRE_CHANGE_SCHEMA_STEPS);
+    assert!(matches!(
+        old_client.write(|_| Ok::<(), cw_sqlite::Error>(())),
+        Err(cw_sqlite::Error::Incompatible {
+            found: 33,
+            supported: 32,
+            ..
+        })
+    ));
+    assert!(matches!(
+        old_client.read(),
+        Err(cw_sqlite::Error::Incompatible {
+            found: 33,
+            supported: 32,
+            ..
+        })
+    ));
+    assert!(matches!(
+        old_client.preflight(),
+        Err(cw_sqlite::Error::Incompatible {
+            found: 33,
+            supported: 32,
+            ..
+        })
+    ));
+
+    // Legacy room write paths in the current binary are fenced against the versioned group.
+    let mail_err = store
+        .write(|tx| {
+            tx.messages()
+                .insert("0-chief", "admiral", "legacy-1", "must fail", 510)
+        })
+        .err()
+        .ok_or("legacy Store::write mail must be fenced")?;
+    assert_eq!(mail_err.kind(), Kind::Refused);
+    assert_eq!(mail_err.code(), "legacy_write_fenced");
+
+    let roster = formation_store::decode(
+        br#"{"version":2,"seats":[{"name":"chief","role":"chief","host":"headless"}],"routes":[]}"#,
+    )?;
+    let roster_err = store
+        .write(|tx| tx.roster().apply(&roster, 520, Some("chief")))
+        .err()
+        .ok_or("legacy Store::write roster must be fenced")?;
+    assert_eq!(roster_err.kind(), Kind::Refused);
+    assert_eq!(roster_err.code(), "legacy_write_fenced");
+
+    let close_err = store
+        .write(|tx| tx.close_room(530, "chief"))
+        .err()
+        .ok_or("legacy Store::write close_room must be fenced")?;
+    assert_eq!(close_err.kind(), Kind::Refused);
+    assert_eq!(close_err.code(), "legacy_write_fenced");
+
+    let group_close_room_err = store
+        .write_group(|tx| tx.close_room(540, "0-colonel"))
+        .err()
+        .ok_or("legacy Tx::close_room inside write_group must be fenced")?;
+    assert_eq!(group_close_room_err.kind(), Kind::Refused);
+    assert_eq!(group_close_room_err.code(), "legacy_write_fenced");
+
+    // Restart and confirm the group snapshot and room tables remain completely untouched.
+    drop(store);
+    let reopened = Store::open(&rooms.join("g-23"))?;
+    let snap = reopened.read()?;
+    assert_eq!(snap.group().record()?, Some(initial));
+    assert_eq!(snap.group().history()?.len(), 1);
+    assert_eq!(snap.closure()?, None);
+    assert!(snap.roster().seats()?.is_empty());
+    assert!(snap.messages().unread("admiral")?.is_empty());
+    assert_eq!(
+        snap.group().record()?.map(|record| record.lifecycle),
+        Some(GroupLifecycle::Active)
+    );
+    Ok(())
+}
+
+#[test]
+fn unsupported_stored_format_and_schema_versions_leave_last_valid_snapshot_intact()
+-> Result<(), Box<dyn std::error::Error>> {
+    use cw_base::Kind;
+    use formation_store::contract::{
+        GROUP_FORMAT_VERSION, GroupChangeKind, GroupId, GroupIdentityRequest, GroupUpdate,
+        OpenGroup, OpeningAttempt,
+    };
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let rooms = root.path().join("rooms");
+    let attempts = root.path().join("attempts");
+    let id = GroupId::try_new("g-99")?;
+    let attempt = OpeningAttempt::try_new("open-g99")?;
+
+    let (store, _) = Store::open_group(
+        &rooms,
+        &attempts,
+        &OpenGroup {
+            format_version: GROUP_FORMAT_VERSION,
+            opening_attempt: &attempt,
+            identity: GroupIdentityRequest::Scribe(&id),
+            title: Some("valid snapshot"),
+            actor: Some("0-colonel"),
+            reason: "open",
+            at: 100,
+            affected_ids: &[],
+            evidence_refs: &[],
+        },
+    )?;
+    let rev2 = store.write_group(|tx| {
+        tx.group().update(&GroupUpdate {
+            expected_revision: 1,
+            kind: GroupChangeKind::Update,
+            title: Some(Some("last valid snapshot")),
+            actor: Some("0-colonel"),
+            reason: "checkpoint",
+            at: 110,
+            affected_ids: &["g-99".to_owned()],
+            evidence_refs: &[],
+        })
+    })?;
+    drop(store);
+
+    let db_path = rooms.join("g-99").join("inbox.sqlite3");
+
+    // Simulate a future stored group format_version = 99 at the same SQLite user_version.
+    let conn = Connection::open(&db_path)?;
+    conn.execute(
+        "UPDATE group_record SET format_version = 99 WHERE singleton = 1",
+        [],
+    )?;
+    drop(conn);
+
+    let reopened = Store::open(&rooms.join("g-99"))?;
+    let read_err = reopened
+        .read()?
+        .group()
+        .record()
+        .err()
+        .ok_or("unsupported stored format_version must fail read")?;
+    assert_eq!(read_err.kind(), Kind::Incompatible);
+    assert_eq!(read_err.code(), "unsupported_group_format");
+
+    let history_err = reopened
+        .read()?
+        .group()
+        .history()
+        .err()
+        .ok_or("unsupported stored format_version must fail history read")?;
+    assert_eq!(history_err.kind(), Kind::Incompatible);
+
+    let write_group_err = reopened
+        .write_group(|tx| {
+            tx.group().update(&GroupUpdate {
+                expected_revision: 2,
+                kind: GroupChangeKind::Update,
+                title: Some(Some("should not write")),
+                actor: Some("0-colonel"),
+                reason: "must fail",
+                at: 120,
+                affected_ids: &[],
+                evidence_refs: &[],
+            })
+        })
+        .err()
+        .ok_or("unsupported stored format_version must fail write_group")?;
+    assert_eq!(write_group_err.kind(), Kind::Incompatible);
+    assert_eq!(write_group_err.code(), "unsupported_group_format");
+
+    let write_legacy_err = reopened
+        .write(|_| Ok(()))
+        .err()
+        .ok_or("unsupported stored format_version must fail legacy write")?;
+    assert_eq!(write_legacy_err.kind(), Kind::Incompatible);
+    drop(reopened);
+
+    // Restoring format_version = 2 proves none of the rejected operations altered the snapshot.
+    let conn = Connection::open(&db_path)?;
+    conn.execute(
+        "UPDATE group_record SET format_version = 2 WHERE singleton = 1",
+        [],
+    )?;
+    drop(conn);
+
+    let verified = Store::open(&rooms.join("g-99"))?;
+    assert_eq!(verified.read()?.group().record()?, Some(rev2.clone()));
+    assert_eq!(verified.read()?.group().history()?.len(), 2);
+    drop(verified);
+
+    // Simulate a future SQLite schema user_version = 99.
+    let conn = Connection::open(&db_path)?;
+    conn.execute_batch("PRAGMA user_version = 99;")?;
+    drop(conn);
+
+    let future_store = Store::open(&rooms.join("g-99"))?;
+    assert_eq!(
+        future_store
+            .read()
+            .err()
+            .ok_or("future user_version must fail read")?
+            .kind(),
+        Kind::Incompatible
+    );
+    assert_eq!(
+        future_store
+            .write_group(|_| Ok(()))
+            .err()
+            .ok_or("future user_version must fail write_group")?
+            .kind(),
+        Kind::Incompatible
+    );
+    drop(future_store);
+
+    // Restoring user_version = 33 proves the snapshot remained intact across restart.
+    let conn = Connection::open(&db_path)?;
+    conn.execute_batch("PRAGMA user_version = 33;")?;
+    drop(conn);
+    let intact = Store::open(&rooms.join("g-99"))?;
+    assert_eq!(intact.read()?.group().record()?, Some(rev2));
+    assert_eq!(intact.read()?.group().history()?.len(), 2);
     Ok(())
 }
