@@ -1830,11 +1830,46 @@ fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
             cmd.extend(["--receipt", &revision]);
             home.ok_v2(None, &cmd, &serde_json::to_vec(input).unwrap())
         };
-        let blocked = submit(&request, &receipt);
+        let mut invalid = receipt.clone();
+        invalid["tasks"][0]["owner"] = json!("invalid owner");
+        let mut entry = args.to_vec();
+        let expected_revision = request["revision"].to_string();
+        entry.extend(["--receipt", &expected_revision]);
+        home.refused_v2(
+            None,
+            &entry,
+            &serde_json::to_vec(&invalid).unwrap(),
+            "mode_handoff",
+        );
+        let mut command = home.command(None);
+        command
+            .env("FIXTURE_TOKEN", "pending handoff evidence")
+            .args(["--cli-version", "2"])
+            .args(&entry);
+        let result = support::output_with_input(
+            &mut command,
+            home.root.path(),
+            &serde_json::to_vec(&receipt).unwrap(),
+        );
+        assert!(result.status.success(), "{result:?}");
+        let blocked: Value = serde_json::from_slice(&result.stdout).unwrap();
+        let stored = home.ok_v2(None, &args, b"");
+        assert!(
+            stored["blockers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|message| message.as_str().unwrap().ends_with("[REDACTED]"))
+        );
+        assert_eq!(
+            stored["inventory"]["tasks"][0]["owner"],
+            receipt["tasks"][0]["owner"]
+        );
+
         assert_eq!(blocked["effective"], old);
         assert_eq!(blocked["release_holds"], json!([]));
         assert!(blocked["blockers"].as_array().unwrap().len() >= 2);
-        assert_eq!(home.ok_v2(None, &args, b""), blocked);
+        assert_eq!(stored, blocked);
         let revision = blocked["revision"].to_string();
         let mut accept = args.to_vec();
         accept.extend(["--accept", &revision]);
@@ -1855,7 +1890,7 @@ fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
             &serde_json::to_vec(&replacement).unwrap(),
             "mode_handoff",
         );
-        assert_eq!(home.ok_v2(None, &args, b""), blocked);
+        assert_eq!(stored, blocked);
         let ready = submit(&blocked, &receipt);
         assert_eq!(ready["effective"], old);
         assert_eq!(ready["blockers"], json!([]));

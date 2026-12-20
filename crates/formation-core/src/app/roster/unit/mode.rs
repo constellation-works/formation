@@ -1,7 +1,7 @@
 //! An external owner fences admission and supplies the inventory. A bound recipient
 //! accepts that exact revision before the effective mode and plan change together.
 
-use formation_store::contract::WatchState;
+use formation_store::contract::{WatchState, bounded_identifier};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -89,7 +89,14 @@ impl Inventory {
         state: &ModeState,
         squads: &[&GroupUnitRecord],
     ) -> Result<Vec<String>, Error> {
-        if empty(&self.admission_fence) || empty(&self.receiver) || empty(&self.attention_owner) {
+        if empty(&self.admission_fence)
+            || !bounded_identifier(&self.receiver)
+            || !bounded_identifier(&self.attention_owner)
+            || self
+                .helper_results
+                .keys()
+                .any(|name| !bounded_identifier(name))
+        {
             return Err(refuse(
                 "supply the external admission fence, attention owner and receiver",
             ));
@@ -123,9 +130,9 @@ impl Inventory {
         let mut ids = BTreeSet::new();
         let mut reservations = BTreeSet::new();
         for task in &self.tasks {
-            if empty(&task.id)
+            if !bounded_identifier(&task.id)
                 || !ids.insert(&task.id)
-                || empty(&task.owner)
+                || !bounded_identifier(&task.owner)
                 || empty(&task.worktree)
                 || task
                     .holds
@@ -421,6 +428,9 @@ pub(in crate::app::roster) fn update(
         let group = tx.group(&id)?;
         if accepting {
             publish(&group, target, &squads, &state, at)?;
+        }
+        for blocker in &mut state.blockers {
+            *blocker = persisted(ctx.env, blocker);
         }
         group.save_mode_checkpoint(
             &request.id,

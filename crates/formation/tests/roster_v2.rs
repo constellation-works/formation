@@ -1628,11 +1628,11 @@ fn group_apply_refuses_stranding_active_direct_reports() {
             .as_array_mut()
             .unwrap()
             .retain(|unit| unit["id"] != "orbit");
-        for unit in plan["units"].as_array_mut().unwrap() {
-            if unit["id"] == "formation" {
-                unit["mode"] = json!("defend");
-            }
-        }
+        // Keep the deployed mode while moving the original sergeant.
+        plan["units"].as_array_mut().unwrap().push(json!({
+            "id":"formation-cover", "kind":"squad",
+            "parent":"formation", "seat":"formation-sgt-2"
+        }));
         plan["units"].as_array_mut().unwrap().push(json!({
             "id": "formation-squad-1",
             "kind": "squad",
@@ -1670,11 +1670,11 @@ fn group_apply_refuses_stranding_active_direct_reports() {
             .as_array_mut()
             .unwrap()
             .retain(|unit| unit["id"] != "orbit");
-        for unit in plan["units"].as_array_mut().unwrap() {
-            if unit["id"] == "formation" {
-                unit["mode"] = json!("defend");
-            }
-        }
+        // Keep the deployed mode while moving the original sergeant.
+        plan["units"].as_array_mut().unwrap().push(json!({
+            "id":"formation-cover", "kind":"squad",
+            "parent":"formation", "seat":"formation-sgt-2"
+        }));
         plan["units"].as_array_mut().unwrap().push(json!({
             "id": "formation-squad-1",
             "kind": "squad",
