@@ -14,7 +14,8 @@ use formation_store::contract::{
     ArtifactId, ArtifactStatus, AuditEvent, AuditInput, AuditStatus, GroupChangeKind,
     GroupLifecycle, GroupRecord, GroupSeatState, GroupUnitPrivateRecord, GroupUnitRecord,
     GroupUpdate, NewGroupUnit, NewGroupUnitPrivate, NewSeatStart, PinnedDuty, PrivateStatus,
-    RequestState, RetireGroupUnit, SeatStart, SeatStartState, rfc3339,
+    RequestState, RetireGroupUnit, SeatStart, SeatStartState, UpdateGroupUnit,
+    UpdateGroupUnitPrivate, rfc3339,
 };
 use formation_store::{GroupId, GroupSnapshot, GroupTx, HomeStore, RosterSeat, SessionId};
 use serde::Serialize;
@@ -22,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::Instant;
 
 use super::catalog;
-use super::plan::{self, ExpandedPlan};
+use super::plan::{self, ExpandedPlan, ExpandedPrivate, ExpandedUnit};
 use super::staffing::DutyPin;
 use crate::app::duty;
 use crate::composition::{self, ReadTarget};
@@ -644,21 +645,13 @@ pub(super) fn seed_units_from_expanded(
         .into_iter()
         .map(|helper| helper.private_id)
         .collect();
-    let repo_by_unit: BTreeMap<&str, &str> = expanded
-        .units
-        .iter()
-        .filter_map(|unit| Some((unit.id.as_str(), unit.repo.as_deref()?)))
-        .collect();
+    let repo_by_unit = repo_map(expanded);
 
     for unit in &expanded.units {
         if existing.contains(&unit.id) {
             continue;
         }
-        let repo = unit.repo.as_deref().or_else(|| {
-            unit.parent
-                .as_deref()
-                .and_then(|parent| repo_by_unit.get(parent).copied())
-        });
+        let repo = resolved_unit_repo(unit, &repo_by_unit);
         group.insert_unit(&NewGroupUnit {
             unit_id: &unit.id,
             kind: unit.kind,
@@ -697,6 +690,291 @@ pub(super) fn seed_units_from_expanded(
         }
     }
     Ok(())
+}
+
+/// Return unit and private helper IDs whose plan-owned fields changed between two plans.
+pub(super) fn unit_diff_ids(previous: &ExpandedPlan, proposed: &ExpandedPlan) -> Vec<String> {
+    let prev_repos = repo_map(previous);
+    let prop_repos = repo_map(proposed);
+    let prev_units: BTreeMap<&str, &ExpandedUnit> = previous
+        .units
+        .iter()
+        .map(|unit| (unit.id.as_str(), unit))
+        .collect();
+    let prop_units: BTreeMap<&str, &ExpandedUnit> = proposed
+        .units
+        .iter()
+        .map(|unit| (unit.id.as_str(), unit))
+        .collect();
+    let mut changed = BTreeSet::new();
+
+    for (id, next) in &prop_units {
+        let next_key = (
+            next.kind,
+            next.parent.as_deref(),
+            next.commander_seat.as_deref(),
+            resolved_unit_repo(next, &prop_repos),
+            next.provider.as_deref(),
+            next.mode,
+        );
+        match prev_units.get(id) {
+            None => {
+                changed.insert((*id).to_owned());
+            }
+            Some(old) => {
+                let old_key = (
+                    old.kind,
+                    old.parent.as_deref(),
+                    old.commander_seat.as_deref(),
+                    resolved_unit_repo(old, &prev_repos),
+                    old.provider.as_deref(),
+                    old.mode,
+                );
+                if old_key != next_key {
+                    changed.insert((*id).to_owned());
+                }
+            }
+        }
+    }
+    for id in prev_units.keys() {
+        if !prop_units.contains_key(id) {
+            changed.insert((*id).to_owned());
+        }
+    }
+
+    let prev_privates: BTreeMap<&str, &ExpandedPrivate> = previous
+        .units
+        .iter()
+        .flat_map(|unit| unit.privates.iter())
+        .map(|helper| (helper.id.as_str(), helper))
+        .collect();
+    let prop_privates: BTreeMap<&str, &ExpandedPrivate> = proposed
+        .units
+        .iter()
+        .flat_map(|unit| unit.privates.iter())
+        .map(|helper| (helper.id.as_str(), helper))
+        .collect();
+
+    for (id, next) in &prop_privates {
+        match prev_privates.get(id) {
+            None => {
+                changed.insert((*id).to_owned());
+            }
+            Some(old) if old != next => {
+                changed.insert((*id).to_owned());
+            }
+            Some(_) => {}
+        }
+    }
+    for id in prev_privates.keys() {
+        if !prop_privates.contains_key(id) {
+            changed.insert((*id).to_owned());
+        }
+    }
+
+    changed.into_iter().collect()
+}
+
+/// Reconcile `group_unit` and `group_unit_private` against an applied plan change.
+///
+/// Inserts newly added units and privates, updates plan-owned fields on active units and active
+/// privates, and deletes unjoined active units and active privates removed from the plan. Retired
+/// units (`retired_at IS NOT NULL`) and reconciled privates (`status = 'reconciled'`) are always
+/// preserved untouched.
+pub(super) fn sync_units_from_expanded(
+    group: &GroupTx<'_>,
+    previous: &ExpandedPlan,
+    proposed: &ExpandedPlan,
+    at: i64,
+    actor: Option<&str>,
+) -> Result<(), Error> {
+    let existing_units: BTreeMap<String, GroupUnitRecord> = group
+        .units()?
+        .into_iter()
+        .map(|unit| (unit.unit_id.clone(), unit))
+        .collect();
+    let existing_privates: BTreeMap<String, GroupUnitPrivateRecord> = group
+        .unit_privates(None)?
+        .into_iter()
+        .map(|helper| (helper.private_id.clone(), helper))
+        .collect();
+    let repo_by_unit = repo_map(proposed);
+
+    let prev_unit_ids: HashSet<&str> = previous.units.iter().map(|unit| unit.id.as_str()).collect();
+    let prop_unit_ids: HashSet<&str> = proposed.units.iter().map(|unit| unit.id.as_str()).collect();
+    let prev_private_ids: HashSet<&str> = previous
+        .units
+        .iter()
+        .flat_map(|unit| unit.privates.iter())
+        .map(|helper| helper.id.as_str())
+        .collect();
+    let prop_private_ids: HashSet<&str> = proposed
+        .units
+        .iter()
+        .flat_map(|unit| unit.privates.iter())
+        .map(|helper| helper.id.as_str())
+        .collect();
+
+    let removing_unit_ids: HashSet<&str> = prev_unit_ids
+        .difference(&prop_unit_ids)
+        .copied()
+        .filter(|id| {
+            existing_units
+                .get(*id)
+                .is_some_and(|row| row.retired_at.is_none())
+        })
+        .collect();
+
+    // 1. Insert new units and update changed plan-owned fields on active units.
+    for unit in &proposed.units {
+        let repo = resolved_unit_repo(unit, &repo_by_unit);
+        match existing_units.get(&unit.id) {
+            None => {
+                group.insert_unit(&NewGroupUnit {
+                    unit_id: &unit.id,
+                    kind: unit.kind,
+                    parent_id: unit.parent.as_deref(),
+                    commander_seat: unit.commander_seat.as_deref(),
+                    repo,
+                    provider: unit.provider.as_deref(),
+                    mode: unit.mode,
+                    scopes: &[],
+                    worktree: None,
+                    reason: None,
+                    exit_condition: None,
+                    via_seat: None,
+                    request_id: None,
+                    temporary: false,
+                    created_at: at,
+                    created_by: actor,
+                })?;
+            }
+            Some(existing) if existing.retired_at.is_some() => continue,
+            Some(existing) => {
+                let changed = existing.kind != unit.kind
+                    || existing.parent_id.as_deref() != unit.parent.as_deref()
+                    || existing.commander_seat.as_deref() != unit.commander_seat.as_deref()
+                    || existing.repo.as_deref() != repo
+                    || existing.provider.as_deref() != unit.provider.as_deref()
+                    || existing.mode != unit.mode;
+                if changed {
+                    let _ = group.update_unit(&UpdateGroupUnit {
+                        unit_id: &unit.id,
+                        kind: unit.kind,
+                        parent_id: unit.parent.as_deref(),
+                        commander_seat: unit.commander_seat.as_deref(),
+                        repo,
+                        provider: unit.provider.as_deref(),
+                        mode: unit.mode,
+                    })?;
+                }
+            }
+        }
+    }
+
+    // 2. Delete active privates removed from the plan or belonging to removed active squads
+    // before deleting units so foreign keys stay satisfied. Reconciled privates are preserved.
+    for helper in existing_privates.values() {
+        if helper.status != PrivateStatus::Active {
+            continue;
+        }
+        let id = helper.private_id.as_str();
+        if prop_private_ids.contains(id) {
+            continue;
+        }
+        if prev_private_ids.contains(id) || removing_unit_ids.contains(helper.squad_id.as_str()) {
+            let _ = group.delete_active_unit_private(id)?;
+        }
+    }
+
+    // 3. Insert new privates and update changed plan-owned fields on active privates.
+    // Reconciled privates and retired squads are never overwritten or reactivated.
+    for unit in &proposed.units {
+        for helper in &unit.privates {
+            if existing_units
+                .get(&helper.squad)
+                .is_some_and(|squad| squad.retired_at.is_some())
+            {
+                continue;
+            }
+            match existing_privates.get(&helper.id) {
+                None => {
+                    group.insert_unit_private(&NewGroupUnitPrivate {
+                        private_id: &helper.id,
+                        squad_id: &helper.squad,
+                        platoon_id: &helper.platoon,
+                        reports_to: &helper.reports_to,
+                        provider: &helper.provider,
+                        model: helper.model.as_deref(),
+                        effort: helper.effort.as_deref(),
+                        created_at: at,
+                    })?;
+                }
+                Some(existing) if existing.status != PrivateStatus::Active => continue,
+                Some(existing) => {
+                    let changed = existing.squad_id != helper.squad
+                        || existing.platoon_id != helper.platoon
+                        || existing.reports_to != helper.reports_to
+                        || existing.provider != helper.provider
+                        || existing.model.as_deref() != helper.model.as_deref()
+                        || existing.effort.as_deref() != helper.effort.as_deref();
+                    if changed {
+                        let _ = group.update_unit_private(&UpdateGroupUnitPrivate {
+                            private_id: &helper.id,
+                            squad_id: &helper.squad,
+                            platoon_id: &helper.platoon,
+                            reports_to: &helper.reports_to,
+                            provider: &helper.provider,
+                            model: helper.model.as_deref(),
+                            effort: helper.effort.as_deref(),
+                        })?;
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Delete removed active unjoined units (squads before enclosing units).
+    // Retired units, occupied seats, and squads still referenced by reconciled privates are
+    // preserved by the guarded store delete.
+    let mut to_remove: Vec<&GroupUnitRecord> = removing_unit_ids
+        .into_iter()
+        .filter_map(|id| existing_units.get(id))
+        .collect();
+    to_remove.sort_unstable_by_key(|unit| {
+        let leaf_rank = match unit.kind {
+            UnitKind::Squad => 0u8,
+            UnitKind::Platoon => 1,
+            UnitKind::Company => 2,
+            UnitKind::Battalion => 3,
+            UnitKind::ArmyGroup => 4,
+        };
+        (leaf_rank, unit.unit_id.as_str())
+    });
+    for unit in to_remove {
+        let _ = group.delete_planned_unit(&unit.unit_id)?;
+    }
+
+    Ok(())
+}
+
+fn repo_map(expanded: &ExpandedPlan) -> BTreeMap<&str, &str> {
+    expanded
+        .units
+        .iter()
+        .filter_map(|unit| Some((unit.id.as_str(), unit.repo.as_deref()?)))
+        .collect()
+}
+
+fn resolved_unit_repo<'a>(
+    unit: &'a ExpandedUnit,
+    repo_by_unit: &BTreeMap<&str, &'a str>,
+) -> Option<&'a str> {
+    unit.repo.as_deref().or_else(|| {
+        unit.parent
+            .as_deref()
+            .and_then(|parent| repo_by_unit.get(parent).copied())
+    })
 }
 
 /// Normalize one write scope token and validate it against path traversal or empty segments.

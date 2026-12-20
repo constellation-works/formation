@@ -807,6 +807,44 @@ pub struct NewGroupUnitPrivate<'a> {
     pub created_at: i64,
 }
 
+/// Input parameters for updating plan-owned fields on an active deployed unit record.
+#[derive(Clone, Copy, Debug)]
+pub struct UpdateGroupUnit<'a> {
+    /// Stable unit identifier to update.
+    pub unit_id: &'a str,
+    /// Unit kind.
+    pub kind: UnitKind,
+    /// Parent unit identifier, if any.
+    pub parent_id: Option<&'a str>,
+    /// Commander seat identifier, if any.
+    pub commander_seat: Option<&'a str>,
+    /// Repository owned by a platoon or inherited by a squad.
+    pub repo: Option<&'a str>,
+    /// Effective provider family.
+    pub provider: Option<&'a str>,
+    /// Platoon mode.
+    pub mode: Option<PlatoonMode>,
+}
+
+/// Input parameters for updating plan-owned fields on an active private helper record.
+#[derive(Clone, Copy, Debug)]
+pub struct UpdateGroupUnitPrivate<'a> {
+    /// Unique helper identifier within the group.
+    pub private_id: &'a str,
+    /// Owning squad identifier.
+    pub squad_id: &'a str,
+    /// Enclosing platoon identifier.
+    pub platoon_id: &'a str,
+    /// Sergeant seat this private reports to.
+    pub reports_to: &'a str,
+    /// Provider family matching the enclosing platoon.
+    pub provider: &'a str,
+    /// Optional external model policy name.
+    pub model: Option<&'a str>,
+    /// Optional external effort policy string.
+    pub effort: Option<&'a str>,
+}
+
 /// Input parameters for retiring an active unit with confirmed pickup records.
 #[derive(Clone, Copy, Debug)]
 pub struct RetireGroupUnit<'a> {

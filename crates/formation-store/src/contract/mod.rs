@@ -44,8 +44,8 @@ pub use home::{
     NewSeatStart, OpeningAttemptRecord, PinnedDuty, PrivateStatus, RetireGroupUnit, SeatBindResult,
     SeatHistoryEntry, SeatHistoryEvent, SeatStart, SeatStartState, SessionTransferOutcome,
     StageOpening, TitleState, TransferAuthorization, TransferKind, TransferRecord, TransferRequest,
-    TransferSession, WalCheckpointFrames, WalCheckpointMode, WalMaintenanceOutcome,
-    WalMaintenanceReport,
+    TransferSession, UpdateGroupUnit, UpdateGroupUnitPrivate, WalCheckpointFrames,
+    WalCheckpointMode, WalMaintenanceOutcome, WalMaintenanceReport,
 };
 pub use message::{DeliveryState, LogMessage, Mailbox, Message, SentMessage, ThreadLink, rfc3339};
 pub use request::{
