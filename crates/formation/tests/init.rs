@@ -248,6 +248,164 @@ fn init_installs_silent_hooks_when_formation_is_missing() {
     }
 }
 
+/// The receipt's digest of a file `init` wrote: 64-bit FNV-1a, as setup design §3 records it.
+fn receipt_digest(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("fnv1a64:{hash:016x}")
+}
+
+fn mode(path: &Path) -> u32 {
+    std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(path).unwrap().permissions()) & 0o777
+}
+
+fn read_json(path: &Path) -> Value {
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+/// Refreshing an earlier release's hooks replaces Formation's groups in place. After two
+/// refreshes each event runs exactly one contract-neutral `formation hook` (one start, one
+/// registration), the user's own group and every file mode stay as they were, and the
+/// Formation home records no session, room or database.
+#[test]
+fn init_refreshes_an_earlier_hook_template_twice_without_duplicates_or_mode_changes() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    for dir in [".claude", ".codex", ".gemini"] {
+        make_dir(&home.join(dir), 0o755);
+    }
+    let settings = home.join(".claude/settings.json");
+    std::fs::write(
+        &settings,
+        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}]}]}}"#,
+    )
+    .unwrap();
+    set_mode(&settings, 0o644);
+    init(&root, &[]);
+
+    // Stand in for an earlier release: other Stop groups and Antigravity handlers, recorded in
+    // the receipt as Formation's own.
+    let codex = home.join(".codex/hooks.json");
+    let antigravity = home.join(".gemini/config/plugins/formation/hooks.json");
+    let receipt_path = home.join(".formation/init.json");
+    let mut receipt = read_json(&receipt_path);
+    for (provider, path) in [("claude", &settings), ("codex", &codex)] {
+        let older = json!({"hooks": [{
+            "type": "command",
+            "command": format!(
+                "command -v formation >/dev/null 2>&1 || exit 0; \
+                 exec formation hook --provider {provider} --event stop --hold 1800"
+            ),
+            "timeout": 1900,
+        }]});
+        let mut document = read_json(path);
+        let stop = document["hooks"]["Stop"].as_array_mut().unwrap();
+        let ours = stop
+            .iter()
+            .position(|group| group != &json!({"hooks": [{"type": "command", "command": "mine"}]}))
+            .unwrap();
+        stop[ours] = older.clone();
+        std::fs::write(path, document.to_string()).unwrap();
+        receipt["providers"][provider]["hooks"][path.to_str().unwrap()]["Stop"] = json!([older]);
+    }
+    let shipped_antigravity = std::fs::read(Path::new(PLUGIN).join("hooks.json")).unwrap();
+    let older_antigravity = String::from_utf8(shipped_antigravity.clone())
+        .unwrap()
+        .replace("\"timeout\": 60", "\"timeout\": 30");
+    assert_ne!(older_antigravity.as_bytes(), shipped_antigravity.as_slice());
+    std::fs::write(&antigravity, &older_antigravity).unwrap();
+    receipt["providers"]["antigravity"]["files"][antigravity.to_str().unwrap()] =
+        json!(receipt_digest(older_antigravity.as_bytes()));
+    std::fs::write(&receipt_path, receipt.to_string()).unwrap();
+    let modes: Vec<u32> = [&settings, &codex, &antigravity, &receipt_path]
+        .iter()
+        .map(|path| mode(path))
+        .collect();
+
+    let first = init(&root, &[]);
+    assert_eq!(first["changed"], json!(true));
+    for (name, path) in [
+        ("claude", &settings),
+        ("codex", &codex),
+        ("antigravity", &antigravity),
+    ] {
+        let item = provider(&first, name)["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| {
+                item["path"]
+                    == path
+                        .to_str()
+                        .unwrap()
+                        .replace(home.to_str().unwrap(), "<home>")
+            })
+            .unwrap();
+        assert_eq!(item["status"], "updated", "{first}");
+    }
+    let refreshed: Vec<Vec<u8>> = [&settings, &codex, &antigravity, &receipt_path]
+        .iter()
+        .map(|path| std::fs::read(path).unwrap())
+        .collect();
+
+    let second = init(&root, &[]);
+    assert_eq!(second["changed"], json!(false));
+    assert!(
+        statuses(&second).iter().all(|status| status == "unchanged"),
+        "{second}"
+    );
+    for (path, bytes) in [&settings, &codex, &antigravity, &receipt_path]
+        .iter()
+        .zip(&refreshed)
+    {
+        assert_eq!(&std::fs::read(path).unwrap(), bytes);
+    }
+    assert_eq!(
+        [&settings, &codex, &antigravity, &receipt_path]
+            .iter()
+            .map(|path| mode(path))
+            .collect::<Vec<_>>(),
+        modes
+    );
+
+    for (path, template) in [
+        (&settings, "hooks/claude.json"),
+        (&codex, "hooks/codex.json"),
+    ] {
+        let document = read_json(path);
+        let shipped = read_json(&Path::new(PLUGIN).join(template));
+        for (event, groups) in shipped["hooks"].as_object().unwrap() {
+            let ours: Vec<&Value> = document["hooks"][event]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|group| group.to_string().contains("formation hook"))
+                .collect();
+            assert_eq!(ours, [&groups[0]], "{path:?} {event}");
+        }
+        let text = document.to_string();
+        assert_eq!(text.matches("formation hook").count(), 2, "{text}");
+        assert!(
+            !text.contains("--cli-version") && !text.contains("--group"),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        read_json(&settings)["hooks"]["Stop"][0],
+        json!({"hooks": [{"type": "command", "command": "mine"}]})
+    );
+    assert_eq!(std::fs::read(&antigravity).unwrap(), shipped_antigravity);
+
+    let formation = home.join(".formation");
+    assert!(!formation.join("formation.sqlite3").exists());
+    for dir in ["rooms", "sessions"] {
+        assert_eq!(std::fs::read_dir(formation.join(dir)).unwrap().count(), 0);
+    }
+}
+
 /// A provider whose Formation plugin is installed is left to the plugin.
 #[test]
 fn init_skips_a_provider_with_the_plugin_installed() {

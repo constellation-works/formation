@@ -2,7 +2,7 @@
 title: Formation — Setup decisions
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-14
+updated_date: 2026-12-20
 last_validated: 2026-12-05
 status: Draft
 feature: setup
@@ -141,3 +141,22 @@ Only `Entry::Missing` is absent. In the auto path a refused directory is reporte
 ### Consequences
 
 A refusal shows on every run, with its path. **Cost:** a run where one provider is refused exits 0, so a script must read the `skipped` entry, not the exit code alone.
+
+## Hooks name no CLI contract
+
+**Recorded:** 2026-12 · `formation init`, `formation hook`
+**Code anchors:** `plugin/hooks/claude.json`, `plugin/hooks/codex.json`, `plugin/hooks.json`, `crates/formation-core/src/composition.rs::compose_hook`
+
+### Context
+
+The platoon-command transition selects a command contract with `--cli-version`, and the matching host hooks must ship before the default changes ([platoon-command §6](../platoon-command/2_design.md#6-migration-and-verification)). While it lasts, one machine holds legacy room sessions and versioned group sessions under the same installed hooks, and a session can move from one contract to the other without its chat reloading the hooks.
+
+### Decision
+
+The shipped hook commands stay `formation hook --provider <client> --event <event>`, with no `--cli-version`, `--group` or room. The hook takes the session ID from the client's input and lets that session's binding choose the route: the indexed route in `formation.sqlite3` for a versioned seat, and the recorded pointer only for a verified legacy room seat. A home database that cannot be read refuses the hook rather than falling back to the pointer. The alternative was to add `--cli-version 2` to every template. That would select nothing a hook uses, change the hooks and so ask every Codex user to trust them again, and make an older `formation` on `PATH` exit with a usage error, which Claude's `asyncRewake` Stop hook shows in the chat as a wake.
+
+### Consequences
+
+One installed set of hooks serves both contracts, and a later default switch needs no hook refresh for routing. Tests pin the template commands and run them against both kinds of session. **Cost:** hook routing cannot be pinned per installation. A future hook option that does depend on the contract must be added to the templates as a new release, refreshed by `init`, and trusted again in Codex.
+
+**Principles:** CP-3 and CP-1: one hook command per event and client, whichever contract the seat joined under, and a refusal instead of a guessed route when the database cannot be read.

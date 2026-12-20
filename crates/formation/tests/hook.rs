@@ -75,6 +75,35 @@ impl Room {
         self.mail("sender", &["send", "captain", "--id", id, "--body", body])
     }
 
+    /// Join `seat` in versioned group `group` from `session`, beside the legacy room.
+    #[cfg(unix)]
+    fn v2_join(&self, session: &str, seat: &str, group: &str) {
+        let mut cmd = self.command();
+        cmd.env("CODEX_THREAD_ID", session).args([
+            "--cli-version",
+            "2",
+            "mail",
+            "join",
+            seat,
+            "--group",
+            group,
+        ]);
+        let out = SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10));
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    /// Send from `session` within the versioned group its binding names.
+    #[cfg(unix)]
+    fn v2_send(&self, session: &str, to: &str, id: &str, body: &str) -> Value {
+        let mut cmd = self.command();
+        cmd.env("CODEX_THREAD_ID", session)
+            .args(["--cli-version", "2", "mail", "send", to, "--id", id])
+            .args(["--body", body]);
+        let out = SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10));
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
     #[cfg(unix)]
     fn send_command(&self, id: &str, body: &str) -> Command {
         let mut command = self.command();
@@ -195,6 +224,159 @@ impl Drop for HookProcess {
                 let _ = child.kill();
             }
             let _ = child.wait();
+        }
+    }
+}
+
+/// A Formation home holding only `formation.sqlite3`, with versioned groups joined under
+/// `--cli-version 2` and a recording `codex` on `PATH`.
+#[cfg(unix)]
+struct Home(TempRoot);
+
+#[cfg(unix)]
+impl Home {
+    fn new() -> Self {
+        Self(TempRoot::new("FORMATION").unwrap())
+    }
+
+    fn dir(&self) -> std::path::PathBuf {
+        self.0.path().join("formation-home")
+    }
+
+    fn command(&self, session: Option<&str>) -> Command {
+        let mut cmd = self.0.command(env!("CARGO_BIN_EXE_formation"));
+        cmd.env("FORMATION_HOME", self.dir());
+        if let Some(session) = session {
+            cmd.env("CODEX_THREAD_ID", session);
+        }
+        cmd
+    }
+
+    /// Run a `--cli-version 2` command from `session` through the bounded fixture owner.
+    fn run(&self, session: &str, args: &[&str]) -> Output {
+        let mut cmd = self.command(Some(session));
+        cmd.args(["--cli-version", "2"]).args(args);
+        SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10))
+    }
+
+    fn join(&self, session: &str, seat: &str, group: &str) {
+        let out = self.run(session, &["mail", "join", seat, "--group", group]);
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    fn send(&self, session: &str, to: &str, id: &str, body: &str) -> Output {
+        self.run(session, &["mail", "send", to, "--id", id, "--body", body])
+    }
+
+    fn sent(&self, session: &str, to: &str, id: &str, body: &str) {
+        let out = self.send(session, to, id, body);
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    /// A hook whose environment names the `c23` chief session, so only the input identifies
+    /// the recipient.
+    fn hook_command(&self, provider: &str, event: &str, hold: u64) -> Command {
+        let mut cmd = self.command(Some("c23"));
+        cmd.args(["hook", "--provider", provider, "--event", event])
+            .args(["--hold", &hold.to_string()]);
+        cmd
+    }
+
+    fn hook(&self, provider: &str, event: &str, session: &str) -> Output {
+        let input = serde_json::to_vec(&host_input(provider, event, session)).unwrap();
+        support::output_with_input(
+            &mut self.hook_command(provider, event, 0),
+            self.0.path(),
+            &input,
+        )
+    }
+
+    fn delivered(&self, provider: &str, event: &str, session: &str) -> String {
+        rendered(provider, event, &self.hook(provider, event, session))
+    }
+
+    /// Replace `codex` with a stub that records each queue call.
+    fn record_queue(&self) {
+        use std::os::unix::fs::PermissionsExt;
+        let path = self.0.bin().join("codex");
+        std::fs::write(
+            &path,
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"${0%/*}/wake\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    /// The sessions woken since the last call, in order.
+    fn take_wakes(&self) -> Vec<String> {
+        let path = self.0.bin().join("wake");
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return Vec::new();
+        };
+        std::fs::remove_file(path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len() % 5, 0, "{text}");
+        lines
+            .chunks(5)
+            .map(|call| {
+                assert_eq!(call[0], "queue");
+                assert_eq!(call[1], "--thread");
+                assert_eq!(call[3], "--message");
+                assert_eq!(call[4], WAKE_LINE);
+                call[2].to_owned()
+            })
+            .collect()
+    }
+
+    fn store(&self) -> formation_store::HomeStore {
+        formation_store::HomeStore::open(&self.dir()).unwrap()
+    }
+
+    fn group(&self, group: &str) -> formation_store::GroupId {
+        formation_store::GroupId::try_new(group).unwrap()
+    }
+
+    fn seat(&self, group: &str, seat: &str) -> formation_store::contract::GroupSeatState {
+        self.store()
+            .read()
+            .unwrap()
+            .group(&self.group(group))
+            .unwrap()
+            .seats()
+            .get(seat)
+            .unwrap()
+            .unwrap()
+    }
+
+    fn undelivered(&self, group: &str, seat: &str) -> bool {
+        self.store()
+            .read()
+            .unwrap()
+            .group(&self.group(group))
+            .unwrap()
+            .messages()
+            .has_undelivered(seat)
+            .unwrap()
+    }
+
+    /// The Formation home holds the database and its SQLite sidecars and nothing else: no
+    /// room, seat, session or group directory.
+    fn assert_database_only(&self) {
+        let mut names: Vec<String> = std::fs::read_dir(self.dir())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        for name in &names {
+            assert!(
+                [
+                    "formation.sqlite3",
+                    "formation.sqlite3-shm",
+                    "formation.sqlite3-wal"
+                ]
+                .contains(&name.as_str()),
+                "{names:?}"
+            );
         }
     }
 }
@@ -2173,4 +2355,471 @@ fn v2_home_hooks_deliver_by_indexed_route_and_never_deliver_when_stale_or_ambigu
             .has_undelivered("ambig")
             .unwrap()
     );
+}
+
+/// Every shipped hook command as `(provider, event, command)`, read from the plugin templates
+/// `formation init` embeds: Claude Code and Codex groups, and the Antigravity plugin's handlers.
+#[cfg(unix)]
+fn shipped_commands() -> Vec<(&'static str, &'static str, String)> {
+    let claude: Value =
+        serde_json::from_str(include_str!("../../../plugin/hooks/claude.json")).unwrap();
+    let codex: Value =
+        serde_json::from_str(include_str!("../../../plugin/hooks/codex.json")).unwrap();
+    let antigravity: Value =
+        serde_json::from_str(include_str!("../../../plugin/hooks.json")).unwrap();
+    let grouped = |config: &Value, event: &str| {
+        config["hooks"][event][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let handler = |event: &str| {
+        antigravity["formation"][event][0]["command"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    vec![
+        (
+            "claude",
+            "user-prompt",
+            grouped(&claude, "UserPromptSubmit"),
+        ),
+        ("claude", "stop", grouped(&claude, "Stop")),
+        ("codex", "user-prompt", grouped(&codex, "UserPromptSubmit")),
+        ("codex", "stop", grouped(&codex, "Stop")),
+        ("antigravity", "user-prompt", handler("PreInvocation")),
+        ("antigravity", "stop", handler("Stop")),
+    ]
+}
+
+/// Run one shipped hook command through `sh` against `home`. The environment names a bound
+/// session that is not the input's, so only the host input can identify the recipient.
+#[cfg(unix)]
+fn run_shipped(root: &TempRoot, home: &std::path::Path, command: &str, input: &Value) -> Output {
+    let mut cmd = root.command("sh");
+    cmd.env("FORMATION_HOME", home)
+        .env("CODEX_THREAD_ID", "sender")
+        .args(["-c", command]);
+    support::output_with_input(&mut cmd, root.path(), &serde_json::to_vec(input).unwrap())
+}
+
+/// Host input for `provider`'s `event` naming `session`.
+fn host_input(provider: &str, event: &str, session: &str) -> Value {
+    if provider == "antigravity" {
+        antigravity_input(session)
+    } else {
+        fixture(event, session)
+    }
+}
+
+/// A hook that found nothing to deliver: no output, or `{}` for Antigravity.
+fn quiet(provider: &str, out: &Output) {
+    if provider == "antigravity" {
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+            json!({})
+        );
+    } else {
+        silent(out);
+    }
+}
+
+/// Assert the recorded queue stub ran once for `session`, then clear it for the next send.
+#[cfg(unix)]
+fn take_wake(room: &Room, session: &str) {
+    assert_wake(room, session);
+    std::fs::remove_file(room.0.bin().join("wake")).unwrap();
+}
+
+/// One installed template serves both contracts during transition: a shipped hook names only
+/// its provider and event, and each session's own binding selects the legacy room or the
+/// versioned group, whichever contract the hook process itself runs under.
+#[cfg(unix)]
+#[test]
+fn shipped_hooks_select_no_contract_and_deliver_on_each_sessions_own_binding() {
+    let room = Room::new();
+    link_formation(&room);
+    room.v2_join("v2-chief", "chief", "g-23");
+    room.v2_join("v2-captain", "captain", "g-23");
+
+    for (provider, event, command) in shipped_commands() {
+        assert!(
+            command.contains(&format!(
+                "exec formation hook --provider {provider} --event {event}"
+            )),
+            "{command}"
+        );
+        for selector in ["--cli-version", "--group", "--room", "--as", "FORMATION_"] {
+            assert!(!command.contains(selector), "{command}");
+        }
+        let legacy_body = format!("Legacy {provider} {event}.");
+        let group_body = format!("Group {provider} {event}.");
+        room.send(&format!("legacy-{provider}-{event}"), &legacy_body);
+        room.v2_send(
+            "v2-chief",
+            "captain",
+            &format!("group-{provider}-{event}"),
+            &group_body,
+        );
+
+        let legacy = run_shipped(
+            &room.0,
+            room.0.path(),
+            &command,
+            &host_input(provider, event, "receiver"),
+        );
+        let legacy = rendered(provider, event, &legacy);
+        assert!(legacy.contains(&legacy_body), "{legacy}");
+        assert!(!legacy.contains(&group_body), "{legacy}");
+
+        let group = run_shipped(
+            &room.0,
+            room.0.path(),
+            &command,
+            &host_input(provider, event, "v2-captain"),
+        );
+        let group = rendered(provider, event, &group);
+        assert!(group.contains(&group_body), "{group}");
+        assert!(!group.contains(&legacy_body), "{group}");
+    }
+
+    // A hook run under either CLI contract reaches the same binding for each session.
+    for version in ["1", "2"] {
+        for (session, body) in [
+            ("receiver", "Legacy route."),
+            ("v2-captain", "Group route."),
+        ] {
+            let id = format!("{session}-v{version}");
+            if session == "receiver" {
+                room.send(&id, body);
+            } else {
+                room.v2_send("v2-chief", "captain", &id, body);
+            }
+            let mut cmd = room.command();
+            cmd.args(["--cli-version", version]).args([
+                "hook",
+                "--provider",
+                "codex",
+                "--event",
+                "user-prompt",
+            ]);
+            let input = serde_json::to_vec(&fixture("user-prompt", session)).unwrap();
+            let out = support::output_with_input(&mut cmd, room.0.path(), &input);
+            let text = rendered("codex", "user-prompt", &out);
+            assert!(text.contains(body), "{text}");
+            assert_eq!(text.matches(", receipt ").count(), 1, "{text}");
+        }
+    }
+}
+
+/// A legacy session keeps its original route, hook delivery and Codex wake, beside versioned
+/// groups in the same home. A home database error refuses every hook and wake instead of
+/// falling back to the legacy pointer.
+#[cfg(unix)]
+#[test]
+fn legacy_sessions_keep_their_route_and_no_hook_falls_back_on_a_home_database_error() {
+    use formation_store::Store;
+    use std::os::unix::fs::PermissionsExt;
+
+    let room = Room::new();
+    stub_queue(&room, "exit 0");
+    room.v2_join("v2-chief", "chief", "g-23");
+    room.v2_join("v2-captain", "captain", "g-23");
+    for session in ["receiver", "v2-captain"] {
+        silent(&room.hook("codex", "stop", &fixture("stop", session)));
+    }
+
+    room.send("legacy-wake", "Legacy wake.");
+    take_wake(&room, "receiver");
+    room.v2_send("v2-chief", "captain", "group-wake", "Group wake.");
+    take_wake(&room, "v2-captain");
+
+    let legacy = rendered(
+        "codex",
+        "user-prompt",
+        &room.hook("codex", "user-prompt", &fixture("user-prompt", "receiver")),
+    );
+    assert!(legacy.contains("Legacy wake."), "{legacy}");
+    assert!(!legacy.contains("Group wake."), "{legacy}");
+    let group = rendered(
+        "codex",
+        "user-prompt",
+        &room.hook(
+            "codex",
+            "user-prompt",
+            &fixture("user-prompt", "v2-captain"),
+        ),
+    );
+    assert!(group.contains("Group wake."), "{group}");
+    assert!(!group.contains("Legacy wake."), "{group}");
+    silent(&room.hook("codex", "stop", &fixture("stop", "receiver")));
+
+    // Damage formation.sqlite3. The legacy pointer and room are intact, but no hook may
+    // decide from them alone while the home database cannot say where the session is bound.
+    let db = room.0.path().join("formation.sqlite3");
+    for suffix in ["-wal", "-shm", ""] {
+        let path = room.0.path().join(format!("formation.sqlite3{suffix}"));
+        if path.exists() {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    std::fs::write(&db, vec![0x5a_u8; 4096]).unwrap();
+    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let legacy_store = Store::open(&room.0.path().join("rooms/trial")).unwrap();
+    legacy_store
+        .write(|tx| {
+            let _ = tx.messages().insert(
+                "chief",
+                "captain",
+                "during-error",
+                "Held during the home error.",
+                1_700_000_000,
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    for (provider, event) in [
+        ("claude", "stop"),
+        ("codex", "user-prompt"),
+        ("codex", "stop"),
+        ("antigravity", "user-prompt"),
+    ] {
+        let out = room.hook(provider, event, &host_input(provider, event, "receiver"));
+        assert_eq!(out.status.code(), Some(1), "{provider} {event}: {out:?}");
+        assert!(out.stdout.is_empty(), "{out:?}");
+        let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "mail_database", "{error}");
+    }
+    assert!(
+        legacy_store
+            .read()
+            .unwrap()
+            .messages()
+            .has_undelivered("captain")
+            .unwrap()
+    );
+    let send = SpawnedChild::spawn(&mut room.send_command("error-send", "No fallback send."))
+        .wait_within(Duration::from_secs(10));
+    assert_eq!(send.status.code(), Some(1), "{send:?}");
+    let error: Value = serde_json::from_slice(&send.stderr).unwrap();
+    assert_eq!(error["code"], "mail_database", "{error}");
+    assert_no_wake(&room);
+
+    // Without a home database the verified legacy route is the only one, and it delivers.
+    std::fs::remove_file(&db).unwrap();
+    let restored = rendered(
+        "codex",
+        "user-prompt",
+        &room.hook("codex", "user-prompt", &fixture("user-prompt", "receiver")),
+    );
+    assert!(
+        restored.contains("Held during the home error."),
+        "{restored}"
+    );
+    assert!(!restored.contains("No fallback send."), "{restored}");
+}
+
+/// Each supported provider either qualifies pickup of versioned-group mail or reports its gap:
+/// Claude's Stop hold rewakes on a send, Codex queues one wake for its idle binding, and
+/// Antigravity has no idle wake, so its mail waits for the next turn. No provider stands in
+/// for another.
+#[cfg(unix)]
+#[test]
+fn v2_hooks_qualify_pickup_per_provider_or_report_the_capability_gap() {
+    let home = Home::new();
+    home.record_queue();
+    home.join("c23", "chief", "g-23");
+    for (session, seat) in [("s-claude", "cl"), ("s-codex", "cx"), ("s-agy", "ag")] {
+        home.join(session, seat, "g-23");
+    }
+
+    // Claude: the shipped Stop hold claims its lease, then wakes the chat with a later send.
+    let mut cmd = home.hook_command("claude", "stop", 30);
+    let mut waiter = HookProcess::spawn_command(&mut cmd, &fixture("stop", "s-claude"));
+    waiter.until("v2 claude waiter holds", Duration::from_secs(10), || {
+        let seat = home.seat("g-23", "cl");
+        (seat.hook_provider == Some(formation_store::contract::HookProvider::Claude)
+            && seat.hook_busy == Some(false))
+        .then_some(())
+    });
+    home.sent("c23", "cl", "to-claude", "Claude pickup.");
+    let out = waiter.wait_within("v2 claude waiter delivers", Duration::from_secs(10));
+    assert!(rendered("claude", "stop", &out).contains("Claude pickup."));
+    assert!(home.take_wakes().is_empty());
+
+    // Codex: an idle binding gets one queued wake; its next prompt carries the envelope.
+    silent(&home.hook("codex", "user-prompt", "s-codex"));
+    silent(&home.hook("codex", "stop", "s-codex"));
+    home.sent("c23", "cx", "to-codex", "Codex pickup.");
+    assert_eq!(home.take_wakes(), ["s-codex"]);
+    assert!(
+        home.delivered("codex", "user-prompt", "s-codex")
+            .contains("Codex pickup.")
+    );
+
+    // Antigravity: an idle Stop queues nothing; the next turn's prompt hook hands it over.
+    quiet("antigravity", &home.hook("antigravity", "stop", "s-agy"));
+    home.sent("c23", "ag", "to-agy", "Antigravity next turn.");
+    assert!(home.take_wakes().is_empty());
+    assert!(home.undelivered("g-23", "ag"));
+    assert!(
+        home.delivered("antigravity", "user-prompt", "s-agy")
+            .contains("Antigravity next turn.")
+    );
+
+    // A Claude seat idle after its own hook is never woken through Codex's queue.
+    quiet("claude", &home.hook("claude", "stop", "s-claude"));
+    home.sent("c23", "cl", "claude-idle", "No Codex wake for Claude.");
+    assert!(home.take_wakes().is_empty());
+    assert!(
+        home.delivered("claude", "user-prompt", "s-claude")
+            .contains("No Codex wake for Claude.")
+    );
+    home.assert_database_only();
+}
+
+/// Hooks and wakes follow only the current binding of one group: two groups with the same seat
+/// IDs stay isolated, a conflicting join changes nothing, a superseded or retired binding and a
+/// missing one deliver nothing, and watch state resolves from the group's own records with no
+/// seat folder or group directory. A hook never records a binding or creates the home.
+#[cfg(unix)]
+#[test]
+fn v2_hooks_and_wakes_stay_on_the_current_binding_of_one_group() {
+    use formation_store::SessionId;
+    use formation_store::contract::NewWatch;
+
+    let home = Home::new();
+    for provider in ["claude", "codex", "antigravity"] {
+        for event in EVENTS {
+            quiet(provider, &home.hook(provider, event, "nobody"));
+        }
+    }
+    assert!(!home.dir().exists());
+
+    home.record_queue();
+    for (session, seat, group) in [
+        ("c23", "chief", "g-23"),
+        ("k23", "captain", "g-23"),
+        ("c24", "chief", "g-24"),
+        ("k24", "captain", "g-24"),
+    ] {
+        home.join(session, seat, group);
+    }
+    for session in ["k23", "k24"] {
+        silent(&home.hook("codex", "user-prompt", session));
+        silent(&home.hook("codex", "stop", session));
+    }
+
+    // Same seat ID in two groups: each send wakes and reaches only its own group's occupant.
+    home.sent("c24", "captain", "for-24", "For g-24.");
+    assert_eq!(home.take_wakes(), ["k24"]);
+    silent(&home.hook("codex", "stop", "k23"));
+    assert!(
+        home.delivered("codex", "user-prompt", "k24")
+            .contains("For g-24.")
+    );
+    home.sent("c23", "captain", "for-23", "For g-23.");
+    assert_eq!(home.take_wakes(), ["k23"]);
+    silent(&home.hook("codex", "stop", "k24"));
+    let text = home.delivered("codex", "user-prompt", "k23");
+    assert!(
+        text.contains("For g-23.") && !text.contains("For g-24."),
+        "{text}"
+    );
+
+    // A conflicting join leaves both bindings as they were.
+    let conflict = home.run("k23", &["mail", "join", "captain", "--group", "g-24"]);
+    assert_eq!(conflict.status.code(), Some(1), "{conflict:?}");
+    let error: Value = serde_json::from_slice(&conflict.stderr).unwrap();
+    assert_eq!(error["code"], "cross_group_conflict");
+    silent(&home.hook("codex", "stop", "k23"));
+    home.sent("c24", "captain", "still-24", "Still g-24.");
+    assert_eq!(home.take_wakes(), ["k24"]);
+    silent(&home.hook("codex", "stop", "k23"));
+    assert!(
+        home.delivered("codex", "user-prompt", "k24")
+            .contains("Still g-24.")
+    );
+
+    // Watch state is the group's own: a stopped reader in g-23 notifies only g-23's captain.
+    home.store()
+        .write_group(&home.group("g-23"), |tx| {
+            let _ = tx.watch().put(&NewWatch {
+                recipient: "captain",
+                name: "ci",
+                command: "true",
+                cwd: "/project",
+                every: 60,
+                added_by: "chief",
+                added_at: 1,
+            })?;
+            let _ = tx.watch_reader().register("chief", 1, 1, 2)?;
+            Ok(())
+        })
+        .unwrap();
+    silent(&home.hook("codex", "stop", "k24"));
+    let notice = home.delivered("codex", "stop", "k23");
+    assert!(notice.contains("Start a reader"), "{notice}");
+    silent(&home.hook("codex", "stop", "k24"));
+    silent(&home.hook("codex", "stop", "k23"));
+
+    // A superseded binding delivers nothing and is never woken; its successor is.
+    let successor = SessionId::try_new("k23b").unwrap();
+    home.store()
+        .write_group(&home.group("g-23"), |tx| {
+            let _ = tx.seats().bind("captain", Some(&successor))?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(home.seat("g-23", "captain").generation, 2);
+    home.sent("c23", "captain", "for-successor", "For the successor.");
+    assert!(home.take_wakes().is_empty());
+    for provider in ["claude", "codex", "antigravity"] {
+        quiet(provider, &home.hook(provider, "user-prompt", "k23"));
+    }
+    assert!(home.undelivered("g-23", "captain"));
+    assert!(
+        home.delivered("codex", "user-prompt", "k23b")
+            .contains("For the successor.")
+    );
+    silent(&home.hook("codex", "stop", "k23b"));
+    home.sent("c23", "captain", "wake-successor", "Wake the successor.");
+    assert_eq!(home.take_wakes(), ["k23b"]);
+    silent(&home.hook("codex", "stop", "k23"));
+    assert!(
+        home.delivered("codex", "user-prompt", "k23b")
+            .contains("Wake the successor.")
+    );
+
+    // A retired seat keeps its undelivered mail out of every hook and every wake.
+    silent(&home.hook("codex", "stop", "k24"));
+    let generation = home.seat("g-24", "captain").generation;
+    home.store()
+        .write_group(&home.group("g-24"), |tx| {
+            let _ = tx.messages().insert(
+                "chief",
+                "captain",
+                "retired",
+                "After retire.",
+                1_700_000_000,
+            )?;
+            let _ = tx.seats().retire("captain", generation, 1_700_000_001)?;
+            Ok(())
+        })
+        .unwrap();
+    let refused = home.send("c24", "captain", "to-retired", "Refused.");
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    assert!(home.take_wakes().is_empty());
+    for provider in ["claude", "codex", "antigravity"] {
+        for event in EVENTS {
+            quiet(provider, &home.hook(provider, event, "k24"));
+            quiet(provider, &home.hook(provider, event, "nobody"));
+        }
+    }
+    assert!(home.undelivered("g-24", "captain"));
+    home.assert_database_only();
 }
