@@ -2087,3 +2087,143 @@ fn overlapping_assignment_changes_fence_host_confirmations_without_blocking_unre
     assert_eq!(ok_entry["host_provider"], "codex");
     assert_eq!(ok_entry["session_id"], "codex-orbit-lt-1");
 }
+
+#[test]
+fn failed_host_handoff_keeps_verified_occupant_fenced_against_other_joins() {
+    let home = Home::new();
+    home.open_staffed();
+    let started = home.start_as(None, &["--seat", "orbit-lt"]);
+    let online = pickup(&started, "orbit-lt");
+    assert_eq!(online["outcome"], "launched", "{online}");
+    assert_eq!(online["session_id"], "codex-orbit-lt-1");
+    assert_eq!(online["generation"], 1);
+
+    // The host refuses an authorized replacement, leaving the verified session bound.
+    home.steer(
+        "orbit-lt.reply",
+        r#"{"refused":"capacity","message":"full"}"#,
+    );
+    let refused = home.start_as(
+        None,
+        &["--seat", "orbit-lt", "--replace", "--generation", "1"],
+    );
+    let failed = pickup(&refused, "orbit-lt");
+    assert_eq!(failed["outcome"], "failed", "{failed}");
+    assert_eq!(failed["start"], "failed", "{failed}");
+    assert_eq!(failed["reason"], "capacity", "{failed}");
+    let store = HomeStore::open(&home.path()).unwrap();
+    let id = GroupId::try_new("g-23").unwrap();
+    {
+        let snapshot = store.read().unwrap();
+        let group = snapshot.group(&id).unwrap();
+        let start = stored_start(&group.seat_starts().unwrap(), "orbit-lt").clone();
+        assert_eq!(start.state, SeatStartState::Failed);
+        assert_eq!(
+            start.session_id.as_ref().map(SessionId::as_str),
+            Some("codex-orbit-lt-1")
+        );
+        assert_eq!(start.generation, Some(1));
+        let seat = group.seats().get("orbit-lt").unwrap().unwrap();
+        assert_eq!(
+            seat.session_id.as_ref().map(SessionId::as_str),
+            Some("codex-orbit-lt-1")
+        );
+        assert_eq!(seat.generation, 1);
+    }
+
+    // Another session or an unbound join cannot take the seat outside replacement.
+    home.refused_as(
+        Some("intruder"),
+        &["mail", "join", "orbit-lt", "--group", "g-23", "--json"],
+        b"",
+        "seat_occupied",
+    );
+    home.refused_as(
+        None,
+        &["mail", "join", "orbit-lt", "--group", "g-23", "--json"],
+        b"",
+        "seat_occupied",
+    );
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "mail",
+            "send",
+            "orbit-lt",
+            "--id",
+            "check-1",
+            "--body",
+            "still there?",
+            "--json",
+        ],
+        b"",
+    );
+    assert!(home.hook_delivers("codex-orbit-lt-1"));
+    assert!(!home.hook_delivers("intruder"));
+
+    // The current verified occupant can still re-join idempotently without bumping generation.
+    let rejoined = home.ok_as(
+        Some("codex-orbit-lt-1"),
+        &["mail", "join", "orbit-lt", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(rejoined["generation"], 1);
+    assert_eq!(rejoined["replaced_session"], Value::Null);
+    {
+        let snapshot = store.read().unwrap();
+        let group = snapshot.group(&id).unwrap();
+        let seat = group.seats().get("orbit-lt").unwrap().unwrap();
+        assert_eq!(
+            seat.session_id.as_ref().map(SessionId::as_str),
+            Some("codex-orbit-lt-1")
+        );
+        assert_eq!(seat.generation, 1);
+    }
+
+    // Actually unoccupied seats remain joinable, both planned and after a failed initial start.
+    home.steer(
+        "canon-lt.reply",
+        r#"{"refused":"capacity","message":"full"}"#,
+    );
+    let canon_failed = home.start_as(None, &["--seat", "canon-lt"]);
+    assert_eq!(pickup(&canon_failed, "canon-lt")["start"], "failed");
+    assert_eq!(pickup(&canon_failed, "canon-lt")["session_id"], Value::Null);
+    let canon_joined = home.ok_as(
+        Some("manual-canon"),
+        &["mail", "join", "canon-lt", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(canon_joined["generation"], 1);
+    let formation_joined = home.ok_as(
+        Some("manual-formation"),
+        &["mail", "join", "formation-lt", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(formation_joined["generation"], 1);
+
+    // An explicit authenticated manual handoff still releases the seat for a replacement join.
+    std::fs::remove_file(home.root.bin().join("formation-host-codex")).unwrap();
+    let manual = home.start_as(
+        Some(OPENING),
+        &["--seat", "orbit-lt", "--replace", "--generation", "1"],
+    );
+    let released = pickup(&manual, "orbit-lt");
+    assert_eq!(released["outcome"], "manual", "{released}");
+    assert_eq!(released["start"], "planned", "{released}");
+    let replaced = home.ok_as(
+        Some("manual-replacement"),
+        &["mail", "join", "orbit-lt", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(replaced["generation"], 2);
+    assert_eq!(replaced["replaced_session"], "codex-orbit-lt-1");
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "mail", "send", "orbit-lt", "--id", "check-2", "--body", "welcome", "--json",
+        ],
+        b"",
+    );
+    assert!(!home.hook_delivers("codex-orbit-lt-1"));
+    assert!(home.hook_delivers("manual-replacement"));
+}
