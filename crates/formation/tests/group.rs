@@ -35,7 +35,9 @@ const LIEUTENANT: &str = "orbit-lt-session";
 /// `<seat>.reply` replaces the start reply, `<seat>.status-reply` replaces the status reply,
 /// `<seat>.fail` makes one start exit non-zero before any session exists, `<seat>.kill` records
 /// the session and then kills Formation mid-launch, `<seat>.hook` runs one shell snippet inside
-/// the in-flight start request before replying, `<seat>.headless` reports a headless session and
+/// the in-flight start request before replying, `<seat>.status-hook` runs one shell snippet
+/// inside a status query before replying, `<seat>.rename-hook` runs one shell snippet inside a
+/// rename before replying, `<seat>.headless` reports a headless session and
 /// `<provider>.rename-unsupported` refuses renames.
 const FAKE_HOST: &str = r#"#!/bin/sh
 provider=${0##*/formation-host-}
@@ -89,6 +91,11 @@ start)
   printf '%s\n' "$reply"
   ;;
 status)
+  if [ -f "$dir/$seat.status-hook" ]; then
+    hook="$dir/$seat.status-hook"
+    mv "$hook" "$hook.ran"
+    sh "$hook.ran" || exit 1
+  fi
   if [ -f "$dir/$seat.status-reply" ]; then
     cat "$dir/$seat.status-reply"
     exit 0
@@ -107,6 +114,11 @@ status)
   echo '{"session_id":null}'
   ;;
 rename)
+  if [ -f "$dir/$seat.rename-hook" ]; then
+    hook="$dir/$seat.rename-hook"
+    mv "$hook" "$hook.ran"
+    sh "$hook.ran" || exit 1
+  fi
   if [ -f "$dir/$provider.rename-unsupported" ]; then
     echo '{"unsupported":true}'
   else
@@ -2677,4 +2689,367 @@ fn overlapping_roster_updates_fence_in_flight_host_confirmations() {
     let ok_entry = pickup(&unrelated, "formation-lt");
     assert_eq!(ok_entry["outcome"], "launched", "{ok_entry}");
     assert_eq!(ok_entry["host_model"], "opus");
+}
+
+#[test]
+fn suspension_during_host_pickup_or_replacement_blocks_binding_and_recovers_on_resume() {
+    let bin = env!("CARGO_BIN_EXE_formation");
+    let home = Home::new();
+    home.open_staffed();
+    let id = GroupId::try_new("g-23").unwrap();
+
+    // 1. Suspension while an initial host start is in flight refuses binding and keeps the
+    // starting token so resuming reconciles the already-launched session with no duplicate.
+    home.steer(
+        "orbit-lt.hook",
+        &format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 group update g-23 --revision 1 --suspend --json >/dev/null\n"
+        ),
+    );
+    home.refused(
+        &["group", "start", "g-23", "--seat", "orbit-lt", "--json"],
+        b"",
+        "group_state",
+    );
+    let store = HomeStore::open(&home.path()).unwrap();
+    let pending_token = {
+        let snapshot = store.read().unwrap();
+        let launched = SessionId::try_new("codex-orbit-lt-1").unwrap();
+        assert_eq!(snapshot.session_route(&launched).unwrap(), None);
+        let group = snapshot.group(&id).unwrap();
+        assert_eq!(group.seats().get("orbit-lt").unwrap(), None);
+        let start = stored_start(&group.seat_starts().unwrap(), "orbit-lt").clone();
+        assert_eq!(start.state, SeatStartState::Starting);
+        assert_eq!(start.session_id, None);
+        assert!(start.token.is_some());
+        start.token.unwrap()
+    };
+    // Direct store-level pickup mutations also refuse a suspended group.
+    let begin_err = store
+        .write_group(&id, |tx| {
+            tx.begin_start(&BeginSeatStart {
+                seat: "formation-lt",
+                token: "suspended-begin",
+                expected_generation: 0,
+                replace: false,
+                supersedes: None,
+                at: 0,
+            })
+        })
+        .unwrap_err();
+    assert_eq!(begin_err.code(), "group_state");
+    let confirm_err = store
+        .write_group(&id, |tx| {
+            let session = SessionId::try_new("codex-orbit-lt-1").unwrap();
+            tx.confirm_start(&ConfirmSeatStart {
+                seat: "orbit-lt",
+                token: &pending_token,
+                session: &session,
+                provider: "codex",
+                model: Some("sol"),
+                effort: Some("high"),
+                headless: false,
+                at: 0,
+            })
+        })
+        .unwrap_err();
+    assert_eq!(confirm_err.code(), "group_state");
+
+    // Resuming and rerunning reconciles the external session without starting a second one.
+    home.ok(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--revision",
+            "2",
+            "--resume",
+            "--json",
+        ],
+        b"",
+    );
+    let recovered = home.start_as(None, &["--seat", "orbit-lt"]);
+    let entry = pickup(&recovered, "orbit-lt");
+    assert_eq!(entry["outcome"], "reconciled", "{entry}");
+    assert_eq!(entry["session_id"], "codex-orbit-lt-1");
+    assert_eq!(entry["generation"], 1);
+    assert_eq!(home.requests("start", "orbit-lt").len(), 1);
+
+    // 2. Suspension while a replacement host start is in flight keeps the prior occupant bound
+    // and preserves the replacement token for recovery after resume.
+    home.steer(
+        "orbit-lt.hook",
+        &format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 group update g-23 --revision 3 --suspend --json >/dev/null\n"
+        ),
+    );
+    home.refused(
+        &[
+            "group",
+            "start",
+            "g-23",
+            "--seat",
+            "orbit-lt",
+            "--replace",
+            "--generation",
+            "1",
+            "--json",
+        ],
+        b"",
+        "group_state",
+    );
+    {
+        let snapshot = store.read().unwrap();
+        let successor = SessionId::try_new("codex-orbit-lt-2").unwrap();
+        assert_eq!(snapshot.session_route(&successor).unwrap(), None);
+        let group = snapshot.group(&id).unwrap();
+        let seat = group.seats().get("orbit-lt").unwrap().unwrap();
+        assert_eq!(seat.generation, 1);
+        assert_eq!(
+            seat.session_id.as_ref().map(SessionId::as_str),
+            Some("codex-orbit-lt-1")
+        );
+        let start = stored_start(&group.seat_starts().unwrap(), "orbit-lt").clone();
+        assert_eq!(start.state, SeatStartState::Starting);
+        assert!(start.token.is_some());
+        assert_eq!(start.expected_generation, Some(1));
+    }
+    home.ok(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--revision",
+            "4",
+            "--resume",
+            "--json",
+        ],
+        b"",
+    );
+    let replaced = home.start_as(
+        None,
+        &["--seat", "orbit-lt", "--replace", "--generation", "1"],
+    );
+    let successor = pickup(&replaced, "orbit-lt");
+    assert_eq!(successor["outcome"], "reconciled", "{successor}");
+    assert_eq!(successor["session_id"], "codex-orbit-lt-2");
+    assert_eq!(successor["replaced_session"], "codex-orbit-lt-1");
+    assert_eq!(successor["generation"], 2);
+    assert_eq!(home.requests("start", "orbit-lt").len(), 2);
+
+    // 3. Suspension between seats in a multi-seat run stops later seats before admission.
+    home.steer(
+        "0-maj-architecture.rename-hook",
+        &format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 group update g-23 --revision 5 --suspend --json >/dev/null\n"
+        ),
+    );
+    home.refused(
+        &[
+            "group",
+            "start",
+            "g-23",
+            "--seat",
+            "0-maj-architecture",
+            "--seat",
+            "formation-lt",
+            "--json",
+        ],
+        b"",
+        "group_state",
+    );
+    let starts = stored_starts(&home.path());
+    assert_eq!(
+        stored_start(&starts, "0-maj-architecture").state,
+        SeatStartState::Online
+    );
+    assert_eq!(
+        stored_start(&starts, "formation-lt").state,
+        SeatStartState::Planned
+    );
+    assert!(home.requests("start", "formation-lt").is_empty());
+}
+
+#[test]
+fn caller_authority_and_lifecycle_revalidate_across_multi_seat_runs_and_manual_replacement() {
+    let bin = env!("CARGO_BIN_EXE_formation");
+    let home = Home::new();
+    home.open_staffed();
+    let id = GroupId::try_new("g-23").unwrap();
+    let store = HomeStore::open(&home.path()).unwrap();
+
+    // 1. Replacing the calling colonel mid-request refuses confirmation without binding the
+    // seat, keeps the external start recoverable and never starts later seats in the run.
+    home.steer(
+        "0-maj-architecture.hook",
+        &format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 group start g-23 --seat 0-colonel --replace \
+               --generation 1 --json >/dev/null\n"
+        ),
+    );
+    home.refused_as(
+        Some(OPENING),
+        &[
+            "group",
+            "start",
+            "g-23",
+            "--seat",
+            "0-maj-architecture",
+            "--seat",
+            "orbit-lt",
+            "--json",
+        ],
+        b"",
+        "unauthorized_session",
+    );
+    {
+        let snapshot = store.read().unwrap();
+        let group = snapshot.group(&id).unwrap();
+        assert_eq!(group.seats().get("0-maj-architecture").unwrap(), None);
+        assert_eq!(group.seats().get("orbit-lt").unwrap(), None);
+        let starts = group.seat_starts().unwrap();
+        let major = stored_start(&starts, "0-maj-architecture");
+        assert_eq!(major.state, SeatStartState::Starting);
+        assert!(major.token.is_some());
+        assert_eq!(
+            stored_start(&starts, "orbit-lt").state,
+            SeatStartState::Planned
+        );
+    }
+    assert!(home.requests("start", "orbit-lt").is_empty());
+
+    // The new colonel reconciles the interrupted seat without relaunching it and starts the rest.
+    let resumed = home.start_as(
+        Some("claude-0-colonel-1"),
+        &["--seat", "0-maj-architecture", "--seat", "orbit-lt"],
+    );
+    let major = pickup(&resumed, "0-maj-architecture");
+    assert_eq!(major["outcome"], "reconciled", "{major}");
+    assert_eq!(major["session_id"], "claude-0-maj-architecture-1");
+    assert_eq!(home.requests("start", "0-maj-architecture").len(), 1);
+    let orbit = pickup(&resumed, "orbit-lt");
+    assert_eq!(orbit["outcome"], "launched", "{orbit}");
+    assert_eq!(orbit["session_id"], "codex-orbit-lt-1");
+
+    // 2. Replacing the calling colonel between seats in a multi-seat run stops the next seat
+    // before admission.
+    home.steer(
+        "formation-lt.rename-hook",
+        &format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 group start g-23 --seat 0-colonel --replace \
+               --generation 2 --json >/dev/null\n"
+        ),
+    );
+    home.refused_as(
+        Some("claude-0-colonel-1"),
+        &[
+            "group",
+            "start",
+            "g-23",
+            "--seat",
+            "formation-lt",
+            "--seat",
+            "scribe-lt",
+            "--json",
+        ],
+        b"",
+        "unauthorized_session",
+    );
+    let starts = stored_starts(&home.path());
+    assert_eq!(
+        stored_start(&starts, "formation-lt").state,
+        SeatStartState::Online
+    );
+    assert_eq!(
+        stored_start(&starts, "scribe-lt").state,
+        SeatStartState::Planned
+    );
+    assert!(home.requests("start", "scribe-lt").is_empty());
+
+    // 3. Manual replacement revalidates both caller authority and active lifecycle in its write
+    // transaction rather than releasing a verified occupant after state has moved on.
+    home.steer("orbit-lt.fail", "");
+    let uncertain = home.start_as(
+        Some("claude-0-colonel-2"),
+        &["--seat", "orbit-lt", "--replace", "--generation", "1"],
+    );
+    assert_eq!(pickup(&uncertain, "orbit-lt")["outcome"], "uncertain");
+    let codex_bin = home.root.bin().join("formation-host-codex");
+    let saved_codex = std::fs::read(&codex_bin).unwrap();
+
+    // 3a. Caller loses colonel route before manual replacement commits.
+    home.steer(
+        "orbit-lt.status-hook",
+        &format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             rm -f '{}'\n\
+             '{bin}' --cli-version 2 group start g-23 --seat 0-colonel --replace \
+               --generation 3 --json >/dev/null\n",
+            codex_bin.display()
+        ),
+    );
+    home.refused_as(
+        Some("claude-0-colonel-2"),
+        &[
+            "group",
+            "start",
+            "g-23",
+            "--seat",
+            "orbit-lt",
+            "--replace",
+            "--generation",
+            "1",
+            "--json",
+        ],
+        b"",
+        "unauthorized_session",
+    );
+    assert_eq!(
+        stored_start(&stored_starts(&home.path()), "orbit-lt").state,
+        SeatStartState::Starting
+    );
+    home.refused_as(
+        Some("intruder"),
+        &["mail", "join", "orbit-lt", "--group", "g-23", "--json"],
+        b"",
+        "start_pending",
+    );
+
+    // 3b. Group is suspended before manual replacement commits.
+    std::fs::write(&codex_bin, &saved_codex).unwrap();
+    std::fs::set_permissions(&codex_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    home.steer(
+        "orbit-lt.status-hook",
+        &format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             rm -f '{}'\n\
+             '{bin}' --cli-version 2 group update g-23 --revision 1 --suspend --json >/dev/null\n",
+            codex_bin.display()
+        ),
+    );
+    home.refused_as(
+        Some("claude-0-colonel-3"),
+        &[
+            "group",
+            "start",
+            "g-23",
+            "--seat",
+            "orbit-lt",
+            "--replace",
+            "--generation",
+            "1",
+            "--json",
+        ],
+        b"",
+        "group_state",
+    );
+    assert_eq!(
+        stored_start(&stored_starts(&home.path()), "orbit-lt").state,
+        SeatStartState::Starting
+    );
 }

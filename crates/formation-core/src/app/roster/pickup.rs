@@ -14,8 +14,8 @@
 use cw_base::{Error, Kind};
 use formation_store::contract::roster::Rank;
 use formation_store::contract::{
-    BeginSeatStart, ConfirmSeatStart, GroupId, GroupSeatState, SeatBindResult, SeatStart,
-    SeatStartState, TitleState,
+    BeginSeatStart, ConfirmSeatStart, GroupId, GroupLifecycle, GroupRecord, GroupSeatState,
+    SeatBindResult, SeatStart, SeatStartState, TitleState,
 };
 use formation_store::{GroupTx, HomeStore, RosterSeat, SessionId};
 use serde::{Deserialize, Serialize};
@@ -241,16 +241,78 @@ struct WireReply {
     renamed: bool,
 }
 
+/// Caller authority required to admit a host pickup or replacement operation.
+#[derive(Clone, Copy)]
+enum Authority<'a> {
+    /// Routine pickup or reconciliation: colonel or general.
+    Start,
+    /// Authenticated handoff of `seat` at `generation`: seat's own session, colonel or general.
+    Replace { seat: &'a str, generation: u64 },
+}
+
 /// The run-wide inputs shared by every seat.
 struct Run<'a> {
     ctx: &'a Ctx<'a>,
     store: &'a HomeStore,
     id: &'a GroupId,
+    session: Option<&'a SessionId>,
+    colonel: &'a str,
     host: &'a dyn HostPort,
     notices: Vec<String>,
 }
 
 impl Run<'_> {
+    fn check_admission(&self, authority: Authority<'_>) -> Result<(), Error> {
+        let snapshot = self.store.read()?;
+        let group = snapshot.group(self.id)?;
+        admit(
+            self.session,
+            |session| snapshot.session_route(session),
+            group.record(),
+            self.colonel,
+            authority,
+        )
+    }
+
+    fn read_admitted(
+        &self,
+        seat: &ExpandedSeat,
+        authority: Authority<'_>,
+    ) -> Result<(Option<SeatStart>, Option<GroupSeatState>), Error> {
+        let snapshot = self.store.read()?;
+        let group = snapshot.group(self.id)?;
+        admit(
+            self.session,
+            |session| snapshot.session_route(session),
+            group.record(),
+            self.colonel,
+            authority,
+        )?;
+        let start = group
+            .seat_starts()?
+            .into_iter()
+            .find(|start| start.seat == seat.name);
+        Ok((start, group.seats().get(&seat.name)?))
+    }
+
+    fn write_admitted<T>(
+        &self,
+        authority: Authority<'_>,
+        apply: impl FnOnce(&GroupTx<'_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.store.write(|tx| {
+            let group = tx.group(self.id)?;
+            admit(
+                self.session,
+                |session| tx.session_route(session),
+                group.record(),
+                self.colonel,
+                authority,
+            )?;
+            apply(&group)
+        })
+    }
+
     fn status(
         &self,
         program: &Path,
@@ -281,8 +343,18 @@ impl Run<'_> {
         expected_generation: u64,
         replace: bool,
         supersedes: Option<&str>,
+        authority: Authority<'_>,
     ) -> Result<(), Error> {
-        self.store.write_group(self.id, |tx| {
+        self.write_admitted(authority, |tx| {
+            if let Authority::Replace { generation, .. } = authority {
+                let current = tx
+                    .seats()
+                    .get(&seat.name)?
+                    .map_or(0, |state| state.generation);
+                if current != generation {
+                    return Err(stale_generation(&seat.name, generation, current));
+                }
+            }
             tx.begin_start(&BeginSeatStart {
                 seat: &seat.name,
                 token,
@@ -381,9 +453,10 @@ impl Run<'_> {
         &self,
         seat: &ExpandedSeat,
         error: &Error,
-        replacing: bool,
+        authority: Authority<'_>,
     ) -> Result<SeatPickup, Error> {
-        let (start, state) = self.read(seat)?;
+        let replacing = matches!(authority, Authority::Replace { .. });
+        let (start, state) = self.read_admitted(seat, authority)?;
         let bound = state.as_ref().filter(|state| holds_session(state));
         if !replacing && start.as_ref().is_some_and(|start| verified(start, bound)) {
             return Ok(self.report(seat, PickupOutcome::Online, start.as_ref(), bound));
@@ -400,25 +473,35 @@ impl Run<'_> {
     /// Start or reconcile one seat while holding its start lock, so an overlapping run never
     /// launches it a second time.
     fn pick_up(&mut self, seat: &ExpandedSeat) -> Result<SeatPickup, Error> {
+        self.check_admission(Authority::Start)?;
         let (store, id) = (self.store, self.id);
         match store.hold_seat_start(id, &seat.name, || self.pick_up_held(seat)) {
-            Err(error) if error.code() == START_IN_FLIGHT => self.in_flight(seat, &error, false),
+            Err(error) if error.code() == START_IN_FLIGHT => {
+                self.in_flight(seat, &error, Authority::Start)
+            }
             result => result,
         }
     }
 
     /// Replace the occupant at `generation` while holding the seat's start lock.
     fn replace(&mut self, seat: &ExpandedSeat, generation: u64) -> Result<SeatPickup, Error> {
+        let authority = Authority::Replace {
+            seat: &seat.name,
+            generation,
+        };
+        self.check_admission(authority)?;
         let (store, id) = (self.store, self.id);
         match store.hold_seat_start(id, &seat.name, || self.replace_held(seat, generation)) {
-            Err(error) if error.code() == START_IN_FLIGHT => self.in_flight(seat, &error, true),
+            Err(error) if error.code() == START_IN_FLIGHT => {
+                self.in_flight(seat, &error, authority)
+            }
             result => result,
         }
     }
 
     /// Start or reconcile one seat, retrying only a start that is missing.
     fn pick_up_held(&mut self, seat: &ExpandedSeat) -> Result<SeatPickup, Error> {
-        let (start, state) = self.read(seat)?;
+        let (start, state) = self.read_admitted(seat, Authority::Start)?;
         let bound = state.as_ref().filter(|state| holds_session(state));
         let Some(start) = start else {
             return Ok(self.report(seat, PickupOutcome::Manual, None, bound));
@@ -451,13 +534,16 @@ impl Run<'_> {
                         &token,
                         &identity,
                         PickupOutcome::Reconciled,
+                        Authority::Start,
                     );
                 }
                 // This run holds the seat's start lock, so the run that sent the request has
                 // ended, and the host started no session for it: this run supersedes it.
                 Reply::NoSession => supersedes = Some(token),
                 Reply::Refused(..) | Reply::Unsupported | Reply::Renamed | Reply::Unknown(_) => {
-                    return Ok(self.report(seat, PickupOutcome::Uncertain, Some(&start), bound));
+                    let (start, state) = self.read_admitted(seat, Authority::Start)?;
+                    let bound = state.as_ref().filter(|state| holds_session(state));
+                    return Ok(self.report(seat, PickupOutcome::Uncertain, start.as_ref(), bound));
                 }
             }
         } else if let Some(state) = bound
@@ -477,12 +563,15 @@ impl Run<'_> {
 
     /// Replace the occupant at `generation` with a session the host starts.
     fn replace_held(&mut self, seat: &ExpandedSeat, generation: u64) -> Result<SeatPickup, Error> {
-        let (_, state) = self.read(seat)?;
+        let authority = Authority::Replace {
+            seat: &seat.name,
+            generation,
+        };
+        let (start, state) = self.read_admitted(seat, authority)?;
         let current = state.as_ref().map_or(0, |state| state.generation);
         if current != generation {
             return Err(stale_generation(&seat.name, generation, current));
         }
-        let (start, state) = self.read(seat)?;
         let mut supersedes = start
             .as_ref()
             .filter(|start| start.state == SeatStartState::Starting)
@@ -499,14 +588,16 @@ impl Run<'_> {
                         &token,
                         &identity,
                         PickupOutcome::Reconciled,
+                        authority,
                     );
                 }
                 Reply::NoSession => supersedes = Some(token),
                 Reply::Refused(..) | Reply::Unsupported | Reply::Renamed | Reply::Unknown(_) => {
+                    let (start, state) = self.read_admitted(seat, authority)?;
                     return Ok(self.report(
                         seat,
                         PickupOutcome::Uncertain,
-                        Some(&start),
+                        start.as_ref(),
                         state.as_ref(),
                     ));
                 }
@@ -519,7 +610,14 @@ impl Run<'_> {
                  --group {}",
                 seat.name, self.id
             );
-            let start = self.store.write_group(self.id, |tx| {
+            let start = self.write_admitted(authority, |tx| {
+                let current = tx
+                    .seats()
+                    .get(&seat.name)?
+                    .map_or(0, |state| state.generation);
+                if current != generation {
+                    return Err(stale_generation(&seat.name, generation, current));
+                }
                 tx.begin_start(&BeginSeatStart {
                     seat: &seat.name,
                     token: &token,
@@ -553,11 +651,23 @@ impl Run<'_> {
         was_online: bool,
     ) -> Result<SeatPickup, Error> {
         let token = self.token(seat);
-        self.begin(seat, &token, state.generation, was_online, None)?;
+        self.begin(
+            seat,
+            &token,
+            state.generation,
+            was_online,
+            None,
+            Authority::Start,
+        )?;
         match self.status(program, seat, &token, Some(session.as_str())) {
-            Reply::Session(identity) if identity.session == session.as_str() => {
-                self.confirm(seat, program, &token, &identity, PickupOutcome::Reconciled)
-            }
+            Reply::Session(identity) if identity.session == session.as_str() => self.confirm(
+                seat,
+                program,
+                &token,
+                &identity,
+                PickupOutcome::Reconciled,
+                Authority::Start,
+            ),
             Reply::Session(_) | Reply::NoSession => {
                 let rejection = Rejection {
                     reason: "unverified_session".to_owned(),
@@ -573,11 +683,11 @@ impl Run<'_> {
                         state.generation
                     ),
                 };
-                self.fail(seat, &token, &rejection)
+                self.fail(seat, &token, &rejection, Authority::Start)
             }
             Reply::Refused(..) | Reply::Unsupported | Reply::Renamed | Reply::Unknown(_) => {
                 let action = staffing::start_action(self.id, seat);
-                self.store.write_group(self.id, |tx| {
+                self.write_admitted(Authority::Start, |tx| {
                     tx.release_start(&seat.name, &token, &action, self.now())
                 })?;
                 let (start, state) = self.read(seat)?;
@@ -599,12 +709,21 @@ impl Run<'_> {
         let token = self.token(seat);
         let replace = matches!(launch, Launch::Replace);
         let was_online = matches!(launch, Launch::Start { was_online: true });
+        let authority = if replace {
+            Authority::Replace {
+                seat: &seat.name,
+                generation: expected_generation,
+            }
+        } else {
+            Authority::Start
+        };
         self.begin(
             seat,
             &token,
             expected_generation,
             replace || was_online,
             supersedes,
+            authority,
         )?;
         let title = self.title(seat).ok();
         let mut args = vec![
@@ -636,23 +755,28 @@ impl Run<'_> {
             args.push(expected_generation.to_string());
         }
         match decode(self.host.run(program, &args, START_TIMEOUT)) {
-            Reply::Session(identity) => {
-                self.confirm(seat, program, &token, &identity, PickupOutcome::Launched)
-            }
+            Reply::Session(identity) => self.confirm(
+                seat,
+                program,
+                &token,
+                &identity,
+                PickupOutcome::Launched,
+                authority,
+            ),
             Reply::Refused(reason, message) => {
                 let rejection = refusal(self.id, seat, &reason, &message);
-                self.fail(seat, &token, &rejection)
+                self.fail(seat, &token, &rejection, authority)
             }
             Reply::Unsupported => {
                 let action = staffing::start_action(self.id, seat);
-                self.store.write_group(self.id, |tx| {
+                self.write_admitted(authority, |tx| {
                     tx.release_start(&seat.name, &token, &action, self.now())
                 })?;
                 let (start, state) = self.read(seat)?;
                 Ok(self.report(seat, PickupOutcome::Manual, start.as_ref(), state.as_ref()))
             }
             Reply::NoSession | Reply::Renamed | Reply::Unknown(_) => {
-                let (start, state) = self.read(seat)?;
+                let (start, state) = self.read_admitted(seat, authority)?;
                 Ok(self.report(
                     seat,
                     PickupOutcome::Uncertain,
@@ -671,14 +795,15 @@ impl Run<'_> {
         token: &str,
         identity: &Identity,
         outcome: PickupOutcome,
+        authority: Authority<'_>,
     ) -> Result<SeatPickup, Error> {
         let session = match verify(self.id, seat, identity) {
             Ok(session) => session,
-            Err(rejection) => return self.fail(seat, token, &rejection),
+            Err(rejection) => return self.fail(seat, token, &rejection, authority),
         };
         let provider = identity.provider.as_deref().unwrap_or_default();
         let now = self.now();
-        let step = self.store.write_group(self.id, |tx| {
+        let step = self.write_admitted(authority, |tx| {
             let Some(current_start) = tx.seat_start(&seat.name)? else {
                 return Ok(ConfirmStep::Stale(format!(
                     "stale seat start for `{}`: the seat has no planned start",
@@ -782,7 +907,7 @@ impl Run<'_> {
         };
         let (start, _) = self.read(seat)?;
         if let Some(start) = start.as_ref() {
-            self.rename(seat, program, start)?;
+            self.rename(seat, program, start, None)?;
         }
         let (start, state) = self.read(seat)?;
         let mut report = self.report(seat, outcome, start.as_ref(), state.as_ref());
@@ -796,8 +921,9 @@ impl Run<'_> {
         seat: &ExpandedSeat,
         token: &str,
         rejection: &Rejection,
+        authority: Authority<'_>,
     ) -> Result<SeatPickup, Error> {
-        self.store.write_group(self.id, |tx| {
+        self.write_admitted(authority, |tx| {
             tx.fail_start(
                 &seat.name,
                 token,
@@ -816,8 +942,8 @@ impl Run<'_> {
     /// Rename the online seat's chat once per title; report an unavailable rename once.
     fn refresh_title(&mut self, seat: &ExpandedSeat, start: &SeatStart) -> Result<(), Error> {
         match self.program(seat) {
-            Some(program) => self.rename(seat, &program, start),
-            None => self.record_rename(seat, start, Reply::Unsupported),
+            Some(program) => self.rename(seat, &program, start, Some(Authority::Start)),
+            None => self.record_rename(seat, start, Reply::Unsupported, Some(Authority::Start)),
         }
     }
 
@@ -826,6 +952,7 @@ impl Run<'_> {
         seat: &ExpandedSeat,
         program: &Path,
         start: &SeatStart,
+        authority: Option<Authority<'_>>,
     ) -> Result<(), Error> {
         if start.headless || start.title_state == Some(TitleState::Unavailable) {
             return Ok(());
@@ -850,7 +977,7 @@ impl Run<'_> {
             title,
         ];
         let reply = decode(self.host.run(program, &args, QUERY_TIMEOUT));
-        self.record_rename(seat, start, reply)
+        self.record_rename(seat, start, reply, authority)
     }
 
     fn record_rename(
@@ -858,6 +985,7 @@ impl Run<'_> {
         seat: &ExpandedSeat,
         start: &SeatStart,
         reply: Reply,
+        authority: Option<Authority<'_>>,
     ) -> Result<(), Error> {
         if start.headless || start.title_state == Some(TitleState::Unavailable) {
             return Ok(());
@@ -878,9 +1006,14 @@ impl Run<'_> {
                 "answered a rename without confirming it".to_owned(),
             ),
         };
-        let first_notice = self.store.write_group(self.id, |tx| {
-            tx.record_title(&seat.name, generation, &title, state, self.now())
-        })?;
+        let first_notice = match authority {
+            Some(authority) => self.write_admitted(authority, |tx| {
+                tx.record_title(&seat.name, generation, &title, state, self.now())
+            })?,
+            None => self.store.write_group(self.id, |tx| {
+                tx.record_title(&seat.name, generation, &title, state, self.now())
+            })?,
+        };
         if first_notice {
             self.notices.push(format!(
                 "the {} host {detail}; set the chat title of seat {} by hand to {title:?}",
@@ -989,10 +1122,12 @@ pub(super) fn start(ctx: &Ctx<'_>, request: StartRequest) -> Result<StartReport,
     }
     let store = staffing::existing_group(ctx.env, &id)?;
     let session = composition::known_session(ctx.env)?;
-    let (checked, targets) = {
+    let (checked, colonel, targets) = {
         let snapshot = store.read()?;
         let group = snapshot.group(&id)?;
-        staffing::check_assignable(group.record())?;
+        if matches!(group.record().lifecycle, GroupLifecycle::Closed(_)) {
+            staffing::check_assignable(group.record())?;
+        }
         let checked = staffing::staffed_plan(&group)?;
         let roster_seats: BTreeMap<String, RosterSeat> = group
             .roster()
@@ -1012,33 +1147,31 @@ pub(super) fn start(ctx: &Ctx<'_>, request: StartRequest) -> Result<StartReport,
         if request.replace.is_none() {
             targets.retain(|seat| !retired.contains(&seat.name));
         }
-        match request.replace {
-            Some(generation) => authorize_handoff(
-                session.as_ref(),
-                |session| snapshot.session_route(session),
-                &id,
-                &colonel,
-                &targets[0].name,
+        let authority = match request.replace {
+            Some(generation) => Authority::Replace {
+                seat: &targets[0].name,
                 generation,
-            )?,
-            None => {
-                staffing::authorize(
-                    session.as_ref(),
-                    |session| snapshot.session_route(session),
-                    &id,
-                    &colonel,
-                )?;
-            }
-        }
+            },
+            None => Authority::Start,
+        };
+        admit(
+            session.as_ref(),
+            |session| snapshot.session_route(session),
+            group.record(),
+            &colonel,
+            authority,
+        )?;
         for target in &mut targets {
             *target = overlay_roster(&id, target, roster_seats.get(&target.name))?;
         }
-        (checked, targets)
+        (checked, colonel, targets)
     };
     let mut run = Run {
         ctx,
         store: &store,
         id: &id,
+        session: session.as_ref(),
+        colonel: &colonel,
         host: request.host.as_ref(),
         notices: Vec::new(),
     };
@@ -1176,6 +1309,28 @@ fn validate_assignment_text(
     Ok(())
 }
 
+/// Revalidate active group lifecycle and caller authority against the current store view.
+fn admit(
+    session: Option<&SessionId>,
+    route: impl FnOnce(&SessionId) -> Result<Option<GroupSeatState>, Error>,
+    record: &GroupRecord,
+    colonel: &str,
+    authority: Authority<'_>,
+) -> Result<(), Error> {
+    if matches!(record.lifecycle, GroupLifecycle::Closed(_)) {
+        return staffing::check_assignable(record);
+    }
+    match authority {
+        Authority::Start => {
+            staffing::authorize(session, route, &record.id, colonel)?;
+        }
+        Authority::Replace { seat, generation } => {
+            authorize_handoff(session, route, &record.id, colonel, seat, generation)?;
+        }
+    }
+    staffing::check_assignable(record)
+}
+
 /// A replacement is handed off by the seat's own verified session, the colonel or the general,
 /// against the occupant generation the caller observed.
 fn authorize_handoff(
@@ -1194,7 +1349,7 @@ fn authorize_handoff(
             )
         })?;
         let own_seat = bound.group_id == *id && bound.name == seat;
-        let is_colonel = bound.group_id == *id && bound.name == colonel;
+        let is_colonel = bound.group_id == *id && !colonel.is_empty() && bound.name == colonel;
         if !own_seat && !is_colonel {
             return Err(Failure::Refused(
                 "handoff_unauthorized",
