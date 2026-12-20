@@ -2,10 +2,6 @@
 
 ## Unreleased
 
-### Breaking
-
-- `formation grant load` is removed; use `formation house load` instead, which accepts the same version 1, 2 and 3 catalogs -> scripts that call `formation grant load` must switch to `formation house load`.
-
 ## 0.6.0 - 2026-12-17
 
 This release fixes two security advisories, signs releases with a new key, binds each
