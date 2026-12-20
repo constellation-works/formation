@@ -5880,3 +5880,363 @@ fn group_apply_refuses_moving_unjoined_commander_from_retained_parent() {
     assert_eq!(delta_s1["active"], true);
     assert_eq!(delta_s1["parent"], "delta-next");
 }
+
+#[test]
+fn group_apply_refuses_reusing_commander_from_previously_retained_parent() {
+    let home = Home::new();
+    let initial = serde_json::to_vec(&json!({
+        "version": 1,
+        "units": [
+            { "id": "hq", "kind": "battalion" },
+            {
+                "id": "alpha",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "alpha",
+                "provider": "codex",
+                "mode": "defend"
+            },
+            {
+                "id": "beta",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "beta",
+                "provider": "codex",
+                "mode": "attack"
+            },
+            {
+                "id": "beta-s1",
+                "kind": "squad",
+                "parent": "beta",
+                "seat": "beta-sgt-1"
+            },
+            {
+                "id": "beta-s2",
+                "kind": "squad",
+                "parent": "beta",
+                "seat": "beta-sgt-2"
+            },
+            {
+                "id": "gamma",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "gamma",
+                "provider": "claude",
+                "mode": "attack"
+            },
+            {
+                "id": "gamma-s1",
+                "kind": "squad",
+                "parent": "gamma",
+                "seat": "gamma-sgt-1",
+                "privates": [{ "id": "gamma-h1" }]
+            }
+        ]
+    }))
+    .unwrap();
+    home.open("opening-1", &initial);
+
+    home.ok(
+        &[
+            "unit",
+            "retire",
+            "squad",
+            "beta-s1",
+            "--confirm",
+            "--claims",
+            "claims returned to beta-lt",
+            "--evidence",
+            "handoff-beta-s1",
+            "--worktree",
+            "clean worktree",
+            "--helper-results",
+            "no helpers",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    home.sql(
+        "UPDATE group_unit_private
+            SET status = 'reconciled', reconciled_at = 1, result_summary = 'retained'
+          WHERE group_id = 'g-23' AND private_id = 'gamma-h1';",
+    );
+
+    // First apply removes `beta`, `beta-s2`, `gamma`, and `gamma-s1` from the plan without
+    // reassigning their unjoined commanders. `beta` stays active because retired `beta-s1`
+    // points to it, and `gamma` stays active because `gamma-s1` has a reconciled private.
+    let drop_retained = serde_json::to_vec(&json!({
+        "version": 1,
+        "units": [
+            { "id": "hq", "kind": "battalion" },
+            {
+                "id": "alpha",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "alpha",
+                "provider": "codex",
+                "mode": "defend"
+            }
+        ]
+    }))
+    .unwrap();
+    let rev_before_drop = home.show("g-23")["revision"].as_u64().unwrap().to_string();
+    let dropped = home.ok(
+        &[
+            "group",
+            "apply",
+            "g-23",
+            "--revision",
+            &rev_before_drop,
+            "--confirm",
+            "--json",
+        ],
+        &drop_retained,
+    );
+    assert_eq!(dropped["applied"], true);
+
+    let group_before = home.show("g-23");
+    let units_before = home.ok(
+        &["unit", "list", "--deployed", "--group", "g-23", "--json"],
+        b"",
+    );
+    let rev = group_before["revision"].as_u64().unwrap().to_string();
+    let beta_before = home.ok(&["unit", "show", "beta", "--group", "g-23", "--json"], b"");
+    assert_eq!(beta_before["active"], true);
+    assert_eq!(beta_before["commander"], "beta-lt");
+    let gamma_before = home.ok(&["unit", "show", "gamma", "--group", "g-23", "--json"], b"");
+    assert_eq!(gamma_before["active"], true);
+    assert_eq!(gamma_before["commander"], "gamma-lt");
+    let alpha_before = home.ok(&["unit", "show", "alpha", "--group", "g-23", "--json"], b"");
+    assert_eq!(alpha_before["active"], true);
+    assert_eq!(alpha_before["commander"], "alpha-lt");
+
+    // 1. Reusing `beta-lt` on a new active unit (`epsilon`) is refused on preview and confirm.
+    let reuse_on_new = serde_json::to_vec(&json!({
+        "version": 1,
+        "units": [
+            { "id": "hq", "kind": "battalion" },
+            {
+                "id": "alpha",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "alpha",
+                "provider": "codex",
+                "mode": "defend"
+            },
+            {
+                "id": "epsilon",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "epsilon",
+                "provider": "codex",
+                "mode": "defend",
+                "seat": "beta-lt"
+            }
+        ]
+    }))
+    .unwrap();
+    home.refused(
+        &["group", "apply", "g-23", "--revision", &rev, "--json"],
+        &reuse_on_new,
+        "membership_lifecycle",
+    );
+    home.refused(
+        &[
+            "group",
+            "apply",
+            "g-23",
+            "--revision",
+            &rev,
+            "--confirm",
+            "--json",
+        ],
+        &reuse_on_new,
+        "membership_lifecycle",
+    );
+
+    // 2. Reusing `beta-lt` on an existing active unit (`alpha`) is also refused.
+    let reuse_on_existing = serde_json::to_vec(&json!({
+        "version": 1,
+        "units": [
+            { "id": "hq", "kind": "battalion" },
+            {
+                "id": "alpha",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "alpha",
+                "provider": "codex",
+                "mode": "defend",
+                "seat": "beta-lt"
+            }
+        ]
+    }))
+    .unwrap();
+    home.refused(
+        &["group", "apply", "g-23", "--revision", &rev, "--json"],
+        &reuse_on_existing,
+        "membership_lifecycle",
+    );
+    home.refused(
+        &[
+            "group",
+            "apply",
+            "g-23",
+            "--revision",
+            &rev,
+            "--confirm",
+            "--json",
+        ],
+        &reuse_on_existing,
+        "membership_lifecycle",
+    );
+
+    // 3. Reusing `gamma-lt` from a previously retained indirect parent (`gamma`) is also refused.
+    let reuse_indirect = serde_json::to_vec(&json!({
+        "version": 1,
+        "units": [
+            { "id": "hq", "kind": "battalion" },
+            {
+                "id": "alpha",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "alpha",
+                "provider": "codex",
+                "mode": "defend"
+            },
+            {
+                "id": "zeta",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "zeta",
+                "provider": "claude",
+                "mode": "defend",
+                "seat": "gamma-lt"
+            }
+        ]
+    }))
+    .unwrap();
+    home.refused(
+        &["group", "apply", "g-23", "--revision", &rev, "--json"],
+        &reuse_indirect,
+        "membership_lifecycle",
+    );
+    home.refused(
+        &[
+            "group",
+            "apply",
+            "g-23",
+            "--revision",
+            &rev,
+            "--confirm",
+            "--json",
+        ],
+        &reuse_indirect,
+        "membership_lifecycle",
+    );
+
+    // Refused previews and confirms leave the prior revision, plan digest, and unit state intact,
+    // and retained children still resolve their parents.
+    assert_eq!(home.show("g-23")["revision"], group_before["revision"]);
+    assert_eq!(
+        home.show("g-23")["plan_digest"],
+        group_before["plan_digest"]
+    );
+    let units_after = home.ok(
+        &["unit", "list", "--deployed", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(units_after, units_before);
+    assert_eq!(
+        home.ok(&["unit", "show", "beta", "--group", "g-23", "--json"], b""),
+        beta_before
+    );
+    assert_eq!(
+        home.ok(&["unit", "show", "gamma", "--group", "g-23", "--json"], b""),
+        gamma_before
+    );
+    assert_eq!(
+        home.ok(&["unit", "show", "alpha", "--group", "g-23", "--json"], b""),
+        alpha_before
+    );
+    let beta_s1 = home.ok(
+        &["unit", "show", "beta-s1", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(beta_s1["active"], false);
+    assert_eq!(beta_s1["parent"], "beta");
+    let gamma_s1 = home.ok(
+        &["unit", "show", "gamma-s1", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(gamma_s1["active"], true);
+    assert_eq!(gamma_s1["parent"], "gamma");
+    home.refused(
+        &["unit", "show", "epsilon", "--group", "g-23", "--json"],
+        b"",
+        "unknown_unit",
+    );
+    home.refused(
+        &["unit", "show", "zeta", "--group", "g-23", "--json"],
+        b"",
+        "unknown_unit",
+    );
+
+    // 4. Adding `epsilon` with a distinct commander seat still succeeds while keeping the retained
+    // parents and children intact.
+    let distinct_seat = serde_json::to_vec(&json!({
+        "version": 1,
+        "units": [
+            { "id": "hq", "kind": "battalion" },
+            {
+                "id": "alpha",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "alpha",
+                "provider": "codex",
+                "mode": "defend"
+            },
+            {
+                "id": "epsilon",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "epsilon",
+                "provider": "codex",
+                "mode": "defend",
+                "seat": "epsilon-lt"
+            }
+        ]
+    }))
+    .unwrap();
+    let preview = home.ok(
+        &["group", "apply", "g-23", "--revision", &rev, "--json"],
+        &distinct_seat,
+    );
+    assert_eq!(preview["confirm_required"], true);
+    let applied = home.ok(
+        &[
+            "group",
+            "apply",
+            "g-23",
+            "--revision",
+            &rev,
+            "--confirm",
+            "--json",
+        ],
+        &distinct_seat,
+    );
+    assert_eq!(applied["applied"], true);
+    let epsilon = home.ok(
+        &["unit", "show", "epsilon", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(epsilon["active"], true);
+    assert_eq!(epsilon["commander"], "epsilon-lt");
+    let beta_s1_after = home.ok(
+        &["unit", "show", "beta-s1", "--group", "g-23", "--json"],
+        b"",
+    );
+    assert_eq!(beta_s1_after["active"], false);
+    assert_eq!(beta_s1_after["parent"], "beta");
+}
