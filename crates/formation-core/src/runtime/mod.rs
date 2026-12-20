@@ -42,12 +42,27 @@ impl Ctx<'_> {
     }
 
     pub(crate) fn mail(&self) -> Result<&MailContext, cw_base::Error> {
-        self.mail.as_ref().ok_or_else(|| {
-            cw_base::Error::new(
-                cw_base::Kind::Internal,
-                "missing_context",
-                std::io::Error::other("mail context unavailable"),
-            )
-        })
+        if let Some(mail) = self.mail.as_ref() {
+            return Ok(mail);
+        }
+        // A versioned home-group target has no legacy mail context. Commands
+        // not yet migrated to `target()` call `mail()`; refuse them clearly
+        // instead of reporting an internal missing-context error.
+        if let Some(home) = self.home_group.as_ref() {
+            return Err(cw_base::Error::new(
+                cw_base::Kind::Refused,
+                "group_not_supported",
+                std::io::Error::other(format!(
+                    "this command does not yet support versioned home group `{}` \
+                     in formation.sqlite3",
+                    home.group,
+                )),
+            ));
+        }
+        Err(cw_base::Error::new(
+            cw_base::Kind::Internal,
+            "missing_context",
+            std::io::Error::other("mail context unavailable"),
+        ))
     }
 }

@@ -5317,6 +5317,105 @@ fn group_reads_legacy_divided_and_new_groups_without_conversion() {
     }
 }
 
+/// Commands not yet migrated to a versioned home-group target refuse a
+/// `formation.sqlite3` group with `group_not_supported` instead of leaking
+/// the internal `missing_context` error from the absent legacy mail context.
+#[test]
+fn unmigrated_commands_refuse_versioned_home_groups() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let cwd = root.home();
+    let stamp = 946_684_800;
+    seed_home_group(
+        &root,
+        "g-23",
+        "att-g-23",
+        stamp,
+        default_home_seats("sol", "high"),
+        serde_json::json!({
+            "orbit": {"selector": "ws:orbit", "repo": "orbit", "base": "agent-main"},
+            "scribe": {"selector": "ws:scribe", "repo": "scribe", "base": "main"},
+        }),
+    );
+    let invoke = |args: &[&str], input: &[u8]| {
+        let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+        cmd.args(args)
+            .current_dir(&cwd)
+            .env("FORMATION_FORMAT", "json");
+        support::output_with_input(&mut cmd, &cwd, input)
+    };
+    for (args, input) in [
+        (
+            &["--group", "g-23", "status", "--as", "colonel", "--json"][..],
+            &[][..],
+        ),
+        (
+            &[
+                "--group", "g-23", "watch", "--as", "colonel", "list", "--json",
+            ][..],
+            &[][..],
+        ),
+        (
+            &[
+                "--group", "g-23", "watch", "--as", "colonel", "check", "--", "true",
+            ][..],
+            &[][..],
+        ),
+        (
+            &["--group", "g-23", "watch", "--as", "colonel", "run"][..],
+            &[][..],
+        ),
+        (
+            &[
+                "--group",
+                "g-23",
+                "watch",
+                "--as",
+                "colonel",
+                "wait",
+                "--probe",
+                "ci=true",
+                "--timeout",
+                "0",
+            ][..],
+            &[][..],
+        ),
+        (
+            &["--group", "g-23", "card", "show", "colonel", "--json"][..],
+            &[][..],
+        ),
+        (
+            &[
+                "--group", "g-23", "card", "set", "colonel", "--as", "colonel", "--json",
+            ][..],
+            &b"order: Stand by\n"[..],
+        ),
+        (
+            &["--group", "g-23", "roster", "show", "--json"][..],
+            &[][..],
+        ),
+        (
+            &["--group", "g-23", "roster", "apply", "--json"][..],
+            EXAMPLE,
+        ),
+        (
+            &["--group", "g-23", "roster", "close", "--json"][..],
+            &[][..],
+        ),
+    ] {
+        let out = invoke(args, input);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {:?}", out.stdout);
+        let err: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(err["code"], "group_not_supported", "{args:?}: {err}");
+        assert!(
+            err["error"]
+                .as_str()
+                .is_some_and(|message| message.contains("versioned home group")),
+            "{args:?}: {err}"
+        );
+    }
+}
+
 #[test]
 fn unit_show_distinguishes_kind_from_instance_and_24_reads_write_nothing() {
     use formation_store::{GroupId, Store};
