@@ -11,6 +11,7 @@ use super::{
     find_unit, occupied_obligations, plan, record_audit, resolve_home_group, retired_set_tx,
     seed_units_from_plan_tx,
 };
+use crate::app::redact::persisted;
 
 /// A structural request, an owner inventory or a receiver acknowledgement.
 pub struct ModeRequest {
@@ -183,6 +184,25 @@ impl Inventory {
         }
         Ok(blockers)
     }
+
+    /// Keep identifiers intact for subsequent reconciliation and redact the receipt text
+    /// before either checkpoint storage or publication into a squad retirement summary.
+    fn redact_text(&mut self, env: &crate::Env) {
+        self.attention_watch = persisted(env, &self.attention_watch);
+        self.ci_watch = persisted(env, &self.ci_watch);
+        for result in self.helper_results.values_mut() {
+            *result = persisted(env, result);
+        }
+        for task in &mut self.tasks {
+            if let Some(handoff) = &mut task.handoff {
+                *handoff = persisted(env, handoff);
+            }
+            if let Some(candidate) = &mut task.candidate {
+                candidate.checks = persisted(env, &candidate.checks);
+                candidate.next_action = persisted(env, &candidate.next_action);
+            }
+        }
+    }
 }
 
 fn refuse(message: &str) -> Error {
@@ -346,6 +366,9 @@ pub(in crate::app::roster) fn update(
                     .push("bind both receiver and lieutenant before pickup".into());
             }
             state.inventory = Some(inventory);
+        }
+        if let Some(inventory) = &mut state.inventory {
+            inventory.redact_text(ctx.env);
         }
         if let Some(revision) = request.accept {
             if revision != record.revision

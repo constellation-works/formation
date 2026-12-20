@@ -2500,7 +2500,7 @@ fn overlapping_assignment_changes_fence_host_confirmations_without_blocking_unre
                 units[index]["model"] = json!(model);
                 units[index]["effort"] = json!(effort);
             }
-            units[1]["mode"] = json!("defend");
+            units.remove(1);
             let advisor = &mut plan["advisors"][0];
             advisor["provider"] = json!("claude");
             advisor["model"] = json!("opus");
@@ -4106,7 +4106,7 @@ fn group_apply_syncs_updated_planned_units_and_enforces_in_unit_add() {
             {
                 "id": "orbit",
                 "kind": "platoon",
-                "parent": "hq",
+                "parent": "tools",
                 "repo": "orbit",
                 "provider": "codex",
                 "mode": "attack"
@@ -4122,7 +4122,7 @@ fn group_apply_syncs_updated_planned_units_and_enforces_in_unit_add() {
     .unwrap();
     home.open("opening-1", &initial);
 
-    // 1. Update provider, parent, repo and commander_seat on unjoined planned platoon `orbit`.
+    // 1. Update provider, repo and commander_seat on unjoined planned platoon `orbit`.
     let updated = serde_json::to_vec(&json!({
         "version": 1,
         "units": [
@@ -4163,7 +4163,7 @@ fn group_apply_syncs_updated_planned_units_and_enforces_in_unit_add() {
     assert_eq!(preview["confirm_required"], true);
     let before = home.ok(&["unit", "show", "orbit", "--group", "g-23", "--json"], b"");
     assert_eq!(before["provider"], "codex");
-    assert_eq!(before["parent"], "hq");
+    assert_eq!(before["parent"], "tools");
     assert_eq!(before["repo"], "orbit");
     assert_eq!(before["commander"], "orbit-lt");
 
@@ -4301,8 +4301,7 @@ fn group_apply_syncs_updated_planned_units_and_enforces_in_unit_add() {
     assert_eq!(added["temporary"], false);
     assert_eq!(added["seats"][0]["reports_to"], "orbit-lead");
 
-    // 2. Mode-only change (attack -> defend) with explicit squads still present updates group_unit
-    // even though expanded seats are unchanged.
+    // Plan edits must use the same handoff as the dedicated command even with identical seats.
     let mode_only = serde_json::to_vec(&json!({
         "version": 1,
         "units": [
@@ -4340,33 +4339,19 @@ fn group_apply_syncs_updated_planned_units_and_enforces_in_unit_add() {
         ]
     }))
     .unwrap();
-    let mode_preview = home.ok(
-        &["group", "apply", "g-23", "--revision", "3", "--json"],
-        &mode_only,
-    );
-    assert_eq!(mode_preview["applied"], false);
-    assert_eq!(mode_preview["confirm_required"], true);
-    assert_eq!(mode_preview["added"], json!([]));
-    assert_eq!(mode_preview["changed"], json!([]));
-    assert_eq!(mode_preview["removed"], json!([]));
-
-    let mode_applied = home.ok(
-        &[
-            "group",
-            "apply",
-            "g-23",
-            "--revision",
-            "3",
-            "--confirm",
-            "--json",
-        ],
-        &mode_only,
-    );
-    assert_eq!(mode_applied["applied"], true);
-    assert_eq!(mode_applied["revision"], 4);
-
-    let orbit_defend = home.ok(&["unit", "show", "orbit", "--group", "g-23", "--json"], b"");
-    assert_eq!(orbit_defend["mode"], "defend");
+    let mut moved: Value = serde_json::from_slice(&mode_only).unwrap();
+    moved["units"][3]["parent"] = json!("hq");
+    moved["units"][3]["mode"] = json!("attack");
+    let parent_only = serde_json::to_vec(&moved).unwrap();
+    for proposal in [&mode_only, &parent_only] {
+        let mut args = vec!["group", "apply", "g-23", "--revision", "3", "--json"];
+        home.refused(&args, proposal, "handoff_required");
+        args.push("--confirm");
+        home.refused(&args, proposal, "handoff_required");
+    }
+    let unchanged = home.ok(&["unit", "show", "orbit", "--group", "g-23", "--json"], b"");
+    assert_eq!(unchanged["mode"], "attack");
+    assert_eq!(unchanged["parent"], "tools");
 
     let temp_squad = home.ok(
         &[
@@ -4375,7 +4360,7 @@ fn group_apply_syncs_updated_planned_units_and_enforces_in_unit_add() {
             "squad",
             "feat-temp",
             "--parent",
-            "orbit",
+            "canon",
             "--via",
             "tools-capt",
             "--scope",

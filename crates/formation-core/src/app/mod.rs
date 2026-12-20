@@ -9,6 +9,7 @@ pub mod grant;
 pub mod hook;
 pub mod init;
 pub mod mail;
+pub(crate) mod redact;
 pub mod request;
 pub mod roster;
 pub mod status;

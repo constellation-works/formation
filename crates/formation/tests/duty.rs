@@ -538,6 +538,11 @@ fn assigned_duties_follow_the_pinned_file_and_the_actual_occupant() {
         if !session.is_empty() {
             command.env("CODEX_THREAD_ID", session);
         }
+        if args.contains(&"--reason") {
+            command
+                .env("FIXTURE_TOKEN", "sample42mix")
+                .env("FIXTURE_PASSWORD", "development");
+        }
         let input: &[u8] = if args[0] == "group" {
             include_bytes!("../../../examples/plan.json")
         } else {
@@ -587,7 +592,7 @@ fn assigned_duties_follow_the_pinned_file_and_the_actual_occupant() {
             "--generation",
             "1",
             "--reason",
-            "checked",
+            "development sample42mix task-sample42mix Bearer abcdefghijklmnopqrstuvwx",
         ];
         args.extend_from_slice(extra);
         invoke(session, &args, ok)
@@ -640,6 +645,14 @@ fn assigned_duties_follow_the_pinned_file_and_the_actual_occupant() {
     let current = show();
     assert_eq!(current["generation"], 2);
     assert_eq!(current["verified"], json!([]));
+    // STD-05 R13 writer inventory: every duty action persists the same reason field.
+    for event in current["history"].as_array().unwrap() {
+        assert_eq!(
+            event["reason"],
+            "development [REDACTED] task-sample42mix Bearer [REDACTED]"
+        );
+        assert_eq!(event["seat"], "orbit-sgt-1");
+    }
     assert_eq!(current["history"][1]["action"], "waive");
     assert_eq!(current["history"][1]["generation"], 1);
     assert_eq!(current["history"][1]["digest"], frozen["digest"]);

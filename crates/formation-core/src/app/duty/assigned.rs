@@ -7,6 +7,7 @@ use serde::Serialize;
 
 use super::{Action, PhaseDuty, Scope, digest, parse};
 use crate::app::artifact;
+use crate::app::redact::persisted;
 use crate::composition;
 use crate::runtime::Ctx;
 
@@ -215,7 +216,7 @@ pub(super) fn record(ctx: &Ctx<'_>, change: Change) -> Result<Event, Error> {
         rank: assignment.rank,
         generation: change.generation,
         phase: change.phase,
-        reason: change.reason,
+        reason: persisted(ctx.env, &change.reason),
         action: change.action,
         actor,
         artifact,

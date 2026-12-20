@@ -226,6 +226,7 @@ pub(in crate::app::roster) fn change(
             ));
         }
         let reason = validate_required_text(request.reason.as_deref(), "reason", "missing_reason")?;
+        let reason = crate::app::redact::persisted(ctx.env, &reason);
         let stored = group
             .plan()?
             .ok_or_else(|| refused("missing_plan", "requires a deployed plan"))?;

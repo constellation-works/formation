@@ -64,6 +64,7 @@ pub struct Env {
     claude_config_dir: Option<PathBuf>,
     codex_home: Option<PathBuf>,
     search_path: Option<OsString>,
+    pub(crate) redactions: Vec<String>,
     terminal: bool,
     cli_v2: bool,
     pub(crate) actor: Option<String>,
@@ -73,6 +74,22 @@ pub struct Env {
 impl Env {
     /// Capture Formation's process inputs.
     pub fn from_process() -> Self {
+        let mut redactions: Vec<_> = std::env::vars_os()
+            .filter_map(|(name, value)| {
+                let name = name.to_str()?.to_ascii_uppercase();
+                let sensitive = name.split('_').any(|part| {
+                    matches!(
+                        part,
+                        "TOKEN" | "SECRET" | "PASSWORD" | "PASSWD" | "CREDENTIAL" | "KEY"
+                    )
+                });
+                let value = value.to_str()?;
+                (sensitive && value.len() >= 8 && value.chars().any(|ch| !ch.is_alphabetic()))
+                    .then(|| value.to_owned())
+            })
+            .collect();
+        redactions.sort_by_key(|value| std::cmp::Reverse(value.len()));
+        redactions.dedup();
         Self {
             home: std::env::var_os(ENV_FORMATION_HOME),
             user_home: std::env::var_os(ENV_HOME).map(PathBuf::from),
@@ -90,6 +107,7 @@ impl Env {
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),
             search_path: std::env::var_os(ENV_PATH),
+            redactions,
             terminal: false,
             cli_v2: false,
             actor: std::env::var("USER")

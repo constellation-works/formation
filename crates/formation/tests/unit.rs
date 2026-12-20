@@ -1804,10 +1804,12 @@ fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
         ];
         let request = home.ok_v2(None, &args, b"");
         assert_eq!(request["effective"], old);
+        let text = "evidence Bearer abcdefghijklmnopqrstuvwx";
         let mut receipt = json!({
             "attention_owner":"resident",
-            "attention_watch":"attention-receipt",
-            "ci_watch":"ci-receipt",
+            "attention_watch":text,
+            "ci_watch":text,
+            "helper_results":{"private-1":text},
             "receiver":receiver,
             "admission_fence":format!("fence-{mode}"),
             "drain_idle":true,
@@ -1818,7 +1820,7 @@ fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
                 "worktree":"docs",
                 "holds":["operator"],
                 "candidate":{
-                    "branch":"fix","head":"abc","checks":"CI queued","next_action":"review"
+                    "branch":"fix","head":"abc","checks":text,"next_action":text
                 }
             }]
         });
@@ -1840,7 +1842,7 @@ fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
         receipt["attention_owner"] = json!("scribe-lt");
         receipt["drain_idle"] = json!(false);
         receipt["tasks"][0]["running"] = json!(false);
-        receipt["tasks"][0]["handoff"] = json!("owner-verified");
+        receipt["tasks"][0]["handoff"] = json!(text);
         receipt["tasks"][0]["holds"] = json!(["operator", "reserved"]);
         receipt["tasks"][0]["reservation"] = json!("reserved");
         let mut retry = args.to_vec();
@@ -1866,10 +1868,25 @@ fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
         assert_eq!(done["effective"], mode);
         assert_eq!(done["accepted_by"], receiver);
         assert_eq!(done["release_holds"], json!([format!("fence-{mode}")]));
-        assert_eq!(
-            done["inventory"]["tasks"][0]["candidate"],
-            receipt["tasks"][0]["candidate"]
-        );
+        // STD-05 R13 writer inventory: all free-text paths in a mode checkpoint.
+        let inventory = &done["inventory"];
+        for path in [
+            "/attention_watch",
+            "/ci_watch",
+            "/helper_results/private-1",
+            "/tasks/0/handoff",
+            "/tasks/0/candidate/checks",
+            "/tasks/0/candidate/next_action",
+        ] {
+            assert_eq!(
+                inventory.pointer(path).unwrap(),
+                "evidence Bearer [REDACTED]",
+                "{path}"
+            );
+        }
+        assert_eq!(inventory["tasks"][0]["candidate"]["branch"], "fix");
+        assert_eq!(inventory["tasks"][0]["candidate"]["head"], "abc");
+        assert_eq!(inventory["tasks"][0]["holds"], receipt["tasks"][0]["holds"]);
         assert_eq!(home.ok_v2(None, &args, b""), done);
     }
 }
@@ -1892,7 +1909,7 @@ fn company_cutover_preserves_the_request_and_retries_offline_pickup() {
         "--generation",
         "1",
         "--reason",
-        "coordinate shared releases",
+        "coordinate shared releases Bearer abcdefghijklmnopqrstuvwx",
         "--group",
         "g-81",
         "--json",
@@ -1907,6 +1924,15 @@ fn company_cutover_preserves_the_request_and_retries_offline_pickup() {
         "expansion_required",
     );
     let result = home.ok_v2(colonel, &create, b"");
+    let company = home.ok_v2(
+        colonel,
+        &["unit", "show", "tools", "--group", "g-81", "--json"],
+        b"",
+    );
+    assert_eq!(
+        company["reason"],
+        "coordinate shared releases Bearer [REDACTED]"
+    );
     assert_eq!(result["revision"], 2);
     assert_eq!(result["pending"], json!(["scribe-lt"]));
     home.refused_v2(colonel, &create, b"", "stale_revision");
