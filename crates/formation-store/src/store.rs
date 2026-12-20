@@ -153,15 +153,32 @@ impl Store {
 
     /// Commit one versioned-group operation atomically; refusals roll it back.
     ///
-    /// Refuses stores whose stored group format version is unsupported by this build.
+    /// Refuses stores containing legacy room state before migrating `user_version`, and refuses
+    /// stores whose stored group format version is unsupported by this build.
     pub fn write_group<T>(
         &self,
         apply: impl FnOnce(&Tx<'_>) -> Result<T, Error>,
     ) -> Result<T, Error> {
+        self.refuse_legacy_before_write_group()?;
         self.write_raw(|conn| {
             group::verify_supported_format(conn)?;
             apply(&Tx { conn })
         })
+    }
+
+    fn refuse_legacy_before_write_group(&self) -> Result<(), Error> {
+        let snapshot = match self.read() {
+            Ok(snapshot) => snapshot,
+            Err(error) if error.kind() == Kind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        match snapshot.group().record()? {
+            Some(_) => Ok(()),
+            None if snapshot.group().has_legacy_state()? => {
+                Err(Failure::LegacyRoomConversionRefused.into())
+            }
+            None => Ok(()),
+        }
     }
 
     fn write_raw<T>(

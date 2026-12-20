@@ -1570,6 +1570,76 @@ fn an_active_legacy_divided_room_finishes_and_refuses_in_place_conversion()
 }
 
 #[test]
+fn write_group_open_refuses_legacy_room_without_migrating_user_version()
+-> Result<(), Box<dyn std::error::Error>> {
+    use cw_base::Kind;
+    use formation_store::contract::{
+        GROUP_FORMAT_VERSION, GroupId, GroupIdentityRequest, OpenGroup, OpeningAttempt,
+    };
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let room_root = root.path().join("rooms").join("legacy-direct");
+    let store = Store::create(&room_root)?;
+    populate_divided_room_fixture(&store, None)?;
+
+    let path = room_root.join("inbox.sqlite3");
+    let db = Connection::open(&path)?;
+    drop_groups(&db)?;
+    db.execute_batch("PRAGMA user_version = 32;")?;
+    drop(db);
+
+    let legacy_id = GroupId::try_new("legacy-direct")?;
+    let attempt = OpeningAttempt::try_new("direct-convert-attempt")?;
+    let open_req = OpenGroup {
+        format_version: GROUP_FORMAT_VERSION,
+        opening_attempt: &attempt,
+        identity: GroupIdentityRequest::Scribe(&legacy_id),
+        title: Some("illegal direct conversion"),
+        actor: Some("0-colonel"),
+        reason: "must not migrate or convert in place",
+        at: 950,
+        affected_ids: &[],
+        evidence_refs: &[],
+    };
+
+    // Call write_group directly without going through open_group or read first.
+    let err = store
+        .write_group(|tx| tx.group().open(&open_req))
+        .err()
+        .ok_or("direct write_group open on v32 legacy room should fail")?;
+    assert_eq!(err.kind(), Kind::Refused);
+    assert_eq!(err.code(), "legacy_room_conversion_refused");
+
+    let verify = Connection::open(&path)?;
+    assert_eq!(
+        verify.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
+        32
+    );
+    let group_tables: u32 = verify.query_row(
+        "SELECT COUNT(*) FROM sqlite_master
+         WHERE type = 'table' AND name IN ('group_record', 'group_history')",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(group_tables, 0);
+    drop(verify);
+
+    // Pre-change binary (32 migrations) can still write after direct write_group refusal.
+    cw_sqlite::Db::new(&path, PRE_CHANGE_SCHEMA_STEPS).write(|tx| {
+        tx.execute(
+            "INSERT INTO messages(sender, recipient, id, body, ack, sent)
+             VALUES ('0-chief-web', 'site-capt', 'm-old-writer-direct', 'Still active.', 0, 960)",
+            [],
+        )
+        .map_err(|err| cw_sqlite::Error::sqlite("insert legacy mail", &path, err))?;
+        Ok::<(), cw_sqlite::Error>(())
+    })?;
+
+    assert_eq!(store.read()?.messages().unread("site-capt")?.len(), 1);
+    Ok(())
+}
+
+#[test]
 fn a_room_holding_only_house_or_participant_rows_refuses_in_place_conversion()
 -> Result<(), Box<dyn std::error::Error>> {
     use cw_base::Kind;
@@ -1653,6 +1723,12 @@ fn a_room_holding_only_house_or_participant_rows_refuses_in_place_conversion()
         assert_eq!(
             direct_err.code(),
             "legacy_room_conversion_refused",
+            "{label}"
+        );
+        let verify = Connection::open(&path)?;
+        assert_eq!(
+            verify.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
+            32,
             "{label}"
         );
     }
