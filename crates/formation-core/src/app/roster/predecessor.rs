@@ -95,7 +95,7 @@ pub(super) fn brief(
         Some(revision) => snapshot
             .group(&source.group)?
             .handoff_archive()?
-            .is_some_and(|archive| archive.revision == revision && !archive.drafts.is_empty()),
+            .is_some_and(|archive| archive.revision == revision),
         None => false,
     };
     Ok(Some(PredecessorBrief {

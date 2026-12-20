@@ -7452,10 +7452,20 @@ fn successor_opening_pins_source_and_exports_verified_evidence_within_scope() {
                     affected_ids: &[],
                     evidence_refs: &[],
                 },
-                &[ArchivedHandoffGap {
-                    id: "handoff/orbit".to_owned(),
-                    successor: "orbit-lt".to_owned(),
-                }],
+                &[
+                    ArchivedHandoffGap {
+                        id: "handoff/orbit".to_owned(),
+                        successor: "orbit-lt".to_owned(),
+                    },
+                    ArchivedHandoffGap {
+                        id: "duty/orbit-lt/closing".to_owned(),
+                        successor: "orbit-lt".to_owned(),
+                    },
+                    ArchivedHandoffGap {
+                        id: "duty/scribe-lt/closing".to_owned(),
+                        successor: "orbit-lt".to_owned(),
+                    },
+                ],
             )
         })
         .unwrap();
@@ -7471,7 +7481,25 @@ fn successor_opening_pins_source_and_exports_verified_evidence_within_scope() {
     let selected: Value = serde_json::from_str(&selected.stdout).unwrap();
     assert_eq!(
         selected["predecessor"],
-        json!({"group":"g-25","revision":2,"handoff_available":false})
+        json!({"group":"g-25","revision":2,"handoff_available":true})
+    );
+    let mut human = home.command(None);
+    human.args([
+        "--cli-version",
+        "2",
+        "group",
+        "add",
+        "--attempt",
+        "third-order",
+        "--scribe-id",
+        "g-26",
+    ]);
+    let human = support::on_terminal_with_input(human, home.root.path(), PLAN);
+    assert!(human.status.success(), "{}", human.stderr);
+    assert!(
+        human
+            .stdout
+            .contains("predecessor g-25 at revision 2  handoff available")
     );
     home.ok_as(
         Some("successor-incomplete-session"),
@@ -7484,7 +7512,25 @@ fn successor_opening_pins_source_and_exports_verified_evidence_within_scope() {
         b"",
     );
     assert_eq!(incomplete["closure"]["kind"], "incomplete");
-    assert_eq!(incomplete["gaps"][0]["successor"], "orbit-lt");
+    assert_eq!(incomplete["closure"]["successors"], json!(["orbit-lt"]));
+    assert_eq!(
+        incomplete["gaps"],
+        json!([
+            {"id":"handoff/orbit","message":"accepted at incomplete close",
+             "successor":"orbit-lt"},
+            {"id":"duty/orbit-lt/closing","message":"accepted at incomplete close",
+             "successor":"orbit-lt"}
+        ])
+    );
+    let markdown = home.run_as(
+        Some("successor-incomplete-session"),
+        &["group", "handoff", "g-25", "--unit", "orbit", "--markdown"],
+        b"",
+    );
+    assert!(markdown.status.success(), "{markdown:?}");
+    let text = String::from_utf8(markdown.stdout).unwrap();
+    assert!(text.contains("`duty/orbit-lt/closing` accepted at incomplete close by `orbit-lt`"));
+    assert!(!text.contains("duty/scribe-lt/closing"));
 
     let legacy_roster = br#"{
         "version": 2,

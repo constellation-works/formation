@@ -407,15 +407,7 @@ fn view(
     let mut gaps = if closed {
         archived_gaps
             .into_iter()
-            .filter(|gap| {
-                include_summary
-                    || units.iter().any(|unit| {
-                        gap.id
-                            .strip_prefix("handoff/")
-                            .or_else(|| gap.id.strip_prefix("handoff-review/"))
-                            == Some(unit.unit_id.as_str())
-                    })
-            })
+            .filter(|gap| include_summary || gap_in_scope(&gap.id, &units, &roster))
             .map(|gap| HandoffGap {
                 id: gap.id,
                 message: "accepted at incomplete close",
@@ -478,6 +470,22 @@ fn view(
         gaps,
         markdown,
     })
+}
+
+fn gap_in_scope(id: &str, units: &[GroupUnitRecord], roster: &[RosterSeat]) -> bool {
+    match id.split_once('/') {
+        Some(("handoff" | "handoff-review" | "mode", unit_id)) => {
+            units.iter().any(|unit| unit.unit_id == unit_id)
+        }
+        Some(("duty", target)) => target.split_once('/').is_some_and(|(seat, _)| {
+            units.iter().any(|unit| {
+                unit.commander_seat
+                    .as_deref()
+                    .is_some_and(|commander| reports_through(roster, seat, commander))
+            })
+        }),
+        _ => false,
+    }
 }
 
 fn read_scope(
