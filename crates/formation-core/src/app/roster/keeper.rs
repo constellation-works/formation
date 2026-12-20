@@ -6,6 +6,7 @@
 //! transaction or a read snapshot.
 
 use cw_base::{Error, Kind};
+use formation_store::contract::SeatHistoryEvent;
 use formation_store::contract::roster::Rank;
 use formation_store::{GroupSnapshot, GroupTx, Role, RosterSeat, SessionId, Snapshot, Tx};
 
@@ -244,8 +245,11 @@ pub(crate) fn require_closed_group_source(
         source
             .seats()
             .history(colonel)?
-            .iter()
-            .any(|entry| entry.session_id.as_ref() == Some(session_id))
+            .last()
+            .is_some_and(|entry| {
+                entry.event == SeatHistoryEvent::GroupClose
+                    && entry.replaced_session_id.as_ref() == Some(session_id)
+            })
     } else if let Caller::Explicit(name) = caller {
         name == colonel && source.seats().contains(colonel)?
     } else {
