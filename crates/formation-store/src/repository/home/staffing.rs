@@ -230,8 +230,8 @@ pub(super) fn begin_start(
     }
     conn.execute(
         "UPDATE group_seat_start
-            SET state = 'starting', token = ?3, expected_generation = ?4, reason = NULL,
-                updated_at = ?5
+            SET state = 'starting', token = ?3, expected_generation = ?4,
+                expected_assignment_rev = assignment_rev, reason = NULL, updated_at = ?5
           WHERE group_id = ?1 AND seat = ?2",
         params![
             group_id.as_str(),
@@ -247,13 +247,48 @@ pub(super) fn begin_start(
     })
 }
 
+fn check_assignment_rev(conn: &Connection, group_id: &GroupId, seat: &str) -> Result<bool, Error> {
+    let raw: Option<(i64, Option<i64>)> = conn
+        .query_row(
+            "SELECT assignment_rev, expected_assignment_rev
+               FROM group_seat_start
+              WHERE group_id = ?1 AND seat = ?2",
+            params![group_id.as_str(), seat],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(error::sql)?;
+    let Some((assignment_rev, expected_assignment_rev)) = raw else {
+        return Ok(false);
+    };
+    let current = u64::try_from(assignment_rev)
+        .map_err(|_| Failure::HomeCorrupt("invalid stored start assignment_rev".to_owned()))?;
+    let expected = expected_assignment_rev
+        .map(u64::try_from)
+        .transpose()
+        .map_err(|_| {
+            Failure::HomeCorrupt("invalid stored start expected_assignment_rev".to_owned())
+        })?
+        .unwrap_or(0);
+    Ok(current == expected)
+}
+
+/// Whether the seat's start still holds the assignment revision recorded when it began.
+pub(super) fn seat_start_assignment_current(
+    conn: &Connection,
+    group_id: &GroupId,
+    seat: &str,
+) -> Result<bool, Error> {
+    check_assignment_rev(conn, group_id, seat)
+}
+
 /// Bind a verified host session to a starting seat and mark the start online, together.
 ///
-/// The start must still carry `confirm.token` and the seat must still hold the occupant
-/// generation the request expected; otherwise the confirmation is stale and changes nothing.
-/// The session may hold no other seat. The seat binding, indexed session route, occupant
-/// generation, seat history and the start's verified identity commit in the caller's
-/// transaction.
+/// The start must still carry `confirm.token`, match the assignment revision recorded when the
+/// request began, and the seat must still hold the occupant generation the request expected;
+/// otherwise the confirmation is stale and changes nothing. The session may hold no other seat.
+/// The seat binding, indexed session route, occupant generation, seat history and the start's
+/// verified identity commit in the caller's transaction.
 pub(super) fn confirm_start(
     conn: &Connection,
     group_id: &GroupId,
@@ -272,6 +307,9 @@ pub(super) fn confirm_start(
         return Err(stale(
             "a newer host request or confirmation superseded this one",
         ));
+    }
+    if !check_assignment_rev(conn, group_id, confirm.seat)? {
+        return Err(stale("the seat assignment changed after the host request"));
     }
     let expected = start.expected_generation.unwrap_or(0);
     let seat = seat::load_seat(conn, group_id, confirm.seat)?;
@@ -505,6 +543,27 @@ pub(super) fn drop_planned_starts(
         conn.execute(
             "DELETE FROM group_seat_start
               WHERE group_id = ?1 AND seat = ?2 AND state = 'planned'",
+            params![group_id.as_str(), seat],
+        )
+        .map_err(error::sql)?;
+    }
+    Ok(())
+}
+
+/// Bump `assignment_rev` for seats whose launch assignment changed or that left the plan.
+///
+/// Leaves `state`, `action`, `token` and `planned_revision` untouched so non-planned rows keep
+/// their recorded request while any in-flight host confirmation fails closed.
+pub(super) fn invalidate_start_assignments(
+    conn: &Connection,
+    group_id: &GroupId,
+    seats: &[String],
+) -> Result<(), Error> {
+    for seat in seats {
+        conn.execute(
+            "UPDATE group_seat_start
+                SET assignment_rev = assignment_rev + 1
+              WHERE group_id = ?1 AND seat = ?2",
             params![group_id.as_str(), seat],
         )
         .map_err(error::sql)?;

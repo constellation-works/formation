@@ -567,6 +567,7 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireUnitRequest) -> Result<UnitRe
                     }
                 }
                 group.drop_planned_starts(&[seat_name.to_owned()])?;
+                group.invalidate_start_assignments(&[seat_name.to_owned()])?;
                 retired_seat_ids.push(seat_name.to_owned());
             }
         }

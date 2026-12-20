@@ -562,3 +562,16 @@ pub(super) const UNIT: cw_sqlite::Step = cw_sqlite::Step::sql(
     CREATE INDEX group_unit_private_squad
         ON group_unit_private(group_id, squad_id, private_id);",
 );
+
+/// Per-seat assignment revision fencing for in-flight host pickup confirmations.
+///
+/// `assignment_rev` increments whenever a seat's launch assignment changes or the seat is removed
+/// from the plan, without disturbing `state`, `action`, `token` or `planned_revision`.
+/// `begin_start` snapshots `assignment_rev` into `expected_assignment_rev`, and `confirm_start`
+/// rejects any reply whose snapshot no longer matches.
+pub(super) const PICKUP_ASSIGNMENT: cw_sqlite::Step = cw_sqlite::Step::sql(
+    "ALTER TABLE group_seat_start ADD COLUMN assignment_rev INTEGER NOT NULL DEFAULT 0
+        CHECK(assignment_rev >= 0);
+    ALTER TABLE group_seat_start ADD COLUMN expected_assignment_rev INTEGER
+        CHECK(expected_assignment_rev IS NULL OR expected_assignment_rev >= 0);",
+);

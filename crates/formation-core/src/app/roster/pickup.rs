@@ -10,10 +10,10 @@
 
 use cw_base::{Error, Kind};
 use formation_store::contract::{
-    BeginSeatStart, ConfirmSeatStart, GroupId, GroupSeatState, SeatStart, SeatStartState,
-    TitleState,
+    BeginSeatStart, ConfirmSeatStart, GroupId, GroupSeatState, SeatBindResult, SeatStart,
+    SeatStartState, TitleState,
 };
-use formation_store::{HomeStore, SessionId};
+use formation_store::{GroupTx, HomeStore, SessionId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -599,8 +599,47 @@ impl Run<'_> {
             Err(rejection) => return self.fail(seat, token, &rejection),
         };
         let provider = identity.provider.as_deref().unwrap_or_default();
-        let confirmed = self.store.write_group(self.id, |tx| {
-            tx.confirm_start(&ConfirmSeatStart {
+        let now = self.now();
+        let step = self.store.write_group(self.id, |tx| {
+            let Some(current_start) = tx.seat_start(&seat.name)? else {
+                return Ok(ConfirmStep::Stale(format!(
+                    "stale seat start for `{}`: the seat has no planned start",
+                    seat.name
+                )));
+            };
+            if current_start.state != SeatStartState::Starting
+                || current_start.token.as_deref() != Some(token)
+            {
+                return Ok(ConfirmStep::Stale(format!(
+                    "stale seat start for `{}`: a newer host request or confirmation superseded \
+                     this one",
+                    seat.name
+                )));
+            }
+            let current_plan = staffing::decode_staffed_plan(self.id, tx.plan()?)?;
+            match current_plan
+                .expanded
+                .seats
+                .iter()
+                .find(|entry| entry.name == seat.name)
+            {
+                None => {
+                    let rejection = seat_removed(self.id, seat);
+                    return fail_or_stale(tx, &seat.name, token, rejection, now);
+                }
+                Some(current_seat) if !staffing::same_launch_assignment(seat, current_seat) => {
+                    let fields = assignment_diff(seat, current_seat).join(", ");
+                    let rejection = assignment_changed(self.id, seat, &format!("changed {fields}"));
+                    return fail_or_stale(tx, &seat.name, token, rejection, now);
+                }
+                Some(_) => {}
+            }
+            if !tx.seat_start_assignment_current(&seat.name)? {
+                let rejection =
+                    assignment_changed(self.id, seat, "assignment changed during the request");
+                return fail_or_stale(tx, &seat.name, token, rejection, now);
+            }
+            match tx.confirm_start(&ConfirmSeatStart {
                 seat: &seat.name,
                 token,
                 session: &session,
@@ -608,35 +647,49 @@ impl Run<'_> {
                 model: identity.model.as_deref(),
                 effort: identity.effort.as_deref(),
                 headless: identity.headless,
-                at: self.now(),
-            })
-        });
-        let bound = match confirmed {
-            Ok(bound) => bound,
-            Err(error) if error.code() == "session_conflict" => {
-                let rejection = Rejection {
-                    reason: "session_conflict".to_owned(),
-                    action: format!(
-                        "the {} host reported session {}, which already holds another \
-                         seat; rerun `formation --cli-version 2 group start {} --seat {}` once \
-                         the host reports this seat's own session",
-                        provider_name(seat),
-                        session.as_str(),
-                        self.id,
-                        seat.name
-                    ),
-                };
-                return self.fail(seat, token, &rejection);
+                at: now,
+            }) {
+                Ok(bound) => Ok(ConfirmStep::Bound(bound)),
+                Err(error) if error.code() == "session_conflict" => {
+                    let rejection = Rejection {
+                        reason: "session_conflict".to_owned(),
+                        action: format!(
+                            "the {} host reported session {}, which already holds another \
+                             seat; rerun `formation --cli-version 2 group start {} --seat {}` once \
+                             the host reports this seat's own session",
+                            provider_name(seat),
+                            session.as_str(),
+                            self.id,
+                            seat.name
+                        ),
+                    };
+                    tx.fail_start(&seat.name, token, &rejection.action, &rejection.reason, now)?;
+                    Ok(ConfirmStep::Failed(rejection))
+                }
+                Err(error) if error.code() == "stale_seat_start" => {
+                    Ok(ConfirmStep::Stale(error.to_string()))
+                }
+                Err(error) => Err(error),
             }
-            Err(error) if error.code() == "stale_seat_start" => {
+        })?;
+        let bound = match step {
+            ConfirmStep::Bound(bound) => bound,
+            ConfirmStep::Failed(rejection) => {
+                let (start, state) = self.read(seat)?;
+                let mut report =
+                    self.report(seat, PickupOutcome::Failed, start.as_ref(), state.as_ref());
+                report.reason = Some(rejection.reason);
+                report.action = Some(rejection.action);
+                return Ok(report);
+            }
+            ConfirmStep::Stale(message) => {
                 let (start, state) = self.read(seat)?;
                 let mut report =
                     self.report(seat, PickupOutcome::Failed, start.as_ref(), state.as_ref());
                 report.reason = Some("stale_seat_start".to_owned());
-                report.action = Some(error.to_string());
+                report.action = Some(message);
                 return Ok(report);
             }
-            Err(error) => return Err(error),
         };
         let (start, _) = self.read(seat)?;
         if let Some(start) = start.as_ref() {
@@ -766,6 +819,73 @@ enum Launch {
 struct Rejection {
     reason: String,
     action: String,
+}
+
+/// Outcome of the transactional confirmation check.
+enum ConfirmStep {
+    Bound(SeatBindResult),
+    Failed(Rejection),
+    Stale(String),
+}
+
+fn fail_or_stale(
+    tx: &GroupTx<'_>,
+    seat: &str,
+    token: &str,
+    rejection: Rejection,
+    at: i64,
+) -> Result<ConfirmStep, Error> {
+    if tx.fail_start(seat, token, &rejection.action, &rejection.reason, at)? {
+        Ok(ConfirmStep::Failed(rejection))
+    } else {
+        Ok(ConfirmStep::Stale(format!(
+            "stale seat start for `{seat}`: a newer host request or confirmation superseded this \
+             one"
+        )))
+    }
+}
+
+fn assignment_diff(expected: &ExpandedSeat, current: &ExpandedSeat) -> Vec<&'static str> {
+    let mut changed = Vec::new();
+    if expected.rank != current.rank {
+        changed.push("rank");
+    }
+    if expected.provider != current.provider {
+        changed.push("provider");
+    }
+    if expected.model != current.model {
+        changed.push("model");
+    }
+    if expected.effort != current.effort {
+        changed.push("effort");
+    }
+    if expected.repo != current.repo {
+        changed.push("repo");
+    }
+    changed
+}
+
+fn assignment_changed(id: &GroupId, seat: &ExpandedSeat, detail: &str) -> Rejection {
+    Rejection {
+        reason: "assignment_changed".to_owned(),
+        action: format!(
+            "seat {}'s launch assignment changed while the host request was in flight ({detail}); \
+             the host reply was not bound; rerun `formation --cli-version 2 group start {id} \
+             --seat {}`",
+            seat.name, seat.name
+        ),
+    }
+}
+
+fn seat_removed(id: &GroupId, seat: &ExpandedSeat) -> Rejection {
+    Rejection {
+        reason: "assignment_changed".to_owned(),
+        action: format!(
+            "seat {} was removed from group {id} while the host request was in flight; the host \
+             reply was not bound",
+            seat.name
+        ),
+    }
 }
 
 /// Start, reconcile or replace the selected seats of a staffed group.
