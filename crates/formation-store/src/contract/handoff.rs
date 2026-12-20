@@ -119,6 +119,15 @@ pub struct ArchivedAssignment {
     pub effort: Option<String>,
 }
 
+/// Exact incomplete-close gap and the seat that accepted it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchivedHandoffGap {
+    /// Group-local close gap identifier.
+    pub id: String,
+    /// Named accepting successor from the verified inventory.
+    pub successor: String,
+}
+
 /// One immutable handoff snapshot filed atomically with group closure.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandoffArchive {
@@ -130,6 +139,9 @@ pub struct HandoffArchive {
     pub revision: u64,
     /// Closure outcome and attribution.
     pub closure: GroupClosure,
+    /// Outstanding items accepted during incomplete close.
+    #[serde(default)]
+    pub gaps: Vec<ArchivedHandoffGap>,
     /// Latest filed revisions at close, grouped in report order.
     pub drafts: Vec<HandoffDraft>,
     /// Applied roster at close.

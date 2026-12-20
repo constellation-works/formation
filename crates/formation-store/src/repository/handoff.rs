@@ -5,12 +5,12 @@ use cw_sqlite::rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeSet;
 
 use crate::contract::handoff::{
-    ArchivedAssignment, HANDOFF_FORMAT_VERSION, HandoffArchive, HandoffAuthor, HandoffDraft,
-    HandoffTarget, WriteHandoff,
+    ArchivedAssignment, ArchivedHandoffGap, HANDOFF_FORMAT_VERSION, HandoffArchive, HandoffAuthor,
+    HandoffDraft, HandoffTarget, WriteHandoff,
 };
 use crate::contract::roster::{Rank, UnitKind};
 use crate::contract::{
-    ArtifactStatus, ArtifactVisibility, GroupId, GroupLifecycle, bounded_identifier,
+    ArtifactStatus, ArtifactVisibility, GroupCloseKind, GroupId, GroupLifecycle, bounded_identifier,
 };
 use crate::error::{self, Failure};
 use crate::repository::{GroupSnapshot, artifact, group};
@@ -122,13 +122,17 @@ pub(super) fn append(
     Ok(draft)
 }
 
-pub(super) fn freeze(conn: &Connection, snapshot: &GroupSnapshot<'_>) -> Result<(), Error> {
+pub(super) fn freeze(
+    conn: &Connection,
+    snapshot: &GroupSnapshot<'_>,
+    gaps: &[ArchivedHandoffGap],
+) -> Result<(), Error> {
     let record = snapshot.record();
     let GroupLifecycle::Closed(closure) = &record.lifecycle else {
         return Err(Failure::GroupState("handoff snapshot requires closure").into());
     };
     let drafts = drafts(conn, &record.id)?;
-    if drafts.is_empty() {
+    if drafts.is_empty() && closure.kind == GroupCloseKind::Verified {
         return Ok(());
     }
     let roster = snapshot
@@ -152,6 +156,7 @@ pub(super) fn freeze(conn: &Connection, snapshot: &GroupSnapshot<'_>) -> Result<
         group: record.id.clone(),
         revision: record.revision,
         closure: closure.clone(),
+        gaps: gaps.to_vec(),
         drafts,
         roster,
         units: snapshot.units()?,

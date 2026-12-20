@@ -108,6 +108,25 @@ Open a group from a platoon plan with `formation --cli-version 2 group add --att
 
 `formation --cli-version 2 group apply <group> --revision <n> < plan.json` previews the seats a full plan adds, changes and removes; add `--confirm` to commit them as one revision. New seats inherit the duty snapshot pinned at opening. Both preview and confirmation reject changes to an existing platoon’s mode or parent with `handoff_required`. Use `unit update --mode` or `unit move` to complete the handoff. A plan must keep the battalion and opening colonel and cannot remove or reassign a seat a session has held (`membership_lifecycle`); those changes belong to the roster lifecycle. Both preview and confirmation also refuse with `membership_lifecycle`, naming the seats involved, when removing a seat would strand an active direct report — including an offline seat or a seat managed outside the plan, and an in-plan seat whose reporting line was changed with `roster update` — or when the plan newly assigns an active seat to report to a retired seat. To retry, first reassign each active report to an active parent (a valid reporting change in the plan or `roster update <seat> --reports-to <parent>`) or retire it through the roster lifecycle (`roster retire <seat> --confirm`), choosing an active parent wherever the plan pointed at a retired seat; retired reports do not block removal. `formation --cli-version 2 group update <group> --revision <n>` takes exactly one of `--title <text>`, `--clear-title`, `--suspend` or `--resume` (`--reason <text>` records why). Suspension keeps every seat binding, claim and history entry and refuses `group apply` with `group_state`, with or without `--confirm`, until the group resumes; a closed group likewise refuses `group apply` with `group_state`. Both refuse a stale `--revision` with `stale_group_revision`, and a legacy room stays on its existing writer (`legacy_writer`). Only the colonel's session, or a caller with no agent session (the general), changes a group (`colonel_required`). A session that holds no active seat (unbound, retired or superseded by a newer join) is not the general and refuses with `unauthorized_session`, checked again inside the write so a session retired or rebound mid-command commits nothing.
 
+### Filing group handoff reports
+
+Use `formation --cli-version 2 group handoff <id> --json` to read a group's current reports
+or its frozen archive. Use `--markdown` for a portable view and add `--unit <platoon>` to
+select one platoon. Closed legacy rooms report unavailable handoff history. A joined lieutenant can
+file the report for the platoon they command. The joined colonel files the group summary.
+The local operator terminal can read the whole document, including an archive. A joined seat
+reads the reports in its command scope.
+
+```sh
+formation --cli-version 2 group handoff g-23 --unit orbit --write --revision 0 < orbit.md
+formation --cli-version 2 group handoff g-23 --write --revision 0 --review orbit=1 < summary.md
+```
+
+The report revision starts at zero before the first write. Use the latest displayed revision
+to edit a draft, repeat `--evidence GROUP/ARTIFACT` for required citations, and repeat
+`--review UNIT=REVISION` for each platoon covered by the summary. A changed report requires
+another review. The write does not close the group or settle duties, grants, claims or requests.
+
 ### Closing a version 2 group
 
 Finish duty reporting and verification before suspending the group. Reconcile seats from the
@@ -143,7 +162,9 @@ owner, expired lease or any live writer refuses both close outcomes.
 Use immutable `GROUP/ARTIFACT` references for required evidence. A close refuses live writers,
 pending host starts, wake reservations and live leases. For a verified close, every required
 starting and closing duty must have current independently verified evidence, and watches,
-requests, private helper results and pending mode handoffs must be reconciled. A waiver remains in history and does
+requests, private helper results and pending mode handoffs must be reconciled. Every platoon,
+including a retired platoon, needs a report at its reviewed revision in the current colonel's
+summary. The close transaction freezes these reports and the seat history. A waiver remains in history and does
 not count as verification. Scratch can be removed after its evidence verifies in the artifact
 store.
 

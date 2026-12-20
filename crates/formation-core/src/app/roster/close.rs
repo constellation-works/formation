@@ -4,6 +4,7 @@ mod fence;
 
 use cw_base::{Error, Kind};
 use formation_store::contract::duty::Action;
+use formation_store::contract::handoff::{ArchivedHandoffGap, HandoffDraft};
 use formation_store::contract::{
     ArtifactAccess, ArtifactId, ArtifactRecord, CloseGroup, GroupChangeKind, GroupCloseKind,
     GroupClosure, GroupLifecycle, PrivateStatus, RequestState, SeatHistoryEvent, SeatStartState,
@@ -14,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use super::{staffing, unit};
+use super::{handoff, staffing, unit};
 use crate::app::{duty, redact};
 use crate::composition;
 use crate::runtime::Ctx;
@@ -102,6 +103,7 @@ impl Gap {
 struct Review {
     gaps: Vec<Gap>,
     evidence: Vec<ArtifactRecord>,
+    reports: Vec<HandoffDraft>,
 }
 
 pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, Error> {
@@ -211,9 +213,12 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
             return Err(refusal("closing seat changed during verification"));
         }
         let latest = local_review(&view, &actor, (ctx.clock)().unix_timestamp())?;
-        if initial.gaps != latest.gaps || initial.evidence != latest.evidence {
+        if initial.gaps != latest.gaps
+            || initial.evidence != latest.evidence
+            || initial.reports != latest.reports
+        {
             return Err(refusal(
-                "duties or closing obligations changed during verification",
+                "duties, handoff reports or closing obligations changed during verification",
             ));
         }
         for expected in std::iter::once(&inventory_record).chain(&checked) {
@@ -230,7 +235,15 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
                 "external fence expired before the archive could commit",
             ));
         }
-        let archived = tx.groups().close(
+        let accepted_gaps = inventory
+            .outstanding
+            .iter()
+            .map(|item| ArchivedHandoffGap {
+                id: item.item.clone(),
+                successor: item.successor.clone(),
+            })
+            .collect::<Vec<_>>();
+        let archived = tx.groups().close_with_handoff_gaps(
             &id,
             &CloseGroup {
                 expected_revision: request.revision,
@@ -242,6 +255,7 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
                 affected_ids: &group.seats().all_names()?,
                 evidence_refs: &evidence,
             },
+            &accepted_gaps,
         )?;
         if (ctx.clock)().unix_timestamp() >= fence_until {
             return Err(refusal(
@@ -383,6 +397,7 @@ fn local_review(group: &GroupSnapshot<'_>, actor: &str, now: i64) -> Result<Revi
     let mut review = Review {
         gaps: Vec::new(),
         evidence: Vec::new(),
+        reports: group.handoff_drafts()?,
     };
     if group
         .watch()
@@ -409,7 +424,8 @@ fn local_review(group: &GroupSnapshot<'_>, actor: &str, now: i64) -> Result<Revi
             ));
         }
     }
-    for unit in group.units()? {
+    let units = group.units()?;
+    for unit in &units {
         if let Some(raw) = group.mode_checkpoint(&unit.unit_id)?
             && unit::mode::pending(&raw)?
         {
@@ -418,6 +434,9 @@ fn local_review(group: &GroupSnapshot<'_>, actor: &str, now: i64) -> Result<Revi
                 "pending platoon mode handoff",
             ));
         }
+    }
+    for gap in handoff::coverage(group, &units, &review.reports, true)? {
+        review.gaps.push(Gap::new(gap.id, gap.message));
     }
     duty_evidence(group, &seats, &mut review)?;
     Ok(review)
@@ -538,6 +557,18 @@ fn verify_evidence(
             _ => gaps.push(Gap::new(
                 format!("evidence/{}/{}", record.group_id, record.artifact_id),
                 "required duty evidence is unavailable or failed integrity checks",
+            )),
+        }
+    }
+    for reference in review.reports.iter().flat_map(|report| &report.evidence) {
+        if !seen.insert((reference.group.to_string(), reference.artifact.to_string())) {
+            continue;
+        }
+        match handoff::verify_citation(store, access, reference) {
+            Ok(record) => verified.push(record),
+            Err(_) => gaps.push(Gap::new(
+                format!("evidence/{}/{}", reference.group, reference.artifact),
+                "required handoff evidence is unavailable or failed integrity checks",
             )),
         }
     }

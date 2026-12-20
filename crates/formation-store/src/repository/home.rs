@@ -21,11 +21,13 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::contract::handoff::{HandoffArchive, HandoffDraft, HandoffTarget, WriteHandoff};
+use crate::contract::handoff::{
+    ArchivedHandoffGap, HandoffArchive, HandoffDraft, HandoffTarget, WriteHandoff,
+};
 use crate::contract::{
     BeginSeatStart, CloseGroup, ConfirmSeatStart, GROUP_FORMAT_VERSION, GroupChange,
-    GroupChangeKind, GroupClosure, GroupId, GroupIdOrigin, GroupIdentityRequest, GroupLifecycle,
-    GroupPlanRecord, GroupRecord, GroupSeatState, GroupSuspension, GroupTransition,
+    GroupChangeKind, GroupCloseKind, GroupClosure, GroupId, GroupIdOrigin, GroupIdentityRequest,
+    GroupLifecycle, GroupPlanRecord, GroupRecord, GroupSeatState, GroupSuspension, GroupTransition,
     GroupUnitPrivateRecord, GroupUnitRecord, GroupUpdate, HOME_DB_FILENAME, HOME_FORMAT_VERSION,
     HomeStoreInfo, HomeWalFileBytes, NewGroupUnit, NewGroupUnitPrivate, NewSeatStart, OpenGroup,
     OpenGroupOutcome, OpeningAttempt, OpeningAttemptRecord, PinnedDuty, RetireGroupUnit,
@@ -1270,7 +1272,28 @@ impl HomeGroupMut<'_> {
 
     /// Record final closure of group `id` against `expected_revision`.
     pub fn close(&self, id: &GroupId, change: &CloseGroup<'_>) -> Result<GroupRecord, Error> {
+        self.close_with_handoff_gaps(id, change, &[])
+    }
+
+    /// Close the group and freeze the gap assignments confirmed by its closing authority.
+    pub fn close_with_handoff_gaps(
+        &self,
+        id: &GroupId,
+        change: &CloseGroup<'_>,
+        gaps: &[ArchivedHandoffGap],
+    ) -> Result<GroupRecord, Error> {
         group::validate_close_successors(change.kind, change.successors)?;
+        if !gaps.is_empty()
+            && (change.kind != GroupCloseKind::Incomplete
+                || !gaps
+                    .iter()
+                    .all(|gap| change.successors.contains(&gap.successor)))
+        {
+            return Err(Failure::InvalidHandoff(
+                "archived gaps require named accepting successors",
+            )
+            .into());
+        }
         let existing = require_record_by_id(self.conn, id)?;
         group::check_expected_revision(change.expected_revision, existing.revision)?;
         match existing.lifecycle {
@@ -1338,6 +1361,7 @@ impl HomeGroupMut<'_> {
         handoff::freeze(
             self.conn,
             &GroupSnapshot::new(self.conn, closed.clone(), version),
+            gaps,
         )?;
         seat::release_sessions_on_close(self.conn, &closed.id, change.at)?;
         watch::stop_reader_on_close(self.conn, &closed.id, change.at)?;

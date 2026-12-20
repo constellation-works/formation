@@ -17,8 +17,9 @@ Options:
 
 Stop new assignments and reconcile outstanding work before closing. Save the external
 close inventory as an artifact against the suspended group revision. A verified close
-requires current durable evidence. An incomplete close records its gaps and accepting
-successors from the inventory. Live writers and leases prevent either close.
+requires current evidence and the colonel's review of every platoon report. An incomplete
+close records its gaps and accepting successors from the inventory. Live writers and leases
+prevent either close.
 
 Example:
   formation --cli-version 2 group close g-23 --revision 3 --inventory ARTIFACT --confirm
