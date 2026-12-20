@@ -261,3 +261,7 @@ pub(crate) fn has_home_pickup(version: u32) -> bool {
 pub(crate) fn has_home_unit(version: u32) -> bool {
     version >= schema::HOME_UNIT_SCHEMA_VERSION
 }
+
+pub(crate) fn has_home_pickup_replace(version: u32) -> bool {
+    version >= schema::HOME_PICKUP_REPLACE_SCHEMA_VERSION
+}

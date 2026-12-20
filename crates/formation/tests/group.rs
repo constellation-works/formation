@@ -2884,6 +2884,159 @@ fn joined_seat_reconciliation_accepts_its_current_session() {
 }
 
 #[test]
+fn plain_pickup_resuming_saved_replacement_requires_distinct_successor() {
+    let home = Home::new();
+    home.open_staffed();
+    let id = GroupId::try_new("g-23").unwrap();
+
+    // Launch the incumbent at generation 1.
+    let initial = home.start_as(None, &["--seat", "orbit-lt"]);
+    let launched = pickup(&initial, "orbit-lt");
+    assert_eq!(launched["outcome"], "launched", "{launched}");
+    assert_eq!(launched["session_id"], "codex-orbit-lt-1");
+    assert_eq!(launched["generation"], 1);
+
+    // 1. An uncertain replacement resumed by plain `group start` rejects a status reply naming
+    // the incumbent without completing the handoff or changing occupant/generation.
+    home.steer("orbit-lt.fail", "");
+    let uncertain = home.start_as(
+        None,
+        &["--seat", "orbit-lt", "--replace", "--generation", "1"],
+    );
+    assert_eq!(pickup(&uncertain, "orbit-lt")["outcome"], "uncertain");
+    assert!(stored_start(&stored_starts(&home.path()), "orbit-lt").replacing);
+
+    home.steer(
+        "orbit-lt.status-reply",
+        r#"{"session_id":"codex-orbit-lt-1","provider":"codex","model":"sol","effort":"high"}"#,
+    );
+    let plain_incumbent = home.start_as(None, &["--seat", "orbit-lt"]);
+    let rejected = pickup(&plain_incumbent, "orbit-lt");
+    assert_eq!(rejected["outcome"], "failed", "{rejected}");
+    assert_eq!(rejected["start"], "failed", "{rejected}");
+    assert_eq!(rejected["reason"], "replacement_not_distinct", "{rejected}");
+    assert_eq!(rejected["replaced_session"], Value::Null, "{rejected}");
+    assert_eq!(rejected["session_id"], Value::Null, "{rejected}");
+    assert!(
+        rejected["action"]
+            .as_str()
+            .unwrap()
+            .contains("distinct verified successor session"),
+        "{rejected}"
+    );
+    assert!(!stored_start(&stored_starts(&home.path()), "orbit-lt").replacing);
+    {
+        let snapshot = HomeStore::open(&home.path()).unwrap().read().unwrap();
+        let seat = snapshot
+            .group(&id)
+            .unwrap()
+            .seats()
+            .get("orbit-lt")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            seat.session_id.as_ref().map(SessionId::as_str),
+            Some("codex-orbit-lt-1")
+        );
+        assert_eq!(seat.generation, 1);
+    }
+    // The incumbent remains protected against an unauthorized join after the failed replacement.
+    home.refused_as(
+        Some("intruder"),
+        &["mail", "join", "orbit-lt", "--group", "g-23", "--json"],
+        b"",
+        "seat_occupied",
+    );
+
+    // 2. A saved replacement resumed by plain `group start` completes when status reports a
+    // distinct verified successor, without launching another start.
+    home.unsteer("orbit-lt.status-reply");
+    home.steer("orbit-lt.fail", "");
+    let uncertain_distinct = home.start_as(
+        None,
+        &["--seat", "orbit-lt", "--replace", "--generation", "1"],
+    );
+    assert_eq!(
+        pickup(&uncertain_distinct, "orbit-lt")["outcome"],
+        "uncertain"
+    );
+    assert!(stored_start(&stored_starts(&home.path()), "orbit-lt").replacing);
+    let starts_before = home.requests("start", "orbit-lt").len();
+
+    home.steer(
+        "orbit-lt.status-reply",
+        r#"{"session_id":"codex-orbit-lt-successor","provider":"codex","model":"sol","effort":"high"}"#,
+    );
+    let plain_distinct = home.start_as(None, &["--seat", "orbit-lt"]);
+    let completed = pickup(&plain_distinct, "orbit-lt");
+    assert_eq!(completed["outcome"], "reconciled", "{completed}");
+    assert_eq!(completed["start"], "online", "{completed}");
+    assert_eq!(completed["session_id"], "codex-orbit-lt-successor");
+    assert_eq!(completed["replaced_session"], "codex-orbit-lt-1");
+    assert_eq!(completed["generation"], 2);
+    assert_eq!(home.requests("start", "orbit-lt").len(), starts_before);
+    assert!(!stored_start(&stored_starts(&home.path()), "orbit-lt").replacing);
+
+    // 3. A saved replacement whose status reports no session fails cleanly under plain
+    // `group start` instead of downgrading to a non-replacement launch.
+    home.unsteer("orbit-lt.status-reply");
+    home.steer("orbit-lt.fail", "");
+    let uncertain_none = home.start_as(
+        None,
+        &["--seat", "orbit-lt", "--replace", "--generation", "2"],
+    );
+    assert_eq!(pickup(&uncertain_none, "orbit-lt")["outcome"], "uncertain");
+    let starts_before_none = home.requests("start", "orbit-lt").len();
+
+    home.steer("orbit-lt.status-reply", r#"{"session_id":null}"#);
+    let plain_none = home.start_as(None, &["--seat", "orbit-lt"]);
+    let not_started = pickup(&plain_none, "orbit-lt");
+    assert_eq!(not_started["outcome"], "failed", "{not_started}");
+    assert_eq!(not_started["start"], "failed", "{not_started}");
+    assert_eq!(
+        not_started["reason"], "replacement_not_started",
+        "{not_started}"
+    );
+    assert_eq!(not_started["replaced_session"], Value::Null);
+    assert!(
+        not_started["action"]
+            .as_str()
+            .unwrap()
+            .contains("--replace --generation 2"),
+        "{not_started}"
+    );
+    assert_eq!(home.requests("start", "orbit-lt").len(), starts_before_none);
+    {
+        let snapshot = HomeStore::open(&home.path()).unwrap().read().unwrap();
+        let seat = snapshot
+            .group(&id)
+            .unwrap()
+            .seats()
+            .get("orbit-lt")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            seat.session_id.as_ref().map(SessionId::as_str),
+            Some("codex-orbit-lt-successor")
+        );
+        assert_eq!(seat.generation, 2);
+    }
+
+    // 4. Ordinary verification after the failed replacement still accepts the current incumbent.
+    home.steer(
+        "orbit-lt.status-reply",
+        r#"{"session_id":"codex-orbit-lt-successor","provider":"codex","model":"sol","effort":"high"}"#,
+    );
+    let re_verified = home.start_as(None, &["--seat", "orbit-lt"]);
+    let ok = pickup(&re_verified, "orbit-lt");
+    assert_eq!(ok["outcome"], "reconciled", "{ok}");
+    assert_eq!(ok["start"], "online", "{ok}");
+    assert_eq!(ok["session_id"], "codex-orbit-lt-successor");
+    assert_eq!(ok["generation"], 2);
+    assert_eq!(ok["replaced_session"], Value::Null);
+}
+
+#[test]
 fn overlapping_roster_updates_fence_in_flight_host_confirmations() {
     let bin = env!("CARGO_BIN_EXE_formation");
 

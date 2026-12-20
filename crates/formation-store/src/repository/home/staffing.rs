@@ -14,11 +14,15 @@ use crate::error::Failure;
 use crate::repository::group;
 
 const START_COLUMNS: &str = "seat, state, action, planned_revision, updated_at, token,
-    expected_generation, session_id, host_provider, host_model, host_effort, generation,
+    expected_generation, replacing, session_id, host_provider, host_model, host_effort,
+    generation, headless, reason, title, title_state";
+
+const PRE_REPLACE_START_COLUMNS: &str = "seat, state, action, planned_revision, updated_at, token,
+    expected_generation, 0, session_id, host_provider, host_model, host_effort, generation,
     headless, reason, title, title_state";
 
 const LEGACY_START_COLUMNS: &str = "seat, state, action, planned_revision, updated_at, NULL,
-    NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL";
+    NULL, 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL";
 
 struct RawStart {
     seat: String,
@@ -28,6 +32,7 @@ struct RawStart {
     updated_at: i64,
     token: Option<String>,
     expected_generation: Option<i64>,
+    replacing: i64,
     session_id: Option<String>,
     host_provider: Option<String>,
     host_model: Option<String>,
@@ -102,11 +107,14 @@ pub(super) fn seat_starts(
     conn: &Connection,
     group_id: &GroupId,
     has_pickup: bool,
+    has_pickup_replace: bool,
 ) -> Result<Vec<SeatStart>, Error> {
-    let columns = if has_pickup {
-        START_COLUMNS
-    } else {
+    let columns = if !has_pickup {
         LEGACY_START_COLUMNS
+    } else if !has_pickup_replace {
+        PRE_REPLACE_START_COLUMNS
+    } else {
+        START_COLUMNS
     };
     let query =
         format!("SELECT {columns} FROM group_seat_start WHERE group_id = ?1 ORDER BY seat ASC");
@@ -143,15 +151,16 @@ fn decode_raw_start(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<RawStart> {
         updated_at: row.get(4)?,
         token: row.get(5)?,
         expected_generation: row.get(6)?,
-        session_id: row.get(7)?,
-        host_provider: row.get(8)?,
-        host_model: row.get(9)?,
-        host_effort: row.get(10)?,
-        generation: row.get(11)?,
-        headless: row.get(12)?,
-        reason: row.get(13)?,
-        title: row.get(14)?,
-        title_state: row.get(15)?,
+        replacing: row.get(7)?,
+        session_id: row.get(8)?,
+        host_provider: row.get(9)?,
+        host_model: row.get(10)?,
+        host_effort: row.get(11)?,
+        generation: row.get(12)?,
+        headless: row.get(13)?,
+        reason: row.get(14)?,
+        title: row.get(15)?,
+        title_state: row.get(16)?,
     })
 }
 
@@ -195,6 +204,7 @@ fn validate_raw_start(raw: RawStart) -> Result<SeatStart, Error> {
         updated_at: raw.updated_at,
         token: raw.token,
         expected_generation,
+        replacing: raw.replacing != 0,
         session_id,
         host_provider: raw.host_provider,
         host_model: raw.host_model,
@@ -211,8 +221,9 @@ fn validate_raw_start(raw: RawStart) -> Result<SeatStart, Error> {
 ///
 /// A planned or failed start takes the new token. An uncertain (`starting`) start takes it only
 /// from a caller that names its token in `supersedes`: a compare-and-set against the request the
-/// caller reconciled, so a caller that read an older start is refused. An online start takes it
-/// only for a replacement, and its verified identity stays until a successor is confirmed.
+/// caller reconciled, so a caller that read an older start is refused. A verified online start
+/// takes it only for a replacement, and its verified identity stays until a successor is
+/// confirmed. Replacement intent is stored on the start row until the request settles.
 pub(super) fn begin_start(
     conn: &Connection,
     group_id: &GroupId,
@@ -224,11 +235,19 @@ pub(super) fn begin_start(
             reason: "the seat has no planned start",
         })?;
     if current.state == SeatStartState::Online && !begin.replace {
-        return Err(Failure::StaleSeatStart {
-            seat: begin.seat.to_owned(),
-            reason: "the seat is already online",
+        let verified_online = seat::load_seat(conn, group_id, begin.seat)?.is_some_and(|seat| {
+            seat.retired_at.is_none()
+                && seat.session_id.is_some()
+                && seat.session_id == current.session_id
+                && current.generation == Some(seat.generation)
+        });
+        if verified_online {
+            return Err(Failure::StaleSeatStart {
+                seat: begin.seat.to_owned(),
+                reason: "the seat is already online",
+            }
+            .into());
         }
-        .into());
     }
     // Every request this build begins carries a token; a tokenless `starting` row predates
     // tokens and names no request that could still be in flight.
@@ -250,14 +269,15 @@ pub(super) fn begin_start(
     }
     conn.execute(
         "UPDATE group_seat_start
-            SET state = 'starting', token = ?3, expected_generation = ?4,
-                expected_assignment_rev = assignment_rev, reason = NULL, updated_at = ?5
+            SET state = 'starting', token = ?3, expected_generation = ?4, replacing = ?5,
+                expected_assignment_rev = assignment_rev, reason = NULL, updated_at = ?6
           WHERE group_id = ?1 AND seat = ?2",
         params![
             group_id.as_str(),
             begin.seat,
             begin.token,
             generation_to_sql(begin.expected_generation)?,
+            i64::from(begin.replace),
             begin.at
         ],
     )
@@ -340,6 +360,13 @@ pub(super) fn confirm_start(
     if seat.as_ref().is_some_and(|seat| seat.retired_at.is_some()) {
         return Err(Failure::SeatRetired(confirm.seat.to_owned()).into());
     }
+    if start.replacing
+        && seat
+            .as_ref()
+            .is_some_and(|seat| seat.session_id.as_ref() == Some(confirm.session))
+    {
+        return Err(Failure::ReplacementNotDistinct(confirm.seat.to_owned()).into());
+    }
     let holder: Option<(String, String)> = conn
         .query_row(
             "SELECT group_id, seat FROM group_session_route WHERE session_id = ?1",
@@ -368,9 +395,9 @@ pub(super) fn confirm_start(
     )?;
     conn.execute(
         "UPDATE group_seat_start
-            SET state = 'online', session_id = ?3, host_provider = ?4, host_model = ?5,
-                host_effort = ?6, generation = ?7, headless = ?8, reason = NULL, title = NULL,
-                title_state = NULL, updated_at = ?9
+            SET state = 'online', replacing = 0, session_id = ?3, host_provider = ?4,
+                host_model = ?5, host_effort = ?6, generation = ?7, headless = ?8, reason = NULL,
+                title = NULL, title_state = NULL, updated_at = ?9
           WHERE group_id = ?1 AND seat = ?2",
         params![
             group_id.as_str(),
@@ -403,7 +430,7 @@ pub(super) fn fail_start(
     let changed = conn
         .execute(
             "UPDATE group_seat_start
-                SET state = 'failed', action = ?4, reason = ?5, updated_at = ?6
+                SET state = 'failed', replacing = 0, action = ?4, reason = ?5, updated_at = ?6
               WHERE group_id = ?1 AND seat = ?2 AND state = 'starting' AND token = ?3",
             params![group_id.as_str(), seat, token, action, reason, at],
         )
@@ -425,7 +452,7 @@ pub(super) fn release_start(
     let changed = conn
         .execute(
             "UPDATE group_seat_start
-                SET state = 'planned', action = ?4, reason = NULL, updated_at = ?5
+                SET state = 'planned', replacing = 0, action = ?4, reason = NULL, updated_at = ?5
               WHERE group_id = ?1 AND seat = ?2 AND state = 'starting' AND token = ?3",
             params![group_id.as_str(), seat, token, action, at],
         )

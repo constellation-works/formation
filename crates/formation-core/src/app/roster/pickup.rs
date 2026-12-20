@@ -594,7 +594,6 @@ impl Run<'_> {
             let (start, state) = self.read(seat)?;
             return Ok(self.report(seat, PickupOutcome::Online, start.as_ref(), state.as_ref()));
         }
-        let was_online = start.state == SeatStartState::Online;
         let (program, supersedes) = if start.state == SeatStartState::Starting {
             // A start without a token cannot be matched to a host session; never relaunch it.
             let Some(token) = start.token.clone() else {
@@ -613,6 +612,25 @@ impl Run<'_> {
                         PickupOutcome::Reconciled,
                         Authority::Start,
                     );
+                }
+                // A saved replacement that never started on the host fails closed instead of
+                // downgrading to a plain start against an occupied seat.
+                Reply::NoSession if start.replacing => {
+                    let generation = state
+                        .as_ref()
+                        .map_or(start.expected_generation.unwrap_or(0), |state| {
+                            state.generation
+                        });
+                    let rejection = Rejection {
+                        reason: "replacement_not_started".to_owned(),
+                        action: format!(
+                            "no replacement session was started for seat {}; rerun `formation \
+                             --cli-version 2 group start {} --seat {} --replace --generation \
+                             {generation}` to start one",
+                            seat.name, self.id, seat.name
+                        ),
+                    };
+                    return self.fail(seat, &token, &rejection, Authority::Start);
                 }
                 // This run holds the seat's start lock, so the run that sent the request has
                 // ended, and the host started no session for it: this run supersedes it.
@@ -635,7 +653,7 @@ impl Run<'_> {
             if let Some(state) = bound
                 && let Some(session) = state.session_id.clone()
             {
-                return self.reconcile_joined(seat, &program, state, &session, was_online);
+                return self.reconcile_joined(seat, &program, state, &session);
             }
             (program, None)
         };
@@ -644,7 +662,7 @@ impl Run<'_> {
             seat,
             &program,
             expected,
-            Launch::Start { was_online },
+            Launch::Start,
             supersedes.as_deref(),
         )
     }
@@ -750,14 +768,13 @@ impl Run<'_> {
         program: &Path,
         state: &GroupSeatState,
         session: &SessionId,
-        was_online: bool,
     ) -> Result<SeatPickup, Error> {
         let token = self.token(seat);
         let refreshed = self.begin(
             seat,
             &token,
             state.generation,
-            was_online,
+            false,
             None,
             Authority::Start,
         )?;
@@ -811,7 +828,6 @@ impl Run<'_> {
     ) -> Result<SeatPickup, Error> {
         let token = self.token(seat);
         let replace = matches!(launch, Launch::Replace);
-        let was_online = matches!(launch, Launch::Start { was_online: true });
         let authority = if replace {
             Authority::Replace {
                 seat: &seat.name,
@@ -824,7 +840,7 @@ impl Run<'_> {
             seat,
             &token,
             expected_generation,
-            replace || was_online,
+            replace,
             supersedes,
             authority,
         )?;
@@ -957,7 +973,7 @@ impl Run<'_> {
                     assignment_changed(self.id, seat, "assignment changed during the request");
                 return fail_or_stale(tx, &seat.name, token, rejection, now);
             }
-            if matches!(authority, Authority::Replace { .. })
+            if (matches!(authority, Authority::Replace { .. }) || current_start.replacing)
                 && tx
                     .seats()
                     .get(&seat.name)?
@@ -966,12 +982,12 @@ impl Run<'_> {
                 let rejection = Rejection {
                     reason: "replacement_not_distinct".to_owned(),
                     action: format!(
-                        "the {} host reported the session already bound to this seat; a replacement requires a distinct verified successor session",
+                        "the {} host reported the session already bound to this seat; a \
+                         replacement requires a distinct verified successor session",
                         provider_name(seat)
                     ),
                 };
-                tx.fail_start(&seat.name, token, &rejection.action, &rejection.reason, now)?;
-                return Ok(ConfirmStep::Failed(rejection));
+                return fail_or_stale(tx, &seat.name, token, rejection, now);
             }
             match tx.confirm_start(&ConfirmSeatStart {
                 seat: &seat.name,
@@ -1163,8 +1179,8 @@ impl Run<'_> {
 /// Why a host is asked to start a session.
 #[derive(Clone, Copy)]
 enum Launch {
-    /// Start a missing session; `was_online` when a stale verified start is being redone.
-    Start { was_online: bool },
+    /// Start a missing session.
+    Start,
     /// Replace the current occupant through an authenticated handoff.
     Replace,
 }
