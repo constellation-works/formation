@@ -17,7 +17,7 @@ pub(crate) fn write(
 ) -> ExitCode {
     let view = match result {
         Ok(Outcome::Room(view)) => view,
-        Ok(Outcome::Group(view)) => return group(&view, mode),
+        Ok(Outcome::Group(view)) => return group(&view, mode, full),
         Err(error) => return super::mail_failure(&error, mode),
     };
     if mode == Mode::Json {
@@ -35,7 +35,7 @@ pub(crate) fn write(
     ))
 }
 
-fn group(view: &GroupView, mode: Mode) -> ExitCode {
+fn group(view: &GroupView, mode: Mode, full: bool) -> ExitCode {
     if mode == Mode::Json {
         return super::common::json::write_json(&serde_json::json!(view));
     }
@@ -44,10 +44,16 @@ fn group(view: &GroupView, mode: Mode) -> ExitCode {
         &mut io::stdout().lock(),
         view,
         terminal.width(),
+        full,
     ))
 }
 
-fn render_group(out: &mut impl Write, view: &GroupView, width: Option<usize>) -> io::Result<()> {
+fn render_group(
+    out: &mut impl Write,
+    view: &GroupView,
+    width: Option<usize>,
+    full: bool,
+) -> io::Result<()> {
     let mut line = |value: &str| {
         let display = display_line(value);
         if let Some(width) = width {
@@ -66,7 +72,7 @@ fn render_group(out: &mut impl Write, view: &GroupView, width: Option<usize>) ->
         let current = platoon.mode.map_or("unknown", |mode| mode.as_str());
         let requested = platoon
             .requested_mode
-            .map_or(String::new(), |m| format!(" → {}", m.as_str()));
+            .map_or(String::new(), |next| format!(" → {}", next.as_str()));
         let pending = platoon
             .seats
             .iter()
@@ -78,14 +84,16 @@ fn render_group(out: &mut impl Write, view: &GroupView, width: Option<usize>) ->
             platoon.id
         ))?;
     }
-    let count = |n: Option<usize>| n.map_or_else(|| "unavailable".to_owned(), |n| n.to_string());
+    let count = |total: Option<usize>| {
+        total.map_or_else(|| "unavailable".to_owned(), |value| value.to_string())
+    };
     line(&format!(
         "inbox {}  requests {}  watches {}",
         count(view.inbox.as_ref().map(Vec::len)),
         count(
             view.requests
                 .as_ref()
-                .map(|counts| counts.values().map(|(n, _)| n).sum())
+                .map(|counts| counts.values().map(|(total, _)| total).sum())
         ),
         count(view.watches_on),
     ))?;
@@ -106,6 +114,11 @@ fn render_group(out: &mut impl Write, view: &GroupView, width: Option<usize>) ->
                 "recent  #{}  {} → {}  {first}",
                 message.receipt, message.sender, message.recipient
             ))?;
+            if full {
+                for continuation in message.body.lines().skip(1) {
+                    line(&format!("        {continuation}"))?;
+                }
+            }
         }
     }
     for gap in &view.gaps {
