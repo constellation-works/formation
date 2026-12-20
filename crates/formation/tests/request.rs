@@ -4023,6 +4023,57 @@ fn v2_scoped_settlements_refuse_private_ungranted_captain_former_parent_and_bad_
         &open_bad,
         "unauthorized_session",
     );
+
+    let request_id = repair["id"].as_str().unwrap();
+    let reads: &[&[&str]] = &[
+        &["grant", "list"],
+        &[
+            "grant",
+            "check",
+            "--seat",
+            "0-colonel",
+            "--class",
+            "staffing",
+        ],
+        &["rule", "list"],
+        &["rule", "show", "missing"],
+        &["request", "list"],
+        &["request", "show", request_id],
+    ];
+    for session in [
+        "sess-unbound",
+        "sess-other-group",
+        "sess-orbit-lt",
+        "sess-orbit-sgt",
+    ] {
+        for command in reads {
+            env.refuse(Some(session), Some(group), command, "unauthorized_session");
+        }
+        env.refuse(
+            Some(session),
+            Some(group),
+            &["request", "carry", "--from", "g-other"],
+            "unauthorized_session",
+        );
+    }
+    for session in [None, Some("sess-0-colonel")] {
+        for command in [
+            &["grant", "list"][..],
+            &[
+                "grant",
+                "check",
+                "--seat",
+                "0-colonel",
+                "--class",
+                "staffing",
+            ],
+            &["rule", "list"],
+            &["request", "list"],
+            &["request", "show", request_id],
+        ] {
+            env.json(session, Some(group), command);
+        }
+    }
 }
 
 #[test]

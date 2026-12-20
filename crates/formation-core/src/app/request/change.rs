@@ -1117,6 +1117,12 @@ fn carry_group(
     let dest_seat = judged_seat(session.as_ref(), &home_group.caller, |id| {
         dest_snap.seats().by_session(id)
     })?;
+    if session.is_some() && dest_seat.is_none() {
+        return Err(Failure::UnauthorizedSession(
+            "session is not bound to an active seat in this group".to_owned(),
+        )
+        .into());
+    }
     let dest_claimant = keeper::Claimant::of(&home_group.caller, dest_seat.as_deref());
     keeper::require(&dest_snap, dest_claimant, CARRY, keeper::Disclose::Holder)?;
     drop(dest_home_snap);

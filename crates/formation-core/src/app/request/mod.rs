@@ -293,6 +293,14 @@ fn validate_group_reader(
     caller: &Caller,
 ) -> Result<(), Error> {
     let roster = super::grant::require_roster_group_snapshot(snapshot)?;
+    if let Caller::Session(session) = caller
+        && snapshot.seats().by_session(session)?.is_none()
+    {
+        return Err(rule::Failure::UnauthorizedSession(
+            "session is not bound to an active seat in this group".to_owned(),
+        )
+        .into());
+    }
     if let Caller::Explicit(name) = caller {
         if name == Rank::Private.as_str() {
             return Err(rule::Failure::PrivateNoSeat.into());

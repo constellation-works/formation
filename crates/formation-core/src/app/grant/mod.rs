@@ -1375,7 +1375,17 @@ fn validate_caller_group_snapshot(
                 ))
             }
         }
-        Caller::Session(_) | Caller::None | Caller::Admiral => Ok(()),
+        Caller::Session(session) => {
+            if snapshot.seats().by_session(session)?.is_some() {
+                Ok(())
+            } else {
+                Err(rule::refused(
+                    "unauthorized_session",
+                    "session is not bound to an active seat in this group",
+                ))
+            }
+        }
+        Caller::None | Caller::Admiral => Ok(()),
         Caller::Join { .. } => Err(Error::new(
             Kind::Internal,
             "missing_context",
