@@ -2,7 +2,7 @@
 title: Formation — Platoon command
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-19
+updated_date: 2026-12-20
 status: Draft
 feature: platoon-command
 doc_role: overview
@@ -48,6 +48,10 @@ those repositories consumes the colonel's attention.
 - A **company** gives several platoons one captain who can settle shared
   issues. A **squad** gives one feature or worktree to a sergeant and up to
   two temporary helpers.
+- One [Formation database](2_design.md#one-store-per-formation-home) holds
+  all groups in a home. The operator edits [duty.toml](2_design.md#duties-from-a-file).
+  Seats are database records. Each group keeps [durable evidence](2_design.md#durable-verification-artifacts)
+  in one artifact directory with the originating seat recorded on each item.
 
 ## 3. At a Glance
 
@@ -72,6 +76,7 @@ g-23  Army group · General
 | --- | --- | --- |
 | The first order and subsequent staffing | [Operating model](2_design.md#1-from-an-order-to-a-group) | Pending |
 | Changing execution or reporting lines | [Handoffs](2_design.md#3-changing-who-does-the-work) | Pending |
+| Closing a shift and briefing the next one | [Seats and handoff](2_design.md#seats-and-handoff) | Pending |
 | Commands, compatibility and checks | [CLI](2_design.md#5-command-surface) | Pending |
 | How to decide when to delegate | [Decisions](4_decisions.md) | Pending |
 
