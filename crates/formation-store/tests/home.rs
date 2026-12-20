@@ -2663,3 +2663,83 @@ fn indexed_session_routing_history_races_and_mid_transfer_failure_rollback()
     assert!(!home_dir.join("groups").exists());
     Ok(())
 }
+
+#[test]
+fn compat_room_refuses_absent_symlinked_and_loose_rooms_dir()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let seed_valid_room = |room_root: &Path| -> Result<(), Box<dyn std::error::Error>> {
+        let store = Store::create(room_root)?;
+        let session = SessionId::try_new("compat-sess-1")?;
+        store.write(|tx| {
+            tx.seats().bind("0-chief", Some(&session))?;
+            tx.messages()
+                .insert("0-chief", "admiral", "m-1", "Compat room note.", 400)
+        })?;
+        drop(store);
+        // Warm up WAL sidecars so strict compatibility reads need not recreate them.
+        let _ = Store::open(room_root)?.read()?;
+        Ok(())
+    };
+
+    // Absent <home>/rooms is room_not_found for both compatibility readers.
+    let home_dir = root.path().join("home");
+    let home = HomeStore::create(&home_dir)?;
+    assert!(!home_dir.join("rooms").exists());
+    let absent_room_err = home
+        .compat_room("legacy-shift")
+        .err()
+        .ok_or("absent rooms dir should fail compat_room")?;
+    assert_eq!(absent_room_err.kind(), Kind::NotFound);
+    assert_eq!(absent_room_err.code(), "room_not_found");
+    let absent_snap_err = home
+        .compat_room_snapshot("legacy-shift")
+        .err()
+        .ok_or("absent rooms dir should fail compat_room_snapshot")?;
+    assert_eq!(absent_snap_err.kind(), Kind::NotFound);
+    assert_eq!(absent_snap_err.code(), "room_not_found");
+
+    // A symlinked <home>/rooms refusing before opening a valid private room outside
+    // <home> proves the rooms link itself, not the target room, is refused.
+    let outside_rooms = root.path().join("outside-rooms");
+    let outside_room = outside_rooms.join("legacy-shift");
+    seed_valid_room(&outside_room)?;
+    let _ = Store::open(&outside_room)?.read()?;
+    symlink(&outside_rooms, home_dir.join("rooms"))?;
+    let symlinked_room_err = home
+        .compat_room("legacy-shift")
+        .err()
+        .ok_or("symlinked rooms dir should fail compat_room")?;
+    assert_eq!(symlinked_room_err.kind(), Kind::Refused);
+    assert_eq!(
+        home.compat_room_snapshot("legacy-shift")
+            .err()
+            .ok_or("symlinked rooms dir should fail compat_room_snapshot")?
+            .kind(),
+        Kind::Refused
+    );
+
+    // A 0755 <home>/rooms is refused even though the room inside is valid while the
+    // rooms directory stays private.
+    let loose_home_dir = root.path().join("loose-home");
+    let loose_home = HomeStore::create(&loose_home_dir)?;
+    let loose_rooms = loose_home_dir.join("rooms");
+    seed_valid_room(&loose_rooms.join("legacy-shift"))?;
+    assert!(loose_home.compat_room("legacy-shift").is_ok());
+    std::fs::set_permissions(&loose_rooms, std::fs::Permissions::from_mode(0o755))?;
+    let loose_room_err = loose_home
+        .compat_room("legacy-shift")
+        .err()
+        .ok_or("0755 rooms dir should fail compat_room")?;
+    assert_eq!(loose_room_err.kind(), Kind::Refused);
+    assert_eq!(
+        loose_home
+            .compat_room_snapshot("legacy-shift")
+            .err()
+            .ok_or("0755 rooms dir should fail compat_room_snapshot")?
+            .kind(),
+        Kind::Refused
+    );
+    std::fs::set_permissions(&loose_rooms, std::fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
