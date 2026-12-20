@@ -6406,11 +6406,12 @@ fn group_close_output() {
         ],
         b"",
     );
+    support::close_fence(&root, true, i64::MAX);
     let inventory = root.path().join("close.json");
     std::fs::write(
         &inventory,
         br#"{
-            "admission_fence": "verified stop",
+            "admission_fence": {"id":"close-fence", "owner":"external-owner"},
             "reconciled": true,
             "active_writers": [],
             "evidence": [],

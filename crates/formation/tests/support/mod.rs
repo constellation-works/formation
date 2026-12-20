@@ -757,3 +757,26 @@ fn open_terminal_fds() -> (std::os::fd::OwnedFd, std::os::fd::OwnedFd) {
     }
     (master, slave)
 }
+
+/// Install a read-only fence adapter fixture and seed its external observation.
+#[allow(dead_code, reason = "only group close fixtures use this adapter")]
+pub(crate) fn close_fence(root: &cw_testkit::TempRoot, active: bool, valid_until: i64) {
+    let bin = root.bin();
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = br#"#!/bin/sh
+[ "$1" = status ] && [ "$2" = --group ] && [ "$3" = g-23 ] &&
+[ "$4" = --revision ] && [ "$5" = 2 ] && [ "$6" = --fence ] &&
+[ "$7" = close-fence ] || exit 1
+cat "$HOME/fence-observation.json"
+"#;
+    write_executable(&bin.join("formation-close-fence"), script);
+    let observation = serde_json::json!({
+        "id": "close-fence", "owner": "external-owner", "group": "g-23",
+        "revision": 2, "active": active, "valid_until": valid_until, "active_writers": []
+    });
+    std::fs::write(
+        root.home().join("fence-observation.json"),
+        observation.to_string(),
+    )
+    .unwrap();
+}

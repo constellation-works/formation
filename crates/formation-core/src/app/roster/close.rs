@@ -1,5 +1,7 @@
 //! Verify group close against a suspended roster, a pinned inventory and durable evidence.
 
+mod fence;
+
 use cw_base::{Error, Kind};
 use formation_store::contract::duty::Action;
 use formation_store::contract::{
@@ -12,10 +14,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use super::{staffing, unit};
+use super::{HostPort, staffing, unit};
 use crate::app::{duty, redact};
 use crate::composition;
 use crate::runtime::Ctx;
+use fence::Fence;
 
 const MAX_INVENTORY_BYTES: u64 = 64 * 1024;
 
@@ -29,6 +32,8 @@ pub struct CloseRequest {
     pub inventory: String,
     /// Operator's explanation when closing with gaps.
     pub incomplete: Option<String>,
+    /// Read-only host port for the external admission fence.
+    pub host: Box<dyn HostPort>,
 }
 
 /// Final archive identity and its close evidence.
@@ -48,7 +53,7 @@ pub struct ClosedGroup {
 #[serde(deny_unknown_fields)]
 struct Inventory {
     /// Fence named by the external work owner for this group.
-    admission_fence: String,
+    admission_fence: Fence,
     /// True only after verifying the group's claim, worktree and candidate inventory.
     reconciled: bool,
     /// External owners still writing. A successor cannot waive an active writer.
@@ -77,8 +82,23 @@ struct Acceptance {
     item: String,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct Gap {
+    id: String,
+    message: String,
+}
+
+impl Gap {
+    fn new(id: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            message: message.into(),
+        }
+    }
+}
+
 struct Review {
-    gaps: Vec<String>,
+    gaps: Vec<Gap>,
     evidence: Vec<ArtifactRecord>,
 }
 
@@ -147,9 +167,6 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
         .map_err(|_| refusal("inventory artifact does not have the documented JSON fields"))?;
     let successors = validate_inventory(&inventory)?;
     let mut gaps = initial.gaps.clone();
-    if !inventory.outstanding.is_empty() {
-        gaps.push("external work remains with accepting successors".into());
-    }
     let checked = verify_evidence(
         &store,
         access,
@@ -158,7 +175,23 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
         &initial,
         &mut gaps,
     )?;
-    let reason = close_reason(ctx, request.incomplete.as_deref(), &gaps, &successors)?;
+    for handoff in &inventory.outstanding {
+        if !gaps.iter().any(|gap| gap.id == handoff.item) {
+            gaps.push(Gap::new(&handoff.item, "external work remains"));
+        }
+    }
+    let reason = close_reason(
+        ctx,
+        request.incomplete.as_deref(),
+        &gaps,
+        &inventory.outstanding,
+    )?;
+    let fence_until = inventory.admission_fence.verify(
+        request.host.as_ref(),
+        id.as_str(),
+        request.revision,
+        (ctx.clock)().unix_timestamp(),
+    )?;
 
     let mut evidence = vec![request.inventory];
     evidence.extend(
@@ -190,7 +223,12 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
                 return Err(refusal("evidence changed during verification"));
             }
         }
-        tx.groups().close(
+        if (ctx.clock)().unix_timestamp() >= fence_until {
+            return Err(refusal(
+                "external fence expired before the archive could commit",
+            ));
+        }
+        let archived = tx.groups().close(
             &id,
             &CloseGroup {
                 expected_revision: request.revision,
@@ -202,7 +240,13 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
                 affected_ids: &group.seats().all_names()?,
                 evidence_refs: &evidence,
             },
-        )
+        )?;
+        if (ctx.clock)().unix_timestamp() >= fence_until {
+            return Err(refusal(
+                "external fence expired before the archive could commit",
+            ));
+        }
+        Ok(archived)
     });
     let record = match result {
         Ok(record) => record,
@@ -344,21 +388,34 @@ fn local_review(group: &GroupSnapshot<'_>, actor: &str, now: i64) -> Result<Revi
         .iter()
         .any(|watch| watch.state == WatchState::On)
     {
-        review.gaps.push("enabled watches remain".into());
+        review
+            .gaps
+            .push(Gap::new("watches", "enabled watches remain"));
     }
     for request in group.requests().list()? {
         if matches!(request.state, RequestState::Open { .. }) {
-            review.gaps.push(format!("open request {}", request.id));
+            review
+                .gaps
+                .push(Gap::new(format!("request/{}", request.id), "open request"));
         }
     }
-    if group
-        .unit_privates(None)?
-        .iter()
-        .any(|helper| helper.status == PrivateStatus::Active)
-    {
-        review
-            .gaps
-            .push("private helper results remain unreconciled".into());
+    for helper in group.unit_privates(None)? {
+        if helper.status == PrivateStatus::Active {
+            review.gaps.push(Gap::new(
+                format!("helper/{}", helper.private_id),
+                "private helper results remain unreconciled",
+            ));
+        }
+    }
+    for unit in group.units()? {
+        if let Some(raw) = group.mode_checkpoint(&unit.unit_id)?
+            && unit::mode::pending(&raw)?
+        {
+            review.gaps.push(Gap::new(
+                format!("mode/{}", unit.unit_id),
+                "pending platoon mode handoff",
+            ));
+        }
     }
     duty_evidence(group, &seats, &mut review)?;
     Ok(review)
@@ -370,7 +427,9 @@ fn duty_evidence(
     review: &mut Review,
 ) -> Result<(), Error> {
     let Some(pin) = group.pinned_duty()? else {
-        review.gaps.push("pinned duties unavailable".into());
+        review
+            .gaps
+            .push(Gap::new("duty-pin", "pinned duties unavailable"));
         return Ok(());
     };
     if duty::digest(pin.text.as_bytes()) != pin.digest {
@@ -419,9 +478,9 @@ fn duty_evidence(
             {
                 review.evidence.push(record);
             } else {
-                review.gaps.push(format!(
-                    "{} {phase} duty lacks current verified evidence",
-                    seat.name
+                review.gaps.push(Gap::new(
+                    format!("duty/{}/{phase}", seat.name),
+                    format!("{} {phase} duty lacks current verified evidence", seat.name),
                 ));
             }
         }
@@ -430,7 +489,7 @@ fn duty_evidence(
 }
 
 fn validate_inventory(inventory: &Inventory) -> Result<Vec<String>, Error> {
-    if inventory.admission_fence.trim().is_empty() || !inventory.reconciled {
+    if !inventory.reconciled {
         return Err(refusal(
             "inventory must name the admission fence and certify reconciliation",
         ));
@@ -441,7 +500,8 @@ fn validate_inventory(inventory: &Inventory) -> Result<Vec<String>, Error> {
     let mut items = BTreeSet::new();
     let mut successors = BTreeSet::new();
     for handoff in &inventory.outstanding {
-        if !bounded_identifier(&handoff.item)
+        if handoff.item.split('/').count() > 3
+            || !handoff.item.split('/').all(bounded_identifier)
             || !items.insert(&handoff.item)
             || !bounded_identifier(&handoff.successor)
             || handoff.next_action.trim().is_empty()
@@ -461,7 +521,7 @@ fn verify_evidence(
     inventory: &Inventory,
     inventory_record: &ArtifactRecord,
     review: &Review,
-    gaps: &mut Vec<String>,
+    gaps: &mut Vec<Gap>,
 ) -> Result<Vec<ArtifactRecord>, Error> {
     let mut verified = Vec::new();
     let mut seen = BTreeSet::new();
@@ -473,9 +533,10 @@ fn verify_evidence(
             Ok(result) if result.record == *record && result.verified_sha256.is_some() => {
                 verified.push(result.record);
             }
-            _ => {
-                gaps.push("required duty evidence is unavailable or failed integrity checks".into())
-            }
+            _ => gaps.push(Gap::new(
+                format!("evidence/{}/{}", record.group_id, record.artifact_id),
+                "required duty evidence is unavailable or failed integrity checks",
+            )),
         }
     }
     for handoff in &inventory.outstanding {
@@ -506,9 +567,10 @@ fn verify_evidence(
             {
                 verified.push(result.record);
             } else {
-                gaps.push(
-                    "required inventory evidence is unavailable or failed integrity checks".into(),
-                );
+                gaps.push(Gap::new(
+                    format!("evidence/{group_id}/{key}"),
+                    "required inventory evidence is unavailable or failed integrity checks",
+                ));
             }
         }
     }
@@ -527,26 +589,36 @@ fn reference(raw: &str) -> Result<(formation_store::GroupId, ArtifactId), Error>
 fn close_reason(
     ctx: &Ctx<'_>,
     incomplete: Option<&str>,
-    gaps: &[String],
-    successors: &[String],
+    gaps: &[Gap],
+    handoffs: &[Handoff],
 ) -> Result<String, Error> {
+    let describe = |gap: &Gap| format!("{} ({})", gap.id, gap.message);
     if let Some(reason) = incomplete {
-        if reason.trim().is_empty() || reason.len() > 2048 || successors.is_empty() {
+        if reason.trim().is_empty() || reason.len() > 2048 || handoffs.is_empty() {
             return Err(refusal(
                 "incomplete close requires a reason and named accepting successors",
             ));
         }
-        let detail = gaps.join("; ");
+        let unresolved = gaps
+            .iter()
+            .filter(|gap| !handoffs.iter().any(|handoff| handoff.item == gap.id))
+            .map(describe)
+            .collect::<Vec<_>>();
+        if !unresolved.is_empty() {
+            return Err(refusal(&format!(
+                "missing successor acceptance for {}",
+                unresolved.join(", "),
+            )));
+        }
+        let detail = gaps.iter().map(describe).collect::<Vec<_>>().join("; ");
         return Ok(redact::persisted(
             ctx.env,
             &format!("{reason}. Recorded gaps: {detail}"),
         ));
     }
     if !gaps.is_empty() {
-        return Err(refusal(&format!(
-            "verified close is blocked: {}",
-            gaps.join("; ")
-        )));
+        let detail = gaps.iter().map(describe).collect::<Vec<_>>().join("; ");
+        return Err(refusal(&format!("verified close is blocked: {detail}")));
     }
     Ok("verified close".into())
 }

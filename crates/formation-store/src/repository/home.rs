@@ -211,6 +211,7 @@ pub struct GroupSnapshot<'a> {
     has_pickup: bool,
     has_pickup_replace: bool,
     has_unit: bool,
+    has_mode: bool,
 }
 
 impl<'a> GroupSnapshot<'a> {
@@ -227,6 +228,7 @@ impl<'a> GroupSnapshot<'a> {
             has_pickup: sqlite::has_home_pickup(version),
             has_pickup_replace: sqlite::has_home_pickup_replace(version),
             has_unit: sqlite::has_home_unit(version),
+            has_mode: sqlite::has_home_mode(version),
         }
     }
 
@@ -265,6 +267,14 @@ impl<'a> GroupSnapshot<'a> {
             return Ok(Vec::new());
         }
         load_history_for(self.conn, &self.record.id, after_revision, Some(limit))
+    }
+
+    /// Latest stored mode handoff for a unit, when the schema supports it.
+    pub fn mode_checkpoint(&self, unit: &str) -> Result<Option<String>, Error> {
+        if !self.has_mode {
+            return Ok(None);
+        }
+        load_mode_checkpoint(self.conn, self.group_id(), unit)
     }
 
     /// First successful join recorded in this group's audit log, if available.
@@ -726,14 +736,7 @@ impl GroupTx<'_> {
 
     /// Read the most recent mode handoff inside this transaction.
     pub fn mode_checkpoint(&self, unit: &str) -> Result<Option<String>, Error> {
-        self.conn
-            .query_row(
-                "SELECT checkpoint FROM group_mode WHERE group_id=?1 AND unit_id=?2 ORDER BY revision DESC LIMIT 1",
-                params![self.record.id.as_str(), unit],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(error::sql)
+        load_mode_checkpoint(self.conn, self.group_id(), unit)
     }
 
     /// Append the checkpoint alongside group history and any resulting plan change.
@@ -1269,6 +1272,21 @@ impl HomeGroupMut<'_> {
             ..existing
         })
     }
+}
+
+fn load_mode_checkpoint(
+    conn: &Connection,
+    group: &GroupId,
+    unit: &str,
+) -> Result<Option<String>, Error> {
+    conn.query_row(
+        "SELECT checkpoint FROM group_mode WHERE group_id=?1 AND unit_id=?2
+         ORDER BY revision DESC LIMIT 1",
+        params![group.as_str(), unit],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(error::sql)
 }
 
 struct RawAttemptRow {

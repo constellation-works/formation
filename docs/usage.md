@@ -112,7 +112,7 @@ closure, the inventory has this shape:
 
 ```json
 {
-  "admission_fence": "external owner receipt for stopping new work",
+  "admission_fence": {"id": "close-fence", "owner": "external-owner"},
   "reconciled": true,
   "active_writers": [],
   "evidence": ["g-23/art-<id>"],
@@ -120,16 +120,24 @@ closure, the inventory has this shape:
 }
 ```
 
+The external owner must already have established the fence. Formation calls a separately
+installed `formation-close-fence status --group <id> --revision <n> --fence <id>` adapter
+with the supervised host environment. The adapter reads the external owner's current
+lease and returns a JSON object containing `id`, `owner`, `group`, `revision`, `active`,
+`active_writers` and `valid_until` (Unix seconds). An active lease guarantees that the
+external owner keeps admission fenced until that time. A missing adapter, mismatched
+owner, expired lease or any live writer refuses both close outcomes.
+
 Use immutable `GROUP/ARTIFACT` references for required evidence. A close refuses live writers,
 pending host starts, wake reservations and live leases. For a verified close, every required
 starting and closing duty must have current independently verified evidence, and watches,
-requests and private helper results must be reconciled. A waiver remains in history and does
+requests, private helper results and pending mode handoffs must be reconciled. A waiver remains in history and does
 not count as verification. Scratch can be removed after its evidence verifies in the artifact
 store.
 
 Run `formation --cli-version 2 group close <id> --revision <n> --inventory <artifact> --confirm`
 to commit one archive. For acknowledged gaps, add `--incomplete <reason>`. Each outstanding item
-then supplies `item`, `successor`, `next_action` and `acceptance` in the inventory. The acceptance
+uses the exact gap ID printed by verified close and supplies `item`, `successor`, `next_action` and `acceptance` in the inventory. The acceptance
 references a saved JSON artifact authored by the named successor with `group`, `revision` and
 `item` matching the work they are accepting. The archive preserves gaps and durable references.
 An identical retry returns the same archive, and `roster close` remains the legacy room command.

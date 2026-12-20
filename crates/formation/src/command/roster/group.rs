@@ -362,6 +362,7 @@ pub(crate) fn run(
                     revision: args.revision,
                     inventory: args.inventory,
                     incomplete: args.incomplete,
+                    host: Box::new(Host::new(host_env)),
                 }),
                 mode,
             )

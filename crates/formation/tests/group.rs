@@ -6334,7 +6334,7 @@ fn group_close_checks_authority_leases_and_durable_evidence_before_a_retryable_a
     home.join("orbit-lt", LIEUTENANT);
     let report = save_close_fixture(&home, "result", OPENING, 1, b"reviewed output");
     let receipt = json!({
-        "admission_fence": "external owner fenced assignments",
+        "admission_fence": {"id":"close-fence", "owner":"external-owner"},
         "reconciled": true,
         "active_writers": [],
         "evidence": [format!("g-23/{}", report["artifact_id"].as_str().unwrap())],
@@ -6414,6 +6414,13 @@ fn group_close_checks_authority_leases_and_durable_evidence_before_a_retryable_a
     std::fs::rename(&saved, &retained).unwrap();
     home.refused_as(Some(OPENING), &close, b"", "group_close_refused");
     std::fs::rename(&retained, &saved).unwrap();
+    // A close inventory is not itself proof of a live fence.
+    home.refused_as(Some(OPENING), &close, b"", "group_close_refused");
+    support::close_fence(&home.root, true, 1);
+    home.refused_as(Some(OPENING), &close, b"", "group_close_refused");
+    support::close_fence(&home.root, false, i64::MAX);
+    home.refused_as(Some(OPENING), &close, b"", "group_close_refused");
+    support::close_fence(&home.root, true, i64::MAX);
     let archived = home.ok_as(Some(OPENING), &close, b"");
     assert_eq!(archived["revision"], 3);
     assert_eq!(archived["closure"]["kind"], "verified");
@@ -6462,9 +6469,11 @@ fn save_close_fixture(
 #[test]
 fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
     let home = Home::new();
+    home.write_duty(b"[duty.global]\n[duty.lieutenant]\nclosing=\"Finish the report\"\n");
     home.open("incomplete-fixture", PLAN);
     home.join("0-colonel", OPENING);
     home.join("orbit-lt", LIEUTENANT);
+    support::close_fence(&home.root, true, i64::MAX);
     let store = HomeStore::open(&home.path()).unwrap();
     let id = GroupId::try_new("g-23").unwrap();
     let snap = store.read().unwrap();
@@ -6510,25 +6519,27 @@ fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
         b"",
     );
     let mut inventory = json!({
-        "admission_fence": "externally fenced",
+        "admission_fence": {"id":"close-fence", "owner":"external-owner"},
         "reconciled": true,
         "active_writers": [],
         "evidence": [],
         "outstanding": [],
     });
-    let acceptance = |session: &str, name: &str| {
+    let acceptance = |session: &str, name: &str, item: &str| {
         let saved = save_close_fixture(
             &home,
             name,
             session,
             2,
-            br#"{"group":"g-23","revision":2,"item":"orbit-work"}"#,
+            json!({"group":"g-23","revision":2,"item":item})
+                .to_string()
+                .as_bytes(),
         );
         format!("g-23/{}", saved["artifact_id"].as_str().unwrap())
     };
-    let mut capture = |name: &str, reference: String| {
+    let mut capture = |name: &str, reference: String, item: &str| {
         inventory["outstanding"] = json!([{
-            "item": "orbit-work", "successor": "orbit-lt", "next_action": "Verify candidate",
+            "item": item, "successor": "orbit-lt", "next_action": "Verify candidate",
             "acceptance": reference,
         }]);
         let saved = save_close_fixture(
@@ -6540,8 +6551,22 @@ fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
         );
         saved["artifact_id"].as_str().unwrap().to_owned()
     };
-    let wrong = capture("wrong-inventory", acceptance(OPENING, "wrong-author"));
-    let key = capture("handoff-inventory", acceptance(LIEUTENANT, "right-author"));
+    let duty = "duty/orbit-lt/closing";
+    let wrong = capture(
+        "wrong-inventory",
+        acceptance(OPENING, "wrong-author", duty),
+        duty,
+    );
+    let unrelated = capture(
+        "unrelated-inventory",
+        acceptance(LIEUTENANT, "unrelated-acceptance", "orbit-work"),
+        "orbit-work",
+    );
+    let key = capture(
+        "handoff-inventory",
+        acceptance(LIEUTENANT, "right-author", duty),
+        duty,
+    );
     let args = |id| {
         [
             "group",
@@ -6558,6 +6583,17 @@ fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
     let mut incomplete = args(&wrong).to_vec();
     incomplete.extend(["--incomplete", "Duty audit pending"]);
     home.refused_as(Some(OPENING), &incomplete, b"", "group_close_refused");
+    let mut missing = args(&unrelated).to_vec();
+    missing.extend(["--incomplete", "Wrong item"]);
+    let refusal = home.run_as(Some(OPENING), &missing, b"");
+    assert!(!refusal.status.success());
+    let error: Value = serde_json::from_slice(&refusal.stderr).unwrap();
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("missing successor acceptance")
+    );
     home.refused_as(Some(OPENING), &args(&key), b"", "group_close_refused");
     let mut incomplete = args(&key).to_vec();
     incomplete.extend(["--incomplete", "Duty audit pending"]);
@@ -6580,4 +6616,63 @@ fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
         formation_store::contract::duty::Action::Waive
     );
     assert_eq!(group.pinned_duty().unwrap().unwrap().digest, digest);
+}
+
+#[test]
+fn verified_group_close_reports_pending_mode_handoffs_as_gaps() {
+    let home = Home::new();
+    home.write_duty(b"[duty.global]\n");
+    home.open("pending-mode-fixture", PLAN);
+    home.join("0-colonel", OPENING);
+    let pending = home.ok_as(
+        Some(OPENING),
+        &[
+            "unit", "update", "orbit", "--mode", "defend", "--group", "g-23", "--json",
+        ],
+        b"",
+    );
+    assert!(pending["accepted_by"].is_null());
+    home.ok(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--suspend",
+            "--revision",
+            "2",
+            "--json",
+        ],
+        b"",
+    );
+    let inventory = json!({
+        "admission_fence": {"id":"close-fence", "owner":"external-owner"},
+        "reconciled": true, "active_writers": [], "evidence": [], "outstanding": []
+    });
+    let receipt = save_close_fixture(
+        &home,
+        "pending-mode-inventory",
+        OPENING,
+        3,
+        inventory.to_string().as_bytes(),
+    );
+    let key = receipt["artifact_id"].as_str().unwrap();
+    let refusal = home.run_as(
+        Some(OPENING),
+        &[
+            "group",
+            "close",
+            "g-23",
+            "--revision",
+            "3",
+            "--inventory",
+            key,
+            "--confirm",
+            "--json",
+        ],
+        b"",
+    );
+    assert!(!refusal.status.success());
+    let error: Value = serde_json::from_slice(&refusal.stderr).unwrap();
+    assert!(error["error"].as_str().unwrap().contains("mode/orbit"));
+    assert_eq!(home.show("g-23")["status"], "suspended");
 }
