@@ -42,6 +42,26 @@ pub(crate) enum Failure {
     ScaffoldRefused(PathBuf, &'static str),
     #[error("request timestamp is outside the supported storage range")]
     RequestTimestamp(#[source] std::num::TryFromIntError),
+    #[error("group {0} uses a versioned format; legacy room writes are refused")]
+    LegacyWriteFenced(String),
+    #[error("cannot initialize a versioned group inside an existing legacy room")]
+    LegacyRoomConversionRefused,
+    #[error("group format version {found} is not supported by this build (expected {supported})")]
+    UnsupportedGroupFormat { found: u32, supported: u32 },
+    #[error("no versioned group is initialized in this store")]
+    GroupNotFound,
+    #[error("group identity conflict: {0}")]
+    GroupIdentityConflict(&'static str),
+    #[error("stale group revision: expected {expected}, current is {actual}")]
+    StaleGroupRevision { expected: u64, actual: u64 },
+    #[error("invalid group state transition: {0}")]
+    GroupState(&'static str),
+    #[error("invalid group input: {0}")]
+    InvalidGroupInput(&'static str),
+    #[error("cannot encode group record: {0}")]
+    GroupEncode(#[source] serde_json::Error),
+    #[error("corrupt group store: {0}")]
+    GroupCorrupt(String),
 }
 
 impl From<Failure> for Error {
@@ -62,6 +82,20 @@ impl From<Failure> for Error {
             Failure::RequestTimestamp(_) => (Kind::Internal, "request_timestamp"),
             Failure::Scaffold(source) => (source.kind(), "init_file"),
             Failure::ScaffoldRefused(..) => (Kind::Refused, "init_conflict"),
+            Failure::LegacyWriteFenced(_) => (Kind::Refused, "legacy_write_fenced"),
+            Failure::LegacyRoomConversionRefused => {
+                (Kind::Refused, "legacy_room_conversion_refused")
+            }
+            Failure::UnsupportedGroupFormat { .. } => {
+                (Kind::Incompatible, "unsupported_group_format")
+            }
+            Failure::GroupNotFound => (Kind::NotFound, "group_not_found"),
+            Failure::GroupIdentityConflict(_) => (Kind::Refused, "group_identity_conflict"),
+            Failure::StaleGroupRevision { .. } => (Kind::Refused, "stale_group_revision"),
+            Failure::GroupState(_) => (Kind::Refused, "group_state"),
+            Failure::InvalidGroupInput(_) => (Kind::Usage, "invalid_group_input"),
+            Failure::GroupEncode(_) => (Kind::Internal, "group_encode"),
+            Failure::GroupCorrupt(_) => (Kind::Corrupt, "group_corrupt"),
         };
         Self::new(kind, code, error)
     }
@@ -77,4 +111,8 @@ pub(crate) fn rule_encode(error: serde_json::Error) -> Error {
 
 pub(crate) fn procedure_state(message: &'static str) -> Error {
     Failure::ProcedureState(message).into()
+}
+
+pub(crate) fn group_encode(error: serde_json::Error) -> Error {
+    Failure::GroupEncode(error).into()
 }
