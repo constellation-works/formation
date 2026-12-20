@@ -6,6 +6,7 @@ mod card;
 mod duty;
 mod grant;
 mod group;
+mod handoff;
 mod home;
 mod message;
 mod procedure;
@@ -83,6 +84,8 @@ pub(crate) const HOME_MODE_SCHEMA_VERSION: u32 = 12;
 
 pub(crate) const HOME_IMPORT_SCHEMA_VERSION: u32 = 13;
 
+pub(crate) const HOME_HANDOFF_SCHEMA_VERSION: u32 = 14;
+
 pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[
     home::CREATE,
     home::COORDINATION,
@@ -97,6 +100,7 @@ pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[
     duty::CREATE,
     home::MODE,
     home::IMPORT,
+    handoff::CREATE,
 ];
 
 pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[
