@@ -65,30 +65,57 @@ gh run list -R "$repo" --branch "$base" --limit 40 \
 
 # Pull requests: a check that failed on the current head and has stayed failed for the
 # grace period. A delivery run's own re-run settles a flake within minutes; one that is
-# still red after that waits for the sergeant. Only the newest rollup result per check
-# name/context counts, so a completed re-run can supersede an earlier failure. A new push
-# changes the fingerprint.
+# still red after that waits for the sergeant. Only the newest rollup result per logical
+# check counts (keeping producer kind, workflow, CheckRun URL origin and raw name/context
+# separate from display text), so a completed re-run can supersede an earlier failure
+# without letting an independent check hide it. A new push changes the fingerprint.
 # A conflict with the base is listed at once: nothing clears it by waiting. `mergeable`
 # is UNKNOWN while the forge is still computing it, and that is not a conflict.
 gh pr list -R "$repo" --state open --limit 100 \
   --json number,headRefOid,baseRefName,mergeable,statusCheckRollup |
   jq -r --arg repo "$repo" --argjson grace_seconds "$grace_seconds" '
     def clean: gsub("[\u0000-\u001f\u007f-\u009f\u2028\u2029]"; " ");
+    def url_origin:
+      if type == "string" and test("^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]+")
+      then (match("^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]+").string | ascii_downcase)
+      else "" end;
+    def is_failure:
+      . as $c | ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"] | index($c) != null;
+    def check_identity:
+      (.__typename // "" | if . == "" then null else . end) as $typename
+      | if $typename == "StatusContext" then
+          { kind: "StatusContext", workflow: "", origin: "", raw: (.context // .name // "") }
+        elif $typename == "CheckRun" then
+          { kind: "CheckRun",
+            workflow: (.workflowName // ""),
+            origin: (.detailsUrl | url_origin),
+            raw: (.name // .context // "") }
+        elif .name != null then
+          { kind: "CheckRun",
+            workflow: (.workflowName // ""),
+            origin: (.detailsUrl | url_origin),
+            raw: .name }
+        elif .context != null then
+          { kind: "StatusContext", workflow: "", origin: "", raw: .context }
+        else
+          { kind: ($typename // "unknown"),
+            workflow: (.workflowName // ""),
+            origin: (.detailsUrl | url_origin),
+            raw: (.name // .context // "") }
+        end;
     .[]
     | { n: .number, h: .headRefOid[0:9], b: (.baseRefName | clean), m: .mergeable,
         f: ([ .statusCheckRollup[]?
-             | { check: (.name // .context | clean),
+             | check_identity as $id
+             | { key: [$id.kind, $id.workflow, $id.origin, $id.raw],
+                 check: ($id.raw | clean),
                  result: (.conclusion // .state),
                  timestamp: (((.completedAt // "") | if . == "" then null else . end) // .createdAt // ""
                              | if . == "" then 0 else fromdateiso8601 end) }
            ]
-           | sort_by(.check) | group_by(.check)
-           | map(max_by([.timestamp,
-                        (if (.result as $c
-                             | ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"] | index($c))
-                         then 1 else 0 end)])
-                | select(.result as $c
-                         | ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"] | index($c))
+           | sort_by(.key) | group_by(.key)
+           | map(max_by([.timestamp, (if (.result | is_failure) then 1 else 0 end)])
+                | select(.result | is_failure)
                 | select(.timestamp < (now - $grace_seconds))
                 | .check)) }
     | ( select(.f | length > 0)

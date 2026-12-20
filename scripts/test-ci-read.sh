@@ -112,6 +112,62 @@ fi
 # Conflicts are immediate and independent of check rollup results.
 CI_READ_RUNS='[]'
 CI_READ_WORKFLOWS='{"total_count":0,"workflows":[]}'
+# Independent producers sharing a label must not hide each other's unresolved failures;
+# retries for the same logical check must still supersede, and raw identity must stay
+# separate from control-character display cleanup.
+CI_READ_FIXTURE=$(jq -cn '
+  (now - 120 | todateiso8601) as $recent
+  | (now - 1200 | todateiso8601) as $old
+  | [
+      {number: 4, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+       statusCheckRollup: [
+         {__typename: "CheckRun", name: "verify", conclusion: "FAILURE", completedAt: $old},
+         {__typename: "StatusContext", context: "verify", state: "SUCCESS", createdAt: $recent}
+       ]},
+      {number: 5, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+       statusCheckRollup: [
+         {name: "verify", conclusion: "FAILURE", completedAt: $old},
+         {context: "verify", state: "SUCCESS", createdAt: $recent}
+       ]},
+      {number: 6, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+       statusCheckRollup: [
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", conclusion: "FAILURE", completedAt: $old},
+         {__typename: "CheckRun", name: "verify", workflowName: "Nightly", conclusion: "SUCCESS", completedAt: $recent}
+       ]},
+      {number: 7, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+       statusCheckRollup: [
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", conclusion: "FAILURE", completedAt: $old},
+         {__typename: "CheckRun", name: "verify", workflowName: "CI", conclusion: "SUCCESS", completedAt: $recent}
+       ]},
+      {number: 8, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+       statusCheckRollup: [
+         {__typename: "CheckRun", name: "verify", detailsUrl: "https://ci-a.example/runs/1", conclusion: "FAILURE", completedAt: $old},
+         {__typename: "CheckRun", name: "verify", detailsUrl: "https://ci-b.example/runs/2", conclusion: "SUCCESS", completedAt: $recent},
+         {__typename: "CheckRun", name: "flaky", detailsUrl: "https://ci-a.example/runs/1", conclusion: "FAILURE", completedAt: $old},
+         {__typename: "CheckRun", name: "flaky", detailsUrl: "https://CI-A.example/runs/2", conclusion: "SUCCESS", completedAt: $recent}
+       ]},
+      {number: 9, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+       statusCheckRollup: [
+         {__typename: "CheckRun", name: "verify\tjob", conclusion: "FAILURE", completedAt: $old},
+         {__typename: "CheckRun", name: "verify\njob", conclusion: "SUCCESS", completedAt: $recent}
+       ]},
+      {number: 10, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+       statusCheckRollup: [
+         {__typename: "StatusContext", context: "deploy", targetUrl: "https://node1.example/1", state: "FAILURE", createdAt: $old},
+         {__typename: "StatusContext", context: "deploy", targetUrl: "https://node2.example/2", state: "SUCCESS", createdAt: $recent}
+       ]},
+      {number: 11, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+       statusCheckRollup: [
+         {__typename: "StatusContext", context: "verify", state: "FAILURE", createdAt: $old},
+         {__typename: "CheckRun", name: "verify", conclusion: "SUCCESS", completedAt: $recent}
+       ]}
+    ]')
+identity_output=$(bash "$reader" example/repo main)
+expected=$'pr:4:abcdef012\tci_red | medium | PR #4 | verify failed at abcdef012 | gh pr checks 4 -R example/repo\npr:5:abcdef012\tci_red | medium | PR #5 | verify failed at abcdef012 | gh pr checks 5 -R example/repo\npr:6:abcdef012\tci_red | medium | PR #6 | verify failed at abcdef012 | gh pr checks 6 -R example/repo\npr:8:abcdef012\tci_red | medium | PR #8 | verify failed at abcdef012 | gh pr checks 8 -R example/repo\npr:9:abcdef012\tci_red | medium | PR #9 | verify job failed at abcdef012 | gh pr checks 9 -R example/repo\npr:11:abcdef012\tci_red | medium | PR #11 | verify failed at abcdef012 | gh pr checks 11 -R example/repo'
+if [[ "$identity_output" != "$expected" ]]; then
+  printf 'check identity: expected %q, got %q\n' "$expected" "$identity_output" >&2
+  exit 1
+fi
 CI_READ_FIXTURE='[{"number":3,"headRefOid":"fedcba987654","baseRefName":"main","mergeable":"CONFLICTING","statusCheckRollup":[]}]'
 conflict_output=$(bash "$reader" example/repo main)
 expected=$'conflict:3:fedcba987\tpr_conflict | medium | PR #3 | conflicts with main at fedcba987 | gh pr view 3 -R example/repo --json mergeable,headRefName,baseRefName'
@@ -128,4 +184,4 @@ if [[ "$status" -eq 0 || -n "$malformed_output" || ! -s "$scratch/stderr" ]]; th
     "$status" "$malformed_output" >&2
   exit 1
 fi
-printf '%s\n' 'ci-read grace, supersession, conflict, malformed-output, repository, active-workflow and control-character regressions passed'
+printf '%s\n' 'ci-read grace, supersession, identity, conflict, malformed-output, repository, active-workflow and control-character regressions passed'
