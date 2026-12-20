@@ -70,7 +70,7 @@ pub trait HostPort {
 pub struct StartRequest {
     /// Target group ID.
     pub group: String,
-    /// Seats to start, in any order; empty selects every planned seat.
+    /// Seats to start, in any order; empty selects every non-retired planned seat.
     pub seats: Vec<String>,
     /// Occupant generation to replace, with exactly one seat named.
     pub replace: Option<u64>,
@@ -516,10 +516,17 @@ impl Run<'_> {
         }
         let mut report = self.report(seat, PickupOutcome::Uncertain, start.as_ref(), bound);
         report.reason = Some(START_IN_FLIGHT.to_owned());
-        report.action = Some(format!(
-            "{error}; rerun `formation --cli-version 2 group start {} --seat {}` once it finishes",
+        let command = format!(
+            "formation --cli-version 2 group start {} --seat {}",
             self.id, seat.name
-        ));
+        );
+        report.action = Some(if replacing {
+            format!(
+                "{error}; once it finishes, recheck the occupant generation and retry the handoff with `{command} --replace --generation <n>` using that generation"
+            )
+        } else {
+            format!("{error}; rerun `{command}` once it finishes")
+        });
         Ok(report)
     }
 
@@ -1226,6 +1233,14 @@ impl Run<'_> {
                 "answered a rename without confirming it".to_owned(),
             ),
         };
+        // Only an acknowledgement refers to the title sent before the host call.
+        let current;
+        let title = if state == TitleState::Unavailable {
+            current = self.title(seat)?;
+            current.as_str()
+        } else {
+            title
+        };
         let first_notice = match authority {
             Some(authority) => self.write_admitted(authority, |tx| {
                 tx.record_title(&seat.name, generation, title, state, self.now())
@@ -1365,14 +1380,6 @@ pub(super) fn start(ctx: &Ctx<'_>, request: StartRequest) -> Result<StartReport,
             .map(|seat| seat.name)
             .collect();
         let mut targets = select(&checked, &request.seats)?;
-        if !request.seats.is_empty()
-            && let Some(seat) = targets.iter().find(|seat| retired.contains(&seat.name))
-        {
-            return Err(seat_retired(&id, &seat.name));
-        }
-        if request.replace.is_none() {
-            targets.retain(|seat| !retired.contains(&seat.name));
-        }
         let authority = match request.replace {
             Some(generation) => Authority::Replace {
                 seat: &targets[0].name,
@@ -1387,6 +1394,14 @@ pub(super) fn start(ctx: &Ctx<'_>, request: StartRequest) -> Result<StartReport,
             &colonel,
             authority,
         )?;
+        if !request.seats.is_empty()
+            && let Some(seat) = targets.iter().find(|seat| retired.contains(&seat.name))
+        {
+            return Err(seat_retired(&id, &seat.name));
+        }
+        if request.replace.is_none() {
+            targets.retain(|seat| !retired.contains(&seat.name));
+        }
         for target in &mut targets {
             *target = overlay_roster(&id, target, roster_seats.get(&target.name))?;
         }

@@ -231,7 +231,8 @@ struct Start {
     /// Group ID.
     #[arg(value_name = "GROUP")]
     group_pos: Option<String>,
-    /// Start only this seat; repeat for more. Defaults to every planned seat.
+    /// Start only this seat; repeat for more. Defaults to all non-retired planned seats.
+    /// After admission, selecting a retired planned seat returns seat_retired.
     #[arg(long = "seat", value_name = "SEAT")]
     seats: Vec<String>,
     /// Replace the seat's current occupant; requires one --seat and --generation.
