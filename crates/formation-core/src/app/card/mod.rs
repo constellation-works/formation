@@ -1,6 +1,6 @@
 //! File a seat's written lines and read its current card.
 
-mod rule;
+pub(super) mod rule;
 mod set;
 mod show;
 

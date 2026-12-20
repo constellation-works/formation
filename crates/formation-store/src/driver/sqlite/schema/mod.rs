@@ -68,12 +68,15 @@ pub(crate) const HOME_ARTIFACT_SCHEMA_VERSION: u32 = 4;
 
 pub(crate) const HOME_STAFFING_SCHEMA_VERSION: u32 = 5;
 
+pub(crate) const HOME_ROSTER_UNIT_SCHEMA_VERSION: u32 = 6;
+
 pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[
     home::CREATE,
     home::COORDINATION,
     home::SESSION_ROUTING,
     artifact::CREATE,
     home::STAFFING,
+    home::ROSTER_UNIT,
 ];
 
 pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[

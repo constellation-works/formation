@@ -898,6 +898,34 @@ pub(super) fn active_rule_count(snapshot: &Snapshot, seat: &RosterSeat) -> Resul
     )
 }
 
+pub(super) fn effective_seat_group(
+    snapshot: &GroupSnapshot<'_>,
+    seat: &RosterSeat,
+    roster: &[RosterSeat],
+) -> Result<EffectiveSeat, Error> {
+    let version = GroupVersion::from_format(snapshot.record().format_version);
+    let closed = matches!(snapshot.record().lifecycle, GroupLifecycle::Closed(_));
+    let grants = authorizing(snapshot.grants().active()?, closed);
+    let house = snapshot.grants().house_classes()?;
+    let classes = catalog::with_house(&house);
+    Ok(rule::effective_for_seat_for(
+        version, seat, roster, &grants, &classes,
+    ))
+}
+
+pub(super) fn active_rule_count_group(
+    snapshot: &GroupSnapshot<'_>,
+    seat: &RosterSeat,
+) -> Result<usize, Error> {
+    let version = GroupVersion::from_format(snapshot.record().format_version);
+    let records = snapshot.rules().active()?;
+    Ok(
+        binding::seat_rules_for(version, seat, &records, None, None, false)
+            .all_rules()
+            .len(),
+    )
+}
+
 fn check_grant(
     store: &Store,
     caller: &Caller,

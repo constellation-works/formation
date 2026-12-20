@@ -22,7 +22,8 @@ use command::common::contract::{CliVersion, GlobalOptions};
 pub fn run(env: formation_core::Env) -> ExitCode {
     let argv: Vec<_> = std::env::args_os().collect();
     let hook_invocation = is_hook_invocation(&argv);
-    let matches = match cli::root().try_get_matches_from(&argv) {
+    let selected_version = selected_cli_version(&argv);
+    let matches = match cli::root_for(selected_version).try_get_matches_from(&argv) {
         Ok(matches) => matches,
         Err(error) if error.use_stderr() && hook_invocation => {
             return output::hook_usage(&error);
@@ -108,6 +109,33 @@ fn count_option(argv: &[OsString], flag: &[u8]) -> usize {
             bytes == flag || bytes.starts_with(&prefix)
         })
         .count()
+}
+
+/// Detect whether `argv` selects `--cli-version 2` before `--` so help and versioned subcommand
+/// metadata render for the requested contract version.
+fn selected_cli_version(argv: &[OsString]) -> CliVersion {
+    let mut index = 1;
+    while let Some(arg) = argv.get(index) {
+        let bytes = arg.as_encoded_bytes();
+        if bytes == b"--" {
+            break;
+        }
+        if bytes == b"--cli-version" {
+            if argv
+                .get(index + 1)
+                .is_some_and(|value| value.as_encoded_bytes() == b"2")
+            {
+                return CliVersion::V2;
+            }
+            index += 2;
+            continue;
+        }
+        if bytes == b"--cli-version=2" {
+            return CliVersion::V2;
+        }
+        index += 1;
+    }
+    CliVersion::V1
 }
 
 /// Whether `argv` invokes `formation hook`, ignoring leading root options.

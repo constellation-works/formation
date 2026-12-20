@@ -85,6 +85,11 @@ impl GroupWatch<'_> {
         list(self.conn, self.group_id)
     }
 
+    /// Reader state and standbys for this group as of `now` inside this write transaction.
+    pub fn readers(&self, now: i64) -> Result<WatchLeaseStatus, Error> {
+        readers(self.conn, self.group_id, now)
+    }
+
     /// Record a read if the watch in this group still has the revision the reader ran.
     pub fn record_read(&self, watch: &WatchEntry, now: i64, result: &str) -> Result<bool, Error> {
         self.conn

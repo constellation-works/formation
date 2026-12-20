@@ -78,6 +78,7 @@ impl HomeSnapshot {
             has_session_routing: sqlite::has_home_session_routing(version),
             has_artifact: sqlite::has_home_artifact(version),
             has_staffing: sqlite::has_home_staffing(version),
+            has_roster_unit: sqlite::has_home_roster_unit(version),
         })
     }
 
@@ -201,6 +202,7 @@ pub struct GroupSnapshot<'a> {
     has_session_routing: bool,
     has_artifact: bool,
     has_staffing: bool,
+    has_roster_unit: bool,
 }
 
 impl GroupSnapshot<'_> {
@@ -266,6 +268,7 @@ impl GroupSnapshot<'_> {
             conn: self.conn,
             group_id: &self.record.id,
             available: self.has_coordination,
+            has_unit: self.has_roster_unit,
         }
     }
 

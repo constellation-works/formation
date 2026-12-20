@@ -478,3 +478,9 @@ pub(super) const STAFFING: cw_sqlite::Step = cw_sqlite::Step::sql(
         PRIMARY KEY (group_id, seat)
     ) STRICT;",
 );
+
+/// Optional unit identifier stored directly on group-scoped roster seats so individual seat
+/// management (`roster add`/`list`/`show`/`update`/`retire`) keeps unit membership separate from
+/// workspaces and task records.
+pub(super) const ROSTER_UNIT: cw_sqlite::Step =
+    cw_sqlite::Step::sql("ALTER TABLE group_roster_seat ADD COLUMN unit TEXT;");
