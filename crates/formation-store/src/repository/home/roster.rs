@@ -328,6 +328,30 @@ impl GroupRosterSeats<'_> {
         Ok(())
     }
 
+    /// Remove one seat and its workspace entries from this group's roster without touching other
+    /// seats.
+    pub fn remove_seat(&self, seat: &str) -> Result<(), Error> {
+        if self.lifecycle == GroupLifecycleState::Suspended {
+            return Err(Failure::GroupState(
+                "cannot apply new assignments while group is suspended",
+            )
+            .into());
+        }
+        self.conn
+            .execute(
+                "DELETE FROM group_roster_seat_workspace WHERE group_id = ?1 AND seat = ?2",
+                params![self.group_id.as_str(), seat],
+            )
+            .map_err(error::sql)?;
+        self.conn
+            .execute(
+                "DELETE FROM group_roster_seat WHERE group_id = ?1 AND name = ?2",
+                params![self.group_id.as_str(), seat],
+            )
+            .map_err(error::sql)?;
+        Ok(())
+    }
+
     /// Update only the stored unit identifier on an existing seat in this group.
     pub fn set_unit(&self, seat: &str, unit: Option<&str>) -> Result<(), Error> {
         self.conn
@@ -408,6 +432,10 @@ impl GroupRosterSeats<'_> {
 
     /// Replace this group's applied roster seats from [`RosterSeat`] records without touching
     /// other groups.
+    ///
+    /// This deletes every existing seat in the group (including seats absent from `seats`) and
+    /// resets `crew` and `unit` to NULL; use [`Self::upsert_seat`] and [`Self::remove_seat`] when
+    /// preserving roster state outside the supplied slice.
     pub fn replace_seats(&self, seats: &[RosterSeat]) -> Result<(), Error> {
         if self.lifecycle == GroupLifecycleState::Suspended {
             return Err(Failure::GroupState(
