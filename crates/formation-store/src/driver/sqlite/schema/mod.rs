@@ -74,6 +74,8 @@ pub(crate) const HOME_PICKUP_SCHEMA_VERSION: u32 = 7;
 
 pub(crate) const HOME_UNIT_SCHEMA_VERSION: u32 = 8;
 
+pub(crate) const HOME_PICKUP_REPLACE_SCHEMA_VERSION: u32 = 10;
+
 pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[
     home::CREATE,
     home::COORDINATION,
@@ -84,6 +86,7 @@ pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[
     home::PICKUP,
     home::UNIT,
     home::PICKUP_ASSIGNMENT,
+    home::PICKUP_REPLACE,
 ];
 
 pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[

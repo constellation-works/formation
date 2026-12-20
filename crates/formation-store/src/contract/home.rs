@@ -545,6 +545,9 @@ pub struct SeatStart {
     pub token: Option<String>,
     /// Occupant generation the latest host request expects to find (0 for no occupant).
     pub expected_generation: Option<u64>,
+    /// Whether the pending host request is a replacement requiring a distinct successor session.
+    #[serde(default)]
+    pub replacing: bool,
     /// Verified host session the start bound to the seat.
     pub session_id: Option<SessionId>,
     /// Actual provider family the host reported for the verified session.
@@ -574,7 +577,7 @@ pub struct BeginSeatStart<'a> {
     pub token: &'a str,
     /// Occupant generation the request expects to find (0 for no occupant).
     pub expected_generation: u64,
-    /// Whether the request replaces the verified occupant of an online seat.
+    /// Whether the request replaces the seat's occupant and requires a distinct successor session.
     pub replace: bool,
     /// Token of the `starting` request this one supersedes, which the caller reconciled with the
     /// host while holding the seat's start; `None` when it found the start in any other state.

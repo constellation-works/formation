@@ -575,3 +575,13 @@ pub(super) const PICKUP_ASSIGNMENT: cw_sqlite::Step = cw_sqlite::Step::sql(
     ALTER TABLE group_seat_start ADD COLUMN expected_assignment_rev INTEGER
         CHECK(expected_assignment_rev IS NULL OR expected_assignment_rev >= 0);",
 );
+
+/// Persisted replacement intent for in-flight host pickup requests.
+///
+/// `replacing` is set when `begin_start` records a replacement request and cleared once that
+/// request confirms, fails or is released, so reconciling a saved replacement token through
+/// ordinary pickup keeps enforcing a distinct successor session.
+pub(super) const PICKUP_REPLACE: cw_sqlite::Step = cw_sqlite::Step::sql(
+    "ALTER TABLE group_seat_start ADD COLUMN replacing INTEGER NOT NULL DEFAULT 0
+        CHECK(replacing IN (0, 1));",
+);

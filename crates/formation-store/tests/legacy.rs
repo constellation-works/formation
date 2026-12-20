@@ -236,7 +236,7 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
     let home_conn = Connection::open(root.path().join("home").join(HOME_DB_FILENAME))?;
     assert_eq!(
         home_conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
-        9
+        10
     );
     let mut home_tables = home_conn.prepare(
         "SELECT name FROM sqlite_schema
@@ -445,7 +445,7 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 9,
+            schema_version: 10,
         }
     );
     let after_group = after.group(&g_v1)?;
@@ -488,6 +488,7 @@ fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_seat_start DROP COLUMN replacing;
          ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
          ALTER TABLE group_seat_start DROP COLUMN expected_assignment_rev;
          DROP TABLE group_unit_private;
@@ -569,7 +570,7 @@ fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 9,
+            schema_version: 10,
         }
     );
     assert!(after.verify_session_route(&g_active, "captain", 2, &live_sess)?);
@@ -613,6 +614,7 @@ fn upgrade_v3_home_database_enables_artifacts_without_modifying_existing_groups(
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_seat_start DROP COLUMN replacing;
          ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
          ALTER TABLE group_seat_start DROP COLUMN expected_assignment_rev;
          DROP TABLE group_unit_private;
@@ -686,7 +688,7 @@ fn upgrade_v3_home_database_enables_artifacts_without_modifying_existing_groups(
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 9,
+            schema_version: 10,
         }
     );
     assert_eq!(
@@ -722,6 +724,7 @@ fn upgrade_v4_home_database_adds_staffing_without_modifying_existing_groups()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_seat_start DROP COLUMN replacing;
          ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
          ALTER TABLE group_seat_start DROP COLUMN expected_assignment_rev;
          DROP TABLE group_unit_private;
@@ -800,7 +803,7 @@ fn upgrade_v4_home_database_adds_staffing_without_modifying_existing_groups()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 9,
+            schema_version: 10,
         }
     );
     let carried = after.group(&g_v4)?;
@@ -852,6 +855,7 @@ fn upgrade_v5_home_database_adds_roster_unit_without_modifying_existing_groups()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_seat_start DROP COLUMN replacing;
          ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
          ALTER TABLE group_seat_start DROP COLUMN expected_assignment_rev;
          DROP TABLE group_unit_private;
@@ -922,7 +926,7 @@ fn upgrade_v5_home_database_adds_roster_unit_without_modifying_existing_groups()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 9,
+            schema_version: 10,
         }
     );
     let group = after.group(&g_v5)?;
@@ -956,6 +960,7 @@ fn upgrade_v6_home_database_adds_host_pickup_to_existing_starts()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_seat_start DROP COLUMN replacing;
          ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
          ALTER TABLE group_seat_start DROP COLUMN expected_assignment_rev;
          DROP TABLE group_unit_private;
@@ -1033,7 +1038,7 @@ fn upgrade_v6_home_database_adds_host_pickup_to_existing_starts()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 9,
+            schema_version: 10,
         }
     );
     let group = after.group(&g_v6)?;
@@ -1076,6 +1081,7 @@ fn upgrade_v7_home_database_adds_units_and_privates() -> Result<(), Box<dyn std:
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_seat_start DROP COLUMN replacing;
          ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
          ALTER TABLE group_seat_start DROP COLUMN expected_assignment_rev;
          DROP TABLE group_unit_private;
@@ -1176,7 +1182,7 @@ fn upgrade_v7_home_database_adds_units_and_privates() -> Result<(), Box<dyn std:
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 9,
+            schema_version: 10,
         }
     );
     let group = after.group(&g_v7)?;
@@ -1217,6 +1223,7 @@ fn upgrade_v8_home_database_adds_pickup_assignment_fence() -> Result<(), Box<dyn
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_seat_start DROP COLUMN replacing;
          ALTER TABLE group_seat_start DROP COLUMN assignment_rev;
          ALTER TABLE group_seat_start DROP COLUMN expected_assignment_rev;
          INSERT INTO group_record(
@@ -1305,13 +1312,158 @@ fn upgrade_v8_home_database_adds_pickup_assignment_fence() -> Result<(), Box<dyn
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 9,
+            schema_version: 10,
         }
     );
     let group = after.group(&g_v8)?;
     let start = group.seat_starts()?.remove(0);
     assert_eq!(start.state, SeatStartState::Online);
     assert_eq!(start.session_id.as_ref(), Some(&session));
+    Ok(())
+}
+
+#[test]
+fn upgrade_v9_home_database_persists_pickup_replacement_intent()
+-> Result<(), Box<dyn std::error::Error>> {
+    use formation_store::HomeStore;
+    use formation_store::contract::{
+        BeginSeatStart, ConfirmSeatStart, GroupId, HOME_DB_FILENAME, HOME_FORMAT_VERSION,
+        HomeStoreInfo, SeatStartState, SessionId,
+    };
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home_dir = root.path().join("home-v9");
+    let home = HomeStore::create(&home_dir)?;
+    home.write(|_| Ok(()))?;
+    drop(home);
+
+    // Strip the v10 replacement-intent column, carry one online seat and rewind to v9.
+    let db_path = home_dir.join(HOME_DB_FILENAME);
+    let conn = Connection::open(&db_path)?;
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         ALTER TABLE group_seat_start DROP COLUMN replacing;
+         INSERT INTO group_record(
+             group_id, id_origin, format_version, revision, opening_attempt, lifecycle, title,
+             opened_at, opened_by, updated_at, updated_by, close_successors
+         ) VALUES (
+             'g-v9', 'local', 2, 1, 'att-v9', 'active', 'carried from v9',
+             100, '0-colonel', 100, '0-colonel', '[]'
+         );
+         INSERT INTO opening_attempt(
+             attempt_id, group_id, id_origin, format_version, title, reason, affected_ids,
+             evidence_refs, opened_at, opened_by
+         ) VALUES (
+             'att-v9', 'g-v9', 'local', 2, 'carried from v9', 'open', '[]', '[]',
+             100, '0-colonel'
+         );
+         INSERT INTO group_seat(group_id, name, generation, session_id, seen, retired_at)
+         VALUES ('g-v9', 'orbit-lt', 1, 'codex-orbit-lt-1', 100, NULL);
+         INSERT INTO group_session_route(session_id, group_id, seat, generation, bound_at)
+         VALUES ('codex-orbit-lt-1', 'g-v9', 'orbit-lt', 1, 100);
+         INSERT INTO group_seat_start(
+             group_id, seat, state, action, planned_revision, updated_at, token,
+             expected_generation, session_id, host_provider, generation
+         ) VALUES (
+             'g-v9', 'orbit-lt', 'online', 'join in a codex session', 1, 100, 't-1',
+             0, 'codex-orbit-lt-1', 'codex', 1
+         );
+         PRAGMA user_version = 9;",
+    )?;
+    drop(conn);
+
+    // A v9 read succeeds without migrating and defaults `replacing` to false.
+    let g_v9 = GroupId::try_new("g-v9")?;
+    let home = HomeStore::open(&home_dir)?;
+    let before = home.read()?;
+    assert_eq!(before.info()?.schema_version, 9);
+    let starts = before.group(&g_v9)?.seat_starts()?;
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].state, SeatStartState::Online);
+    assert!(!starts[0].replacing);
+    drop(before);
+
+    // Writing migrates v9 -> v10, refuses a plain start over a verified online seat, persists
+    // replacement intent on `begin_start`, rejects confirming the incumbent and completes with
+    // a distinct successor.
+    let incumbent = SessionId::try_new("codex-orbit-lt-1")?;
+    let successor = SessionId::try_new("codex-orbit-lt-2")?;
+    home.write_group(&g_v9, |tx| {
+        let already_online = tx.begin_start(&BeginSeatStart {
+            seat: "orbit-lt",
+            token: "t-plain",
+            expected_generation: 1,
+            replace: false,
+            supersedes: None,
+            at: 190,
+        });
+        match already_online {
+            Err(error) => assert_eq!(error.code(), "stale_seat_start"),
+            Ok(_) => {
+                return Err(cw_base::Error::new(
+                    cw_base::Kind::Refused,
+                    "unexpected_begin",
+                    std::io::Error::other("expected stale_seat_start on verified online seat"),
+                ));
+            }
+        }
+        let started = tx.begin_start(&BeginSeatStart {
+            seat: "orbit-lt",
+            token: "t-replace",
+            expected_generation: 1,
+            replace: true,
+            supersedes: None,
+            at: 200,
+        })?;
+        assert!(started.replacing);
+        let err = tx.confirm_start(&ConfirmSeatStart {
+            seat: "orbit-lt",
+            token: "t-replace",
+            session: &incumbent,
+            provider: "codex",
+            model: Some("sol"),
+            effort: Some("high"),
+            headless: false,
+            at: 210,
+        });
+        match err {
+            Err(error) => assert_eq!(error.code(), "replacement_not_distinct"),
+            Ok(_) => {
+                return Err(cw_base::Error::new(
+                    cw_base::Kind::Refused,
+                    "unexpected_confirm",
+                    std::io::Error::other("expected replacement_not_distinct for incumbent"),
+                ));
+            }
+        }
+        let bound = tx.confirm_start(&ConfirmSeatStart {
+            seat: "orbit-lt",
+            token: "t-replace",
+            session: &successor,
+            provider: "codex",
+            model: Some("sol"),
+            effort: Some("high"),
+            headless: false,
+            at: 220,
+        })?;
+        assert_eq!(bound.seat.generation, 2);
+        assert_eq!(bound.replaced_session.as_deref(), Some("codex-orbit-lt-1"));
+        Ok(())
+    })?;
+    let after = home.read()?;
+    assert_eq!(
+        after.info()?,
+        HomeStoreInfo {
+            format_version: HOME_FORMAT_VERSION,
+            schema_version: 10,
+        }
+    );
+    let group = after.group(&g_v9)?;
+    let start = group.seat_starts()?.remove(0);
+    assert_eq!(start.state, SeatStartState::Online);
+    assert!(!start.replacing);
+    assert_eq!(start.session_id.as_ref(), Some(&successor));
+    assert_eq!(start.generation, Some(2));
     Ok(())
 }
 
