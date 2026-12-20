@@ -2247,7 +2247,10 @@ fn stale_generation_rejection_and_explicit_cross_group_transfer_boundaries()
 }
 
 #[test]
-#[allow(clippy::too_many_lines)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "delegated-transfer cases share one store setup and persisted-state checks"
+)]
 fn delegated_transfer_enforces_class_workspace_roster_withholds_and_active_actor()
 -> Result<(), Box<dyn std::error::Error>> {
     fn seat_def(name: &str, role: Role, primary: Option<&str>, extra: &[&str]) -> RosterSeatDef {
