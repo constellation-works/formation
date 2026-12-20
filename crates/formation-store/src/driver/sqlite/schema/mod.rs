@@ -61,7 +61,10 @@ pub(crate) const HOME_SCHEMA_VERSION: u32 = 1;
 
 pub(crate) const HOME_COORDINATION_SCHEMA_VERSION: u32 = 2;
 
-pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[home::CREATE, home::COORDINATION];
+pub(crate) const HOME_SESSION_ROUTING_SCHEMA_VERSION: u32 = 3;
+
+pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] =
+    &[home::CREATE, home::COORDINATION, home::SESSION_ROUTING];
 
 pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[
     seat::CREATE,

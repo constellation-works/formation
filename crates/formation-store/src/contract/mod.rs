@@ -28,8 +28,9 @@ pub use group::{
 };
 pub use home::{
     CompatRoomEntry, GroupSeatState, HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo,
-    OpeningAttemptRecord, SeatBindResult, SessionTransferOutcome, TransferAuthorization,
-    TransferKind, TransferRecord, TransferRequest, TransferSession,
+    OpeningAttemptRecord, SeatBindResult, SeatHistoryEntry, SeatHistoryEvent,
+    SessionTransferOutcome, TransferAuthorization, TransferKind, TransferRecord, TransferRequest,
+    TransferSession,
 };
 pub use message::{DeliveryState, LogMessage, Mailbox, Message, SentMessage, ThreadLink, rfc3339};
 pub use request::{

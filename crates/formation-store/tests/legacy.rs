@@ -236,7 +236,7 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
     let home_conn = Connection::open(root.path().join("home").join(HOME_DB_FILENAME))?;
     assert_eq!(
         home_conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
-        2
+        3
     );
     let mut home_tables = home_conn.prepare(
         "SELECT name FROM sqlite_schema
@@ -267,7 +267,9 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
             "group_seat",
             "group_seat_card",
             "group_seat_card_line",
+            "group_seat_history",
             "group_sequence",
+            "group_session_route",
             "group_transfer",
             "group_watch_failure",
             "group_watch_handover",
@@ -419,7 +421,7 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
     );
     drop(snap);
 
-    // First write upgrades schema v1 -> v2, preserves v1 group rows and persists coordination data.
+    // First write upgrades schema v1 -> v3, preserves v1 group rows and persists coordination data.
     home.write_group(&g_v1, |tx| {
         let bound = tx.seats().bind("captain", Some(&session))?;
         assert_eq!(bound.seat.generation, 1);
@@ -435,7 +437,7 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 2,
+            schema_version: 3,
         }
     );
     let after_group = after.group(&g_v1)?;
@@ -448,7 +450,126 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
         after_group.seats().by_session(&session)?.as_deref(),
         Some("captain")
     );
+    assert_eq!(after_group.seats().history("captain")?.len(), 1);
     assert_eq!(after_group.messages().unread("captain")?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
+-> Result<(), Box<dyn std::error::Error>> {
+    use formation_store::HomeStore;
+    use formation_store::contract::{
+        GroupId, HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo, SeatHistoryEvent,
+    };
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home_dir = root.path().join("home-v2");
+    std::fs::create_dir(&home_dir)?;
+    std::fs::set_permissions(&home_dir, std::fs::Permissions::from_mode(0o700))?;
+    let db_path = home_dir.join(HOME_DB_FILENAME);
+
+    // Initialize to current schema, then strip v3 tables and rewind to v2 to exercise upgrade.
+    let home = HomeStore::create(&home_dir)?;
+    let g_active = GroupId::try_new("g-v2-active")?;
+    let g_closed = GroupId::try_new("g-v2-closed")?;
+    let live_sess = SessionId::try_new("sess-v2-live")?;
+    home.write(|_| Ok(()))?;
+    drop(home);
+
+    let conn = Connection::open(&db_path)?;
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         DROP TABLE group_session_route;
+         DROP TABLE group_seat_history;
+         INSERT INTO group_record(
+             group_id, id_origin, format_version, revision, opening_attempt, lifecycle, title,
+             opened_at, opened_by, updated_at, updated_by, close_successors
+         ) VALUES (
+             'g-v2-active', 'local', 2, 1, 'att-v2-a', 'active', 'active v2',
+             100, '0-colonel', 100, '0-colonel', '[]'
+         );
+         INSERT INTO opening_attempt(
+             attempt_id, group_id, id_origin, format_version, title, reason, affected_ids,
+             evidence_refs, opened_at, opened_by
+         ) VALUES (
+             'att-v2-a', 'g-v2-active', 'local', 2, 'active v2', 'open', '[]', '[]',
+             100, '0-colonel'
+         );
+         INSERT INTO group_record(
+             group_id, id_origin, format_version, revision, opening_attempt, lifecycle, title,
+             opened_at, opened_by, updated_at, updated_by, closed_at, closed_by, close_kind,
+             close_reason, close_successors
+         ) VALUES (
+             'g-v2-closed', 'local', 2, 2, 'att-v2-c', 'closed', 'closed v2',
+             100, '0-colonel', 200, '0-colonel', 200, '0-colonel', 'verified', 'done', '[]'
+         );
+         INSERT INTO opening_attempt(
+             attempt_id, group_id, id_origin, format_version, title, reason, affected_ids,
+             evidence_refs, opened_at, opened_by
+         ) VALUES (
+             'att-v2-c', 'g-v2-closed', 'local', 2, 'closed v2', 'open', '[]', '[]',
+             100, '0-colonel'
+         );
+         INSERT INTO group_seat(group_id, name, generation, session_id, seen, retired_at)
+         VALUES
+             ('g-v2-active', 'captain', 2, 'sess-v2-live', 150, NULL),
+             ('g-v2-active', 'retired-sgt', 3, NULL, 120, 180),
+             ('g-v2-closed', 'chief', 2, NULL, 110, NULL);
+         PRAGMA user_version = 2;",
+    )?;
+    drop(conn);
+    std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o600))?;
+
+    let home = HomeStore::open(&home_dir)?;
+    let before = home.read()?;
+    assert_eq!(
+        before.info()?,
+        HomeStoreInfo {
+            format_version: HOME_FORMAT_VERSION,
+            schema_version: 2,
+        }
+    );
+    assert_eq!(
+        before
+            .session_route(&live_sess)?
+            .map(|seat| (seat.group_id, seat.name, seat.generation)),
+        Some((g_active.clone(), "captain".to_owned(), 2))
+    );
+    assert!(
+        before
+            .group(&g_active)?
+            .seats()
+            .history("captain")?
+            .is_empty()
+    );
+    drop(before);
+
+    // First write migrates v2 -> v3 and backfills group_session_route and group_seat_history.
+    home.write(|_| Ok(()))?;
+    let after = home.read()?;
+    assert_eq!(
+        after.info()?,
+        HomeStoreInfo {
+            format_version: HOME_FORMAT_VERSION,
+            schema_version: 3,
+        }
+    );
+    assert!(after.verify_session_route(&g_active, "captain", 2, &live_sess)?);
+    let captain_hist = after.group(&g_active)?.seats().history("captain")?;
+    assert_eq!(captain_hist.len(), 1);
+    assert_eq!(captain_hist[0].generation, 2);
+    assert_eq!(captain_hist[0].event, SeatHistoryEvent::Rebind);
+    assert_eq!(captain_hist[0].session_id.as_ref(), Some(&live_sess));
+
+    let retired_hist = after.group(&g_active)?.seats().history("retired-sgt")?;
+    assert_eq!(retired_hist.len(), 1);
+    assert_eq!(retired_hist[0].generation, 3);
+    assert_eq!(retired_hist[0].event, SeatHistoryEvent::Retire);
+
+    let closed_hist = after.group(&g_closed)?.seats().history("chief")?;
+    assert_eq!(closed_hist.len(), 1);
+    assert_eq!(closed_hist[0].event, SeatHistoryEvent::GroupClose);
     Ok(())
 }
 

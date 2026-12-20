@@ -86,6 +86,76 @@ pub struct SeatBindResult {
     pub replaced_session: Option<String>,
 }
 
+/// Lifecycle transition recorded for one seat occupant generation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeatHistoryEvent {
+    /// Initial join creating generation 1.
+    Join,
+    /// Rebinding a seat to a new host session (or initial session on a previously headless seat).
+    Rebind,
+    /// Unbinding a seat without retiring it (such as moving a session to another seat in-group).
+    Unbind,
+    /// Releasing a seat's session during an explicit cross-group transfer out.
+    TransferOut,
+    /// Binding a seat's session during an explicit cross-group transfer in.
+    TransferIn,
+    /// Retiring a seat permanently.
+    Retire,
+    /// Releasing an active session when its owning group closes.
+    GroupClose,
+}
+
+impl SeatHistoryEvent {
+    /// Parse a stored wire value.
+    #[must_use]
+    pub fn from_wire(value: &str) -> Option<Self> {
+        match value {
+            "join" => Some(Self::Join),
+            "rebind" => Some(Self::Rebind),
+            "unbind" => Some(Self::Unbind),
+            "transfer_out" => Some(Self::TransferOut),
+            "transfer_in" => Some(Self::TransferIn),
+            "retire" => Some(Self::Retire),
+            "group_close" => Some(Self::GroupClose),
+            _ => None,
+        }
+    }
+
+    /// Stable wire representation of this seat history event.
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Join => "join",
+            Self::Rebind => "rebind",
+            Self::Unbind => "unbind",
+            Self::TransferOut => "transfer_out",
+            Self::TransferIn => "transfer_in",
+            Self::Retire => "retire",
+            Self::GroupClose => "group_close",
+        }
+    }
+}
+
+/// One immutable occupant-generation history entry for a seat inside a versioned group.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeatHistoryEntry {
+    /// Owning group identifier.
+    pub group_id: GroupId,
+    /// Seat name within the group.
+    pub seat: String,
+    /// Monotonic occupant generation recorded by this event.
+    pub generation: u64,
+    /// Transition that produced this generation.
+    pub event: SeatHistoryEvent,
+    /// Host session bound at this generation, if any.
+    pub session_id: Option<SessionId>,
+    /// Host session displaced by this transition, if any.
+    pub replaced_session_id: Option<SessionId>,
+    /// Unix timestamp in seconds recorded for this transition.
+    pub at: i64,
+}
+
 /// Kind of explicit cross-group transfer recorded in the home database.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

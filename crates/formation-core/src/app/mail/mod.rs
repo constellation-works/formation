@@ -92,7 +92,7 @@ pub struct Thread {
 
 /// Mail outcomes, independent of CLI presentation.
 pub enum Outcome {
-    /// Registered seat, with the replaced session id when taken over.
+    /// Registered seat in a legacy room, with its per-seat folder.
     Joined {
         /// Seat name that joined the room.
         seat: String,
@@ -100,6 +100,17 @@ pub enum Outcome {
         replaced_session: Option<String>,
         /// Absolute path of the seat's folder in the room directory.
         seat_dir: PathBuf,
+    },
+    /// Registered seat in a versioned home-database group, with no per-seat folder.
+    JoinedGroup {
+        /// Group identifier that the seat joined.
+        group: String,
+        /// Seat name that joined the group.
+        seat: String,
+        /// Committed occupant generation after joining or rebinding.
+        generation: u64,
+        /// Previous session id when a different session took over the seat.
+        replaced_session: Option<String>,
     },
     /// Every joined seat, ordered by name.
     Seats(Vec<SeatStatus>),
@@ -258,10 +269,20 @@ impl<'a> App for Mail<'a> {
     }
 
     fn run(ctx: &Ctx<'_>, cmd: Command<'a>) -> Result<Outcome, Error> {
-        let mail = ctx.mail()?;
         let now = (ctx.clock)().unix_timestamp();
 
         if let Command::Join(name) = cmd {
+            if let Some(home_join) = &ctx.home_join {
+                return join::run_home(
+                    &home_join.home,
+                    &home_join.group,
+                    home_join.session.as_ref(),
+                    name,
+                    ctx.actor,
+                    now,
+                );
+            }
+            let mail = ctx.mail()?;
             let Caller::Join {
                 session,
                 sessions_dir,
@@ -281,6 +302,8 @@ impl<'a> App for Mail<'a> {
             let outcome = join::run(&mail.store, session.as_ref(), name, route)?;
             return Ok(outcome);
         }
+
+        let mail = ctx.mail()?;
 
         let seat = match &mail.caller {
             Caller::Admiral => SeatRef::Admiral,
@@ -339,6 +362,7 @@ impl<'a> App for Mail<'a> {
         match out {
             Outcome::Sent { receipt, .. } | Outcome::Ack(receipt) => Some(receipt.to_string()),
             Outcome::Joined { .. }
+            | Outcome::JoinedGroup { .. }
             | Outcome::Seats(_)
             | Outcome::Inbox { .. }
             | Outcome::SentHistory { .. }

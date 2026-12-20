@@ -3,7 +3,7 @@
 use cw_base::Error;
 use formation_store::contract::ADMIRAL;
 use formation_store::contract::{AuditEvent, AuditInput, AuditStatus, HookProvider};
-use formation_store::{Store, Tx};
+use formation_store::{GroupId, GroupTx, HomeStore, Store, Tx};
 use std::collections::BTreeMap;
 use std::time::Instant;
 use time::OffsetDateTime;
@@ -39,8 +39,16 @@ impl AuditAction {
     }
 }
 
+enum AuditSink<'a> {
+    Room(&'a Store),
+    Home {
+        home: &'a HomeStore,
+        group: &'a GroupId,
+    },
+}
+
 pub(super) struct AuditGuard<'a> {
-    store: &'a Store,
+    sink: AuditSink<'a>,
     event: AuditEvent,
     on_success: BTreeMap<String, AuditInput>,
     start: Instant,
@@ -51,7 +59,23 @@ impl<'a> AuditGuard<'a> {
     pub(super) fn new(store: &'a Store, mut action: AuditAction, ctx: &Ctx<'_>) -> Self {
         let on_success = std::mem::take(&mut action.on_success);
         Self {
-            store,
+            sink: AuditSink::Room(store),
+            event: event(ctx, action, (ctx.clock)()),
+            on_success,
+            start: Instant::now(),
+            cancelled: false,
+        }
+    }
+
+    pub(super) fn new_home(
+        home: &'a HomeStore,
+        group: &'a GroupId,
+        mut action: AuditAction,
+        ctx: &Ctx<'_>,
+    ) -> Self {
+        let on_success = std::mem::take(&mut action.on_success);
+        Self {
+            sink: AuditSink::Home { home, group },
             event: event(ctx, action, (ctx.clock)()),
             on_success,
             start: Instant::now(),
@@ -83,8 +107,18 @@ impl Drop for AuditGuard<'_> {
             return;
         }
         self.event.duration_ms = duration_ms(self.start);
-        if let Err(err) = self.store.write(|tx| tx.audit().append(&self.event)) {
-            tracing::warn!(error=%err,"could not record Formation audit event");
+        let outcome = match self.sink {
+            AuditSink::Room(store) => store.write(|tx| tx.audit().append(&self.event)),
+            AuditSink::Home { home, group } => home.write(|tx| {
+                let Ok(scoped) = tx.group(group) else {
+                    return Ok(());
+                };
+                let _ = scoped.audit().append(&self.event)?;
+                Ok(())
+            }),
+        };
+        if let Err(err) = outcome {
+            tracing::warn!(error=%err, "could not record Formation audit event");
         }
     }
 }
@@ -97,6 +131,30 @@ pub(crate) fn record_delivery(
     at: OffsetDateTime,
     start: Instant,
 ) -> Result<(), Error> {
+    let event = delivery_event(ctx, receipt, provider, at, start);
+    tx.audit().append(&event)
+}
+
+pub(crate) fn record_group_delivery(
+    ctx: &Ctx<'_>,
+    group: &GroupTx<'_>,
+    receipt: i64,
+    provider: HookProvider,
+    at: OffsetDateTime,
+    start: Instant,
+) -> Result<(), Error> {
+    let event = delivery_event(ctx, receipt, provider, at, start);
+    let _ = group.audit().append(&event)?;
+    Ok(())
+}
+
+fn delivery_event(
+    ctx: &Ctx<'_>,
+    receipt: i64,
+    provider: HookProvider,
+    at: OffsetDateTime,
+    start: Instant,
+) -> AuditEvent {
     let action = AuditAction::new(
         "hook delivery",
         [
@@ -111,7 +169,7 @@ pub(crate) fn record_delivery(
     event.status = AuditStatus::Success;
     event.target = Some(receipt.to_string());
     event.duration_ms = duration_ms(start);
-    tx.audit().append(&event)
+    event
 }
 
 /// Record a completed operation in the same transaction as its effects.

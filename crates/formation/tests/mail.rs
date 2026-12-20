@@ -1903,3 +1903,168 @@ fn failures_on_a_terminal_are_plain_unless_json_is_asked_for() {
     assert_eq!(body["code"], "unknown_recipient");
     assert_eq!(machine.stderr.lines().count(), 1);
 }
+
+#[cfg(unix)]
+#[test]
+fn v2_join_returns_group_and_seat_without_seat_dir_or_session_files_and_preserves_legacy() {
+    use formation_store::{GroupId, HomeStore, SessionId};
+
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.path().join("formation-home");
+
+    let run_v2 = |session: Option<&str>, args: &[&str]| {
+        let mut cmd = formation_with_home(&root, &home);
+        cmd.env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("CODEX_THREAD_ID")
+            .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+            .env_remove("FORMATION_ROOM")
+            .env_remove("FORMATION_GROUP");
+        if let Some(session) = session {
+            cmd.env("CODEX_THREAD_ID", session);
+        }
+        cmd.arg("--cli-version").arg("2").arg("mail").args(args);
+        SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10))
+    };
+
+    // 1. V2 join returns group and seat IDs with generation and NO seat_dir.
+    let first = ok(&run_v2(
+        Some("v2-sess-1"),
+        &["join", "chief", "--group", "g-23"],
+    ));
+    assert_eq!(first["group"], "g-23");
+    assert_eq!(first["seat"], "chief");
+    assert_eq!(first["generation"], 1);
+    assert_eq!(first["rebound"], false);
+    assert_eq!(first["replaced_session"], Value::Null);
+    assert!(first.get("seat_dir").is_none(), "{first}");
+    assert!(home.join("formation.sqlite3").is_file());
+    assert!(!home.join("sessions").exists());
+    assert!(!home.join("rooms").exists());
+    assert!(!home.join("groups").exists());
+
+    // 2. Human terminal output omits `Seat folder:` and names the group and seat.
+    let mut human_cmd = formation_with_home(&root, &home);
+    human_cmd.env("CODEX_THREAD_ID", "v2-sess-2").args([
+        "--cli-version",
+        "2",
+        "mail",
+        "join",
+        "chief",
+        "--group",
+        "g-23",
+    ]);
+    let rebound_human = support::on_terminal(human_cmd);
+    assert!(rebound_human.status.success(), "{}", rebound_human.stderr);
+    assert_eq!(
+        rebound_human.stdout,
+        "Rebound seat chief in group g-23 (replaced session v2-sess-1)\n"
+    );
+    assert!(!rebound_human.stdout.contains("Seat folder:"));
+
+    // 3. Cross-group join by an already-bound v2 session refuses without creating a second group.
+    let cross = run_v2(Some("v2-sess-2"), &["join", "captain", "--group", "g-24"]);
+    expect_refusal(&cross, "cross_group_conflict", None);
+    let snap = HomeStore::open(&home).unwrap().read().unwrap();
+    let g24 = GroupId::try_new("g-24").unwrap();
+    assert_eq!(snap.groups().get(&g24).unwrap(), None);
+    drop(snap);
+
+    // 4. Concurrent CLI v2 joins on the same seat serialize atomically with zero session files.
+    let mut c1_cmd = formation_with_home(&root, &home);
+    c1_cmd.env("CODEX_THREAD_ID", "v2-race-1").args([
+        "--cli-version",
+        "2",
+        "mail",
+        "join",
+        "racer",
+        "--group",
+        "g-23",
+    ]);
+    let mut c2_cmd = formation_with_home(&root, &home);
+    c2_cmd.env("CODEX_THREAD_ID", "v2-race-2").args([
+        "--cli-version",
+        "2",
+        "mail",
+        "join",
+        "racer",
+        "--group",
+        "g-23",
+    ]);
+    let c1 = SpawnedChild::spawn(&mut c1_cmd);
+    let c2 = SpawnedChild::spawn(&mut c2_cmd);
+    let r1 = ok(&c1.wait_within(Duration::from_secs(10)));
+    let r2 = ok(&c2.wait_within(Duration::from_secs(10)));
+    let mut gens = [
+        r1["generation"].as_u64().unwrap(),
+        r2["generation"].as_u64().unwrap(),
+    ];
+    gens.sort_unstable();
+    assert_eq!(gens, [1, 2]);
+    assert!(r1.get("seat_dir").is_none());
+    assert!(r2.get("seat_dir").is_none());
+    assert!(!home.join("sessions").exists());
+    assert!(!home.join("rooms").exists());
+
+    let snap = HomeStore::open(&home).unwrap().read().unwrap();
+    let g23 = GroupId::try_new("g-23").unwrap();
+    let racer = snap
+        .group(&g23)
+        .unwrap()
+        .seats()
+        .get("racer")
+        .unwrap()
+        .unwrap();
+    assert_eq!(racer.generation, 2);
+    let winner = racer.session_id.unwrap();
+    assert!(
+        snap.verify_session_route(&g23, "racer", 2, &winner)
+            .unwrap()
+    );
+    let loser = if winner.as_str() == "v2-race-1" {
+        SessionId::try_new("v2-race-2").unwrap()
+    } else {
+        SessionId::try_new("v2-race-1").unwrap()
+    };
+    assert_eq!(snap.session_route(&loser).unwrap(), None);
+    drop(snap);
+
+    // 5. Coexistence: legacy v1 writer refuses colliding group name and live v2 session, while
+    //    succeeding on a distinct legacy room with original seat_dir folder and JSON output.
+    let mut v1_collide_group = formation_with_home(&root, &home);
+    v1_collide_group.args(["mail", "join", "chief", "--room", "g-23"]);
+    expect_refusal(
+        &SpawnedChild::spawn(&mut v1_collide_group).wait_within(Duration::from_secs(10)),
+        "group_identity_conflict",
+        None,
+    );
+
+    let mut v1_collide_sess = formation_with_home(&root, &home);
+    v1_collide_sess.env("CODEX_THREAD_ID", "v2-sess-2").args([
+        "mail",
+        "join",
+        "chief",
+        "--room",
+        "legacy-room",
+    ]);
+    expect_refusal(
+        &SpawnedChild::spawn(&mut v1_collide_sess).wait_within(Duration::from_secs(10)),
+        "session_route_conflict",
+        None,
+    );
+
+    let mut v1_ok = formation_with_home(&root, &home);
+    v1_ok.env("CODEX_THREAD_ID", "legacy-sess-1").args([
+        "mail",
+        "join",
+        "chief",
+        "--room",
+        "legacy-room",
+    ]);
+    let legacy_json = ok(&SpawnedChild::spawn(&mut v1_ok).wait_within(Duration::from_secs(10)));
+    let expected_dir = home.join("rooms/legacy-room/seats/chief");
+    assert_eq!(legacy_json["seat"], "chief");
+    assert_eq!(legacy_json["seat_dir"], expected_dir.to_str().unwrap());
+    assert!(legacy_json.get("group").is_none(), "{legacy_json}");
+    assert!(expected_dir.is_dir());
+    assert!(home.join("sessions/legacy-sess-1").is_file());
+}

@@ -40,9 +40,9 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | `app/card/` | **Seat-card** (per-seat summary) filing and reading, with pure parsing rules in `rule.rs` |
 | `app/duty/` | Offline reading and validation of the operator's duty file in the Formation home (`file.rs`: the global and rank tables, three phases, additive composition) and the exact text and SHA-256 digest a group pins; the text is inert and grants nothing |
 | `app/grant/` | Authority grants, withholds, house catalogs (`house` commands) and room rules (`rule` commands), with pure rules in `rule.rs`. Reach collects the store's borrowed `RosterSeat` workspace view into sorted sets |
-| `app/hook.rs` | Mail delivery into client **hooks** (Claude Code, Codex and Antigravity callbacks), including Claude waiter leases |
+| `app/hook.rs` | Mail delivery into client **hooks** (Claude Code, Codex and Antigravity callbacks), including generation-fenced Claude waiter leases across both indexed `formation.sqlite3` session routes and verified pre-cutover legacy rooms |
 | `app/init/` | Offline installation and reconciliation of the embedded skill, provider hooks and the init receipt |
-| `app/mail/` | **Room** (local mailbox) join for each **seat** (participant), **presence** (`who`), send, inbox polling, sent history, log, threads and acknowledgements |
+| `app/mail/` | **Room** (local mailbox) and v2 home-database group join for each **seat** (participant), **presence** (`who`), send, inbox polling, sent history, log, threads and acknowledgements |
 | `app/request/` | Opening, advising, passing, settling, reopening, carrying and listing delegated-authority requests. Known workspaces and settlement membership read the store's borrowed `RosterSeat` workspace view; routing policy stays here |
 | `app/roster/` | Offline **roster** (planned seat list) validation (`check`), pure platoon-plan tree validation and expansion (`plan.rs`), the shared platoon-command rank and unit definition catalog (`catalog.rs`), applying rosters, room views, room listing and closing rooms, and **room authority** (`keeper.rs`: the admiral or the room's opening chief), which `app/grant/` and `app/request/` call for house loads, grant revocation and carry-over |
 | `app/status/` | Read-only single-snapshot overview combining roster, inbox, requests, watch state and recent mail |
@@ -52,11 +52,11 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 
 ### Composition
 
-`composition.rs` captures the process environment once in `Env::from_process` and resolves per-invocation rooms, seats, provider session ids, Formation home, provider directories and `PATH` lookups. It is the sole non-test core module allowed by `clippy.toml` to read process environment variables.
+`composition.rs` captures the process environment once in `Env::from_process` and resolves per-invocation rooms, v2 home-database groups, seats, provider session ids, indexed session routes vs verified legacy pointers (refusing ambiguous or conflicting routes), Formation home, provider directories and `PATH` lookups. It is the sole non-test core module allowed by `clippy.toml` to read process environment variables.
 
 ### Shared runtime
 
-`runtime/` supplies the uniform execution boundary (`App` trait, `RoomAccess`, `Ctx` and `exec`), UTC clock, audit helpers (`AuditAction`, fail-open `AuditGuard`, transactional `record_delivery` and `record_transaction`), envelope id reservation (`reserve_envelope_id`) and the shared presence window (`held`).
+`runtime/` supplies the uniform execution boundary (`App` trait, `RoomAccess`, `Ctx` and `exec`), UTC clock, audit helpers (`AuditAction`, fail-open `AuditGuard` for both legacy rooms and home-database groups, transactional `record_delivery`, `record_group_delivery` and `record_transaction`), envelope id reservation (`reserve_envelope_id`) and the shared presence window (`held`).
 
 ## Dependencies
 

@@ -4,12 +4,16 @@
     reason = "a test reads fixture files back; production code reaches files through cw_fs"
 )]
 
-use formation_store::Store;
+use formation_store::contract::{
+    GROUP_FORMAT_VERSION, GroupIdentityRequest, OpenGroup, OpeningAttempt,
+};
+use formation_store::{GroupId, HomeStore, SessionId, Store};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::composition::{
-    compose_optional_member, compose_optional_seat, resolve_admiral_room_in, test_env,
+    HookContext, JoinContext, compose_hook, compose_join, compose_optional_member,
+    compose_optional_seat, resolve_admiral_room_in, test_env,
 };
 
 fn snapshot(root: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
@@ -101,4 +105,178 @@ fn centralized_target_resolution_covers_explicit_env_session_and_sole_terminal()
     );
 
     assert_eq!(snapshot(&home), before);
+}
+
+#[test]
+fn home_join_and_hook_coexistence_rejects_conflicts_and_ambiguity() {
+    let root = cw_testkit::TempRoot::new("FORMATION").unwrap();
+    let home = root.path().join("formation-home");
+
+    // Create a legacy room `legacy-room` with a bound session `legacy-sess` and pointer file.
+    let legacy_sess = SessionId::try_new("legacy-sess").unwrap();
+    let legacy_store = Store::create(&home.join("rooms/legacy-room")).unwrap();
+    legacy_store
+        .write(|tx| tx.seats().bind("chief", Some(&legacy_sess)).map(|_| ()))
+        .unwrap();
+    let legacy_route = Store::lock_session(&home.join("sessions"), &legacy_sess).unwrap();
+    legacy_route.record("legacy-room").unwrap();
+    drop(legacy_route);
+
+    // V2 join refuses path targets, colliding legacy room names, and live legacy session routes.
+    let path_env = test_env(&home, Some("./bad-path"), None, None, None, false, true);
+    assert_eq!(
+        compose_join(&path_env, "chief").err().unwrap().code(),
+        "invalid_group_id"
+    );
+
+    let collide_room_env = test_env(
+        &home,
+        Some("legacy-room"),
+        None,
+        None,
+        Some("fresh-v2-sess"),
+        false,
+        true,
+    );
+    assert_eq!(
+        compose_join(&collide_room_env, "chief")
+            .err()
+            .unwrap()
+            .code(),
+        "legacy_room_conversion_refused"
+    );
+
+    let collide_sess_env = test_env(
+        &home,
+        Some("g-v2"),
+        None,
+        None,
+        Some("legacy-sess"),
+        false,
+        true,
+    );
+    assert_eq!(
+        compose_join(&collide_sess_env, "chief")
+            .err()
+            .unwrap()
+            .code(),
+        "session_route_conflict"
+    );
+
+    // Distinct v2 group and session compose against HomeStore with zero rooms/ or sessions/ writes.
+    let v2_env = test_env(
+        &home,
+        Some("g-v2"),
+        None,
+        None,
+        Some("v2-sess"),
+        false,
+        true,
+    );
+    let joined = compose_join(&v2_env, "chief").unwrap();
+    let JoinContext::Home(home_join) = joined else {
+        panic!("expected HomeJoinContext under cli_v2");
+    };
+    assert_eq!(home_join.group.as_str(), "g-v2");
+    let v2_sess = SessionId::try_new("v2-sess").unwrap();
+    let g_v2 = GroupId::try_new("g-v2").unwrap();
+    let attempt = OpeningAttempt::try_new("att-comp-v2").unwrap();
+    home_join
+        .home
+        .open_group(&OpenGroup {
+            format_version: GROUP_FORMAT_VERSION,
+            opening_attempt: &attempt,
+            identity: GroupIdentityRequest::Local(Some(&g_v2)),
+            title: None,
+            actor: Some("chief"),
+            reason: "composition test",
+            at: 100,
+            affected_ids: &[],
+            evidence_refs: &[],
+        })
+        .unwrap();
+    home_join
+        .home
+        .write_group(&g_v2, |tx| {
+            let _ = tx.seats().bind_at("chief", Some(&v2_sess), 100)?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(!home.join("sessions/v2-sess").exists());
+    assert!(!home.join("rooms/g-v2").exists());
+
+    // Legacy v1 join refuses colliding home-DB group names and live home-DB session routes.
+    let v1_collide_group = test_env(&home, Some("g-v2"), None, None, None, false, false);
+    assert_eq!(
+        compose_join(&v1_collide_group, "chief")
+            .err()
+            .unwrap()
+            .code(),
+        "group_identity_conflict"
+    );
+    let v1_collide_sess = test_env(
+        &home,
+        Some("other-room"),
+        None,
+        None,
+        Some("v2-sess"),
+        false,
+        false,
+    );
+    assert_eq!(
+        compose_join(&v1_collide_sess, "chief")
+            .err()
+            .unwrap()
+            .code(),
+        "session_route_conflict"
+    );
+
+    // Hook composition resolves home-DB routes and verified legacy pointers independently.
+    let hook_env = test_env(&home, None, None, None, None, false, false);
+    match compose_hook(&hook_env, "v2-sess").unwrap() {
+        Some(HookContext::Home(ctx)) => {
+            assert_eq!(ctx.group, g_v2);
+            assert_eq!(ctx.seat, "chief");
+            assert_eq!(ctx.generation, 1);
+        }
+        _ => panic!("expected HomeHookContext for v2-sess"),
+    }
+    match compose_hook(&hook_env, "legacy-sess").unwrap() {
+        Some(HookContext::Legacy(ctx)) => assert_eq!(ctx.room, "legacy-room"),
+        _ => panic!("expected Legacy HookContext for legacy-sess"),
+    }
+
+    // Ambiguous dual route (both home-DB route and verified legacy pointer) refuses cleanly.
+    let ambig_sess = SessionId::try_new("ambig-sess").unwrap();
+    legacy_store
+        .write(|tx| tx.seats().bind("dup", Some(&ambig_sess)).map(|_| ()))
+        .unwrap();
+    let ambig_route = Store::lock_session(&home.join("sessions"), &ambig_sess).unwrap();
+    ambig_route.record("legacy-room").unwrap();
+    drop(ambig_route);
+    HomeStore::open(&home)
+        .unwrap()
+        .write_group(&g_v2, |tx| {
+            let _ = tx.seats().bind_at("dup", Some(&ambig_sess), 101)?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        compose_hook(&hook_env, "ambig-sess").err().unwrap().code(),
+        "ambiguous_session_route"
+    );
+
+    // Closing the legacy room makes its pointer stale (hook returns None for legacy-sess,
+    // and ambig-sess now unambiguously resolves to the active home-DB route).
+    legacy_store
+        .write(|tx| tx.close_room(150, "chief"))
+        .unwrap();
+    assert!(compose_hook(&hook_env, "legacy-sess").unwrap().is_none());
+    match compose_hook(&hook_env, "ambig-sess").unwrap() {
+        Some(HookContext::Home(ctx)) => {
+            assert_eq!(ctx.group, g_v2);
+            assert_eq!(ctx.seat, "dup");
+        }
+        _ => panic!("closed legacy pointer must not block active home-DB route"),
+    }
 }

@@ -20,7 +20,7 @@ use crate::contract::{
     CloseGroup, GROUP_FORMAT_VERSION, GroupChange, GroupChangeKind, GroupClosure, GroupId,
     GroupIdOrigin, GroupIdentityRequest, GroupLifecycle, GroupRecord, GroupSeatState,
     GroupSuspension, GroupTransition, GroupUpdate, HOME_FORMAT_VERSION, HomeStoreInfo, OpenGroup,
-    OpenGroupOutcome, OpeningAttempt, OpeningAttemptRecord, SessionId,
+    OpenGroupOutcome, OpeningAttempt, OpeningAttemptRecord, SeatHistoryEntry, SessionId,
 };
 use crate::driver::sqlite;
 use crate::error;
@@ -61,19 +61,53 @@ impl HomeSnapshot {
     /// Scope this read-only snapshot to one existing versioned group.
     pub fn group(&self, id: &GroupId) -> Result<GroupSnapshot<'_>, Error> {
         let record = require_record_by_id(&self.reader, id)?;
+        let version = self.reader.version();
         Ok(GroupSnapshot {
             conn: &self.reader,
             record,
-            has_coordination: sqlite::has_home_coordination(self.reader.version()),
+            has_coordination: sqlite::has_home_coordination(version),
+            has_session_routing: sqlite::has_home_session_routing(version),
         })
     }
 
     /// Resolve which active, non-retired seat in a non-closed group currently holds `session`.
     pub fn session_route(&self, session: &SessionId) -> Result<Option<GroupSeatState>, Error> {
+        let version = self.reader.version();
         seat::session_route(
             &self.reader,
             session,
-            sqlite::has_home_coordination(self.reader.version()),
+            sqlite::has_home_coordination(version),
+            sqlite::has_home_session_routing(version),
+        )
+    }
+
+    /// Verify that `session` is currently routed to `(group_id, seat, expected_generation)` on an
+    /// active, non-retired seat in a non-closed group.
+    pub fn verify_session_route(
+        &self,
+        group_id: &GroupId,
+        seat_name: &str,
+        expected_generation: u64,
+        session: &SessionId,
+    ) -> Result<bool, Error> {
+        let version = self.reader.version();
+        seat::verify_session_route(
+            &self.reader,
+            group_id,
+            seat_name,
+            expected_generation,
+            session,
+            sqlite::has_home_coordination(version),
+            sqlite::has_home_session_routing(version),
+        )
+    }
+
+    /// Read occupant-generation history entries involving `session` across groups.
+    pub fn session_history(&self, session: &SessionId) -> Result<Vec<SeatHistoryEntry>, Error> {
+        seat::session_history(
+            &self.reader,
+            session,
+            sqlite::has_home_session_routing(self.reader.version()),
         )
     }
 
@@ -111,7 +145,27 @@ impl HomeTx<'_> {
 
     /// Resolve which active, non-retired seat in a non-closed group currently holds `session`.
     pub fn session_route(&self, session: &SessionId) -> Result<Option<GroupSeatState>, Error> {
-        seat::session_route(self.conn, session, true)
+        seat::session_route(self.conn, session, true, true)
+    }
+
+    /// Verify that `session` is currently routed to `(group_id, seat, expected_generation)` on an
+    /// active, non-retired seat in a non-closed group inside this write transaction.
+    pub fn verify_session_route(
+        &self,
+        group_id: &GroupId,
+        seat_name: &str,
+        expected_generation: u64,
+        session: &SessionId,
+    ) -> Result<bool, Error> {
+        seat::verify_session_route(
+            self.conn,
+            group_id,
+            seat_name,
+            expected_generation,
+            session,
+            true,
+            true,
+        )
     }
 
     /// Explicit cross-group transfer operations requiring source, destination and authority checks.
@@ -125,6 +179,7 @@ pub struct GroupSnapshot<'a> {
     conn: &'a Connection,
     record: GroupRecord,
     has_coordination: bool,
+    has_session_routing: bool,
 }
 
 impl GroupSnapshot<'_> {
@@ -180,6 +235,7 @@ impl GroupSnapshot<'_> {
             conn: self.conn,
             group_id: &self.record.id,
             available: self.has_coordination,
+            has_session_routing: self.has_session_routing,
         }
     }
 
@@ -252,6 +308,7 @@ impl GroupSnapshot<'_> {
             conn: self.conn,
             group_id: &self.record.id,
             available: self.has_coordination,
+            has_session_routing: self.has_session_routing,
         }
     }
 }
@@ -817,7 +874,7 @@ impl HomeGroupMut<'_> {
                 evidence_refs: change.evidence_refs,
             },
         )?;
-        seat::release_sessions_on_close(self.conn, &existing.id)?;
+        seat::release_sessions_on_close(self.conn, &existing.id, change.at)?;
         watch::stop_reader_on_close(self.conn, &existing.id, change.at)?;
         Ok(GroupRecord {
             revision: next_revision,

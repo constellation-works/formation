@@ -3,18 +3,25 @@
 use cw_base::Error;
 use cw_sqlite::rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::contract::{GroupId, GroupSeatState, HookProvider, Mailbox, SeatBindResult, SessionId};
+use crate::contract::{
+    GroupId, GroupSeatState, HookProvider, Mailbox, SeatBindResult, SeatHistoryEntry,
+    SeatHistoryEvent, SessionId,
+};
 use crate::error;
 use crate::error::Failure;
 
 const SEAT_COLUMNS: &str = "group_id, name, generation, session_id, seen, hook_provider, \
     hook_busy, wake_requested, retired_at";
 
+const HISTORY_COLUMNS: &str =
+    "group_id, seat, generation, event, session_id, replaced_session_id, at";
+
 /// Seat bindings visible in one group's committed snapshot.
 pub struct GroupSeatsRead<'a> {
     pub(crate) conn: &'a Connection,
     pub(crate) group_id: &'a GroupId,
     pub(crate) available: bool,
+    pub(crate) has_session_routing: bool,
 }
 
 impl GroupSeatsRead<'_> {
@@ -78,6 +85,25 @@ impl GroupSeatsRead<'_> {
         if !self.available {
             return Ok(None);
         }
+        if self.has_session_routing {
+            return self
+                .conn
+                .query_row(
+                    "SELECT s.name
+                       FROM group_session_route AS r
+                       JOIN group_seat AS s
+                         ON s.group_id = r.group_id AND s.name = r.seat
+                      WHERE r.group_id = ?1
+                        AND r.session_id = ?2
+                        AND r.generation = s.generation
+                        AND s.session_id = r.session_id
+                        AND s.retired_at IS NULL",
+                    params![self.group_id.as_str(), session.as_str()],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(error::sql);
+        }
         self.conn
             .query_row(
                 "SELECT name FROM group_seat
@@ -94,20 +120,77 @@ impl GroupSeatsRead<'_> {
         if !self.available {
             return Ok(None);
         }
-        let query = format!(
-            "SELECT {SEAT_COLUMNS} FROM group_seat
-              WHERE group_id = ?1 AND session_id = ?2 AND retired_at IS NULL"
-        );
-        let raw = self
-            .conn
-            .query_row(
-                &query,
-                params![self.group_id.as_str(), session.as_str()],
-                decode_raw_seat,
-            )
-            .optional()
-            .map_err(error::sql)?;
+        let raw = if self.has_session_routing {
+            self.conn
+                .query_row(
+                    "SELECT s.group_id, s.name, s.generation, s.session_id, s.seen,
+                            s.hook_provider, s.hook_busy, s.wake_requested, s.retired_at
+                       FROM group_session_route AS r
+                       JOIN group_seat AS s
+                         ON s.group_id = r.group_id AND s.name = r.seat
+                      WHERE r.group_id = ?1
+                        AND r.session_id = ?2
+                        AND r.generation = s.generation
+                        AND s.session_id = r.session_id
+                        AND s.retired_at IS NULL",
+                    params![self.group_id.as_str(), session.as_str()],
+                    decode_raw_seat,
+                )
+                .optional()
+                .map_err(error::sql)?
+        } else {
+            let query = format!(
+                "SELECT {SEAT_COLUMNS} FROM group_seat
+                  WHERE group_id = ?1 AND session_id = ?2 AND retired_at IS NULL"
+            );
+            self.conn
+                .query_row(
+                    &query,
+                    params![self.group_id.as_str(), session.as_str()],
+                    decode_raw_seat,
+                )
+                .optional()
+                .map_err(error::sql)?
+        };
         raw.map(validate_raw_seat).transpose()
+    }
+
+    /// Read the immutable occupant-generation history for `name` in ascending generation order.
+    pub fn history(&self, name: &str) -> Result<Vec<SeatHistoryEntry>, Error> {
+        if !self.has_session_routing {
+            return Ok(Vec::new());
+        }
+        let query = format!(
+            "SELECT {HISTORY_COLUMNS} FROM group_seat_history
+              WHERE group_id = ?1 AND seat = ?2
+              ORDER BY generation ASC"
+        );
+        let mut stmt = self.conn.prepare(&query).map_err(error::sql)?;
+        let rows = stmt
+            .query_map(params![self.group_id.as_str(), name], decode_raw_history)
+            .map_err(error::sql)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(error::sql)?;
+        rows.into_iter().map(validate_raw_history).collect()
+    }
+
+    /// Read all immutable occupant-generation history entries in this group.
+    pub fn all_history(&self) -> Result<Vec<SeatHistoryEntry>, Error> {
+        if !self.has_session_routing {
+            return Ok(Vec::new());
+        }
+        let query = format!(
+            "SELECT {HISTORY_COLUMNS} FROM group_seat_history
+              WHERE group_id = ?1
+              ORDER BY seat ASC, generation ASC"
+        );
+        let mut stmt = self.conn.prepare(&query).map_err(error::sql)?;
+        let rows = stmt
+            .query_map([self.group_id.as_str()], decode_raw_history)
+            .map_err(error::sql)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(error::sql)?;
+        rows.into_iter().map(validate_raw_history).collect()
     }
 
     /// Current idle Codex binding in this group when no wake has been requested yet.
@@ -198,8 +281,28 @@ impl GroupSeats<'_> {
             conn: self.conn,
             group_id: self.group_id,
             available: true,
+            has_session_routing: true,
         }
         .by_session(session)
+    }
+
+    /// Verify that the indexed session route still points `session` at
+    /// `(name, expected_generation)`.
+    pub fn verify_session_route(
+        &self,
+        name: &str,
+        expected_generation: u64,
+        session: &SessionId,
+    ) -> Result<bool, Error> {
+        verify_session_route(
+            self.conn,
+            self.group_id,
+            name,
+            expected_generation,
+            session,
+            true,
+            true,
+        )
     }
 
     /// Verify that `name` exists, is active (not retired) and matches `expected_generation`.
@@ -225,10 +328,20 @@ impl GroupSeats<'_> {
     ///
     /// Refuses retired seats and refuses to steal a session bound in another group. Idempotent
     /// re-joins by the same session preserve generation, hook state and waiter leases; replacing,
-    /// unbinding or moving a session within this group bumps the affected occupant generations
-    /// and clears their waiter leases.
+    /// unbinding or moving a session within this group bumps the affected occupant generations,
+    /// updates indexed session routes, records seat history and clears waiter leases.
     pub fn bind(&self, name: &str, session: Option<&SessionId>) -> Result<SeatBindResult, Error> {
-        bind_seat(self.conn, self.group_id, name, None, session)
+        self.bind_at(name, session, 0)
+    }
+
+    /// Bind or rebind a seat in this group with an explicit timestamp recorded in seat history.
+    pub fn bind_at(
+        &self,
+        name: &str,
+        session: Option<&SessionId>,
+        at: i64,
+    ) -> Result<SeatBindResult, Error> {
+        bind_seat(self.conn, self.group_id, name, None, session, None, at)
     }
 
     /// Conditionally rebind or unbind an existing active seat only when its occupant generation
@@ -239,17 +352,31 @@ impl GroupSeats<'_> {
         expected_generation: u64,
         session: Option<&SessionId>,
     ) -> Result<SeatBindResult, Error> {
+        self.bind_if_generation_at(name, expected_generation, session, 0)
+    }
+
+    /// Conditionally rebind or unbind an existing active seat against `expected_generation` with
+    /// an explicit history timestamp.
+    pub fn bind_if_generation_at(
+        &self,
+        name: &str,
+        expected_generation: u64,
+        session: Option<&SessionId>,
+        at: i64,
+    ) -> Result<SeatBindResult, Error> {
         bind_seat(
             self.conn,
             self.group_id,
             name,
             Some(expected_generation),
             session,
+            None,
+            at,
         )
     }
 
-    /// Retire an active seat against `expected_generation`, clearing its session, hook state and
-    /// waiter lease while bumping its generation so retired seat IDs cannot be reused.
+    /// Retire an active seat against `expected_generation`, clearing its indexed route, session,
+    /// hook state and waiter lease while bumping its generation and recording retirement history.
     pub fn retire(
         &self,
         name: &str,
@@ -258,6 +385,7 @@ impl GroupSeats<'_> {
     ) -> Result<GroupSeatState, Error> {
         let current = verify_generation(self.conn, self.group_id, name, expected_generation)?;
         let next_gen = checked_next_generation(current.generation)?;
+        delete_route_for_seat(self.conn, self.group_id, name)?;
         self.conn
             .execute(
                 "UPDATE group_seat
@@ -278,6 +406,16 @@ impl GroupSeats<'_> {
             )
             .map_err(error::sql)?;
         clear_waiter_for_seat(self.conn, self.group_id, name)?;
+        insert_history(
+            self.conn,
+            self.group_id,
+            name,
+            next_gen,
+            SeatHistoryEvent::Retire,
+            None,
+            current.session_id.as_ref().map(SessionId::as_str),
+            now,
+        )?;
         Ok(GroupSeatState {
             generation: next_gen,
             session_id: None,
@@ -318,7 +456,8 @@ impl GroupSeats<'_> {
             .map_err(error::sql)
     }
 
-    /// Record a hook lifecycle event only when `(name, expected_generation, session)` still holds.
+    /// Record a hook lifecycle event only when `(name, expected_generation, session)` still holds
+    /// in both the seat record and the indexed session route.
     pub fn mark_hook_for_generation(
         &self,
         name: &str,
@@ -328,6 +467,20 @@ impl GroupSeats<'_> {
         busy: bool,
     ) -> Result<(), Error> {
         let _ = verify_occupant(self.conn, self.group_id, name, expected_generation, session)?;
+        if !verify_session_route(
+            self.conn,
+            self.group_id,
+            name,
+            expected_generation,
+            session,
+            true,
+            true,
+        )? {
+            return Err(Failure::SeatSessionMismatch {
+                seat: name.to_owned(),
+            }
+            .into());
+        }
         let affected = self
             .conn
             .execute(
@@ -453,12 +606,53 @@ impl GroupSeats<'_> {
             .map_err(error::sql)
     }
 
+    /// Refresh presence only when `(name, expected_generation, session)` still matches the active
+    /// indexed route.
+    pub fn touch_session_for_generation(
+        &self,
+        name: &str,
+        expected_generation: u64,
+        session: &SessionId,
+        now: i64,
+    ) -> Result<bool, Error> {
+        if !verify_session_route(
+            self.conn,
+            self.group_id,
+            name,
+            expected_generation,
+            session,
+            true,
+            true,
+        )? {
+            return Ok(false);
+        }
+        self.conn
+            .execute(
+                "UPDATE group_seat SET seen = ?5
+                  WHERE group_id = ?1
+                    AND name = ?2
+                    AND generation = ?3
+                    AND session_id = ?4
+                    AND retired_at IS NULL",
+                params![
+                    self.group_id.as_str(),
+                    name,
+                    generation_to_sql(expected_generation)?,
+                    session.as_str(),
+                    now,
+                ],
+            )
+            .map(|affected| affected == 1)
+            .map_err(error::sql)
+    }
+
     /// Every seat in this group with its mailbox counts.
     pub fn mailboxes(&self) -> Result<Vec<Mailbox>, Error> {
         GroupSeatsRead {
             conn: self.conn,
             group_id: self.group_id,
             available: true,
+            has_session_routing: true,
         }
         .mailboxes()
     }
@@ -481,6 +675,7 @@ impl GroupSeats<'_> {
             conn: self.conn,
             group_id: self.group_id,
             available: true,
+            has_session_routing: true,
         }
         .names()
     }
@@ -516,17 +711,50 @@ struct RawSeatRow {
     retired_at: Option<i64>,
 }
 
+struct RawSeatHistoryRow {
+    group_id: String,
+    seat: String,
+    generation: i64,
+    event: String,
+    session_id: Option<String>,
+    replaced_session_id: Option<String>,
+    at: i64,
+}
+
 /// Look up which active (non-retired, non-closed) group seat currently owns `session`.
+///
+/// Uses the indexed `group_session_route` table when present and verifies that the route's
+/// generation and session binding match `group_seat` and that the owning group is not closed.
 pub(super) fn session_route(
     conn: &Connection,
     session: &SessionId,
     available: bool,
+    has_session_routing: bool,
 ) -> Result<Option<GroupSeatState>, Error> {
     if !available {
         return Ok(None);
     }
-    let raw = conn
-        .query_row(
+    let raw = if has_session_routing {
+        conn.query_row(
+            "SELECT s.group_id, s.name, s.generation, s.session_id, s.seen,
+                    s.hook_provider, s.hook_busy, s.wake_requested, s.retired_at
+               FROM group_session_route AS r
+               JOIN group_seat AS s
+                 ON s.group_id = r.group_id AND s.name = r.seat
+               JOIN group_record AS g
+                 ON g.group_id = s.group_id
+              WHERE r.session_id = ?1
+                AND r.generation = s.generation
+                AND s.session_id = r.session_id
+                AND s.retired_at IS NULL
+                AND g.lifecycle != 'closed'",
+            [session.as_str()],
+            decode_raw_seat,
+        )
+        .optional()
+        .map_err(error::sql)?
+    } else {
+        conn.query_row(
             "SELECT s.group_id, s.name, s.generation, s.session_id, s.seen,
                     s.hook_provider, s.hook_busy, s.wake_requested, s.retired_at
                FROM group_seat AS s
@@ -538,16 +766,82 @@ pub(super) fn session_route(
             decode_raw_seat,
         )
         .optional()
-        .map_err(error::sql)?;
+        .map_err(error::sql)?
+    };
     raw.map(validate_raw_seat).transpose()
 }
 
-/// Clear active session bindings and waiter leases when a group closes, bumping generation so
-/// closed groups hold no live host sessions and stale occupants remain fenced.
+/// Verify that `session` is currently routed to `(group_id, seat, expected_generation)` on an
+/// active, non-retired seat in a non-closed group.
+pub(super) fn verify_session_route(
+    conn: &Connection,
+    group_id: &GroupId,
+    seat_name: &str,
+    expected_generation: u64,
+    session: &SessionId,
+    available: bool,
+    has_session_routing: bool,
+) -> Result<bool, Error> {
+    let Some(bound) = session_route(conn, session, available, has_session_routing)? else {
+        return Ok(false);
+    };
+    Ok(bound.group_id == *group_id
+        && bound.name == seat_name
+        && bound.generation == expected_generation
+        && bound.session_id.as_ref() == Some(session))
+}
+
+/// Read all occupant-generation history entries involving `session` (as bound or replaced).
+pub(super) fn session_history(
+    conn: &Connection,
+    session: &SessionId,
+    has_session_routing: bool,
+) -> Result<Vec<SeatHistoryEntry>, Error> {
+    if !has_session_routing {
+        return Ok(Vec::new());
+    }
+    let query = format!(
+        "SELECT {HISTORY_COLUMNS} FROM group_seat_history
+          WHERE session_id = ?1 OR replaced_session_id = ?1
+          ORDER BY at ASC, group_id ASC, seat ASC, generation ASC"
+    );
+    let mut stmt = conn.prepare(&query).map_err(error::sql)?;
+    let rows = stmt
+        .query_map([session.as_str()], decode_raw_history)
+        .map_err(error::sql)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(error::sql)?;
+    rows.into_iter().map(validate_raw_history).collect()
+}
+
+/// Clear active indexed routes, session bindings and waiter leases when a group closes, bumping
+/// generation and recording `group_close` history so closed groups hold no live host sessions.
 pub(super) fn release_sessions_on_close(
     conn: &Connection,
     group_id: &GroupId,
+    at: i64,
 ) -> Result<(), Error> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT name, generation, session_id FROM group_seat
+              WHERE group_id = ?1 AND session_id IS NOT NULL
+              ORDER BY name ASC",
+        )
+        .map_err(error::sql)?;
+    let bound: Vec<(String, i64, String)> = stmt
+        .query_map([group_id.as_str()], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .map_err(error::sql)?
+        .collect::<Result<_, _>>()
+        .map_err(error::sql)?;
+    drop(stmt);
+
+    conn.execute(
+        "DELETE FROM group_session_route WHERE group_id = ?1",
+        [group_id.as_str()],
+    )
+    .map_err(error::sql)?;
     conn.execute(
         "UPDATE group_hook_waiter
             SET generation = NULL, session_id = NULL, pid = NULL,
@@ -556,17 +850,35 @@ pub(super) fn release_sessions_on_close(
         [group_id.as_str()],
     )
     .map_err(error::sql)?;
-    conn.execute(
-        "UPDATE group_seat
-            SET generation = generation + 1,
-                session_id = NULL,
-                hook_provider = NULL,
-                hook_busy = NULL,
-                wake_requested = 0
-          WHERE group_id = ?1 AND session_id IS NOT NULL",
-        [group_id.as_str()],
-    )
-    .map_err(error::sql)?;
+
+    for (name, raw_gen, prior_session) in bound {
+        let current_gen = u64::try_from(raw_gen)
+            .ok()
+            .filter(|value| *value >= 1)
+            .ok_or_else(|| Failure::HomeCorrupt("invalid group_seat.generation".to_owned()))?;
+        let next_gen = checked_next_generation(current_gen)?;
+        conn.execute(
+            "UPDATE group_seat
+                SET generation = ?3,
+                    session_id = NULL,
+                    hook_provider = NULL,
+                    hook_busy = NULL,
+                    wake_requested = 0
+              WHERE group_id = ?1 AND name = ?2",
+            params![group_id.as_str(), &name, generation_to_sql(next_gen)?],
+        )
+        .map_err(error::sql)?;
+        insert_history(
+            conn,
+            group_id,
+            &name,
+            next_gen,
+            SeatHistoryEvent::GroupClose,
+            None,
+            Some(&prior_session),
+            at,
+        )?;
+    }
     Ok(())
 }
 
@@ -623,12 +935,15 @@ pub(super) fn verify_occupant(
     Ok(seat)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn bind_seat(
     conn: &Connection,
     group_id: &GroupId,
     name: &str,
     expected_generation: Option<u64>,
     session: Option<&SessionId>,
+    event_override: Option<SeatHistoryEvent>,
+    at: i64,
 ) -> Result<SeatBindResult, Error> {
     let existing = load_seat(conn, group_id, name)?;
     if let Some(expected) = expected_generation {
@@ -654,7 +969,15 @@ pub(super) fn bind_seat(
 
     let session_str = session.map(SessionId::as_str);
     if let Some(session_value) = session_str {
-        let holder: Option<(String, String)> = conn
+        let route_holder: Option<(String, String)> = conn
+            .query_row(
+                "SELECT group_id, seat FROM group_session_route WHERE session_id = ?1",
+                [session_value],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(error::sql)?;
+        let seat_holder: Option<(String, String)> = conn
             .query_row(
                 "SELECT group_id, name FROM group_seat WHERE session_id = ?1",
                 [session_value],
@@ -662,7 +985,16 @@ pub(super) fn bind_seat(
             )
             .optional()
             .map_err(error::sql)?;
-        if let Some((holder_group, holder_seat)) = holder {
+        let mut holders = Vec::with_capacity(2);
+        if let Some(holder) = route_holder {
+            holders.push(holder);
+        }
+        if let Some(holder) = seat_holder
+            && !holders.contains(&holder)
+        {
+            holders.push(holder);
+        }
+        for (holder_group, holder_seat) in holders {
             if holder_group != group_id.as_str() {
                 return Err(Failure::CrossGroupConflict(
                     "session is already bound to another group; use an explicit cross-group transfer",
@@ -670,7 +1002,7 @@ pub(super) fn bind_seat(
                 .into());
             }
             if holder_seat != name {
-                unbind_seat_in_group(conn, group_id, &holder_seat)?;
+                unbind_seat_in_group(conn, group_id, &holder_seat, SeatHistoryEvent::Unbind, at)?;
             }
         }
     }
@@ -687,11 +1019,25 @@ pub(super) fn bind_seat(
                 params![group_id.as_str(), name, session_str],
             )
             .map_err(error::sql)?;
+            if let Some(session_value) = session_str {
+                insert_route(conn, session_value, group_id, name, 1, at)?;
+            }
+            insert_history(
+                conn,
+                group_id,
+                name,
+                1,
+                event_override.unwrap_or(SeatHistoryEvent::Join),
+                session_str,
+                None,
+                at,
+            )?;
         }
         Some(current) => {
             let same_session = current.session_id.as_ref().map(SessionId::as_str) == session_str;
             if !same_session {
                 let next_gen = checked_next_generation(current.generation)?;
+                delete_route_for_seat(conn, group_id, name)?;
                 conn.execute(
                     "UPDATE group_seat
                         SET generation = ?3,
@@ -709,6 +1055,24 @@ pub(super) fn bind_seat(
                 )
                 .map_err(error::sql)?;
                 clear_waiter_for_seat(conn, group_id, name)?;
+                if let Some(session_value) = session_str {
+                    insert_route(conn, session_value, group_id, name, next_gen, at)?;
+                }
+                let default_event = if session_str.is_some() {
+                    SeatHistoryEvent::Rebind
+                } else {
+                    SeatHistoryEvent::Unbind
+                };
+                insert_history(
+                    conn,
+                    group_id,
+                    name,
+                    next_gen,
+                    event_override.unwrap_or(default_event),
+                    session_str,
+                    prior.as_deref(),
+                    at,
+                )?;
             }
         }
     }
@@ -730,11 +1094,14 @@ pub(super) fn unbind_seat_in_group(
     conn: &Connection,
     group_id: &GroupId,
     name: &str,
+    event: SeatHistoryEvent,
+    at: i64,
 ) -> Result<GroupSeatState, Error> {
     let Some(current) = load_seat(conn, group_id, name)? else {
         return Err(Failure::SeatNotFound(name.to_owned()).into());
     };
     let next_gen = checked_next_generation(current.generation)?;
+    delete_route_for_seat(conn, group_id, name)?;
     conn.execute(
         "UPDATE group_seat
             SET generation = ?3,
@@ -747,6 +1114,16 @@ pub(super) fn unbind_seat_in_group(
     )
     .map_err(error::sql)?;
     clear_waiter_for_seat(conn, group_id, name)?;
+    insert_history(
+        conn,
+        group_id,
+        name,
+        next_gen,
+        event,
+        None,
+        current.session_id.as_ref().map(SessionId::as_str),
+        at,
+    )?;
     Ok(GroupSeatState {
         generation: next_gen,
         session_id: None,
@@ -755,6 +1132,67 @@ pub(super) fn unbind_seat_in_group(
         wake_requested: false,
         ..current
     })
+}
+
+fn insert_route(
+    conn: &Connection,
+    session_id: &str,
+    group_id: &GroupId,
+    seat: &str,
+    generation: u64,
+    bound_at: i64,
+) -> Result<(), Error> {
+    conn.execute(
+        "INSERT INTO group_session_route (session_id, group_id, seat, generation, bound_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            session_id,
+            group_id.as_str(),
+            seat,
+            generation_to_sql(generation)?,
+            bound_at,
+        ],
+    )
+    .map_err(error::sql)?;
+    Ok(())
+}
+
+fn delete_route_for_seat(conn: &Connection, group_id: &GroupId, seat: &str) -> Result<(), Error> {
+    conn.execute(
+        "DELETE FROM group_session_route WHERE group_id = ?1 AND seat = ?2",
+        params![group_id.as_str(), seat],
+    )
+    .map_err(error::sql)?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn insert_history(
+    conn: &Connection,
+    group_id: &GroupId,
+    seat: &str,
+    generation: u64,
+    event: SeatHistoryEvent,
+    session_id: Option<&str>,
+    replaced_session_id: Option<&str>,
+    at: i64,
+) -> Result<(), Error> {
+    conn.execute(
+        "INSERT INTO group_seat_history (
+            group_id, seat, generation, event, session_id, replaced_session_id, at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            group_id.as_str(),
+            seat,
+            generation_to_sql(generation)?,
+            event.as_str(),
+            session_id,
+            replaced_session_id,
+            at,
+        ],
+    )
+    .map_err(error::sql)?;
+    Ok(())
 }
 
 pub(super) fn clear_waiter_for_seat(
@@ -842,5 +1280,54 @@ fn validate_raw_seat(raw: RawSeatRow) -> Result<GroupSeatState, Error> {
         hook_busy: raw.hook_busy,
         wake_requested: raw.wake_requested,
         retired_at: raw.retired_at,
+    })
+}
+
+fn decode_raw_history(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<RawSeatHistoryRow> {
+    Ok(RawSeatHistoryRow {
+        group_id: row.get(0)?,
+        seat: row.get(1)?,
+        generation: row.get(2)?,
+        event: row.get(3)?,
+        session_id: row.get(4)?,
+        replaced_session_id: row.get(5)?,
+        at: row.get(6)?,
+    })
+}
+
+fn validate_raw_history(raw: RawSeatHistoryRow) -> Result<SeatHistoryEntry, Error> {
+    let group_id = GroupId::try_new(raw.group_id)
+        .map_err(|_| Failure::HomeCorrupt("invalid group_seat_history.group_id".to_owned()))?;
+    let generation = u64::try_from(raw.generation)
+        .ok()
+        .filter(|value| *value >= 1)
+        .ok_or_else(|| Failure::HomeCorrupt("invalid group_seat_history.generation".to_owned()))?;
+    let event = SeatHistoryEvent::from_wire(&raw.event).ok_or_else(|| {
+        Failure::HomeCorrupt(format!("invalid group_seat_history.event: {}", raw.event))
+    })?;
+    let session_id = raw
+        .session_id
+        .map(|value| {
+            SessionId::try_new(value).map_err(|_| {
+                Failure::HomeCorrupt("invalid group_seat_history.session_id".to_owned())
+            })
+        })
+        .transpose()?;
+    let replaced_session_id = raw
+        .replaced_session_id
+        .map(|value| {
+            SessionId::try_new(value).map_err(|_| {
+                Failure::HomeCorrupt("invalid group_seat_history.replaced_session_id".to_owned())
+            })
+        })
+        .transpose()?;
+    Ok(SeatHistoryEntry {
+        group_id,
+        seat: raw.seat,
+        generation,
+        event,
+        session_id,
+        replaced_session_id,
+        at: raw.at,
     })
 }
