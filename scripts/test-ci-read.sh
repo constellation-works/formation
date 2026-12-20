@@ -198,6 +198,50 @@ if [[ "$conflict_output" != "$expected" ]]; then
   printf 'conflict: expected %q, got %q\n' "$expected" "$conflict_output" >&2
   exit 1
 fi
+# Valid JSON with a rollup entry missing both labels must fail the read instead of
+# certifying a clean scan (a successful unlabeled entry) or emitting a blank-label
+# alert (a failed one). Each variant runs alone so every guard is exercised: missing
+# labels on either producer kind or with no typename, empty-string labels, a label
+# that is only blank characters, and an unlabeled entry beside a labeled failure.
+for unlabeled in status-success checkrun-failure untyped-failure empty-labels blank-label mixed-valid; do
+  CI_READ_FIXTURE=$(jq -cn --arg old "$(jq -n -r '(now - 1200 | todateiso8601)')" --arg case "$unlabeled" '
+    [{number: 16, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+      statusCheckRollup: (
+        if $case == "status-success" then
+          [{__typename: "StatusContext", state: "SUCCESS", createdAt: $old}]
+        elif $case == "checkrun-failure" then
+          [{__typename: "CheckRun", conclusion: "FAILURE", completedAt: $old}]
+        elif $case == "untyped-failure" then
+          [{conclusion: "FAILURE", completedAt: $old}]
+        elif $case == "empty-labels" then
+          [{__typename: "StatusContext", context: "", name: "", state: "FAILURE", createdAt: $old}]
+        elif $case == "blank-label" then
+          [{__typename: "CheckRun", name: " \t", conclusion: "FAILURE", completedAt: $old}]
+        else
+          [{name: "verify", conclusion: "FAILURE", completedAt: $old},
+           {__typename: "StatusContext", state: "SUCCESS", createdAt: $old}]
+        end)}]')
+  status=0
+  unlabeled_output=$(bash "$reader" example/repo main 2>"$scratch/stderr") || status=$?
+  if [[ "$status" -eq 0 || -n "$unlabeled_output" || ! -s "$scratch/stderr" ]]; then
+    printf 'unlabeled rollup entry (%s): expected nonzero status, empty stdout and nonempty stderr, got status %s and stdout %q\n' \
+      "$unlabeled" "$status" "$unlabeled_output" >&2
+    exit 1
+  fi
+done
+# A blank preferred label does not hide a usable fallback label.
+CI_READ_FIXTURE=$(jq -cn '(now - 1200 | todateiso8601) as $old
+  | [{number: 17, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
+      statusCheckRollup: [
+        {__typename: "CheckRun", name: "", context: "verify", conclusion: "FAILURE", completedAt: $old},
+        {__typename: "StatusContext", context: "", name: "deploy", state: "FAILURE", createdAt: $old}
+      ]}]')
+fallback_output=$(bash "$reader" example/repo main)
+expected=$'pr:17:abcdef012\tci_red | medium | PR #17 | deploy, verify failed at abcdef012 | gh pr checks 17 -R example/repo'
+if [[ "$fallback_output" != "$expected" ]]; then
+  printf 'fallback label: expected %q, got %q\n' "$expected" "$fallback_output" >&2
+  exit 1
+fi
 # Malformed forge output must still fail the read instead of looking clean.
 CI_READ_FIXTURE='['
 status=0
@@ -207,4 +251,4 @@ if [[ "$status" -eq 0 || -n "$malformed_output" || ! -s "$scratch/stderr" ]]; th
     "$status" "$malformed_output" >&2
   exit 1
 fi
-printf '%s\n' 'ci-read grace, supersession, identity, conflict, malformed-output, repository, active-workflow and control-character regressions passed'
+printf '%s\n' 'ci-read grace, supersession, identity, conflict, malformed-output, unlabeled-rollup, repository, active-workflow and control-character regressions passed'

@@ -72,7 +72,9 @@ gh run list -R "$repo" --branch "$base" --limit 40 \
 # on one attempt of a named-workflow CheckRun matches a known origin in that workflow
 # instead of splitting the retry from its failure. A new push changes the fingerprint.
 # A conflict with the base is listed at once: nothing clears it by waiting. `mergeable`
-# is UNKNOWN while the forge is still computing it, and that is not a conflict.
+# is UNKNOWN while the forge is still computing it, and that is not a conflict. A rollup
+# entry with no usable name/context label fails the read; lines are collected before
+# printing so a failed read emits no partial output.
 gh pr list -R "$repo" --state open --limit 100 \
   --json number,headRefOid,baseRefName,mergeable,statusCheckRollup |
   jq -r --arg repo "$repo" --argjson grace_seconds "$grace_seconds" '
@@ -83,29 +85,31 @@ gh pr list -R "$repo" --state open --limit 100 \
       else "" end;
     def is_failure:
       . as $c | ["FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ERROR"] | index($c) != null;
+    def usable_label:
+      if type != "string" then false else (clean | test("[^ ]")) end;
+    def first_label($preferred; $fallback):
+      if ($preferred | usable_label) then $preferred
+      elif ($fallback | usable_label) then $fallback
+      else "" end;
     def check_identity:
       (.__typename // "" | if . == "" then null else . end) as $typename
-      | if $typename == "StatusContext" then
-          { kind: "StatusContext", workflow: "", origin: "", raw: (.context // .name // "") }
-        elif $typename == "CheckRun" then
-          { kind: "CheckRun",
-            workflow: (.workflowName // ""),
-            origin: (.detailsUrl | url_origin),
-            raw: (.name // .context // "") }
-        elif .name != null then
-          { kind: "CheckRun",
-            workflow: (.workflowName // ""),
-            origin: (.detailsUrl | url_origin),
-            raw: .name }
-        elif .context != null then
-          { kind: "StatusContext", workflow: "", origin: "", raw: .context }
+      | (if $typename == "StatusContext" then first_label(.context; .name)
+         else first_label(.name; .context) end) as $raw
+      | if ($raw | usable_label | not) then
+          error("PR check rollup entry has no usable label (missing both name and context): \(.)")
         else
-          { kind: ($typename // "unknown"),
-            workflow: (.workflowName // ""),
-            origin: (.detailsUrl | url_origin),
-            raw: (.name // .context // "") }
+          (if $typename == "StatusContext" then "StatusContext"
+           elif $typename == "CheckRun" then "CheckRun"
+           elif (.name | usable_label) then "CheckRun"
+           elif (.context | usable_label) then "StatusContext"
+           elif ($typename | type) == "string" then $typename
+           else "unknown" end) as $kind
+          | { kind: $kind,
+              workflow: (if $kind == "StatusContext" then "" else (.workflowName // "") end),
+              origin: (if $kind == "StatusContext" then "" else (.detailsUrl | url_origin) end),
+              raw: $raw }
         end;
-    .[]
+    [ .[]
     | { n: .number, h: .headRefOid[0:9], b: (.baseRefName | clean), m: .mergeable,
         f: ([ .statusCheckRollup[]?
              | check_identity as $id
@@ -143,4 +147,5 @@ gh pr list -R "$repo" --state open --limit 100 \
     | ( select(.f | length > 0)
         | "pr:\(.n):\(.h)\tci_red | medium | PR #\(.n) | \(.f | unique | join(", ") | .[0:100]) failed at \(.h) | gh pr checks \(.n) -R \($repo)" ),
       ( select(.m == "CONFLICTING")
-        | "conflict:\(.n):\(.h)\tpr_conflict | medium | PR #\(.n) | conflicts with \(.b) at \(.h) | gh pr view \(.n) -R \($repo) --json mergeable,headRefName,baseRefName" )'
+        | "conflict:\(.n):\(.h)\tpr_conflict | medium | PR #\(.n) | conflicts with \(.b) at \(.h) | gh pr view \(.n) -R \($repo) --json mergeable,headRefName,baseRefName" ) ]
+    | .[]'
