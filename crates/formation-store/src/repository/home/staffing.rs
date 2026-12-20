@@ -239,15 +239,18 @@ pub(super) fn begin_start(
     group_id: &GroupId,
     begin: &BeginSeatStart<'_>,
 ) -> Result<SeatStart, Error> {
+    let seat = seat::load_seat(conn, group_id, begin.seat)?;
+    if seat.as_ref().is_some_and(|seat| seat.retired_at.is_some()) {
+        return Err(Failure::SeatRetired(begin.seat.to_owned()).into());
+    }
     let current =
         seat_start(conn, group_id, begin.seat)?.ok_or_else(|| Failure::StaleSeatStart {
             seat: begin.seat.to_owned(),
             reason: "the seat has no planned start",
         })?;
     if current.state == SeatStartState::Online && !begin.replace {
-        let verified_online = seat::load_seat(conn, group_id, begin.seat)?.is_some_and(|seat| {
-            seat.retired_at.is_none()
-                && seat.session_id.is_some()
+        let verified_online = seat.is_some_and(|seat| {
+            seat.session_id.is_some()
                 && seat.session_id == current.session_id
                 && current.generation == Some(seat.generation)
         });

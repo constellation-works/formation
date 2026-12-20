@@ -317,12 +317,16 @@ impl Run<'_> {
             self.colonel,
             authority,
         )?;
+        let state = group.seats().get(&seat.name)?;
+        if state.as_ref().is_some_and(|seat| seat.retired_at.is_some()) {
+            return Err(seat_retired(self.id, &seat.name));
+        }
         let current = effective_seat(self.id, group.plan()?, &group.roster().seats()?, &seat.name)?;
         let start = group
             .seat_starts()?
             .into_iter()
             .find(|start| start.seat == seat.name);
-        Ok((current, start, group.seats().get(&seat.name)?))
+        Ok((current, start, state))
     }
 
     fn write_admitted<T>(
@@ -376,11 +380,12 @@ impl Run<'_> {
         authority: Authority<'_>,
     ) -> Result<ExpandedSeat, Error> {
         self.write_admitted(authority, |tx| {
+            let state = tx.seats().get(&seat.name)?;
+            if state.as_ref().is_some_and(|seat| seat.retired_at.is_some()) {
+                return Err(seat_retired(self.id, &seat.name));
+            }
             if let Authority::Replace { generation, .. } = authority {
-                let current = tx
-                    .seats()
-                    .get(&seat.name)?
-                    .map_or(0, |state| state.generation);
+                let current = state.map_or(0, |state| state.generation);
                 if current != generation {
                     return Err(stale_generation(&seat.name, generation, current));
                 }
@@ -1363,11 +1368,7 @@ pub(super) fn start(ctx: &Ctx<'_>, request: StartRequest) -> Result<StartReport,
         if !request.seats.is_empty()
             && let Some(seat) = targets.iter().find(|seat| retired.contains(&seat.name))
         {
-            return Err(Failure::Refused(
-                "seat_retired",
-                format!("seat `{}` is retired in group `{id}`", seat.name),
-            )
-            .into());
+            return Err(seat_retired(&id, &seat.name));
         }
         if request.replace.is_none() {
             targets.retain(|seat| !retired.contains(&seat.name));
@@ -1614,6 +1615,14 @@ fn authorize_handoff(
         }
     }
     Ok(())
+}
+
+fn seat_retired(id: &GroupId, seat: &str) -> Error {
+    Failure::Refused(
+        "seat_retired",
+        format!("seat `{seat}` is retired in group `{id}`"),
+    )
+    .into()
 }
 
 fn stale_generation(seat: &str, expected: u64, actual: u64) -> Error {
