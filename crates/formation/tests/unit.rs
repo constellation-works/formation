@@ -979,6 +979,31 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
         "retirement_abandonment",
     );
 
+    // Bare `pending claims` wording is genuine abandonment and still refuses.
+    home.refused_v2(
+        Some("sess-colonel"),
+        &[
+            "unit",
+            "retire",
+            "squad",
+            "dashboard",
+            "--confirm",
+            "--claims",
+            "pending claims",
+            "--evidence",
+            "ci-log-1",
+            "--worktree",
+            "removed after verify",
+            "--helper-results",
+            "dash-h1 and dash-h2 merged",
+            "--group",
+            "g-33",
+            "--json",
+        ],
+        b"",
+        "retirement_abandonment",
+    );
+
     // Open request held by orbit-sgt-2 blocks retirement until settled.
     home.join("g-33", "orbit-sgt-2", "sess-sgt-2");
     let opened_req = home.ok_v2(
@@ -1028,6 +1053,31 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
         b"",
         "seat_obligations",
     );
+    // Negated pickup wording (`zero abandoned`, `none missing`, `no dirty`) passes the
+    // abandonment check, so this attempt reaches the obligations check instead.
+    home.refused_v2(
+        Some("sess-colonel"),
+        &[
+            "unit",
+            "retire",
+            "squad",
+            "dashboard",
+            "--confirm",
+            "--claims",
+            "zero abandoned tasks",
+            "--evidence",
+            "none missing",
+            "--worktree",
+            "no dirty files; removed after verify",
+            "--helper-results",
+            "dash-h1 and dash-h2 merged",
+            "--group",
+            "g-33",
+            "--json",
+        ],
+        b"",
+        "seat_obligations",
+    );
     home.ok_v2(
         Some("sess-orbit-lt"),
         &[
@@ -1047,11 +1097,11 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
             "dashboard",
             "--confirm",
             "--claims",
-            "all claims closed and handed off to orbit-lt",
+            "no pending claims; all handed off to orbit-lt",
             "--evidence",
             "PR-dashboard-ci-green",
             "--worktree",
-            "cleaned after verification",
+            "no dirty files; removed after verify",
             "--helper-results",
             "dash-h1 and dash-h2 verified and merged",
             "--reason",
