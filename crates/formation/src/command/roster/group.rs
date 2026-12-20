@@ -73,6 +73,9 @@ struct Add {
     /// Scope title.
     #[arg(long, value_name = "TEXT")]
     title: Option<String>,
+    /// Select the prior closed group or legacy room explicitly.
+    #[arg(long, value_name = "GROUP")]
+    from: Option<String>,
     /// Print the result as JSON.
     #[arg(long)]
     json: bool,
@@ -367,6 +370,7 @@ pub(crate) fn run(
                     attempt: args.attempt,
                     scribe_id: args.scribe_id,
                     title: args.title,
+                    from: args.from,
                     plan,
                 })
             })

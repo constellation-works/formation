@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::group::GroupStatus;
 use super::plan::{self, ExpandedPlan, ExpandedSeat};
+use super::predecessor::{self, PredecessorBrief};
 use crate::app::duty;
 use crate::composition;
 use crate::runtime::Ctx;
@@ -34,6 +35,8 @@ pub struct OpenRequest {
     pub scribe_id: Option<String>,
     /// Optional scope title.
     pub title: Option<String>,
+    /// Explicitly chosen historical source.
+    pub from: Option<String>,
     /// Platoon plan JSON.
     pub plan: Vec<u8>,
 }
@@ -170,6 +173,9 @@ pub struct Staffing {
 pub struct GroupOpening {
     /// Whether the group was created or resumed.
     pub outcome: OpeningOutcome,
+    /// Opening attempt's immutable prior group, if one was selected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub predecessor: Option<PredecessorBrief>,
     /// The group's staffing after the opening.
     #[serde(flatten)]
     pub staffing: Staffing,
@@ -407,6 +413,7 @@ pub(super) fn open(ctx: &Ctx<'_>, request: OpenRequest) -> Result<GroupOpening, 
         .transpose()
         .map_err(|error| Failure::Usage("invalid_group", error.to_string()))?;
     let title = request.title.as_deref().map(check_title).transpose()?;
+    let from = request.from.as_deref().map(group_id).transpose()?;
     let checked = Checked::read(&request.plan)?;
     let planned_group = checked
         .expanded
@@ -429,11 +436,15 @@ pub(super) fn open(ctx: &Ctx<'_>, request: OpenRequest) -> Result<GroupOpening, 
     let now = (ctx.clock)().unix_timestamp();
 
     // A retry resumes the recorded attempt from the pinned snapshot without reading duty.toml.
-    if let Some(store) = composition::open_existing_home_store(ctx.env)?
-        && store.read()?.groups().opening_attempt(&attempt)?.is_some()
+    let existing = composition::open_existing_home_store(ctx.env)?;
+    let existing_snapshot = existing.as_ref().map(HomeStore::read_compat).transpose()?;
+    if let (Some(store), Some(snapshot)) = (&existing, &existing_snapshot)
+        && snapshot.groups().opening_attempt(&attempt)?.is_some()
     {
-        let id = store.write(|tx| resume(tx, &attempt, identity, title, &checked))?;
-        return opening(&store, &id, OpeningOutcome::Resumed);
+        drop(existing_snapshot);
+        let id =
+            store.write(|tx| resume(tx, &attempt, identity, title, &checked, from.as_ref()))?;
+        return opening(store, &id, OpeningOutcome::Resumed);
     }
 
     // The first opening validates one complete read of duty.toml before anything is written.
@@ -454,6 +465,25 @@ pub(super) fn open(ctx: &Ctx<'_>, request: OpenRequest) -> Result<GroupOpening, 
         )
         .into());
     }
+    let operator = ctx.env.is_terminal() && composition::known_session(ctx.env)?.is_none();
+    if from.is_some() && !operator {
+        return Err(Failure::Refused(
+            "predecessor_operator_required",
+            "open from the local operator terminal to pin a historical handoff".to_owned(),
+        )
+        .into());
+    }
+    let source = if operator {
+        predecessor::choose(
+            ctx.env,
+            existing_snapshot.as_ref(),
+            from.as_ref(),
+            &checked.expanded,
+        )?
+    } else {
+        None
+    };
+    drop(existing_snapshot);
     let store = composition::create_home_store(ctx.env)?;
     let colonel = checked.colonel().to_owned();
     let affected: Vec<String> = checked
@@ -463,25 +493,28 @@ pub(super) fn open(ctx: &Ctx<'_>, request: OpenRequest) -> Result<GroupOpening, 
         .map(|seat| seat.name.clone())
         .collect();
     let evidence = vec![checked.digest.clone(), duty_file.digest.clone()];
-    let source = duty_file.path.display().to_string();
+    let duty_source = duty_file.path.display().to_string();
     let (outcome, id) = store.write(|tx| {
         if tx.groups().opening_attempt(&attempt)?.is_some() {
-            let id = resume(tx, &attempt, identity, title, &checked)?;
+            let id = resume(tx, &attempt, identity, title, &checked, from.as_ref())?;
             return Ok((OpeningOutcome::Resumed, id));
         }
         let record = tx
             .groups()
-            .open(&OpenGroup {
-                format_version: GROUP_FORMAT_VERSION,
-                opening_attempt: &attempt,
-                identity,
-                title,
-                actor: Some(&colonel),
-                reason: "group add",
-                at: now,
-                affected_ids: &affected,
-                evidence_refs: &evidence,
-            })?
+            .open_with_predecessor(
+                &OpenGroup {
+                    format_version: GROUP_FORMAT_VERSION,
+                    opening_attempt: &attempt,
+                    identity,
+                    title,
+                    actor: Some(&colonel),
+                    reason: "group add",
+                    at: now,
+                    affected_ids: &affected,
+                    evidence_refs: &evidence,
+                },
+                source.as_ref(),
+            )?
             .into_record();
         let actions: Vec<String> = checked
             .expanded
@@ -501,7 +534,7 @@ pub(super) fn open(ctx: &Ctx<'_>, request: OpenRequest) -> Result<GroupOpening, 
             .collect();
         let group = tx.group(&record.id)?;
         group.stage_opening(&StageOpening {
-            duty_source: &source,
+            duty_source: &duty_source,
             duty_digest: &duty_file.digest,
             duty_text: &duty_file.text,
             plan_digest: &checked.digest,
@@ -817,6 +850,7 @@ fn resume(
     identity: GroupIdentityRequest<'_>,
     title: Option<&str>,
     checked: &Checked,
+    from: Option<&GroupId>,
 ) -> Result<GroupId, Error> {
     let recorded = tx
         .groups()
@@ -862,6 +896,17 @@ fn resume(
         )
         .into());
     }
+    if let Some(from) = from
+        && tx
+            .predecessor(&recorded.group_id)?
+            .is_none_or(|source| &source.group != from)
+    {
+        return Err(Failure::Refused(
+            "group_predecessor_conflict",
+            "opening already pinned a different predecessor".to_owned(),
+        )
+        .into());
+    }
     Ok(recorded.group_id)
 }
 
@@ -879,7 +924,11 @@ fn opening(
         &seat_map(group.seats().list()?),
         &start_map(group.seat_starts()?),
     )?;
-    Ok(GroupOpening { outcome, staffing })
+    Ok(GroupOpening {
+        outcome,
+        predecessor: predecessor::brief(&snapshot, id)?,
+        staffing,
+    })
 }
 
 fn staffing(

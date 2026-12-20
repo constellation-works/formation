@@ -13,3 +13,11 @@ pub(super) const CREATE: cw_sqlite::Step = cw_sqlite::Step::sql(
         archive TEXT NOT NULL
     ) STRICT;",
 );
+
+pub(super) const PREDECESSOR: cw_sqlite::Step = cw_sqlite::Step::sql(
+    "CREATE TABLE group_predecessor(
+        group_id TEXT PRIMARY KEY REFERENCES group_record(group_id),
+        source_group_id TEXT NOT NULL CHECK (source_group_id <> group_id),
+        source_revision INTEGER CHECK (source_revision > 0)
+    ) STRICT;",
+);

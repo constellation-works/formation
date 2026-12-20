@@ -16,7 +16,7 @@ pub(super) fn opening_output(opening: &GroupOpening, mode: Mode) -> ExitCode {
         return json::write_json(&serde_json::json!(opening));
     }
     let staffing = &opening.staffing;
-    let header = format!(
+    let mut header = format!(
         "group {} {} from attempt {} (rev {}, {})",
         staffing.group.escape_debug(),
         opening.outcome.as_str(),
@@ -24,6 +24,21 @@ pub(super) fn opening_output(opening: &GroupOpening, mode: Mode) -> ExitCode {
         staffing.revision,
         staffing.status.as_str()
     );
+    if let Some(prior) = &opening.predecessor {
+        let revision = prior
+            .source
+            .revision
+            .map_or_else(String::new, |rev| format!(" at revision {rev}"));
+        let handoff = if prior.handoff_available {
+            "available"
+        } else {
+            "unavailable"
+        };
+        header.push_str(&format!(
+            "\npredecessor {}{revision}  handoff {handoff}",
+            prior.source.group
+        ));
+    }
     emit(mode, &header, staffing)
 }
 

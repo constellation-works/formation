@@ -9,6 +9,7 @@ pub(crate) mod keeper;
 mod lifecycle;
 mod pickup;
 pub mod plan;
+mod predecessor;
 mod rule;
 mod seat;
 mod staffing;

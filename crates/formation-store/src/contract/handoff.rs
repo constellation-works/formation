@@ -8,6 +8,15 @@ use super::{ArtifactId, GroupClosure, GroupId, GroupUnitRecord, SeatHistoryEntry
 /// Stored format for a handoff archive.
 pub const HANDOFF_FORMAT_VERSION: u32 = 1;
 
+/// Historical source selected once by the opening attempt of a successor group.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpeningPredecessor {
+    /// Original group or legacy room name.
+    pub group: GroupId,
+    /// Exact closed group revision when a versioned source exists.
+    pub revision: Option<u64>,
+}
+
 /// A single report within the group handoff document.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
