@@ -1,0 +1,24 @@
+Verify and archive a suspended group at a confirmed revision
+
+Usage: formation group close [OPTIONS] --revision <N> --inventory <ARTIFACT> [GROUP]
+
+Arguments:
+  [GROUP]  Group ID
+
+Options:
+      --revision <N>           Suspended group revision covered by the inventory
+      --inventory <ARTIFACT>   Saved close inventory artifact at this revision
+      --confirm                Confirm final closure
+      --incomplete <REASON>    Record an incomplete closure with the specified reason
+      --json                   Print the result as JSON
+      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                   Print help
+
+Stop new assignments and reconcile outstanding work before closing. Save the external
+close inventory as an artifact against the suspended group revision. A verified close
+requires current durable evidence. An incomplete close records its gaps and accepting
+successors from the inventory. Live writers and leases prevent either close.
+
+Example:
+  formation --cli-version 2 group close g-23 --revision 3 --inventory ARTIFACT --confirm

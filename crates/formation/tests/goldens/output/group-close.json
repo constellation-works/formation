@@ -1,0 +1,14 @@
+{
+  "closure": {
+    "at": 0,
+    "by": "general",
+    "kind": "verified",
+    "reason": "verified close",
+    "successors": []
+  },
+  "evidence": [
+    "ARTIFACT"
+  ],
+  "group": "g-23",
+  "revision": 3
+}

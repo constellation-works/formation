@@ -6324,3 +6324,260 @@ fn group_apply_refuses_reusing_commander_from_previously_retained_parent() {
     assert_eq!(beta_s1_after["active"], false);
     assert_eq!(beta_s1_after["parent"], "beta");
 }
+
+#[test]
+fn group_close_checks_authority_leases_and_durable_evidence_before_a_retryable_archive() {
+    let home = Home::new();
+    home.write_duty(b"[duty.global]\n");
+    home.open("close-fixture", PLAN);
+    home.join("0-colonel", OPENING);
+    home.join("orbit-lt", LIEUTENANT);
+    let report = save_close_fixture(&home, "result", OPENING, 1, b"reviewed output");
+    let receipt = json!({
+        "admission_fence": "external owner fenced assignments",
+        "reconciled": true,
+        "active_writers": [],
+        "evidence": [format!("g-23/{}", report["artifact_id"].as_str().unwrap())],
+        "outstanding": []
+    });
+    home.ok(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--suspend",
+            "--revision",
+            "1",
+            "--json",
+        ],
+        b"",
+    );
+    let mut active_inventory = receipt.clone();
+    active_inventory["active_writers"] = json!(["task-1"]);
+    let writer = save_close_fixture(
+        &home,
+        "writers",
+        OPENING,
+        2,
+        serde_json::to_string(&active_inventory).unwrap().as_bytes(),
+    );
+    let inventory = save_close_fixture(
+        &home,
+        "close",
+        OPENING,
+        2,
+        serde_json::to_string(&receipt).unwrap().as_bytes(),
+    );
+    let key = inventory["artifact_id"].as_str().unwrap();
+    let args = |key| {
+        [
+            "group",
+            "close",
+            "g-23",
+            "--revision",
+            "2",
+            "--inventory",
+            key,
+            "--json",
+        ]
+    };
+    home.refused(&args(key), b"", "close_confirmation_required");
+    let mut close = args(key).to_vec();
+    close.push("--confirm");
+    home.refused_as(Some(LIEUTENANT), &close, b"", "colonel_required");
+    let mut active = args(writer["artifact_id"].as_str().unwrap()).to_vec();
+    active.push("--confirm");
+    home.refused_as(Some(OPENING), &active, b"", "group_close_refused");
+
+    let store = HomeStore::open(&home.path()).unwrap();
+    let id = GroupId::try_new("g-23").unwrap();
+    let (reader, _) = store
+        .write_group(&id, |tx| {
+            tx.watch_reader().register("orbit-lt", 1234, 1, i64::MAX)
+        })
+        .unwrap();
+    home.refused_as(Some(OPENING), &close, b"", "group_close_refused");
+    store
+        .write_group(&id, |tx| tx.watch_reader().leave(reader, 1))
+        .unwrap();
+
+    // Removing original scratch leaves verification possible. Removing the durable bytes
+    // blocks close until the exact content is restored.
+    let saved = home
+        .path()
+        .join("groups")
+        .join("g-23")
+        .join("artifacts")
+        .join(report["artifact_id"].as_str().unwrap())
+        .join(report["file_name"].as_str().unwrap());
+    let retained = saved.with_extension("retained");
+    std::fs::rename(&saved, &retained).unwrap();
+    home.refused_as(Some(OPENING), &close, b"", "group_close_refused");
+    std::fs::rename(&retained, &saved).unwrap();
+    let archived = home.ok_as(Some(OPENING), &close, b"");
+    assert_eq!(archived["revision"], 3);
+    assert_eq!(archived["closure"]["kind"], "verified");
+    assert_eq!(archived["evidence"].as_array().unwrap().len(), 2);
+    assert_eq!(home.ok_as(Some(OPENING), &close, b""), archived);
+    home.refused_as(Some(LIEUTENANT), &close, b"", "group_close_refused");
+    assert_eq!(
+        history_kinds(&home.path())
+            .iter()
+            .filter(|kind| **kind == GroupChangeKind::Close)
+            .count(),
+        1
+    );
+    assert!(saved.is_file());
+}
+
+fn save_close_fixture(
+    home: &Home,
+    name: &str,
+    session: &str,
+    revision: u64,
+    contents: &[u8],
+) -> Value {
+    let scratch = home.root.path().join(format!("{name}.json"));
+    std::fs::write(&scratch, contents).unwrap();
+    let saved = home.ok_as(
+        Some(session),
+        &[
+            "artifact",
+            "add",
+            scratch.to_str().unwrap(),
+            "--group",
+            "g-23",
+            "--revision",
+            &revision.to_string(),
+            "--operation-id",
+            name,
+            "--json",
+        ],
+        b"",
+    );
+    std::fs::remove_file(scratch).unwrap();
+    saved
+}
+
+#[test]
+fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
+    let home = Home::new();
+    home.open("incomplete-fixture", PLAN);
+    home.join("0-colonel", OPENING);
+    home.join("orbit-lt", LIEUTENANT);
+    let store = HomeStore::open(&home.path()).unwrap();
+    let id = GroupId::try_new("g-23").unwrap();
+    let snap = store.read().unwrap();
+    let group = snap.group(&id).unwrap();
+    let generation = group
+        .seats()
+        .get("orbit-lt")
+        .unwrap()
+        .unwrap()
+        .generation
+        .to_string();
+    let digest = group.pinned_duty().unwrap().unwrap().digest;
+    drop(snap);
+    home.ok_as(
+        Some(OPENING),
+        &[
+            "duty",
+            "waive",
+            "orbit-lt",
+            "--group",
+            "g-23",
+            "--phase",
+            "closing",
+            "--generation",
+            &generation,
+            "--reason",
+            "original closing waiver",
+            "--json",
+        ],
+        b"",
+    );
+    home.write_duty(b"[duty.global]\n");
+    home.ok(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--suspend",
+            "--revision",
+            "1",
+            "--json",
+        ],
+        b"",
+    );
+    let mut inventory = json!({
+        "admission_fence": "externally fenced",
+        "reconciled": true,
+        "active_writers": [],
+        "evidence": [],
+        "outstanding": [],
+    });
+    let acceptance = |session: &str, name: &str| {
+        let saved = save_close_fixture(
+            &home,
+            name,
+            session,
+            2,
+            br#"{"group":"g-23","revision":2,"item":"orbit-work"}"#,
+        );
+        format!("g-23/{}", saved["artifact_id"].as_str().unwrap())
+    };
+    let mut capture = |name: &str, reference: String| {
+        inventory["outstanding"] = json!([{
+            "item": "orbit-work", "successor": "orbit-lt", "next_action": "Verify candidate",
+            "acceptance": reference,
+        }]);
+        let saved = save_close_fixture(
+            &home,
+            name,
+            OPENING,
+            2,
+            serde_json::to_string(&inventory).unwrap().as_bytes(),
+        );
+        saved["artifact_id"].as_str().unwrap().to_owned()
+    };
+    let wrong = capture("wrong-inventory", acceptance(OPENING, "wrong-author"));
+    let key = capture("handoff-inventory", acceptance(LIEUTENANT, "right-author"));
+    let args = |id| {
+        [
+            "group",
+            "close",
+            "g-23",
+            "--revision",
+            "2",
+            "--inventory",
+            id,
+            "--confirm",
+            "--json",
+        ]
+    };
+    let mut incomplete = args(&wrong).to_vec();
+    incomplete.extend(["--incomplete", "Duty audit pending"]);
+    home.refused_as(Some(OPENING), &incomplete, b"", "group_close_refused");
+    home.refused_as(Some(OPENING), &args(&key), b"", "group_close_refused");
+    let mut incomplete = args(&key).to_vec();
+    incomplete.extend(["--incomplete", "Duty audit pending"]);
+    let archived = home.ok_as(Some(OPENING), &incomplete, b"");
+    assert_eq!(archived["closure"]["kind"], "incomplete");
+    assert_eq!(archived["closure"]["successors"], json!(["orbit-lt"]));
+    assert!(
+        archived["closure"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("closing duty")
+    );
+    let snap = store.read().unwrap();
+    let group = snap.group(&id).unwrap();
+    let history = group.duty_history("orbit-lt").unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].digest, digest);
+    assert_eq!(
+        history[0].action,
+        formation_store::contract::duty::Action::Waive
+    );
+    assert_eq!(group.pinned_duty().unwrap().unwrap().digest, digest);
+}

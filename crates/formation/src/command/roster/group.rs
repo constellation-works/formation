@@ -3,8 +3,8 @@
 use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 use formation_core::Env;
 use formation_core::app::roster::{
-    self, ApplyRequest, Command, GroupStatus, OpenRequest, StartRequest, UpdateChange,
-    UpdateRequest,
+    self, ApplyRequest, CloseRequest, Command, GroupStatus, OpenRequest, StartRequest,
+    UpdateChange, UpdateRequest,
 };
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -40,6 +40,8 @@ enum Action {
     Apply(Apply),
     /// Start planned seats through the host adapter, or hand one off to a replacement.
     Start(Start),
+    /// Verify and archive a suspended group at a confirmed revision.
+    Close(Close),
 }
 
 #[derive(Args)]
@@ -246,6 +248,36 @@ struct Start {
     json: bool,
 }
 
+#[derive(Args)]
+#[command(after_help = "\
+Stop new assignments and reconcile outstanding work before closing. Save the external
+close inventory as an artifact against the suspended group revision. A verified close
+requires current durable evidence. An incomplete close records its gaps and accepting
+successors from the inventory. Live writers and leases prevent either close.
+
+Example:
+  formation --cli-version 2 group close g-23 --revision 3 --inventory ARTIFACT --confirm")]
+struct Close {
+    /// Group ID.
+    #[arg(value_name = "GROUP")]
+    group_pos: Option<String>,
+    /// Suspended group revision covered by the inventory.
+    #[arg(long, value_name = "N")]
+    revision: u64,
+    /// Saved close inventory artifact at this revision.
+    #[arg(long, value_name = "ARTIFACT")]
+    inventory: String,
+    /// Confirm final closure.
+    #[arg(long)]
+    confirm: bool,
+    /// Record an incomplete closure with the specified reason.
+    #[arg(long, value_name = "REASON")]
+    incomplete: Option<String>,
+    /// Print the result as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
 pub(crate) fn run(
     env: &Env,
     global: &GlobalOptions,
@@ -309,6 +341,30 @@ pub(crate) fn run(
                 change,
             };
             exec(env, Command::UpdateGroup(request), mode)
+        }
+        Action::Close(args) => {
+            let mode = output::resolve_mode(args.json);
+            let group = match target(global, args.group_pos, "group close", mode) {
+                Ok(group) => group,
+                Err(code) => return code,
+            };
+            if !args.confirm {
+                return output::contract_usage_error(
+                    "close_confirmation_required",
+                    "group close requires --confirm",
+                    mode,
+                );
+            }
+            exec(
+                env,
+                Command::CloseGroup(CloseRequest {
+                    group,
+                    revision: args.revision,
+                    inventory: args.inventory,
+                    incomplete: args.incomplete,
+                }),
+                mode,
+            )
         }
         Action::Check(args) => {
             let mode = output::resolve_mode(args.json);

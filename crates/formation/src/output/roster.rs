@@ -11,7 +11,7 @@ mod view;
 
 use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::Summary;
-use formation_core::app::roster::{Close, Listing, Outcome, Room, Status, View};
+use formation_core::app::roster::{Close, ClosedGroup, Listing, Outcome, Room, Status, View};
 use std::fmt::Display;
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -46,6 +46,7 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
         Ok(Outcome::SeatRetired(retirement)) => seat::seat_retirement_output(&retirement, mode),
         Ok(Outcome::View(view)) => view_output(&view, mode),
         Ok(Outcome::Listed(list)) => list_output(&list, mode),
+        Ok(Outcome::GroupClosed(close)) => group_close_output(&close, mode),
         Ok(Outcome::Closed(close)) => close_output(&close, mode),
         Err(error) if mode == Mode::Human => super::common::error::plain_error(&error),
         Err(error) => super::common::error::error(&error),
@@ -83,6 +84,19 @@ fn view_output(view: &View, mode: Mode) -> ExitCode {
         return super::common::json::write_json(&serde_json::json!(view));
     }
     view_human(view, mode)
+}
+
+fn group_close_output(close: &ClosedGroup, mode: Mode) -> ExitCode {
+    if mode == Mode::Json {
+        return super::common::json::write_json(&serde_json::json!(close));
+    }
+    super::common::stdout_result(writeln!(
+        io::stdout().lock(),
+        "group {} closed at revision {} ({})",
+        close.group,
+        close.revision,
+        close.closure.kind.as_str(),
+    ))
 }
 
 fn close_output(close: &Close, mode: Mode) -> ExitCode {

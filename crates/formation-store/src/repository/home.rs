@@ -74,19 +74,7 @@ impl HomeSnapshot {
     pub fn group(&self, id: &GroupId) -> Result<GroupSnapshot<'_>, Error> {
         let record = require_record_by_id(&self.reader, id)?;
         let version = self.reader.version();
-        Ok(GroupSnapshot {
-            conn: &self.reader,
-            record,
-            has_coordination: sqlite::has_home_coordination(version),
-            has_session_routing: sqlite::has_home_session_routing(version),
-            has_artifact: sqlite::has_home_artifact(version),
-            has_duty: sqlite::has_home_duty(version),
-            has_staffing: sqlite::has_home_staffing(version),
-            has_roster_unit: sqlite::has_home_roster_unit(version),
-            has_pickup: sqlite::has_home_pickup(version),
-            has_pickup_replace: sqlite::has_home_pickup_replace(version),
-            has_unit: sqlite::has_home_unit(version),
-        })
+        Ok(GroupSnapshot::new(&self.reader, record, version))
     }
 
     /// Resolve which active, non-retired seat in a non-closed group currently holds `session`.
@@ -170,6 +158,15 @@ impl HomeTx<'_> {
         })
     }
 
+    /// Load immutable artifact metadata for a previously authorized evidence check.
+    pub fn artifact_record(
+        &self,
+        group_id: &GroupId,
+        artifact_id: &crate::contract::ArtifactId,
+    ) -> Result<Option<crate::contract::ArtifactRecord>, Error> {
+        super::artifact::load_artifact(self.conn, group_id, artifact_id)
+    }
+
     /// Resolve which active, non-retired seat in a non-closed group currently holds `session`.
     pub fn session_route(&self, session: &SessionId) -> Result<Option<GroupSeatState>, Error> {
         seat::session_route(self.conn, session, true, true)
@@ -216,7 +213,23 @@ pub struct GroupSnapshot<'a> {
     has_unit: bool,
 }
 
-impl GroupSnapshot<'_> {
+impl<'a> GroupSnapshot<'a> {
+    fn new(conn: &'a Connection, record: GroupRecord, version: u32) -> Self {
+        Self {
+            conn,
+            record,
+            has_coordination: sqlite::has_home_coordination(version),
+            has_session_routing: sqlite::has_home_session_routing(version),
+            has_artifact: sqlite::has_home_artifact(version),
+            has_duty: sqlite::has_home_duty(version),
+            has_staffing: sqlite::has_home_staffing(version),
+            has_roster_unit: sqlite::has_home_roster_unit(version),
+            has_pickup: sqlite::has_home_pickup(version),
+            has_pickup_replace: sqlite::has_home_pickup_replace(version),
+            has_unit: sqlite::has_home_unit(version),
+        }
+    }
+
     /// Evidence for every generation of one seat, oldest first.
     pub fn duty_history(&self, seat: &str) -> Result<Vec<crate::contract::duty::Event>, Error> {
         if !self.has_duty {
@@ -428,6 +441,15 @@ pub struct GroupTx<'a> {
 }
 
 impl GroupTx<'_> {
+    /// Read the group through the same connection that will commit a checked change.
+    pub fn snapshot(&self) -> Result<GroupSnapshot<'_>, Error> {
+        let version = self
+            .conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(error::sql)?;
+        Ok(GroupSnapshot::new(self.conn, self.record.clone(), version))
+    }
+
     /// Append only if the evidence reviewed by the caller remains current.
     pub fn append_duty(
         &self,
