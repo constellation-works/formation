@@ -51,13 +51,17 @@ pub(crate) fn checked(out: &check::Outcome) -> ExitCode {
             "No items: the command printed nothing."
         );
     }
-    write(&json!({
+    let mut value = json!({
         "items": out
             .items
             .iter()
             .map(|item| json!({"fingerprint": item.fingerprint, "text": item.text}))
             .collect::<Vec<_>>(),
-    }))
+    });
+    if let Some(warning) = &out.warning {
+        value["warning"] = json!(warning);
+    }
+    write(&value)
 }
 
 pub(crate) fn write(value: &Value) -> ExitCode {

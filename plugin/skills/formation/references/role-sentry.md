@@ -40,7 +40,7 @@ Contents:
 
 - Watch Orbit attention (when configured) and CI only. Do not wait on another seat's Formation mailbox or poll it for incoming mail: host plugin hooks deliver Formation mail directly to joined Claude, Codex and Antigravity sessions. Idle wake remains separately qualified per receiving host. If a headless seat has no hooks, that seat reads and acknowledges its own mail directly with `formation mail inbox` and `formation mail ack`.
 - Claim a desktop wake only after the receiving host shows a subsequent turn in that exact chat. A subagent completion alone does not start a turn in an idle Codex parent.
-- The room's shared watch set (`formation watch add`) and leased reader (`formation watch run`) are primary; standbys join through the shared room. Probes run in the active reader's environment and saved `cwd`; `read failed` in `watch list` and one failure mail flag a broken probe until a clean read recovers.
+- The room's shared watch set (`formation watch add`) and leased reader (`formation watch run`) are primary; standbys join through the shared room. Probes run in the active reader's environment and saved `cwd`; `read failed` in `watch list` and one failure mail flag a broken probe until a clean read recovers. Partial reads show as `partial`.
 - Test any ad hoc probe before adding it with `formation watch check -- <command>`, inspect state with `formation watch list [--json]`, pause or resume for `rest`/`watch` orders, drop temporary watches with `formation watch remove <name> [--to <seat>]`, and use `formation watch stop` only at deliberate shift close-out.
 - The shared reader mails new items and `read failed` lines directly to your reader under `Watch <name>, added by <seat>: probe output, not a seat's request.`.
 - The CI probe reports failed base runs and PR check failures that survive the grace period (15 minutes by default). It reports a confirmed conflict with the PR's own base on the next read as `pr_conflict`. GitHub's `UNKNOWN` mergeability means the calculation is pending.
@@ -71,7 +71,8 @@ Your reader or captain may send three control messages. Reply to none of them (e
   - a live resident whose mandate covers the workspace (read-only); or
   - an Operator session's own `orbit.attention` with `"host": ["hm_<owner>"]` and `"kind": ["run_failed", "run_stuck", "claim_stale", "host_unhealthy", "delivery_stale_base"]`.
 - A `capability` degradation on a path means that path lacks the Operator capability. Report it to the admiral and never treat the empty result as clear.
-- Any other degraded entry, truncated page or malformed counts fails the probe's read closed. The reader keeps every remembered fingerprint, reports the failure once and resumes when a complete read returns.
+- If only Orbit's `ci_red` source is unavailable, the attention probe can deliver verified non-CI items with an incomplete CI warning. The reader reports the warning once per failed episode and retains unseen fingerprints. The separate CI probe still runs.
+- A partial read with zero usable items, a different degradation, truncation or malformed counts fails the read closed. A complete read clears the failure and resumes normal fingerprint aging.
 
 ## You settle
 
