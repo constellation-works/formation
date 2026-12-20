@@ -395,7 +395,7 @@ pub(super) fn caller_in_snapshot(snapshot: &Snapshot, seat: SeatRef<'_>) -> Resu
     }
 }
 
-fn reader(readers: WatchLeaseStatus, now: i64) -> Reader {
+pub(crate) fn reader(readers: WatchLeaseStatus, now: i64) -> Reader {
     let mut since = readers.stopped_at.or(readers.released_at);
     let active = readers.reader.and_then(|reader| {
         if reader.expires_at > now {

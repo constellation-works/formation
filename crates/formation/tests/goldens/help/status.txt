@@ -10,6 +10,7 @@ Options:
       --as <SEAT>              Calling seat (defaults to the session seat or terminal admiral)
       --full                   Print full recent message bodies
       --recent <RECENT>        Number of recent messages to show [default: 5]
+      --after-revision <N>     For a v2 group, show changes after this revision
       --json                   Print JSON, overriding $FORMATION_FORMAT
       --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
       --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)

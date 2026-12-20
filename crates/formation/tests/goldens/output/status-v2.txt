@@ -1,0 +1,7 @@
+group g-23 | active | revision 1
+canon  defend  0-colonel  1 pickup gaps
+formation  attack  0-colonel  2 pickup gaps
+orbit  attack  0-colonel  2 pickup gaps
+scribe  defend  0-colonel  1 pickup gaps
+inbox 0  requests 0  watches 0
+reader idle

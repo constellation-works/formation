@@ -268,6 +268,12 @@ impl<'a> GroupSnapshot<'a> {
         &self.record
     }
 
+    /// Whether this snapshot has mail, watch and request storage.
+    #[must_use]
+    pub fn coordination_available(&self) -> bool {
+        self.has_coordination
+    }
+
     /// All committed transaction history entries for this group in ascending revision order.
     pub fn history(&self) -> Result<Vec<GroupChange>, Error> {
         load_history_for(self.conn, &self.record.id, None, None)

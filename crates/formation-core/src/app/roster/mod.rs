@@ -55,6 +55,7 @@ pub use staffing::{
     PlanApplication, StaffedSeat, Staffing, UpdateChange, UpdateRequest,
 };
 pub use unit::company::{CompanyAction, CompanyChange, CompanyRequest};
+pub(in crate::app) use unit::mode::requested_mode;
 pub use unit::mode::{ModeRequest, ModeState};
 pub use unit::{
     AddUnitRequest, PrivateHelperSpec, RetireUnitRequest, UnitAddOutcome, UnitAddition,

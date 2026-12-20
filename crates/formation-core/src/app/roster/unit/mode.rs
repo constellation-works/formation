@@ -234,6 +234,12 @@ pub(in crate::app::roster) fn pending(raw: &str) -> Result<bool, Error> {
     Ok(state.accepted_by.is_none())
 }
 
+pub(in crate::app) fn requested_mode(raw: &str) -> Result<Option<PlatoonMode>, Error> {
+    let state =
+        serde_json::from_str::<ModeState>(raw).map_err(|_| refuse("corrupt mode checkpoint"))?;
+    Ok(state.accepted_by.is_none().then_some(state.requested))
+}
+
 fn checkpoint(group: &GroupTx<'_>, unit: &str) -> Result<Option<ModeState>, Error> {
     group
         .mode_checkpoint(unit)?
