@@ -647,9 +647,12 @@ pub(crate) fn restore_home(
             &entry.artifact_id,
             ArtifactAccess::Operator,
         )?;
-        if verified.verified_byte_size != entry.byte_size
-            || verified.verified_sha256 != entry.sha256
-        {
+        let (actual_byte_size, actual_sha256) = if entry.visibility.stores_local_bytes() {
+            (verified.verified_byte_size, verified.verified_sha256)
+        } else {
+            (verified.record.byte_size, verified.record.sha256)
+        };
+        if actual_byte_size != entry.byte_size || actual_sha256 != entry.sha256 {
             return Err(Failure::BackupCorrupt(format!(
                 "restored artifact {}/{} did not match manifest verification",
                 entry.group_id, entry.artifact_id
@@ -1512,8 +1515,8 @@ fn verify_record_integrity(
     if !record.visibility.stores_local_bytes() {
         return Ok(ArtifactVerification {
             record: record.clone(),
-            verified_byte_size: record.byte_size,
-            verified_sha256: record.sha256.clone(),
+            verified_byte_size: None,
+            verified_sha256: None,
         });
     }
     let bytes = verify_and_read_local_bytes(home_root, record, max_bytes)?;

@@ -995,6 +995,19 @@ fn redacted_restricted_references_never_leak_and_create_no_directories() {
         assert!(!stdout.contains("SUPER_SECRET_REF_7744"), "{args:?}");
         assert!(!stderr.contains("SUPER_SECRET_REF_7744"), "{args:?}");
         assert!(stdout.contains("[redacted]"), "{args:?}: {stdout}");
+        if args.contains(&"--verify") {
+            let parsed: Value = serde_json::from_str(&stdout).unwrap();
+            assert_eq!(parsed["status"], "ready");
+            assert_eq!(parsed["visibility"], "restricted_reference");
+            assert_eq!(parsed["restricted"], true);
+            assert_eq!(parsed["redacted"], true);
+            assert_eq!(parsed["opaque_ref"], "[redacted]");
+            assert_eq!(parsed["byte_size"], 512);
+            assert_eq!(parsed["sha256"], digest);
+            assert_eq!(parsed["verified"], false);
+            assert!(parsed["verified_byte_size"].is_null(), "{parsed}");
+            assert!(parsed["verified_sha256"].is_null(), "{parsed}");
+        }
     }
 
     for args in [
@@ -1013,6 +1026,21 @@ fn redacted_restricted_references_never_leak_and_create_no_directories() {
         let stdout = String::from_utf8(out.stdout).unwrap();
         assert!(!stdout.contains("SUPER_SECRET_REF_7744"), "{args:?}");
         assert!(stdout.contains("[redacted]"), "{args:?}: {stdout}");
+        if args.contains(&"--verify") {
+            assert!(stdout.contains("status        ready"), "{stdout}");
+            assert!(
+                stdout.contains("verified      no (external reference; recorded metadata only)"),
+                "{stdout}"
+            );
+            assert!(
+                stdout.contains("size          512 bytes (recorded)"),
+                "{stdout}"
+            );
+            assert!(
+                stdout.contains(&format!("sha256        {digest} (recorded)")),
+                "{stdout}"
+            );
+        }
     }
 
     // Restricted reference never creates groups/ even after --verify.
@@ -1332,7 +1360,10 @@ fn backup_and_restore_roundtrip_verifies_through_cli() {
     let ref_text = String::from_utf8(restored_ref.stdout).unwrap();
     assert!(!ref_text.contains("SECRET_TOKEN_88"));
     let ref_parsed: Value = serde_json::from_str(&ref_text).unwrap();
-    assert_eq!(ref_parsed["verified"], true);
+    assert_eq!(ref_parsed["status"], "ready");
+    assert_eq!(ref_parsed["verified"], false);
+    assert!(ref_parsed["verified_byte_size"].is_null(), "{ref_parsed}");
+    assert!(ref_parsed["verified_sha256"].is_null(), "{ref_parsed}");
     assert_eq!(ref_parsed["opaque_ref"], "[redacted]");
 }
 
