@@ -1141,6 +1141,31 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
         b"",
         "seat_obligations",
     );
+    // One negator over a comma-separated list stays negated, so this attempt
+    // reaches the obligations check instead of retirement_abandonment.
+    home.refused_v2(
+        Some("sess-colonel"),
+        &[
+            "unit",
+            "retire",
+            "squad",
+            "dashboard",
+            "--confirm",
+            "--claims",
+            "all claims closed",
+            "--evidence",
+            "ci-log-1",
+            "--worktree",
+            "No pending cleanup, unresolved claims, or losses.",
+            "--helper-results",
+            "dash-h1 and dash-h2 merged",
+            "--group",
+            "g-33",
+            "--json",
+        ],
+        b"",
+        "seat_obligations",
+    );
     home.ok_v2(
         Some("sess-orbit-lt"),
         &[
@@ -1150,7 +1175,8 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
         b"",
     );
 
-    // Confirmed retirement with full pickup succeeds, releasing session and reconciling privates.
+    // Confirmed retirement accepts one negator over a comma-separated list
+    // (`No pending cleanup, unresolved claims, or losses.`) and reconciles privates.
     let retired = home.ok_v2(
         Some("sess-colonel"),
         &[
@@ -1164,7 +1190,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
             "--evidence",
             "PR-dashboard-ci-green",
             "--worktree",
-            "no dirty files; removed after verify",
+            "No pending cleanup, unresolved claims, or losses.",
             "--helper-results",
             "dash-h1 and dash-h2 verified and merged",
             "--reason",
