@@ -158,6 +158,13 @@ struct PreparedSource {
     max_bytes: u64,
 }
 
+/// Result of publishing and verifying one intent: the ready record and whether this caller's
+/// own commit transaction made it ready, rather than a concurrent caller sharing the intent.
+struct Published {
+    record: ArtifactRecord,
+    committed_here: bool,
+}
+
 enum IntentPlan {
     AlreadyReady(ArtifactRecord),
     Publish {
@@ -288,8 +295,11 @@ pub(super) fn save_with_hooks(
                 home_store, &record, &prepared, is_retry, request.at, hooks,
             );
             match published {
-                Ok(ready_record) => {
-                    if is_retry {
+                Ok(Published {
+                    record: ready_record,
+                    committed_here,
+                }) => {
+                    if is_retry || !committed_here {
                         Ok(SaveArtifactOutcome::Reconciled(ready_record))
                     } else {
                         Ok(SaveArtifactOutcome::Created(ready_record))
@@ -1321,7 +1331,7 @@ fn publish_and_verify_intent(
     is_retry: bool,
     published_at: i64,
     hooks: &PublishHooks<'_>,
-) -> Result<ArtifactRecord, Error> {
+) -> Result<Published, Error> {
     if record.visibility.stores_local_bytes() {
         let bytes = prepared.bytes.as_deref().ok_or_else(|| {
             Failure::HomeCorrupt("file-backed artifact missing staged bytes".to_owned())
@@ -1342,17 +1352,19 @@ fn publish_and_verify_intent(
             path: dest_path.clone(),
             source: Box::new(err),
         })?;
+        // A pending intent is shared by every concurrent caller with the same operation id, so
+        // the destination may already hold bytes a peer published. Never overwrite it: adopt it
+        // below only when the read-back verification proves it matches this intent.
+        let mut adopted_existing = exists;
         if exists {
-            if !is_retry {
-                return Err(Failure::ArtifactConflict(
-                    "artifact destination already exists; overwrite refused",
-                )
-                .into());
-            }
-            // Retry reconciliation: verify the already-published file without overwriting it.
             scaffold::chmod(&dest_path, 0o400)?;
-        } else {
-            (hooks.publish_file)(&dest_path, bytes)?;
+        } else if let Err(err) = (hooks.publish_file)(&dest_path, bytes) {
+            // Losing the exclusive create to a peer leaves the peer's file in place.
+            if !cw_fs::inspect_file(&dest_path).unwrap_or(false) {
+                return Err(err);
+            }
+            scaffold::chmod(&dest_path, 0o400)?;
+            adopted_existing = true;
         }
 
         // Mandatory read-back verification before marking ready.
@@ -1360,6 +1372,12 @@ fn publish_and_verify_intent(
         let actual_size = u64::try_from(read_back.len()).unwrap_or(u64::MAX);
         let actual_sha = sha256_hex(&read_back);
         if actual_size != expected_size || actual_sha != expected_sha {
+            if adopted_existing && !is_retry {
+                return Err(Failure::ArtifactConflict(
+                    "artifact destination already exists; overwrite refused",
+                )
+                .into());
+            }
             return Err(Failure::ArtifactVerificationFailed(format!(
                 "published artifact {}/{} failed read-back verification (expected {expected_size} \
                  bytes {expected_sha}, got {actual_size} bytes {actual_sha})",
@@ -1371,14 +1389,16 @@ fn publish_and_verify_intent(
 
     (hooks.after_publish_before_commit)(record)?;
 
-    // Short Tx 2: mark the pending intent ready only after bytes are published and verified.
-    home_store.write(|tx| {
+    // Short Tx 2: mark the intent ready only after bytes are published and verified. A peer that
+    // shares this intent may have failed it meanwhile; the verified bytes make it ready again, as
+    // a retry would. A peer that already made it ready is reconciled, not an error.
+    let committed = home_store.write(|tx| {
         let updated = tx
             .conn
             .execute(
                 "UPDATE group_artifact
                     SET status = 'ready', published_at = ?3, last_error = NULL
-                  WHERE group_id = ?1 AND artifact_id = ?2 AND status = 'pending'",
+                  WHERE group_id = ?1 AND artifact_id = ?2 AND status IN ('pending', 'failed')",
                 params![
                     record.group_id.as_str(),
                     record.artifact_id.as_str(),
@@ -1386,21 +1406,36 @@ fn publish_and_verify_intent(
                 ],
             )
             .map_err(error::sql)?;
-        if updated != 1 {
-            return Err(Failure::ArtifactConflict(
+        if updated == 1 {
+            return Ok(Published {
+                record: ArtifactRecord {
+                    status: ArtifactStatus::Ready,
+                    published_at: Some(published_at),
+                    last_error: None,
+                    ..record.clone()
+                },
+                committed_here: true,
+            });
+        }
+        match load_artifact(tx.conn, &record.group_id, &record.artifact_id)? {
+            Some(current)
+                if current.status == ArtifactStatus::Ready
+                    && current.operation_id == record.operation_id
+                    && current.byte_size == record.byte_size
+                    && current.sha256 == record.sha256 =>
+            {
+                Ok(Published {
+                    record: current,
+                    committed_here: false,
+                })
+            }
+            _ => Err(Failure::ArtifactConflict(
                 "artifact intent was no longer pending during commit",
             )
-            .into());
+            .into()),
         }
-        Ok(())
     })?;
-
-    Ok(ArtifactRecord {
-        status: ArtifactStatus::Ready,
-        published_at: Some(published_at),
-        last_error: None,
-        ..record.clone()
-    })
+    Ok(committed)
 }
 
 pub(super) fn default_publish_file(dest_path: &Path, bytes: &[u8]) -> Result<(), Error> {

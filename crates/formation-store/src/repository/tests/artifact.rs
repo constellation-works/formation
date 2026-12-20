@@ -6,6 +6,7 @@ use cw_base::Kind;
 use cw_fs::Cap;
 use std::cell::Cell;
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use crate::contract::{
@@ -15,9 +16,77 @@ use crate::contract::{
 };
 use crate::error::Failure;
 use crate::repository::artifact::{
-    PublishHooks, default_publish_file, default_read_back, save, save_with_hooks, verify,
+    PublishHooks, artifact_file_path, default_publish_file, default_read_back, save,
+    save_with_hooks, verify,
 };
 use crate::store::HomeStore;
+
+/// One group, one seat and one source file shared by the concurrent-save regression tests.
+struct ConcurrentFixture {
+    _root: cw_testkit::TempRoot,
+    home: HomeStore,
+    session: SessionId,
+    group_id: GroupId,
+    operation_id: ArtifactOperationId,
+    source_path: PathBuf,
+}
+
+impl ConcurrentFixture {
+    fn request(&self) -> SaveArtifact<'_> {
+        SaveArtifact {
+            group_id: &self.group_id,
+            operation_id: &self.operation_id,
+            source: ArtifactSource::File {
+                path: &self.source_path,
+                file_name: None,
+                max_bytes: None,
+            },
+            attribution: ArtifactAuthorRequest::VerifiedSeat {
+                seat_id: "orbit-sgt-1",
+                occupant_generation: 1,
+                session_id: Some(&self.session),
+            },
+            visibility: ArtifactVisibility::GroupPrivate,
+            task_ref: None,
+            group_revision: None,
+            at: 400,
+        }
+    }
+
+    fn only_artifact(&self) -> Result<crate::contract::ArtifactRecord, Box<dyn std::error::Error>> {
+        let snap = self.home.read()?;
+        let records = snap.group(&self.group_id)?.artifacts().list()?;
+        let [record] = <[_; 1]>::try_from(records).map_err(|_| "exactly one artifact expected")?;
+        Ok(record)
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "unit test inspects the published file's mode without following links"
+    )]
+    fn assert_ready_with_private_file(&self) -> Result<(), Box<dyn std::error::Error>> {
+        let record = self.only_artifact()?;
+        assert_eq!(record.status, ArtifactStatus::Ready);
+        assert!(record.last_error.is_none());
+        let path = artifact_file_path(
+            self.home.root(),
+            &record.group_id,
+            &record.artifact_id,
+            &record.file_name,
+        );
+        assert_eq!(
+            std::fs::symlink_metadata(&path)?.permissions().mode() & 0o777,
+            0o400
+        );
+        verify(
+            &self.home,
+            &record.group_id,
+            &record.artifact_id,
+            ArtifactAccess::Operator,
+        )?;
+        Ok(())
+    }
+}
 
 fn open_test_group(
     home: &HomeStore,
@@ -277,5 +346,128 @@ fn corrupt_read_back_during_save_never_marks_ready_or_deletes_original()
     assert_eq!(row.status, ArtifactStatus::Failed);
     assert!(row.published_at.is_none());
     assert!(snap.group(&group_id)?.artifacts().list_ready()?.is_empty());
+    Ok(())
+}
+
+fn concurrent_fixture(tag: &str) -> Result<ConcurrentFixture, Box<dyn std::error::Error>> {
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home = HomeStore::create(&root.path().join("home"))?;
+    let session = SessionId::try_new(format!("sess-{tag}"))?;
+    let group_id = open_test_group(&home, &format!("g-{tag}"), "orbit-sgt-1", &session)?;
+    let source_path = root.path().join("shared.log");
+    cw_fs::write_atomic(&source_path, b"same bytes\n")?;
+    let operation_id = ArtifactOperationId::try_new(format!("op-{tag}"))?;
+    Ok(ConcurrentFixture {
+        _root: root,
+        home,
+        session,
+        group_id,
+        operation_id,
+        source_path,
+    })
+}
+
+#[test]
+fn publish_race_lost_to_identical_peer_adopts_the_peer_file_without_failing_the_intent()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = concurrent_fixture("pub-race")?;
+    let request = fixture.request();
+
+    // The peer wins the exclusive create between this caller's inspect and its own create.
+    let hooks = PublishHooks {
+        publish_file: &|dest, bytes| {
+            default_publish_file(dest, bytes)?;
+            default_publish_file(dest, bytes)
+        },
+        read_back: &default_read_back,
+        after_publish_before_commit: &|_| Ok(()),
+    };
+    let outcome = save_with_hooks(&fixture.home, &request, &hooks)?;
+    let (SaveArtifactOutcome::Created(record) | SaveArtifactOutcome::Reconciled(record)) = outcome;
+    assert_eq!(record.status, ArtifactStatus::Ready);
+    fixture.assert_ready_with_private_file()?;
+    assert_eq!(fixture.only_artifact()?.artifact_id, record.artifact_id);
+    Ok(())
+}
+
+#[test]
+fn publish_race_lost_to_a_different_peer_file_still_refuses_and_records_failure()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = concurrent_fixture("pub-foreign")?;
+    let request = fixture.request();
+
+    let hooks = PublishHooks {
+        publish_file: &|dest, _| {
+            default_publish_file(dest, b"foreign bytes\n")?;
+            default_publish_file(dest, b"foreign bytes\n")
+        },
+        read_back: &default_read_back,
+        after_publish_before_commit: &|_| Ok(()),
+    };
+    let err = save_with_hooks(&fixture.home, &request, &hooks)
+        .err()
+        .ok_or("mismatching destination must be refused")?;
+    assert_eq!(err.kind(), Kind::Refused);
+    assert_eq!(fixture.only_artifact()?.status, ArtifactStatus::Failed);
+    Ok(())
+}
+
+#[test]
+fn commit_race_lost_to_identical_peer_reconciles_the_ready_record()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = concurrent_fixture("commit-race")?;
+    let request = fixture.request();
+
+    // A peer sharing the pending intent publishes, verifies and commits before this caller's
+    // commit transaction runs.
+    let peer_outcome = Cell::new(None);
+    let hooks = PublishHooks {
+        publish_file: &default_publish_file,
+        read_back: &default_read_back,
+        after_publish_before_commit: &|_| {
+            peer_outcome.set(Some(save(&fixture.home, &request)?));
+            Ok(())
+        },
+    };
+    let outcome = save_with_hooks(&fixture.home, &request, &hooks)?;
+    let SaveArtifactOutcome::Reconciled(record) = outcome else {
+        return Err("a caller that lost the commit race must reconcile".into());
+    };
+    let Some(SaveArtifactOutcome::Reconciled(peer)) = peer_outcome.take() else {
+        return Err("the peer sharing a pending intent must reconcile".into());
+    };
+    assert_eq!(record.artifact_id, peer.artifact_id);
+    assert_eq!(record.status, ArtifactStatus::Ready);
+    assert_eq!(record.published_at, Some(400));
+    fixture.assert_ready_with_private_file()?;
+    Ok(())
+}
+
+#[test]
+fn commit_after_a_peer_failed_the_shared_intent_makes_the_verified_file_ready()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = concurrent_fixture("poisoned")?;
+    let request = fixture.request();
+
+    let hooks = PublishHooks {
+        publish_file: &default_publish_file,
+        read_back: &default_read_back,
+        after_publish_before_commit: &|_| {
+            fixture.home.write(|tx| {
+                tx.conn
+                    .execute(
+                        "UPDATE group_artifact SET status = 'failed', last_error = 'peer'
+                          WHERE status = 'pending'",
+                        [],
+                    )
+                    .map_err(crate::error::sql)?;
+                Ok(())
+            })?;
+            Ok(())
+        },
+    };
+    let outcome = save_with_hooks(&fixture.home, &request, &hooks)?;
+    assert!(matches!(outcome, SaveArtifactOutcome::Created(_)));
+    fixture.assert_ready_with_private_file()?;
     Ok(())
 }

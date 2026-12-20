@@ -1367,3 +1367,78 @@ fn backup_home_succeeds_when_destination_is_spelled_through_a_symlink()
     assert!(restored.read()?.group(&g1).is_ok());
     Ok(())
 }
+
+#[test]
+fn concurrent_identical_saves_leave_one_ready_artifact_with_a_private_file()
+-> Result<(), Box<dyn std::error::Error>> {
+    const CALLERS: usize = 4;
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home = HomeStore::create(&root.path().join("home"))?;
+    let group_id = open_group(&home, "g-concurrent", "orbit-sgt-1", 100)?;
+    let session = SessionId::try_new("sess-concurrent")?;
+    home.write_group(&group_id, |tx| {
+        tx.seats().bind_at("orbit-sgt-1", Some(&session), 100)?;
+        Ok(())
+    })?;
+    let source = root.path().join("shared.log");
+    std::fs::write(&source, b"same bytes\n")?;
+    let operation_id = ArtifactOperationId::try_new("op-concurrent")?;
+    let barrier = std::sync::Barrier::new(CALLERS);
+
+    let outcomes: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..CALLERS)
+            .map(|_| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    home.save_artifact(&SaveArtifact {
+                        group_id: &group_id,
+                        operation_id: &operation_id,
+                        source: ArtifactSource::File {
+                            path: &source,
+                            file_name: None,
+                            max_bytes: None,
+                        },
+                        attribution: ArtifactAuthorRequest::VerifiedSeat {
+                            seat_id: "orbit-sgt-1",
+                            occupant_generation: 1,
+                            session_id: Some(&session),
+                        },
+                        visibility: ArtifactVisibility::GroupPrivate,
+                        task_ref: None,
+                        group_revision: None,
+                        at: 110,
+                    })
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().map_err(|_| "caller panicked"))
+            .collect::<Result<_, _>>()
+    })?;
+
+    let mut created = 0;
+    for outcome in outcomes {
+        match outcome? {
+            SaveArtifactOutcome::Created(_) => created += 1,
+            SaveArtifactOutcome::Reconciled(record) => {
+                assert_eq!(record.status, ArtifactStatus::Ready);
+            }
+        }
+    }
+    assert!(created <= 1, "at most one caller creates the artifact");
+
+    let snap = home.read()?;
+    let records = snap.group(&group_id)?.artifacts().list()?;
+    let [record] = <[_; 1]>::try_from(records).map_err(|_| "exactly one artifact expected")?;
+    assert_eq!(record.status, ArtifactStatus::Ready);
+    assert!(record.last_error.is_none());
+    let file = root
+        .path()
+        .join("home/groups/g-concurrent/artifacts")
+        .join(record.artifact_id.as_str())
+        .join(record.file_name.as_str());
+    assert_eq!(mode_bits(&file)?, 0o400);
+    assert_eq!(std::fs::read(&file)?, b"same bytes\n");
+    Ok(())
+}
