@@ -403,6 +403,36 @@ fn write_deployed_unit_detail(out: &mut impl Write, unit: &DeployedUnit) -> io::
     if let Some(base) = unit.base.as_deref() {
         writeln!(out, "base          {}", base.escape_debug())?;
     }
+    if let Some(kind) = unit.kind.as_deref() {
+        writeln!(out, "kind          {kind}")?;
+    }
+    if let Some(provider) = unit.provider.as_deref() {
+        writeln!(out, "provider      {}", provider.escape_debug())?;
+    }
+    if let Some(mode) = unit.mode.as_deref() {
+        writeln!(out, "mode          {mode}")?;
+    }
+    if let Some(retired_at) = unit.retired_at.as_deref() {
+        writeln!(out, "retired at    {retired_at}")?;
+    }
+    if !unit.scopes.is_empty() {
+        writeln!(out, "scope         {}", unit.scopes.join(", "))?;
+    }
+    if let Some(worktree) = unit.worktree.as_deref() {
+        writeln!(out, "worktree      {}", worktree.escape_debug())?;
+    }
+    if let Some(reason) = unit.reason.as_deref() {
+        writeln!(out, "reason        {}", reason.escape_debug())?;
+    }
+    if let Some(exit) = unit.exit_condition.as_deref() {
+        writeln!(out, "exit          {}", exit.escape_debug())?;
+    }
+    if let Some(via) = unit.via.as_deref() {
+        writeln!(out, "via           {}", via.escape_debug())?;
+    }
+    if unit.temporary {
+        writeln!(out, "temporary     yes")?;
+    }
     writeln!(out, "authority     grants no authority or routes")?;
     writeln!(out, "members ({}):", unit.member_count)?;
     for member in &unit.members {
@@ -420,6 +450,30 @@ fn write_deployed_unit_detail(out: &mut impl Write, unit: &DeployedUnit) -> io::
             "  - {} ({}, {state})",
             member.name.escape_debug(),
             member.role.escape_debug()
+        )?;
+    }
+    if !unit.privates.is_empty() {
+        writeln!(out, "privates ({}, no seat):", unit.privates.len())?;
+        for helper in &unit.privates {
+            writeln!(
+                out,
+                "  - {} ({}, reports to {}, {})",
+                helper.id.escape_debug(),
+                helper.provider.escape_debug(),
+                helper.reports_to.escape_debug(),
+                helper.status
+            )?;
+        }
+    }
+    if let Some(pickup) = &unit.pickup {
+        writeln!(out, "pickup owner  {}", pickup.owner.escape_debug())?;
+        writeln!(out, "claims        {}", pickup.claims.escape_debug())?;
+        writeln!(out, "evidence      {}", pickup.evidence.join(", "))?;
+        writeln!(out, "worktree      {}", pickup.worktree.escape_debug())?;
+        writeln!(
+            out,
+            "helpers       {}",
+            pickup.helper_results.escape_debug()
         )?;
     }
     Ok(())

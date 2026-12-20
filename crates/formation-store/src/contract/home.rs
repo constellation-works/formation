@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::group::{GroupId, GroupIdOrigin, GroupRecord, OpeningAttempt, StoreFormat};
+use super::roster::{PlatoonMode, UnitKind};
 use super::{HookProvider, SessionId};
 
 /// Canonical SQLite database file stored inside a Formation home directory.
@@ -626,4 +627,200 @@ pub struct StageOpening<'a> {
     pub starts: &'a [NewSeatStart<'a>],
     /// Unix timestamp in seconds supplied by the caller.
     pub at: i64,
+}
+
+/// Lifecycle state of a temporary private helper under a squad's sergeant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrivateStatus {
+    /// Currently working under the sergeant within the squad's three-member limit.
+    Active,
+    /// Helper results have been verified and picked up during retirement.
+    Reconciled,
+}
+
+impl PrivateStatus {
+    /// Parse a stored wire value.
+    #[must_use]
+    pub fn from_wire(value: &str) -> Option<Self> {
+        match value {
+            "active" => Some(Self::Active),
+            "reconciled" => Some(Self::Reconciled),
+            _ => None,
+        }
+    }
+
+    /// Stable wire value of this helper status.
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Reconciled => "reconciled",
+        }
+    }
+}
+
+/// Persisted deployed unit instance inside a versioned group.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupUnitRecord {
+    /// Owning group identifier.
+    pub group_id: GroupId,
+    /// Stable non-reserved unit identifier unique within the group.
+    pub unit_id: String,
+    /// Unit kind in the echelon hierarchy.
+    pub kind: UnitKind,
+    /// Parent unit identifier, if any.
+    pub parent_id: Option<String>,
+    /// Commander agent seat identifier, if any.
+    pub commander_seat: Option<String>,
+    /// Repository owned by a platoon.
+    pub repo: Option<String>,
+    /// Effective provider family for a platoon or squad.
+    pub provider: Option<String>,
+    /// Execution mode for a platoon.
+    pub mode: Option<PlatoonMode>,
+    /// Disjoint write scopes owned by this squad.
+    pub scopes: Vec<String>,
+    /// Optional worktree identifier owned by this squad.
+    pub worktree: Option<String>,
+    /// Reason recorded when creating or reinforcing this unit.
+    pub reason: Option<String>,
+    /// Exit condition recorded for a squad or temporary help.
+    pub exit_condition: Option<String>,
+    /// Superior seat through which the request was consolidated.
+    pub via_seat: Option<String>,
+    /// Optional idempotency key for replaying a reinforcement request.
+    pub request_id: Option<String>,
+    /// Whether this squad is temporary exceptional help (e.g., on a defend platoon).
+    pub temporary: bool,
+    /// Unix seconds when this unit was created.
+    pub created_at: i64,
+    /// Actor that created this unit, if known.
+    pub created_by: Option<String>,
+    /// Unix seconds when this unit was retired, if retired.
+    pub retired_at: Option<i64>,
+    /// Actor that retired this unit, if retired.
+    pub retired_by: Option<String>,
+    /// Optional retirement reason.
+    pub retire_reason: Option<String>,
+    /// Remaining claims pickup disposition recorded at retirement.
+    pub pickup_claims: Option<String>,
+    /// Evidence references picked up at retirement.
+    pub pickup_evidence: Vec<String>,
+    /// Worktree pickup disposition recorded at retirement.
+    pub pickup_worktree: Option<String>,
+    /// Private helper results pickup disposition recorded at retirement.
+    pub pickup_helper_results: Option<String>,
+    /// Accepting owner seat recorded at retirement.
+    pub pickup_owner: Option<String>,
+}
+
+/// Persisted temporary private subagent working under a squad's sergeant without a Formation seat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupUnitPrivateRecord {
+    /// Owning group identifier.
+    pub group_id: GroupId,
+    /// Unique non-reserved helper identifier within the group.
+    pub private_id: String,
+    /// Owning squad unit identifier.
+    pub squad_id: String,
+    /// Enclosing platoon unit identifier.
+    pub platoon_id: String,
+    /// Sergeant seat this private reports to.
+    pub reports_to: String,
+    /// Provider family (must match the enclosing platoon).
+    pub provider: String,
+    /// Optional external model policy name.
+    pub model: Option<String>,
+    /// Optional external effort policy string.
+    pub effort: Option<String>,
+    /// Current lifecycle state of this private helper.
+    pub status: PrivateStatus,
+    /// Helper results recorded on reconciliation, if any.
+    pub result_summary: Option<String>,
+    /// Unix seconds when this helper was created.
+    pub created_at: i64,
+    /// Unix seconds when this helper was reconciled, if reconciled.
+    pub reconciled_at: Option<i64>,
+}
+
+/// Input parameters for inserting a new deployed unit record inside a group transaction.
+#[derive(Clone, Copy, Debug)]
+pub struct NewGroupUnit<'a> {
+    /// Stable non-reserved unit identifier.
+    pub unit_id: &'a str,
+    /// Unit kind.
+    pub kind: UnitKind,
+    /// Parent unit identifier, if any.
+    pub parent_id: Option<&'a str>,
+    /// Commander seat identifier, if any.
+    pub commander_seat: Option<&'a str>,
+    /// Repository owned by a platoon.
+    pub repo: Option<&'a str>,
+    /// Effective provider family.
+    pub provider: Option<&'a str>,
+    /// Platoon mode.
+    pub mode: Option<PlatoonMode>,
+    /// Disjoint write scopes owned by this squad.
+    pub scopes: &'a [String],
+    /// Optional worktree identifier owned by this squad.
+    pub worktree: Option<&'a str>,
+    /// Optional creation or reinforcement reason.
+    pub reason: Option<&'a str>,
+    /// Optional exit condition.
+    pub exit_condition: Option<&'a str>,
+    /// Superior seat through which the request was consolidated.
+    pub via_seat: Option<&'a str>,
+    /// Optional idempotency key for replaying a reinforcement request.
+    pub request_id: Option<&'a str>,
+    /// Whether this squad is temporary exceptional help.
+    pub temporary: bool,
+    /// Unix seconds supplied by the caller.
+    pub created_at: i64,
+    /// Actor credited with creating the unit, if known.
+    pub created_by: Option<&'a str>,
+}
+
+/// Input parameters for inserting a temporary private helper under a squad's sergeant.
+#[derive(Clone, Copy, Debug)]
+pub struct NewGroupUnitPrivate<'a> {
+    /// Unique non-reserved helper identifier.
+    pub private_id: &'a str,
+    /// Owning squad identifier.
+    pub squad_id: &'a str,
+    /// Enclosing platoon identifier.
+    pub platoon_id: &'a str,
+    /// Sergeant seat this private reports to.
+    pub reports_to: &'a str,
+    /// Provider family matching the enclosing platoon.
+    pub provider: &'a str,
+    /// Optional external model policy name.
+    pub model: Option<&'a str>,
+    /// Optional external effort policy string.
+    pub effort: Option<&'a str>,
+    /// Unix seconds supplied by the caller.
+    pub created_at: i64,
+}
+
+/// Input parameters for retiring an active unit with confirmed pickup records.
+#[derive(Clone, Copy, Debug)]
+pub struct RetireGroupUnit<'a> {
+    /// Unit identifier to retire.
+    pub unit_id: &'a str,
+    /// Unix seconds when retirement committed.
+    pub retired_at: i64,
+    /// Actor credited with retirement.
+    pub retired_by: &'a str,
+    /// Optional retirement reason.
+    pub retire_reason: Option<&'a str>,
+    /// Remaining claims pickup disposition.
+    pub pickup_claims: &'a str,
+    /// Evidence references picked up before retirement.
+    pub pickup_evidence: &'a [String],
+    /// Worktree pickup disposition.
+    pub pickup_worktree: &'a str,
+    /// Helper results pickup disposition.
+    pub pickup_helper_results: &'a str,
+    /// Accepting owner seat.
+    pub pickup_owner: &'a str,
 }

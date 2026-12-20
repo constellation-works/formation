@@ -505,3 +505,60 @@ pub(super) const PICKUP: cw_sqlite::Step = cw_sqlite::Step::sql(
     ALTER TABLE group_seat_start ADD COLUMN title_state TEXT
         CHECK(title_state IS NULL OR title_state IN ('renamed', 'unavailable'));",
 );
+
+/// Deployed unit lifecycle records (platoons, squads, companies, battalion) with reinforcement
+/// scope/exit metadata, retirement pickup records, and temporary same-family private helpers
+/// under a squad's sergeant (holding no Formation seat).
+pub(super) const UNIT: cw_sqlite::Step = cw_sqlite::Step::sql(
+    "CREATE TABLE group_unit(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        unit_id TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK(
+            kind IN ('army-group', 'battalion', 'company', 'platoon', 'squad')
+        ),
+        parent_id TEXT,
+        commander_seat TEXT,
+        repo TEXT,
+        provider TEXT,
+        mode TEXT CHECK(mode IS NULL OR mode IN ('attack', 'defend')),
+        scopes TEXT NOT NULL DEFAULT '[]',
+        worktree TEXT,
+        reason TEXT,
+        exit_condition TEXT,
+        via_seat TEXT,
+        request_id TEXT,
+        temporary INTEGER NOT NULL DEFAULT 0 CHECK(temporary IN (0, 1)),
+        created_at INTEGER NOT NULL,
+        created_by TEXT,
+        retired_at INTEGER,
+        retired_by TEXT,
+        retire_reason TEXT,
+        pickup_claims TEXT,
+        pickup_evidence TEXT NOT NULL DEFAULT '[]',
+        pickup_worktree TEXT,
+        pickup_helper_results TEXT,
+        pickup_owner TEXT,
+        PRIMARY KEY (group_id, unit_id),
+        UNIQUE (group_id, request_id)
+    ) STRICT;
+    CREATE INDEX group_unit_parent
+        ON group_unit(group_id, parent_id, unit_id);
+    CREATE TABLE group_unit_private(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        private_id TEXT NOT NULL,
+        squad_id TEXT NOT NULL,
+        platoon_id TEXT NOT NULL,
+        reports_to TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        model TEXT,
+        effort TEXT,
+        status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'reconciled')),
+        result_summary TEXT,
+        created_at INTEGER NOT NULL,
+        reconciled_at INTEGER,
+        PRIMARY KEY (group_id, private_id),
+        FOREIGN KEY (group_id, squad_id) REFERENCES group_unit(group_id, unit_id)
+    ) STRICT;
+    CREATE INDEX group_unit_private_squad
+        ON group_unit_private(group_id, squad_id, private_id);",
+);

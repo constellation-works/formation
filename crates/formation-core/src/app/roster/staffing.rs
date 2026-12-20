@@ -92,7 +92,7 @@ impl OpeningOutcome {
 }
 
 /// The `duty.toml` snapshot a group pinned when it opened.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct DutyPin {
     /// `sha256:` digest of the pinned text.
     pub digest: String,
@@ -498,6 +498,7 @@ pub(super) fn open(ctx: &Ctx<'_>, request: OpenRequest) -> Result<GroupOpening, 
                 group.roster().set_unit(&seat.name, Some(unit))?;
             }
         }
+        super::unit::seed_units_from_expanded(&group, &checked.expanded, now, Some(&colonel))?;
         Ok((OpeningOutcome::Created, record.id))
     })?;
     opening(&store, &id, outcome)
@@ -623,6 +624,7 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
             })
             .collect();
         group.plan_starts(&starts, updated.revision, now)?;
+        super::unit::seed_units_from_expanded(&group, &checked.expanded, now, Some(&actor))?;
         Ok(diff)
     })?;
     let snapshot = store.read()?;

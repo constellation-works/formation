@@ -7,7 +7,8 @@
 use cw_base::{Error, Kind};
 use formation_store::contract::roster::Workspace;
 use formation_store::contract::{
-    ADMIRAL, GroupLifecycle, GroupRecord, GroupSeatState, Mailbox, StoreFormat, rfc3339,
+    ADMIRAL, GroupLifecycle, GroupRecord, GroupSeatState, GroupUnitPrivateRecord, GroupUnitRecord,
+    Mailbox, PrivateStatus, StoreFormat, rfc3339,
 };
 use formation_store::{GroupId, HomeSnapshot, RosterSeat, Snapshot, Store};
 use serde::Serialize;
@@ -16,6 +17,7 @@ use std::path::Path;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
+use super::unit::{UnitPickupRecord, UnitPrivateSummary, private_summary};
 use super::{SeatCounts, Unreadable, catalog, lifecycle};
 use crate::app::mail::SeatStatus;
 use crate::composition::{self, ReadTarget};
@@ -281,10 +283,36 @@ pub struct DeployedUnit {
     pub selector: Option<String>,
     /// Integration branch recorded in roster metadata, if any.
     pub base: Option<String>,
-    /// Number of seats assigned to this unit instance.
+    /// Persisted unit kind (`battalion`, `company`, `platoon`, `squad`), if recorded.
+    pub kind: Option<String>,
+    /// Effective provider family, if recorded.
+    pub provider: Option<String>,
+    /// Execution mode (`attack` or `defend`) for a platoon, if recorded.
+    pub mode: Option<String>,
+    /// Whether this unit instance is currently active (`false` once retired).
+    pub active: bool,
+    /// Retirement timestamp for a retired unit, if any.
+    pub retired_at: Option<String>,
+    /// Disjoint write scopes recorded for a squad.
+    pub scopes: Vec<String>,
+    /// Worktree identifier recorded for a squad, if any.
+    pub worktree: Option<String>,
+    /// Recorded creation or reinforcement reason, if any.
+    pub reason: Option<String>,
+    /// Recorded exit condition for a squad or temporary help, if any.
+    pub exit_condition: Option<String>,
+    /// Superior seat through which reinforcement was consolidated, if any.
+    pub via: Option<String>,
+    /// Whether this squad is temporary exceptional help.
+    pub temporary: bool,
+    /// Number of members in this unit (for a squad, sergeant plus active privates).
     pub member_count: usize,
     /// Seats assigned to this unit instance in name order.
     pub members: Vec<UnitMember>,
+    /// Temporary private helpers under a squad's sergeant (zero Formation seats).
+    pub privates: Vec<UnitPrivateSummary>,
+    /// Confirmed retirement pickup details, if retired.
+    pub pickup: Option<UnitPickupRecord>,
     /// Reading a unit never grants authority (always `false`).
     pub grants_authority: bool,
     /// Reading a unit never grants routes (always `false`).
@@ -342,6 +370,8 @@ struct CompatEntry {
 struct LoadedGroup {
     view: GroupView,
     workspaces: BTreeMap<String, Workspace>,
+    persisted_units: Vec<GroupUnitRecord>,
+    persisted_privates: Vec<GroupUnitPrivateRecord>,
 }
 
 /// List groups from the per-home `formation.sqlite3` index and unimported compat rooms.
@@ -398,11 +428,11 @@ pub(super) fn show(ctx: &Ctx<'_>) -> Result<GroupView, Error> {
     Ok(load_selected(ctx, now)?.view)
 }
 
-/// List deployed unit instances derived from the selected group's roster workspaces.
+/// List deployed unit instances derived from persisted unit records or roster workspaces.
 pub(super) fn list_deployed_units(ctx: &Ctx<'_>) -> Result<DeployedUnitListing, Error> {
     let now = (ctx.clock)().unix_timestamp();
     let loaded = load_selected(ctx, now)?;
-    let units = derive_units(&loaded.view, &loaded.workspaces);
+    let units = build_deployed_units(&loaded);
     Ok(DeployedUnitListing {
         group: loaded.view.id,
         source: loaded.view.source,
@@ -417,7 +447,7 @@ pub(super) fn list_deployed_units(ctx: &Ctx<'_>) -> Result<DeployedUnitListing, 
 pub(super) fn show_deployed_unit(ctx: &Ctx<'_>, name: &str) -> Result<DeployedUnit, Error> {
     let now = (ctx.clock)().unix_timestamp();
     let loaded = load_selected(ctx, now)?;
-    let units = derive_units(&loaded.view, &loaded.workspaces);
+    let units = build_deployed_units(&loaded);
     units
         .into_iter()
         .find(|unit| unit.id == name)
@@ -1019,6 +1049,8 @@ fn load_home_snapshot(
     let roster = snapshot.roster().seats()?;
     let stamp = snapshot.roster().application()?;
     let workspaces = snapshot.roster().workspaces()?;
+    let persisted_units = snapshot.units()?;
+    let persisted_privates = snapshot.unit_privates(None)?;
     let mailboxes = snapshot.seats().mailboxes()?;
     let seat_states = snapshot.seats().list()?;
     let state_by_name: BTreeMap<String, GroupSeatState> = seat_states
@@ -1084,6 +1116,8 @@ fn load_home_snapshot(
             not_on_roster,
         },
         workspaces,
+        persisted_units,
+        persisted_privates,
     })
 }
 
@@ -1154,6 +1188,8 @@ fn load_singleton_snapshot(
             not_on_roster,
         },
         workspaces,
+        persisted_units: Vec::new(),
+        persisted_privates: Vec::new(),
     })
 }
 
@@ -1214,6 +1250,8 @@ fn load_legacy_snapshot(
             not_on_roster,
         },
         workspaces,
+        persisted_units: Vec::new(),
+        persisted_privates: Vec::new(),
     })
 }
 
@@ -1288,6 +1326,131 @@ fn build_group_seats(
     (seats, not_on_roster)
 }
 
+fn build_deployed_units(loaded: &LoadedGroup) -> Vec<DeployedUnit> {
+    if !loaded.persisted_units.is_empty() {
+        return build_persisted_units(
+            &loaded.view,
+            &loaded.workspaces,
+            &loaded.persisted_units,
+            &loaded.persisted_privates,
+        );
+    }
+    derive_units(&loaded.view, &loaded.workspaces)
+}
+
+fn build_persisted_units(
+    view: &GroupView,
+    metadata: &BTreeMap<String, Workspace>,
+    units: &[GroupUnitRecord],
+    privates: &[GroupUnitPrivateRecord],
+) -> Vec<DeployedUnit> {
+    let seats_by_name: BTreeMap<&str, &GroupViewSeat> = view
+        .seats
+        .iter()
+        .map(|seat| (seat.name.as_str(), seat))
+        .collect();
+    let mut result: Vec<DeployedUnit> = units
+        .iter()
+        .map(|unit| {
+            let commander_seat = unit
+                .commander_seat
+                .as_deref()
+                .and_then(|name| seats_by_name.get(name).copied());
+            let mut members = Vec::new();
+            if let Some(seat) = commander_seat {
+                members.push(unit_member(seat));
+            }
+            if unit.kind == formation_store::contract::roster::UnitKind::Platoon {
+                for child in units.iter().filter(|other| {
+                    other.kind == formation_store::contract::roster::UnitKind::Squad
+                        && other.parent_id.as_deref() == Some(unit.unit_id.as_str())
+                        && other.retired_at.is_none()
+                }) {
+                    if let Some(seat_name) = child.commander_seat.as_deref()
+                        && let Some(seat) = seats_by_name.get(seat_name).copied()
+                        && !members.iter().any(|existing| existing.name == seat.name)
+                    {
+                        members.push(unit_member(seat));
+                    }
+                }
+            }
+            members.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+            let unit_privates: Vec<UnitPrivateSummary> = privates
+                .iter()
+                .filter(|helper| helper.squad_id == unit.unit_id)
+                .cloned()
+                .map(private_summary)
+                .collect();
+            let active_private_count = unit_privates
+                .iter()
+                .filter(|helper| helper.status == PrivateStatus::Active.as_str())
+                .count();
+            let member_count = members.len() + active_private_count;
+            let meta = unit
+                .repo
+                .as_deref()
+                .and_then(|repo| metadata.get(repo))
+                .or_else(|| metadata.get(&unit.unit_id));
+            let pickup = unit.retired_at.map(|_| UnitPickupRecord {
+                owner: unit.pickup_owner.clone().unwrap_or_default(),
+                claims: unit.pickup_claims.clone().unwrap_or_default(),
+                evidence: unit.pickup_evidence.clone(),
+                worktree: unit.pickup_worktree.clone().unwrap_or_default(),
+                helper_results: unit.pickup_helper_results.clone().unwrap_or_default(),
+            });
+            DeployedUnit {
+                id: unit.unit_id.clone(),
+                group: view.id.clone(),
+                source: view.source,
+                status: view.status,
+                derived_from: "group_unit",
+                commander: unit.commander_seat.clone(),
+                commander_role: commander_seat
+                    .map(|seat| seat.role.clone())
+                    .or_else(|| Some(catalog::commander_rank(unit.kind).as_str().to_owned())),
+                parent: unit.parent_id.clone(),
+                repo: unit
+                    .repo
+                    .clone()
+                    .or_else(|| meta.and_then(|workspace| workspace.repo.clone())),
+                selector: meta.and_then(|workspace| workspace.selector.clone()),
+                base: meta.and_then(|workspace| workspace.base.clone()),
+                kind: Some(unit.kind.as_str().to_owned()),
+                provider: unit.provider.clone(),
+                mode: unit.mode.map(|mode| mode.as_str().to_owned()),
+                active: unit.retired_at.is_none() && view.status != GroupStatus::Closed,
+                retired_at: unit.retired_at.and_then(rfc3339),
+                scopes: unit.scopes.clone(),
+                worktree: unit.worktree.clone(),
+                reason: unit.reason.clone(),
+                exit_condition: unit.exit_condition.clone(),
+                via: unit.via_seat.clone(),
+                temporary: unit.temporary,
+                member_count,
+                members,
+                privates: unit_privates,
+                pickup,
+                grants_authority: false,
+                grants_routes: false,
+            }
+        })
+        .collect();
+    result.sort_unstable_by(|left, right| left.id.cmp(&right.id));
+    result
+}
+
+fn unit_member(seat: &GroupViewSeat) -> UnitMember {
+    UnitMember {
+        name: seat.name.clone(),
+        role: seat.role.clone(),
+        reports_to: seat.reports_to.clone(),
+        generation: seat.generation,
+        retired_at: seat.retired_at.clone(),
+        held: seat.live.as_ref().and_then(|live| live.held),
+        seen: seat.live.as_ref().and_then(|live| live.seen.clone()),
+    }
+}
+
 fn derive_units(view: &GroupView, metadata: &BTreeMap<String, Workspace>) -> Vec<DeployedUnit> {
     let mut by_workspace: BTreeMap<String, Vec<&GroupViewSeat>> = BTreeMap::new();
     for seat in &view.seats {
@@ -1323,18 +1486,7 @@ fn derive_units(view: &GroupView, metadata: &BTreeMap<String, Workspace>) -> Vec
                 (None, None, None)
             };
             let meta = metadata.get(&id);
-            let members: Vec<UnitMember> = seats
-                .into_iter()
-                .map(|seat| UnitMember {
-                    name: seat.name.clone(),
-                    role: seat.role.clone(),
-                    reports_to: seat.reports_to.clone(),
-                    generation: seat.generation,
-                    retired_at: seat.retired_at.clone(),
-                    held: seat.live.as_ref().and_then(|live| live.held),
-                    seen: seat.live.as_ref().and_then(|live| live.seen.clone()),
-                })
-                .collect();
+            let members: Vec<UnitMember> = seats.into_iter().map(unit_member).collect();
             DeployedUnit {
                 id,
                 group: view.id.clone(),
@@ -1347,8 +1499,21 @@ fn derive_units(view: &GroupView, metadata: &BTreeMap<String, Workspace>) -> Vec
                 repo: meta.and_then(|workspace| workspace.repo.clone()),
                 selector: meta.and_then(|workspace| workspace.selector.clone()),
                 base: meta.and_then(|workspace| workspace.base.clone()),
+                kind: None,
+                provider: None,
+                mode: None,
+                active: view.status != GroupStatus::Closed,
+                retired_at: None,
+                scopes: Vec::new(),
+                worktree: None,
+                reason: None,
+                exit_condition: None,
+                via: None,
+                temporary: false,
                 member_count: members.len(),
                 members,
+                privates: Vec::new(),
+                pickup: None,
                 grants_authority: false,
                 grants_routes: false,
             }

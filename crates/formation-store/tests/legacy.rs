@@ -236,7 +236,7 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
     let home_conn = Connection::open(root.path().join("home").join(HOME_DB_FILENAME))?;
     assert_eq!(
         home_conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
-        7
+        8
     );
     let mut home_tables = home_conn.prepare(
         "SELECT name FROM sqlite_schema
@@ -275,6 +275,8 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
             "group_sequence",
             "group_session_route",
             "group_transfer",
+            "group_unit",
+            "group_unit_private",
             "group_watch_failure",
             "group_watch_handover",
             "group_watch_notice",
@@ -443,7 +445,7 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 7,
+            schema_version: 8,
         }
     );
     let after_group = after.group(&g_v1)?;
@@ -486,6 +488,8 @@ fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_unit_private;
+         DROP TABLE group_unit;
          ALTER TABLE group_roster_seat DROP COLUMN unit;
          DROP TABLE group_seat_start;
          DROP TABLE group_plan;
@@ -563,7 +567,7 @@ fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 7,
+            schema_version: 8,
         }
     );
     assert!(after.verify_session_route(&g_active, "captain", 2, &live_sess)?);
@@ -602,11 +606,13 @@ fn upgrade_v3_home_database_enables_artifacts_without_modifying_existing_groups(
     home.write(|_| Ok(()))?;
     drop(home);
 
-    // Strip the v6 unit column, v5 staffing and v4 group_artifact tables and rewind to v3.
+    // Strip v8 units, v6 unit column, v5 staffing and v4 group_artifact, then rewind to v3.
     let db_path = home_dir.join(HOME_DB_FILENAME);
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_unit_private;
+         DROP TABLE group_unit;
          ALTER TABLE group_roster_seat DROP COLUMN unit;
          DROP TABLE group_seat_start;
          DROP TABLE group_plan;
@@ -676,7 +682,7 @@ fn upgrade_v3_home_database_enables_artifacts_without_modifying_existing_groups(
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 7,
+            schema_version: 8,
         }
     );
     assert_eq!(
@@ -707,11 +713,13 @@ fn upgrade_v4_home_database_adds_staffing_without_modifying_existing_groups()
     home.write(|_| Ok(()))?;
     drop(home);
 
-    // Strip the v6 unit column and v5 staffing tables, carry one group and rewind to v4.
+    // Strip v8 units, v6 unit column and v5 staffing tables, carry one group and rewind to v4.
     let db_path = home_dir.join(HOME_DB_FILENAME);
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_unit_private;
+         DROP TABLE group_unit;
          ALTER TABLE group_roster_seat DROP COLUMN unit;
          DROP TABLE group_seat_start;
          DROP TABLE group_plan;
@@ -786,7 +794,7 @@ fn upgrade_v4_home_database_adds_staffing_without_modifying_existing_groups()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 7,
+            schema_version: 8,
         }
     );
     let carried = after.group(&g_v4)?;
@@ -838,6 +846,8 @@ fn upgrade_v5_home_database_adds_roster_unit_without_modifying_existing_groups()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_unit_private;
+         DROP TABLE group_unit;
          ALTER TABLE group_roster_seat DROP COLUMN unit;
          ALTER TABLE group_seat_start DROP COLUMN token;
          ALTER TABLE group_seat_start DROP COLUMN expected_generation;
@@ -904,7 +914,7 @@ fn upgrade_v5_home_database_adds_roster_unit_without_modifying_existing_groups()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 7,
+            schema_version: 8,
         }
     );
     let group = after.group(&g_v5)?;
@@ -933,11 +943,13 @@ fn upgrade_v6_home_database_adds_host_pickup_to_existing_starts()
     home.write(|_| Ok(()))?;
     drop(home);
 
-    // Strip the v7 pickup columns, carry one group with a planned start and rewind to v6.
+    // Strip v8 units and v7 pickup columns, carry one group with a planned start and rewind to v6.
     let db_path = home_dir.join(HOME_DB_FILENAME);
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_unit_private;
+         DROP TABLE group_unit;
          ALTER TABLE group_seat_start DROP COLUMN token;
          ALTER TABLE group_seat_start DROP COLUMN expected_generation;
          ALTER TABLE group_seat_start DROP COLUMN session_id;
@@ -1010,7 +1022,7 @@ fn upgrade_v6_home_database_adds_host_pickup_to_existing_starts()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 7,
+            schema_version: 8,
         }
     );
     let group = after.group(&g_v6)?;
@@ -1029,6 +1041,145 @@ fn upgrade_v6_home_database_adds_host_pickup_to_existing_starts()
     assert_eq!(
         after.session_route(&session)?.map(|bound| bound.name),
         Some("orbit-lt".to_owned())
+    );
+    Ok(())
+}
+
+#[test]
+fn upgrade_v7_home_database_adds_units_and_privates() -> Result<(), Box<dyn std::error::Error>> {
+    use formation_store::HomeStore;
+    use formation_store::contract::roster::{PlatoonMode, UnitKind};
+    use formation_store::contract::{
+        GroupId, HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo, NewGroupUnit,
+        NewGroupUnitPrivate, PrivateStatus, RetireGroupUnit,
+    };
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home_dir = root.path().join("home-v7");
+    let home = HomeStore::create(&home_dir)?;
+    home.write(|_| Ok(()))?;
+    drop(home);
+
+    // Strip the v8 unit tables, carry one group and rewind to v7.
+    let db_path = home_dir.join(HOME_DB_FILENAME);
+    let conn = Connection::open(&db_path)?;
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         DROP TABLE group_unit_private;
+         DROP TABLE group_unit;
+         INSERT INTO group_record(
+             group_id, id_origin, format_version, revision, opening_attempt, lifecycle, title,
+             opened_at, opened_by, updated_at, updated_by, close_successors
+         ) VALUES (
+             'g-v7', 'local', 2, 1, 'att-v7', 'active', 'carried from v7',
+             100, '0-colonel', 100, '0-colonel', '[]'
+         );
+         INSERT INTO opening_attempt(
+             attempt_id, group_id, id_origin, format_version, title, reason, affected_ids,
+             evidence_refs, opened_at, opened_by
+         ) VALUES (
+             'att-v7', 'g-v7', 'local', 2, 'carried from v7', 'open', '[]', '[]',
+             100, '0-colonel'
+         );
+         PRAGMA user_version = 7;",
+    )?;
+    drop(conn);
+
+    // A v7 read reports empty units and privates without migrating.
+    let g_v7 = GroupId::try_new("g-v7")?;
+    let home = HomeStore::open(&home_dir)?;
+    let before = home.read()?;
+    assert_eq!(before.info()?.schema_version, 7);
+    assert!(before.group(&g_v7)?.units()?.is_empty());
+    assert!(before.group(&g_v7)?.unit_privates(None)?.is_empty());
+    drop(before);
+
+    // The first write migrates v7 -> v8 and stores units, privates and confirmed retirement.
+    let scopes = vec!["crates/ui".to_owned()];
+    let evidence = vec!["ci-green-1".to_owned()];
+    home.write_group(&g_v7, |tx| {
+        tx.insert_unit(&NewGroupUnit {
+            unit_id: "orbit",
+            kind: UnitKind::Platoon,
+            parent_id: Some("hq"),
+            commander_seat: Some("orbit-lt"),
+            repo: Some("orbit"),
+            provider: Some("codex"),
+            mode: Some(PlatoonMode::Attack),
+            scopes: &[],
+            worktree: None,
+            reason: Some("open platoon"),
+            exit_condition: None,
+            via_seat: Some("0-colonel"),
+            request_id: None,
+            temporary: false,
+            created_at: 200,
+            created_by: Some("0-colonel"),
+        })?;
+        tx.insert_unit(&NewGroupUnit {
+            unit_id: "dashboard",
+            kind: UnitKind::Squad,
+            parent_id: Some("orbit"),
+            commander_seat: Some("orbit-sgt-2"),
+            repo: Some("orbit"),
+            provider: Some("codex"),
+            mode: None,
+            scopes: &scopes,
+            worktree: Some("wt-dashboard"),
+            reason: Some("reinforce dashboard"),
+            exit_condition: Some("dashboard merged"),
+            via_seat: Some("0-colonel"),
+            request_id: Some("req-1"),
+            temporary: false,
+            created_at: 210,
+            created_by: Some("0-colonel"),
+        })?;
+        tx.insert_unit_private(&NewGroupUnitPrivate {
+            private_id: "helper-1",
+            squad_id: "dashboard",
+            platoon_id: "orbit",
+            reports_to: "orbit-sgt-2",
+            provider: "codex",
+            model: None,
+            effort: None,
+            created_at: 210,
+        })?;
+        let reconciled = tx.retire_unit(&RetireGroupUnit {
+            unit_id: "dashboard",
+            retired_at: 250,
+            retired_by: "0-colonel",
+            retire_reason: Some("done"),
+            pickup_claims: "all claims closed",
+            pickup_evidence: &evidence,
+            pickup_worktree: "removed after verify",
+            pickup_helper_results: "helper-1 diff merged and tested",
+            pickup_owner: "orbit-lt",
+        })?;
+        assert_eq!(reconciled, vec!["helper-1".to_owned()]);
+        Ok(())
+    })?;
+    let after = home.read()?;
+    assert_eq!(
+        after.info()?,
+        HomeStoreInfo {
+            format_version: HOME_FORMAT_VERSION,
+            schema_version: 8,
+        }
+    );
+    let group = after.group(&g_v7)?;
+    assert_eq!(group.record().title.as_deref(), Some("carried from v7"));
+    let dashboard = group
+        .unit("dashboard")?
+        .ok_or("dashboard unit should persist")?;
+    assert_eq!(dashboard.retired_at, Some(250));
+    assert_eq!(dashboard.pickup_owner.as_deref(), Some("orbit-lt"));
+    assert_eq!(dashboard.pickup_evidence, evidence);
+    let helpers = group.unit_privates(Some("dashboard"))?;
+    assert_eq!(helpers.len(), 1);
+    assert_eq!(helpers[0].status, PrivateStatus::Reconciled);
+    assert_eq!(
+        helpers[0].result_summary.as_deref(),
+        Some("helper-1 diff merged and tested")
     );
     Ok(())
 }

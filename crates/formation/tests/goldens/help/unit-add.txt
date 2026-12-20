@@ -1,0 +1,39 @@
+Add a repository platoon or reinforce a platoon with a feature squad (--cli-version 2)
+
+Usage: formation unit add [OPTIONS] <KIND> <ID>
+
+Arguments:
+  <KIND>  Unit kind to add [possible values: platoon, squad]
+  <ID>    Unique non-reserved unit identifier (never reuses a retired ID)
+
+Options:
+      --parent <UNIT>            Parent unit ID (battalion or company for platoon; parent platoon for squad)
+      --repo <REPO>              Repository owned by a platoon (defaults to ID; platoon only)
+      --provider <PROVIDER>      Provider family (required for platoon; optional and must match parent platoon for squad)
+      --mode <MODE>              Execution mode for a platoon (platoon only) [possible values: attack, defend]
+      --seat <SEAT>              Explicit commander seat ID override (defaults to <id>-lt or <platoon>-sgt-<n>)
+      --model <MODEL>            Optional external model policy name for the commander seat
+      --effort <EFFORT>          Optional external effort policy string for the commander seat
+      --scope <SCOPE>            Disjoint write scope owned by a squad (repeatable; required for squad)
+      --worktree <WORKTREE>      Optional distinct worktree identifier owned by a squad
+      --reason <TEXT>            Reason for adding or reinforcing the unit (required for squad)
+      --exit-condition <TEXT>    Condition under which a squad completes and retires (required for squad)
+      --via <SEAT>               Current superior seat consolidating the request (required when under a company)
+      --request-id <KEY>         Optional idempotency key for replaying a reinforcement request
+      --private <ID[:PROVIDER]>  Temporary same-family private helper as ID or ID:PROVIDER (max 2; squad only)
+      --json                     Print a JSON document
+      --cli-version <VERSION>    CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>        Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                     Print help
+
+Requires --cli-version 2 and runs as the colonel or the general. Adding a platoon in attack mode
+creates its lieutenant and one initial sergeant; defend mode starts with the lieutenant alone and
+permits temporary squad help. Adding a squad requires --parent, --reason, disjoint --scope and
+--exit-condition (and --via <captain> when the platoon reports to a company). Up to two same-family
+--private helpers may be modeled under the sergeant without creating Formation seats. Replaying an
+identical active assignment returns its existing seat without adding another.
+
+Examples:
+  formation --cli-version 2 unit add platoon orbit --provider codex --mode attack --group g-23
+  formation --cli-version 2 unit add squad dashboard --parent orbit --reason "UI backlog" \
+    --scope crates/ui --exit-condition "dashboard PR merged" --group g-23

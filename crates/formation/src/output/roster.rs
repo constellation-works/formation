@@ -6,6 +6,7 @@ mod seat;
 mod staffing;
 #[cfg(test)]
 mod tests;
+mod unit;
 mod view;
 
 use cw_cli::{Cell, Column, Sink, Table};
@@ -31,6 +32,8 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
         Ok(Outcome::Group(view)) => group::group_output(&view, mode),
         Ok(Outcome::DeployedUnits(listing)) => group::deployed_units_output(&listing, mode),
         Ok(Outcome::DeployedUnit(unit)) => group::deployed_unit_output(&unit, mode),
+        Ok(Outcome::UnitAdded(added)) => unit::added_output(&added, mode),
+        Ok(Outcome::UnitRetired(retired)) => unit::retired_output(&retired, mode),
         Ok(Outcome::Opened(opening)) => staffing::opening_output(&opening, mode),
         Ok(Outcome::PlanApplied(application)) => staffing::application_output(&application, mode),
         Ok(Outcome::GroupChanged(report)) => staffing::change_output(&report, mode),
