@@ -28,7 +28,11 @@ installed version.
 - [3. Changing who does the work](#3-changing-who-does-the-work)
 - [4. When to add a captain](#4-when-to-add-a-captain)
 - [5. Command surface](#5-command-surface)
+  - [One store per Formation home](#one-store-per-formation-home)
+  - [Duties from a file](#duties-from-a-file)
+  - [Durable verification artifacts](#durable-verification-artifacts)
 - [6. Migration and verification](#6-migration-and-verification)
+  - [Transition from room databases](#transition-from-room-databases)
 - [7. Concerns & Honest Limitations](#7-concerns--honest-limitations)
 - [Task References](#task-references)
 
@@ -51,7 +55,7 @@ The operator can give the skill a single order in ordinary language.
    squad in each attack platoon. A squad can await its first assignment.
    Each platoon starts directly under the colonel. The operator can specify
    companies at opening.
-4. Validate the plan, bind explicit grants and procedures, then start the
+4. Validate the plan, bind explicit grants and pinned duties, then start the
    authorized seats. Confirm actual host, provider, model, effort, session ID
    and pickup. Distinguish planned, starting, online and failed seats. An
    unavailable launch capability leaves a pending start with its required
@@ -261,13 +265,14 @@ Use full rank names in commands and short forms in seat IDs. For example,
 
 | Resource | Proposed verbs | Contract |
 | --- | --- | --- |
-| `group` | `add list show update check apply handoff close` | Open a session, inspect its tree, change metadata or suspend and resume an open group, and record closure |
+| `group` | `add list show update check apply import handoff close` | Open a session, inspect its tree, change metadata or suspend and resume an open group, import closed history and record closure |
 | `status` | top-level command | Keep the operational overview, including mail, reader, watches, requests and degraded sources |
 | `roster` | `add list show update retire` | Manage individual seats, including the brief formerly on a card. Filter by group, rank, unit and active state |
 | `unit` | `add list show update move retire` | Inspect unit definitions or manage deployed units, modes and parents |
 | `rank` | `list show` | Read duties and eligible commands for a rank |
-| `procedure` | `list show update` | Browse and revise standing procedures by rank or shared scope |
-| `procedure` | `report verify block waive handoff` | Record evidence against a seat's assigned duty within a group |
+| `duty` | `check list show` | Validate and read duty.toml or inspect assigned duties |
+| `duty` | `report verify block waive handoff` | Record evidence against a seat's assigned duty within a group |
+| `artifact` | `add list show` | Preserve and verify evidence for later shifts |
 
 Group membership is derived from roster entries. A group update cannot bypass
 the seat lifecycle. Suspension blocks new assignments and preserves existing
@@ -279,13 +284,6 @@ explains a kind. `unit show orbit` resolves an instance. Rank names are
 repeatable, so `roster show` takes a unique seat ID. List filters accept
 `--active true` and `--active false`. The default includes retired seats.
 A terminal can list across groups with `roster list --all-groups`.
-
-`procedure show all` returns shared duties. A rank view includes shared
-and rank-specific duties with their source. `procedure list` enumerates
-definitions. With `--assigned`, list duties for the group or show one seat's
-assigned version. Authorized updates create a revision for future assignments.
-Preserve prior reports, blocks, waivers and independent verification with the
-revision they addressed. Reassignment requires an explicit recorded change.
 
 ### Example session
 
@@ -302,8 +300,8 @@ formation roster show orbit-lt --group g-23
 formation unit add squad dashboard --parent orbit --group g-23
 formation unit update orbit --mode defend --group g-23
 formation status --group g-23
-formation procedure show lieutenant
-formation procedure show orbit-lt --assigned --group g-23
+formation duty show lieutenant
+formation duty show orbit-lt --assigned --group g-23
 formation group show g-23
 ```
 
@@ -341,6 +339,135 @@ formation group handoff g-23 --unit orbit --json
 formation group add --from g-23
 ```
 
+### One store per Formation home
+
+The default home is `.formation` under the user's home directory. Resolve
+`FORMATION_HOME` once for the command, including hooks. A standalone
+installation and one integrated with a transcript service use the same layout.
+
+```text
+.formation/
+├── formation.sqlite3
+├── duty.toml
+└── groups/
+    └── g-23/
+        ├── seats/
+        │   └── orbit-lt/
+        └── artifacts/
+            └── <artifact-id>/
+                └── verification.log
+```
+
+SQLite may create journal, WAL and shared memory files alongside the database.
+The database owns group history, opening attempts, units, rosters, mail,
+receipts, session routes, authority, watches, leases, duty assignments,
+handoffs and artifact metadata. Group directories hold files only. List
+groups from the database even if a folder is missing. Never create a group
+or infer membership from a directory.
+
+Replace the per-room singleton with a group key. Require group identity on
+every scoped read and write, including joins, uniqueness checks and foreign
+keys. Reused seat names, message IDs, receipt numbers and revisions in
+different groups cannot collide. Give cross-group operations explicit source,
+destination and authority checks. Bind the opening attempt uniquely within
+the home. Replay of the same plan returns the original group. Reject a
+conflicting ID or plan without partial rows.
+
+Index the verified host session identity to one current group, seat and
+occupant generation. Verify the binding, group lifecycle and generation on
+each use. Join, replacement and retirement update the route and seat together.
+Keep prior history. Reject ambiguous or stale routes. Hooks with no bound
+session return without delivery. New groups create no `rooms/*/inbox.sqlite3`,
+opening-attempt pointers or `sessions/*` files. Seat folders remain private
+and survive refresh. A missing folder cannot justify a new assignment.
+
+Keep transactions short. Never wait for mail, copy a file or call a host
+inside a write transaction. Bound lock waits, report contention and retry
+only idempotent operations. Measure writer latency and WAL growth under two
+busy groups and a long reader. Use SQLite checkpoint and backup operations.
+Keep `synchronous=FULL` for durability. Persistent WAL files can retain
+allocated space after frames are reused. Measure file bytes, current frames,
+checkpointed frames and busy readers separately. Use a bounded passive
+checkpoint during maintenance. When the whole home is idle, attempt a
+bounded truncate checkpoint if space needs reclaiming. Defer on contention
+and report the outcome. Closing one group must never stall another group
+or invalidate a successful close. Preserve read-only client access after
+maintenance. Never remove a live sidecar to reclaim space.
+
+### Duties from a file
+
+The operator edits `duty.toml` in the Formation home. Ship a minimal example.
+Initialize a missing file only on explicit setup, without overwriting edits.
+Use the same three phase names at every scope.
+
+```toml
+[duty.global]
+starting = "Read the prior handoff and verify your seat."
+during = "Keep evidence with the work."
+closing = "Preserve what the next shift needs before cleanup."
+
+[duty.colonel]
+starting = "Reconcile outstanding decisions and brief the lieutenants."
+during = "Resolve escalations within your grants."
+closing = "Review platoon handoffs and write the group summary."
+```
+
+`duty check` validates the whole file offline. Require `duty.global` and
+allow known rank tables. Each phase is an optional string. Blank or absent
+text adds nothing. For each phase apply global text once, then the rank
+addition. A blank rank field never cancels a global instruction. Reject
+unknown ranks, duplicate keys, non-string values and unknown phases, including
+`ending`. Report the location and expected spelling. Instructions are text.
+Never execute them or derive grants, waivers or permission to message from them.
+
+`duty list` and `duty show <rank>` read the file and show source scope by
+phase. `duty show global` shows shared text only. Edit the file directly.
+There is no database editor or second live catalog. A new group validates
+one complete read before staffing and pins the exact text and digest in its
+history. Use the same snapshot on retry and reinforcement. A missing or
+invalid file blocks new staffing against that file without changing an open
+group. Edits take effect next group. `duty show <seat> --assigned --group <id>`
+shows the pinned assignment even if the file later changes or disappears.
+Reports, checks, blocks, waivers and handoffs reference the group, snapshot,
+phase, seat and occupant. A replacement inherits instructions, never completion.
+
+### Durable verification artifacts
+
+A prior cleanup removed twelve review logs from a build directory. A link to
+a deleted log cannot support the next shift's verdict. Before reporting
+verification, a seat saves the required evidence and checks the stored copy.
+Keep disposable scratch and reproducible build output outside `artifacts/`.
+
+```sh
+formation artifact add ./verification.log --group g-23
+formation artifact list --group g-23
+formation artifact show "$artifact_id" --group g-23 --verify
+```
+
+Copy a regular file into the originating group's private `artifacts/` tree.
+Use generated immutable IDs and safe names. Refuse traversal, symlinks, special
+files, unintended overwrite and access outside the caller's scope. Exclude
+secrets and raw credentials. Keep restricted material in an authorized store
+when local readers cannot be appropriately restricted. Reference it by opaque
+ID. Never inline private content in a group export.
+
+Record a pending intent, stage the copy on the destination filesystem, compute
+SHA-256 and byte count, flush and atomically publish without replacement.
+Mark it ready only after verifying the published bytes. Record author, time,
+source group, seat, original name, digest, size and optional task or revision.
+A retry of the same operation reconciles the intent or reports a conflict.
+A crash, full disk or corrupt copy must never produce a verified reference.
+Keep the original until verification succeeds.
+
+A handoff references the source group and artifact ID. Check read permission
+and integrity at close and on pickup. An unreadable, missing or mismatched
+required artifact blocks verified close and dependent work. Report the gap,
+owner and recovery action on incomplete close. A successor can cite the
+original without copying or moving it. Seat retirement, group close, cleanup,
+migration and upgrades must preserve durable files, including unreferenced
+ones. This version has no automatic deletion. Back up database and files
+together against a consistent manifest and verify restored references.
+
 ### Records and readers
 
 The CLI maps arguments and outcomes, the core checks intent and owns transitions,
@@ -377,7 +504,7 @@ Keep the new hierarchy distinct from the historical meaning of a rank.
 `formation procedure` is not an existing surface to migrate: it was removed
 and archived in the [seat-procedures
 overview](../_archived/seat-procedures/1_overview.md). The proposed
-`procedure` views in §5 are new group behavior, not a migration of a current
+`duty` views in §5 are new group behavior, not a migration of a current
 command.
 
 1. Introduce group reads, schema versioning and a compatibility reader first.
@@ -402,6 +529,35 @@ command.
    trial fails, stop opening new groups, finish or hand off existing ones
    with a compatible binary and preserve all history.
 
+### Transition from room databases
+
+The first group implementation stores one `group_record` per database.
+Introduce a separate home schema with its own version checks. Keep existing
+room migrations append-only. Compatibility readers must handle both legacy
+rooms and the interim singleton group format. Treat historical procedure
+rows as history only.
+
+1. `group import <room>` previews one source, its identity, schema, counts,
+   seat files and conflicts. Require `--confirm` for a write. An active or
+   suspended source stays on its original writer until closed. Refuse live
+   leases, unknown versions, untrusted paths and collisions. During coexistence
+   reserve names across both stores and reject conflicting session routes.
+   Legacy hooks use their recorded route only for a verified legacy target.
+2. Quiesce the source and take a consistent SQLite snapshot including committed
+   WAL data. Preserve the original and backup. Stage private files, verify
+   checksums, then publish the imported group and source manifest together.
+   Preserve IDs, delivery and acknowledgment state, original roles, authority
+   history, evidence and timestamps. Never reactivate old routes or grants.
+3. Check counts, references, digests and readback before preferring the
+   imported copy. An interrupted import stays invisible and can resume.
+   An identical retry is a no-op. A changed source requires reconciliation.
+   Show an imported group once. Keep unimported history readable. Never
+   silently fall back to an old writer on a home database error.
+4. On failure, stop new writes, preserve both copies and resume from the
+   manifest or restore a tested backup. Never dual-write, discard new history
+   or automatically delete legacy files. Retire legacy routing only after all
+   active shifts finish and the compatibility window ends.
+
 ### Acceptance scenarios
 
 | Exercise | Evidence required before rollout |
@@ -413,10 +569,14 @@ command.
 | Compare six quiet platoons with three busy ones | No automatic split. A captain can be introduced early. A sixth member platoon is refused |
 | Move a platoon with an open decision, then replay a stale move | One current holder, stable session IDs, no wider grant, stale revision refused |
 | Remove the last company member or lose the receiving host | No empty active company or orphaned route. Pending pickup remains visible |
-| Change a procedure after a waiver, then close | Original duty and waiver remain distinct from verified completion |
+| Edit duty.toml after a waiver, then close | Original duty and waiver remain distinct from verified completion |
 | Replace a lieutenant and retry a close after a crash | Both occupants remain visible. One archive contains the reviewed entries or an explicit gap |
 | Revise a platoon entry after summary review | Clean close waits for fresh review. A late write after close fails |
 | Open after a merge and an expired grant | Brief reflects the merge. No old authority or action is replayed |
+| Interleave two groups with the same seat IDs | Receipts, grants, leases and wake delivery stay isolated. Only the current occupant can write |
+| Interrupt import after staging a closed room with committed WAL rows | Retry restores one complete history. Unconfirmed previews and damaged inputs leave the source intact |
+| Change global text during a shift and add a squad | The new squad sees the pinned text. The next group sees the edit |
+| Remove scratch and the seat worktree, then open a successor | The original artifact verifies by ID. Corruption is reported and blocks reliance on the verdict |
 | Read an archived divided shift with both CLI generations | Historical labels, outputs and decisions survive. Legacy writes cannot change a new group |
 
 ## 7. Concerns & Honest Limitations

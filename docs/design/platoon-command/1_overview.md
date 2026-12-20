@@ -2,7 +2,7 @@
 title: Formation — Platoon command
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-19
+updated_date: 2026-12-20
 status: Draft
 feature: platoon-command
 doc_role: overview
@@ -48,6 +48,10 @@ those repositories consumes the colonel's attention.
 - A **company** gives several platoons one captain who can settle shared
   issues. A **squad** gives one feature or worktree to a sergeant and up to
   two temporary helpers.
+- One [Formation database](2_design.md#one-store-per-formation-home) holds
+  all groups in a home. The operator edits [duty.toml](2_design.md#duties-from-a-file).
+  Each group keeps [durable evidence](2_design.md#durable-verification-artifacts)
+  beside its seat folders.
 
 ## 3. At a Glance
 

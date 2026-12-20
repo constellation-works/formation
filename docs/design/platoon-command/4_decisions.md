@@ -2,7 +2,7 @@
 title: Formation — Platoon command decisions
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-19
+updated_date: 2026-12-20
 status: Draft
 feature: platoon-command
 doc_role: decisions
@@ -86,6 +86,38 @@ or independent authority goes to an actual seat.
 - A helper cannot inherit a grant or serve as an independent approving seat.
 - Cost: The sergeant must reconcile unfinished work and preserve evidence
   before releasing a helper or handing off the squad.
+
+## One database, editable duties and durable files
+
+**Recorded:** 2026-12-20
+
+**Principles:** CP-1 and CP-3. Preserve evidence and keep one authoritative
+source for each kind of state.
+
+### Context
+
+A room database and separate session pointer can disagree after a crash.
+Finding prior shifts requires directory scans. Cleanup can destroy the only
+copy of evidence when a review links to build output. Editing a standing
+instruction should be as simple as editing a file.
+
+### Decision
+
+Use one local `formation.sqlite3` per home and index session bindings there.
+Use `duty.toml` for standing text with `starting`, `during` and `closing`
+at every scope. Freeze the text a group used for historical verification.
+Keep durable files under `groups/<id>/artifacts/` alongside `seats/`.
+See [storage and duty contracts](2_design.md#one-store-per-formation-home).
+
+### Consequences
+
+- The group and seat transition can commit with its session route. Every
+  repository must enforce group isolation. A busy writer now affects all
+  groups, so test concurrent groups before switching defaults.
+- An operator can edit duties without a database migration. Corrections
+  become effective in the next group. Existing evidence retains its meaning.
+- Backups must include the artifact tree. Keeping evidence across shifts
+  consumes disk, and deletion requires a separate retention decision.
 
 ## Task References
 
