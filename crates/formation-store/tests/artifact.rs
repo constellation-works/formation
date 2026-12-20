@@ -1337,3 +1337,33 @@ fn backup_and_restore_database_and_files_against_one_consistent_manifest()
     assert!(!failed_backup.join("manifest.json").exists());
     Ok(())
 }
+
+#[test]
+fn backup_home_succeeds_when_destination_is_spelled_through_a_symlink()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Regression: VACUUM INTO attaches its destination with the source
+    // connection's SQLITE_OPEN_NOFOLLOW flag, so a destination spelled through
+    // a symlink component (as /var is on macOS) failed with
+    // SQLITE_CANTOPEN_SYMLINK. The destination must reach SQLite resolved.
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home_dir = root.path().join("home");
+    let home = HomeStore::create(&home_dir)?;
+    let g1 = open_group(&home, "g-linked", "0-colonel", 100)?;
+
+    let link = root.path().join("linked-root");
+    std::os::unix::fs::symlink(root.path(), &link)?;
+    let spelled_backup = link.join("backup-linked");
+    let manifest = home.backup_home(&spelled_backup, 600)?;
+    assert_eq!(manifest.artifacts.len(), 0);
+    let real_backup = root.path().join("backup-linked");
+    assert!(real_backup.join("manifest.json").is_file());
+    assert!(real_backup.join(HOME_DB_FILENAME).is_file());
+
+    let restored_dir = root.path().join("restored-linked");
+    let report = HomeStore::restore_home(&real_backup, &restored_dir)?;
+    assert_eq!(report.group_count, 1);
+    let restored = HomeStore::open(&restored_dir)?;
+    assert_eq!(restored.read()?.groups().list()?.len(), 1);
+    assert!(restored.read()?.group(&g1).is_ok());
+    Ok(())
+}

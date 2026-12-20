@@ -399,7 +399,14 @@ pub(crate) fn backup_home(
     prepare_empty_private_dir(destination, "backup destination")?;
 
     let backup_db_path = destination.join(HOME_DB_FILENAME);
-    let backup_db_text = backup_db_path
+    // VACUUM INTO attaches its destination with this connection's
+    // SQLITE_OPEN_NOFOLLOW flag, so SQLite refuses a destination spelled
+    // through a symlink component (as `/var` is on macOS) with
+    // SQLITE_CANTOPEN_SYMLINK. Hand VACUUM INTO the resolved spelling, as
+    // cw_sqlite's own opens resolve the parent directory; the filesystem
+    // operations below keep using `backup_db_path` as given.
+    let vacuum_db_path = scaffold::canonical(destination)?.join(HOME_DB_FILENAME);
+    let backup_db_text = vacuum_db_path
         .to_str()
         .ok_or(Failure::InvalidHomePath("backup path must be valid UTF-8"))?;
 
