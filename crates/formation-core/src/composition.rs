@@ -10,7 +10,7 @@
 
 use cw_base::{Error, Kind};
 use formation_store::contract::{ADMIRAL, GENERAL, GroupLifecycle, StoreFormat};
-use formation_store::{GroupId, HomeStore, InvalidSessionId, SessionId, Store};
+use formation_store::{GroupId, HomeStore, InvalidSessionId, SessionId, Store, scaffold};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -449,12 +449,17 @@ pub(crate) fn compose_join(env: &Env, seat: &str) -> Result<JoinContext, Error> 
     let home = formation_home(env)?;
     if let Some(home_store) = open_existing_home(&home, env.cli_v2)? {
         let snapshot = home_store.read()?;
-        if room.is_named
-            && matches!(Store::open(&room.path), Err(ref err) if err.kind() == Kind::NotFound)
-            && let Ok(group_id) = GroupId::try_new(room.record.clone())
-            && snapshot.groups().get(&group_id)?.is_some()
+        if let Some(name) = named_room_slot(&room, &home)
+            && let Ok(group_id) = GroupId::try_new(&name)
         {
-            return Err(ComposeError::HomeGroupCollision(room.record).into());
+            if snapshot.import_manifest_for_room(&name)?.is_some() {
+                return Err(ComposeError::HomeGroupCollision(name).into());
+            }
+            if matches!(Store::open(&room.path), Err(ref err) if err.kind() == Kind::NotFound)
+                && snapshot.groups().get(&group_id)?.is_some()
+            {
+                return Err(ComposeError::HomeGroupCollision(name).into());
+            }
         }
         if let Some(session_id) = session.as_ref()
             && let Some(bound) = snapshot.session_route(session_id)?
@@ -478,6 +483,30 @@ pub(crate) fn compose_join(env: &Env, seat: &str) -> Result<JoinContext, Error> 
             room_record: room.record,
         },
     }))
+}
+
+fn named_room_slot(room: &ResolvedRoom, home: &Path) -> Option<String> {
+    if room.is_named {
+        return Some(room.record.clone());
+    }
+    let parent = room.path.parent()?;
+    let rooms = home.join("rooms");
+    // Resolve the home parent as well, since a recovered home need not have a rooms/ tree.
+    let same = parent == rooms
+        || (parent.file_name().is_some_and(|name| name == "rooms")
+            && parent
+                .parent()
+                .and_then(|path| scaffold::canonical(path).ok())
+                .zip(scaffold::canonical(home).ok())
+                .is_some_and(|(left, right)| left == right))
+        || scaffold::canonical(parent)
+            .ok()
+            .zip(scaffold::canonical(&rooms).ok())
+            .is_some_and(|(left, right)| left == right);
+    if !same {
+        return None;
+    }
+    room.path.file_name()?.to_str().map(str::to_owned)
 }
 
 fn compose_join_home(env: &Env, seat: &str) -> Result<JoinContext, Error> {
@@ -1486,7 +1515,7 @@ fn absolute_record(path: &Path) -> Result<String, Error> {
         .map_err(|_| ComposeError::InvalidRoom.into())
 }
 
-fn formation_home(env: &Env) -> Result<PathBuf, Error> {
+pub(crate) fn formation_home(env: &Env) -> Result<PathBuf, Error> {
     if let Some(home) = env.home.as_ref() {
         if home.is_empty() {
             return Err(ComposeError::InvalidHome.into());

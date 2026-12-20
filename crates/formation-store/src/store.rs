@@ -137,24 +137,23 @@ impl Store {
 
     /// Open one committed snapshot.
     pub fn read(&self) -> Result<Snapshot, Error> {
+        let reader = sqlite::open(&self.root).read().map_err(Failure::from)?;
         Ok(Snapshot {
-            reader: sqlite::open(&self.root).read().map_err(Failure::from)?,
+            reader: crate::repository::SnapshotReader::Room(reader),
         })
     }
 
     /// Open one committed snapshot without creating or updating WAL sidecars.
     pub fn read_strict(&self) -> Result<Snapshot, Error> {
+        let reader = sqlite::open(&self.root)
+            .read_strict()
+            .map_err(Failure::from)?;
         Ok(Snapshot {
-            reader: sqlite::open(&self.root)
-                .read_strict()
-                .map_err(Failure::from)?,
+            reader: crate::repository::SnapshotReader::Room(reader),
         })
     }
 
-    /// Open one committed read-only compatibility snapshot without migrating or modifying it.
-    ///
-    /// Uses `read_strict()` first so no WAL sidecar is created or updated, falling back to
-    /// `read()` only when SQLite reports `WalUnavailable` for an active or uncheckpointed WAL.
+    /// Open one committed read-only compatibility snapshot without migrating it.
     pub fn read_compat(&self) -> Result<Snapshot, Error> {
         let db = sqlite::open(&self.root);
         let reader = match db.read_strict() {
@@ -162,7 +161,9 @@ impl Store {
             Err(cw_sqlite::Error::WalUnavailable { .. }) => db.read().map_err(Failure::from)?,
             Err(error) => return Err(Failure::from(error).into()),
         };
-        Ok(Snapshot { reader })
+        Ok(Snapshot {
+            reader: crate::repository::SnapshotReader::Room(reader),
+        })
     }
 
     /// Commit one legacy room operation atomically; application refusals roll it back.
@@ -260,6 +261,15 @@ impl HomeStore {
             root: root.to_owned(),
             lock_wait: DEFAULT_HOME_LOCK_WAIT,
         })
+    }
+
+    /// Preview a single closed room without creating an import or shared database.
+    pub fn preview_room_import(
+        root: &Path,
+        room: &str,
+        now: i64,
+    ) -> Result<crate::contract::import::ImportPreview, Error> {
+        crate::repository::import::preview(root, room, now)
     }
 
     /// Restore a Formation home database and its durable artifact files from a single consistent
@@ -490,6 +500,27 @@ impl HomeStore {
         file_name: &ArtifactFileName,
     ) -> PathBuf {
         artifact::artifact_file_path(&self.root, group_id, artifact_id, file_name)
+    }
+
+    /// Import one frozen source and preserve its original database and private files.
+    pub fn import_room(
+        &self,
+        request: &crate::contract::import::ImportRoom<'_>,
+    ) -> Result<crate::contract::import::ImportManifest, Error> {
+        crate::repository::import::run(self, request)
+    }
+
+    /// Read an imported source through the original compatibility contract.
+    pub fn imported_room(
+        &self,
+        manifest: &crate::contract::import::ImportManifest,
+    ) -> Result<Snapshot, Error> {
+        crate::repository::import::snapshot(self.root(), manifest)
+    }
+
+    /// Restore one imported room into an empty private recovery directory.
+    pub fn restore_imported_room(&self, id: &GroupId, destination: &Path) -> Result<(), Error> {
+        crate::repository::import::restore(self, id, destination)
     }
 
     /// Back up `formation.sqlite3` and every ready durable artifact file together into an empty

@@ -65,6 +65,22 @@ impl HomeSnapshot {
         verify_home_format(&self.reader, self.reader.version())
     }
 
+    /// Get the durable manifest for an imported historical group.
+    pub fn import_manifest(
+        &self,
+        id: &GroupId,
+    ) -> Result<Option<crate::contract::import::ImportManifest>, Error> {
+        super::import::manifest(&self.reader, self.reader.version(), id)
+    }
+
+    /// Get the pinned historical archive for its original source room name.
+    pub fn import_manifest_for_room(
+        &self,
+        room: &str,
+    ) -> Result<Option<crate::contract::import::ImportManifest>, Error> {
+        super::import::manifest_for_room(&self.reader, self.reader.version(), room)
+    }
+
     /// Group records, opening attempts and ID-keyed history visible at this snapshot.
     pub fn groups(&self) -> HomeGroupRead<'_> {
         HomeGroupRead { conn: &self.reader }
@@ -925,19 +941,17 @@ impl HomeGroupMut<'_> {
         let (id, id_origin) = match request.identity {
             GroupIdentityRequest::Scribe(id) => {
                 if group_id_exists(self.conn, id)? {
-                    return Err(Failure::GroupIdentityConflict(
-                        "group id already belongs to another opening attempt",
-                    )
-                    .into());
+                    return Err(
+                        Failure::GroupIdentityConflict("group id is already reserved").into(),
+                    );
                 }
                 (id.clone(), GroupIdOrigin::Scribe)
             }
             GroupIdentityRequest::Local(Some(id)) => {
                 if group_id_exists(self.conn, id)? {
-                    return Err(Failure::GroupIdentityConflict(
-                        "group id already belongs to another opening attempt",
-                    )
-                    .into());
+                    return Err(
+                        Failure::GroupIdentityConflict("group id is already reserved").into(),
+                    );
                 }
                 (id.clone(), GroupIdOrigin::Local)
             }
@@ -1569,9 +1583,13 @@ fn resume_existing_attempt(
     Ok(OpenGroupOutcome::Resumed(record))
 }
 
-fn group_id_exists(conn: &Connection, id: &GroupId) -> Result<bool, Error> {
+pub(super) fn group_id_exists(conn: &Connection, id: &GroupId) -> Result<bool, Error> {
     conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM group_record WHERE group_id = ?1)",
+        "SELECT EXISTS(
+            SELECT 1 FROM group_record WHERE group_id = ?1
+            UNION ALL
+            SELECT 1 FROM group_import WHERE source_room = ?1
+        )",
         [id.as_str()],
         |row| row.get(0),
     )

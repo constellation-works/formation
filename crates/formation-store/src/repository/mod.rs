@@ -9,6 +9,7 @@ mod grant;
 pub(crate) mod group;
 pub(crate) mod home;
 mod hook_waiter;
+pub(crate) mod import;
 mod message;
 mod request;
 pub(crate) mod room;
@@ -23,6 +24,7 @@ mod watch;
 mod watch_reader;
 
 use cw_sqlite::rusqlite::Connection;
+use std::ops::Deref;
 
 use crate::driver::sqlite;
 
@@ -48,9 +50,34 @@ pub use session::{SessionPointer, SessionRoute};
 pub use watch::{Watch, WatchRead};
 pub use watch_reader::WatchLease;
 
+pub(crate) enum SnapshotReader {
+    Room(cw_sqlite::Reader),
+    Archive { conn: Box<Connection>, version: u32 },
+}
+
+impl SnapshotReader {
+    pub(crate) fn version(&self) -> u32 {
+        match self {
+            Self::Room(reader) => reader.version(),
+            Self::Archive { version, .. } => *version,
+        }
+    }
+}
+
+impl Deref for SnapshotReader {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        match self {
+            Self::Room(reader) => reader,
+            Self::Archive { conn, .. } => conn,
+        }
+    }
+}
+
 /// One committed version of the room.
 pub struct Snapshot {
-    pub(crate) reader: cw_sqlite::Reader,
+    pub(crate) reader: SnapshotReader,
 }
 
 impl Snapshot {

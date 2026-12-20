@@ -3194,7 +3194,8 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
         .unwrap();
 
     home.sql(
-        "DROP TABLE group_mode;
+        "DROP TABLE group_import;
+         DROP TABLE group_mode;
          DROP TABLE group_duty_event;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
          PRAGMA user_version = 9;",
@@ -3234,7 +3235,7 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
     assert!(action.contains("--replace --generation 1"), "{action}");
     {
         let snapshot = HomeStore::open(&home.path()).unwrap().read().unwrap();
-        assert_eq!(snapshot.info().unwrap().schema_version, 12);
+        assert_eq!(snapshot.info().unwrap().schema_version, 13);
         let start = snapshot
             .group(&id)
             .unwrap()
@@ -3343,7 +3344,8 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
         "uncertain"
     );
     home2.sql(
-        "DROP TABLE group_mode;
+        "DROP TABLE group_import;
+         DROP TABLE group_mode;
          DROP TABLE group_duty_event;
          ALTER TABLE group_seat_start DROP COLUMN replacing;
          PRAGMA user_version = 9;",
