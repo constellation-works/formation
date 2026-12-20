@@ -6,6 +6,7 @@
 
 - `formation duty check`, `formation duty list` and `formation duty show <global|rank>` validate and read duties from `duty.toml` in the Formation home, offline and without a group or database. `[duty.global]` is required, other tables use full rank names, and each sets optional `starting`, `during` and `closing` text that a rank receives after the global text; blank text adds nothing. `duty check --json` returns the exact text and its SHA-256 digest. Duty text is inert and grants no authority.
 - `formation init` creates an example `duty.toml` in the Formation home when none exists and never replaces an existing one; its report lists the file as `created`, `unchanged` or `preserved`.
+- `formation --cli-version 2 group add --attempt <key> [--scribe-id <id>]` opens a group from a platoon plan on stdin (see `examples/plan.json`). It validates the plan and one read of `duty.toml` first, then records the group, the exact duty text and digest, the planned seats and their pending host starts in one transaction; repeating the attempt returns the same group from that snapshot. `group check` validates a plan offline, `group apply --revision <n>` previews a full plan and commits it with `--confirm`, and `group update --revision <n>` changes the title or suspends and resumes a group while keeping its seats, claims and history. The first write upgrades `formation.sqlite3` to schema 5 -> upgrade every client of a Formation home together.
 
 ### Changed and fixed
 

@@ -1,0 +1,1024 @@
+//! Opening, plan application, suspension and resumption of versioned groups.
+//!
+//! An opening validates the plan and reads `duty.toml` once before any write, then commits the
+//! group, its opening attempt, the pinned duty snapshot, the planned seats and their pending host
+//! starts in one transaction. Nothing here starts a host, binds a session or creates a group
+//! directory: pending starts stay recorded until a seat joins.
+
+use cw_base::{Error, Kind};
+use formation_store::contract::roster::{PlatoonPlan, Rank, UnitKind};
+use formation_store::contract::{
+    GENERAL, GROUP_FORMAT_VERSION, GroupChangeKind, GroupId, GroupIdOrigin, GroupIdentityRequest,
+    GroupLifecycle, GroupRecord, GroupSeatState, GroupTransition, GroupUpdate, NewSeatStart,
+    OpenGroup, OpeningAttempt, PinnedDuty, SeatStart, StageOpening, rfc3339,
+};
+use formation_store::{GroupSnapshot, HomeSnapshot, HomeStore, HomeTx, RosterSeat};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::group::GroupStatus;
+use super::plan::{self, ExpandedPlan, ExpandedSeat};
+use crate::app::duty;
+use crate::composition;
+use crate::runtime::Ctx;
+
+/// Longest accepted group title, in bytes.
+const MAX_TITLE_LEN: usize = 200;
+
+/// Open a group from a platoon plan, or resume the group its opening attempt created.
+pub struct OpenRequest {
+    /// Opening-attempt key bound uniquely within the Formation home.
+    pub attempt: String,
+    /// Group ID returned by Scribe; without it a unique local ID is allocated.
+    pub scribe_id: Option<String>,
+    /// Optional scope title.
+    pub title: Option<String>,
+    /// Platoon plan JSON.
+    pub plan: Vec<u8>,
+}
+
+/// Preview or apply a full platoon plan at an expected group revision.
+pub struct ApplyRequest {
+    /// Target group ID.
+    pub group: String,
+    /// Revision the plan was prepared against.
+    pub revision: u64,
+    /// Commit the change; without it the command only previews.
+    pub confirm: bool,
+    /// Platoon plan JSON.
+    pub plan: Vec<u8>,
+}
+
+/// One metadata or lifecycle change made by `group update`.
+pub enum UpdateChange {
+    /// Replace the title, or clear it with `None`.
+    Title(Option<String>),
+    /// Suspend an active group, with an optional reason.
+    Suspend(Option<String>),
+    /// Resume a suspended group, with an optional reason.
+    Resume(Option<String>),
+}
+
+/// Change a group's title or lifecycle at an expected revision.
+pub struct UpdateRequest {
+    /// Target group ID.
+    pub group: String,
+    /// Revision the change was prepared against.
+    pub revision: u64,
+    /// The change.
+    pub change: UpdateChange,
+}
+
+/// Whether an opening created a group or resumed the one its attempt recorded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpeningOutcome {
+    /// A new group was committed.
+    Created,
+    /// The attempt already created this group; nothing new was written.
+    Resumed,
+}
+
+impl OpeningOutcome {
+    /// Stable wire token.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Created => "created",
+            Self::Resumed => "resumed",
+        }
+    }
+}
+
+/// The `duty.toml` snapshot a group pinned when it opened.
+#[derive(Clone, Debug, Serialize)]
+pub struct DutyPin {
+    /// `sha256:` digest of the pinned text.
+    pub digest: String,
+    /// Path the text was read from.
+    pub source: String,
+    /// When the text was pinned.
+    pub pinned_at: Option<String>,
+}
+
+/// One planned seat with its pending host work.
+#[derive(Clone, Debug, Serialize)]
+pub struct StaffedSeat {
+    /// Seat ID.
+    pub name: String,
+    /// Full rank name.
+    pub rank: &'static str,
+    /// Commanded unit, if any.
+    pub unit: Option<String>,
+    /// Advisory subject of a major.
+    pub subject: Option<String>,
+    /// Reporting target (`general` for the colonel).
+    pub reports_to: String,
+    /// Repository covered by the seat.
+    pub repo: Option<String>,
+    /// Provider family.
+    pub provider: Option<String>,
+    /// Requested model.
+    pub model: Option<String>,
+    /// Requested effort.
+    pub effort: Option<String>,
+    /// `joined` when a session holds the seat, else the recorded start state.
+    pub start: String,
+    /// Operator action that completes a pending start.
+    pub action: Option<String>,
+}
+
+/// A group's staffing: tree commanders, pinned duties and planned seats.
+#[derive(Clone, Debug, Serialize)]
+pub struct Staffing {
+    /// Group ID.
+    pub group: String,
+    /// How the ID was issued (`scribe` or `local`).
+    pub id_origin: &'static str,
+    /// Opening-attempt key.
+    pub opening_attempt: String,
+    /// Committed revision.
+    pub revision: u64,
+    /// Lifecycle status.
+    pub status: GroupStatus,
+    /// Scope title.
+    pub title: Option<String>,
+    /// The group's sole battalion.
+    pub battalion: String,
+    /// The opening colonel's seat.
+    pub colonel: String,
+    /// Digest of the current plan.
+    pub plan_digest: String,
+    /// The pinned `duty.toml` snapshot.
+    pub duty: Option<DutyPin>,
+    /// Planned agent seats.
+    pub agent_seats: usize,
+    /// Seats whose host start is still pending.
+    pub pending_starts: usize,
+    /// Planned seats in hierarchy order.
+    pub seats: Vec<StaffedSeat>,
+    /// Always `false`: staffing grants no authority.
+    pub grants_authority: bool,
+    /// Always `false`: staffing grants no routes.
+    pub grants_routes: bool,
+}
+
+/// What `group add` reports.
+#[derive(Clone, Debug, Serialize)]
+pub struct GroupOpening {
+    /// Whether the group was created or resumed.
+    pub outcome: OpeningOutcome,
+    /// The group's staffing after the opening.
+    #[serde(flatten)]
+    pub staffing: Staffing,
+}
+
+/// What `group apply` reports.
+#[derive(Clone, Debug, Serialize)]
+pub struct PlanApplication {
+    /// Whether the plan was committed.
+    pub applied: bool,
+    /// Whether `--confirm` is still needed to commit the previewed change.
+    pub confirm_required: bool,
+    /// Revision the plan was prepared against.
+    pub expected_revision: u64,
+    /// Seats the plan adds.
+    pub added: Vec<String>,
+    /// Seats whose rank, unit or assignment the plan changes.
+    pub changed: Vec<String>,
+    /// Planned seats the plan removes.
+    pub removed: Vec<String>,
+    /// Seats the plan leaves unchanged.
+    pub unchanged: usize,
+    /// The group's staffing: committed after an apply, proposed in a preview.
+    #[serde(flatten)]
+    pub staffing: Staffing,
+}
+
+/// What `group update` reports.
+#[derive(Clone, Debug, Serialize)]
+pub struct GroupChangeReport {
+    /// Group ID.
+    pub group: String,
+    /// `title`, `suspend` or `resume`.
+    pub change: &'static str,
+    /// Committed revision.
+    pub revision: u64,
+    /// Lifecycle status.
+    pub status: GroupStatus,
+    /// Scope title.
+    pub title: Option<String>,
+    /// Suspension time, if suspended.
+    pub suspended_at: Option<String>,
+    /// Suspension reason, if suspended.
+    pub suspended_reason: Option<String>,
+    /// Planned agent seats, unchanged by the update.
+    pub agent_seats: usize,
+    /// Seats a session holds, unchanged by the update.
+    pub joined_seats: usize,
+    /// Always `false`: an update grants no authority.
+    pub grants_authority: bool,
+    /// Always `false`: an update grants no routes.
+    pub grants_routes: bool,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum Failure {
+    #[error("{1}")]
+    Usage(&'static str, String),
+    #[error("{1}")]
+    Refused(&'static str, String),
+    #[error("group `{0}` not found")]
+    NotFound(String),
+    #[error("group `{0}` has an unreadable staffing plan: {1}")]
+    CorruptPlan(String, String),
+}
+
+impl From<Failure> for Error {
+    fn from(error: Failure) -> Self {
+        let (kind, code) = match &error {
+            Failure::Usage(code, _) => (Kind::Usage, *code),
+            Failure::Refused(code, _) => (Kind::Refused, *code),
+            Failure::NotFound(_) => (Kind::NotFound, "group_not_found"),
+            Failure::CorruptPlan(..) => (Kind::Corrupt, "group_corrupt"),
+        };
+        Self::new(kind, code, error)
+    }
+}
+
+/// A validated plan with its canonical text and digest.
+struct Checked {
+    expanded: ExpandedPlan,
+    canonical: String,
+    digest: String,
+}
+
+impl Checked {
+    fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let plan = plan::decode_plan(bytes).map_err(super::plan_error)?;
+        Self::from_plan(&plan).map_err(super::plan_error)
+    }
+
+    fn from_plan(plan: &PlatoonPlan) -> Result<Self, plan::PlanError> {
+        let expanded = plan::validate_plan(plan)?;
+        // Serializing the decoded plan ignores layout, so a replay with other whitespace matches.
+        let canonical = serde_json::to_string(plan).unwrap_or_default();
+        let digest = duty::digest(canonical.as_bytes());
+        Ok(Self {
+            expanded,
+            canonical,
+            digest,
+        })
+    }
+
+    fn colonel(&self) -> &str {
+        self.expanded
+            .seats
+            .iter()
+            .find(|seat| seat.rank == Rank::Colonel)
+            .map_or("", |seat| seat.name.as_str())
+    }
+
+    fn battalion(&self) -> &str {
+        self.expanded
+            .units
+            .iter()
+            .find(|unit| unit.kind == UnitKind::Battalion)
+            .map_or("", |unit| unit.id.as_str())
+    }
+
+    fn roster(&self) -> Vec<RosterSeat> {
+        self.expanded.seats.iter().map(roster_seat).collect()
+    }
+}
+
+/// Seat changes between the applied roster and a proposed plan.
+struct Diff {
+    added: Vec<String>,
+    changed: Vec<String>,
+    reassigned: Vec<String>,
+    removed: Vec<String>,
+    unchanged: usize,
+}
+
+impl Diff {
+    fn of(current: &[RosterSeat], proposed: &[RosterSeat]) -> Self {
+        let before: BTreeMap<&str, &RosterSeat> = current
+            .iter()
+            .map(|seat| (seat.name.as_str(), seat))
+            .collect();
+        let after: BTreeSet<&str> = proposed.iter().map(|seat| seat.name.as_str()).collect();
+        let mut diff = Self {
+            added: Vec::new(),
+            changed: Vec::new(),
+            reassigned: Vec::new(),
+            removed: Vec::new(),
+            unchanged: 0,
+        };
+        for seat in proposed {
+            match before.get(seat.name.as_str()) {
+                None => diff.added.push(seat.name.clone()),
+                Some(old) if same_assignment(old, seat) => diff.unchanged += 1,
+                Some(old) => {
+                    if old.role != seat.role {
+                        diff.reassigned.push(seat.name.clone());
+                    }
+                    diff.changed.push(seat.name.clone());
+                }
+            }
+        }
+        diff.removed = current
+            .iter()
+            .filter(|seat| !after.contains(seat.name.as_str()))
+            .map(|seat| seat.name.clone())
+            .collect();
+        diff
+    }
+
+    fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.changed.is_empty() && self.removed.is_empty()
+    }
+
+    fn affected(&self) -> Vec<String> {
+        let mut affected: Vec<String> = self
+            .added
+            .iter()
+            .chain(&self.changed)
+            .chain(&self.removed)
+            .cloned()
+            .collect();
+        affected.sort_unstable();
+        affected
+    }
+
+    fn into_application(
+        self,
+        confirmed: bool,
+        expected_revision: u64,
+        staffing: Staffing,
+    ) -> PlanApplication {
+        let empty = self.is_empty();
+        PlanApplication {
+            applied: confirmed && !empty,
+            confirm_required: !confirmed && !empty,
+            expected_revision,
+            added: self.added,
+            changed: self.changed,
+            removed: self.removed,
+            unchanged: self.unchanged,
+            staffing,
+        }
+    }
+}
+
+/// Open a group, or resume the group the opening attempt already created.
+pub(super) fn open(ctx: &Ctx<'_>, request: OpenRequest) -> Result<GroupOpening, Error> {
+    let attempt = OpeningAttempt::try_new(request.attempt)
+        .map_err(|error| Failure::Usage("invalid_opening_attempt", error.to_string()))?;
+    let scribe = request
+        .scribe_id
+        .map(GroupId::try_new)
+        .transpose()
+        .map_err(|error| Failure::Usage("invalid_group", error.to_string()))?;
+    let title = request.title.as_deref().map(check_title).transpose()?;
+    let checked = Checked::read(&request.plan)?;
+    let planned_group = checked
+        .expanded
+        .group
+        .clone()
+        .map(GroupId::try_new)
+        .transpose()
+        .map_err(|error| Failure::Usage("invalid_plan", error.to_string()))?;
+    let identity = match (scribe.as_ref(), planned_group.as_ref()) {
+        (Some(scribe), Some(planned)) if scribe != planned => {
+            return Err(Failure::Usage(
+                "invalid_plan",
+                format!("plan group {planned:?} does not match --scribe-id {scribe:?}"),
+            )
+            .into());
+        }
+        (Some(scribe), _) => GroupIdentityRequest::Scribe(scribe),
+        (None, planned) => GroupIdentityRequest::Local(planned),
+    };
+    let now = (ctx.clock)().unix_timestamp();
+
+    // A retry resumes the recorded attempt from the pinned snapshot without reading duty.toml.
+    if let Some(store) = composition::open_existing_home_store(ctx.env)?
+        && store.read()?.groups().opening_attempt(&attempt)?.is_some()
+    {
+        let id = store.write(|tx| resume(tx, &attempt, identity, title, &checked))?;
+        return opening(&store, &id, OpeningOutcome::Resumed);
+    }
+
+    // The first opening validates one complete read of duty.toml before anything is written.
+    let duty_file = duty::load(ctx.env)?;
+    let explicit = match identity {
+        GroupIdentityRequest::Scribe(id) | GroupIdentityRequest::Local(Some(id)) => Some(id),
+        GroupIdentityRequest::Local(None) => None,
+    };
+    if let Some(id) = explicit
+        && composition::legacy_room_exists(ctx.env, id.as_str())?
+    {
+        return Err(Failure::Refused(
+            "group_identity_conflict",
+            format!(
+                "group id {id} names a legacy room under rooms/; choose another id or keep that \
+                 room on its existing writer"
+            ),
+        )
+        .into());
+    }
+    let store = composition::create_home_store(ctx.env)?;
+    let colonel = checked.colonel().to_owned();
+    let affected: Vec<String> = checked
+        .expanded
+        .seats
+        .iter()
+        .map(|seat| seat.name.clone())
+        .collect();
+    let evidence = vec![checked.digest.clone(), duty_file.digest.clone()];
+    let source = duty_file.path.display().to_string();
+    let (outcome, id) = store.write(|tx| {
+        if tx.groups().opening_attempt(&attempt)?.is_some() {
+            let id = resume(tx, &attempt, identity, title, &checked)?;
+            return Ok((OpeningOutcome::Resumed, id));
+        }
+        let record = tx
+            .groups()
+            .open(&OpenGroup {
+                format_version: GROUP_FORMAT_VERSION,
+                opening_attempt: &attempt,
+                identity,
+                title,
+                actor: Some(&colonel),
+                reason: "group add",
+                at: now,
+                affected_ids: &affected,
+                evidence_refs: &evidence,
+            })?
+            .into_record();
+        let actions: Vec<String> = checked
+            .expanded
+            .seats
+            .iter()
+            .map(|seat| start_action(&record.id, seat))
+            .collect();
+        let starts: Vec<NewSeatStart<'_>> = checked
+            .expanded
+            .seats
+            .iter()
+            .zip(&actions)
+            .map(|(seat, action)| NewSeatStart {
+                seat: &seat.name,
+                action,
+            })
+            .collect();
+        let group = tx.group(&record.id)?;
+        group.stage_opening(&StageOpening {
+            duty_source: &source,
+            duty_digest: &duty_file.digest,
+            duty_text: &duty_file.text,
+            plan_digest: &checked.digest,
+            plan: &checked.canonical,
+            starts: &starts,
+            at: now,
+        })?;
+        group
+            .roster()
+            .apply_seats(&checked.roster(), now, Some(&colonel), None)?;
+        Ok((OpeningOutcome::Created, record.id))
+    })?;
+    opening(&store, &id, outcome)
+}
+
+/// Preview a full plan against an open group, or apply it with `confirm`.
+pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplication, Error> {
+    let id = group_id(&request.group)?;
+    let checked = Checked::read(&request.plan)?;
+    let store = existing_group(ctx.env, &id)?;
+    let snapshot = store.read()?;
+    let group = snapshot.group(&id)?;
+    let current = staffed_plan(&group)?;
+    let actor = authorize(ctx.env, &snapshot, &id, current.colonel())?;
+    keep_command(&current, &checked)?;
+    check_revision(request.revision, group.record().revision)?;
+    check_assignable(group.record())?;
+    let seats = group.seats().list()?;
+    let diff = Diff::of(&group.roster().seats()?, &checked.roster());
+    guard_membership(&diff, |name| {
+        Ok(seats.iter().find(|seat| seat.name == name).cloned())
+    })?;
+
+    if !request.confirm {
+        let staffing = staffing(
+            &group,
+            &checked,
+            &seat_map(seats),
+            &start_map(group.seat_starts()?),
+        )?;
+        return Ok(diff.into_application(false, request.revision, staffing));
+    }
+    drop(group);
+    drop(snapshot);
+
+    let now = (ctx.clock)().unix_timestamp();
+    let evidence = [checked.digest.clone()];
+    let applied = store.write(|tx| {
+        let record = tx
+            .groups()
+            .get(&id)?
+            .ok_or_else(|| Failure::NotFound(id.to_string()))?;
+        check_revision(request.revision, record.revision)?;
+        check_assignable(&record)?;
+        let group = tx.group(&id)?;
+        let diff = Diff::of(&group.roster().seats()?, &checked.roster());
+        guard_membership(&diff, |name| group.seats().get(name))?;
+        if diff.is_empty() {
+            return Ok(diff);
+        }
+        let affected = diff.affected();
+        let updated = tx.groups().update(
+            &id,
+            &GroupUpdate {
+                expected_revision: request.revision,
+                kind: GroupChangeKind::Apply,
+                title: None,
+                actor: Some(&actor),
+                reason: "group apply",
+                at: now,
+                affected_ids: &affected,
+                evidence_refs: &evidence,
+            },
+        )?;
+        let group = tx.group(&id)?;
+        group
+            .roster()
+            .apply_seats(&checked.roster(), now, Some(&actor), None)?;
+        group.replace_plan(&checked.digest, &checked.canonical, updated.revision)?;
+        group.drop_planned_starts(&diff.removed)?;
+        let added: Vec<&ExpandedSeat> = checked
+            .expanded
+            .seats
+            .iter()
+            .filter(|seat| diff.added.contains(&seat.name))
+            .collect();
+        let actions: Vec<String> = added.iter().map(|seat| start_action(&id, seat)).collect();
+        let starts: Vec<NewSeatStart<'_>> = added
+            .iter()
+            .zip(&actions)
+            .map(|(seat, action)| NewSeatStart {
+                seat: &seat.name,
+                action,
+            })
+            .collect();
+        group.plan_starts(&starts, updated.revision, now)?;
+        Ok(diff)
+    })?;
+    let snapshot = store.read()?;
+    let group = snapshot.group(&id)?;
+    let committed = staffed_plan(&group)?;
+    let staffing = staffing(
+        &group,
+        &committed,
+        &seat_map(group.seats().list()?),
+        &start_map(group.seat_starts()?),
+    )?;
+    Ok(applied.into_application(true, request.revision, staffing))
+}
+
+/// Change a group's title, or suspend or resume it.
+pub(super) fn update(ctx: &Ctx<'_>, request: UpdateRequest) -> Result<GroupChangeReport, Error> {
+    let id = group_id(&request.group)?;
+    let title = match &request.change {
+        UpdateChange::Title(Some(title)) => Some(check_title(title)?),
+        UpdateChange::Title(None) | UpdateChange::Suspend(_) | UpdateChange::Resume(_) => None,
+    };
+    let store = existing_group(ctx.env, &id)?;
+    let actor = {
+        let snapshot = store.read()?;
+        let group = snapshot.group(&id)?;
+        let colonel = match group.plan()? {
+            Some(_) => staffed_plan(&group)?.colonel().to_owned(),
+            None => String::new(),
+        };
+        authorize(ctx.env, &snapshot, &id, &colonel)?
+    };
+    let now = (ctx.clock)().unix_timestamp();
+    let actor = Some(actor.as_str());
+    let change = match &request.change {
+        UpdateChange::Title(_) => "title",
+        UpdateChange::Suspend(_) => "suspend",
+        UpdateChange::Resume(_) => "resume",
+    };
+    store.write(|tx| match &request.change {
+        UpdateChange::Title(_) => tx.groups().update(
+            &id,
+            &GroupUpdate {
+                expected_revision: request.revision,
+                kind: GroupChangeKind::Update,
+                title: Some(title),
+                actor,
+                reason: "group update",
+                at: now,
+                affected_ids: &[],
+                evidence_refs: &[],
+            },
+        ),
+        UpdateChange::Suspend(reason) => tx.groups().suspend(
+            &id,
+            &GroupTransition {
+                expected_revision: request.revision,
+                actor,
+                reason: reason.as_deref().unwrap_or(""),
+                at: now,
+                affected_ids: &[],
+                evidence_refs: &[],
+            },
+        ),
+        UpdateChange::Resume(reason) => tx.groups().resume(
+            &id,
+            &GroupTransition {
+                expected_revision: request.revision,
+                actor,
+                reason: reason.as_deref().unwrap_or(""),
+                at: now,
+                affected_ids: &[],
+                evidence_refs: &[],
+            },
+        ),
+    })?;
+    let snapshot = store.read()?;
+    let group = snapshot.group(&id)?;
+    let record = group.record();
+    let (suspended_at, suspended_reason) = match &record.lifecycle {
+        GroupLifecycle::Suspended(suspension) => {
+            (rfc3339(suspension.at), suspension.reason.clone())
+        }
+        GroupLifecycle::Active | GroupLifecycle::Closed(_) => (None, None),
+    };
+    let joined_seats = group
+        .seats()
+        .list()?
+        .iter()
+        .filter(|seat| holds_session(seat))
+        .count();
+    Ok(GroupChangeReport {
+        group: record.id.to_string(),
+        change,
+        revision: record.revision,
+        status: GroupStatus::from_lifecycle(&record.lifecycle),
+        title: record.title.clone(),
+        suspended_at,
+        suspended_reason,
+        agent_seats: group.roster().seats()?.len(),
+        joined_seats,
+        grants_authority: false,
+        grants_routes: false,
+    })
+}
+
+/// Resume a recorded opening attempt when the request names the same identity and plan.
+fn resume(
+    tx: &HomeTx<'_>,
+    attempt: &OpeningAttempt,
+    identity: GroupIdentityRequest<'_>,
+    title: Option<&str>,
+    checked: &Checked,
+) -> Result<GroupId, Error> {
+    let recorded = tx
+        .groups()
+        .opening_attempt(attempt)?
+        .ok_or_else(|| Failure::NotFound(attempt.to_string()))?;
+    let same_identity = match identity {
+        GroupIdentityRequest::Scribe(id) => {
+            recorded.id_origin == GroupIdOrigin::Scribe && recorded.group_id == *id
+        }
+        GroupIdentityRequest::Local(Some(id)) => {
+            recorded.id_origin == GroupIdOrigin::Local && recorded.group_id == *id
+        }
+        GroupIdentityRequest::Local(None) => recorded.id_origin == GroupIdOrigin::Local,
+    };
+    if !same_identity {
+        return Err(Failure::Refused(
+            "group_identity_conflict",
+            format!(
+                "opening attempt {attempt} already opened group {} with a different identity",
+                recorded.group_id
+            ),
+        )
+        .into());
+    }
+    let staged = tx
+        .group(&recorded.group_id)
+        .ok()
+        .map(|group| group.plan())
+        .transpose()?
+        .flatten();
+    let same_plan = match staged {
+        Some(staged) => staged.opening_digest == checked.digest,
+        // A closed group cannot be scoped for writing; compare the recorded evidence instead.
+        None => recorded.evidence_refs.first() == Some(&checked.digest),
+    };
+    if !same_plan || recorded.title.as_deref() != title {
+        return Err(Failure::Refused(
+            "group_plan_conflict",
+            format!(
+                "opening attempt {attempt} already opened group {} from a different plan",
+                recorded.group_id
+            ),
+        )
+        .into());
+    }
+    Ok(recorded.group_id)
+}
+
+fn opening(
+    store: &HomeStore,
+    id: &GroupId,
+    outcome: OpeningOutcome,
+) -> Result<GroupOpening, Error> {
+    let snapshot = store.read()?;
+    let group = snapshot.group(id)?;
+    let checked = staffed_plan(&group)?;
+    let staffing = staffing(
+        &group,
+        &checked,
+        &seat_map(group.seats().list()?),
+        &start_map(group.seat_starts()?),
+    )?;
+    Ok(GroupOpening { outcome, staffing })
+}
+
+fn staffing(
+    group: &GroupSnapshot<'_>,
+    checked: &Checked,
+    seats: &BTreeMap<String, GroupSeatState>,
+    starts: &BTreeMap<String, SeatStart>,
+) -> Result<Staffing, Error> {
+    let record = group.record();
+    let duty = group.pinned_duty()?.map(|pin: PinnedDuty| DutyPin {
+        digest: pin.digest,
+        source: pin.source,
+        pinned_at: rfc3339(pin.pinned_at),
+    });
+    let staffed: Vec<StaffedSeat> = checked
+        .expanded
+        .seats
+        .iter()
+        .map(|seat| {
+            let joined = seats.get(&seat.name).is_some_and(holds_session);
+            let start = starts.get(&seat.name);
+            StaffedSeat {
+                name: seat.name.clone(),
+                rank: seat.rank.as_str(),
+                unit: seat.unit.clone(),
+                subject: seat.subject.clone(),
+                reports_to: seat.reports_to.clone(),
+                repo: seat.repo.clone(),
+                provider: seat.provider.clone(),
+                model: seat.model.clone(),
+                effort: seat.effort.clone(),
+                start: if joined {
+                    "joined".to_owned()
+                } else {
+                    start
+                        .map_or("planned", |start| start.state.as_str())
+                        .to_owned()
+                },
+                action: if joined {
+                    None
+                } else {
+                    Some(start.map_or_else(
+                        || start_action(&record.id, seat),
+                        |start| start.action.clone(),
+                    ))
+                },
+            }
+        })
+        .collect();
+    Ok(Staffing {
+        group: record.id.to_string(),
+        id_origin: record.id_origin.as_str(),
+        opening_attempt: record.opening_attempt.to_string(),
+        revision: record.revision,
+        status: GroupStatus::from_lifecycle(&record.lifecycle),
+        title: record.title.clone(),
+        battalion: checked.battalion().to_owned(),
+        colonel: checked.colonel().to_owned(),
+        plan_digest: checked.digest.clone(),
+        duty,
+        agent_seats: staffed.len(),
+        pending_starts: staffed.iter().filter(|seat| seat.action.is_some()).count(),
+        seats: staffed,
+        grants_authority: false,
+        grants_routes: false,
+    })
+}
+
+/// The group's current plan, re-validated from its canonical stored text.
+fn staffed_plan(group: &GroupSnapshot<'_>) -> Result<Checked, Error> {
+    let id = group.group_id();
+    let stored = group.plan()?.ok_or_else(|| {
+        Failure::Refused(
+            "group_unstaffed",
+            format!(
+                "group {id} has no staffing plan; only a group opened with `formation group add` \
+                 takes a plan"
+            ),
+        )
+    })?;
+    let plan = plan::decode_plan(stored.plan.as_bytes())
+        .map_err(|error| Failure::CorruptPlan(id.to_string(), error.to_string()))?;
+    Checked::from_plan(&plan)
+        .map_err(|error| Failure::CorruptPlan(id.to_string(), error.to_string()).into())
+}
+
+/// A plan cannot replace the battalion or the opening colonel.
+fn keep_command(current: &Checked, proposed: &Checked) -> Result<(), Error> {
+    if current.battalion() != proposed.battalion() || current.colonel() != proposed.colonel() {
+        return Err(Failure::Refused(
+            "membership_lifecycle",
+            format!(
+                "the plan must keep battalion {} under colonel {}; a group has one battalion and \
+                 one opening colonel",
+                current.battalion(),
+                current.colonel()
+            ),
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn check_revision(expected: u64, actual: u64) -> Result<(), Error> {
+    if expected != actual {
+        return Err(Failure::Refused(
+            "stale_group_revision",
+            format!(
+                "stale group revision: expected {expected}, found {actual}; read the group again \
+                 and retry"
+            ),
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn check_assignable(record: &GroupRecord) -> Result<(), Error> {
+    match record.lifecycle {
+        GroupLifecycle::Active => Ok(()),
+        GroupLifecycle::Suspended(_) => Err(Failure::Refused(
+            "group_state",
+            format!(
+                "group {} is suspended and takes no new assignments; resume it with \
+                 `formation group update {} --resume --revision {}`",
+                record.id, record.id, record.revision
+            ),
+        )
+        .into()),
+        GroupLifecycle::Closed(_) => {
+            Err(Failure::Refused("group_state", format!("group {} is closed", record.id)).into())
+        }
+    }
+}
+
+/// Refuse a plan that removes or reassigns a seat a session has held.
+fn guard_membership(
+    diff: &Diff,
+    state: impl Fn(&str) -> Result<Option<GroupSeatState>, Error>,
+) -> Result<(), Error> {
+    for name in diff.removed.iter().chain(&diff.reassigned) {
+        if state(name)?.is_some() {
+            return Err(Failure::Refused(
+                "membership_lifecycle",
+                format!(
+                    "seat {name} has had an occupant; replace or retire it through the roster \
+                     lifecycle instead of a plan"
+                ),
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+fn same_assignment(left: &RosterSeat, right: &RosterSeat) -> bool {
+    left.role == right.role
+        && left.assigned_workspaces() == right.assigned_workspaces()
+        && left.reports_to == right.reports_to
+        && left.model == right.model
+        && left.effort == right.effort
+        && left.record == right.record
+}
+
+/// Only the colonel's session or a caller holding no seat (the general) may change a group.
+/// Returns the actor credited with the change.
+fn authorize(
+    env: &crate::Env,
+    snapshot: &HomeSnapshot,
+    id: &GroupId,
+    colonel: &str,
+) -> Result<String, Error> {
+    let Some(session) = composition::known_session(env)? else {
+        return Ok(GENERAL.to_owned());
+    };
+    let Some(bound) = snapshot.session_route(&session)? else {
+        return Ok(GENERAL.to_owned());
+    };
+    if bound.group_id == *id && !colonel.is_empty() && bound.name == colonel {
+        return Ok(bound.name);
+    }
+    Err(Failure::Refused(
+        "colonel_required",
+        format!(
+            "this session holds seat {} in group {}; only the colonel or the general changes \
+             group {id}",
+            bound.name, bound.group_id
+        ),
+    )
+    .into())
+}
+
+/// Open the home store holding `id`, refusing a legacy room that stays on its own writer.
+fn existing_group(env: &crate::Env, id: &GroupId) -> Result<HomeStore, Error> {
+    if let Some(store) = composition::open_existing_home_store(env)?
+        && store.read()?.groups().get(id)?.is_some()
+    {
+        return Ok(store);
+    }
+    if composition::legacy_room_exists(env, id.as_str())? {
+        return Err(Failure::Refused(
+            "legacy_writer",
+            format!(
+                "{id} is a legacy room; it stays on its existing writer (`formation roster apply`, \
+                 `formation roster close`) until it closes"
+            ),
+        )
+        .into());
+    }
+    Err(Failure::NotFound(id.to_string()).into())
+}
+
+fn group_id(raw: &str) -> Result<GroupId, Error> {
+    GroupId::try_new(raw).map_err(|error| Failure::Usage("invalid_group", error.to_string()).into())
+}
+
+fn check_title(title: &str) -> Result<&str, Error> {
+    if title.trim().is_empty() || title.len() > MAX_TITLE_LEN || title.chars().any(char::is_control)
+    {
+        return Err(Failure::Usage(
+            "invalid_title",
+            format!("a group title is 1-{MAX_TITLE_LEN} bytes of single-line text"),
+        )
+        .into());
+    }
+    Ok(title)
+}
+
+fn holds_session(seat: &GroupSeatState) -> bool {
+    seat.retired_at.is_none() && seat.session_id.is_some()
+}
+
+fn seat_map(seats: Vec<GroupSeatState>) -> BTreeMap<String, GroupSeatState> {
+    seats
+        .into_iter()
+        .map(|seat| (seat.name.clone(), seat))
+        .collect()
+}
+
+fn start_map(starts: Vec<SeatStart>) -> BTreeMap<String, SeatStart> {
+    starts
+        .into_iter()
+        .map(|start| (start.seat.clone(), start))
+        .collect()
+}
+
+fn start_action(group: &GroupId, seat: &ExpandedSeat) -> String {
+    let host = seat
+        .provider
+        .as_deref()
+        .map_or_else(|| "an agent".to_owned(), |provider| format!("a {provider}"));
+    let opener = if seat.rank == Rank::Colonel {
+        "from the opening chat".to_owned()
+    } else {
+        format!("in {host} session")
+    };
+    format!(
+        "join {opener}: formation --cli-version 2 mail join {} --group {group}",
+        seat.name
+    )
+}
+
+/// The applied roster record for one planned seat.
+fn roster_seat(seat: &ExpandedSeat) -> RosterSeat {
+    RosterSeat {
+        name: seat.name.clone(),
+        role: seat.rank.as_str().to_owned(),
+        workspace: seat.repo.clone(),
+        workspaces: Vec::new(),
+        model: seat.model.clone(),
+        effort: seat.effort.clone(),
+        record: seat.subject.clone().or_else(|| seat.unit.clone()),
+        reports_to: (seat.rank != Rank::Colonel).then(|| seat.reports_to.clone()),
+    }
+}

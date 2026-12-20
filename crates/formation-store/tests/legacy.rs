@@ -236,7 +236,7 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
     let home_conn = Connection::open(root.path().join("home").join(HOME_DB_FILENAME))?;
     assert_eq!(
         home_conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?,
-        4
+        5
     );
     let mut home_tables = home_conn.prepare(
         "SELECT name FROM sqlite_schema
@@ -251,12 +251,14 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
         vec![
             "group_artifact",
             "group_audit",
+            "group_duty_snapshot",
             "group_grant",
             "group_history",
             "group_hook_waiter",
             "group_house_catalog",
             "group_house_subject",
             "group_message",
+            "group_plan",
             "group_record",
             "group_request",
             "group_roster_application",
@@ -269,6 +271,7 @@ fn new_home_tables_have_singular_names_and_keep_room_schema_unchanged()
             "group_seat_card",
             "group_seat_card_line",
             "group_seat_history",
+            "group_seat_start",
             "group_sequence",
             "group_session_route",
             "group_transfer",
@@ -424,7 +427,7 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
     );
     drop(snap);
 
-    // First write upgrades schema v1 -> v4, preserves v1 group rows and persists coordination data.
+    // First write upgrades schema v1 -> v5, preserves v1 group rows and persists coordination data.
     home.write_group(&g_v1, |tx| {
         let bound = tx.seats().bind("captain", Some(&session))?;
         assert_eq!(bound.seat.generation, 1);
@@ -440,7 +443,7 @@ fn upgrade_v1_home_database_preserves_groups_and_enables_coordination_tables()
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 4,
+            schema_version: 5,
         }
     );
     let after_group = after.group(&g_v1)?;
@@ -483,6 +486,9 @@ fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_seat_start;
+         DROP TABLE group_plan;
+         DROP TABLE group_duty_snapshot;
          DROP TABLE group_artifact;
          DROP TABLE group_session_route;
          DROP TABLE group_seat_history;
@@ -549,14 +555,14 @@ fn upgrade_v2_home_database_backfills_session_routes_and_seat_history()
     );
     drop(before);
 
-    // First write migrates v2 -> v4 and backfills group_session_route and group_seat_history.
+    // First write migrates v2 -> v5 and backfills group_session_route and group_seat_history.
     home.write(|_| Ok(()))?;
     let after = home.read()?;
     assert_eq!(
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 4,
+            schema_version: 5,
         }
     );
     assert!(after.verify_session_route(&g_active, "captain", 2, &live_sess)?);
@@ -595,11 +601,14 @@ fn upgrade_v3_home_database_enables_artifacts_without_modifying_existing_groups(
     home.write(|_| Ok(()))?;
     drop(home);
 
-    // Strip v4 group_artifact table and rewind PRAGMA user_version = 3.
+    // Strip the v5 staffing and v4 group_artifact tables and rewind PRAGMA user_version = 3.
     let db_path = home_dir.join(HOME_DB_FILENAME);
     let conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
+         DROP TABLE group_seat_start;
+         DROP TABLE group_plan;
+         DROP TABLE group_duty_snapshot;
          DROP TABLE group_artifact;
          INSERT INTO group_record(
              group_id, id_origin, format_version, revision, opening_attempt, lifecycle, title,
@@ -638,7 +647,7 @@ fn upgrade_v3_home_database_enables_artifacts_without_modifying_existing_groups(
     assert!(!home_dir.join("groups").exists());
     drop(before);
 
-    // Saving an artifact migrates v3 -> v4, lazily creates groups/g-v3/artifacts/ and verifies.
+    // Saving an artifact migrates v3 -> v5, lazily creates groups/g-v3/artifacts/ and verifies.
     let src = root.path().join("v3-evidence.log");
     std::fs::write(&src, b"upgrade evidence ok\n")?;
     let op = ArtifactOperationId::try_new("op-v3-upgrade")?;
@@ -665,7 +674,7 @@ fn upgrade_v3_home_database_enables_artifacts_without_modifying_existing_groups(
         after.info()?,
         HomeStoreInfo {
             format_version: HOME_FORMAT_VERSION,
-            schema_version: 4,
+            schema_version: 5,
         }
     );
     assert_eq!(
@@ -678,6 +687,133 @@ fn upgrade_v3_home_database_enables_artifacts_without_modifying_existing_groups(
     let verified =
         home.verify_artifact(&g_v3, &saved.record().artifact_id, ArtifactAccess::Operator)?;
     assert_eq!(verified.verified_byte_size, Some(20));
+    Ok(())
+}
+
+#[test]
+fn upgrade_v4_home_database_adds_staffing_without_modifying_existing_groups()
+-> Result<(), Box<dyn std::error::Error>> {
+    use formation_store::HomeStore;
+    use formation_store::contract::{
+        GROUP_FORMAT_VERSION, GroupId, GroupIdentityRequest, HOME_DB_FILENAME, HOME_FORMAT_VERSION,
+        HomeStoreInfo, NewSeatStart, OpenGroup, OpeningAttempt, SeatStartState, StageOpening,
+    };
+
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let home_dir = root.path().join("home-v4");
+    let home = HomeStore::create(&home_dir)?;
+    home.write(|_| Ok(()))?;
+    drop(home);
+
+    // Strip the v5 staffing tables, carry one group and rewind PRAGMA user_version = 4.
+    let db_path = home_dir.join(HOME_DB_FILENAME);
+    let conn = Connection::open(&db_path)?;
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         DROP TABLE group_seat_start;
+         DROP TABLE group_plan;
+         DROP TABLE group_duty_snapshot;
+         INSERT INTO group_record(
+             group_id, id_origin, format_version, revision, opening_attempt, lifecycle, title,
+             opened_at, opened_by, updated_at, updated_by, close_successors
+         ) VALUES (
+             'g-v4', 'local', 2, 1, 'att-v4', 'active', 'carried from v4',
+             100, '0-colonel', 100, '0-colonel', '[]'
+         );
+         INSERT INTO opening_attempt(
+             attempt_id, group_id, id_origin, format_version, title, reason, affected_ids,
+             evidence_refs, opened_at, opened_by
+         ) VALUES (
+             'att-v4', 'g-v4', 'local', 2, 'carried from v4', 'open', '[]', '[]',
+             100, '0-colonel'
+         );
+         PRAGMA user_version = 4;",
+    )?;
+    drop(conn);
+
+    // A v4 read reports no staffing without migrating.
+    let g_v4 = GroupId::try_new("g-v4")?;
+    let home = HomeStore::open(&home_dir)?;
+    let before = home.read()?;
+    assert_eq!(before.info()?.schema_version, 4);
+    let carried = before.group(&g_v4)?;
+    assert_eq!(carried.pinned_duty()?, None);
+    assert_eq!(carried.plan()?, None);
+    assert!(carried.seat_starts()?.is_empty());
+    drop(carried);
+    drop(before);
+
+    // The first write migrates v4 -> v5 and stages a new group's opening exactly once.
+    let g_v5 = GroupId::try_new("g-v5")?;
+    let attempt = OpeningAttempt::try_new("att-v5")?;
+    let stage = StageOpening {
+        duty_source: "duty.toml",
+        duty_digest: "sha256:aa",
+        duty_text: "[duty.global]\n",
+        plan_digest: "sha256:bb",
+        plan: "{}",
+        starts: &[NewSeatStart {
+            seat: "0-colonel",
+            action: "join from the opening chat",
+        }],
+        at: 200,
+    };
+    home.write(|tx| {
+        let record = tx
+            .groups()
+            .open(&OpenGroup {
+                format_version: GROUP_FORMAT_VERSION,
+                opening_attempt: &attempt,
+                identity: GroupIdentityRequest::Scribe(&g_v5),
+                title: None,
+                actor: Some("0-colonel"),
+                reason: "group add",
+                at: 200,
+                affected_ids: &[],
+                evidence_refs: &[],
+            })?
+            .into_record();
+        let group = tx.group(&record.id)?;
+        group.stage_opening(&stage)?;
+        assert!(group.stage_opening(&stage).is_err());
+        Ok(())
+    })?;
+    let after = home.read()?;
+    assert_eq!(
+        after.info()?,
+        HomeStoreInfo {
+            format_version: HOME_FORMAT_VERSION,
+            schema_version: 5,
+        }
+    );
+    let carried = after.group(&g_v4)?;
+    assert_eq!(carried.record().title.as_deref(), Some("carried from v4"));
+    assert_eq!(carried.pinned_duty()?, None);
+    let opened = after.group(&g_v5)?;
+    let pin = opened.pinned_duty()?.ok_or("the opening pins duties")?;
+    assert_eq!(
+        (pin.digest.as_str(), pin.text.as_str()),
+        ("sha256:aa", "[duty.global]\n")
+    );
+    let plan = opened.plan()?.ok_or("the opening records its plan")?;
+    assert_eq!(
+        (plan.opening_digest.as_str(), plan.revision),
+        ("sha256:bb", 1)
+    );
+    let starts = opened.seat_starts()?;
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].state, SeatStartState::Planned);
+    drop(opened);
+    drop(carried);
+    drop(after);
+
+    // The pinned snapshot cannot be edited or removed in place.
+    let conn = Connection::open(&db_path)?;
+    assert!(
+        conn.execute("UPDATE group_duty_snapshot SET text = 'edited'", [])
+            .is_err()
+    );
+    assert!(conn.execute("DELETE FROM group_duty_snapshot", []).is_err());
     Ok(())
 }
 

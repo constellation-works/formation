@@ -661,6 +661,20 @@ pub(crate) fn open_existing_home_store(env: &Env) -> Result<Option<HomeStore>, E
     open_existing_home(&home, env.cli_v2)
 }
 
+/// Open the Formation home store, creating the private home and its database when absent.
+pub(crate) fn create_home_store(env: &Env) -> Result<HomeStore, Error> {
+    HomeStore::create(&formation_home(env)?)
+}
+
+/// Whether `<home>/rooms/<name>` holds a legacy room or interim singleton group.
+pub(crate) fn legacy_room_exists(env: &Env, name: &str) -> Result<bool, Error> {
+    match Store::open(&formation_home(env)?.join("rooms").join(name)) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == Kind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 pub(crate) fn resolve_read_target(env: &Env) -> Result<ReadTarget, Error> {
     let session = resolve_session(env)?;
     if let Some(raw) = env.explicit_group.as_ref() {

@@ -2,6 +2,7 @@
 
 mod catalog;
 mod group;
+mod staffing;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -29,6 +30,9 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
         Ok(Outcome::Group(view)) => group::group_output(&view, mode),
         Ok(Outcome::DeployedUnits(listing)) => group::deployed_units_output(&listing, mode),
         Ok(Outcome::DeployedUnit(unit)) => group::deployed_unit_output(&unit, mode),
+        Ok(Outcome::Opened(opening)) => staffing::opening_output(&opening, mode),
+        Ok(Outcome::PlanApplied(application)) => staffing::application_output(&application, mode),
+        Ok(Outcome::GroupChanged(report)) => staffing::change_output(&report, mode),
         Ok(Outcome::View(view)) => view_output(&view, mode),
         Ok(Outcome::Listed(list)) => list_output(&list, mode),
         Ok(Outcome::Closed(close)) => close_output(&close, mode),

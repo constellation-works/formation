@@ -68,7 +68,7 @@ pub enum GroupStatus {
 }
 
 impl GroupStatus {
-    fn from_lifecycle(lifecycle: &GroupLifecycle) -> Self {
+    pub(super) fn from_lifecycle(lifecycle: &GroupLifecycle) -> Self {
         match lifecycle {
             GroupLifecycle::Active => Self::Active,
             GroupLifecycle::Suspended(_) => Self::Suspended,

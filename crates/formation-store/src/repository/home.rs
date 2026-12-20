@@ -10,6 +10,7 @@ mod request;
 mod roster;
 mod rule;
 mod seat;
+mod staffing;
 mod transfer;
 mod watch;
 
@@ -21,10 +22,11 @@ use std::time::{Duration, Instant};
 
 use crate::contract::{
     CloseGroup, GROUP_FORMAT_VERSION, GroupChange, GroupChangeKind, GroupClosure, GroupId,
-    GroupIdOrigin, GroupIdentityRequest, GroupLifecycle, GroupRecord, GroupSeatState,
-    GroupSuspension, GroupTransition, GroupUpdate, HOME_DB_FILENAME, HOME_FORMAT_VERSION,
-    HomeStoreInfo, HomeWalFileBytes, OpenGroup, OpenGroupOutcome, OpeningAttempt,
-    OpeningAttemptRecord, SeatHistoryEntry, SessionId, WalCheckpointFrames, WalCheckpointMode,
+    GroupIdOrigin, GroupIdentityRequest, GroupLifecycle, GroupPlanRecord, GroupRecord,
+    GroupSeatState, GroupSuspension, GroupTransition, GroupUpdate, HOME_DB_FILENAME,
+    HOME_FORMAT_VERSION, HomeStoreInfo, HomeWalFileBytes, NewSeatStart, OpenGroup,
+    OpenGroupOutcome, OpeningAttempt, OpeningAttemptRecord, PinnedDuty, SeatHistoryEntry,
+    SeatStart, SessionId, StageOpening, WalCheckpointFrames, WalCheckpointMode,
     WalMaintenanceOutcome, WalMaintenanceReport,
 };
 use crate::driver::sqlite;
@@ -75,6 +77,7 @@ impl HomeSnapshot {
             has_coordination: sqlite::has_home_coordination(version),
             has_session_routing: sqlite::has_home_session_routing(version),
             has_artifact: sqlite::has_home_artifact(version),
+            has_staffing: sqlite::has_home_staffing(version),
         })
     }
 
@@ -197,6 +200,7 @@ pub struct GroupSnapshot<'a> {
     has_coordination: bool,
     has_session_routing: bool,
     has_artifact: bool,
+    has_staffing: bool,
 }
 
 impl GroupSnapshot<'_> {
@@ -337,6 +341,30 @@ impl GroupSnapshot<'_> {
             available: self.has_artifact,
         }
     }
+
+    /// The `duty.toml` snapshot pinned when this group opened, if one was pinned.
+    pub fn pinned_duty(&self) -> Result<Option<PinnedDuty>, Error> {
+        if !self.has_staffing {
+            return Ok(None);
+        }
+        staffing::pinned_duty(self.conn, &self.record.id)
+    }
+
+    /// The current staffing plan of this group, if one was staged at opening.
+    pub fn plan(&self) -> Result<Option<GroupPlanRecord>, Error> {
+        if !self.has_staffing {
+            return Ok(None);
+        }
+        staffing::plan(self.conn, &self.record.id)
+    }
+
+    /// Pending host work recorded for planned seats, in seat order.
+    pub fn seat_starts(&self) -> Result<Vec<SeatStart>, Error> {
+        if !self.has_staffing {
+            return Ok(Vec::new());
+        }
+        staffing::seat_starts(self.conn, &self.record.id)
+    }
 }
 
 /// Atomic write transaction permanently scoped to a single non-closed versioned group.
@@ -445,6 +473,53 @@ impl GroupTx<'_> {
             conn: self.conn,
             group_id: &self.record.id,
         }
+    }
+
+    /// The `duty.toml` snapshot pinned when this group opened, if one was pinned.
+    pub fn pinned_duty(&self) -> Result<Option<PinnedDuty>, Error> {
+        staffing::pinned_duty(self.conn, &self.record.id)
+    }
+
+    /// The current staffing plan of this group, if one was staged at opening.
+    pub fn plan(&self) -> Result<Option<GroupPlanRecord>, Error> {
+        staffing::plan(self.conn, &self.record.id)
+    }
+
+    /// Pending host work recorded for planned seats, in seat order.
+    pub fn seat_starts(&self) -> Result<Vec<SeatStart>, Error> {
+        staffing::seat_starts(self.conn, &self.record.id)
+    }
+
+    /// Pin the validated `duty.toml` snapshot, record the opening plan and persist planned host
+    /// starts in the transaction that opened this group (revision 1 only, once).
+    pub fn stage_opening(&self, stage: &StageOpening<'_>) -> Result<(), Error> {
+        staffing::stage_opening(
+            self.conn,
+            &self.record.id,
+            &self.record.opening_attempt,
+            self.record.revision,
+            stage,
+        )
+    }
+
+    /// Replace the current plan committed at `revision`, keeping the opening digest.
+    pub fn replace_plan(&self, digest: &str, plan: &str, revision: u64) -> Result<(), Error> {
+        staffing::replace_plan(self.conn, &self.record.id, digest, plan, revision)
+    }
+
+    /// Persist planned host starts for new seats at `revision`; existing starts are kept.
+    pub fn plan_starts(
+        &self,
+        starts: &[NewSeatStart<'_>],
+        revision: u64,
+        at: i64,
+    ) -> Result<(), Error> {
+        staffing::plan_starts(self.conn, &self.record.id, starts, revision, at)
+    }
+
+    /// Drop still-planned host starts for seats removed from the plan.
+    pub fn drop_planned_starts(&self, seats: &[String]) -> Result<(), Error> {
+        staffing::drop_planned_starts(self.conn, &self.record.id, seats)
     }
 }
 

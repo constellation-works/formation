@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "units": [
+    { "id": "hq", "kind": "battalion" },
+    { "id": "orbit", "kind": "platoon", "parent": "hq", "repo": "orbit", "provider": "codex", "mode": "attack" },
+    { "id": "formation", "kind": "platoon", "parent": "hq", "repo": "formation", "provider": "claude", "mode": "attack" },
+    { "id": "scribe", "kind": "platoon", "parent": "hq", "repo": "scribe", "provider": "codex", "mode": "defend" },
+    { "id": "canon", "kind": "platoon", "parent": "hq", "repo": "canon", "provider": "claude", "mode": "defend" }
+  ],
+  "advisors": [
+    { "id": "architecture", "rank": "major", "subject": "architecture" }
+  ]
+}

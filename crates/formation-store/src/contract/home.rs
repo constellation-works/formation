@@ -421,3 +421,120 @@ pub struct CloseGroupOutcome {
     /// Best-effort bounded passive maintenance outcome observed after commit.
     pub maintenance: CloseGroupMaintenance,
 }
+
+/// The `duty.toml` text and digest pinned once when a group opened.
+///
+/// The snapshot is immutable: retries, reinforcement and later reads use these exact bytes even
+/// after the file changes or disappears.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PinnedDuty {
+    /// Owning group identifier.
+    pub group_id: GroupId,
+    /// Path the validated text was read from.
+    pub source: String,
+    /// `sha256:` and the lowercase hex SHA-256 of [`Self::text`].
+    pub digest: String,
+    /// The exact validated text.
+    pub text: String,
+    /// Unix timestamp in seconds when the text was pinned.
+    pub pinned_at: i64,
+}
+
+/// The current staffing plan of a group and the plan digest its opening attempt was bound to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupPlanRecord {
+    /// Owning group identifier.
+    pub group_id: GroupId,
+    /// Opening attempt that created the group.
+    pub attempt: OpeningAttempt,
+    /// Digest of the plan supplied with the opening attempt (immutable).
+    pub opening_digest: String,
+    /// Digest of the current plan.
+    pub digest: String,
+    /// The current plan document.
+    pub plan: String,
+    /// Group revision that committed the current plan.
+    pub revision: u64,
+}
+
+/// Lifecycle of one planned host start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeatStartState {
+    /// Persisted before any external effect; no host has been asked to start the seat.
+    Planned,
+    /// A host start was requested and pickup is unconfirmed.
+    Starting,
+    /// The host confirmed pickup.
+    Online,
+    /// The start failed and needs the recorded operator action.
+    Failed,
+}
+
+impl SeatStartState {
+    /// Parse a stored wire value.
+    #[must_use]
+    pub fn from_wire(value: &str) -> Option<Self> {
+        match value {
+            "planned" => Some(Self::Planned),
+            "starting" => Some(Self::Starting),
+            "online" => Some(Self::Online),
+            "failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+
+    /// Stable wire value of this start state.
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Planned => "planned",
+            Self::Starting => "starting",
+            Self::Online => "online",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// Pending host work recorded for one planned seat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeatStart {
+    /// Seat name within the group.
+    pub seat: String,
+    /// Current start state.
+    pub state: SeatStartState,
+    /// Operator action required to complete the start.
+    pub action: String,
+    /// Group revision that planned this start.
+    pub planned_revision: u64,
+    /// Unix timestamp in seconds of the latest change.
+    pub updated_at: i64,
+}
+
+/// One planned host start to persist with a staffing transaction.
+#[derive(Clone, Copy, Debug)]
+pub struct NewSeatStart<'a> {
+    /// Seat name within the group.
+    pub seat: &'a str,
+    /// Operator action required to complete the start.
+    pub action: &'a str,
+}
+
+/// Staffing records committed in the same transaction that opens a group.
+#[derive(Clone, Copy, Debug)]
+pub struct StageOpening<'a> {
+    /// Path the validated `duty.toml` text was read from.
+    pub duty_source: &'a str,
+    /// `sha256:` digest of `duty_text`.
+    pub duty_digest: &'a str,
+    /// The exact validated `duty.toml` text.
+    pub duty_text: &'a str,
+    /// Digest of the opening plan.
+    pub plan_digest: &'a str,
+    /// The opening plan document.
+    pub plan: &'a str,
+    /// Planned host starts.
+    pub starts: &'a [NewSeatStart<'a>],
+    /// Unix timestamp in seconds supplied by the caller.
+    pub at: i64,
+}

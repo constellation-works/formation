@@ -1,0 +1,24 @@
+Open a group from a platoon plan on stdin, or resume its opening attempt
+
+Usage: formation group add [OPTIONS] --attempt <KEY>
+
+Options:
+      --attempt <KEY>          Opening-attempt key, unique within the Formation home; reuse it to retry
+      --scribe-id <ID>         Group ID returned by Scribe. Without it a unique local ID is allocated
+      --title <TEXT>           Scope title
+      --json                   Print the result as JSON
+      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
+      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                   Print help
+
+Reads one JSON platoon plan on stdin (maximum 256 KiB) and validates it and one complete read of
+duty.toml before anything is written. One transaction then records the group, its opening attempt,
+the exact duty.toml text and digest, the planned seats and their pending host starts. Formation
+starts no host and binds no session: each pending start names the join that completes it. It creates
+no room database, session pointer or group directory.
+
+Repeating the same --attempt resumes the group it opened, from the pinned duty snapshot, without
+reading duty.toml again. A different plan, title or group ID under that attempt is refused.
+
+Example:
+  formation --cli-version 2 group add --attempt opening-1 --json < examples/plan.json

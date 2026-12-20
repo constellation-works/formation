@@ -440,3 +440,41 @@ pub(super) const SESSION_ROUTING: cw_sqlite::Step = cw_sqlite::Step::sql(
       FROM group_seat AS s
       JOIN group_record AS g ON g.group_id = s.group_id;",
 );
+
+/// Group staffing records: the `duty.toml` text and digest pinned once at opening, the current
+/// platoon plan with the digest the opening attempt was bound to, and planned host starts
+/// persisted before any external effect.
+pub(super) const STAFFING: cw_sqlite::Step = cw_sqlite::Step::sql(
+    "CREATE TABLE group_duty_snapshot(
+        group_id TEXT PRIMARY KEY REFERENCES group_record(group_id),
+        source TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        text TEXT NOT NULL,
+        pinned_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE TRIGGER group_duty_snapshot_no_update BEFORE UPDATE ON group_duty_snapshot
+    BEGIN
+        SELECT RAISE(ABORT, 'a pinned duty snapshot is immutable');
+    END;
+    CREATE TRIGGER group_duty_snapshot_no_delete BEFORE DELETE ON group_duty_snapshot
+    BEGIN
+        SELECT RAISE(ABORT, 'a pinned duty snapshot is immutable');
+    END;
+    CREATE TABLE group_plan(
+        group_id TEXT PRIMARY KEY REFERENCES group_record(group_id),
+        attempt_id TEXT NOT NULL UNIQUE REFERENCES opening_attempt(attempt_id),
+        opening_digest TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        plan TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK(revision >= 1)
+    ) STRICT;
+    CREATE TABLE group_seat_start(
+        group_id TEXT NOT NULL REFERENCES group_record(group_id),
+        seat TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('planned', 'starting', 'online', 'failed')),
+        action TEXT NOT NULL,
+        planned_revision INTEGER NOT NULL CHECK(planned_revision >= 1),
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (group_id, seat)
+    ) STRICT;",
+);
