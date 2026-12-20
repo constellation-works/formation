@@ -1,0 +1,626 @@
+//! Verify group close against a suspended roster, a pinned inventory and durable evidence.
+
+mod fence;
+
+use cw_base::{Error, Kind};
+use formation_store::contract::duty::Action;
+use formation_store::contract::{
+    ArtifactAccess, ArtifactId, ArtifactRecord, CloseGroup, GroupChangeKind, GroupCloseKind,
+    GroupClosure, GroupLifecycle, PrivateStatus, RequestState, SeatHistoryEvent, SeatStartState,
+    WatchState, bounded_identifier,
+};
+use formation_store::{GroupSnapshot, HomeStore, SessionId};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use super::{staffing, unit};
+use crate::app::{duty, redact};
+use crate::composition;
+use crate::runtime::Ctx;
+use fence::Fence;
+
+pub use fence::{FencePort, host_close_fence};
+
+const MAX_INVENTORY_BYTES: u64 = 64 * 1024;
+
+/// A confirmed close tied to the group revision covered by its inventory.
+pub struct CloseRequest {
+    /// Group ID.
+    pub group: String,
+    /// Suspended group revision reconciled by the closing authority.
+    pub revision: u64,
+    /// Stored inventory artifact ID.
+    pub inventory: String,
+    /// Operator's explanation when closing with gaps.
+    pub incomplete: Option<String>,
+    /// Read-only host port for the external admission fence.
+    pub host: Box<dyn FencePort>,
+}
+
+/// Final archive identity and its close evidence.
+#[derive(Serialize)]
+pub struct ClosedGroup {
+    /// Archived group.
+    pub group: String,
+    /// Final group revision.
+    pub revision: u64,
+    /// Recorded verified or incomplete outcome.
+    pub closure: GroupClosure,
+    /// Referenced evidence.
+    pub evidence: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Inventory {
+    /// Fence named by the external work owner for this group.
+    admission_fence: Fence,
+    /// True only after verifying the group's claim, worktree and candidate inventory.
+    reconciled: bool,
+    /// External owners still writing. A successor cannot waive an active writer.
+    active_writers: Vec<String>,
+    /// Evidence IDs needed by the archive in addition to the pinned duty evidence.
+    evidence: Vec<String>,
+    /// Outstanding work that has an accepting successor and next action.
+    outstanding: Vec<Handoff>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Handoff {
+    item: String,
+    successor: String,
+    next_action: String,
+    /// The receiver's acceptance evidence, from the original group.
+    acceptance: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Acceptance {
+    group: String,
+    revision: u64,
+    item: String,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Gap {
+    id: String,
+    message: String,
+}
+
+impl Gap {
+    fn new(id: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            message: message.into(),
+        }
+    }
+}
+
+struct Review {
+    gaps: Vec<Gap>,
+    evidence: Vec<ArtifactRecord>,
+}
+
+pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, Error> {
+    let id = formation_store::GroupId::try_new(request.group)
+        .map_err(|_| refusal("invalid group ID"))?;
+    let session = composition::known_session(ctx.env)?;
+    let store = staffing::existing_group(ctx.env, &id)?;
+    let snapshot = store.read_compat()?;
+    let group = snapshot.group(&id)?;
+    let inventory_id = artifact_id(&request.inventory)?;
+    let kind = request
+        .incomplete
+        .as_ref()
+        .map_or(GroupCloseKind::Verified, |_| GroupCloseKind::Incomplete);
+
+    if let GroupLifecycle::Closed(closure) = &group.record().lifecycle {
+        return replay(
+            &group,
+            closure,
+            session.as_ref(),
+            request.revision,
+            kind,
+            &inventory_id,
+        );
+    }
+    require_suspended(&group, request.revision)?;
+    let actor = unit::authorize_structural(
+        session.as_ref(),
+        |caller| snapshot.session_route(caller),
+        &id,
+        &group.roster().seats()?,
+    )?;
+    let bound = session
+        .as_ref()
+        .map(|caller| snapshot.session_route(caller))
+        .transpose()?
+        .flatten();
+    let access = match bound.as_ref() {
+        None => ArtifactAccess::Operator,
+        Some(seat) => ArtifactAccess::VerifiedSeat {
+            group_id: &id,
+            seat_id: &seat.name,
+            occupant_generation: seat.generation,
+            session_id: session.as_ref(),
+        },
+    };
+    let at = (ctx.clock)().unix_timestamp();
+    let initial = local_review(&group, &actor, at)?;
+    let inventory_record = group
+        .artifacts()
+        .get(&inventory_id)?
+        .filter(|row| row.group_revision == Some(request.revision))
+        .filter(|row| {
+            row.byte_size
+                .is_some_and(|size| size <= MAX_INVENTORY_BYTES)
+        })
+        .ok_or_else(|| refusal("save a bounded inventory artifact for this suspended revision"))?;
+    drop(snapshot);
+
+    let (record, bytes) = store.read_artifact_bytes(&id, &inventory_id, access)?;
+    if record != inventory_record {
+        return Err(refusal("inventory artifact changed during verification"));
+    }
+    let inventory: Inventory = serde_json::from_slice(&bytes)
+        .map_err(|_| refusal("inventory artifact does not have the documented JSON fields"))?;
+    let successors = validate_inventory(&inventory)?;
+    let mut gaps = initial.gaps.clone();
+    let checked = verify_evidence(
+        &store,
+        access,
+        &inventory,
+        &inventory_record,
+        &initial,
+        &mut gaps,
+    )?;
+    for handoff in &inventory.outstanding {
+        if !gaps.iter().any(|gap| gap.id == handoff.item) {
+            gaps.push(Gap::new(&handoff.item, "external work remains"));
+        }
+    }
+    let reason = close_reason(
+        ctx,
+        request.incomplete.as_deref(),
+        &gaps,
+        &inventory.outstanding,
+    )?;
+    let fence_until = inventory.admission_fence.verify(
+        request.host.as_ref(),
+        id.as_str(),
+        request.revision,
+        (ctx.clock)().unix_timestamp(),
+    )?;
+
+    let mut evidence = vec![request.inventory];
+    evidence.extend(
+        checked
+            .iter()
+            .map(|record| format!("{}/{}", record.group_id, record.artifact_id)),
+    );
+    let result = store.write(|tx| {
+        let group = tx.group(&id)?;
+        let view = group.snapshot()?;
+        require_suspended(&view, request.revision)?;
+        if let (Some(caller), Some(seat)) = (&session, &bound)
+            && !tx.verify_session_route(&id, &actor, seat.generation, caller)?
+        {
+            return Err(refusal("closing seat changed during verification"));
+        }
+        let latest = local_review(&view, &actor, (ctx.clock)().unix_timestamp())?;
+        if initial.gaps != latest.gaps || initial.evidence != latest.evidence {
+            return Err(refusal(
+                "duties or closing obligations changed during verification",
+            ));
+        }
+        for expected in std::iter::once(&inventory_record).chain(&checked) {
+            if tx
+                .artifact_record(&expected.group_id, &expected.artifact_id)?
+                .as_ref()
+                != Some(expected)
+            {
+                return Err(refusal("evidence changed during verification"));
+            }
+        }
+        if (ctx.clock)().unix_timestamp() >= fence_until {
+            return Err(refusal(
+                "external fence expired before the archive could commit",
+            ));
+        }
+        let archived = tx.groups().close(
+            &id,
+            &CloseGroup {
+                expected_revision: request.revision,
+                kind,
+                at,
+                actor: Some(&actor),
+                reason: &reason,
+                successors: &successors,
+                affected_ids: &group.seats().all_names()?,
+                evidence_refs: &evidence,
+            },
+        )?;
+        if (ctx.clock)().unix_timestamp() >= fence_until {
+            return Err(refusal(
+                "external fence expired before the archive could commit",
+            ));
+        }
+        Ok(archived)
+    });
+    let record = match result {
+        Ok(record) => record,
+        Err(error) => {
+            let snapshot = store.read_compat()?;
+            let group = snapshot.group(&id)?;
+            if let GroupLifecycle::Closed(closure) = &group.record().lifecycle {
+                return replay(
+                    &group,
+                    closure,
+                    session.as_ref(),
+                    request.revision,
+                    kind,
+                    &inventory_id,
+                );
+            }
+            return Err(error);
+        }
+    };
+    // A deferred passive checkpoint cannot invalidate the archive.
+    let _ = store.maintain_wal_passive(Duration::ZERO);
+    let GroupLifecycle::Closed(closure) = record.lifecycle else {
+        return Err(refusal("close did not produce an archive"));
+    };
+    Ok(ClosedGroup {
+        group: id.to_string(),
+        revision: record.revision,
+        closure,
+        evidence,
+    })
+}
+
+fn refusal(message: &str) -> Error {
+    Error::new(
+        Kind::Refused,
+        "group_close_refused",
+        std::io::Error::other(message.to_owned()),
+    )
+}
+
+fn artifact_id(id: &str) -> Result<ArtifactId, Error> {
+    ArtifactId::try_new(id).map_err(|_| refusal("invalid evidence artifact ID"))
+}
+
+fn require_suspended(group: &GroupSnapshot<'_>, revision: u64) -> Result<(), Error> {
+    if group.record().revision != revision {
+        return Err(refusal("group revision changed; read the current revision"));
+    }
+    if !matches!(group.record().lifecycle, GroupLifecycle::Suspended(_)) {
+        return Err(refusal("suspend new assignments before closing the group"));
+    }
+    Ok(())
+}
+
+fn replay(
+    group: &GroupSnapshot<'_>,
+    closure: &GroupClosure,
+    session: Option<&SessionId>,
+    revision: u64,
+    kind: GroupCloseKind,
+    inventory: &ArtifactId,
+) -> Result<ClosedGroup, Error> {
+    if let Some(session) = session {
+        let Some(actor) = &closure.by else {
+            return Err(refusal(
+                "only the original closing seat or general can repeat a close",
+            ));
+        };
+        let was_closer = group.seats().history(actor)?.last().is_some_and(|event| {
+            event.event == SeatHistoryEvent::GroupClose
+                && event.replaced_session_id.as_ref() == Some(session)
+        });
+        if !was_closer {
+            return Err(refusal(
+                "only the original closing seat or general can repeat a close",
+            ));
+        }
+    }
+    let record = group.record();
+    let change = group
+        .history_page(Some(revision), 1)?
+        .into_iter()
+        .next()
+        .filter(|change| {
+            record.revision.checked_sub(1) == Some(revision)
+                && closure.kind == kind
+                && change.kind == GroupChangeKind::Close
+                && change
+                    .evidence_refs
+                    .first()
+                    .is_some_and(|value| value == inventory.as_str())
+        })
+        .ok_or_else(|| refusal("group already has a different closure"))?;
+    Ok(ClosedGroup {
+        group: record.id.to_string(),
+        revision: record.revision,
+        closure: closure.clone(),
+        evidence: change.evidence_refs,
+    })
+}
+
+fn local_review(group: &GroupSnapshot<'_>, actor: &str, now: i64) -> Result<Review, Error> {
+    let leases = group.watch().readers(now)?;
+    if leases
+        .reader
+        .as_ref()
+        .is_some_and(|reader| reader.expires_at > now)
+        || !leases.standbys.is_empty()
+        || group.hook_waiter().has_live_waiter(now)?
+    {
+        return Err(refusal(
+            "reader, standby or hook waiter leases are still live",
+        ));
+    }
+    if group
+        .seat_starts()?
+        .iter()
+        .any(|start| start.state == SeatStartState::Starting)
+    {
+        return Err(refusal(
+            "a host start or replacement still needs reconciliation",
+        ));
+    }
+    let seats = group.seats().list()?;
+    if seats.iter().any(|seat| {
+        seat.name != actor
+            && seat.session_id.is_some()
+            && (seat.hook_busy == Some(true) || seat.wake_requested)
+    }) {
+        return Err(refusal("a bound seat is busy or has a wake reservation"));
+    }
+    let mut review = Review {
+        gaps: Vec::new(),
+        evidence: Vec::new(),
+    };
+    if group
+        .watch()
+        .list()?
+        .iter()
+        .any(|watch| watch.state == WatchState::On)
+    {
+        review
+            .gaps
+            .push(Gap::new("watches", "enabled watches remain"));
+    }
+    for request in group.requests().list()? {
+        if matches!(request.state, RequestState::Open { .. }) {
+            review
+                .gaps
+                .push(Gap::new(format!("request/{}", request.id), "open request"));
+        }
+    }
+    for helper in group.unit_privates(None)? {
+        if helper.status == PrivateStatus::Active {
+            review.gaps.push(Gap::new(
+                format!("helper/{}", helper.private_id),
+                "private helper results remain unreconciled",
+            ));
+        }
+    }
+    for unit in group.units()? {
+        if let Some(raw) = group.mode_checkpoint(&unit.unit_id)?
+            && unit::mode::pending(&raw)?
+        {
+            review.gaps.push(Gap::new(
+                format!("mode/{}", unit.unit_id),
+                "pending platoon mode handoff",
+            ));
+        }
+    }
+    duty_evidence(group, &seats, &mut review)?;
+    Ok(review)
+}
+
+fn duty_evidence(
+    group: &GroupSnapshot<'_>,
+    seats: &[formation_store::contract::GroupSeatState],
+    review: &mut Review,
+) -> Result<(), Error> {
+    let Some(pin) = group.pinned_duty()? else {
+        review
+            .gaps
+            .push(Gap::new("duty-pin", "pinned duties unavailable"));
+        return Ok(());
+    };
+    if duty::digest(pin.text.as_bytes()) != pin.digest {
+        return Err(refusal("pinned duties failed integrity verification"));
+    }
+    let duties = duty::parse(&pin.text).map_err(|_| refusal("pinned duties are unreadable"))?;
+    for member in group.roster().seats()? {
+        let Some(seat) = seats.iter().find(|seat| seat.name == member.name) else {
+            continue;
+        };
+        let history = group.duty_history(&seat.name)?;
+        if seat.session_id.is_none()
+            && history.is_empty()
+            && group.seats().history(&seat.name)?.is_empty()
+        {
+            continue;
+        }
+        let scope = duty::Scope::parse(&member.role).ok_or_else(|| refusal("unknown duty rank"))?;
+        let occupant_generation = if seat.session_id.is_some() {
+            seat.generation
+        } else {
+            group
+                .seats()
+                .history(&seat.name)?
+                .iter()
+                .rev()
+                .find(|event| event.session_id.is_some())
+                .map_or(seat.generation, |event| event.generation)
+        };
+        for assignment in duties.assigned(scope).iter().filter(|duty| {
+            !duty.instructions.is_empty()
+                && matches!(duty.phase, duty::Phase::Starting | duty::Phase::Closing)
+        }) {
+            let phase = assignment.phase.name();
+            let latest = history.iter().rev().find(|event| {
+                event.phase == phase
+                    && event.generation == occupant_generation
+                    && event.digest == pin.digest
+                    && event.rank == member.role
+            });
+            let verified = latest
+                .filter(|event| event.action == Action::Verify)
+                .and_then(|event| event.artifact.as_deref());
+            if let Some(key) = verified
+                && let Some(record) = group.artifacts().get(&artifact_id(key)?)?
+            {
+                review.evidence.push(record);
+            } else {
+                review.gaps.push(Gap::new(
+                    format!("duty/{}/{phase}", seat.name),
+                    format!("{} {phase} duty lacks current verified evidence", seat.name),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_inventory(inventory: &Inventory) -> Result<Vec<String>, Error> {
+    if !inventory.reconciled {
+        return Err(refusal(
+            "inventory must name the admission fence and certify reconciliation",
+        ));
+    }
+    if !inventory.active_writers.is_empty() {
+        return Err(refusal("external claim or worktree writers remain active"));
+    }
+    let mut items = BTreeSet::new();
+    let mut successors = BTreeSet::new();
+    for handoff in &inventory.outstanding {
+        if handoff.item.split('/').count() > 3
+            || !handoff.item.split('/').all(bounded_identifier)
+            || !items.insert(&handoff.item)
+            || !bounded_identifier(&handoff.successor)
+            || handoff.next_action.trim().is_empty()
+        {
+            return Err(refusal(
+                "each outstanding item needs a unique ID, successor and next action",
+            ));
+        }
+        successors.insert(handoff.successor.clone());
+    }
+    Ok(successors.into_iter().collect())
+}
+
+fn verify_evidence(
+    store: &HomeStore,
+    access: ArtifactAccess<'_>,
+    inventory: &Inventory,
+    inventory_record: &ArtifactRecord,
+    review: &Review,
+    gaps: &mut Vec<Gap>,
+) -> Result<Vec<ArtifactRecord>, Error> {
+    let mut verified = Vec::new();
+    let mut seen = BTreeSet::new();
+    for record in &review.evidence {
+        if !seen.insert((record.group_id.to_string(), record.artifact_id.to_string())) {
+            continue;
+        }
+        match store.verify_artifact(&record.group_id, &record.artifact_id, access) {
+            Ok(result) if result.record == *record && result.verified_sha256.is_some() => {
+                verified.push(result.record);
+            }
+            _ => gaps.push(Gap::new(
+                format!("evidence/{}/{}", record.group_id, record.artifact_id),
+                "required duty evidence is unavailable or failed integrity checks",
+            )),
+        }
+    }
+    for handoff in &inventory.outstanding {
+        let (group_id, key) = reference(&handoff.acceptance)?;
+        let (record, bytes) = store
+            .read_artifact_bytes(&group_id, &key, access)
+            .map_err(|_| refusal("a successor acceptance artifact cannot be verified"))?;
+        let acceptance: Acceptance = serde_json::from_slice(&bytes)
+            .map_err(|_| refusal("invalid successor acceptance artifact"))?;
+        if record.author() != Some(handoff.successor.as_str())
+            || acceptance.group != inventory_record.group_id.as_str()
+            || Some(acceptance.revision) != inventory_record.group_revision
+            || acceptance.item != handoff.item
+        {
+            return Err(refusal(
+                "successor acceptance must name this group, revision and item",
+            ));
+        }
+        if seen.insert((group_id.to_string(), key.to_string())) {
+            verified.push(record);
+        }
+    }
+    for raw in &inventory.evidence {
+        let (group_id, key) = reference(raw)?;
+        if seen.insert((group_id.to_string(), key.to_string())) {
+            if let Ok(result) = store.verify_artifact(&group_id, &key, access)
+                && result.verified_sha256.is_some()
+            {
+                verified.push(result.record);
+            } else {
+                gaps.push(Gap::new(
+                    format!("evidence/{group_id}/{key}"),
+                    "required inventory evidence is unavailable or failed integrity checks",
+                ));
+            }
+        }
+    }
+    Ok(verified)
+}
+
+fn reference(raw: &str) -> Result<(formation_store::GroupId, ArtifactId), Error> {
+    let (group, key) = raw
+        .split_once('/')
+        .ok_or_else(|| refusal("cite evidence as GROUP/ARTIFACT"))?;
+    let group = formation_store::GroupId::try_new(group)
+        .map_err(|_| refusal("invalid originating group ID"))?;
+    Ok((group, artifact_id(key)?))
+}
+
+fn close_reason(
+    ctx: &Ctx<'_>,
+    incomplete: Option<&str>,
+    gaps: &[Gap],
+    handoffs: &[Handoff],
+) -> Result<String, Error> {
+    let describe = |gap: &Gap| format!("{} ({})", gap.id, gap.message);
+    if let Some(reason) = incomplete {
+        if reason.trim().is_empty() || reason.len() > 2048 || handoffs.is_empty() {
+            return Err(refusal(
+                "incomplete close requires a reason and named accepting successors",
+            ));
+        }
+        let unresolved = gaps
+            .iter()
+            .filter(|gap| !handoffs.iter().any(|handoff| handoff.item == gap.id))
+            .map(describe)
+            .collect::<Vec<_>>();
+        if !unresolved.is_empty() {
+            return Err(refusal(&format!(
+                "missing successor acceptance for {}",
+                unresolved.join(", "),
+            )));
+        }
+        let detail = gaps.iter().map(describe).collect::<Vec<_>>().join("; ");
+        return Ok(redact::persisted(
+            ctx.env,
+            &format!("{reason}. Recorded gaps: {detail}"),
+        ));
+    }
+    if !gaps.is_empty() {
+        let detail = gaps.iter().map(describe).collect::<Vec<_>>().join("; ");
+        return Err(refusal(&format!("verified close is blocked: {detail}")));
+    }
+    Ok("verified close".into())
+}

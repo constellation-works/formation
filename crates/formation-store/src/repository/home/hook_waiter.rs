@@ -16,6 +16,21 @@ pub struct GroupHookWaiterRead<'a> {
 }
 
 impl GroupHookWaiterRead<'_> {
+    /// Whether a hook waiter still has a live registration in this group.
+    pub fn has_live_waiter(&self, now: i64) -> Result<bool, Error> {
+        if !self.available {
+            return Ok(false);
+        }
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM group_hook_waiter
+                    WHERE group_id = ?1 AND expires_at > ?2 AND session_id IS NOT NULL)",
+                params![self.group_id.as_str(), now],
+                |row| row.get(0),
+            )
+            .map_err(error::sql)
+    }
+
     /// Whether `(seat, token)` still owns a live waiter lease for `session` at `now` in this group.
     pub fn holds_lease(
         &self,

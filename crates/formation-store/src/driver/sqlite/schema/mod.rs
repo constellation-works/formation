@@ -79,6 +79,8 @@ pub(crate) const HOME_PICKUP_REPLACE_SCHEMA_VERSION: u32 = 10;
 
 pub(crate) const HOME_DUTY_SCHEMA_VERSION: u32 = 11;
 
+pub(crate) const HOME_MODE_SCHEMA_VERSION: u32 = 12;
+
 pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[
     home::CREATE,
     home::COORDINATION,

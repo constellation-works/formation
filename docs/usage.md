@@ -99,6 +99,53 @@ Open a group from a platoon plan with `formation --cli-version 2 group add --att
 
 `formation --cli-version 2 group apply <group> --revision <n> < plan.json` previews the seats a full plan adds, changes and removes; add `--confirm` to commit them as one revision. New seats inherit the duty snapshot pinned at opening. Both preview and confirmation reject changes to an existing platoon’s mode or parent with `handoff_required`. Use `unit update --mode` or `unit move` to complete the handoff. A plan must keep the battalion and opening colonel and cannot remove or reassign a seat a session has held (`membership_lifecycle`); those changes belong to the roster lifecycle. Both preview and confirmation also refuse with `membership_lifecycle`, naming the seats involved, when removing a seat would strand an active direct report — including an offline seat or a seat managed outside the plan, and an in-plan seat whose reporting line was changed with `roster update` — or when the plan newly assigns an active seat to report to a retired seat. To retry, first reassign each active report to an active parent (a valid reporting change in the plan or `roster update <seat> --reports-to <parent>`) or retire it through the roster lifecycle (`roster retire <seat> --confirm`), choosing an active parent wherever the plan pointed at a retired seat; retired reports do not block removal. `formation --cli-version 2 group update <group> --revision <n>` takes exactly one of `--title <text>`, `--clear-title`, `--suspend` or `--resume` (`--reason <text>` records why). Suspension keeps every seat binding, claim and history entry and refuses `group apply` with `group_state`, with or without `--confirm`, until the group resumes; a closed group likewise refuses `group apply` with `group_state`. Both refuse a stale `--revision` with `stale_group_revision`, and a legacy room stays on its existing writer (`legacy_writer`). Only the colonel's session, or a caller with no agent session (the general), changes a group (`colonel_required`). A session that holds no active seat (unbound, retired or superseded by a newer join) is not the general and refuses with `unauthorized_session`, checked again inside the write so a session retired or rebound mid-command commits nothing.
 
+### Closing a version 2 group
+
+Finish duty reporting and verification before suspending the group. Reconcile seats from the
+leaves up, release reader and hook leases, and verify which claims, candidates and worktrees
+remain under external ownership. Suspension stops new assignments and retains existing claims.
+The closing general or verified colonel supplies a saved inventory artifact pinned to the
+suspended revision. No command in this sequence changes an external drain or deletes evidence.
+
+Save a JSON inventory with `artifact add <file> --group <id> --revision <n>`. For verified
+closure, the inventory has this shape:
+
+```json
+{
+  "admission_fence": {"id": "close-fence", "owner": "external-owner"},
+  "reconciled": true,
+  "active_writers": [],
+  "evidence": ["g-23/art-<id>"],
+  "outstanding": []
+}
+```
+
+The external owner must already have established the fence. Formation calls a separately
+installed `formation-close-fence status --group <id> --revision <n> --fence <id>` adapter.
+The system administrator installs the adapter and its one-line `owner` declaration
+in the root-owned directory `/etc/formation/close-fence/`. Formation refuses links and
+directories or files writable by other users. The verifier runs from its absolute path
+with a fixed system PATH, and the inventory owner must match the declaration. The adapter reads the external owner's current
+lease and returns a JSON object containing `id`, `owner`, `group`, `revision`, `active`,
+`active_writers` and `valid_until` (Unix seconds). An active lease guarantees that the
+external owner keeps admission fenced until that time. A missing adapter, mismatched
+owner, expired lease or any live writer refuses both close outcomes.
+
+Use immutable `GROUP/ARTIFACT` references for required evidence. A close refuses live writers,
+pending host starts, wake reservations and live leases. For a verified close, every required
+starting and closing duty must have current independently verified evidence, and watches,
+requests, private helper results and pending mode handoffs must be reconciled. A waiver remains in history and does
+not count as verification. Scratch can be removed after its evidence verifies in the artifact
+store.
+
+Run `formation --cli-version 2 group close <id> --revision <n> --inventory <artifact> --confirm`
+to commit one archive. For acknowledged gaps, add `--incomplete <reason>`. Each outstanding item
+uses the exact gap ID printed by verified close and supplies `item`, `successor`, `next_action` and `acceptance` in the inventory. The acceptance
+references a saved JSON artifact authored by the named successor with `group`, `revision` and
+`item` matching the work they are accepting. The archive preserves gaps and durable references.
+An identical retry returns the same archive, and `roster close` remains the legacy room command.
+
+
 `formation --cli-version 2 group start <group> [--seat <seat>]...` defaults to all non-retired planned seats. After caller and group admission, explicitly selecting a retired planned seat returns `seat_retired` before any host work. Pickup follows hierarchy order, the colonel and majors first, then any company captains, and then the platoons in plan order. Before launching a seat (`start`) or checking a hand-joined seat (`status --session`), it records a fresh start token and the occupant generation it expects; a `status` retry for a `starting` seat reuses the stored token, and `rename` sends `--session` and `--title` with no start token. Every request runs the seat provider's host adapter, `formation-host-<provider>` from `PATH`, outside any database lock. Only a reply that names a valid session ID with the planned provider, and the planned model and effort when the plan sets them, binds the seat: the binding, indexed session route, occupant generation and the verified provider, model and effort commit in one transaction, and the seat shows `online`. A wrong provider, a different or unavailable model, an invalid session ID or a session that already holds another seat leaves the seat `failed` with the action that completes it; Formation never substitutes a provider or model. A seat that an interrupted run left `starting` is reconciled with the adapter by its token before anything is launched again, so a retry starts only the missing session; an adapter that cannot answer, or one missing from `PATH` while a start is `starting`, leaves it `uncertain` and keeps the pending token (when the adapter is missing, `reason: host_adapter_missing` and `action` names the reconciliation command instead of a `mail join`).
 
 One run at a time sends a seat's adapter requests. It holds the advisory lock `starts/<group>/<seat>.lock` in the Formation home until it records the last reply. In both names each capital letter becomes `~` followed by its lowercase form, so case-distinct IDs stay independent. The kernel releases the lock if the run dies. An overlapping run sends nothing for that seat and leaves the token intact. Ordinary pickup of an already verified occupant reports `online` even during a rename, with no contention reason or action. Other overlaps, including every contended replacement, return `outcome: uncertain` and `reason: start_in_flight`. The `action` gives retry instructions and identifies the holder when available. For a handoff, recheck the occupant generation after the other run finishes and retry with `--replace --generation <n>` only if the handoff is still needed.

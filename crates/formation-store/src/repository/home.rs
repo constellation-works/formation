@@ -74,19 +74,7 @@ impl HomeSnapshot {
     pub fn group(&self, id: &GroupId) -> Result<GroupSnapshot<'_>, Error> {
         let record = require_record_by_id(&self.reader, id)?;
         let version = self.reader.version();
-        Ok(GroupSnapshot {
-            conn: &self.reader,
-            record,
-            has_coordination: sqlite::has_home_coordination(version),
-            has_session_routing: sqlite::has_home_session_routing(version),
-            has_artifact: sqlite::has_home_artifact(version),
-            has_duty: sqlite::has_home_duty(version),
-            has_staffing: sqlite::has_home_staffing(version),
-            has_roster_unit: sqlite::has_home_roster_unit(version),
-            has_pickup: sqlite::has_home_pickup(version),
-            has_pickup_replace: sqlite::has_home_pickup_replace(version),
-            has_unit: sqlite::has_home_unit(version),
-        })
+        Ok(GroupSnapshot::new(&self.reader, record, version))
     }
 
     /// Resolve which active, non-retired seat in a non-closed group currently holds `session`.
@@ -170,6 +158,15 @@ impl HomeTx<'_> {
         })
     }
 
+    /// Load immutable artifact metadata for a previously authorized evidence check.
+    pub fn artifact_record(
+        &self,
+        group_id: &GroupId,
+        artifact_id: &crate::contract::ArtifactId,
+    ) -> Result<Option<crate::contract::ArtifactRecord>, Error> {
+        super::artifact::load_artifact(self.conn, group_id, artifact_id)
+    }
+
     /// Resolve which active, non-retired seat in a non-closed group currently holds `session`.
     pub fn session_route(&self, session: &SessionId) -> Result<Option<GroupSeatState>, Error> {
         seat::session_route(self.conn, session, true, true)
@@ -214,9 +211,27 @@ pub struct GroupSnapshot<'a> {
     has_pickup: bool,
     has_pickup_replace: bool,
     has_unit: bool,
+    has_mode: bool,
 }
 
-impl GroupSnapshot<'_> {
+impl<'a> GroupSnapshot<'a> {
+    fn new(conn: &'a Connection, record: GroupRecord, version: u32) -> Self {
+        Self {
+            conn,
+            record,
+            has_coordination: sqlite::has_home_coordination(version),
+            has_session_routing: sqlite::has_home_session_routing(version),
+            has_artifact: sqlite::has_home_artifact(version),
+            has_duty: sqlite::has_home_duty(version),
+            has_staffing: sqlite::has_home_staffing(version),
+            has_roster_unit: sqlite::has_home_roster_unit(version),
+            has_pickup: sqlite::has_home_pickup(version),
+            has_pickup_replace: sqlite::has_home_pickup_replace(version),
+            has_unit: sqlite::has_home_unit(version),
+            has_mode: sqlite::has_home_mode(version),
+        }
+    }
+
     /// Evidence for every generation of one seat, oldest first.
     pub fn duty_history(&self, seat: &str) -> Result<Vec<crate::contract::duty::Event>, Error> {
         if !self.has_duty {
@@ -252,6 +267,14 @@ impl GroupSnapshot<'_> {
             return Ok(Vec::new());
         }
         load_history_for(self.conn, &self.record.id, after_revision, Some(limit))
+    }
+
+    /// Latest stored mode handoff for a unit, when the schema supports it.
+    pub fn mode_checkpoint(&self, unit: &str) -> Result<Option<String>, Error> {
+        if !self.has_mode {
+            return Ok(None);
+        }
+        load_mode_checkpoint(self.conn, self.group_id(), unit)
     }
 
     /// First successful join recorded in this group's audit log, if available.
@@ -428,6 +451,15 @@ pub struct GroupTx<'a> {
 }
 
 impl GroupTx<'_> {
+    /// Read the group through the same connection that will commit a checked change.
+    pub fn snapshot(&self) -> Result<GroupSnapshot<'_>, Error> {
+        let version = self
+            .conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(error::sql)?;
+        Ok(GroupSnapshot::new(self.conn, self.record.clone(), version))
+    }
+
     /// Append only if the evidence reviewed by the caller remains current.
     pub fn append_duty(
         &self,
@@ -704,14 +736,7 @@ impl GroupTx<'_> {
 
     /// Read the most recent mode handoff inside this transaction.
     pub fn mode_checkpoint(&self, unit: &str) -> Result<Option<String>, Error> {
-        self.conn
-            .query_row(
-                "SELECT checkpoint FROM group_mode WHERE group_id=?1 AND unit_id=?2 ORDER BY revision DESC LIMIT 1",
-                params![self.record.id.as_str(), unit],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(error::sql)
+        load_mode_checkpoint(self.conn, self.group_id(), unit)
     }
 
     /// Append the checkpoint alongside group history and any resulting plan change.
@@ -1721,6 +1746,21 @@ fn load_history_for(
         rows.push(group::validate_raw_history(raw)?);
     }
     Ok(rows)
+}
+
+fn load_mode_checkpoint(
+    conn: &Connection,
+    group: &GroupId,
+    unit: &str,
+) -> Result<Option<String>, Error> {
+    conn.query_row(
+        "SELECT checkpoint FROM group_mode WHERE group_id=?1 AND unit_id=?2
+         ORDER BY revision DESC LIMIT 1",
+        params![group.as_str(), unit],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(error::sql)
 }
 
 fn next_receipt(conn: &Connection, group_id: &GroupId) -> Result<i64, Error> {
