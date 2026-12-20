@@ -197,16 +197,43 @@ impl GroupGrantMut<'_> {
     }
 }
 
+/// Endpoint side checked during delegated cross-group transfer authorization.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum TransferEndpoint {
+    Source,
+    Destination,
+}
+
+impl TransferEndpoint {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Source => "source",
+            Self::Destination => "destination",
+        }
+    }
+}
+
+fn format_workspaces(workspaces: &[&str]) -> String {
+    workspaces
+        .iter()
+        .map(|ws| format!("`{ws}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Verify that `grant_id` is an active, un-withheld day grant in `group_id` covering `actor`,
 /// `required_class`, and every workspace in `target_workspaces`.
 pub(super) fn verify_active_grant_for_actor(
     conn: &Connection,
+    endpoint: TransferEndpoint,
     group_id: &GroupId,
     grant_id: i64,
     actor: &str,
     required_class: &str,
     target_workspaces: &[&str],
 ) -> Result<GrantRecord, Error> {
+    let ep = endpoint.as_str();
+    let workspaces = format_workspaces(target_workspaces);
     let grant = conn
         .query_row(
             &format!("SELECT {SELECT_COLUMNS} FROM group_grant WHERE group_id = ?1 AND id = ?2"),
@@ -215,42 +242,75 @@ pub(super) fn verify_active_grant_for_actor(
         )
         .optional()
         .map_err(error::sql)?
-        .ok_or(Failure::TransferUnauthorized(
-            "grant does not exist in the required group",
-        ))?;
+        .ok_or_else(|| {
+            Failure::TransferUnauthorized(format!(
+                "{ep} grant #{grant_id} does not exist in group `{group_id}` \
+                 for class `{required_class}` and workspace(s) {workspaces}"
+            ))
+        })?;
 
     if grant.revoked_at.is_some()
         || grant.effect != GrantEffect::Grant
         || grant.lifetime != GrantLifetime::Day
         || grant.origin != GrantOrigin::Room
     {
-        return Err(Failure::TransferUnauthorized(
-            "grant is not an active day grant in this group",
-        )
+        let status = if grant.revoked_at.is_some() {
+            "revoked"
+        } else {
+            "ineligible"
+        };
+        return Err(Failure::TransferUnauthorized(format!(
+            "{ep} grant #{grant_id} in group `{group_id}` is not an active day room grant \
+             (status `{status}`, effect `{}`, lifetime `{}`, origin `{}`) \
+             for class `{required_class}` and workspace(s) {workspaces}",
+            grant.effect.as_str(),
+            grant.lifetime.as_str(),
+            grant.origin.as_str(),
+        ))
         .into());
     }
 
     if target_workspaces.is_empty() {
-        return Err(Failure::TransferUnauthorized(
-            "no target workspaces to authorize in this group",
-        )
+        return Err(Failure::TransferUnauthorized(format!(
+            "{ep} grant #{grant_id} in group `{group_id}` has no target workspaces \
+             to authorize for class `{required_class}`"
+        ))
         .into());
     }
     if grant.class != required_class {
-        return Err(Failure::TransferUnauthorized(
-            "grant does not cover the required authority class in this group",
-        )
+        return Err(Failure::TransferUnauthorized(format!(
+            "{ep} grant #{grant_id} in group `{group_id}` covers class `{}` \
+             and does not cover required class `{required_class}` \
+             for workspace(s) {workspaces}",
+            grant.class,
+        ))
         .into());
     }
-    if grant.workspace != ALL_WORKSPACES
-        && !target_workspaces
+    if grant.workspace != ALL_WORKSPACES {
+        let missing: Vec<&str> = target_workspaces
             .iter()
-            .all(|target| *target == grant.workspace)
-    {
-        return Err(Failure::TransferUnauthorized(
-            "grant does not cover all target workspaces in this group",
-        )
-        .into());
+            .copied()
+            .filter(|target| *target != grant.workspace)
+            .collect();
+        if !missing.is_empty() {
+            let msg = if missing.len() == target_workspaces.len() {
+                format!(
+                    "{ep} grant #{grant_id} in group `{group_id}` covers workspace `{}` \
+                     and does not cover required workspace(s) {workspaces} \
+                     for class `{required_class}`",
+                    grant.workspace,
+                )
+            } else {
+                format!(
+                    "{ep} grant #{grant_id} in group `{group_id}` covers workspace `{}` \
+                     and does not cover required workspace(s) {workspaces} \
+                     (missing {}) for class `{required_class}`",
+                    grant.workspace,
+                    format_workspaces(&missing),
+                )
+            };
+            return Err(Failure::TransferUnauthorized(msg).into());
+        }
     }
 
     let actor_retired: bool = conn
@@ -264,7 +324,11 @@ pub(super) fn verify_active_grant_for_actor(
         )
         .map_err(error::sql)?;
     if actor_retired {
-        return Err(Failure::TransferUnauthorized("acting seat is retired in this group").into());
+        return Err(Failure::TransferUnauthorized(format!(
+            "acting seat `{actor}` in {ep} group `{group_id}` is retired \
+             (grant #{grant_id}, class `{required_class}`, workspace(s) {workspaces})"
+        ))
+        .into());
     }
 
     let actor_role: Option<String> = conn
@@ -281,9 +345,16 @@ pub(super) fn verify_active_grant_for_actor(
         GrantTargetKind::Rank => actor_role.as_deref() == Some(grant.target.as_str()),
     };
     if !matches_actor {
-        return Err(Failure::TransferUnauthorized(
-            "grant does not cover the acting seat in this group",
-        )
+        let role_note = actor_role
+            .as_deref()
+            .map_or_else(|| "none".to_owned(), |role| format!("`{role}`"));
+        return Err(Failure::TransferUnauthorized(format!(
+            "{ep} grant #{grant_id} in group `{group_id}` targets {} `{}` \
+             and does not cover acting seat `{actor}` (role {role_note}) \
+             for class `{required_class}` and workspace(s) {workspaces}",
+            grant.target_kind.as_str(),
+            grant.target,
+        ))
         .into());
     }
 
@@ -313,9 +384,12 @@ pub(super) fn verify_active_grant_for_actor(
                 .iter()
                 .any(|&target| target == ALL_WORKSPACES || target == withheld_workspace)
         {
-            return Err(
-                Failure::TransferUnauthorized("authority is withheld in this group").into(),
-            );
+            return Err(Failure::TransferUnauthorized(format!(
+                "authority for acting seat `{actor}` is withheld in {ep} group `{group_id}` \
+                 on class `{required_class}` workspace `{withheld_workspace}` \
+                 (grant #{grant_id}, required workspace(s) {workspaces})"
+            ))
+            .into());
         }
     }
 
