@@ -5770,37 +5770,6 @@ fn unmigrated_commands_refuse_versioned_home_groups() {
             &[][..],
         ),
         (
-            &[
-                "--group", "g-23", "watch", "--as", "colonel", "list", "--json",
-            ][..],
-            &[][..],
-        ),
-        (
-            &[
-                "--group", "g-23", "watch", "--as", "colonel", "check", "--", "true",
-            ][..],
-            &[][..],
-        ),
-        (
-            &["--group", "g-23", "watch", "--as", "colonel", "run"][..],
-            &[][..],
-        ),
-        (
-            &[
-                "--group",
-                "g-23",
-                "watch",
-                "--as",
-                "colonel",
-                "wait",
-                "--probe",
-                "ci=true",
-                "--timeout",
-                "0",
-            ][..],
-            &[][..],
-        ),
-        (
             &["--group", "g-23", "card", "show", "colonel", "--json"][..],
             &[][..],
         ),

@@ -1,17 +1,15 @@
 //! Polling loop, transactional handover deduplication, and mail delivery for `formation watch`.
 
 use cw_base::Kind;
-use formation_store::Tx;
-use formation_store::contract::ADMIRAL;
 use std::collections::HashSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use super::room::{Occupant, Room, RoomTx};
 use super::{
     Command, Ctx, Error, Failure, Item, Outcome, ProbeLimits, ProbeOutput, ProbeRunner, SeatRef,
-    Store, refused, rule, set,
+    rule,
 };
-use crate::app::mail::send::only_the_chief;
 
 const SLEEP_SLICE: Duration = Duration::from_millis(50);
 
@@ -65,12 +63,12 @@ impl MailEntry {
 
 pub(super) fn run(
     ctx: &Ctx<'_>,
-    store: &Store,
+    room: &Room<'_>,
     caller: SeatRef<'_>,
     cmd: Command<'_>,
 ) -> Result<Outcome, Error> {
     let probes = rule::parse_probes(&cmd.probes)?;
-    let seat = set::caller_in_snapshot(&store.read()?, caller)?;
+    let occupant = room.read(|view| view.occupant(caller))?;
     let timeout = cmd
         .timeout
         .unwrap_or_else(|| Duration::from_secs(rule::DEFAULT_WAIT_TIMEOUT_SECONDS));
@@ -97,7 +95,7 @@ pub(super) fn run(
         }
 
         let now = (ctx.clock)().unix_timestamp();
-        let (items, failed, remaining) = commit_report(store, &seat, &verdicts, now)?;
+        let (items, failed, remaining) = commit_report(room, &occupant, &verdicts, now)?;
         if !items.is_empty() || !failed.is_empty() {
             return Ok(Outcome {
                 items,
@@ -178,21 +176,15 @@ fn run_probes<'a>(
 }
 
 fn commit_report(
-    store: &Store,
-    caller_seat: &str,
+    room: &Room<'_>,
+    occupant: &Occupant,
     verdicts: &[(&str, ProbeVerdict)],
     now: i64,
 ) -> Result<(Vec<Item>, Vec<Failure>, usize), Error> {
-    store.write(|tx| {
-        if tx.closure()?.is_some() {
-            return Err(refused("room_closed", "room is closed"));
-        }
-        if tx.seats().seen(caller_seat)?.is_none() {
-            return Err(refused(
-                "unknown_seat",
-                "seat has not joined this room; run `formation mail join` first",
-            ));
-        }
+    room.write(|tx| {
+        tx.ensure_open(room)?;
+        tx.ensure_current(occupant)?;
+        let caller_seat = occupant.seat.as_str();
 
         let (mut new_items, new_failures) = collect_changes(tx, caller_seat, verdicts, now)?;
         let total_new = new_items.len();
@@ -200,23 +192,20 @@ fn commit_report(
         new_items.truncate(rule::MAX_BATCH_ITEMS);
 
         for item in &new_items {
-            tx.watch()
-                .mark_handed(caller_seat, &item.probe, &item.fingerprint, now)?;
+            tx.mark_handed(caller_seat, &item.probe, &item.fingerprint, now)?;
         }
 
         Ok((new_items, new_failures, remaining))
     })
 }
 
-pub(super) fn admiral_delivery_refusal(
-    tx: &Tx<'_>,
+/// Why a watch may no longer reach the operator: the seat that set it lost that authority.
+pub(super) fn operator_delivery_refusal(
+    tx: &RoomTx<'_, '_>,
     recipient: &str,
     added_by: &str,
 ) -> Result<Option<String>, Error> {
-    if recipient != ADMIRAL {
-        return Ok(None);
-    }
-    match only_the_chief(tx, added_by) {
+    match tx.ensure_may_reach(recipient, added_by) {
         Ok(()) => Ok(None),
         Err(error) if error.kind() == Kind::Refused => Ok(Some(error.code().to_owned())),
         Err(error) => Err(error),
@@ -224,7 +213,7 @@ pub(super) fn admiral_delivery_refusal(
 }
 
 pub(super) fn send_changes(
-    tx: &Tx<'_>,
+    tx: &RoomTx<'_, '_>,
     caller_seat: &str,
     recipient: &str,
     added_by: &str,
@@ -232,7 +221,7 @@ pub(super) fn send_changes(
     verdict: &ProbeVerdict,
     now: i64,
 ) -> Result<bool, Error> {
-    if admiral_delivery_refusal(tx, recipient, added_by)?.is_some() {
+    if operator_delivery_refusal(tx, recipient, added_by)?.is_some() {
         return Ok(false);
     }
     let mut new_items = Vec::new();
@@ -254,7 +243,7 @@ pub(super) fn send_changes(
         return Ok(false);
     }
 
-    let mut next_seq = tx.messages().next_receipt()?;
+    let mut next_seq = tx.next_receipt()?;
 
     for chunk in entries.chunks(rule::MAX_BATCH_ITEMS) {
         let body = chunk
@@ -263,21 +252,11 @@ pub(super) fn send_changes(
             .collect::<Vec<_>>()
             .join("\n");
 
-        let message_id = crate::runtime::reserve_envelope_id(
-            tx,
-            caller_seat,
-            &mut next_seq,
-            &format!("watch-{now}"),
-        )?;
-
-        let receipt = tx
-            .messages()
-            .insert(caller_seat, recipient, &message_id, &body, now)?;
-        tx.messages().mark_watch(receipt, probe_name, added_by)?;
+        let receipt = tx.deliver(caller_seat, recipient, &mut next_seq, &body, now)?;
+        tx.mark_watch(receipt, probe_name, added_by)?;
         for entry in chunk {
             if let MailEntry::Item(item) = entry {
-                tx.watch()
-                    .mark_handed(recipient, &item.probe, &item.fingerprint, now)?;
+                tx.mark_handed(recipient, &item.probe, &item.fingerprint, now)?;
             }
         }
     }
@@ -286,7 +265,7 @@ pub(super) fn send_changes(
 }
 
 fn collect_changes(
-    tx: &formation_store::Tx<'_>,
+    tx: &RoomTx<'_, '_>,
     target_seat: &str,
     verdicts: &[(&str, ProbeVerdict)],
     now: i64,
@@ -310,7 +289,7 @@ fn collect_changes(
 }
 
 fn collect_change(
-    tx: &formation_store::Tx<'_>,
+    tx: &RoomTx<'_, '_>,
     target_seat: &str,
     probe_name: &str,
     verdict: &ProbeVerdict,
@@ -336,17 +315,14 @@ fn collect_change(
         ProbeVerdict::Failed(error) => Some(error),
     };
     if let Some(error) = failure {
-        if tx
-            .watch()
-            .record_failure(target_seat, probe_name, error, now)?
-        {
+        if tx.record_failure(target_seat, probe_name, error, now)? {
             new_failures.push(Failure {
                 probe: probe_name.to_owned(),
                 error: error.clone(),
             });
         }
     } else {
-        tx.watch().clear_failure(target_seat, probe_name)?;
+        tx.clear_failure(target_seat, probe_name)?;
     }
     Ok(())
 }
@@ -354,34 +330,27 @@ fn collect_change(
 /// Ages the fingerprints remembered for one probe against its fresh lines and returns the
 /// fingerprints still handed over, so that only unseen lines become new items.
 fn reconcile_remembered(
-    tx: &Tx<'_>,
+    tx: &RoomTx<'_, '_>,
     target_seat: &str,
     probe_name: &str,
     lines: &[rule::ParsedLine],
     complete: bool,
 ) -> Result<HashSet<String>, Error> {
     let present: HashSet<&str> = lines.iter().map(|line| line.fingerprint.as_str()).collect();
-    let remembered = tx.watch().remembered(target_seat, probe_name)?;
+    let remembered = tx.remembered(target_seat, probe_name)?;
     let mut handed = HashSet::with_capacity(remembered.len());
     for entry in remembered {
         if present.contains(entry.fingerprint.as_str()) {
             if entry.absent_reads > 0 {
-                tx.watch()
-                    .set_absent_reads(target_seat, probe_name, &entry.fingerprint, 0)?;
+                tx.set_absent_reads(target_seat, probe_name, &entry.fingerprint, 0)?;
             }
             handed.insert(entry.fingerprint);
         } else if complete {
             let next_absent = entry.absent_reads.saturating_add(1);
             if next_absent >= rule::FORGET_AFTER_ABSENT_READS {
-                tx.watch()
-                    .forget_handed(target_seat, probe_name, &entry.fingerprint)?;
+                tx.forget_handed(target_seat, probe_name, &entry.fingerprint)?;
             } else {
-                tx.watch().set_absent_reads(
-                    target_seat,
-                    probe_name,
-                    &entry.fingerprint,
-                    next_absent,
-                )?;
+                tx.set_absent_reads(target_seat, probe_name, &entry.fingerprint, next_absent)?;
                 handed.insert(entry.fingerprint);
             }
         }

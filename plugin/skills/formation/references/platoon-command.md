@@ -46,6 +46,8 @@ four platoons report to the colonel at opening. Supply the authorized lineup and
 - The lieutenant owns repository attention unless a verified standing owner already holds it. Keep one owner and one writer per scope. Qualify wake on the actual destination host and keep one reader lease with
   standbys. Use [the attention probe](../scripts/attention-read.sh) with the owner-qualified workspace and [the CI probe](../scripts/ci-read.sh) with the repository and base. Route results to the verified
   owner. Report missing pickup or a watch gap with an action and owner.
+- Set group watches with `formation --cli-version 2 watch add`, then start `watch run`. A handoff ends the old
+  occupant's reader, so the successor starts its own.
 - Raise unresolved asks from sergeant to lieutenant, then captain if one actually commands that platoon, then colonel. A major advises the colonel. The colonel brings unresolved decisions to the general. Before settling, check actual class, workspace, grant and limits. The general's direct questions can be answered in place.
 - Review command load at six platoons. Six quiet defend platoons can stay independent. Three busy attack platoons may warrant an earlier company. Use open request age, missed follow-ups, repeated interventions
   and cross-repository decisions as evidence. A captain commands at most five platoons. Verify the receiving captain's pickup, revision, grants, held requests and watch ownership before moving a platoon.
