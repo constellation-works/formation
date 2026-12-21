@@ -11,6 +11,8 @@
     reason = "a test sets up fixture files and runs the built binary; production code may not"
 )]
 
+#[path = "support/bare_group.rs"]
+mod bare_group;
 #[path = "support/evidence.rs"]
 mod evidence;
 #[allow(dead_code, reason = "shared test support helpers")]
@@ -235,6 +237,7 @@ fn join_output_and_artifact_only_layout() {
     let legacy_text = String::from_utf8(legacy_human.stdout).unwrap();
     assert!(legacy_text.contains("Seat folder:"), "{legacy_text}");
 
+    bare_group::open(&home.path(), "g-layout");
     let v2_first = home.ok_json(
         Some("v2-join-sess-1"),
         &[
