@@ -31,8 +31,8 @@ use crate::runtime::RoomAccess;
 
 pub use catalog::{RankDefinition, UnitDefinition};
 pub use close::{
-    CloseEvidenceInput, CloseEvidenceReceipt, CloseEvidenceRequest, CloseRequest, ClosedGroup,
-    FencePort, host_close_fence,
+    CloseEvidenceInput, CloseEvidenceKind, CloseEvidenceReceipt, CloseEvidenceRequest,
+    CloseRequest, ClosedGroup, FencePort, host_close_fence,
 };
 pub use formation_store::contract::handoff::HandoffTarget;
 pub use formation_store::contract::roster::PlatoonMode;

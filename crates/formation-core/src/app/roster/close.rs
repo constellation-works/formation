@@ -59,6 +59,14 @@ pub enum CloseEvidenceInput {
     Acceptance(String),
 }
 
+/// Which close input a receipt identifies.
+pub enum CloseEvidenceKind {
+    /// Pass the bare artifact ID to close confirmation.
+    Inventory,
+    /// Cite the qualified reference in the inventory.
+    Acceptance,
+}
+
 /// Immutable receipt for an input to the existing ID-based close workflow.
 #[derive(Serialize)]
 pub struct CloseEvidenceReceipt {
@@ -70,6 +78,9 @@ pub struct CloseEvidenceReceipt {
     pub artifact_id: String,
     /// Qualified reference for use in the inventory.
     pub reference: String,
+    /// Evidence type for rendering the receipt.
+    #[serde(skip)]
+    pub kind: CloseEvidenceKind,
 }
 
 /// Final archive identity and its close evidence.
@@ -164,7 +175,7 @@ pub(super) fn save_evidence(
         )?;
     }
     drop(snapshot);
-    let (file_name, bytes) = match request.input {
+    let (file_name, bytes, kind) = match request.input {
         CloseEvidenceInput::Inventory(path) => {
             let path = evidence::local_path(ctx, &path)?;
             let bytes = formation_store::scaffold::read_owned(&path, MAX_INVENTORY_BYTES)?
@@ -172,7 +183,7 @@ pub(super) fn save_evidence(
             let inventory: Inventory = serde_json::from_slice(&bytes)
                 .map_err(|_| refusal("inventory file does not have the documented JSON fields"))?;
             validate_inventory(&inventory)?;
-            ("close-inventory.json", bytes)
+            ("close-inventory.json", bytes, CloseEvidenceKind::Inventory)
         }
         CloseEvidenceInput::Acceptance(item) => {
             if !valid_gap_id(&item) {
@@ -184,7 +195,11 @@ pub(super) fn save_evidence(
                 item,
             })
             .map_err(|_| refusal("could not encode acceptance"))?;
-            ("close-acceptance.json", bytes)
+            (
+                "close-acceptance.json",
+                bytes,
+                CloseEvidenceKind::Acceptance,
+            )
         }
     };
     let file_name = ArtifactFileName::try_new(file_name)
@@ -205,6 +220,7 @@ pub(super) fn save_evidence(
         revision: request.revision,
         artifact_id: record.artifact_id.to_string(),
         reference: format!("{id}/{}", record.artifact_id),
+        kind,
     })
 }
 
@@ -682,6 +698,11 @@ fn verify_evidence(
         let (record, bytes) = store
             .read_artifact_bytes(&group_id, &key, access)
             .map_err(|_| refusal("a successor acceptance artifact cannot be verified"))?;
+        if record.group_revision != inventory_record.group_revision {
+            return Err(refusal(
+                "successor acceptance must be stored at the inventory revision",
+            ));
+        }
         let acceptance: Acceptance = serde_json::from_slice(&bytes)
             .map_err(|_| refusal("invalid successor acceptance artifact"))?;
         if group_id != inventory_record.group_id

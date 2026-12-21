@@ -12,8 +12,8 @@ mod view;
 use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::Summary;
 use formation_core::app::roster::{
-    Close, CloseEvidenceReceipt, ClosedGroup, HandoffTarget, HandoffView, ImportOutcome, Listing,
-    Outcome, Room, Status, View,
+    Close, CloseEvidenceKind, CloseEvidenceReceipt, ClosedGroup, HandoffTarget, HandoffView,
+    ImportOutcome, Listing, Outcome, Room, Status, View,
 };
 use std::fmt::Display;
 use std::io::{self, Write};
@@ -211,10 +211,13 @@ fn close_evidence_output(receipt: &CloseEvidenceReceipt, mode: Mode) -> ExitCode
     if mode == Mode::Json {
         return super::common::json::write_json(&serde_json::json!(receipt));
     }
+    let identifier = match receipt.kind {
+        CloseEvidenceKind::Inventory => &receipt.artifact_id,
+        CloseEvidenceKind::Acceptance => &receipt.reference,
+    };
     super::common::stdout_result(writeln!(
         io::stdout().lock(),
-        "saved {} at group revision {}",
-        receipt.reference,
+        "saved {identifier} at group revision {}",
         receipt.revision,
     ))
 }

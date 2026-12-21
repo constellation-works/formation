@@ -6472,22 +6472,36 @@ fn fresh_groups_close_with_cli_evidence_and_preserve_the_archive() {
             "evidence": required, "outstanding": [],
         });
         let path = home.root.path().join("close.json");
+        let inventory_args = [
+            "group",
+            "close",
+            "g-23",
+            "--revision",
+            "2",
+            "--inventory-file",
+            path.to_str().unwrap(),
+        ];
         let save = |inventory: &Value| {
             std::fs::write(&path, inventory.to_string()).unwrap();
-            home.ok_as(
-                Some(OPENING),
-                &[
-                    "group",
-                    "close",
-                    "g-23",
-                    "--revision",
-                    "2",
-                    "--inventory-file",
-                    path.to_str().unwrap(),
-                    "--json",
-                ],
-                b"",
-            )
+            let mut args = inventory_args.to_vec();
+            args.push("--json");
+            home.ok_as(Some(OPENING), &args, b"")
+        };
+        let human_id = |session, args: &[&str]| {
+            let mut command = home.command(Some(session));
+            command
+                .args(["--cli-version", "2"])
+                .args(args)
+                .env("FORMATION_FORMAT", "human");
+            let output = support::output_with_input(&mut command, home.root.path(), b"");
+            assert!(output.status.success(), "{output:?}");
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            stdout
+                .trim_end()
+                .strip_prefix("saved ")
+                .and_then(|line| line.strip_suffix(" at group revision 2"))
+                .unwrap()
+                .to_owned()
         };
         if incomplete.is_some() {
             let accept_args = |revision, item| {
@@ -6499,18 +6513,22 @@ fn fresh_groups_close_with_cli_evidence_and_preserve_the_archive() {
                     item,
                     "--group-revision",
                     revision,
-                    "--json",
                 ]
             };
             let gap = "duty/orbit-lt/closing";
-            home.refused_as(
-                Some(LIEUTENANT),
-                &accept_args("1", gap),
-                b"",
-                "group_close_refused",
-            );
-            let accept = |session, item| home.ok_as(Some(session), &accept_args("2", item), b"");
+            let mut stale = accept_args("1", gap).to_vec();
+            stale.push("--json");
+            home.refused_as(Some(LIEUTENANT), &stale, b"", "group_close_refused");
+            let accept = |session, item| {
+                let mut args = accept_args("2", item).to_vec();
+                args.push("--json");
+                home.ok_as(Some(session), &args, b"")
+            };
             let acceptance = accept(LIEUTENANT, gap);
+            assert_eq!(
+                human_id(LIEUTENANT, &accept_args("2", gap)),
+                acceptance["reference"]
+            );
             assert_eq!(accept(LIEUTENANT, gap), acceptance);
             let correct = |receipt: &Value| receipt["reference"].as_str().unwrap().to_owned();
             let wrong_author = accept(OPENING, gap);
@@ -6544,7 +6562,9 @@ fn fresh_groups_close_with_cli_evidence_and_preserve_the_archive() {
         }
         let saved = save(&inventory);
         assert_eq!(save(&inventory), saved);
-        let id = saved["artifact_id"].as_str().unwrap();
+        let human_inventory = human_id(OPENING, &inventory_args);
+        assert_eq!(human_inventory, saved["artifact_id"]);
+        let id = human_inventory.as_str();
         let output = home.run_as(Some(OPENING), &close_args(id, incomplete), b"");
         assert!(!output.status.success(), "{output:?}");
         assert!(
@@ -6990,12 +7010,12 @@ fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
         "evidence": [],
         "outstanding": [],
     });
-    let acceptance = |session: &str, name: &str, item: &str| {
+    let acceptance = |session: &str, name: &str, item: &str, stored_revision| {
         let saved = save_close_fixture(
             &home,
             name,
             session,
-            2,
+            stored_revision,
             json!({"group":"g-23","revision":2,"item":item})
                 .to_string()
                 .as_bytes(),
@@ -7021,26 +7041,30 @@ fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
     let duty = "duty/orbit-lt/closing";
     let wrong = capture(
         "wrong-inventory",
-        &[(duty, acceptance(OPENING, "wrong-author", duty))],
+        &[(duty, acceptance(OPENING, "wrong-author", duty, 2))],
+    );
+    let stale = capture(
+        "stale-inventory",
+        &[(duty, acceptance(LIEUTENANT, "stale-revision", duty, 1))],
     );
     let unrelated = capture(
         "unrelated-inventory",
         &[(
             "orbit-work",
-            acceptance(LIEUTENANT, "unrelated-acceptance", "orbit-work"),
+            acceptance(LIEUTENANT, "unrelated-acceptance", "orbit-work", 2),
         )],
     );
     let key = capture(
         "handoff-inventory",
         &[
-            (duty, acceptance(LIEUTENANT, "right-author", duty)),
+            (duty, acceptance(LIEUTENANT, "right-author", duty, 2)),
             (
                 "handoff/orbit",
-                acceptance(LIEUTENANT, "accept-orbit", "handoff/orbit"),
+                acceptance(LIEUTENANT, "accept-orbit", "handoff/orbit", 2),
             ),
             (
                 "handoff-summary",
-                acceptance(LIEUTENANT, "accept-summary", "handoff-summary"),
+                acceptance(LIEUTENANT, "accept-summary", "handoff-summary", 2),
             ),
         ],
     );
@@ -7060,6 +7084,18 @@ fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
     let mut incomplete = args(&wrong).to_vec();
     incomplete.extend(["--incomplete", "Duty audit pending"]);
     home.refused_as(Some(OPENING), &incomplete, b"", "group_close_refused");
+    let mut stale_close = args(&stale).to_vec();
+    stale_close.extend(["--incomplete", "Duty audit pending"]);
+    let refusal = home.run_as(Some(OPENING), &stale_close, b"");
+    assert!(!refusal.status.success());
+    let error: Value = serde_json::from_slice(&refusal.stderr).unwrap();
+    assert_eq!(error["code"], "group_close_refused");
+    assert!(
+        error["error"]
+            .as_str()
+            .unwrap()
+            .contains("successor acceptance must be stored at the inventory revision")
+    );
     let mut missing = args(&unrelated).to_vec();
     missing.extend(["--incomplete", "Wrong item"]);
     let refusal = home.run_as(Some(OPENING), &missing, b"");
