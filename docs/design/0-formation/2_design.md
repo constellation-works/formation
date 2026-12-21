@@ -59,7 +59,7 @@ names one ([formation-scale §9](../formation-scale/2_design.md#9-no-role-is-bou
 | specialist | `1-spec-<subject>` | Sonnet, medium | reviewer, in part | Advises on asks on one subject from any captain; settles an assigned decision only under a checked grant ([Specialists](#specialists)) | None: a comment on the task an ask names |
 
 The optional dispatcher in this draft is not the shipped sentry role. Until this draft is
-approved, use the [sentry guide](../../../plugin/skills/formation/references/role-sentry.md),
+approved, use the [sentry guide](../../../plugin/skills/formation/references/watches.md),
 which assigns watch monitoring, and the [accepted watch-set design](../watch/2_design.md)
 for the shared reader, per-watch cadence and pause/resume behavior.
 
@@ -74,12 +74,12 @@ for the shared reader, per-watch cadence and pause/resume behavior.
   owns this route and limits any tracker override to an explicit current grant.
 - The shipped CI probe reports base-branch failures when found and reports a pull-request
   check failure after it has remained failed for 15 minutes on the same head. The grace
-  period is the `ci-read.sh` default; the [sentry guide](../../../plugin/skills/formation/references/role-sentry.md)
+  period is the `ci-read.sh` default; the [sentry guide](../../../plugin/skills/formation/references/watches.md)
   and [probe](../../../plugin/skills/formation/scripts/ci-read.sh) own the current behavior.
 - In a squad, the sergeant handles mechanical base-branch CI repairs; failures needing
   diagnosis or a change to an assertion or guard go to the lieutenant. A red pull request
   stays with its owning delivery run. The [authority table](1_overview.md#authority) and
-  [sergeant guide](../../../plugin/skills/formation/references/role-sergeant.md) own these
+  [sergeant guide](../../../plugin/skills/formation/references/sergeant.md) own these
   boundaries.
 - The chief runs at high effort. `start_session` clamps a child's effort to its parent's, so
   a chief at medium starts every captain at medium (observed twice on the second squad day).
@@ -212,7 +212,7 @@ cuts it), `security`.
   files still holds.
 - **Its answer is advice.** An answer approves nothing by itself. A settlement is the approval
   only when it is an assigned decision under a checked grant, and it names that grant. The
-  role grants no authority of its own; its [steps](../../../plugin/skills/formation/references/role-specialist.md#you-settle)
+  role grants no authority of its own; its [steps](../../../plugin/skills/formation/references/major.md)
   are in the role file. A Sonnet specialist may advise an Opus captain because it is not in
   the reporting line: nothing the captain sends upward passes through it.
 - **Nobody waits on it.** Asks queue behind its current one. An asker says what it does

@@ -10,7 +10,7 @@ doc_role: design
 type: design
 summary: Which card lines the room stores and which it reads live, roster version 3 and the card record in one schema step, `card set` and `card show`, who may write a card, and how a session on each provider gets its card from one typed line.
 tags: [seat-card]
-paths: ["crates/formation-core/src/app/card/**", "crates/formation/src/command/card/**", "crates/formation-store/src/driver/sqlite/schema/card.rs", "crates/formation-store/src/contract/roster.rs", "crates/formation-store/src/repository/roster.rs", "crates/formation-core/src/app/roster/**", "plugin/skills/formation/assets/seat-card.md"]
+paths: ["crates/formation-core/src/app/card/**", "crates/formation/src/command/card/**", "crates/formation-store/src/driver/sqlite/schema/card.rs", "crates/formation-store/src/contract/roster.rs", "crates/formation-store/src/repository/roster.rs", "crates/formation-core/src/app/roster/**"]
 related_features: [role-reference, roster, delegated-authority, rule-catalog, seat-home, seat-folder, admiral-seat, shift-messaging]
 related_artifacts: []
 ---
@@ -25,7 +25,7 @@ The roster change in [§2](#2-the-roster-and-the-record) comes from the other dr
 
 ## 1. What a card is made of
 
-The printed card keeps the structure of [the seat card](../../../plugin/skills/formation/assets/seat-card.md). Each line has one source.
+The printed card keeps the structure of [the seat card](../../../plugin/skills/formation/references/seat.md#first-turn). Each line has one source.
 
 ```markdown
 You are `0-advisor-2`, advisor of `constellation` in formation `g-15`.

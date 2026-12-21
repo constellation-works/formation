@@ -10,7 +10,7 @@
 # capability, so it covers the owner's agent-readable task kinds only. It never asks
 # for the Operator-only runtime and host kinds (run_failed, run_stuck, claim_stale,
 # host_unhealthy) or the Operator-only delivery kind (delivery_stale_base); those are read
-# on an authorized path (references/role-sentry.md#coverage).
+# on an authorized path (references/watches.md#what-the-probes-do-not-see).
 # A CI-only outage can prefix a nonempty result with a watch partial-read line.
 # Exit 0 with no output means nothing needs attention. A non-zero exit with one line
 # on stderr means the probe could not provide a trustworthy result.

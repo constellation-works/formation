@@ -29,7 +29,7 @@ This is a proposal. The operator approved the capability and asked for the desig
 
 ## 1. Motivation
 
-A chief accepts work in chat and hands it on. Whether anyone looks again depends on the chief remembering, or on a line in its shift record and a wake about every two hours ([role: chief](../../../../plugin/skills/formation/references/role-chief.md#duties)). Nothing lists what was promised, and nothing notices a promise that nobody looked at.
+A chief accepts work in chat and hands it on. Whether anyone looks again depends on the chief remembering, or on a line in its shift record and a wake about every two hours ([role: chief](../../../../plugin/skills/formation/references/colonel.md)). Nothing lists what was promised, and nothing notices a promise that nobody looked at.
 
 | Observed | What was missing |
 | --- | --- |
