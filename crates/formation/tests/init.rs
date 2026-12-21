@@ -718,13 +718,12 @@ fn init_suggests_a_removal_command_only_for_a_valid_plugin_id() {
         set_mode(&config, 0o664);
 
         let run = |format: &str| {
-            let output = root
-                .command(env!("CARGO_BIN_EXE_formation"))
+            let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+            command
                 .arg("init")
                 .env("CLAUDE_CONFIG_DIR", &claude)
-                .env("FORMATION_FORMAT", format)
-                .output()
-                .unwrap();
+                .env("FORMATION_FORMAT", format);
+            let output = SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(10));
             assert!(output.status.success(), "{id:?}: {output:?}");
             String::from_utf8(output.stdout).unwrap()
         };
