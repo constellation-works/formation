@@ -6532,24 +6532,6 @@ fn group_apply_refuses_reusing_commander_from_previously_retained_parent() {
 
 #[test]
 fn fresh_groups_close_with_cli_evidence_and_preserve_the_archive() {
-    fn close_args<'a>(id: &'a str, incomplete: Option<&'a str>) -> Vec<&'a str> {
-        let mut args = vec![
-            "group",
-            "close",
-            "g-23",
-            "--revision",
-            "2",
-            "--inventory",
-            id,
-            "--confirm",
-            "--json",
-        ];
-        if let Some(reason) = incomplete {
-            args.extend(["--incomplete", reason]);
-        }
-        args
-    }
-
     for incomplete in [None, Some("Follow up on missing duty and reports")] {
         let home = Home::new();
         home.write_duty(b"[duty.global]\n[duty.lieutenant]\nclosing=\"Verify results\"\n");
@@ -6730,9 +6712,7 @@ fn fresh_groups_close_with_cli_evidence_and_preserve_the_archive() {
         let id = human_inventory.as_str();
         let output = home.run_as(Some(OPENING), &close_args(id, incomplete), b"");
         assert!(!output.status.success(), "{output:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("trusted close fence configuration")
-        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains("closer_confirmation"));
         let archived =
             close_with_port(&home, id, incomplete, "external-owner", true, i64::MAX).unwrap();
         let kind = if incomplete.is_some() {
@@ -7036,7 +7016,7 @@ fn group_close_checks_authority_leases_and_durable_evidence_before_a_retryable_a
     support::write_executable(&caller_bin.join("formation-close-fence"), forged.as_bytes());
     let output = home.run_as(Some(OPENING), &close, b"");
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("trusted close fence configuration"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("closer_confirmation"));
     // Relocating the Formation executable beside a caller-owned verifier cannot
     // change the system authority path either.
     let relocated = caller_bin.join("formation");
@@ -7046,7 +7026,7 @@ fn group_close_checks_authority_leases_and_durable_evidence_before_a_retryable_a
     command.args(["--cli-version", "2"]).args(&close);
     let output = support::output_with_input(&mut command, home.root.path(), b"");
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("trusted close fence configuration"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("closer_confirmation"));
     for (owner, active, valid_until) in [
         ("external-owner", true, 1),
         ("external-owner", false, i64::MAX),
@@ -7102,6 +7082,24 @@ fn group_close_checks_authority_leases_and_durable_evidence_before_a_retryable_a
         b"late edit",
         "group_handoff_refused",
     );
+}
+
+fn close_args<'a>(id: &'a str, incomplete: Option<&'a str>) -> Vec<&'a str> {
+    let mut args = vec![
+        "group",
+        "close",
+        "g-23",
+        "--revision",
+        "2",
+        "--inventory",
+        id,
+        "--confirm",
+        "--json",
+    ];
+    if let Some(reason) = incomplete {
+        args.extend(["--incomplete", reason]);
+    }
+    args
 }
 
 fn write_report(
@@ -7458,6 +7456,167 @@ fn verified_group_close_reports_pending_mode_handoffs_as_gaps() {
     assert_eq!(home.show("g-23")["status"], "suspended");
 }
 
+/// The whole path on a host without a fence checker: open, suspend, close on the closer's word,
+/// and open a successor that reads the handoff.
+#[test]
+fn a_group_closes_on_the_closers_confirmation_and_hands_off_to_its_successor() {
+    let home = Home::new();
+    home.write_duty(b"[duty.global]\n");
+    let plan = edited(|plan| {
+        plan["units"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|unit| matches!(unit["id"].as_str(), Some("hq" | "orbit")));
+    });
+    home.open("confirmed-close", &plan);
+    home.join("0-colonel", OPENING);
+    home.join("orbit-lt", LIEUTENANT);
+    write_report(&home, "orbit", LIEUTENANT, "0", None);
+    write_summary(&home, "0", &["orbit=1"]);
+    let suspend = [
+        "group",
+        "update",
+        "g-23",
+        "--suspend",
+        "--revision",
+        "1",
+        "--json",
+    ];
+    home.ok(&suspend, b"");
+
+    let path = home.root.path().join("inventory.json");
+    let save_args = [
+        "group",
+        "close",
+        "g-23",
+        "--revision",
+        "2",
+        "--inventory-file",
+        path.to_str().unwrap(),
+        "--json",
+    ];
+    let inventory = |confirmation: Value| {
+        json!({
+            "reconciled": true, "active_writers": [], "evidence": [], "outstanding": [],
+            "closer_confirmation": confirmation,
+        })
+    };
+    let confirmed = json!({"revision": 2, "no_outside_writers": true});
+    for wrong in [
+        json!({"revision": 1, "no_outside_writers": true}),
+        json!({"revision": 2, "no_outside_writers": false}),
+    ] {
+        std::fs::write(&path, inventory(wrong).to_string()).unwrap();
+        home.refused_as(Some(OPENING), &save_args, b"", "group_close_refused");
+    }
+    let save = |document: &Value| {
+        std::fs::write(&path, document.to_string()).unwrap();
+        let saved = home.ok_as(Some(OPENING), &save_args, b"");
+        saved["artifact_id"].as_str().unwrap().to_owned()
+    };
+    let refused = |key: &str, message: &str| {
+        let output = home.run_as(Some(OPENING), &close_args(key, None), b"");
+        assert!(!output.status.success(), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "group_close_refused");
+        assert!(
+            error["error"].as_str().unwrap().contains(message),
+            "{error}"
+        );
+        assert_eq!(home.show("g-23")["status"], "suspended");
+    };
+    refused(
+        &save(&inventory(Value::Null)),
+        r#""closer_confirmation": {"revision": 2, "no_outside_writers": true}"#,
+    );
+    let mut busy = inventory(confirmed.clone());
+    busy["active_writers"] = json!(["task-1"]);
+    let writer = save_close_fixture(&home, "busy", OPENING, 2, busy.to_string().as_bytes());
+    refused(
+        writer["artifact_id"].as_str().unwrap(),
+        "writers remain active",
+    );
+    let document = inventory(confirmed);
+    let other = save_close_fixture(
+        &home,
+        "other",
+        LIEUTENANT,
+        2,
+        document.to_string().as_bytes(),
+    );
+    refused(
+        other["artifact_id"].as_str().unwrap(),
+        "saved by the closing seat",
+    );
+
+    let key = save(&document);
+    // An installed checker decides, whatever the closer confirmed.
+    for (installed, message) in [
+        ("trusted", "admission_fence"),
+        ("untrusted", "untrusted checker"),
+    ] {
+        let port = json!({
+            "inventory": key, "incomplete": null, "owner": "external-owner",
+            "observation": {}, "installed": installed,
+        });
+        let error = run_close_port(&home, port).unwrap_err();
+        assert!(
+            error["message"].as_str().unwrap().contains(message),
+            "{error}"
+        );
+    }
+    let mut both = document.clone();
+    both["admission_fence"] = json!({"id": "close-fence", "owner": "external-owner"});
+    let both = save(&both);
+    let failing = json!({
+        "inventory": both, "incomplete": null, "owner": "external-owner",
+        "observation": {}, "installed": "failing",
+    });
+    let error = run_close_port(&home, failing).unwrap_err();
+    assert_eq!(error["message"], "checker failed", "{error}");
+    close_with_port(&home, &both, None, "external-owner", false, i64::MAX).unwrap_err();
+    assert_eq!(home.show("g-23")["status"], "suspended");
+
+    let archived = home.ok_as(Some(OPENING), &close_args(&key, None), b"");
+    assert_eq!(archived["revision"], 3);
+    let shown = home.show("g-23");
+    let reason = shown["close_reason"].as_str().unwrap();
+    assert_eq!(archived["closure"]["reason"], reason);
+    let stated = reason
+        .strip_prefix("verified close. Stated by 0-colonel at ")
+        .unwrap_or_else(|| panic!("{reason}"));
+    let (at, rest) = stated.split_once(' ').unwrap();
+    assert!(at.ends_with('Z') && at.contains('T'), "{reason}");
+    assert_eq!(
+        rest,
+        "for revision 2: no outside writer still works for this group. \
+         This is the closer's statement, not a verified observation"
+    );
+    assert_eq!(
+        home.ok_as(Some(OPENING), &close_args(&key, None), b""),
+        archived
+    );
+
+    let mut open = home.command(None);
+    open.args(["--cli-version", "2", "group", "add", "--attempt", "next"])
+        .args(["--scribe-id", "g-24", "--from", "g-23", "--json"]);
+    let opened = support::on_terminal_with_input(open, home.root.path(), &plan);
+    assert!(opened.status.success(), "{}", opened.stderr);
+    let opened: Value = serde_json::from_str(&opened.stdout).unwrap();
+    assert_eq!(
+        opened["predecessor"],
+        json!({"group": "g-23", "revision": 3, "handoff_available": true})
+    );
+    home.ok_as(
+        Some("successor-session"),
+        &["mail", "join", "orbit-lt", "--group", "g-24", "--json"],
+        b"",
+    );
+    let read = ["group", "handoff", "g-23", "--unit", "orbit", "--json"];
+    let handoff = home.ok_as(Some("successor-session"), &read, b"");
+    assert_eq!(handoff["drafts"][0]["body"], "Scoped platoon results");
+}
+
 // A system-wide installation requires root. Run the public core command through its
 // host port in a fixture subprocess so the test never alters process env or /etc.
 fn close_with_port(
@@ -7472,12 +7631,18 @@ fn close_with_port(
         "id": "close-fence", "owner": "external-owner", "group": "g-23",
         "revision": 2, "active": active, "valid_until": valid_until, "active_writers": []
     });
+    run_close_port(
+        home,
+        json!({
+            "inventory": inventory, "incomplete": incomplete, "owner": owner,
+            "observation": observation, "installed": "trusted",
+        }),
+    )
+}
+
+fn run_close_port(home: &Home, mut input: Value) -> Result<Value, Value> {
     let result_path = home.root.path().join("close-port-result.json");
-    let input = json!({
-        "result_path": result_path,
-        "inventory": inventory, "incomplete": incomplete, "owner": owner,
-        "observation": observation,
-    });
+    input["result_path"] = json!(result_path);
     let test_binary = std::env::current_exe().unwrap();
     let mut command = home.command_for(&test_binary, Some(OPENING));
     command
@@ -7503,14 +7668,33 @@ fn close_with_port(
 fn close_port_fixture_entry() {
     use formation_core::app::roster::{self, CloseRequest, Command, FencePort, Outcome};
 
-    struct ObservedPort(String, Vec<u8>);
+    struct ObservedPort(String, Vec<u8>, String);
 
     impl FencePort for ObservedPort {
+        fn installed(&self) -> Result<bool, formation_core::Error> {
+            match self.2.as_str() {
+                "absent" => Ok(false),
+                "untrusted" => Err(formation_core::Error::new(
+                    formation_core::Kind::Refused,
+                    "group_close_refused",
+                    std::io::Error::other("untrusted checker"),
+                )),
+                _ => Ok(true),
+            }
+        }
+
         fn observe(
             &self,
             args: &[String],
             _: std::time::Duration,
         ) -> Result<(String, Vec<u8>), formation_core::Error> {
+            if self.2 == "failing" {
+                return Err(formation_core::Error::new(
+                    formation_core::Kind::Refused,
+                    "group_close_refused",
+                    std::io::Error::other("checker failed"),
+                ));
+            }
             assert_eq!(
                 args,
                 [
@@ -7537,6 +7721,7 @@ fn close_port_fixture_entry() {
         host: Box::new(ObservedPort(
             fixture["owner"].as_str().unwrap().into(),
             serde_json::to_vec(&fixture["observation"]).unwrap(),
+            fixture["installed"].as_str().unwrap().into(),
         )),
     });
     let env = formation_core::Env::from_process().with_cli_v2(true);

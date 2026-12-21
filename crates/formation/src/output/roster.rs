@@ -228,10 +228,11 @@ fn group_close_output(close: &ClosedGroup, mode: Mode) -> ExitCode {
     }
     super::common::stdout_result(writeln!(
         io::stdout().lock(),
-        "group {} closed at revision {} ({})",
+        "group {} closed at revision {} ({}): {}",
         close.group,
         close.revision,
         close.closure.kind.as_str(),
+        super::common::text::display_line(close.closure.reason.as_deref().unwrap_or("no reason")),
     ))
 }
 
