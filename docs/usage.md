@@ -640,6 +640,14 @@ When using `--as`, supply an exact joined seat name such as `0-chief`; there is 
 - **Partial attention reads:** When just Orbit's CI source is unavailable, a read with usable items delivers them alongside an incomplete CI notice. `watch list` shows `partial` and `watch check` includes a JSON `warning`. Unseen fingerprints stay remembered until complete reads confirm absence. The separate CI watch keeps polling independently.
 - **Closed room:** `formation watch add`, `pause`, `resume`, `remove`, `stop`, `run` and `wait` refuse with `room_closed`. `watch list` and `watch check` remain available.
 
+### Version 2 groups
+
+The same watch commands work on a version 2 group, selected by the joined session's seat or with `--group <name>` (for example `formation watch list --group <name>`). The watch set, the reader lease and the remembered fingerprints live in the group's records in `formation.sqlite3`, so nothing is shared between groups and no room directory appears. A session from another group, an unbound session and a replaced session are refused before any command runs.
+
+- **A watch for the general:** The operator is `general`, not `admiral`. Only the active seat holding the colonel's rank in the applied roster may add or replace a watch addressed to `general` (`formation watch add --to general`): without an applied roster it refuses with `no_roster`, and any other joined seat refuses with `general_via_colonel` and should open a request with `formation request open` instead. The check runs again at each delivery. `--to admiral` refuses with `reserved_seat`, because `admiral` is not a seat in a version 2 group.
+- **One occupant per reader:** A reader, standby or wait belongs to the one session occupying its seat. When that seat is handed to another session or retired, the reader, standby or wait ends with `unauthorized_session` and delivers nothing more; the new occupant starts its own reader.
+- **Closed group:** Closing the group ends its reader and standbys normally. The closed group takes no new watches, and its watch mutations refuse with `group_state`.
+
 ## Hooks
 
 Hooks deliver mail into each chat on your next message and, where supported, while an agent is idle. `formation init` installs them, and they do nothing in a chat that has not joined a room or group. Hooks resolve indexed host-session routes from `formation.sqlite3` (verifying the seat binding, occupant generation, and open group lifecycle on each step) and read legacy `sessions/<session>` pointer files only for verified pre-cutover legacy rooms; stale or ambiguous routes never deliver.
