@@ -76,8 +76,9 @@ gh run list -R "$repo" --branch "$base" --limit 40 \
 # the fingerprint.
 # A conflict with the base is listed at once: nothing clears it by waiting. `mergeable`
 # is UNKNOWN while the forge is still computing it, and that is not a conflict. A rollup
-# entry with no usable name/context label fails the read; lines are collected before
-# printing so a failed read emits no partial output.
+# entry with no usable name/context label fails the read, and the error names only the pull
+# request, since the entry is forge text; lines are collected before printing so a failed
+# read emits no partial output.
 gh pr list -R "$repo" --state open --limit 100 \
   --json number,headRefOid,baseRefName,mergeable,statusCheckRollup |
   jq -r --arg repo "$repo" --argjson grace_seconds "$grace_seconds" '
@@ -94,12 +95,12 @@ gh pr list -R "$repo" --state open --limit 100 \
       if ($preferred | usable_label) then $preferred
       elif ($fallback | usable_label) then $fallback
       else "" end;
-    def check_identity:
+    def check_identity($pr):
       (.__typename // "" | if . == "" then null else . end) as $typename
       | (if $typename == "StatusContext" then first_label(.context; .name)
          else first_label(.name; .context) end) as $raw
       | if ($raw | usable_label | not) then
-          error("PR check rollup entry has no usable label (missing both name and context): \(.)")
+          error("PR check rollup entry has no usable label (missing both name and context) on PR #\($pr)")
         else
           (if $typename == "StatusContext" then "StatusContext"
            elif $typename == "CheckRun" then "CheckRun"
@@ -113,9 +114,10 @@ gh pr list -R "$repo" --state open --limit 100 \
               raw: $raw }
         end;
     [ .[]
-    | { n: .number, h: .headRefOid[0:9], b: (.baseRefName | clean), m: .mergeable,
+    | .number as $pr
+    | { n: $pr, h: .headRefOid[0:9], b: (.baseRefName | clean), m: .mergeable,
         f: ([ .statusCheckRollup[]?
-             | check_identity as $id
+             | check_identity($pr) as $id
              | { kind: $id.kind, workflow: $id.workflow, origin: $id.origin, raw: $id.raw,
                  check: ($id.raw | clean),
                  result: (.conclusion // .state),
