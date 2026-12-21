@@ -27,43 +27,42 @@ pub(crate) struct Cli {
     pub(crate) command: Command,
 }
 
-/// The root command: the derived commands plus the kit's `completions <shell>`.
-pub(crate) fn root() -> clap::Command {
-    let command = Cli::command().subcommand(cw_cli::completion::command());
-    let mut help_command = command.clone();
-    help_command.build();
-    let template = root_help_template(&help_command);
-    command.help_template(template)
-}
-
-/// The root command adjusted for the selected CLI contract version.
+/// The derived commands and kit completions, with help for the selected CLI contract version.
 ///
 /// Under `--cli-version 1` (the default), `roster` keeps its legacy room verbs (`check`, `show`,
 /// `apply`, `list`, `close`) and legacy help output. Under `--cli-version 2`, `roster` surfaces
 /// the individual-seat verbs (`add`, `list`, `show`, `update`, `retire`) and their flags while
 /// keeping legacy verbs parseable so dispatch refuses them with `unsupported_cli_version_action`.
 pub(crate) fn root_for(version: CliVersion) -> clap::Command {
-    let command = root();
-    if version != CliVersion::V2 {
-        return command;
+    let mut command = Cli::command().subcommand(cw_cli::completion::command());
+    if version == CliVersion::V2 {
+        command = command
+            .mut_subcommand("card", |sub| sub.hide(true))
+            .mut_subcommand("group", |sub| {
+                sub.about("Manage shifts and their staffing plans")
+            })
+            .mut_subcommand("roster", configure_roster_v2);
     }
-    command.mut_subcommand("roster", configure_roster_v2)
+    let mut help_command = command.clone();
+    help_command.build();
+    command.help_template(root_help_template(&help_command))
 }
 
 fn configure_roster_v2(command: clap::Command) -> clap::Command {
     command
-        .about("Manage individual seats and live briefs in a versioned group")
+        .about("Manage individual seats and their live briefs within a group")
         .mut_subcommand("add", |sub| sub.hide(false).display_order(1))
         .mut_subcommand("list", |sub| {
             sub.display_order(2)
-                .about("List individual seats in a group, or across groups with --all-groups")
+                .about("List individual seats across groups or within one group")
                 .after_help(
-                    "Lists individual seats stored in formation.sqlite3. Defaults to including \
-                     both active and retired seats; offline seats remain active.\n\n\
+                    "Lists active and retired seats. Offline seats remain active. From a terminal \
+                     without an agent session, the default is all groups unless a group is \
+                     selected. Pass --group to choose one group.\n\n\
                      Examples:\n  \
                      formation --cli-version 2 roster list --rank lieutenant --active true \
                      --group g-23\n  \
-                     formation --cli-version 2 roster list --all-groups --json",
+                     formation --cli-version 2 roster list --active false --json",
                 )
                 .mut_arg("status", |arg| arg.hide(true))
                 .mut_arg("rank", |arg| arg.hide(false))
@@ -100,6 +99,7 @@ fn configure_roster_v2(command: clap::Command) -> clap::Command {
 /// drift from `Command` or attach a summary to the wrong command by position.
 fn root_help_template(command: &clap::Command) -> String {
     const SECTIONS: [(&str, &[&str]); 4] = [
+        ("Setup and help", &["init", "update", "completions", "help"]),
         (
             "Shift",
             &[
@@ -108,35 +108,30 @@ fn root_help_template(command: &clap::Command) -> String {
         ),
         ("Communication", &["mail", "watch", "hook"]),
         ("Authority", &["grant", "house", "rule", "request"]),
-        ("Setup and help", &["init", "update", "completions", "help"]),
     ];
 
-    let commands: Vec<_> = command
-        .get_subcommands()
-        .filter(|subcommand| !subcommand.is_hide_set())
-        .collect();
-    let section_count = SECTIONS.iter().map(|(_, names)| names.len()).sum::<usize>();
-    assert_eq!(
-        section_count,
-        commands.len(),
-        "root help sections must include every visible command"
-    );
-    let name_width = commands
-        .iter()
+    let visible_commands = || {
+        command
+            .get_subcommands()
+            .filter(|subcommand| !subcommand.is_hide_set())
+    };
+    let name_width = visible_commands()
         .map(|subcommand| subcommand.get_name().len())
         .max()
         .unwrap_or_default();
+    let mut listed = 0;
     let sections = SECTIONS
         .iter()
         .map(|(heading, names)| {
             let mut section = format!("{heading}:");
             for name in *names {
-                let subcommand = commands
-                    .iter()
-                    .find(|subcommand| subcommand.get_name() == *name)
-                    .unwrap_or_else(|| {
-                        panic!("root help section {heading} names unknown command {name}")
-                    });
+                let subcommand = command.find_subcommand(name).unwrap_or_else(|| {
+                    panic!("root help section {heading} names unknown command {name}")
+                });
+                if subcommand.is_hide_set() {
+                    continue;
+                }
+                listed += 1;
                 let about = subcommand.get_about().map(|about| about.to_string());
                 let about = about.unwrap_or_else(|| {
                     panic!("root help command {name} has no clap about description")
@@ -153,7 +148,8 @@ fn root_help_template(command: &clap::Command) -> String {
             section
         })
         .collect::<Vec<_>>();
-    for subcommand in &commands {
+    assert_eq!(listed, visible_commands().count());
+    for subcommand in visible_commands() {
         assert!(
             SECTIONS
                 .iter()
@@ -169,9 +165,9 @@ fn root_help_template(command: &clap::Command) -> String {
     )
 }
 
-/// The root command a completion script is generated from: [`root`] without `--version`. The kit
+/// The default root command without `--version`, used to generate completions. The kit
 /// copies the visible arguments onto a bare command, and clap's debug assertions reject a copied
 /// version action there, so the script leaves `-V` out.
 pub(crate) fn completion_root() -> clap::Command {
-    root().disable_version_flag(true)
+    root_for(CliVersion::V1).disable_version_flag(true)
 }

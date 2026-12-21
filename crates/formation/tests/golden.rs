@@ -80,6 +80,7 @@ fn help_and_roster_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     let captures: Vec<(&str, String)> = [
         ("help/root.txt", vec!["--help"]),
+        ("help/root-v2.txt", vec!["--cli-version", "2", "--help"]),
         ("help/init.txt", vec!["init", "--help"]),
         ("help/update.txt", vec!["update", "--help"]),
         ("help/status.txt", vec!["status", "--help"]),
@@ -101,6 +102,10 @@ fn help_and_roster_output() {
         ("help/card-set.txt", vec!["card", "set", "--help"]),
         ("help/card-show.txt", vec!["card", "show", "--help"]),
         ("help/group.txt", vec!["group", "--help"]),
+        (
+            "help/group-v2.txt",
+            vec!["--cli-version", "2", "group", "--help"],
+        ),
         ("help/group-add.txt", vec!["group", "add", "--help"]),
         ("help/group-list.txt", vec!["group", "list", "--help"]),
         ("help/group-show.txt", vec!["group", "show", "--help"]),
@@ -132,6 +137,10 @@ fn help_and_roster_output() {
         ("help/roster-apply.txt", vec!["roster", "apply", "--help"]),
         ("help/roster-show.txt", vec!["roster", "show", "--help"]),
         ("help/roster-list.txt", vec!["roster", "list", "--help"]),
+        (
+            "help/roster-list-v2.txt",
+            vec!["--cli-version", "2", "roster", "list", "--help"],
+        ),
         ("help/roster-close.txt", vec!["roster", "close", "--help"]),
         ("help/unit.txt", vec!["unit", "--help"]),
         ("help/unit-update.txt", vec!["unit", "update", "--help"]),
@@ -778,6 +787,10 @@ fn root_help_aliases_and_usage_errors() {
 /// overlapping `--help` outputs are not launched again (STD-04 §R31).
 fn root_help_matches_subcommands(captures: &[(&str, String)]) {
     const COMMANDS: [&str; 19] = [
+        "init",
+        "update",
+        "completions",
+        "help",
         "group",
         "status",
         "roster",
@@ -793,10 +806,6 @@ fn root_help_matches_subcommands(captures: &[(&str, String)]) {
         "house",
         "rule",
         "request",
-        "init",
-        "update",
-        "completions",
-        "help",
     ];
     let body = capture(captures, "help/root.txt")
         .split("Options:")

@@ -199,7 +199,7 @@ pub struct SeatListEntry {
 /// Result of v2 `roster list`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SeatListing {
-    /// Selected group ID, or `None` when `--all-groups` was used.
+    /// Selected group ID, or `None` for a listing across all groups.
     pub group: Option<String>,
     /// Whether this listing spans all versioned groups in `formation.sqlite3`.
     pub all_groups: bool,
@@ -609,16 +609,21 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: SeatListFilter) -> Result<SeatListing,
     }
 
     let now = (ctx.clock)().unix_timestamp();
-    if filter.all_groups {
-        let session = composition::known_session(ctx.env)?;
-        if session.is_some() || !ctx.env.is_terminal() {
-            return Err(Failure::Refused(
-                "terminal_required",
-                "--all-groups is only available from a terminal without an agent session"
-                    .to_owned(),
-            )
-            .into());
-        }
+    let all_groups =
+        if filter.all_groups || (ctx.env.is_terminal() && !ctx.env.has_configured_target()) {
+            let session = composition::known_session(ctx.env)?;
+            session.is_none() && ctx.env.is_terminal()
+        } else {
+            false
+        };
+    if filter.all_groups && !all_groups {
+        return Err(Failure::Refused(
+            "terminal_required",
+            "--all-groups is only available from a terminal without an agent session".to_owned(),
+        )
+        .into());
+    }
+    if all_groups {
         let Some(store) = composition::open_existing_home_store(ctx.env)? else {
             return Ok(SeatListing {
                 group: None,

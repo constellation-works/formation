@@ -382,44 +382,65 @@ fn repeated_ranks_filters_exact_lookup_offline_vs_retired_and_all_groups() {
     let err: Value = serde_json::from_str(&sess_tty_out.stderr).unwrap();
     assert_eq!(err["code"], "terminal_required");
 
-    // From a real terminal with no agent session, `--all-groups` spans both `g-23` and `g-24`.
-    let mut term_cmd = home.command(None);
-    term_cmd.args([
-        "--cli-version",
-        "2",
-        "roster",
-        "list",
-        "--all-groups",
-        "--rank",
-        "sergeant",
-        "--json",
-    ]);
-    let term_out = support::on_terminal(term_cmd);
-    assert!(term_out.status.success(), "{}", term_out.stderr);
-    assert!(term_out.stderr.is_empty(), "{}", term_out.stderr);
-    let cross: Value = serde_json::from_str(&term_out.stdout).unwrap();
-    assert_eq!(cross["all_groups"], true);
-    let cross_pairs: Vec<(&str, &str)> = cross["seats"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| {
-            (
-                row["group"].as_str().unwrap(),
-                row["seat"].as_str().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        cross_pairs,
-        vec![
-            ("g-23", "formation-sgt-1"),
-            ("g-23", "orbit-sgt-1"),
-            ("g-23", "orbit-sgt-2"),
-            ("g-24", "formation-sgt-1"),
-            ("g-24", "orbit-sgt-1"),
-        ]
-    );
+    // Default to both groups for an operator, with the old flag still accepted.
+    let active_sergeants = [
+        ("g-23", "formation-sgt-1"),
+        ("g-23", "orbit-sgt-1"),
+        ("g-24", "formation-sgt-1"),
+        ("g-24", "orbit-sgt-1"),
+    ];
+    let mut all_sergeants = active_sergeants.to_vec();
+    all_sergeants.insert(2, ("g-23", "orbit-sgt-2"));
+    for (options, group, expected) in [
+        (&[][..], Value::Null, all_sergeants.as_slice()),
+        (&["--all-groups"][..], Value::Null, &all_sergeants),
+        (&["--active", "true"][..], Value::Null, &active_sergeants),
+        (
+            &["--active", "false"][..],
+            Value::Null,
+            &[("g-23", "orbit-sgt-2")],
+        ),
+        (
+            &["--group", "g-24"][..],
+            json!("g-24"),
+            &active_sergeants[2..],
+        ),
+    ] {
+        let mut command = home.command(None);
+        command
+            .args([
+                "--cli-version",
+                "2",
+                "roster",
+                "list",
+                "--rank",
+                "sergeant",
+                "--json",
+            ])
+            .args(options);
+        let output = support::on_terminal(command);
+        assert!(output.status.success(), "{options:?}: {}", output.stderr);
+        assert!(output.stderr.is_empty(), "{}", output.stderr);
+        let listing: Value = serde_json::from_str(&output.stdout).unwrap();
+        assert_eq!(listing["all_groups"], group.is_null());
+        assert_eq!(listing["group"], group);
+        let pairs: Vec<_> = listing["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row["group"].as_str().unwrap(),
+                    row["seat"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(pairs, expected, "{options:?}");
+    }
+
+    let session_listing = home.ok_v2(Some("sess-orbit-lt"), &["roster", "list", "--json"], b"");
+    assert_eq!(session_listing["all_groups"], false);
+    assert_eq!(session_listing["group"], "g-23");
 
     // Conflicting selectors are refused before opening storage (exit 2).
     for args in [
