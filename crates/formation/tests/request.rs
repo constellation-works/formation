@@ -9,6 +9,8 @@
     reason = "a test runs the built binary; production code may not"
 )]
 
+#[path = "support/bare_group.rs"]
+mod bare_group;
 #[allow(dead_code, reason = "this crate needs only the terminal helper")]
 mod support;
 
@@ -315,6 +317,7 @@ impl V2Group {
     }
 
     fn join(&self, group: &str, seat: &str, session: &str) {
+        bare_group::open(&self.home, group);
         let mut cmd = self.command();
         cmd.env("CODEX_THREAD_ID", session).args([
             "--cli-version",

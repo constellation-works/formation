@@ -117,6 +117,26 @@ fn centralized_target_resolution_covers_explicit_env_session_and_sole_terminal()
     assert_eq!(snapshot(&home), before);
 }
 
+fn open_group(home: &Path, id: &str) -> GroupId {
+    let group = GroupId::try_new(id).unwrap();
+    let attempt = OpeningAttempt::try_new(format!("att-{id}")).unwrap();
+    let _ = HomeStore::create(home)
+        .unwrap()
+        .open_group(&OpenGroup {
+            format_version: GROUP_FORMAT_VERSION,
+            opening_attempt: &attempt,
+            identity: GroupIdentityRequest::Local(Some(&group)),
+            title: None,
+            actor: Some("chief"),
+            reason: "composition test",
+            at: 100,
+            affected_ids: &[],
+            evidence_refs: &[],
+        })
+        .unwrap();
+    group
+}
+
 #[test]
 fn home_join_and_hook_coexistence_rejects_conflicts_and_ambiguity() {
     let root = cw_testkit::TempRoot::new("FORMATION").unwrap();
@@ -156,6 +176,7 @@ fn home_join_and_hook_coexistence_rejects_conflicts_and_ambiguity() {
         "legacy_room_conversion_refused"
     );
 
+    let g_v2 = open_group(&home, "g-v2");
     let collide_sess_env = test_env(
         &home,
         Some("g-v2"),
@@ -189,22 +210,6 @@ fn home_join_and_hook_coexistence_rejects_conflicts_and_ambiguity() {
     };
     assert_eq!(home_join.group.as_str(), "g-v2");
     let v2_sess = SessionId::try_new("v2-sess").unwrap();
-    let g_v2 = GroupId::try_new("g-v2").unwrap();
-    let attempt = OpeningAttempt::try_new("att-comp-v2").unwrap();
-    home_join
-        .home
-        .open_group(&OpenGroup {
-            format_version: GROUP_FORMAT_VERSION,
-            opening_attempt: &attempt,
-            identity: GroupIdentityRequest::Local(Some(&g_v2)),
-            title: None,
-            actor: Some("chief"),
-            reason: "composition test",
-            at: 100,
-            affected_ids: &[],
-            evidence_refs: &[],
-        })
-        .unwrap();
     home_join
         .home
         .write_group(&g_v2, |tx| {
@@ -302,34 +307,14 @@ fn terminal_v2_join_refusal_hints_name_a_group_id_not_a_path() {
     assert_eq!(err.code(), "room_required");
     assert!(
         err.to_string()
-            .contains("no group is active; pass --group <group-id> to create one"),
+            .contains("no group is active; open one with `formation --cli-version 2 group add`"),
         "{err}"
     );
     assert!(!err.to_string().contains("NAME|PATH"), "{err}");
 
     // Two active groups: the refusal names both and still hints a group ID, not a path.
-    for (group, attempt) in [("g-one", "att-comp-one"), ("g-two", "att-comp-two")] {
-        let explicit_env = test_env(&home, Some(group), None, None, None, false, true);
-        let joined = compose_join(&explicit_env, "chief").unwrap();
-        let JoinContext::Home(home_join) = joined else {
-            panic!("expected HomeJoinContext under cli_v2");
-        };
-        let group_id = GroupId::try_new(group).unwrap();
-        let attempt = OpeningAttempt::try_new(attempt).unwrap();
-        home_join
-            .home
-            .open_group(&OpenGroup {
-                format_version: GROUP_FORMAT_VERSION,
-                opening_attempt: &attempt,
-                identity: GroupIdentityRequest::Local(Some(&group_id)),
-                title: None,
-                actor: Some("chief"),
-                reason: "composition test",
-                at: 100,
-                affected_ids: &[],
-                evidence_refs: &[],
-            })
-            .unwrap();
+    for group in ["g-one", "g-two"] {
+        let _ = open_group(&home, group);
     }
     let err = compose_join(&terminal_env, "worker").err().unwrap();
     assert_eq!(err.code(), "room_required");

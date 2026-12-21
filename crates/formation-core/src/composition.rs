@@ -347,6 +347,12 @@ enum ComposeError {
     #[error("conflicting session route: {0}")]
     SessionRouteConflict(String),
     #[error(
+        "group `{0}` does not exist and `mail join` does not create one; check the ID with \
+         `formation --cli-version 2 group list`, or open the group with \
+         `formation --cli-version 2 group add`"
+    )]
+    JoinGroupNotFound(String),
+    #[error(
         "ambiguous session route: session is bound in both formation.sqlite3 and a legacy room"
     )]
     AmbiguousSessionRoute,
@@ -393,6 +399,7 @@ impl From<ComposeError> for Error {
             }
             ComposeError::HomeGroupCollision(_) => (Kind::Refused, "group_identity_conflict"),
             ComposeError::SessionRouteConflict(_) => (Kind::Refused, "session_route_conflict"),
+            ComposeError::JoinGroupNotFound(_) => (Kind::NotFound, "group_not_found"),
             ComposeError::AmbiguousSessionRoute => (Kind::Refused, "ambiguous_session_route"),
             ComposeError::MissingHome | ComposeError::InvalidHome => (Kind::Config, "mail_home"),
             ComposeError::InvalidSeat => (Kind::Refused, "invalid_identifier"),
@@ -535,7 +542,9 @@ fn compose_join_home(env: &Env, seat: &str) -> Result<JoinContext, Error> {
             Ok(_) => {
                 return Err(ComposeError::LegacyRoomCollision(group.as_str().to_owned()).into());
             }
-            Err(error) if error.kind() == Kind::NotFound => {}
+            Err(error) if error.kind() == Kind::NotFound => {
+                return Err(ComposeError::JoinGroupNotFound(group.as_str().to_owned()).into());
+            }
             Err(error) => return Err(error),
         }
     }
@@ -679,7 +688,9 @@ fn resolve_sole_active_home_group(env: &Env, home: &Path) -> Result<GroupId, Err
         active_names.len(),
         unreadable.is_empty(),
     ) {
-        (true, _, true) => "no group is active; pass --group <group-id> to create one".to_owned(),
+        (true, _, true) => {
+            "no group is active; open one with `formation --cli-version 2 group add`".to_owned()
+        }
         (true, _, false) => format!(
             "cannot determine active groups; unreadable groups: {}",
             unreadable.join(", ")

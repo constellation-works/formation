@@ -8,6 +8,8 @@
     reason = "a test runs the built binary; production code may not"
 )]
 
+#[path = "support/bare_group.rs"]
+mod bare_group;
 #[allow(dead_code, reason = "grant tests use the bounded stdin helper")]
 mod support;
 
@@ -3416,6 +3418,7 @@ fn v2_platoon_grant_defaults_reach_withholds_and_house_bindings() {
         seat("orbit-sgt", "sergeant", Some("orbit"), Some("orbit-lt")),
         seat("canon-lt", "lieutenant", Some("canon"), Some("0-colonel")),
     ];
+    bare_group::open(&home, group);
     for entry in &seats {
         let out = run(
             Some(&format!("sess-{}", entry.name)),

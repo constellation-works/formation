@@ -7,6 +7,9 @@
 )]
 
 #[cfg(unix)]
+#[path = "support/bare_group.rs"]
+mod bare_group;
+#[cfg(unix)]
 mod support;
 
 use cw_testkit::TempRoot;
@@ -1926,6 +1929,15 @@ fn v2_join_returns_group_and_seat_without_seat_dir_or_session_files_and_preserve
         SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(10))
     };
 
+    // A join never creates a group: an unknown ID is refused before anything is written.
+    let unknown = run_v2(Some("v2-sess-1"), &["join", "chief", "--group", "g-23"]);
+    expect_refusal(&unknown, "group_not_found", None);
+    let refusal = text(&unknown.stderr);
+    assert!(refusal.contains("`g-23`"), "{refusal}");
+    assert!(refusal.contains("group add"), "{refusal}");
+    assert!(!home.join("formation.sqlite3").exists());
+    bare_group::open(&home, "g-23");
+
     // 1. V2 join returns group and seat IDs with generation and NO seat_dir.
     let first = ok(&run_v2(
         Some("v2-sess-1"),
@@ -1961,12 +1973,19 @@ fn v2_join_returns_group_and_seat_without_seat_dir_or_session_files_and_preserve
     );
     assert!(!rebound_human.stdout.contains("Seat folder:"));
 
-    // 3. Cross-group join by an already-bound v2 session refuses without creating a second group.
+    // 3. A bound session is refused an unknown group, which stays absent, and a second open group,
+    // where it gains no seat.
+    let g24 = GroupId::try_new("g-24").unwrap();
+    let absent = run_v2(Some("v2-sess-2"), &["join", "captain", "--group", "g-24"]);
+    expect_refusal(&absent, "group_not_found", None);
+    let snap = HomeStore::open(&home).unwrap().read().unwrap();
+    assert_eq!(snap.groups().get(&g24).unwrap(), None);
+    drop(snap);
+    bare_group::open(&home, "g-24");
     let cross = run_v2(Some("v2-sess-2"), &["join", "captain", "--group", "g-24"]);
     expect_refusal(&cross, "cross_group_conflict", None);
     let snap = HomeStore::open(&home).unwrap().read().unwrap();
-    let g24 = GroupId::try_new("g-24").unwrap();
-    assert_eq!(snap.groups().get(&g24).unwrap(), None);
+    assert!(snap.group(&g24).unwrap().seats().list().unwrap().is_empty());
     drop(snap);
 
     // 4. Concurrent CLI v2 joins on the same seat serialize atomically with zero session files.

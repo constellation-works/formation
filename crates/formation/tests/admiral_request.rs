@@ -6,6 +6,8 @@
     reason = "test fixtures run the built binary"
 )]
 
+#[path = "support/bare_group.rs"]
+mod bare_group;
 #[allow(dead_code, reason = "this crate needs only the terminal helper")]
 mod support;
 
@@ -626,6 +628,7 @@ fn v2_general_operator_settles_reopens_and_clears_general_mailbox() {
         support::SpawnedChild::spawn(cmd).wait_within(std::time::Duration::from_secs(30))
     };
 
+    bare_group::open(&home, group);
     for entry in &seats {
         let mut cmd = cmd_base(Some(&format!("sess-{}", entry.name)));
         cmd.args([
