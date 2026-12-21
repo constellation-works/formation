@@ -1,6 +1,7 @@
 //! Durable verification artifact workflows (`artifact add`, `list`, `show --verify`) backed by
 //! the per-home `formation.sqlite3` store and private `groups/<id>/artifacts/` tree.
 
+pub(crate) mod evidence;
 mod rule;
 
 use cw_base::{Error, Kind};

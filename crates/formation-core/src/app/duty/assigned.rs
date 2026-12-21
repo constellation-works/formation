@@ -2,8 +2,11 @@
 
 use cw_base::{Error, Kind};
 use formation_store::contract::duty::{Event, Occupant};
-use formation_store::contract::{ArtifactAccess, ArtifactId, GroupLifecycle, GroupSeatState};
+use formation_store::contract::{
+    ArtifactAccess, ArtifactId, ArtifactSource, ArtifactVisibility, GroupLifecycle, GroupSeatState,
+};
 use serde::Serialize;
+use std::path::PathBuf;
 
 use super::{Action, PhaseDuty, Scope, digest, parse};
 use crate::app::artifact;
@@ -25,6 +28,8 @@ pub struct Change {
     pub reason: String,
     /// Stored immutable evidence for report or handoff.
     pub artifact: Option<String>,
+    /// Local file to save as evidence for this action.
+    pub evidence_file: Option<PathBuf>,
     /// Seat accepting a handoff.
     pub recipient: Option<String>,
 }
@@ -140,11 +145,11 @@ pub(super) fn record(ctx: &Ctx<'_>, change: Change) -> Result<Event, Error> {
     let (store, id) = artifact::resolve_home_group(ctx.env)?;
     let snapshot = store.read_compat()?;
     let group = snapshot.group(&id)?;
-    let actor = active(
-        snapshot
-            .session_route(&session)?
-            .filter(|candidate| candidate.group_id == id),
-    )?;
+    let seat = snapshot
+        .session_route(&session)?
+        .filter(|candidate| candidate.group_id == id)
+        .ok_or_else(|| refused("a current joined seat is required"))?;
+    let actor = active(Some(seat.clone()))?;
     let assignment = assignments(&group, Some(&change.seat))?
         .pop()
         .ok_or_else(|| refused("unknown assigned seat"))?;
@@ -167,6 +172,19 @@ pub(super) fn record(ctx: &Ctx<'_>, change: Change) -> Result<Event, Error> {
     if recipient.is_some() != (change.action == Action::Handoff) {
         return Err(refused("only a handoff requires a recipient"));
     }
+    let group_revision = group.record().revision;
+    let evidence_file = change.evidence_file;
+    if evidence_file.is_some()
+        && (change.artifact.is_some()
+            || !matches!(change.action, Action::Report | Action::Handoff)
+            || !matches!(group.record().lifecycle, GroupLifecycle::Active)
+            || actor.seat != change.seat)
+    {
+        return Err(refused(
+            "file evidence from the assigned seat in an active group",
+        ));
+    }
+    drop(snapshot);
     let artifact = match change.action {
         Action::Verify => {
             if actor.seat == change.seat {
@@ -185,14 +203,31 @@ pub(super) fn record(ctx: &Ctx<'_>, change: Change) -> Result<Event, Error> {
                     .ok_or_else(|| refused("a current report is required"))?,
             )
         }
-        Action::Report | Action::Handoff => Some(
-            change
-                .artifact
-                .ok_or_else(|| refused("artifact required"))?,
-        ),
+        Action::Report | Action::Handoff => match evidence_file.as_ref() {
+            Some(path) => {
+                let path = artifact::evidence::local_path(ctx, path)?;
+                let record = artifact::evidence::save(
+                    ctx,
+                    &store,
+                    &seat,
+                    group_revision,
+                    ArtifactVisibility::GroupPrivate,
+                    ArtifactSource::File {
+                        path: &path,
+                        file_name: None,
+                        max_bytes: None,
+                    },
+                )?;
+                Some(record.artifact_id.to_string())
+            }
+            None => Some(
+                change
+                    .artifact
+                    .ok_or_else(|| refused("artifact required"))?,
+            ),
+        },
         Action::Waive | Action::Block => None,
     };
-    drop(snapshot);
     if let Some(raw) = &artifact {
         let key = ArtifactId::try_new(raw.clone()).map_err(|_| refused("invalid artifact ID"))?;
         let access = ArtifactAccess::VerifiedSeat {
@@ -226,6 +261,7 @@ pub(super) fn record(ctx: &Ctx<'_>, change: Change) -> Result<Event, Error> {
     store.write(|tx| {
         let group = tx.group(&id)?;
         if !matches!(group.record().lifecycle, GroupLifecycle::Active)
+            || (evidence_file.is_some() && group.record().revision != group_revision)
             || !tx.verify_session_route(&id, &event.actor.seat, event.actor.generation, &session)?
             || active(group.seats().get(&change.seat)?)?.generation != event.generation
             || group

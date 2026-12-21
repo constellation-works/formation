@@ -357,6 +357,13 @@ pub enum ArtifactSource<'a> {
         /// Optional size cap in bytes; defaults to [`DEFAULT_MAX_ARTIFACT_BYTES`].
         max_bytes: Option<u64>,
     },
+    /// Locally generated evidence to publish without a temporary input file.
+    Bytes {
+        /// Exact evidence bytes to publish.
+        bytes: &'a [u8],
+        /// Safe stored filename.
+        file_name: &'a ArtifactFileName,
+    },
     /// Opaque reference to restricted material held in an authorized external store.
     RestrictedReference {
         /// Non-empty opaque identifier in the external authorized store.

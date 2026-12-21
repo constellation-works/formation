@@ -12,8 +12,8 @@ mod view;
 use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::Summary;
 use formation_core::app::roster::{
-    Close, ClosedGroup, HandoffTarget, HandoffView, ImportOutcome, Listing, Outcome, Room, Status,
-    View,
+    Close, CloseEvidenceKind, CloseEvidenceReceipt, ClosedGroup, HandoffTarget, HandoffView,
+    ImportOutcome, Listing, Outcome, Room, Status, View,
 };
 use std::fmt::Display;
 use std::io::{self, Write};
@@ -49,6 +49,7 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
         Ok(Outcome::SeatRetired(retirement)) => seat::seat_retirement_output(&retirement, mode),
         Ok(Outcome::View(view)) => view_output(&view, mode),
         Ok(Outcome::Listed(list)) => list_output(&list, mode),
+        Ok(Outcome::CloseEvidenceSaved(receipt)) => close_evidence_output(&receipt, mode),
         Ok(Outcome::GroupClosed(close)) => group_close_output(&close, mode),
         Ok(Outcome::GroupHandoff(view)) => handoff_output(&view, mode),
         Ok(Outcome::GroupImported(result)) => import_output(&result, mode),
@@ -204,6 +205,21 @@ fn view_output(view: &View, mode: Mode) -> ExitCode {
         return super::common::json::write_json(&serde_json::json!(view));
     }
     view_human(view, mode)
+}
+
+fn close_evidence_output(receipt: &CloseEvidenceReceipt, mode: Mode) -> ExitCode {
+    if mode == Mode::Json {
+        return super::common::json::write_json(&serde_json::json!(receipt));
+    }
+    let identifier = match receipt.kind {
+        CloseEvidenceKind::Inventory => &receipt.artifact_id,
+        CloseEvidenceKind::Acceptance => &receipt.reference,
+    };
+    super::common::stdout_result(writeln!(
+        io::stdout().lock(),
+        "saved {identifier} at group revision {}",
+        receipt.revision,
+    ))
 }
 
 fn group_close_output(close: &ClosedGroup, mode: Mode) -> ExitCode {

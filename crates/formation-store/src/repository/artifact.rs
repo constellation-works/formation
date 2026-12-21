@@ -259,20 +259,41 @@ pub(crate) fn save(
     home_store: &HomeStore,
     request: &SaveArtifact<'_>,
 ) -> Result<SaveArtifactOutcome, Error> {
+    save_with_revision(home_store, request, None)
+}
+
+pub(crate) fn save_with_revision(
+    home_store: &HomeStore,
+    request: &SaveArtifact<'_>,
+    revision: Option<u64>,
+) -> Result<SaveArtifactOutcome, Error> {
     let hooks = PublishHooks {
         publish_file: &default_publish_file,
         read_back: &default_read_back,
         after_publish_before_commit: &|_| Ok(()),
     };
-    save_with_hooks(home_store, request, &hooks)
+    save_checked(home_store, request, revision, &hooks)
 }
 
+#[cfg(test)]
 pub(super) fn save_with_hooks(
     home_store: &HomeStore,
     request: &SaveArtifact<'_>,
     hooks: &PublishHooks<'_>,
 ) -> Result<SaveArtifactOutcome, Error> {
+    save_checked(home_store, request, None, hooks)
+}
+
+fn save_checked(
+    home_store: &HomeStore,
+    request: &SaveArtifact<'_>,
+    revision: Option<u64>,
+    hooks: &PublishHooks<'_>,
+) -> Result<SaveArtifactOutcome, Error> {
     validate_save_request(request)?;
+    if revision.is_some() && request.group_revision != revision {
+        return Err(Failure::ArtifactInvalidInput("required and recorded revisions differ").into());
+    }
 
     // Check caller authorization before touching any external source file or mutating state.
     let precheck = home_store.read()?;
@@ -283,7 +304,10 @@ pub(super) fn save_with_hooks(
     let prepared = prepare_source(request.source, request.visibility)?;
 
     // Short Tx 1: re-verify authorization under the write lock and record/reconcile pending intent.
-    let plan = home_store.write(|tx| record_or_reconcile_intent(tx, request, &prepared))?;
+    let plan = home_store.write(|tx| {
+        require_evidence_revision(tx, request.group_id, revision)?;
+        record_or_reconcile_intent(tx, request, &prepared)
+    })?;
 
     match plan {
         IntentPlan::AlreadyReady(record) => {
@@ -292,7 +316,7 @@ pub(super) fn save_with_hooks(
         }
         IntentPlan::Publish { record, is_retry } => {
             let published = publish_and_verify_intent(
-                home_store, &record, &prepared, is_retry, request.at, hooks,
+                home_store, &record, &prepared, is_retry, request, revision, hooks,
             );
             match published {
                 Ok(Published {
@@ -762,7 +786,20 @@ fn validate_save_request(request: &SaveArtifact<'_>) -> Result<(), Error> {
                 );
             }
         }
-        (ArtifactSource::File { .. }, ArtifactVisibility::RestrictedReference) => {
+        (
+            ArtifactSource::Bytes { bytes, .. },
+            ArtifactVisibility::GroupPrivate | ArtifactVisibility::Handoff,
+        ) => {
+            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > DEFAULT_MAX_ARTIFACT_BYTES {
+                return Err(
+                    Failure::ArtifactInvalidInput("artifact bytes exceed the size limit").into(),
+                );
+            }
+        }
+        (
+            ArtifactSource::File { .. } | ArtifactSource::Bytes { .. },
+            ArtifactVisibility::RestrictedReference,
+        ) => {
             return Err(Failure::ArtifactInvalidInput(
                 "restricted_reference visibility must not copy a local file; supply an opaque \
                  reference instead",
@@ -966,6 +1003,15 @@ fn prepare_source(
                 max_bytes: cap,
             })
         }
+        ArtifactSource::Bytes { bytes, file_name } => Ok(PreparedSource {
+            file_name: file_name.clone(),
+            original_name: file_name.as_str().to_owned(),
+            opaque_ref: None,
+            bytes: Some(bytes.to_vec()),
+            byte_size: Some(u64::try_from(bytes.len()).unwrap_or(u64::MAX)),
+            sha256: Some(sha256_hex(bytes)),
+            max_bytes: DEFAULT_MAX_ARTIFACT_BYTES,
+        }),
         ArtifactSource::RestrictedReference {
             opaque_ref,
             file_name,
@@ -1219,6 +1265,22 @@ fn enforce_visibility_for_access(
     }
 }
 
+fn require_evidence_revision(
+    tx: &HomeTx<'_>,
+    group_id: &GroupId,
+    revision: Option<u64>,
+) -> Result<(), Error> {
+    if let Some(revision) = revision {
+        let group = tx.group(group_id)?;
+        if group.record().revision != revision
+            || matches!(group.record().lifecycle, GroupLifecycle::Closed(_))
+        {
+            return Err(Failure::GroupState("evidence requires the current group revision").into());
+        }
+    }
+    Ok(())
+}
+
 fn record_or_reconcile_intent(
     tx: &HomeTx<'_>,
     request: &SaveArtifact<'_>,
@@ -1352,7 +1414,8 @@ fn publish_and_verify_intent(
     record: &ArtifactRecord,
     prepared: &PreparedSource,
     is_retry: bool,
-    published_at: i64,
+    request: &SaveArtifact<'_>,
+    revision: Option<u64>,
     hooks: &PublishHooks<'_>,
 ) -> Result<Published, Error> {
     if record.visibility.stores_local_bytes() {
@@ -1423,7 +1486,12 @@ fn publish_and_verify_intent(
     // Short Tx 2: mark the intent ready only after bytes are published and verified. A peer that
     // shares this intent may have failed it meanwhile; the verified bytes make it ready again, as
     // a retry would. A peer that already made it ready is reconciled, not an error.
+    let published_at = request.at;
     let committed = home_store.write(|tx| {
+        require_evidence_revision(tx, &record.group_id, revision)?;
+        if revision.is_some() {
+            verify_write_attribution_tx(tx, &record.group_id, request.attribution)?;
+        }
         let updated = tx
             .conn
             .execute(

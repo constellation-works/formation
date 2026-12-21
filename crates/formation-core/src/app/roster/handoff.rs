@@ -7,13 +7,15 @@ use formation_store::contract::handoff::{
 use formation_store::contract::redaction::RedactedText;
 use formation_store::contract::roster::{Rank, UnitKind};
 use formation_store::contract::{
-    ArtifactAccess, ArtifactId, ArtifactRecord, GroupClosure, GroupLifecycle, GroupSeatState,
-    GroupUnitRecord, SeatHistoryEntry, bounded_identifier,
+    ArtifactAccess, ArtifactId, ArtifactRecord, ArtifactSource, ArtifactVisibility, GroupClosure,
+    GroupLifecycle, GroupSeatState, GroupUnitRecord, SeatHistoryEntry, bounded_identifier,
 };
 use formation_store::{GroupId, GroupSnapshot, HomeSnapshot, HomeStore, RosterSeat, SessionId};
 use serde::Serialize;
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
+use crate::app::artifact::evidence;
 use crate::composition;
 use crate::runtime::Ctx;
 
@@ -37,6 +39,8 @@ pub struct HandoffSubmission {
     pub body: String,
     /// Required evidence in GROUP/ARTIFACT form.
     pub evidence: Vec<String>,
+    /// Local files to save as handoff evidence.
+    pub evidence_files: Vec<PathBuf>,
     /// Exact platoon revisions the colonel reviewed.
     pub reviewed: Vec<String>,
 }
@@ -131,7 +135,7 @@ pub(super) fn run(ctx: &Ctx<'_>, request: HandoffRequest) -> Result<HandoffView,
         return Ok(unavailable(id, request.markdown));
     }
     let group = snapshot.group(&id)?;
-    if let Some(submission) = request.submission {
+    if let Some(mut submission) = request.submission {
         let (Reader::Seat(seat), Some(session)) = (&reader, session.as_ref()) else {
             return Err(refusal(
                 "file handoff reports from the assigned seat's joined session",
@@ -143,7 +147,45 @@ pub(super) fn run(ctx: &Ctx<'_>, request: HandoffRequest) -> Result<HandoffView,
             .map_or(HandoffTarget::Summary, |unit| HandoffTarget::Platoon {
                 unit: unit.clone(),
             });
-        let report = prepare(ctx, &store, &group, seat, &target, submission)?;
+        authorize_writer(&group, seat, &target)?;
+        let group_revision = group.record().revision;
+        if !submission.evidence_files.is_empty() {
+            let current = group
+                .handoff_drafts()?
+                .into_iter()
+                .find(|draft| draft.target == target)
+                .map_or(0, |draft| draft.revision);
+            if submission.revision != current {
+                return Err(refusal("the handoff draft revision changed"));
+            }
+        }
+        drop(snapshot);
+        for path in &submission.evidence_files {
+            let path = evidence::local_path(ctx, path)?;
+            let attachment = evidence::save(
+                ctx,
+                &store,
+                seat,
+                group_revision,
+                ArtifactVisibility::Handoff,
+                ArtifactSource::File {
+                    path: &path,
+                    file_name: None,
+                    max_bytes: None,
+                },
+            )?;
+            submission
+                .evidence
+                .push(format!("{id}/{}", attachment.artifact_id));
+        }
+        let snapshot = store.read_compat()?;
+        let group = snapshot.group(&id)?;
+        if group.record().revision != group_revision {
+            return Err(refusal(
+                "the group revision changed during report preparation",
+            ));
+        }
+        let report = prepare(ctx, &store, &group, seat, submission)?;
         drop(snapshot);
         write(ctx, &store, seat, session, &target, report)?;
         let snapshot = store.read_compat()?;
@@ -225,10 +267,8 @@ fn prepare(
     store: &HomeStore,
     group: &GroupSnapshot<'_>,
     seat: &GroupSeatState,
-    target: &HandoffTarget,
     input: HandoffSubmission,
 ) -> Result<PreparedReport, Error> {
-    authorize_writer(group, seat, target)?;
     let evidence = input
         .evidence
         .iter()

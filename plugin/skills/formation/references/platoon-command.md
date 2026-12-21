@@ -63,18 +63,24 @@ Use the [Codex](provider-codex.md), [Claude](provider-claude.md) or [Antigravity
 ## Evidence and close
 
 Cite existing evidence as `GROUP/ARTIFACT` and record its originating seat and generation.
-Verify the scoped handoff before cleaning up scratch. If required evidence is unavailable,
-preserve the source, report the gap and leave dependent work pending.
+Use `--evidence-file PATH` on `duty report`, `duty handoff` or `group handoff --write`
+to save fresh evidence. Verify the scoped handoff before cleaning up scratch. If required
+evidence is unavailable, preserve the source, report the gap and leave dependent work pending.
 
 On authenticated close direction, stop admitting new group work through the authorized owner and preserve unrelated holds. Reconcile work from the leaves up. Check claims, leases, pending starts, mode handoffs, required duties and reviewed evidence. Record independent duty verification against the stored artifact and seat generation.
 
-Suspend the group with `formation --cli-version 2 group update <group> --revision <revision> --suspend`. Use the returned suspended revision to check the existing inventory and close. The external owner must hold an active admission fence for that revision. The system administrator configures the independent verifier and owner declaration. See the [close inventory and fence contract](https://github.com/constellation-works/formation/blob/agent-main/docs/usage.md#closing-a-version-2-group).
+Suspend the group with `formation --cli-version 2 group update <group> --revision <revision> --suspend`. Use the returned suspended revision when saving the inventory and confirming close. The external owner must hold an active admission fence for that revision. The system administrator configures the independent verifier and owner declaration. See the [close inventory and fence contract](https://github.com/constellation-works/formation/blob/agent-main/docs/usage.md#closing-a-version-2-group).
 
 ```sh
+formation --cli-version 2 group close <group> --revision <revision> --inventory-file inventory.json --json
 formation --cli-version 2 group close <group> --revision <revision> --inventory <artifact> --confirm
 ```
 
-For authorized incomplete close, include `--incomplete <reason>`. For each exact gap ID, include `item`, `successor`, `next_action` and `acceptance` in the inventory. The successor saves a JSON acceptance artifact naming the same `group`, suspended `revision` and `item`. Cite their artifact as `GROUP/ARTIFACT`.
+For authorized incomplete close, the joined successor runs
+`formation --cli-version 2 group handoff <group> --accept <gap> --group-revision <revision> --json`.
+For each exact gap ID include `item`, `successor`, `next_action` and the returned
+`reference` as `acceptance` in the inventory. Save the completed inventory and add
+`--incomplete <reason>` to the confirmed close.
 
 An unverified or expired writer fence leaves closure pending. Record the final revision and returned outcome. Preserve the stored artifacts and historical seat records through cleanup.
 

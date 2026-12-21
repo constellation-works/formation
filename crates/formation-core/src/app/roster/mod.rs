@@ -30,7 +30,10 @@ use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
 
 pub use catalog::{RankDefinition, UnitDefinition};
-pub use close::{CloseRequest, ClosedGroup, FencePort, host_close_fence};
+pub use close::{
+    CloseEvidenceInput, CloseEvidenceKind, CloseEvidenceReceipt, CloseEvidenceRequest,
+    CloseRequest, ClosedGroup, FencePort, host_close_fence,
+};
 pub use formation_store::contract::handoff::HandoffTarget;
 pub use formation_store::contract::roster::PlatoonMode;
 pub use group::{
@@ -104,6 +107,8 @@ pub enum Command {
     ApplyGroupPlan(ApplyRequest),
     /// Change a group's title, or suspend or resume it.
     UpdateGroup(UpdateRequest),
+    /// Save scoped evidence for closing a suspended group.
+    SaveCloseEvidence(CloseEvidenceRequest),
     /// Verify and archive a suspended group.
     CloseGroup(CloseRequest),
     /// Read or file a group handoff report.
@@ -166,6 +171,8 @@ pub enum Outcome {
     PlanApplied(Box<PlanApplication>),
     /// A committed title or lifecycle change.
     GroupChanged(GroupChangeReport),
+    /// Evidence saved for the specified suspended revision.
+    CloseEvidenceSaved(CloseEvidenceReceipt),
     /// The single final archive of a versioned group.
     GroupClosed(ClosedGroup),
     /// Scope-checked live or archived handoff document.
@@ -262,6 +269,7 @@ impl App for Roster {
             | Command::RetireUnit(_)
             | Command::OpenGroup(_)
             | Command::ApplyGroupPlan(_)
+            | Command::SaveCloseEvidence(_)
             | Command::CloseGroup(_)
             | Command::GroupHandoff(_)
             | Command::UpdateGroup(_)
@@ -297,6 +305,7 @@ impl App for Roster {
             | Command::RetireUnit(_)
             | Command::OpenGroup(_)
             | Command::ApplyGroupPlan(_)
+            | Command::SaveCloseEvidence(_)
             | Command::CloseGroup(_)
             | Command::GroupHandoff(_)
             | Command::UpdateGroup(_)
@@ -324,6 +333,9 @@ impl App for Roster {
             Command::ListUnits => Ok(Outcome::Units(catalog::units())),
             Command::ShowUnit(name) => show_unit(&name).map(Outcome::Unit),
             Command::ListGroups(status) => group::list(ctx, status).map(Outcome::Groups),
+            Command::SaveCloseEvidence(request) => {
+                close::save_evidence(ctx, request).map(Outcome::CloseEvidenceSaved)
+            }
             Command::CloseGroup(request) => close::run(ctx, request).map(Outcome::GroupClosed),
             Command::GroupHandoff(request) => handoff::run(ctx, request)
                 .map(Box::new)
