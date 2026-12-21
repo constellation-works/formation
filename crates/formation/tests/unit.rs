@@ -1821,6 +1821,64 @@ fn human_unit_output_escapes_stored_text() {
     assert!(shown.contains(r"ready\u2029\u009b\u2066"), "{shown}");
     let state: Value = serde_json::from_str(&shown).unwrap();
     assert_eq!(state["inventory"]["attention_watch"], watch);
+
+    home.ok_v2(
+        None,
+        &[
+            "unit",
+            "add",
+            "squad",
+            "extra",
+            "--parent",
+            "orbit",
+            "--scope",
+            "crates/extra",
+            "--reason",
+            "backlog",
+            "--exit-condition",
+            "merged",
+            "--group",
+            "g-42",
+            "--json",
+        ],
+        b"",
+    );
+    let retired = home.run_v2_human(
+        None,
+        &[
+            "unit",
+            "retire",
+            "squad",
+            "extra",
+            "--confirm",
+            "--claims",
+            "closed\u{2028}today",
+            "--evidence",
+            "review\u{202e} log",
+            "--evidence",
+            "second\u{2029}log",
+            "--worktree",
+            "cleaned\u{2066}",
+            "--helper-results",
+            "none",
+            "--reason",
+            "work\u{200f} merged",
+            "--group",
+            "g-42",
+        ],
+        b"",
+    );
+    for line in [
+        r"claims        closed\u{2028}today",
+        r"evidence      review\u{202e} log, second\u{2029}log",
+        r"worktree      cleaned\u{2066}",
+        r"reason        work\u{200f} merged",
+    ] {
+        assert!(
+            retired.lines().any(|shown| shown == line),
+            "{line}: {retired}"
+        );
+    }
 }
 
 #[test]
