@@ -10,7 +10,9 @@
 
 use cw_base::{Error, Kind};
 use formation_store::contract::{ADMIRAL, GENERAL, GroupLifecycle, StoreFormat};
-use formation_store::{GroupId, HomeStore, InvalidSessionId, SessionId, Store, scaffold};
+use formation_store::{
+    GroupId, HomeStore, InvalidGroupId, InvalidSessionId, SessionId, Store, scaffold,
+};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -309,6 +311,14 @@ pub(crate) enum ReadTarget {
     SoleActive,
 }
 
+/// How one command family words its home-group target refusals.
+pub(crate) struct HomeGroupWording {
+    /// The plural command-family phrase, such as `v2 unit commands`.
+    pub(crate) commands: &'static str,
+    /// What the caller should know when the target is a legacy room.
+    pub(crate) legacy_guidance: &'static str,
+}
+
 pub(crate) struct DiscoveredRoom {
     pub(crate) name: String,
     pub(crate) store: Result<Store, Error>,
@@ -324,6 +334,17 @@ enum ComposeError {
     ActiveRoomRequired(String),
     #[error("group required: {0}")]
     ActiveGroupRequired(String),
+    #[error("{0} require a group ID in formation.sqlite3, not a directory path")]
+    HomeGroupPath(&'static str),
+    #[error(transparent)]
+    HomeGroupId(#[from] InvalidGroupId),
+    #[error("`{group}` is a legacy room; {guidance}")]
+    LegacyWriter {
+        group: GroupId,
+        guidance: &'static str,
+    },
+    #[error("group `{0}` not found")]
+    GroupNotFound(GroupId),
     #[error("FORMATION_GROUP cannot be used with FORMATION_ROOM; set one or pass --group")]
     ConflictingGroupEnv,
     #[error("seat required: pass --as <seat> or join this room from your session")]
@@ -394,6 +415,11 @@ impl From<ComposeError> for Error {
                 (Kind::Refused, "invalid_room")
             }
             ComposeError::InvalidGroup => (Kind::Refused, "invalid_group_id"),
+            ComposeError::HomeGroupPath(_) | ComposeError::HomeGroupId(_) => {
+                (Kind::Usage, "invalid_group_id")
+            }
+            ComposeError::LegacyWriter { .. } => (Kind::Refused, "legacy_writer"),
+            ComposeError::GroupNotFound(_) => (Kind::NotFound, "group_not_found"),
             ComposeError::LegacyRoomCollision(_) => {
                 (Kind::Refused, "legacy_room_conversion_refused")
             }
@@ -839,6 +865,59 @@ fn parse_read_spec(env: &Env, raw: &str) -> Result<ReadTarget, Error> {
     }
     validate_identifier(raw, missing_invalid_target(env))?;
     Ok(ReadTarget::Named(raw.to_owned()))
+}
+
+/// Resolve the read target to a group that `formation.sqlite3` holds.
+///
+/// With no target named from a terminal, the sole group that is not closed is it.
+pub(crate) fn resolve_home_group(
+    env: &Env,
+    wording: &HomeGroupWording,
+) -> Result<(HomeStore, GroupId), Error> {
+    match resolve_read_target(env)? {
+        ReadTarget::Path(_) => Err(ComposeError::HomeGroupPath(wording.commands).into()),
+        ReadTarget::Named(name) => {
+            let id = GroupId::try_new(name).map_err(ComposeError::from)?;
+            if let Some(store) = open_existing_home_store(env)?
+                && store.read_compat()?.groups().get(&id)?.is_some()
+            {
+                return Ok((store, id));
+            }
+            if legacy_room_exists(env, id.as_str())? {
+                return Err(ComposeError::LegacyWriter {
+                    group: id,
+                    guidance: wording.legacy_guidance,
+                }
+                .into());
+            }
+            Err(ComposeError::GroupNotFound(id).into())
+        }
+        ReadTarget::SoleActive => {
+            let none_active = || ComposeError::ActiveGroupRequired("no group is active".to_owned());
+            let Some(store) = open_existing_home_store(env)? else {
+                return Err(none_active().into());
+            };
+            let records = store.read_compat()?.groups().list()?;
+            let mut active: Vec<GroupId> = records
+                .into_iter()
+                .filter(|record| !matches!(record.lifecycle, GroupLifecycle::Closed(_)))
+                .map(|record| record.id)
+                .collect();
+            active.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
+            match active.len() {
+                0 => Err(none_active().into()),
+                1 => Ok((store, active.remove(0))),
+                _ => {
+                    let names: Vec<&str> = active.iter().map(GroupId::as_str).collect();
+                    Err(ComposeError::ActiveGroupRequired(format!(
+                        "multiple groups are active: {}; pass --group <id>",
+                        names.join(", ")
+                    ))
+                    .into())
+                }
+            }
+        }
+    }
 }
 
 /// Open a named group in `formation.sqlite3` if present, without falling back on database errors.

@@ -2,10 +2,10 @@
 
 use super::{
     AuditInput, BTreeSet, Ctx, Error, ExpandedPlan, Failure, GroupChangeKind, GroupTx, GroupUpdate,
-    Instant, NewGroupUnit, PlanUnit, PlatoonPlan, Rank, RequestState, RetireGroupUnit, RosterSeat,
-    Serialize, UnitKind, authorize_structural, check_assignable, commit_plan_tx, composition,
-    guard_start_in_flight, plan, record_audit, resolve_home_group, seed_units_from_plan_tx,
-    unit_diff_ids, validate_required_text, validate_seat_id, validate_unit_id,
+    HOME_GROUP, Instant, NewGroupUnit, PlanUnit, PlatoonPlan, Rank, RequestState, RetireGroupUnit,
+    RosterSeat, Serialize, UnitKind, authorize_structural, check_assignable, commit_plan_tx,
+    composition, guard_start_in_flight, plan, record_audit, seed_units_from_plan_tx, unit_diff_ids,
+    validate_required_text, validate_seat_id, validate_unit_id,
 };
 use crate::app::roster::plan_error;
 
@@ -185,7 +185,7 @@ pub(in crate::app::roster) fn change(
     ctx: &Ctx<'_>,
     request: CompanyRequest,
 ) -> Result<CompanyChange, Error> {
-    let (store, id) = resolve_home_group(ctx.env)?;
+    let (store, id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?
         .ok_or_else(|| refused("colonel_required", "use the bound colonel session"))?;
     let now = (ctx.clock)();

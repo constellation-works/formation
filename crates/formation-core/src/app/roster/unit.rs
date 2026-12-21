@@ -30,8 +30,14 @@ use super::plan::{self, ExpandedPlan, ExpandedPrivate, ExpandedUnit};
 use super::seat::guard_start_in_flight;
 use super::staffing::DutyPin;
 use crate::app::duty;
-use crate::composition::{self, ReadTarget};
+use crate::composition::{self, HomeGroupWording};
 use crate::runtime::Ctx;
+
+/// How the v2 unit commands word a group target refusal.
+const HOME_GROUP: HomeGroupWording = HomeGroupWording {
+    commands: "v2 unit commands",
+    legacy_guidance: "it stays on its existing v1 writer until it closes",
+};
 
 // Marks a comma kept inside a coordinated list; no pickup word can equal it.
 const LIST_COMMA: &str = ",";
@@ -373,7 +379,7 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireUnitRequest) -> Result<UnitRe
     validate_unit_id(&request.id)?;
     validate_optional_text(request.reason.as_deref(), "reason")?;
 
-    let (store, group_id) = resolve_home_group(ctx.env)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?;
     let now = (ctx.clock)();
     let at = now.unix_timestamp();
@@ -1317,7 +1323,7 @@ fn add_platoon(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, E
     }
     let scopes = normalize_scopes(&request.scopes)?;
 
-    let (store, group_id) = resolve_home_group(ctx.env)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?;
     let now = (ctx.clock)();
     let at = now.unix_timestamp();
@@ -1756,7 +1762,7 @@ fn add_squad(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, Err
         validate_optional_text(helper.effort.as_deref(), "effort")?;
     }
 
-    let (store, group_id) = resolve_home_group(ctx.env)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?;
     let now = (ctx.clock)();
     let at = now.unix_timestamp();
@@ -3221,72 +3227,6 @@ fn retired_set_tx(group: &GroupTx<'_>) -> Result<BTreeSet<String>, Error> {
         .into_iter()
         .filter(|name| !active.contains(name))
         .collect())
-}
-
-fn resolve_home_group(env: &crate::Env) -> Result<(HomeStore, GroupId), Error> {
-    match composition::resolve_read_target(env)? {
-        ReadTarget::Path(_) => Err(Failure::Usage(
-            "invalid_group_id",
-            "v2 unit commands require a group ID in formation.sqlite3, not a directory path"
-                .to_owned(),
-        )
-        .into()),
-        ReadTarget::Named(name) => {
-            let id = GroupId::try_new(name)
-                .map_err(|error| Failure::Usage("invalid_group_id", error.to_string()))?;
-            if let Some(store) = composition::open_existing_home_store(env)?
-                && store.read_compat()?.groups().get(&id)?.is_some()
-            {
-                return Ok((store, id));
-            }
-            if composition::legacy_room_exists(env, id.as_str())? {
-                return Err(Failure::Refused(
-                    "legacy_writer",
-                    format!(
-                        "`{id}` is a legacy room; it stays on its existing v1 writer until it \
-                         closes"
-                    ),
-                )
-                .into());
-            }
-            Err(Failure::GroupNotFound(id.to_string()).into())
-        }
-        ReadTarget::SoleActive => {
-            let Some(store) = composition::open_existing_home_store(env)? else {
-                return Err(Failure::Refused(
-                    "room_required",
-                    "group required: no group is active".to_owned(),
-                )
-                .into());
-            };
-            let records = store.read_compat()?.groups().list()?;
-            let mut active: Vec<GroupId> = records
-                .into_iter()
-                .filter(|record| !matches!(record.lifecycle, GroupLifecycle::Closed(_)))
-                .map(|record| record.id)
-                .collect();
-            active.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
-            match active.len() {
-                0 => Err(Failure::Refused(
-                    "room_required",
-                    "group required: no group is active".to_owned(),
-                )
-                .into()),
-                1 => Ok((store, active.remove(0))),
-                _ => {
-                    let names: Vec<&str> = active.iter().map(GroupId::as_str).collect();
-                    Err(Failure::Refused(
-                        "room_required",
-                        format!(
-                            "group required: multiple groups are active: {}; pass --group <id>",
-                            names.join(", ")
-                        ),
-                    )
-                    .into())
-                }
-            }
-        }
-    }
 }
 
 fn check_assignable(record: &GroupRecord) -> Result<(), Error> {

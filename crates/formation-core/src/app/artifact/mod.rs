@@ -7,7 +7,7 @@ mod rule;
 use cw_base::{Error, Kind};
 use formation_store::contract::{
     ADMIRAL, ArtifactAccess, ArtifactAuthorRequest, ArtifactId, ArtifactOperationId,
-    ArtifactSource, AuditEvent, AuditInput, AuditStatus, GENERAL, GroupLifecycle, SaveArtifact,
+    ArtifactSource, AuditEvent, AuditInput, AuditStatus, GENERAL, SaveArtifact,
     SaveArtifactOutcome, bounded_identifier,
 };
 use formation_store::{GroupId, HomeSnapshot, HomeStore, SessionId};
@@ -19,12 +19,18 @@ use std::time::Instant;
 use time::OffsetDateTime;
 
 use crate::Env;
-use crate::composition::{self, ReadTarget};
+use crate::composition::{self, HomeGroupWording};
 use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 
 pub use formation_store::contract::{ArtifactStatus, ArtifactVisibility};
 
 static AUTO_OP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// How artifact evidence, and the duty events that cite it, word a group target refusal.
+pub(crate) const HOME_GROUP: HomeGroupWording = HomeGroupWording {
+    commands: "artifact commands",
+    legacy_guidance: "durable artifacts require a versioned group in formation.sqlite3",
+};
 
 /// Source payload passed to `artifact add`.
 pub enum AddSource {
@@ -385,8 +391,6 @@ enum Failure {
     Usage(&'static str, String),
     #[error("{1}")]
     Refused(&'static str, String),
-    #[error("group `{0}` not found")]
-    GroupNotFound(String),
     #[error("seat `{0}` not found in group")]
     SeatNotFound(String),
     #[error("artifact `{artifact_id}` not found in group `{group_id}`")]
@@ -401,7 +405,6 @@ impl From<Failure> for Error {
         let (kind, code) = match &error {
             Failure::Usage(code, _) => (Kind::Usage, *code),
             Failure::Refused(code, _) => (Kind::Refused, *code),
-            Failure::GroupNotFound(_) => (Kind::NotFound, "group_not_found"),
             Failure::SeatNotFound(_) => (Kind::NotFound, "seat_not_found"),
             Failure::ArtifactNotFound { .. } => (Kind::NotFound, "artifact_not_found"),
         };
@@ -473,7 +476,7 @@ fn add(ctx: &Ctx<'_>, request: AddRequest) -> Result<ArtifactAdded, Error> {
         }
     };
 
-    let (store, group_id) = resolve_home_group(ctx.env)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?;
     let snapshot = store.read_compat()?;
     let writer = resolve_write_author(
@@ -560,7 +563,7 @@ fn add(ctx: &Ctx<'_>, request: AddRequest) -> Result<ArtifactAdded, Error> {
 }
 
 fn list(ctx: &Ctx<'_>, request: ListRequest) -> Result<Outcome, Error> {
-    let (store, group_id) = resolve_home_group(ctx.env)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?;
     let snapshot = store.read_compat()?;
     let access = resolve_read_access(
@@ -615,7 +618,7 @@ fn show(ctx: &Ctx<'_>, request: ShowRequest) -> Result<ArtifactDetail, Error> {
     let artifact_id = ArtifactId::try_new(request.artifact_id).map_err(|error| {
         Error::from(Failure::Usage("invalid_artifact_input", error.to_string()))
     })?;
-    let (store, group_id) = resolve_home_group(ctx.env)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?;
     let snapshot = store.read_compat()?;
     let access = resolve_read_access(
@@ -657,72 +660,6 @@ fn show(ctx: &Ctx<'_>, request: ShowRequest) -> Result<ArtifactDetail, Error> {
         successor_scope: request.successor,
         artifact,
     })
-}
-
-pub(crate) fn resolve_home_group(env: &Env) -> Result<(HomeStore, GroupId), Error> {
-    match composition::resolve_read_target(env)? {
-        ReadTarget::Path(_) => Err(Failure::Usage(
-            "invalid_group_id",
-            "artifact commands require a group ID in formation.sqlite3, not a directory path"
-                .to_owned(),
-        )
-        .into()),
-        ReadTarget::Named(name) => {
-            let id = GroupId::try_new(name)
-                .map_err(|error| Failure::Usage("invalid_group_id", error.to_string()))?;
-            if let Some(store) = composition::open_existing_home_store(env)?
-                && store.read_compat()?.groups().get(&id)?.is_some()
-            {
-                return Ok((store, id));
-            }
-            if composition::legacy_room_exists(env, id.as_str())? {
-                return Err(Failure::Refused(
-                    "legacy_writer",
-                    format!(
-                        "`{id}` is a legacy room; durable artifacts require a versioned group \
-                         in formation.sqlite3"
-                    ),
-                )
-                .into());
-            }
-            Err(Failure::GroupNotFound(id.to_string()).into())
-        }
-        ReadTarget::SoleActive => {
-            let Some(store) = composition::open_existing_home_store(env)? else {
-                return Err(Failure::Refused(
-                    "room_required",
-                    "group required: no group is active".to_owned(),
-                )
-                .into());
-            };
-            let records = store.read_compat()?.groups().list()?;
-            let mut active: Vec<GroupId> = records
-                .into_iter()
-                .filter(|record| !matches!(record.lifecycle, GroupLifecycle::Closed(_)))
-                .map(|record| record.id)
-                .collect();
-            active.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
-            match active.len() {
-                0 => Err(Failure::Refused(
-                    "room_required",
-                    "group required: no group is active".to_owned(),
-                )
-                .into()),
-                1 => Ok((store, active.remove(0))),
-                _ => {
-                    let names: Vec<&str> = active.iter().map(GroupId::as_str).collect();
-                    Err(Failure::Refused(
-                        "room_required",
-                        format!(
-                            "group required: multiple groups are active: {}; pass --group <id>",
-                            names.join(", ")
-                        ),
-                    )
-                    .into())
-                }
-            }
-        }
-    }
 }
 
 /// Resolve and verify the active seat occupant saving an artifact into `target_group`.

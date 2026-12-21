@@ -23,8 +23,14 @@ use super::group::GroupStatus;
 use super::plan::{self, ExpandedPlan};
 use crate::app::card::rule::{self as card_rule, OwnedEdit};
 use crate::app::grant;
-use crate::composition::{self, ReadTarget};
+use crate::composition::{self, HomeGroupWording};
 use crate::runtime::{self, Ctx, held};
+
+/// How the v2 roster seat commands word a group target refusal.
+const HOME_GROUP: HomeGroupWording = HomeGroupWording {
+    commands: "v2 roster commands",
+    legacy_guidance: "use v1 `formation roster` / `formation card` for legacy rooms",
+};
 
 /// Extra brief labels reserved in v2 because they are rendered live from group state.
 const V2_RESERVED_LABELS: &[&str] = &["group", "seat", "rank", "unit", "provider", "duties"];
@@ -431,7 +437,7 @@ pub(super) fn add(ctx: &Ctx<'_>, request: AddSeatRequest) -> Result<SeatMutation
     validate_optional_text(request.record.as_deref(), "record")?;
     validate_optional_text(request.crew.as_deref(), "crew")?;
 
-    let (store, group_id) = resolve_home_group(ctx.env)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
     let edits = parse_brief_edits(
         group_id.as_str(),
         &request.seat,
@@ -663,7 +669,7 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: SeatListFilter) -> Result<SeatListing,
         });
     }
 
-    let (store, group_id) = resolve_home_group(ctx.env)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
     let snapshot = store.read_compat()?;
     let group = snapshot.group(&group_id)?;
     let mut seats = Vec::new();
@@ -690,7 +696,7 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: SeatListFilter) -> Result<SeatListing,
 /// Show one seat and its single live brief by exact seat ID.
 pub(super) fn show(ctx: &Ctx<'_>, seat_id: &str) -> Result<SeatDetail, Error> {
     reject_non_seat_lookup(seat_id)?;
-    let (store, group_id) = resolve_home_group(ctx.env)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
     let snapshot = store.read_compat()?;
     let group = snapshot.group(&group_id)?;
     let now = (ctx.clock)().unix_timestamp();
@@ -720,7 +726,7 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<SeatMu
         validate_optional_text(Some(crew.as_str()), "crew")?;
     }
 
-    let (store, group_id) = resolve_home_group(ctx.env)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
     let edits = parse_brief_edits(
         group_id.as_str(),
         &request.seat,
@@ -971,7 +977,7 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireSeatRequest) -> Result<SeatRe
     reject_non_seat_lookup(&request.seat)?;
     validate_optional_text(request.reason.as_deref(), "reason")?;
 
-    let (store, group_id) = resolve_home_group(ctx.env)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?;
     let now = (ctx.clock)();
     let at = now.unix_timestamp();
@@ -1419,72 +1425,6 @@ fn seat_presence(state: Option<&GroupSeatState>, group_closed: bool, now: i64) -
         held: Some(is_held),
         seen: (state.seen > 0).then(|| rfc3339(state.seen)).flatten(),
         retired_at: None,
-    }
-}
-
-fn resolve_home_group(env: &crate::Env) -> Result<(HomeStore, GroupId), Error> {
-    match composition::resolve_read_target(env)? {
-        ReadTarget::Path(_) => Err(Failure::Usage(
-            "invalid_group_id",
-            "v2 roster commands require a group ID in formation.sqlite3, not a directory path"
-                .to_owned(),
-        )
-        .into()),
-        ReadTarget::Named(name) => {
-            let id = GroupId::try_new(name)
-                .map_err(|error| Failure::Usage("invalid_group_id", error.to_string()))?;
-            if let Some(store) = composition::open_existing_home_store(env)?
-                && store.read_compat()?.groups().get(&id)?.is_some()
-            {
-                return Ok((store, id));
-            }
-            if composition::legacy_room_exists(env, id.as_str())? {
-                return Err(Failure::Refused(
-                    "legacy_writer",
-                    format!(
-                        "`{id}` is a legacy room; use v1 `formation roster` / `formation card` \
-                         for legacy rooms"
-                    ),
-                )
-                .into());
-            }
-            Err(Failure::GroupNotFound(id.to_string()).into())
-        }
-        ReadTarget::SoleActive => {
-            let Some(store) = composition::open_existing_home_store(env)? else {
-                return Err(Failure::Refused(
-                    "room_required",
-                    "group required: no group is active".to_owned(),
-                )
-                .into());
-            };
-            let records = store.read_compat()?.groups().list()?;
-            let mut active: Vec<GroupId> = records
-                .into_iter()
-                .filter(|record| !matches!(record.lifecycle, GroupLifecycle::Closed(_)))
-                .map(|record| record.id)
-                .collect();
-            active.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
-            match active.len() {
-                0 => Err(Failure::Refused(
-                    "room_required",
-                    "group required: no group is active".to_owned(),
-                )
-                .into()),
-                1 => Ok((store, active.remove(0))),
-                _ => {
-                    let names: Vec<&str> = active.iter().map(GroupId::as_str).collect();
-                    Err(Failure::Refused(
-                        "room_required",
-                        format!(
-                            "group required: multiple groups are active: {}; pass --group <id>",
-                            names.join(", ")
-                        ),
-                    )
-                    .into())
-                }
-            }
-        }
     }
 }
 

@@ -5,11 +5,11 @@ use formation_store::contract::{WatchState, bounded_identifier};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    BTreeSet, Ctx, Error, Failure, GroupChangeKind, GroupTx, GroupUnitRecord, GroupUpdate, HashSet,
-    HomeStore, Instant, PlatoonMode, PrivateStatus, RetireGroupUnit, UnitManageKind,
-    UpdateGroupUnit, authorize_structural, check_assignable, check_unit_kind, commit_plan_tx,
-    composition, find_unit, guard_start_in_flight, occupied_obligations, plan, record_audit,
-    resolve_home_group, retired_set_tx, seed_units_from_plan_tx,
+    BTreeSet, Ctx, Error, Failure, GroupChangeKind, GroupTx, GroupUnitRecord, GroupUpdate,
+    HOME_GROUP, HashSet, HomeStore, Instant, PlatoonMode, PrivateStatus, RetireGroupUnit,
+    UnitManageKind, UpdateGroupUnit, authorize_structural, check_assignable, check_unit_kind,
+    commit_plan_tx, composition, find_unit, guard_start_in_flight, occupied_obligations, plan,
+    record_audit, retired_set_tx, seed_units_from_plan_tx,
 };
 use crate::app::redact::persisted;
 
@@ -259,7 +259,7 @@ pub(in crate::app::roster) fn update(
     ctx: &Ctx<'_>,
     request: ModeRequest,
 ) -> Result<ModeState, Error> {
-    let (store, id) = resolve_home_group(ctx.env)?;
+    let (store, id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?;
     let now = (ctx.clock)();
     let at = now.unix_timestamp();

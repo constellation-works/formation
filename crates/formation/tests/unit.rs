@@ -2111,3 +2111,86 @@ fn company_capacity_and_confirmed_dissolution() {
     );
     assert_eq!(result["revision"], 7);
 }
+
+#[test]
+fn home_group_targets_resolve_or_refuse_in_each_command_familys_words() {
+    // (command, path refusal, legacy room refusal)
+    let families: [(&[&str], &str, &str); 3] = [
+        (
+            &["duty", "list", "--assigned"],
+            "artifact commands require a group ID in formation.sqlite3, not a directory path",
+            "`old` is a legacy room; durable artifacts require a versioned group in \
+             formation.sqlite3",
+        ),
+        (
+            &["roster", "show", "orbit-lt"],
+            "v2 roster commands require a group ID in formation.sqlite3, not a directory path",
+            "`old` is a legacy room; use v1 `formation roster` / `formation card` for legacy \
+             rooms",
+        ),
+        (
+            &["unit", "retire", "squad", "absent"],
+            "v2 unit commands require a group ID in formation.sqlite3, not a directory path",
+            "`old` is a legacy room; it stays on its existing v1 writer until it closes",
+        ),
+    ];
+    let home = Home::new();
+    let refusal = |stderr: &[u8]| serde_json::from_slice::<Value>(stderr).unwrap();
+    let on_terminal = |args: &[&str]| {
+        let mut command = home.command(None);
+        command
+            .args(["--cli-version", "2"])
+            .args(args)
+            .arg("--json");
+        support::on_terminal(command)
+    };
+    let none_active =
+        json!({"code": "room_required", "error": "group required: no group is active"});
+    for (args, ..) in families {
+        let out = on_terminal(args);
+        assert_eq!(refusal(out.stderr.as_bytes()), none_active, "{args:?}");
+    }
+
+    home.open_plan("g-23", "open-first", PLAN);
+    let joined = home.run_raw(
+        Some("legacy"),
+        &["mail", "join", "lt", "--room", "old"],
+        b"",
+    );
+    assert!(joined.status.success(), "{joined:?}");
+    for (args, path, legacy) in families {
+        for (target, code, message) in [
+            ("./g-23", "invalid_group_id", path),
+            ("old", "legacy_writer", legacy),
+            ("absent", "group_not_found", "group `absent` not found"),
+        ] {
+            let out = home.run_v2(None, &[args, &["--group", target, "--json"]].concat(), b"");
+            assert_eq!(out.status.code(), Some(1), "{args:?} {target}: {out:?}");
+            assert_eq!(
+                refusal(&out.stderr),
+                json!({"code": code, "error": message}),
+                "{args:?} {target}"
+            );
+        }
+    }
+    // One active group is the terminal default, so each family gets past resolution.
+    for (args, ..) in &families[..2] {
+        let out = on_terminal(args);
+        assert!(out.status.success(), "{args:?}: {}", out.stderr);
+    }
+    let out = on_terminal(families[2].0);
+    assert_eq!(
+        refusal(out.stderr.as_bytes())["error"],
+        "unit `absent` does not exist in group `g-23`"
+    );
+
+    home.open_plan("g-24", "open-second", PLAN);
+    let multiple = json!({
+        "code": "room_required",
+        "error": "group required: multiple groups are active: g-23, g-24; pass --group <id>",
+    });
+    for (args, ..) in families {
+        let out = on_terminal(args);
+        assert_eq!(refusal(out.stderr.as_bytes()), multiple, "{args:?}");
+    }
+}
