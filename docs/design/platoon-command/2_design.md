@@ -2,7 +2,7 @@
 title: Formation — Platoon command design
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-20
+updated_date: 2026-12-21
 status: Draft
 feature: platoon-command
 doc_role: design
@@ -283,7 +283,9 @@ Reserve unit kind names for definitions. `unit list` lists kinds and
 explains a kind. `unit show orbit` resolves an instance. Rank names are
 repeatable, so `roster show` takes a unique seat ID. List filters accept
 `--active true` and `--active false`. The default includes retired seats.
-A terminal can list across groups with `roster list --all-groups`.
+From a terminal without an agent session, `roster list` defaults to all groups
+when no group is selected. Use `--group <id>` to list seats in one shift.
+`group list` lists the shifts themselves, with `--status` filtering shift state.
 
 ### Example session
 

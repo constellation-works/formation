@@ -1,10 +1,10 @@
-Manage individual seats and live briefs in a versioned group
+Manage individual seats and their live briefs within a group
 
 Usage: formation roster [OPTIONS] <COMMAND>
 
 Commands:
   add     Add one individual seat with a stable seat ID to a versioned group (requires --cli-version 2)
-  list    List individual seats in a group, or across groups with --all-groups
+  list    List individual seats across groups or within one group
   show    Show one seat and its single live brief by exact seat ID
   update  Partially update one active seat's assignment metadata or brief (requires --cli-version 2)
   retire  Permanently retire one active seat in a versioned group (requires --cli-version 2)

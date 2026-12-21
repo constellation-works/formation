@@ -160,6 +160,11 @@ impl Env {
         self.explicit_group.is_some()
     }
 
+    /// Whether a group selector was supplied on the command line or in the environment.
+    pub(crate) fn has_configured_target(&self) -> bool {
+        self.has_explicit_target() || self.env_group.is_some() || self.env_room.is_some()
+    }
+
     /// Whether the caller selected CLI contract version 2.
     pub(crate) fn is_cli_v2(&self) -> bool {
         self.cli_v2
