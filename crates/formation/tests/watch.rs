@@ -2229,9 +2229,10 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
     }
 }
 
-/// The `sh` block in a role reference that registers the unit's watches, without its fence indent.
+/// The `sh` block in the skill's watch reference that registers a repository's watches, without its
+/// fence indent.
 #[cfg(unix)]
-fn role_watch_snippet(doc: &str) -> String {
+fn skill_watch_snippet(doc: &str) -> String {
     let mut lines = doc.lines();
     let fence = lines.by_ref().find(|line| line.trim() == "```sh").unwrap();
     let indent = fence.len() - fence.trim_start().len();
@@ -2240,33 +2241,25 @@ fn role_watch_snippet(doc: &str) -> String {
         .map(|line| line.get(indent..).unwrap_or(line.trim_start()))
         .collect();
     assert!(
-        block
-            .iter()
-            .any(|line| line.contains("formation watch add ci")),
+        block.iter().any(|line| line.contains("watch add ci")),
         "the first sh block no longer registers the watches"
     );
     block.join("\n") + "\n"
 }
 
-/// A role file's watch snippet reads the card's values as data: a value holding `$`, quotes or
+/// The skill's watch snippet reads repository values as data: a value holding `$`, quotes or
 /// backticks, equal to the block's end marker, or starting with a colon reaches the probe as the
 /// same argument after `watch add` stores it. The roster checks only that each is one line.
 #[cfg(unix)]
 #[test]
-fn role_watch_snippets_pass_card_values_to_the_probe_unchanged() {
+fn skill_watch_snippet_passes_values_to_the_probe_unchanged() {
     let cards = [
         ("hm_1/ws_app", "owner/app", r#"release/$HOME`id`'x"y"#),
-        ("CARD", "CARD", "CARD"),
-        ("CARD:", ":CARD", "::x"),
+        ("VALUES", "VALUES", "VALUES"),
+        ("VALUES:", ":VALUES", "::x"),
     ];
-    let docs = [
-        ("role-captain.md", "<watch_recipient>"),
-        ("role-sentry.md", "<reader>"),
-    ];
-    for ((doc, recipient), (selector, repo, branch)) in docs
-        .into_iter()
-        .flat_map(|doc| cards.into_iter().map(move |card| (doc, card)))
-    {
+    let doc = "watches.md";
+    for (selector, repo, branch) in cards {
         let room = Room::new();
         room.join("captain");
         std::fs::create_dir_all(room.path().join("skill/scripts")).unwrap();
@@ -2280,19 +2273,18 @@ fn role_watch_snippets_pass_card_values_to_the_probe_unchanged() {
         // The snippet's `formation`, as the captain in this room.
         let bin = room.script(
             "bin/formation",
-            "#!/bin/sh\nsub=$1 verb=$2\nshift 2\nexec \"$FORMATION_BIN\" \"$sub\" \"$verb\" --room \"$ROOM\" --as captain \"$@\"\n",
+            "#!/bin/sh\n[ \"$1 $2\" = '--cli-version 2' ] || exit 64\nshift 2\nsub=$1 verb=$2\nshift 2\nexec \"$FORMATION_BIN\" \"$sub\" \"$verb\" --room \"$ROOM\" --as captain \"$@\"\n",
         );
         let text = std::fs::read_to_string(format!(
             "{}/../../plugin/skills/formation/references/{doc}",
             env!("CARGO_MANIFEST_DIR")
         ))
         .unwrap();
-        let snippet = role_watch_snippet(&text)
-            .replace(recipient, "captain")
-            .replace("<ws_selector>", selector)
+        let snippet = skill_watch_snippet(&text)
+            .replace("<selector>", selector)
             .replace("<repo>", repo)
-            .replace("<base_branch>", branch)
-            .replace("formation watch run\n", "");
+            .replace("<base>", branch)
+            .replace("formation --cli-version 2 watch run\n", "");
 
         let mut shell = room.0.command("sh");
         shell

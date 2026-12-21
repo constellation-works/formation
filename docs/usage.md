@@ -12,7 +12,7 @@ last_validated: 2026-12-20
 
 You run a shift by opening a chat with the chief, typing the workspaces you want staffed, answering the decisions it brings you, and ending with `formation-complete`.
 
-A **shift** is a period of coordinated work across one or more **workspaces** (projects tracked by [Orbit](https://github.com/constellation-works/orbit)). You act as the **admiral** (the human operator), while the **chief** (`0-chief`, the chat you start in) staffs a **captain** (`<workspace>-0-capt`) per workspace.
+A **shift** is a period of coordinated work across one or more **workspaces** (projects tracked by [Orbit](https://github.com/constellation-works/orbit)). You act as the **general** (the human operator), while the **colonel** (`0-colonel`, the chat you start in) staffs a **lieutenant** (`<repo>-lt`) per repository. Some sections below still describe rooms from before version 2, where the same roles were called admiral, chief and captain.
 
 See [Your first shift](first-shift.md) for the full walk-through before your first run. Run `formation <command> --help` for every flag, or read the [Formation skill](../plugin/skills/formation/SKILL.md) for what the agents run.
 
@@ -35,22 +35,20 @@ For other Formation topics, see the [documentation map](https://github.com/const
 
 ## Running a shift
 
-A **seat** is one named AI session in the shift. A **unit** is the line-up of seats for one workspace: `solo`, `duo`, `trio` or `squad`.
+A **seat** is one named AI session in the shift. A **platoon** is the team for one repository. In `attack` mode its sergeants work the backlog by hand. In `defend` mode Orbit's automation works it and the lieutenant handles exceptions.
 
 | You want | What to type | Where to type it |
 | --- | --- | --- |
-| Open a shift | `formation solo formation`, or `formation squad orbit, solo scribe` | A new chat (it becomes the chief) |
-| Take a seat manually | `formation seat 0-advisor-2 g-15` (`formation seat <seat> <room>`) | That seat's chat |
-| Check progress | `status` in chat, or `formation status` in a terminal | The chief's chat, or your terminal |
-| Add a workspace | `formation add duo canon` | The chief's chat |
-| Resize a unit | `formation trio scribe` | The chief's chat |
-| Watch CI or Orbit | `watch CI on agent-main` (captain adds the watch) | The chief's chat |
-| Grant day authority | `you can land release PRs on Linux green` | The chief's chat |
-| End the shift | `formation-complete` (closes the shift, or one unit in a captain's chat) | The chief's or captain's chat |
+| Open a shift | `formation orbit attack, scribe defend` | A new chat (it becomes the colonel) |
+| Take a seat by hand | `formation seat orbit-lt g-23` (`formation seat <seat> <group>`) | That seat's chat |
+| Check progress | `status` in chat, or `formation --cli-version 2 status` in a terminal | The colonel's chat, or your terminal |
+| Add a repository | `add canon in defend mode` | The colonel's chat |
+| Switch a mode | `switch scribe to attack` | The colonel's chat |
+| Get more help | `add a sergeant to orbit for the dashboard` | The colonel's or lieutenant's chat |
+| Grant day authority | `orbit's lieutenant can start drains today` | The colonel's chat |
+| End the shift | `formation-complete` (closes the group, or one platoon in a lieutenant's chat) | The colonel's or lieutenant's chat |
 
-In the opening order, each comma-separated pair names a unit and its workspace. When you type `formation seat <seat> <room>` into a session, it prints its briefing card from the **room**, the private local mailbox and shared **roster** (the JSON list of seats and reporting lines) on your machine.
-
-Your words in chat are what count. A message between seats is a request, never your approval. If a captain lacks authority for an action, it brings the ask to you through the chief.
+Your words in chat are what count. A message between seats is a request, never your approval. If a seat lacks authority for an action, the ask goes up its chain and the colonel brings it to you.
 
 ## Room status
 
@@ -346,8 +344,10 @@ the verified inventory on stdin. For example, after a worker hands off a candida
 
 Use an empty task list only after verifying an empty scope. Omit `candidate`
 when absent. A running claim or missing handoff keeps the original owner.
-For `--mode defend`, use the lieutenant as receiver, reconcile squad obligations
-and report an idle drain to its operator. Include `helper_results` mapping each
+For `--mode defend`, use the lieutenant as receiver and reconcile squad obligations.
+Record `drain_idle` as you observe it. `true` adds a blocker and refuses acceptance,
+because nobody would be working the backlog. Have the drain's external operator
+resolve it, then send a new receipt. Never record `false` to clear the blocker. Include `helper_results` mapping each
 active private ID to its verified pickup summary. Refresh the receipt after a
 receiver or lieutenant replacement.
 Resubmit receipts at the current revision after resolving blockers.
@@ -863,6 +863,6 @@ When `unknown_seat` comes from a grant command, note that a seat can be in the r
 
 - Text a seat wrote is shown so a terminal cannot act on it. Human output writes control characters, line and paragraph separators and bidirectional marks as escapes such as `\u{1b}`; a message body keeps its line breaks and tabs, and a one-line field such as a room path or a grant limit writes them as `\n` and `\t`. JSON output writes DEL, C1 and those marks as `\u` escapes, so a decoded value is unchanged.
 - `formation <command> --help` documents every subcommand, flag and output format.
-- [Mail](../plugin/skills/formation/references/mail.md) and [running the shift](../plugin/skills/formation/references/run.md) document the agents' side.
+- [Mail](../plugin/skills/formation/references/mail.md) and [every seat](../plugin/skills/formation/references/seat.md) document the agents' side.
 - Design specs for exact behavior: [setup and update](design/setup/2_design.md), [admiral seat](design/admiral-seat/2_design.md), [mail log](design/mail-log/2_design.md), [watch](design/watch/2_design.md), [delegated authority](design/delegated-authority/2_design.md), [seat cards](design/seat-card/2_design.md) and [rule catalog](design/rule-catalog/2_design.md).
 - A minimal version 1 roster example is in [the example roster](../examples/roster.json); `formation roster check < roster.json` validates a draft offline (`formation roster apply` requires version 2 or 3).

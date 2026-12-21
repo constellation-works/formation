@@ -163,7 +163,7 @@ fn antigravity_reference_keeps_csrf_header_off_command_line() {
 #[test]
 fn antigravity_retitling_snippet_passes_csrf_header_via_stdin() {
     let doc = std::fs::read_to_string(REFERENCE_PATH).unwrap();
-    let placeholder = "<seat>: <short role or scope>";
+    let placeholder = "[<group>] <seat>: <scope>";
     assert!(
         doc.contains(placeholder),
         "the snippet's title placeholder moved"
