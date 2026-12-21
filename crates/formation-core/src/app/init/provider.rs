@@ -482,7 +482,8 @@ pub(super) fn plugin_installed(
 fn plugin_reason(id: &str, remove: &str, registry: &Path) -> String {
     if !valid_plugin_id(id) {
         return format!(
-            "a formation plugin supplies the skill and hooks, but its entry in {} is not a valid plugin ID; correct or remove that entry to let formation init manage them",
+            "a formation plugin supplies the skill and hooks, but its entry in {} is not a valid \
+             plugin ID; correct or remove that entry to let formation init manage them",
             registry.display()
         );
     }
