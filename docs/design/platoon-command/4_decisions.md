@@ -253,8 +253,10 @@ this on 2026-12-21.
 - Cost: people who install from npm get no advance notice. The release notes
   must carry a complete table from each removed form to its replacement.
 - A script that uses a removed form fails at once and says what to use.
-- `--cli-version 2` stays accepted with no effect, so running sessions keep
-  working.
+- `--cli-version` goes too, with no hidden or ignored form. The operator decided on
+  2026-12-21 that Formation has one command line and no version switch.
+- Cost: a session still working from the old skill text gets a usage error for the
+  flag until it reloads the skill. Installed hooks never pass it and keep working.
 
 ## Task References
 

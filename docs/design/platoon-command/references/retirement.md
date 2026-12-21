@@ -93,8 +93,7 @@ terminal for that. Neither changes the source.
 
 | Legacy form | Verdict | Use instead |
 | --- | --- | --- |
-| `--cli-version 2` | Keep, with no effect | Running sessions and scripts pass it |
-| `--cli-version 1` | Remove | |
+| `--cli-version`, with either value | Remove | Leave it out. There is one command line, and it does what version 2 does today |
 | `--room`, on every command that takes it, visible or hidden | Replace | `--group` |
 | A room name as the last argument, `[ROOM]` | Replace | `--group` |
 | `request settle --admiral`, `request reopen --admiral` | Replace | `--general`, which is a hidden alias today |

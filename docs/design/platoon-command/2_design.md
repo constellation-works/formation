@@ -18,7 +18,7 @@ related_artifacts: []
 
 This covers staffing, reporting, work ownership and the public CLI. The
 [overview](1_overview.md) shows the starting tree. Commands below are version 2 and
-leave out `--cli-version 2`. [Usage](../../usage.md) is authoritative for exact
+leave out `--cli-version 2`, which builds need until the flag is removed. [Usage](../../usage.md) is authoritative for exact
 flags and refusals.
 
 ## Contents

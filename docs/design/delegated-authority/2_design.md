@@ -48,7 +48,7 @@ The catalog names the rows of today's authority table so that a grant can point 
 
 ### Grants
 
-Commands in this document are version 2 and leave out `--cli-version 2`. A joined session needs no `--group`.
+Commands in this document are version 2 and leave out `--cli-version 2`, which builds need until the flag is removed. A joined session needs no `--group`.
 
 ```sh
 formation grant add --to colonel --class direction --workspace all \
