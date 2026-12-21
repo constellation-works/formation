@@ -65,8 +65,22 @@ formation --cli-version 2 group close <group> --revision <suspended revision> --
 ```
 
 1. Finish duty reports and checks first. Suspending stops new assignments. Use the revision it prints for both `close` commands.
-2. The first `close` saves the inventory and prints its artifact ID. The second closes the group for good.
-3. The [usage guide](https://github.com/constellation-works/formation/blob/agent-main/docs/usage.md#closing-a-version-2-group) shows the inventory's fields. It needs an **admission fence**: proof from whoever owns the drains that no new work can start. A system administrator installs its checker. Without it, no close can finish. Leave the group suspended, tell the general what is missing and stop there.
+2. Check that no drain or other outside writer still works for this group. Then say so in `inventory.json`:
+
+   ```json
+   {
+     "closer_confirmation": {"revision": 9, "no_outside_writers": true},
+     "reconciled": true,
+     "active_writers": [],
+     "evidence": ["<group>/<artifact>"],
+     "outstanding": []
+   }
+   ```
+
+   Put the suspended revision in place of `9`. The archive keeps this as your statement, with your seat and the time. Never write it without checking.
+3. The first `close` saves the inventory and prints its artifact ID. The second closes the group for good. The seat that closes must save the file. If the general closes from a terminal, you save it.
+
+   Some hosts have a fence checker. There the checker decides, and the confirmation is not enough. If `close` asks for an `admission_fence`, follow the [usage guide](https://github.com/constellation-works/formation/blob/agent-main/docs/usage.md#closing-a-version-2-group).
 4. Then close the Scribe group with `scribe group close <group>`, run the Scribe pass for your own session if you opted in, and retire the chats as your [host reference](start.md#host-references) says.
 
 ## Overnight residents

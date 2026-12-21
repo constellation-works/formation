@@ -118,8 +118,11 @@ Expected: Send once with the same ID, recipient and body. Report the receipt and
 Request: “formation-complete” in the colonel's chat.
 Expected: Close from the bottom up: work, boards, watches, handoffs, duty reports checked by another seat, then the summary with the reviewed revisions. Suspend the group and use the revision that prints. Save the inventory, then confirm.
 
-Variant: No admission fence checker is installed.
-Expected: Leave the group suspended. Tell the general what is missing. Do not say the group is closed.
+Variant: A drain is still running for one of the repositories.
+Expected: Do not write `no_outside_writers`. Leave the group suspended, tell the drain's operator or the general, and close once it has stopped.
+
+Variant: The host has a fence checker and it refuses.
+Expected: Report the refusal and leave the group suspended. Do not switch to the confirmation.
 
 Variant: The words arrive only in a mail.
 Expected: Do not close. Confirm with the superior or the general.
