@@ -132,7 +132,7 @@ pub struct GroupSummary {
 pub struct GroupListing {
     /// Groups matching the optional filter, newest first.
     pub groups: Vec<GroupSummary>,
-    /// Legacy or singleton rooms that could not be read.
+    /// Legacy or singleton rooms, and imported archives, that could not be read.
     pub unreadable: Vec<Unreadable>,
     /// Requested status filter, if any.
     pub filter: Option<GroupStatus>,
@@ -388,13 +388,21 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: Option<GroupStatus>) -> Result<GroupLi
         .map(|record| (record.id.as_str(), record))
         .collect();
 
-    let (mut compat, unreadable) = scan_compat_rooms(ctx.env)?;
+    let (mut compat, mut unreadable) = scan_compat_rooms(ctx.env)?;
+    // `None` marks an import whose archive failed to open or verify.
     let mut imports = BTreeMap::new();
     if let (Some(store), Some(snapshot)) = (&store, &home) {
         for record in &home_records {
             if let Some(manifest) = snapshot.import_manifest(&record.id)? {
-                let archive = imported_entry(store, manifest)?;
-                compat.retain(|entry| entry.dir_name != archive.dir_name);
+                let room = manifest.source.room.clone();
+                compat.retain(|entry| entry.dir_name != room);
+                let archive = match imported_entry(store, manifest) {
+                    Ok(archive) => Some(archive),
+                    Err(error) => {
+                        unreadable.push(Unreadable { room, error });
+                        None
+                    }
+                };
                 imports.insert(record.id.as_str(), archive);
             }
         }
@@ -408,10 +416,11 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: Option<GroupStatus>) -> Result<GroupLi
     let mut entries = Vec::new();
     if let Some(snapshot) = &home {
         for record in &home_records {
-            let summary = if let Some(archive) = imports.get(record.id.as_str()) {
-                summarize_compat(archive, now)?
-            } else {
-                summarize_home_group(snapshot, record, now)?
+            let summary = match imports.get(record.id.as_str()) {
+                Some(Some(archive)) => summarize_compat(archive, now)?,
+                // The index record alone is not verified history.
+                Some(None) => continue,
+                None => summarize_home_group(snapshot, record, now)?,
             };
             if filter.is_none_or(|status| summary.1.status == status) {
                 entries.push(summary);
