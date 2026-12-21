@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+### Added (opt-in `--cli-version 2`; defaults unchanged)
+
+- Opt-in `--cli-version 2` platoon-command transition surface (`group`, `unit`, `rank`, `duty`,
+  and v2 `roster add|list|show|update|retire`), keeping unversioned CLI invocations on contract
+  version `1` and legacy room behavior. `platoon-command` remains in design; defaults have not
+  switched and this entry does not mark the feature shipped.
+- Single per-home store (`formation.sqlite3`) with indexed session routing, pinned `duty.toml`
+  snapshots (`examples/duty.toml`), lazy artifact-only group directories (`groups/<id>/artifacts/`),
+  no `seat_dir` field or seat folder on v2 `mail join`, and quiescent legacy/singleton room imports
+  (`group import`) that preserve originals and never revive routes, grants, or scratch files.
+- Seats-and-handoff contract (`group handoff`, `group close`) with scoped unit exports, archive
+  freezing, unavailable-history reporting for legacy rooms, and verified artifact references without
+  inlining raw artifact bodies.
+- Shell completions now follow `--cli-version` (`--cli-version 2 completions <shell>` emits v2
+  `roster` verbs and flags and hides `card` and v1-only `roster` verbs, while default / v1
+  completions stay unchanged).
+
+### Compatibility window and rollback
+
+- During the transition release, unversioned invocations keep `--cli-version 1` meanings, including
+  bare `roster list`, `roster show`, `card`, and `mail join` (`seat_dir`). Explicit
+  `--cli-version <1|2>` disambiguates `roster list`, `roster show`, and `completions`.
+- Under `--cli-version 2`, legacy `--room`, positional `ROOM`, and `FORMATION_ROOM` remain accepted
+  with deprecation warnings on stderr while leaving JSON stdout unchanged. Conflicting selectors
+  refuse before reading stdin or opening storage.
+- Rollback: stop opening new v2 groups, finish or hand off existing groups with a compatible
+  binary, and preserve `formation.sqlite3`, `groups/<id>/artifacts/`, `imports/`, and legacy
+  `rooms/*` backups. Never dual-write, delete legacy files automatically, or fall back to a legacy
+  writer on a home database error. See [Transition and compatibility](docs/usage.md#transition-and-compatibility).
+
 ## 0.6.0 - 2026-12-17
 
 This release fixes two security advisories, signs releases with a new key, binds each
