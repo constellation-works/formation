@@ -163,9 +163,9 @@ fn root_help_template(command: &clap::Command) -> String {
     )
 }
 
-/// The default root command without `--version`, used to generate completions. The kit
+/// The root command for `version` without `--version`, used to generate completions. The kit
 /// copies the visible arguments onto a bare command, and clap's debug assertions reject a copied
 /// version action there, so the script leaves `-V` out.
-pub(crate) fn completion_root() -> clap::Command {
-    root_for(CliVersion::V1).disable_version_flag(true)
+pub(crate) fn completion_root(version: CliVersion) -> clap::Command {
+    root_for(version).disable_version_flag(true)
 }

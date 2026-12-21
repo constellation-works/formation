@@ -1,0 +1,40 @@
+{
+  "legacy_group_source": "legacy_room",
+  "legacy_group_status": "closed",
+  "legacy_handoff_gap": "handoff-unavailable",
+  "legacy_join": {
+    "rebound": false,
+    "replaced_session": null,
+    "seat": "0-chief",
+    "seat_dir": "<home>/.formation/rooms/legacy-shift/seats/0-chief"
+  },
+  "v1_roster_list": [
+    {
+      "closed_at": "<timestamp>",
+      "closed_by": "0-chief",
+      "last_seen": null,
+      "opened_at": "<timestamp>",
+      "room": "legacy-shift",
+      "seats": {
+        "held": 0,
+        "joined": 1,
+        "planned": 1
+      },
+      "status": "closed",
+      "workspaces": []
+    }
+  ],
+  "v2_join": {
+    "generation": 1,
+    "group": "g-23",
+    "rebound": false,
+    "replaced_session": null,
+    "seat": "0-colonel"
+  },
+  "v2_room_flag_warning": "warning: --room is deprecated under --cli-version 2; use --group instead",
+  "v2_room_matches_group_json": true,
+  "v2_roster_list_colonel": [
+    "0-colonel"
+  ],
+  "v2_roster_show_has_brief": true
+}

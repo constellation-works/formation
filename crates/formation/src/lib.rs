@@ -62,7 +62,7 @@ pub fn run(env: formation_core::Env) -> ExitCode {
                 output::resolve_mode(false),
             );
         }
-        return output::completions(&matches, &cli::completion_root());
+        return output::completions(&matches, &cli::completion_root(selected_version));
     }
     let args = match cli::Cli::from_arg_matches(&matches) {
         Ok(args) => args,

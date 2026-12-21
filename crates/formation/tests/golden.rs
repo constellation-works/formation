@@ -138,6 +138,10 @@ fn help_and_roster_output() {
         ("help/roster-check.txt", vec!["roster", "check", "--help"]),
         ("help/roster-apply.txt", vec!["roster", "apply", "--help"]),
         ("help/roster-show.txt", vec!["roster", "show", "--help"]),
+        (
+            "help/roster-show-v2.txt",
+            vec!["--cli-version", "2", "roster", "show", "--help"],
+        ),
         ("help/roster-list.txt", vec!["roster", "list", "--help"]),
         (
             "help/roster-list-v2.txt",
@@ -800,6 +804,75 @@ fn completions_name_every_command_for_each_shell() {
                 _ => format!("-a \"{command}\""),
             };
             assert!(script.contains(&form), "{shell}: no {command}");
+        }
+        let v2_result = run(&["--cli-version", "2", "completions", shell], &[]);
+        assert!(
+            v2_result.status.success(),
+            "v2 {shell}: {:?}",
+            v2_result.stderr
+        );
+        assert!(
+            v2_result.stderr.is_empty(),
+            "v2 {shell}: {:?}",
+            v2_result.stderr
+        );
+        let v2_script = std::str::from_utf8(&v2_result.stdout).unwrap();
+        let card_form = match shell {
+            "bash" => "formation,card)".to_owned(),
+            "zsh" => "'card:".to_owned(),
+            _ => "-a \"card\"".to_owned(),
+        };
+        assert!(!v2_script.contains(&card_form), "v2 {shell}: exposes card");
+        let zsh_roster = if shell == "zsh" {
+            v2_script
+                .split("_formation__subcmd__roster_commands()")
+                .nth(1)
+                .and_then(|rest| rest.split("\n}").next())
+                .unwrap_or("")
+        } else {
+            ""
+        };
+        for verb in ["add", "list", "show", "update", "retire"] {
+            let (haystack, needle) = match shell {
+                "bash" => (
+                    v2_script,
+                    format!("formation__subcmd__roster__subcmd__{verb})"),
+                ),
+                "zsh" => (zsh_roster, format!("'{verb}:")),
+                _ => (
+                    v2_script,
+                    format!(
+                        "__fish_formation_using_subcommand roster; and not \
+                         __fish_seen_subcommand_from add list show update retire help\" -f -a \
+                         \"{verb}\""
+                    ),
+                ),
+            };
+            assert!(
+                haystack.contains(&needle),
+                "v2 {shell}: missing roster {verb}"
+            );
+        }
+        for legacy_verb in ["check", "apply", "close"] {
+            let (haystack, needle) = match shell {
+                "bash" => (
+                    v2_script,
+                    format!("formation__subcmd__roster__subcmd__{legacy_verb})"),
+                ),
+                "zsh" => (zsh_roster, format!("'{legacy_verb}:")),
+                _ => (
+                    v2_script,
+                    format!(
+                        "__fish_formation_using_subcommand roster; and not \
+                         __fish_seen_subcommand_from add list show update retire help\" -f -a \
+                         \"{legacy_verb}\""
+                    ),
+                ),
+            };
+            assert!(
+                !haystack.contains(&needle),
+                "v2 {shell}: exposes legacy roster {legacy_verb}"
+            );
         }
     }
 }
@@ -6681,4 +6754,246 @@ fn group_handoff_output() {
     let rendered = format!("{}\n", serde_json::to_string_pretty(&view).unwrap());
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     goldens.assert("output/group-handoff.json", &rendered);
+}
+
+/// Old/new transition matrix snapshot: legacy v1 vs v2 join (`seat_dir` only on legacy),
+/// explicit `--cli-version 1|2` disambiguation on `roster list` / `roster show`,
+/// v2 deprecation warnings on stderr with clean JSON stdout, and closed legacy archive read.
+#[test]
+fn group_transition_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let rooms = home.join("rooms");
+    std::fs::create_dir(&rooms).unwrap();
+    std::fs::set_permissions(&rooms, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let duty = home.join("duty.toml");
+    std::fs::write(&duty, include_bytes!("../../../examples/duty.toml")).unwrap();
+    std::fs::set_permissions(&duty, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let run_cmd = |session: Option<&str>, args: &[&str], env: &[(&str, &str)], input: &[u8]| {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        if let Some(session) = session {
+            command.env("CLAUDE_CODE_SESSION_ID", session);
+        }
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        command.args(args);
+        support::output_with_input(&mut command, root.path(), input)
+    };
+    let json_ok = |session: Option<&str>, args: &[&str], env: &[(&str, &str)], input: &[u8]| {
+        let out = run_cmd(session, args, env, input);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+
+    // Legacy v1 join creates `rooms/legacy-shift/seats/0-chief` and returns `seat_dir`.
+    let mut legacy_join = json_ok(
+        Some("transition-legacy-sess"),
+        &[
+            "--cli-version",
+            "1",
+            "mail",
+            "join",
+            "0-chief",
+            "--room",
+            "legacy-shift",
+            "--json",
+        ],
+        &[],
+        b"",
+    );
+    let legacy_seat_dir = legacy_join["seat_dir"].as_str().unwrap().to_owned();
+    assert!(std::path::Path::new(&legacy_seat_dir).is_dir());
+    legacy_join["seat_dir"] =
+        serde_json::json!("<home>/.formation/rooms/legacy-shift/seats/0-chief");
+
+    let legacy_roster = br#"{
+        "version": 2,
+        "seats": [{"name": "0-chief", "role": "chief", "host": "claude-desktop"}],
+        "routes": []
+    }"#;
+    json_ok(
+        Some("transition-legacy-sess"),
+        &["roster", "apply", "--room", "legacy-shift", "--json"],
+        &[],
+        legacy_roster,
+    );
+    json_ok(
+        Some("transition-legacy-sess"),
+        &["roster", "close", "--room", "legacy-shift", "--json"],
+        &[],
+        b"",
+    );
+
+    // V2 group opening and join create no group/seat/session directories and omit `seat_dir`.
+    json_ok(
+        None,
+        &[
+            "--cli-version",
+            "2",
+            "group",
+            "add",
+            "--attempt",
+            "transition-open",
+            "--scribe-id",
+            "g-23",
+            "--json",
+        ],
+        &[],
+        include_bytes!("../../../examples/plan.json"),
+    );
+    let v2_join = json_ok(
+        Some("transition-v2-sess"),
+        &[
+            "--cli-version",
+            "2",
+            "mail",
+            "join",
+            "0-colonel",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        &[],
+        b"",
+    );
+    assert!(v2_join.get("seat_dir").is_none());
+    assert!(!home.join("groups").exists());
+    assert!(!home.join("sessions/transition-v2-sess").exists());
+
+    // Explicit `--cli-version 1` vs `2` disambiguates `roster list` and `roster show`.
+    let mut v1_list = json_ok(
+        None,
+        &["--cli-version", "1", "roster", "list", "--json"],
+        &[],
+        b"",
+    );
+    for row in v1_list.as_array_mut().unwrap() {
+        row["opened_at"] = serde_json::json!("<timestamp>");
+        if row.get("closed_at").is_some_and(|value| !value.is_null()) {
+            row["closed_at"] = serde_json::json!("<timestamp>");
+        }
+        if row.get("last_seen").is_some_and(|value| !value.is_null()) {
+            row["last_seen"] = serde_json::json!("<timestamp>");
+        }
+    }
+    let v2_list = json_ok(
+        None,
+        &[
+            "--cli-version",
+            "2",
+            "roster",
+            "list",
+            "--group",
+            "g-23",
+            "--rank",
+            "colonel",
+            "--json",
+        ],
+        &[],
+        b"",
+    );
+    let v2_seat_ids: Vec<&str> = v2_list["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["seat"].as_str().unwrap())
+        .collect();
+    let v2_show = json_ok(
+        None,
+        &[
+            "--cli-version",
+            "2",
+            "roster",
+            "show",
+            "0-colonel",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        &[],
+        b"",
+    );
+
+    // V2 legacy selector `--room` warns on stderr while stdout JSON stays clean.
+    let warn_out = run_cmd(
+        None,
+        &[
+            "--cli-version",
+            "2",
+            "status",
+            "--room",
+            "legacy-shift",
+            "--as",
+            "0-chief",
+            "--json",
+        ],
+        &[],
+        b"",
+    );
+    assert!(warn_out.status.success(), "{warn_out:?}");
+    let warn_stderr = String::from_utf8(warn_out.stderr).unwrap();
+    let warn_json: serde_json::Value = serde_json::from_slice(&warn_out.stdout).unwrap();
+    let canon_json = json_ok(
+        None,
+        &[
+            "--cli-version",
+            "2",
+            "status",
+            "--group",
+            "legacy-shift",
+            "--as",
+            "0-chief",
+            "--json",
+        ],
+        &[],
+        b"",
+    );
+    assert_eq!(warn_json, canon_json);
+
+    let legacy_handoff = json_ok(
+        None,
+        &[
+            "--cli-version",
+            "2",
+            "group",
+            "handoff",
+            "legacy-shift",
+            "--json",
+        ],
+        &[],
+        b"",
+    );
+    let mut legacy_group = json_ok(
+        None,
+        &[
+            "--cli-version",
+            "2",
+            "group",
+            "show",
+            "legacy-shift",
+            "--json",
+        ],
+        &[],
+        b"",
+    );
+    legacy_group["closed_at"] = serde_json::json!("<timestamp>");
+    let snapshot = serde_json::json!({
+        "legacy_join": legacy_join,
+        "v2_join": v2_join,
+        "v1_roster_list": v1_list,
+        "v2_roster_list_colonel": v2_seat_ids,
+        "v2_roster_show_has_brief": v2_show.get("brief").is_some(),
+        "v2_room_flag_warning": warn_stderr.trim(),
+        "v2_room_matches_group_json": warn_json == canon_json,
+        "legacy_group_source": legacy_group["source"],
+        "legacy_group_status": legacy_group["status"],
+        "legacy_handoff_gap": legacy_handoff["gaps"][0]["id"],
+    });
+    let rendered = format!("{}\n", serde_json::to_string_pretty(&snapshot).unwrap());
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    goldens.assert("output/group-transition.json", &rendered);
 }

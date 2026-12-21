@@ -29,6 +29,7 @@ For other Formation topics, see the [documentation map](https://github.com/const
 - [Watching](#watching)
 - [Hooks](#hooks)
 - [Plugin package](#plugin-package)
+- [Transition and compatibility](#transition-and-compatibility)
 - [When something refuses](#when-something-refuses)
 - [Reference](#reference)
 
@@ -765,6 +766,66 @@ A successful update does not always finish the skill and hook work. Only provide
 | `formation init did not run with the new binary` | Run `formation init`; the new binary stays installed |
 
 After any of these, open a new chat so the refreshed hooks load.
+
+## Transition and compatibility
+
+Platoon command remains opt-in behind `--cli-version 2`. Unversioned commands still use
+contract version `1` (the default), and `platoon-command` has not switched defaults or been
+marked shipped. Use [examples/plan.json](../examples/plan.json) as the example opening order and
+[examples/duty.toml](../examples/duty.toml) as the minimal standing duty file.
+
+| Existing surface (`--cli-version 1`, default) | Target for new groups (`--cli-version 2`) |
+| --- | --- |
+| Room and `--room` / `FORMATION_ROOM` | Group and `--group` / `FORMATION_GROUP` |
+| `roster list`, `show`, `check`, `apply`, `close` | `group list`, `show`, `check`, `apply`, `close` (and v2 `roster` for seats) |
+| `card show` and `card set` | `roster show` and `roster update` (live brief on the seat) |
+| `admiral`, `chief`, `advisor` | `general`, `colonel`, `major` |
+| Workspace captain and division coordination | Repository `lieutenant` and optional company `captain` |
+| `solo`, `duo`, `trio`, and squad sizes | Explicit platoon `mode` (`attack` or `defend`) and actual squad membership |
+| Aide, dedicated sentry, and repair toggle | No aide; watch coverage and explicit duties in both modes |
+
+`formation procedure` was removed and archived earlier; it is not migrated. The `duty` commands
+above are new group behavior rather than a replacement for a current command.
+
+**Explicit version selection and warnings.**
+
+- Pass `--cli-version 1` or `--cli-version 2` to disambiguate `roster list` (legacy rooms vs
+  individual seats), `roster show` (room vs exact seat ID), and `completions <shell>`.
+- Under `--cli-version 2`, legacy `--room`, positional `ROOM`, and `FORMATION_ROOM` remain
+  accepted during the transition with deprecation warnings on stderr; stdout JSON payloads stay
+  clean and match `--group` / `FORMATION_GROUP`.
+- Conflicting selectors (`--group` with `--room` or `ROOM`, `FORMATION_GROUP` with
+  `FORMATION_ROOM`, or `--group` on non-group commands) refuse before reading stdin or opening
+  storage.
+- Legacy-only actions (`roster check`, `roster apply`, `roster close`, `roster list --status`,
+  `card *`) refuse under `--cli-version 2` with `unsupported_cli_version_action`. V2-only
+  actions (`roster add`, `roster update`, `roster retire`, and seat list filters) refuse under
+  `--cli-version 1`.
+- Legacy `mail join` keeps returning `seat_dir` and creating `rooms/<room>/seats/<seat>/`.
+  V2 `mail join` omits `seat_dir` and creates no `groups/<id>/`, `rooms/`, `seats/`, or
+  `sessions/` folder; the first saved artifact creates only `groups/<id>/artifacts/<artifact-id>/`.
+
+**Compatibility window.** For at least one transition release, unversioned invocations keep
+contract version `1` meanings, renamed flags and environment keys stay accepted with stderr
+warnings, old JSON shapes remain unchanged for legacy callers, and archived legacy rooms remain
+readable (with unavailable handoff history reported explicitly rather than synthesized). Old
+clients reject unfamiliar writable schemas instead of mutating a newer group store. Defaults
+change only in an announced breaking release after the trial and transition checks pass.
+
+**Migration and rollback.**
+
+1. Keep active legacy rooms on their original writer until closed; never convert a live room in
+   place.
+2. Preview a closed legacy room or interim singleton store with
+   `formation --cli-version 2 group import <room> --json`, then confirm with `--confirm
+   --fingerprint <digest>`. Originals stay intact, committed WAL rows are preserved in the
+   snapshot, only explicitly selected evidence files become artifacts, and old routes, grants,
+   briefs, and mute files are never reactivated.
+3. On failure, stop opening new v2 groups, finish or hand off existing groups with a compatible
+   binary, and keep `formation.sqlite3`, `groups/<id>/artifacts/`, `imports/`, and legacy
+   `rooms/*` backups. Resume an interrupted import with the same fingerprint or restore a tested
+   backup. Never dual-write, delete legacy files automatically, or fall back to a legacy writer
+   on a home database error.
 
 ## When something refuses
 
