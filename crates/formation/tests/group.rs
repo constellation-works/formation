@@ -439,9 +439,9 @@ fn history_kinds(home: &Path) -> Vec<GroupChangeKind> {
 }
 
 #[test]
-fn replayed_opening_after_an_injected_interruption_finds_one_group_and_eight_planned_seats() {
+fn replayed_opening_after_an_injected_interruption_finds_one_group_and_every_planned_seat() {
     let home = Home::new();
-    let skill = include_str!("../../../plugin/skills/formation/references/platoon-command.md");
+    let skill = include_str!("../../../plugin/skills/formation/references/start.md");
     let plan = skill
         .split_once("```json\n")
         .unwrap()
@@ -452,7 +452,7 @@ fn replayed_opening_after_an_injected_interruption_finds_one_group_and_eight_pla
         .as_bytes();
     let checked = home.ok(&["group", "check", "--json"], plan);
     assert_eq!(checked["human_general"], 1);
-    assert_eq!(checked["agent_seats"], 8);
+    assert_eq!(checked["agent_seats"], 5);
     assert_eq!(checked["rank_counts"]["major"], 1);
     assert_eq!(checked["unit_counts"]["company"], Value::Null);
     assert_eq!(checked["routes_granted"], false);
@@ -462,7 +462,7 @@ fn replayed_opening_after_an_injected_interruption_finds_one_group_and_eight_pla
         && seat["effort"].is_string()));
     for (name, provider, model) in [
         ("orbit-sgt-1", "codex", "terra"),
-        ("formation-sgt-1", "claude", "sonnet"),
+        ("scribe-lt", "claude", "sonnet"),
     ] {
         let seat = staffed.iter().find(|seat| seat["name"] == name).unwrap();
         assert_eq!(seat["provider"], provider);
@@ -476,7 +476,7 @@ fn replayed_opening_after_an_injected_interruption_finds_one_group_and_eight_pla
     // Interrupt the opening transaction after the group, attempt, duties and most starts.
     home.sql(
         "CREATE TRIGGER inject_interruption BEFORE INSERT ON group_seat_start
-         WHEN NEW.seat = 'canon-lt'
+         WHEN NEW.seat = 'scribe-lt'
          BEGIN SELECT RAISE(ABORT, 'injected interruption'); END;",
     );
     let args = ["group", "add", "--attempt", "sample-opening", "--json"];
@@ -494,8 +494,8 @@ fn replayed_opening_after_an_injected_interruption_finds_one_group_and_eight_pla
         assert_eq!(replay["outcome"], "resumed");
         assert_eq!(replay["group"], id.as_str());
         assert_eq!(replay["revision"], 1);
-        assert_eq!(replay["agent_seats"], 8);
-        assert_eq!(replay["pending_starts"], 8);
+        assert_eq!(replay["agent_seats"], 5);
+        assert_eq!(replay["pending_starts"], 5);
         assert_eq!(replay["battalion"], "hq");
         assert_eq!(replay["colonel"], "0-colonel");
         assert_eq!(replay["grants_routes"], false);
@@ -503,10 +503,10 @@ fn replayed_opening_after_an_injected_interruption_finds_one_group_and_eight_pla
     }
     let groups = home.groups();
     assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0]["seats"]["planned"], 8);
+    assert_eq!(groups[0]["seats"]["planned"], 5);
     let shown = home.show(&id);
     assert_eq!(shown["revision"], 1);
-    assert_eq!(shown["seats"].as_array().unwrap().len(), 8);
+    assert_eq!(shown["seats"].as_array().unwrap().len(), 5);
     home.assert_only_the_database();
 }
 

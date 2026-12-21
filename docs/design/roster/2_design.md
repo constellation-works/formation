@@ -85,7 +85,7 @@ A room is `active` until `formation roster close` records its end, and `closed` 
 
 | File | Change |
 | --- | --- |
-| [Roster checks](../../../plugin/skills/formation/references/roster.md) | Gains `list`, `show` and `close` |
+| [Roster checks](../../../plugin/skills/formation/references/start.md#4-write-and-check-the-plan) | Gains `list`, `show` and `close` |
 | [Startup](../../../plugin/skills/formation/references/start.md) | The chief writes one roster file, applies it, and names the room on its record. It no longer writes the roster as a comment. A seat or unit added later is an edit to the file and a second apply |
 | [Close-out](../../../plugin/skills/formation/references/close-out.md) | After `formation watch stop`, the opening chief removes every watch before closing the group and then running `formation roster close` |
 

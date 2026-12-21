@@ -12,7 +12,7 @@ next: Build stage 1: roster version 3, the card record, `card set` and `card sho
 type: design
 summary: The chief files a seat's hand-written card lines to the room once, one command prints the whole card with the room's own values read live, and a session takes its seat from one typed line.
 tags: [seat-card]
-paths: ["crates/formation-core/src/app/card/**", "crates/formation/src/command/card/**", "crates/formation-store/src/driver/sqlite/schema/card.rs", "plugin/skills/formation/assets/seat-card.md"]
+paths: ["crates/formation-core/src/app/card/**", "crates/formation/src/command/card/**", "crates/formation-store/src/driver/sqlite/schema/card.rs"]
 related_features: [role-reference, roster, delegated-authority, rule-catalog, seat-home, seat-folder, admiral-seat, shift-messaging]
 related_artifacts: []
 ---
