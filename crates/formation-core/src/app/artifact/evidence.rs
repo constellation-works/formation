@@ -26,43 +26,84 @@ pub(crate) fn save(
     visibility: ArtifactVisibility,
     source: ArtifactSource<'_>,
 ) -> Result<ArtifactRecord, Error> {
-    let now = (ctx.clock)();
-    let operation_id = match source {
+    let operation_id = operation_id(ctx, seat, revision, source)?;
+    let request = request(ctx, seat, revision, visibility, source, &operation_id);
+    Ok(store
+        .save_artifact_at_revision(&request, revision)?
+        .into_record())
+}
+
+/// Store handoff evidence unpublished, to be made ready by the write that cites it.
+pub(crate) fn stage(
+    ctx: &Ctx<'_>,
+    store: &HomeStore,
+    seat: &GroupSeatState,
+    revision: u64,
+    source: ArtifactSource<'_>,
+) -> Result<ArtifactRecord, Error> {
+    let operation_id = operation_id(ctx, seat, revision, source)?;
+    let request = request(
+        ctx,
+        seat,
+        revision,
+        ArtifactVisibility::Handoff,
+        source,
+        &operation_id,
+    );
+    store.stage_artifact_at_revision(&request, revision)
+}
+
+pub(crate) fn author(seat: &GroupSeatState) -> ArtifactAuthorRequest<'_> {
+    ArtifactAuthorRequest::VerifiedSeat {
+        seat_id: &seat.name,
+        occupant_generation: seat.generation,
+        session_id: seat.session_id.as_ref(),
+    }
+}
+
+fn request<'a>(
+    ctx: &Ctx<'_>,
+    seat: &'a GroupSeatState,
+    revision: u64,
+    visibility: ArtifactVisibility,
+    source: ArtifactSource<'a>,
+    operation_id: &'a ArtifactOperationId,
+) -> SaveArtifact<'a> {
+    SaveArtifact {
+        group_id: &seat.group_id,
+        operation_id,
+        source,
+        attribution: author(seat),
+        visibility,
+        task_ref: None,
+        group_revision: Some(revision),
+        at: (ctx.clock)().unix_timestamp(),
+    }
+}
+
+fn operation_id(
+    ctx: &Ctx<'_>,
+    seat: &GroupSeatState,
+    revision: u64,
+    source: ArtifactSource<'_>,
+) -> Result<ArtifactOperationId, Error> {
+    match source {
         ArtifactSource::Bytes { bytes, file_name } => {
-            content_operation_id(seat, revision, file_name, bytes)?
+            content_operation_id(seat, revision, file_name, bytes)
         }
         ArtifactSource::File { .. } => rule::generate_operation_id(&rule::OperationSeed {
             group: seat.group_id.as_str(),
             seat: &seat.name,
             generation: seat.generation,
-            nanos: now.unix_timestamp_nanos(),
+            nanos: (ctx.clock)().unix_timestamp_nanos(),
             pid: std::process::id(),
             seq: AUTO_OP_SEQ.fetch_add(1, Ordering::Relaxed),
             label: "workflow-evidence",
-        })?,
+        }),
         ArtifactSource::RestrictedReference { .. } => {
-            return Err(
-                rule::RuleError::InvalidInput("workflow evidence requires local bytes").into(),
-            );
+            Err(rule::RuleError::InvalidInput("workflow evidence requires local bytes").into())
         }
-    };
-    let request = SaveArtifact {
-        group_id: &seat.group_id,
-        operation_id: &operation_id,
-        source,
-        attribution: ArtifactAuthorRequest::VerifiedSeat {
-            seat_id: &seat.name,
-            occupant_generation: seat.generation,
-            session_id: seat.session_id.as_ref(),
-        },
-        visibility,
-        task_ref: None,
-        group_revision: Some(revision),
-        at: now.unix_timestamp(),
-    };
-    Ok(store
-        .save_artifact_at_revision(&request, revision)?
-        .into_record())
+    }
 }
 
 fn content_operation_id(
