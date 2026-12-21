@@ -5,6 +5,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use crate::output::Mode;
+use crate::output::common::text::display_line;
 use crate::output::common::{json, stdout_result};
 
 pub(super) fn added_output(added: &UnitAddition, mode: Mode) -> ExitCode {
@@ -49,7 +50,11 @@ fn write_added(out: &mut impl Write, added: &UnitAddition) -> io::Result<()> {
         writeln!(out, "initial squad {}", initial.escape_debug())?;
     }
     if !added.scopes.is_empty() {
-        writeln!(out, "scope         {}", added.scopes.join(", "))?;
+        writeln!(
+            out,
+            "scope         {}",
+            display_line(&added.scopes.join(", "))
+        )?;
     }
     if let Some(worktree) = added.worktree.as_deref() {
         writeln!(out, "worktree      {}", worktree.escape_debug())?;
@@ -77,7 +82,7 @@ fn write_added(out: &mut impl Write, added: &UnitAddition) -> io::Result<()> {
             seat.reports_to.escape_debug()
         )?;
         if let Some(action) = seat.action.as_deref() {
-            writeln!(out, "; {action})")?;
+            writeln!(out, "; {})", display_line(action))?;
         } else {
             writeln!(out, ")")?;
         }
@@ -148,11 +153,8 @@ pub(super) fn mode_output(state: &formation_core::app::roster::ModeState, mode: 
     if mode == Mode::Json {
         return json::write_json(&serde_json::json!(state));
     }
-    stdout_result(writeln!(
-        io::stdout().lock(),
-        "{}",
-        serde_json::to_string_pretty(state).unwrap_or_default()
-    ))
+    let mut out = io::stdout().lock();
+    stdout_result(json::to_writer_pretty(&mut out, state).and_then(|()| writeln!(out)))
 }
 
 pub(super) fn company_output(
