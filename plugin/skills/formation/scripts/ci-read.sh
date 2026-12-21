@@ -51,7 +51,7 @@ workflows=$(gh api "repos/$repo/actions/workflows?per_page=100")
 gh run list -R "$repo" --branch "$base" --limit 40 \
   --json databaseId,workflowDatabaseId,workflowName,status,conclusion,headSha |
   jq -r --arg base "$base" --arg repo "$repo" --argjson workflows "$workflows" '
-    def clean: gsub("[\u0000-\u001f\u007f-\u009f\u2028\u2029]"; " ");
+    def clean: gsub("[\u0000-\u001f\u007f-\u009f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"; " ");
     if $workflows.total_count > ($workflows.workflows | length)
     then error("more workflows than one page: \($workflows.total_count)") else . end
     | [$workflows.workflows[] | select(.state == "active") | .id] as $active
@@ -81,7 +81,7 @@ gh run list -R "$repo" --branch "$base" --limit 40 \
 gh pr list -R "$repo" --state open --limit 100 \
   --json number,headRefOid,baseRefName,mergeable,statusCheckRollup |
   jq -r --arg repo "$repo" --argjson grace_seconds "$grace_seconds" '
-    def clean: gsub("[\u0000-\u001f\u007f-\u009f\u2028\u2029]"; " ");
+    def clean: gsub("[\u0000-\u001f\u007f-\u009f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"; " ");
     def url_origin:
       if type == "string" and test("^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]+")
       then (match("^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]+").string | ascii_downcase)

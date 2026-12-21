@@ -83,8 +83,15 @@ REF_KEYS = (
 )
 
 
+# Control characters, line separators and marks that change the direction of text.
+CONTROL = re.compile(
+    "[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029"
+    "\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]"
+)
+
+
 def one_line(text: str) -> str:
-    return " ".join(text.split())
+    return " ".join(CONTROL.sub(" ", text).split())
 
 
 def fail(message: str) -> None:

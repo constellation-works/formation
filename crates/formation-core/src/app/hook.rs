@@ -1124,7 +1124,7 @@ fn push_quoted(text: &mut String, body: &str) {
 
 /// Control characters (C0, DEL, C1), line and paragraph separators, and bidirectional
 /// formatting marks.
-fn hidden(ch: char) -> bool {
+pub(crate) fn hidden(ch: char) -> bool {
     ch.is_control()
         || matches!(
             ch,
