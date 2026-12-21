@@ -62,22 +62,15 @@ Use the [Codex](provider-codex.md), [Claude](provider-claude.md) or [Antigravity
 
 ## Evidence and close
 
-Use the workspace's `tmp/` for disposable files. To preserve evidence, save and verify the stored artifact before deleting scratch. Use `--visibility handoff` for an artifact meant for an authorized successor. Keep the originating group and artifact IDs, recorded originating seat, occupant generation and verification outcome on the owning record.
-
-```sh
-formation --cli-version 2 artifact add ./tmp/verification.log --group <group> --visibility handoff
-formation --cli-version 2 artifact show <artifact> --group <group> --verify
-```
-
-From a joined seat in the successor group, verify the original with `formation --cli-version 2 artifact show <artifact> --group <origin> --successor --verify`. Keep the citation `GROUP/ARTIFACT`; if validation or access fails, report the gap and leave dependent work pending.
+Cite existing evidence as `GROUP/ARTIFACT` and record its originating seat and generation.
+Verify the scoped handoff before cleaning up scratch. If required evidence is unavailable,
+preserve the source, report the gap and leave dependent work pending.
 
 On authenticated close direction, stop admitting new group work through the authorized owner and preserve unrelated holds. Reconcile work from the leaves up. Check claims, leases, pending starts, mode handoffs, required duties and reviewed evidence. Record independent duty verification against the stored artifact and seat generation.
 
-Suspend the group with `formation --cli-version 2 group update <group> --revision <revision> --suspend`. Use the returned suspended revision to save and close. The external owner must hold an active admission fence for that revision. The system administrator configures the independent verifier and owner declaration. See the [close inventory and fence contract](https://github.com/constellation-works/formation/blob/agent-main/docs/usage.md#closing-a-version-2-group).
+Suspend the group with `formation --cli-version 2 group update <group> --revision <revision> --suspend`. Use the returned suspended revision to check the existing inventory and close. The external owner must hold an active admission fence for that revision. The system administrator configures the independent verifier and owner declaration. See the [close inventory and fence contract](https://github.com/constellation-works/formation/blob/agent-main/docs/usage.md#closing-a-version-2-group).
 
 ```sh
-formation --cli-version 2 artifact add ./tmp/close.json --group <group> --revision <revision>
-formation --cli-version 2 artifact show <artifact> --group <group> --verify
 formation --cli-version 2 group close <group> --revision <revision> --inventory <artifact> --confirm
 ```
 

@@ -151,7 +151,7 @@ remain under external ownership. Suspension stops new assignments and retains ex
 The closing general or verified colonel supplies a saved inventory artifact pinned to the
 suspended revision. No command in this sequence changes an external drain or deletes evidence.
 
-Save a JSON inventory with `artifact add <file> --group <id> --revision <n>`. For verified
+Use an existing JSON inventory ID for the suspended revision. For verified
 closure, the inventory has this shape:
 
 ```json
@@ -260,7 +260,7 @@ formation --cli-version 2 duty report orbit-lt --group g-23 --generation 1 --pha
 formation --cli-version 2 duty verify orbit-lt --group g-23 --generation 1 --phase during --reason "Reviewed stored log"
 ```
 
-The joined owner files the report with an immutable ID from `artifact add`. A different joined seat runs the verification command, which rechecks the latest report’s stored bytes. Use `block` to record a blocker or `handoff` with `--artifact <id> --to <joined-seat>` to name a successor. The direct commander can `waive` a phase. Each requires the seat, generation, phase and reason. Only a successful independent verification counts as verified. A later event on that phase supersedes the verdict.
+The joined owner files the report with an existing immutable evidence ID. A different joined seat runs the verification command, which rechecks the latest report’s stored bytes. Use `block` to record a blocker or `handoff` with `--artifact <id> --to <joined-seat>` to name a successor. The direct commander can `waive` a phase. Each requires the seat, generation, phase and reason. Only a successful independent verification counts as verified. A later event on that phase supersedes the verdict.
 
 Under `--cli-version 1` (the default), bare `formation roster list` and legacy room/card commands keep their legacy output, and `formation mail join` writes to the legacy per-room adapter (`rooms/<room>/inbox.sqlite3`, `rooms/<room>/seats/<seat>`, and `sessions/<session>` pointer files), returning `seat_dir` in JSON and `Seat folder:` in human output.
 
@@ -590,24 +590,15 @@ printf 'handoff:\n' | formation card set orbit-0-capt --room g-15
 
 ## Verification artifacts
 
-Version 2 groups store shift evidence metadata in `formation.sqlite3` and private file copies under `<home>/groups/<group>/artifacts/<artifact-id>/<file-name>`, created lazily on the first file-backed save. Save required evidence before cleaning up scratch files or worktrees:
+Version 2 groups store shift evidence metadata in `formation.sqlite3` and private file copies under `<home>/groups/<group>/artifacts/<artifact-id>/<file-name>`, created lazily on the first file-backed save. The standalone artifact command has been removed. Existing IDs still work in duty reports,
+handoffs and group closure. These operations check the evidence they require. If a required
+ID is missing, keep the source and leave the operation pending. The CLI cannot create new
+evidence IDs from scratch files.
 
-```sh
-formation --cli-version 2 artifact add ./verification.log --group g-23 --visibility handoff
-formation --cli-version 2 artifact list --group g-23 --json
-formation --cli-version 2 artifact show "$artifact_id" --group g-23 --verify --json
-```
-
-- **Visibility and cross-group scope:** Local files default to `--visibility group-private`. Cross-group reads without `--successor` refuse with `artifact_unauthorized`. With `--visibility handoff`, an active seat in a distinct successor group can cite and verify the artifact via `--successor` without copying bytes.
-- **Restricted exports:** Pass `--restricted-ref <ref> --name <filename>` for material kept in an external store (no local bytes or group directories created). Summaries and `--export-refs` never inline raw file content and always redact external references as `[redacted]`.
-- **What `--verify` proves:** For a local-file artifact, a successful `artifact show --verify` reads the stored bytes back and checks them against the recorded size and SHA-256 (and the private owner-only file permissions), returning the measured `verified_byte_size` and `verified_sha256`. For a restricted external reference, `--verify` only checks that the record is `ready` and reports its recorded metadata (`verified: false` with null measured fields); it never opens, reads or verifies the external object, so a successful exit alone is not evidence that the external bytes exist or are intact. Verify any required external evidence in its authorized external store before relying on it.
-- **Selectors and identity:** Artifact commands require a version 2 group ID from `formation.sqlite3`; `--group` directory paths are refused with `invalid_group_id`. A bound session may omit `--as`; when supplied, `--as <seat>` must match its recorded seat. Without a bound session, `--as <seat>` selects a joined seat that is not session-bound, and `artifact add` requires it.
-- **Originating seat attribution:** `artifact add` records immutable `seat_id`, `occupant_generation` and `session_id` from `formation.sqlite3` with no per-seat filesystem dependency. Replacing a seat keeps prior occupants' metadata intact while refusing displaced sessions.
-- **Read-only checks and failure safety:** `artifact list` and `artifact show` (with or without `--verify`) create no directories and append no events. Traversal (`..`), symlinks, special files, unauthorized callers and publish failures leave original source files untouched.
-- **Idempotent retry:** Pass `--operation-id <key>` so retrying after an interrupted or `failed` save reconciles the same artifact ID. Reusing a key with different content refuses with `artifact_conflict`.
-- **Supported cleanup:** Keep disposable scratch files and build outputs outside `<home>/groups/<id>/artifacts/`. Before deleting scratch or worktrees, verify each local-file artifact with `artifact show <id> --group <id> --verify` (a successful check confirms the stored bytes); for each restricted external reference you still need, `--verify` confirms only readiness and recorded metadata, so verify the required external evidence in its authorized external store before relying on it or deleting the only local pointers to it. Never remove `groups/<id>/artifacts/` or live WAL sidecars (`-wal`, `-shm`); there is no automatic deletion.
-- **Repairing permissions or incomplete records:** If `--verify` fails with `artifact_verification_failed` due to open modes, restore `chmod 700` on the home and artifact directories and `chmod 400` on the file, then rerun `--verify`. For `artifact_not_ready` (`pending`/`failed`), fix the disk/permission issue and retry `artifact add` with the same `--operation-id`.
-- **Backup and restore:** Back up `formation.sqlite3` and `groups/*/artifacts/` together against one `manifest.json` (`HomeStore::backup_home`). After corruption or missing files, stop writes, keep the damaged home for inspection, restore into an empty `0700` directory (`HomeStore::restore_home`), verify each cited local-file artifact with `artifact show <id> --group <id> --verify` (a successful check confirms the restored stored bytes), and for each cited restricted external reference confirm readiness and recorded metadata with `--verify` and then verify the required external evidence in its authorized external store before relying on it, then switch `FORMATION_HOME`.
+Back up `formation.sqlite3` and `groups/*/artifacts/` together with `HomeStore::backup_home`.
+Restore into an empty private directory with `HomeStore::restore_home`. Keep the original
+until the restored files have been verified. Verify restricted external references in their
+authorized store.
 
 ## Watching
 

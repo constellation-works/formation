@@ -15,7 +15,6 @@ Shift:
   unit         Inspect unit definitions and deployed instances
   rank         Inspect rank definitions
   duty         Validate and read duties by rank and phase from duty.toml
-  artifact     Preserve, list and verify shift evidence artifacts
 
 Communication:
   mail         Exchange messages in a private local room

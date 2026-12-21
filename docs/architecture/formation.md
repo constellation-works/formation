@@ -4,7 +4,7 @@ summary: CLI argument parsing, command dispatch, host process ports and output r
 reader: a contributor adding or changing a CLI command, subprocess adapter or output renderer
 question: what does the formation binary crate own, how are its modules arranged, and where does execution enter?
 created_date: 2026-12-08
-updated_date: 2026-12-20
+updated_date: 2026-12-21
 ---
 
 # formation
@@ -41,7 +41,6 @@ output/
 
 | Subcommand | Role |
 | --- | --- |
-| `artifact` | Preserve, list and verify durable shift evidence artifacts (`add`, `list`, `show`) |
 | `card` | File and read **seat cards** (structured per-seat summaries) |
 | `duty` | Validate and read the Formation home's duty file by scope and phase (`check`, `list`, `show`), inspect group assignments (`--assigned`) and record evidence (`report`, `verify`, `block`, `waive`, `handoff`) |
 | `grant` | Add, withhold, revoke, list and check **grants** (permissions delegated by the operator) |
@@ -70,7 +69,7 @@ Shared host adapters in `command/common/`:
 
 `output/` owns Formation command-result rendering: JSON payloads, human tables and application diagnostics. Helpers in `output/common/` resolve the output mode (`--json`, `FORMATION_FORMAT` or terminal attachment), configure `tracing-subscriber` on stderr, map core errors to diagnostics and exit codes, and read width and colour from `cw-cli` and `cw-app`. Clap handles help and parser errors through its parser exit path, except that `formation::run` routes hook parse errors to `output::hook_usage`. After parsing, Formation renders application usage diagnostics through the command's output module; for example, `formation update --version bogus --json` writes a structured `update_version` diagnostic to stderr and exits 2 through `output::update::write`.
 
-Per-command modules render tables and JSON payloads for each subject, including the artifact renderer in `artifact.rs` and seat card renderer in `card.rs`.
+Per-command modules render tables and JSON payloads for each subject, including the seat card renderer in `card.rs`.
 
 ## Dependencies
 
