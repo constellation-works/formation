@@ -193,6 +193,9 @@ per occupant. See [records and readers](2_design.md#records-and-readers).
 
 **Recorded:** 2026-12-21
 
+**Principles:** CP-1 and CP-4 over CP-5. A statement is weaker than an observation, so the archive
+calls it one.
+
 ### Context
 
 `group close` required a root-owned checker to prove that no outside writer, such as a drain, could
@@ -210,11 +213,14 @@ An installed checker still decides. Only a missing checker directory under prote
 directories counts as not installed. One that is incomplete, unprotected or fails refuses the close.
 Every other close check is unchanged.
 
+Shipping a checker was the alternative. It would have to know every tool that can write for a
+group, and an administrator would have to install it on each host.
+
 ### Consequences
 
 - A group can close on any host, and `verified` covers what Formation can see: seats, starts,
   leases, watches, requests, duties and reports.
-- Nothing outside Formation proves that drains are quiet. A wrong statement is on record with its
+- Cost: nothing outside Formation proves that drains are quiet. A wrong statement is on record with its
   author, but it does not stop a drain.
 
 ## Legacy commands are removed at once, deviating from STD-01@7 §R35
