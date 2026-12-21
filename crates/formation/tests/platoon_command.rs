@@ -235,6 +235,23 @@ fn join_output_and_artifact_only_layout() {
     let legacy_text = String::from_utf8(legacy_human.stdout).unwrap();
     assert!(legacy_text.contains("Seat folder:"), "{legacy_text}");
 
+    // `mail join` refuses an unknown group and never opens one (#897), so open `g-layout` first.
+    home.ok_json(
+        None,
+        &[
+            "--cli-version",
+            "2",
+            "group",
+            "add",
+            "--attempt",
+            "layout-open",
+            "--scribe-id",
+            "g-layout",
+            "--json",
+        ],
+        PLAN,
+    );
+
     let v2_first = home.ok_json(
         Some("v2-join-sess-1"),
         &[
