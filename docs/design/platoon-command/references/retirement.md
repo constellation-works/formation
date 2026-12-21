@@ -16,7 +16,7 @@ This list was checked at `fa1117e` by running every command under both
 contract versions, against copies of 21 real closed groups and a new version 2
 group. Nothing here is removed yet.
 
-- [Decisions for the operator](#decisions-for-the-operator)
+- [Decision for the operator](#decision-for-the-operator)
 - [How closed legacy groups stay readable](#how-closed-legacy-groups-stay-readable)
 - [Fix before removing anything](#fix-before-removing-anything)
 - [Commands](#commands)
@@ -25,12 +25,12 @@ group. Nothing here is removed yet.
 - [Hooks](#hooks)
 - [Designs](#designs)
 
-## Decisions for the operator
+## Decision for the operator
 
-| Question | Recommendation |
-| --- | --- |
-| Should watches work in version 2? Every `watch` command refuses a version 2 group today, so removing the old rooms would remove watching altogether | **Yes, build it first.** The store already has the tables. Without it, a lieutenant has to check CI and the backlog by hand |
-| Should `group import` stay? It copies a closed legacy group into the new database | **Remove it.** The original group is readable without it. An imported group shows no mail and refuses its requests, grants, rules and seats |
+**Should `group import` stay?** It copies a closed legacy group into the new
+database. Recommendation: remove it. The original group is readable without it,
+and an imported group shows no mail and refuses its requests, grants, rules and
+seats.
 
 ## How closed legacy groups stay readable
 
@@ -56,7 +56,7 @@ saved copy and accept old file permissions.
 
 | Gap | What to do |
 | --- | --- |
-| No `watch` command works in a version 2 group | Build them on the existing tables, if the operator agrees |
+| No `watch` command works in a version 2 group at `fa1117e` | Land the open change that adds them, #898, first |
 | A legacy seat's brief is readable only through the old `card show` | Let `roster list` and `roster show <seat>` read a closed legacy group |
 | `mail inbox`, `mail who` and `mail ack` still change a closed legacy group | Make the reader read-only. Refuse `ack`. `inbox` and `who` report without recording delivery or presence |
 | Five of the 21 groups never had a roster. Their requests, grants and rules are refused with advice to run `roster apply` | Return an empty list |
@@ -75,7 +75,7 @@ saved copy and accept old file permissions.
 | `roster show`, showing a room | Replace | `group show`. `roster show <seat>` shows one seat |
 | `mail join`, creating a room | Replace | `group add`, then `mail join`, which refuses an unknown group |
 | `group import` | Remove, if the operator agrees | `group show` and the other readers |
-| `watch add`, `check`, `list`, `pause`, `remove`, `resume`, `run`, `stop`, `wait` | Keep, once they work in version 2 | |
+| `watch add`, `check`, `list`, `pause`, `remove`, `resume`, `run`, `stop`, `wait` | Keep | They work in version 2 once #898 lands |
 
 Keep these. They are part of version 2 already. The readers, grants and mail were
 run in a version 2 group for this list. The unit, close and request writes were not.
@@ -129,6 +129,7 @@ legacy group is closed, so record a deviation, as the removal of
 | Roster file with `seats` (versions 1 to 3) | Remove | A plan file with `units` |
 | `duty.toml` | Keep | |
 | `rooms/<name>/` | Keep, read-only | Includes the old seat folders and cards |
+| A room database holding an interim version 2 group | Remove its reader | No release wrote this format, and none of the 21 groups uses it |
 | `sessions/` | Stop reading and writing | The files can stay. Session routes are in the database |
 | `examples/roster.json` | Remove | `examples/plan.json` |
 
@@ -159,7 +160,7 @@ the skill rewrite. The list of files that `init` installs changes with them.
 | `rule-catalog` | Keep, correct | Current apart from the names |
 | `shift-messaging` | Keep, correct | Hook delivery and its trials are current |
 | `terminal-output` | Keep, correct | Current apart from the names |
-| `watch` | Keep, correct | Current design, but it works only in legacy rooms, so its stage goes back to `building` |
+| `watch` | Keep, correct | Current. #898 adds the version 2 rules |
 | `setup` | Keep | Already current |
 
 Four deviations in `canon.toml` point at decisions in `0-formation`. Those
