@@ -129,6 +129,7 @@ impl Drop for StalledFork {
 pub(crate) struct SpawnedChild(Option<Child>);
 
 impl SpawnedChild {
+    #[allow(dead_code, reason = "test targets that never spawn a child skip this")]
     pub(crate) fn spawn(cmd: &mut Command) -> Self {
         Self::spawn_with_stdin(cmd, Stdio::null())
     }
