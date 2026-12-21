@@ -10,7 +10,7 @@ use formation_store::contract::roster::{AIDE, GENERAL, Rank};
 use formation_store::contract::{
     ADMIRAL, AuditEvent, AuditInput, AuditStatus, FiledCard, GroupChangeKind, GroupLifecycle,
     GroupRecord, GroupSeatState, GroupUpdate, NewSeatStart, RequestState, SeatHistoryEntry,
-    rfc3339,
+    SeatStartState, rfc3339,
 };
 use formation_store::{GroupId, GroupSnapshot, GroupTx, HomeStore, RosterSeat, SessionId};
 use serde::Serialize;
@@ -1035,6 +1035,7 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireSeatRequest) -> Result<SeatRe
             .into());
         }
 
+        guard_start_in_flight(&store, &group, &target.name)?;
         let obligations = occupied_obligations(&group, &roster, &target.name, at)?;
         if !obligations.is_empty() {
             return Err(Failure::Refused(
@@ -2056,6 +2057,27 @@ fn resolve_live_title(
             .unwrap_or(seat.role.as_str())
     };
     format!("[{group}] {}: {scope}", seat.name)
+}
+
+/// Refuse retiring `seat` while a live `group start` run is sending its host requests.
+///
+/// A run holds the seat's start lock from before it reserves a start until the host's last reply is
+/// recorded, and it reserves only inside a write transaction. Probing the lock from the retiring
+/// transaction is therefore enough: no reservation can appear before the retirement commits, and a
+/// later run finds the seat retired. The probe never waits, so it cannot deadlock with a run that
+/// holds the lock and waits to write. A request left by a run that died holds no lock.
+pub(super) fn guard_start_in_flight(
+    store: &HomeStore,
+    group: &GroupTx<'_>,
+    seat: &str,
+) -> Result<(), Error> {
+    let starting = group
+        .seat_start(seat)?
+        .is_some_and(|start| start.state == SeatStartState::Starting);
+    if starting {
+        store.hold_seat_start(group.group_id(), seat, || Ok(()))?;
+    }
+    Ok(())
 }
 
 fn occupied_obligations(

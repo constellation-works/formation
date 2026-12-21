@@ -88,6 +88,8 @@ pub(crate) const HOME_HANDOFF_SCHEMA_VERSION: u32 = 14;
 
 pub(crate) const HOME_PREDECESSOR_SCHEMA_VERSION: u32 = 15;
 
+pub(crate) const HOME_PICKUP_INTENT_SCHEMA_VERSION: u32 = 16;
+
 pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[
     home::CREATE,
     home::COORDINATION,
@@ -104,6 +106,7 @@ pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[
     home::IMPORT,
     handoff::CREATE,
     handoff::PREDECESSOR,
+    home::PICKUP_INTENT,
 ];
 
 pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[

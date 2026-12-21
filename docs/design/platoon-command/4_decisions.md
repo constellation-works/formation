@@ -2,7 +2,7 @@
 title: Formation — Platoon command decisions
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-20
+updated_date: 2026-12-21
 status: Draft
 feature: platoon-command
 doc_role: decisions
@@ -148,8 +148,9 @@ Persist a fresh start token and the expected occupant generation before each
 persisted token when retrying `status` on a `starting` seat, send `--session`
 and `--title` with no start token for `rename`, and run every adapter call
 outside any database lock. Bind a seat only from a reply whose session ID is
-valid and free and whose provider, model and effort match the plan, together
-with the session route, generation and verified identity in one transaction.
+valid and free, whose provider matches the plan and whose model and effort
+match the seat's current roster entry when it sets them, together with the
+session route, generation and verified identity in one transaction.
 After identity verification, check the start state and token, then recheck
 the launch assignment and its revision before binding at the expected
 occupant generation. A changed, restored or removed assignment on a current
@@ -172,8 +173,16 @@ per occupant. See [records and readers](2_design.md#records-and-readers).
 
 - An interrupted opening resumes with only the missing start. An adapter that
   cannot answer leaves the seat `uncertain` instead of launching twice.
-- Formation never substitutes a provider or model; the operator fixes the host
-  or changes the plan.
+- Formation never substitutes a provider or model; the operator fixes the host,
+  or changes or clears the seat's model or effort with `roster update`.
+- The roster entry, not the opening plan, is the source of model, effort and
+  primary workspace for both pickup and replacement.
+- Retiring a seat refuses with `start_in_flight` while a live run holds that
+  seat's start lock with a request pending, so no host start follows a
+  retirement. A request left by a dead run does not block it.
+- Schema 16 marks a pending request over its bound occupant as a possible
+  replacement when an earlier build recorded no intent. An interrupted check of
+  a hand-joined seat looks the same and is marked too; `--replace` clears it.
 - A host without an adapter still works through the recorded `mail join`
   action, but such a seat stays `joined` until an adapter verifies it.
 - The adapter is part of the trust boundary: it receives an allowlisted

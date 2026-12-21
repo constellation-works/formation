@@ -31,6 +31,29 @@ const PRE_REPLACE_START_COLUMNS: &str = "seat, state, action, planned_revision, 
     END,
     title, title_state";
 
+const UNMARKED_START_COLUMNS: &str = "seat, state, action, planned_revision, updated_at, token,
+    expected_generation,
+    CASE WHEN replacing = 0 AND state = 'starting' AND token IS NOT NULL
+            AND expected_generation > 0 AND EXISTS (
+                SELECT 1 FROM group_seat
+                 WHERE group_seat.group_id = group_seat_start.group_id
+                   AND group_seat.name = group_seat_start.seat
+                   AND group_seat.session_id IS NOT NULL
+                   AND group_seat.generation = group_seat_start.expected_generation)
+        THEN 1 ELSE replacing
+    END,
+    session_id, host_provider, host_model, host_effort, generation, headless,
+    CASE WHEN replacing = 0 AND state = 'starting' AND token IS NOT NULL
+            AND expected_generation > 0 AND EXISTS (
+                SELECT 1 FROM group_seat
+                 WHERE group_seat.group_id = group_seat_start.group_id
+                   AND group_seat.name = group_seat_start.seat
+                   AND group_seat.session_id IS NOT NULL
+                   AND group_seat.generation = group_seat_start.expected_generation)
+        THEN COALESCE(reason, 'replacement_intent_unknown') ELSE reason
+    END,
+    title, title_state";
+
 const LEGACY_START_COLUMNS: &str = "seat, state, action, planned_revision, updated_at, NULL,
     NULL, 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL";
 
@@ -118,11 +141,14 @@ pub(super) fn seat_starts(
     group_id: &GroupId,
     has_pickup: bool,
     has_pickup_replace: bool,
+    has_pickup_intent: bool,
 ) -> Result<Vec<SeatStart>, Error> {
     let columns = if !has_pickup {
         LEGACY_START_COLUMNS
     } else if !has_pickup_replace {
         PRE_REPLACE_START_COLUMNS
+    } else if !has_pickup_intent {
+        UNMARKED_START_COLUMNS
     } else {
         START_COLUMNS
     };

@@ -27,6 +27,7 @@ use std::time::Instant;
 
 use super::catalog;
 use super::plan::{self, ExpandedPlan, ExpandedPrivate, ExpandedUnit};
+use super::seat::guard_start_in_flight;
 use super::staffing::DutyPin;
 use crate::app::duty;
 use crate::composition::{self, ReadTarget};
@@ -508,6 +509,7 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireUnitRequest) -> Result<UnitRe
         }
 
         for seat_name in &retiring_seat_names {
+            guard_start_in_flight(&store, &group, seat_name)?;
             let obligations = occupied_obligations(
                 &group,
                 &roster,

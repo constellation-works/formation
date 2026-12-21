@@ -2821,8 +2821,10 @@ fn pickup_and_replacement_honor_effective_roster_assignment_and_refuse_unusable_
     let mismatch = pickup(&mismatched, "orbit-lt");
     assert_eq!(mismatch["outcome"], "failed", "{mismatch}");
     assert_eq!(mismatch["reason"], "model_mismatch", "{mismatch}");
+    let action = mismatch["action"].as_str().unwrap();
+    assert!(action.contains("terra"), "{mismatch}");
     assert!(
-        mismatch["action"].as_str().unwrap().contains("terra"),
+        action.contains("roster update orbit-lt --group g-23 --model"),
         "{mismatch}"
     );
     home.unsteer("orbit-lt.reply");
@@ -3268,7 +3270,7 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
     assert!(action.contains("--replace --generation 1"), "{action}");
     {
         let snapshot = HomeStore::open(&home.path()).unwrap().read().unwrap();
-        assert_eq!(snapshot.info().unwrap().schema_version, 15);
+        assert_eq!(snapshot.info().unwrap().schema_version, 16);
         let start = snapshot
             .group(&id)
             .unwrap()
@@ -3409,6 +3411,80 @@ fn schema_9_pending_replacement_preserves_incumbent_and_recovers_conservatively(
     assert_eq!(scribe["generation"], 1);
     assert!(!stored_start(&stored_starts(&home2.path()), "orbit-lt").replacing);
     assert!(!stored_start(&stored_starts(&home2.path()), "scribe-lt").replacing);
+}
+
+#[test]
+fn a_home_that_ran_the_first_schema_10_step_still_protects_a_pending_replacement() {
+    let home = Home::new();
+    home.open_staffed();
+    for seat in ["orbit-lt", "formation-lt"] {
+        let started = home.start_as(None, &["--seat", seat]);
+        assert_eq!(pickup(&started, seat)["outcome"], "launched", "{started}");
+        home.steer(&format!("{seat}.fail"), "");
+        let args = ["--seat", seat, "--replace", "--generation", "1"];
+        let pending = home.start_as(None, &args);
+        assert_eq!(pickup(&pending, seat)["outcome"], "uncertain", "{pending}");
+    }
+    home.steer("scribe-lt.fail", "");
+    let ordinary = home.start_as(None, &["--seat", "scribe-lt"]);
+    assert_eq!(pickup(&ordinary, "scribe-lt")["outcome"], "uncertain");
+    let token = stored_start(&stored_starts(&home.path()), "orbit-lt")
+        .token
+        .clone();
+
+    // The first schema-10 step added `replacing` without marking orbit-lt's older request.
+    // formation-lt's replacement was recorded afterwards, with explicit intent.
+    home.sql(
+        "DROP TABLE group_predecessor;
+         DROP TABLE group_handoff_archive;
+         DROP TABLE group_handoff_draft;
+         DROP TABLE group_import;
+         DROP TABLE group_mode;
+         DROP TABLE group_duty_event;
+         UPDATE group_seat_start SET replacing = 0, reason = NULL WHERE seat = 'orbit-lt';
+         PRAGMA user_version = 10;",
+    );
+    let unmigrated = stored_starts(&home.path());
+    assert!(stored_start(&unmigrated, "orbit-lt").replacing);
+    assert_eq!(stored_start(&unmigrated, "formation-lt").reason, None);
+    assert!(!stored_start(&unmigrated, "scribe-lt").replacing);
+
+    // Plain retries reporting the incumbent keep the request and the occupant, before and after
+    // the write that upgrades the home.
+    let incumbent =
+        r#"{"session_id":"codex-orbit-lt-1","provider":"codex","model":"sol","effort":"high"}"#;
+    home.steer("orbit-lt.status-reply", incumbent);
+    for _ in 0..2 {
+        let retry = home.start_as(None, &["--seat", "orbit-lt"]);
+        let entry = pickup(&retry, "orbit-lt");
+        assert_eq!(entry["outcome"], "uncertain", "{entry}");
+        assert_eq!(entry["reason"], "replacement_intent_unknown", "{entry}");
+        assert_eq!(entry["replaced_session"], Value::Null, "{entry}");
+        let starts = stored_starts(&home.path());
+        assert_eq!(stored_start(&starts, "orbit-lt").token, token);
+        let shown = home.ok(
+            &["roster", "show", "orbit-lt", "--group", "g-23", "--json"],
+            b"",
+        );
+        assert_eq!(shown["generation"], 1, "{shown}");
+    }
+
+    // Explicit intent and an ordinary first pickup behave as recorded.
+    let others = home.start_as(None, &["--seat", "formation-lt", "--seat", "scribe-lt"]);
+    let explicit = pickup(&others, "formation-lt");
+    assert_eq!(explicit["reason"], "replacement_not_started", "{explicit}");
+    assert_eq!(pickup(&others, "scribe-lt")["outcome"], "launched");
+
+    // A distinct successor still completes the older request.
+    home.steer(
+        "orbit-lt.status-reply",
+        r#"{"session_id":"codex-successor","provider":"codex","model":"sol","effort":"high"}"#,
+    );
+    let completed = home.start_as(None, &["--seat", "orbit-lt"]);
+    let successor = pickup(&completed, "orbit-lt");
+    assert_eq!(successor["outcome"], "reconciled", "{successor}");
+    assert_eq!(successor["replaced_session"], "codex-orbit-lt-1");
+    assert_eq!(successor["generation"], 2);
 }
 
 #[test]
@@ -3719,8 +3795,7 @@ fn seat_retired_during_earlier_adapter_call_is_refused_before_launch() {
     assert_eq!(after_begin.token, failed_before.token);
     assert!(after_begin.session_id.is_none());
 
-    // 4. Retiring a `starting` leaf seat inside `status-hook` refuses before `Run::begin`
-    // launches.
+    // 4. Retiring a seat from inside its own live run is refused: that run may still launch it.
     home.steer("formation-sgt-1.fail", "");
     let uncertain = home.start_as(None, &["--seat", "formation-sgt-1"]);
     assert_eq!(
@@ -3728,35 +3803,25 @@ fn seat_retired_during_earlier_adapter_call_is_refused_before_launch() {
         "uncertain",
         "{uncertain}"
     );
-    let sgt_before = stored_start(&stored_starts(&home.path()), "formation-sgt-1").clone();
-    assert_eq!(sgt_before.state, SeatStartState::Starting);
-    assert_eq!(home.requests("start", "formation-sgt-1").len(), 1);
+    let refusal = home.fake_dir().join("retire-refusal");
     home.steer(
         "formation-sgt-1.status-hook",
         &format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
              '{bin}' --cli-version 2 roster retire formation-sgt-1 --group g-23 --confirm \
-               --json >/dev/null\n"
+               --json >/dev/null 2>'{}' || true\n",
+            refusal.display()
         ),
     );
     home.steer("formation-sgt-1.status-reply", r#"{"session_id":null}"#);
-    home.refused(
-        &[
-            "group",
-            "start",
-            "g-23",
-            "--seat",
-            "formation-sgt-1",
-            "--json",
-        ],
-        b"",
-        "seat_retired",
+    let continued = home.start_as(None, &["--seat", "formation-sgt-1"]);
+    let error: Value = serde_json::from_slice(&std::fs::read(&refusal).unwrap()).unwrap();
+    assert_eq!(error["code"], "start_in_flight", "{error}");
+    assert_eq!(
+        pickup(&continued, "formation-sgt-1")["outcome"],
+        "launched",
+        "{continued}"
     );
-    assert_eq!(home.requests("start", "formation-sgt-1").len(), 1);
-    let sgt_after = stored_start(&stored_starts(&home.path()), "formation-sgt-1").clone();
-    assert_eq!(sgt_after.state, SeatStartState::Starting);
-    assert_eq!(sgt_after.token, sgt_before.token);
-    assert!(sgt_after.session_id.is_none());
 
     // 5. An active target remains startable.
     let active = home.start_as(None, &["--seat", "orbit-lt"]);
@@ -3764,6 +3829,103 @@ fn seat_retired_during_earlier_adapter_call_is_refused_before_launch() {
     assert_eq!(orbit["outcome"], "launched", "{orbit}");
     assert!(orbit["session_id"].as_str().is_some(), "{orbit}");
     assert_eq!(home.requests("start", "orbit-lt").len(), 1);
+}
+
+#[test]
+fn a_seat_retired_mid_batch_is_skipped_and_later_seats_still_start() {
+    let bin = env!("CARGO_BIN_EXE_formation");
+    let home = Home::new();
+    home.open_staffed();
+    home.steer(
+        "0-maj-architecture.hook",
+        &format!(
+            "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
+             '{bin}' --cli-version 2 roster retire orbit-sgt-1 --group g-23 --confirm \
+               --json >/dev/null\n"
+        ),
+    );
+    let report = home.start();
+    let seats: Vec<&str> = report["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["seat"].as_str().unwrap())
+        .collect();
+    assert!(!seats.contains(&"orbit-sgt-1"), "{seats:?}");
+    assert!(home.requests("start", "orbit-sgt-1").is_empty());
+    assert_eq!(
+        report["notices"],
+        json!(["seat orbit-sgt-1 retired during this run and was skipped"])
+    );
+    // Seats after the retired one in hierarchy order are still picked up.
+    for seat in ["formation-lt", "scribe-lt", "canon-lt", "formation-sgt-1"] {
+        assert_eq!(pickup(&report, seat)["outcome"], "launched", "{report}");
+    }
+}
+
+#[test]
+fn a_reserved_host_start_blocks_retirement_until_its_run_ends() {
+    let home = Home::new();
+    home.open_staffed();
+    let store = HomeStore::open(&home.path()).unwrap();
+    let id = GroupId::try_new("g-23").unwrap();
+    let retire_seat = [
+        "roster",
+        "retire",
+        "canon-lt",
+        "--group",
+        "g-23",
+        "--confirm",
+        "--json",
+    ];
+    let retire_unit = [
+        "unit",
+        "retire",
+        "platoon",
+        "canon",
+        "--confirm",
+        "--claims",
+        "none",
+        "--evidence",
+        "verified-handoff",
+        "--worktree",
+        "none",
+        "--helper-results",
+        "none",
+        "--group",
+        "g-23",
+        "--json",
+    ];
+
+    // Stand where a run stands after it commits the reservation and before it calls the host.
+    store
+        .hold_seat_start(&id, "canon-lt", || {
+            store.write_group(&id, |tx| {
+                tx.begin_start(&BeginSeatStart {
+                    seat: "canon-lt",
+                    token: "reserved",
+                    expected_generation: 0,
+                    replace: false,
+                    supersedes: None,
+                    at: 1_700_000_000,
+                })
+            })?;
+            home.refused(&retire_seat, b"", "start_in_flight");
+            home.refused(&retire_unit, b"", "start_in_flight");
+            Ok(())
+        })
+        .unwrap();
+    let reserved = stored_start(&stored_starts(&home.path()), "canon-lt").clone();
+    assert_eq!(reserved.state, SeatStartState::Starting);
+    assert_eq!(reserved.token.as_deref(), Some("reserved"));
+
+    // The run is gone, so its leftover reservation no longer blocks retirement, and no later run
+    // launches the retired seat.
+    home.ok(&retire_seat, b"");
+    let report = home.start();
+    assert_eq!(pickup(&report, "orbit-lt")["outcome"], "launched");
+    assert!(home.requests("start", "canon-lt").is_empty());
+    assert!(home.requests("status", "canon-lt").is_empty());
 }
 
 #[test]

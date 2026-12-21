@@ -285,3 +285,7 @@ pub(crate) fn has_home_handoff(version: u32) -> bool {
 pub(crate) fn has_home_predecessor(version: u32) -> bool {
     version >= schema::HOME_PREDECESSOR_SCHEMA_VERSION
 }
+
+pub(crate) fn has_home_pickup_intent(version: u32) -> bool {
+    version >= schema::HOME_PICKUP_INTENT_SCHEMA_VERSION
+}

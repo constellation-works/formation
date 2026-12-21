@@ -3,9 +3,9 @@
 use super::{
     AuditInput, BTreeSet, Ctx, Error, ExpandedPlan, Failure, GroupChangeKind, GroupTx, GroupUpdate,
     Instant, NewGroupUnit, PlanUnit, PlatoonPlan, Rank, RequestState, RetireGroupUnit, RosterSeat,
-    Serialize, UnitKind, authorize_structural, check_assignable, commit_plan_tx, composition, plan,
-    record_audit, resolve_home_group, seed_units_from_plan_tx, unit_diff_ids,
-    validate_required_text, validate_seat_id, validate_unit_id,
+    Serialize, UnitKind, authorize_structural, check_assignable, commit_plan_tx, composition,
+    guard_start_in_flight, plan, record_audit, resolve_home_group, seed_units_from_plan_tx,
+    unit_diff_ids, validate_required_text, validate_seat_id, validate_unit_id,
 };
 use crate::app::roster::plan_error;
 
@@ -359,6 +359,7 @@ pub(in crate::app::roster) fn change(
         }
         for company in &cut.retired {
             let captain = commander(&before, company)?;
+            guard_start_in_flight(&store, &group, captain)?;
             group.retire_unit(&RetireGroupUnit {
                 unit_id: company,
                 retired_at: at,

@@ -244,6 +244,7 @@ pub struct GroupSnapshot<'a> {
     has_roster_unit: bool,
     has_pickup: bool,
     has_pickup_replace: bool,
+    has_pickup_intent: bool,
     has_unit: bool,
     has_mode: bool,
     has_handoff: bool,
@@ -262,6 +263,7 @@ impl<'a> GroupSnapshot<'a> {
             has_roster_unit: sqlite::has_home_roster_unit(version),
             has_pickup: sqlite::has_home_pickup(version),
             has_pickup_replace: sqlite::has_home_pickup_replace(version),
+            has_pickup_intent: sqlite::has_home_pickup_intent(version),
             has_unit: sqlite::has_home_unit(version),
             has_mode: sqlite::has_home_mode(version),
             has_handoff: sqlite::has_home_handoff(version),
@@ -479,6 +481,7 @@ impl<'a> GroupSnapshot<'a> {
             &self.record.id,
             self.has_pickup,
             self.has_pickup_replace,
+            self.has_pickup_intent,
         )
     }
 
@@ -663,7 +666,7 @@ impl GroupTx<'_> {
 
     /// Pending host work recorded for planned seats, in seat order.
     pub fn seat_starts(&self) -> Result<Vec<SeatStart>, Error> {
-        staffing::seat_starts(self.conn, &self.record.id, true, true)
+        staffing::seat_starts(self.conn, &self.record.id, true, true, true)
     }
 
     /// One seat's pending host work, if the seat has a planned start.
