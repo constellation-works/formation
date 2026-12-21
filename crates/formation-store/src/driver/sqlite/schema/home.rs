@@ -596,6 +596,30 @@ pub(super) const PICKUP_REPLACE: cw_sqlite::Step = cw_sqlite::Step::sql(
        AND expected_generation > 0;",
 );
 
+/// Repeat of the [`PICKUP_REPLACE`] protection for homes that ran its first form, which added the
+/// column without marking pending replacements.
+///
+/// Those homes hold an unmarked `starting` request over a bound occupant, and the row does not say
+/// whether it was a replacement. Only a request whose expected occupant still holds the seat can be
+/// completed by that occupant by mistake, so only those are marked. Explicit intent stays as
+/// recorded.
+pub(super) const PICKUP_INTENT: cw_sqlite::Step = cw_sqlite::Step::sql(
+    "UPDATE group_seat_start
+       SET replacing = 1,
+           reason = COALESCE(reason, 'replacement_intent_unknown')
+     WHERE state = 'starting'
+       AND token IS NOT NULL
+       AND replacing = 0
+       AND expected_generation > 0
+       AND EXISTS (
+           SELECT 1 FROM group_seat
+            WHERE group_seat.group_id = group_seat_start.group_id
+              AND group_seat.name = group_seat_start.seat
+              AND group_seat.session_id IS NOT NULL
+              AND group_seat.generation = group_seat_start.expected_generation
+       );",
+);
+
 /// Group-scoped mode handoff history, including unreleased reservations.
 pub(super) const MODE: cw_sqlite::Step = cw_sqlite::Step::sql(
     "CREATE TABLE group_mode(

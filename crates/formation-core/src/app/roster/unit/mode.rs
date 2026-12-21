@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     BTreeSet, Ctx, Error, Failure, GroupChangeKind, GroupTx, GroupUnitRecord, GroupUpdate, HashSet,
-    Instant, PlatoonMode, PrivateStatus, RetireGroupUnit, UnitManageKind, UpdateGroupUnit,
-    authorize_structural, check_assignable, check_unit_kind, commit_plan_tx, composition,
-    find_unit, occupied_obligations, plan, record_audit, resolve_home_group, retired_set_tx,
-    seed_units_from_plan_tx,
+    HomeStore, Instant, PlatoonMode, PrivateStatus, RetireGroupUnit, UnitManageKind,
+    UpdateGroupUnit, authorize_structural, check_assignable, check_unit_kind, commit_plan_tx,
+    composition, find_unit, guard_start_in_flight, occupied_obligations, plan, record_audit,
+    resolve_home_group, retired_set_tx, seed_units_from_plan_tx,
 };
 use crate::app::redact::persisted;
 
@@ -439,7 +439,7 @@ pub(in crate::app::roster) fn update(
         state.revision = updated.revision;
         let group = tx.group(&id)?;
         if accepting {
-            publish(&group, target, &squads, &state, at)?;
+            publish(&store, &group, target, &squads, &state, at)?;
         }
         for blocker in &mut state.blockers {
             *blocker = persisted(ctx.env, blocker);
@@ -464,6 +464,7 @@ pub(in crate::app::roster) fn update(
 }
 
 fn publish(
+    store: &HomeStore,
     group: &GroupTx<'_>,
     target: &GroupUnitRecord,
     squads: &[&GroupUnitRecord],
@@ -501,6 +502,7 @@ fn publish(
                 .commander_seat
                 .as_deref()
                 .ok_or_else(|| refuse("missing sergeant"))?;
+            guard_start_in_flight(store, group, seat)?;
             if !occupied_obligations(group, &roster, seat, &retiring, &retired, at)?.is_empty() {
                 return Err(refuse("resolve squad obligations first"));
             }

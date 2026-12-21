@@ -9,7 +9,8 @@
 //! any new launch; a host that cannot answer leaves it pending instead of starting a duplicate.
 //! One run at a time sends a seat's host requests, holding the seat's start lock from its first
 //! read to its last recorded reply; an overlapping run reports the seat in flight and leaves the
-//! request alone. A new request supersedes a `starting` one only by naming its token.
+//! request alone. A new request supersedes a `starting` one only by naming its token. Retirement
+//! probes the same lock, so no host start follows a seat's retirement.
 
 use cw_base::{Error, Kind};
 use formation_store::contract::roster::Rank;
@@ -43,6 +44,9 @@ const MAX_REASON_LEN: usize = 64;
 
 /// Error code, and reported reason, of a seat whose host requests another live run is sending.
 const START_IN_FLIGHT: &str = "start_in_flight";
+
+/// Error code of a target seat that is already retired.
+const SEAT_RETIRED: &str = "seat_retired";
 
 /// Reported reason of an uncertain start that cannot be reconciled because its host adapter is
 /// missing from `PATH`.
@@ -1420,7 +1424,16 @@ pub(super) fn start(ctx: &Ctx<'_>, request: StartRequest) -> Result<StartReport,
     for seat in &targets {
         let pickup = match request.replace {
             Some(generation) => run.replace(seat, generation)?,
-            None => run.pick_up(seat)?,
+            None => match run.pick_up(seat) {
+                Err(error) if request.seats.is_empty() && error.code() == SEAT_RETIRED => {
+                    run.notices.push(format!(
+                        "seat {} retired during this run and was skipped",
+                        seat.name
+                    ));
+                    continue;
+                }
+                result => result?,
+            },
         };
         seats.push(pickup);
     }
@@ -1634,7 +1647,7 @@ fn authorize_handoff(
 
 fn seat_retired(id: &GroupId, seat: &str) -> Error {
     Failure::Refused(
-        "seat_retired",
+        SEAT_RETIRED,
         format!("seat `{seat}` is retired in group `{id}`"),
     )
     .into()
@@ -1690,9 +1703,11 @@ fn verify(id: &GroupId, seat: &ExpandedSeat, identity: &Identity) -> Result<Sess
                 action: format!(
                     "seat {} needs {field} {wanted} but the host reported {}; Formation never \
                      substitutes a {field}; make {wanted} available and {retry}, or change the \
-                     plan with `formation --cli-version 2 group apply`",
+                     seat with `formation --cli-version 2 roster update {} --group {id} --{field} \
+                     <value>` (or `--clear-{field}`) first",
                     seat.name,
-                    actual.unwrap_or("none")
+                    actual.unwrap_or("none"),
+                    seat.name
                 ),
             });
         }
@@ -1717,8 +1732,10 @@ fn refusal(id: &GroupId, seat: &ExpandedSeat, reason: &str, message: &str) -> Re
         action: format!(
             "the {} host refused seat {}{wanted}: {reason}{detail}; Formation never substitutes \
              a model; resolve it and rerun `formation --cli-version 2 group start {id} --seat {}`, \
-             or change the plan with `formation --cli-version 2 group apply`",
+             or first change the seat's model or effort with `formation --cli-version 2 roster \
+             update {} --group {id}`",
             provider_name(seat),
+            seat.name,
             seat.name,
             seat.name
         ),
