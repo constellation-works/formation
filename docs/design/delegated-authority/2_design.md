@@ -158,11 +158,18 @@ The `all` refusal also applies to defaulted and older stored bindings, including
 
 #### Who hears a settlement
 
-A settlement is mailed to the asker, the lieutenant of every bound workspace, any company
-captain those lieutenants report to now, and the colonel. Each joined seat gets it once,
-and unjoined seats are skipped. This is the same for the general's answer. Hearing a
-settlement gives no part in it: the holder is the seat the request was routed to, and
-only a grant or default for the class allows a seat to decide.
+Each of these seats gets one mail, if it has joined:
+
+- the asker;
+- every lieutenant assigned to a bound workspace;
+- every captain with a seat assigned to a bound workspace anywhere below it in the
+  reporting tree now, whatever that seat's rank;
+- the colonel.
+
+A stored request bound to `all` reaches the asker, every lieutenant, every captain and
+the colonel. The general's answer goes to the same seats. Hearing a settlement gives no
+part in it: the holder is the seat the request was routed to, and only a grant or default
+for the class allows a seat to decide.
 
 **Opening reads the rulings first.** In the same write transaction as the insert, `open` looks for requests on the same `--record` that are settled now. A settlement a `reopen` withdrew is not one, so that request does not block. The refusal comes before routing: it stores nothing, mails nobody and leaves the routing table unchanged. It prints the newest standing ruling, by settlement time, and `--after` must name that request; any other value is refused with `ruling_exists` again. With no standing ruling, `--after` has nothing to name and is refused as `invalid_after`. `--settle` does not skip the check. The stored request gains no field: the audit event of an open records the request `--after` named as a request id, set only once the check has matched it, and a refused open leaves the value redacted (STD-05 §R13). Audit rows from earlier builds read as before. The check matches the record text only, so a ruling filed under another record, or given in chat and not yet recorded, is not seen.
 
