@@ -16,7 +16,7 @@ This list was checked at `fa1117e` by running every command under both
 contract versions, against copies of 21 real closed groups and a new version 2
 group. Nothing here is removed yet.
 
-- [Decision for the operator](#decision-for-the-operator)
+- [What was decided](#what-was-decided)
 - [How closed legacy groups stay readable](#how-closed-legacy-groups-stay-readable)
 - [Fix before removing anything](#fix-before-removing-anything)
 - [Commands](#commands)
@@ -25,12 +25,12 @@ group. Nothing here is removed yet.
 - [Hooks](#hooks)
 - [Designs](#designs)
 
-## Decision for the operator
+## What was decided
 
-**Should `group import` stay?** It copies a closed legacy group into the new
-database. Recommendation: remove it. The original group is readable without it,
-and an imported group shows no mail and refuses its requests, grants, rules and
-seats.
+The operator approved this list on 2026-12-21. That covers removing
+`group import`, archiving seven designs, and removing the old commands without
+a release that warns first. See
+[Legacy commands are removed at once](../4_decisions.md#legacy-commands-are-removed-at-once-deviating-from-std-017-r35).
 
 ## How closed legacy groups stay readable
 
@@ -39,7 +39,7 @@ groups today, in the oldest format and the newest. `group list` and
 `group show` find them by name, and the original files are never changed or
 moved.
 
-`group import` is the other candidate, and it does worse:
+`group import` goes, because it does worse:
 
 - It refused 16 of the 21 groups, because old seat files or folders are open to
   other users. Five imported.
@@ -48,9 +48,6 @@ moved.
   plan. The original room has all of them.
 - No group has been imported in the operator's home, so removing the command
   loses nothing.
-
-If `group import` is kept instead, it must first read an imported group from its
-saved copy and accept old file permissions.
 
 ## Fix before removing anything
 
@@ -74,7 +71,7 @@ saved copy and accept old file permissions.
 | `roster list`, listing rooms | Replace | `group list`. `roster list` lists seats |
 | `roster show`, showing a room | Replace | `group show`. `roster show <seat>` shows one seat |
 | `mail join`, creating a room | Replace | `group add`, then `mail join`, which refuses an unknown group |
-| `group import` | Remove, if the operator agrees | `group show` and the other readers |
+| `group import` | Remove | `group show` and the other readers |
 | `watch add`, `check`, `list`, `pause`, `remove`, `resume`, `run`, `stop`, `wait` | Keep | They work in version 2 once #898 lands |
 
 Keep these. They are part of version 2 already. The readers, grants and mail were
@@ -111,11 +108,8 @@ terminal for that. Neither changes the source.
 A removed command, argument or value fails with exit 2, names its replacement
 and writes nothing. Legacy groups keep their original rank names when read.
 
-**This needs a recorded deviation.** STD-01 §R35 asks for one release that warns
-before a removal. The version 2 warnings exist on `agent-main` but are in no
-tagged release, and `card` and the old `roster` commands never warn. Every
-legacy group is closed, so record a deviation, as the removal of
-`formation procedure` did.
+STD-01 §R35 asks for one release that warns before a removal. This removal skips
+it, under a [recorded deviation](../4_decisions.md#legacy-commands-are-removed-at-once-deviating-from-std-017-r35).
 
 ## Settings and files
 
