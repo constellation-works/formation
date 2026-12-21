@@ -6,6 +6,8 @@
     reason = "a test sets up fixture files and runs the built binary; production code may not"
 )]
 
+#[path = "support/bare_group.rs"]
+mod bare_group;
 mod support;
 
 use cw_testkit::TempRoot;
@@ -160,6 +162,73 @@ impl Room {
 }
 
 #[cfg(unix)]
+/// Version 2 groups in one Formation home, each seat joined from its own session.
+struct Groups(TempRoot);
+
+impl Groups {
+    fn new(groups: &[&str]) -> Self {
+        let home = Self(TempRoot::new("FORMATION").unwrap());
+        for group in groups {
+            bare_group::open(&home.dir(), group);
+        }
+        home
+    }
+
+    fn dir(&self) -> PathBuf {
+        self.0.path().join("formation-home")
+    }
+
+    fn command(&self, session: &str, args: &[&str]) -> Command {
+        let mut cmd = self.0.command(env!("CARGO_BIN_EXE_formation"));
+        cmd.env("FORMATION_HOME", self.dir())
+            .env_remove("FORMATION_ROOM")
+            .env_remove("FORMATION_GROUP")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+            .env("CODEX_THREAD_ID", session)
+            .args(["--cli-version", "2"])
+            .args(args);
+        cmd
+    }
+
+    fn run(&self, session: &str, args: &[&str]) -> Output {
+        support::output_with_input(&mut self.command(session, args), self.0.path(), b"")
+    }
+
+    fn ok(&self, session: &str, args: &[&str]) -> Value {
+        let out = self.run(session, args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    fn refused(&self, session: &str, args: &[&str], code: &str) {
+        let out = self.run(session, args);
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+        assert_eq!(refusal_code(&out), code, "{args:?}: {out:?}");
+    }
+
+    fn join(&self, session: &str, seat: &str, group: &str) {
+        self.ok(session, &["mail", "join", seat, "--group", group]);
+    }
+
+    /// Block until mail reaches the inbox of `session`, without acknowledging it.
+    fn await_mail(&self, session: &str) -> Vec<Value> {
+        let inbox = self.ok(session, &["mail", "inbox", "--wait", "20"]);
+        inbox["messages"].as_array().unwrap().clone()
+    }
+
+    fn reader(&self, session: &str) -> SpawnedChild {
+        let child = SpawnedChild::spawn(&mut self.command(session, &["watch", "run"]));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.ok(session, &["watch", "list", "--json"])["reader"]["active"].is_null() {
+            assert!(Instant::now() < deadline, "the reader never took the lease");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        child
+    }
+}
+
 fn bounded_utf8(bytes: &[u8], max_bytes: usize) -> String {
     let text = String::from_utf8_lossy(bytes);
     if text.len() <= max_bytes {
@@ -2388,4 +2457,178 @@ fn mail_database_diagnostic_names_the_sqlite_cause_in_json_and_human_modes() {
             && human_message.contains("FOREIGN KEY constraint failed"),
         "expected SQLite cause in human error, got: {human_message}"
     );
+}
+
+fn refusal_code(out: &Output) -> String {
+    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+    error["code"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn group_watches_deliver_only_to_their_own_group_and_create_no_room() {
+    let home = Groups::new(&["g-1", "g-2"]);
+    for group in ["g-1", "g-2"] {
+        home.join(&format!("{group}-lt"), "orbit-lt", group);
+        home.join(&format!("{group}-sgt"), "orbit-sgt", group);
+    }
+    // The same watch name for the same seat ID, in two groups.
+    for group in ["g-1", "g-2"] {
+        let probe = format!("printf 'fp\\tfrom {group}\\n'");
+        let added = home.ok(
+            &format!("{group}-lt"),
+            &[
+                "watch",
+                "add",
+                "ci",
+                "--to",
+                "orbit-sgt",
+                "--every",
+                "10",
+                "--",
+                &probe,
+            ],
+        );
+        assert_eq!(added["to"], "orbit-sgt");
+    }
+    home.ok("g-1-lt", &["watch", "pause", "ci", "--to", "orbit-sgt"]);
+    let listed = home.ok("g-1-lt", &["watch", "list", "--json"]);
+    assert_eq!(listed["watches"][0]["state"], "paused", "{listed}");
+    assert_eq!(listed["watches"].as_array().unwrap().len(), 1, "{listed}");
+    home.ok("g-1-lt", &["watch", "resume", "ci", "--to", "orbit-sgt"]);
+
+    let reader = home.reader("g-1-lt");
+    let mail = home.await_mail("g-1-sgt");
+    assert_eq!(mail.len(), 1, "{mail:?}");
+    assert_eq!(mail[0]["sender"], "orbit-lt");
+    assert!(mail[0]["body"].as_str().unwrap().contains("from g-1"));
+    // g-2 has no reader, so nothing reads its watch or reaches its seats.
+    let other = home.ok("g-2-lt", &["watch", "list", "--json"]);
+    assert!(other["reader"]["active"].is_null(), "{other}");
+    assert!(other["watches"][0]["last_read"].is_null(), "{other}");
+    let silent = home.ok("g-2-sgt", &["mail", "inbox"]);
+    assert_eq!(silent["messages"], serde_json::json!([]));
+
+    home.ok("g-1-sgt", &["watch", "stop"]);
+    let out = reader.wait_within(Duration::from_secs(30));
+    assert!(out.status.success(), "{out:?}");
+    let removed = home.ok("g-1-lt", &["watch", "remove", "ci", "--to", "orbit-sgt"]);
+    assert_eq!(removed["forgotten"], 1, "{removed}");
+
+    // `check` and `wait` work from a group seat too.
+    let checked = home.ok("g-1-lt", &["watch", "check", "--", "printf 'a\\tone\\n'"]);
+    assert_eq!(checked["items"][0]["fingerprint"], "a", "{checked}");
+    let wait = [
+        "watch",
+        "wait",
+        "--probe",
+        "p=printf 'a\\tone\\n'",
+        "--timeout",
+        "0",
+    ];
+    assert_eq!(
+        home.ok("g-1-lt", &wait)["items"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        home.ok("g-1-lt", &wait)["items"].as_array().unwrap().len(),
+        0
+    );
+    for absent in ["rooms", "sessions", "groups"] {
+        assert!(!home.dir().join(absent).exists(), "{absent} was created");
+    }
+}
+
+#[test]
+fn a_group_watch_belongs_to_the_current_occupant_and_reaches_only_allowed_seats() {
+    use formation_store::{GroupId, HomeStore, RosterSeat};
+
+    let home = Groups::new(&["g-1", "g-2"]);
+    home.join("colonel-1", "0-colonel", "g-1");
+    home.join("lt-1", "orbit-lt", "g-1");
+    home.join("outsider", "orbit-lt", "g-2");
+    let seat = |name: &str, role: &str, parent: &str| RosterSeat {
+        name: name.to_owned(),
+        role: role.to_owned(),
+        workspace: None,
+        workspaces: Vec::new(),
+        reports_to: Some(parent.to_owned()),
+        model: None,
+        effort: None,
+        record: None,
+    };
+    let seats = [
+        seat("0-colonel", "colonel", "general"),
+        seat("orbit-lt", "lieutenant", "0-colonel"),
+    ];
+    HomeStore::open(&home.dir())
+        .unwrap()
+        .write_group(&GroupId::try_new("g-1").unwrap(), |tx| {
+            tx.roster().apply_seats(&seats, 1, Some("general"), Some(2))
+        })
+        .unwrap();
+
+    // Another group's session, an unbound session and unknown or reserved recipients are refused.
+    let list = ["watch", "list", "--group", "g-1", "--json"];
+    for session in ["outsider", "nobody"] {
+        let out = home.run(session, &list);
+        assert!(!out.status.success(), "{session}: {out:?}");
+        assert!(out.stdout.is_empty(), "{session}: {out:?}");
+    }
+    let add = |to| ["watch", "add", "ci", "--to", to, "--", "true"];
+    home.refused("lt-1", &add("ghost"), "unknown_recipient");
+    home.refused("lt-1", &add("admiral"), "reserved_seat");
+    // Only the colonel may set a watch that mails the general.
+    home.refused("lt-1", &add("general"), "general_via_colonel");
+    assert_eq!(home.ok("colonel-1", &add("general"))["to"], "general");
+    home.ok("colonel-1", &["watch", "remove", "ci", "--to", "general"]);
+
+    // Handing the seat to a new session ends the old occupant's reader; the new one takes over.
+    let reader = home.reader("lt-1");
+    home.join("lt-2", "orbit-lt", "g-1");
+    let ended = reader.wait_within(Duration::from_secs(30));
+    assert!(!ended.status.success(), "{ended:?}");
+    assert_eq!(refusal_code(&ended), "unauthorized_session", "{ended:?}");
+    let stale = home.run("lt-1", &list);
+    assert!(!stale.status.success(), "{stale:?}");
+    let successor = home.reader("lt-2");
+    home.ok("lt-2", &["watch", "stop"]);
+    let stopped = successor.wait_within(Duration::from_secs(30));
+    assert!(stopped.status.success(), "{stopped:?}");
+}
+
+#[test]
+fn closing_a_group_ends_its_reader_and_refuses_new_watches() {
+    use formation_store::contract::{CloseGroup, GroupCloseKind};
+    use formation_store::{GroupId, HomeStore};
+
+    let home = Groups::new(&["g-1"]);
+    home.join("lt-1", "orbit-lt", "g-1");
+    let reader = home.reader("lt-1");
+    let id = GroupId::try_new("g-1").unwrap();
+    HomeStore::open(&home.dir())
+        .unwrap()
+        .write(|tx| {
+            let revision = tx.groups().get(&id)?.unwrap().revision;
+            tx.groups().close(
+                &id,
+                &CloseGroup {
+                    expected_revision: revision,
+                    kind: GroupCloseKind::Verified,
+                    actor: Some("orbit-lt"),
+                    reason: "done",
+                    at: 1_700_000_000,
+                    affected_ids: &[],
+                    evidence_refs: &[],
+                    successors: &[],
+                },
+            )
+        })
+        .unwrap();
+    let ended = reader.wait_within(Duration::from_secs(30));
+    assert!(ended.status.success(), "{ended:?}");
+    let out = home.run(
+        "lt-1",
+        &["watch", "add", "ci", "--group", "g-1", "--", "true"],
+    );
+    assert!(!out.status.success(), "{out:?}");
 }

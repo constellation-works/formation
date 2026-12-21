@@ -245,6 +245,15 @@ fn only_colonel_or_direct_answer(
     ))
 }
 
+/// Only the active seat holding the colonel's rank in the roster brings new mail to the general.
+pub(in crate::app) fn only_the_colonel(tx: &GroupTx<'_>, sender: &str) -> Result<(), Error> {
+    let mut roster = tx.roster().seats()?;
+    if tx.seats().active_seen(sender)?.is_none() {
+        roster.retain(|seat| seat.name != sender);
+    }
+    only_colonel_or_direct_answer(tx, &roster, sender, None)
+}
+
 /// Only the seat holding the chief's rank in the applied roster mails the admiral; every other
 /// seat reaches the admiral through a request.
 pub(in crate::app) fn only_the_chief(tx: &Tx<'_>, sender: &str) -> Result<(), Error> {
@@ -286,7 +295,7 @@ pub(in crate::app) fn unknown_recipient(tx: &Tx<'_>, to: &str) -> Error {
     )
 }
 
-fn unknown_group_recipient(tx: &GroupTx<'_>, to: &str) -> Error {
+pub(in crate::app) fn unknown_group_recipient(tx: &GroupTx<'_>, to: &str) -> Error {
     let joined = match tx.seats().active_names(LISTED_SEATS + 1) {
         Ok(joined) => joined,
         Err(error) => return error,

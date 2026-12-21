@@ -1,7 +1,6 @@
 //! Run the room's watch set while holding its reader lease.
 
 use cw_base::{Error, Kind};
-use formation_store::Store;
 use formation_store::contract::{WatchEntry, WatchRole, WatchState};
 use std::collections::{HashMap, VecDeque};
 use std::error::Error as StdError;
@@ -12,8 +11,9 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread::Scope;
 use std::time::{Duration, Instant};
 
-use super::poll::{ProbeVerdict, admiral_delivery_refusal, send_changes};
-use super::{ProbeLimits, ProbeRunner, rule, set};
+use super::poll::{ProbeVerdict, operator_delivery_refusal, send_changes};
+use super::room::{self, Occupant, Room};
+use super::{ProbeLimits, ProbeRunner, rule};
 use crate::Env;
 use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 
@@ -63,24 +63,20 @@ impl<'a> App for ReaderApp<'a> {
     }
 
     fn run(ctx: &Ctx<'_>, cmd: Command<'a>) -> Result<Outcome, Error> {
-        let mail = ctx.mail()?;
-        let caller = super::caller_ref(&mail.caller)?;
+        let (room, caller) = room::resolve(ctx)?;
         let clock = ctx.clock;
-        let store = &mail.store;
-        let (seat, id, role) = store.write(|tx| {
-            set::ensure_open(tx, &mail.room)?;
-            let seat = set::caller_in(tx, caller)?;
+        let (occupant, id, role) = room.write(|tx| {
+            tx.ensure_open(&room)?;
+            let occupant = tx.occupant(caller)?;
             let now = clock().unix_timestamp();
-            let (id, role) =
-                tx.watch_reader()
-                    .register(&seat, cmd.pid, now, now + LEASE_SECONDS)?;
-            Ok((seat, id, role))
+            let (id, role) = tx.register(&occupant.seat, cmd.pid, now, now + LEASE_SECONDS)?;
+            Ok((occupant, id, role))
         })?;
 
         let result = std::thread::scope(|scope| {
             let mut reader = Reader {
-                store,
-                seat,
+                room,
+                occupant,
                 id,
                 ctx,
                 queue: cmd.queue,
@@ -94,11 +90,15 @@ impl<'a> App for ReaderApp<'a> {
             reader.read_set(scope)
         });
         // Release only after cancelling and reaping the probes from this invocation.
-        let leave = store.write(|tx| tx.watch_reader().leave(id, clock().unix_timestamp()));
+        let leave = if room.closed_group()? {
+            Ok(())
+        } else {
+            room.write(|tx| tx.leave(id, clock().unix_timestamp()))
+        };
         result?;
         leave?;
         Ok(Outcome {
-            room: mail.room.clone(),
+            room: room.name().to_owned(),
         })
     }
 }
@@ -125,8 +125,8 @@ enum StorePassError {
 }
 
 struct Reader<'a> {
-    store: &'a Store,
-    seat: String,
+    room: Room<'a>,
+    occupant: Occupant,
     id: i64,
     ctx: &'a Ctx<'a>,
     queue: &'a dyn Fn(&str) -> bool,
@@ -140,20 +140,20 @@ struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     fn commit(&self, watch: &WatchEntry, verdict: &ProbeVerdict) -> Result<(), Error> {
-        let inserted = self.store.write(|tx| {
+        let inserted = self.room.write(|tx| {
             let now = (self.ctx.clock)().unix_timestamp();
-            if !tx.watch_reader().holds_lease(self.id, now)? {
+            if !tx.holds_lease(self.id, now)? {
                 return Ok(false);
             }
-            if let Some(code) = admiral_delivery_refusal(tx, &watch.recipient, &watch.added_by)? {
-                tx.watch()
-                    .record_read(watch, now, &format!("refused: {code}"))?;
+            tx.ensure_current(&self.occupant)?;
+            if let Some(code) = operator_delivery_refusal(tx, &watch.recipient, &watch.added_by)? {
+                tx.record_read(watch, now, &format!("refused: {code}"))?;
                 return Ok(false);
             }
-            if tx.watch().record_read(watch, now, &verdict.summary())? {
+            if tx.record_read(watch, now, &verdict.summary())? {
                 return send_changes(
                     tx,
-                    &self.seat,
+                    &self.occupant.seat,
                     &watch.recipient,
                     &watch.added_by,
                     &watch.name,
@@ -209,17 +209,22 @@ impl<'a> Reader<'a> {
             if !self.commit_completed(next_beat)? {
                 return Ok(false);
             }
-            let snapshot = self.store.read().map_err(store_err)?;
             let now = (self.ctx.clock)().unix_timestamp();
-            if !snapshot
-                .watch()
-                .holds_lease(self.id, now)
-                .map_err(store_err)?
-            {
+            let watches = self
+                .room
+                .read(|view| {
+                    if !view.holds_lease(self.id, now)? {
+                        return Ok(None);
+                    }
+                    if !view.current(&self.occupant)? {
+                        return Err(room::superseded(&self.occupant.seat));
+                    }
+                    view.watches().map(Some)
+                })
+                .map_err(store_err)?;
+            let Some(watches) = watches else {
                 return Ok(false);
-            }
-            let watches = snapshot.watch().list().map_err(store_err)?;
-            drop(snapshot);
+            };
             self.schedule(scope, watches, now)
                 .map_err(StorePassError::Fatal)?;
         }
@@ -259,12 +264,17 @@ impl<'a> Reader<'a> {
         if !beat_due && matches!(self.role, WatchRole::Reader) {
             return Ok(true);
         }
+        // Closing a group stops its reader and then refuses every write, including this beat.
+        if self.room.closed_group().map_err(store_err)? {
+            return Ok(false);
+        }
         let role = self
-            .store
+            .room
             .write(|tx| {
+                tx.ensure_current(&self.occupant)?;
                 let now = (self.ctx.clock)().unix_timestamp();
                 let renewal = beat_due.then_some(now + LEASE_SECONDS);
-                tx.watch_reader().pulse(self.id, now, renewal)
+                tx.pulse(self.id, now, renewal)
             })
             .map_err(store_err)?;
         let Some(role) = role else {

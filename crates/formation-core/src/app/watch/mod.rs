@@ -3,12 +3,12 @@
 pub mod check;
 mod poll;
 pub mod reader;
+mod room;
 mod rule;
 pub mod set;
 
 use cw_base::{Error, Kind};
 use formation_store::SessionId;
-use formation_store::Store;
 use std::path::Path;
 use std::time::Duration;
 
@@ -136,14 +136,11 @@ impl<'a> App for Watch<'a> {
     }
 
     fn run(ctx: &Ctx<'_>, cmd: Command<'a>) -> Result<Outcome, Error> {
-        let mail = ctx.mail()?;
-        if mail.store.read()?.closure()?.is_some() {
-            return Err(refused(
-                "room_closed",
-                format!("room {} is closed", mail.room),
-            ));
+        let (room, caller) = room::resolve(ctx)?;
+        if room.read(|view| view.closed())? {
+            return Err(room.closed_error());
         }
-        poll::run(ctx, &mail.store, caller_ref(&mail.caller)?, cmd)
+        poll::run(ctx, &room, caller, cmd)
     }
 }
 
