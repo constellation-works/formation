@@ -564,9 +564,9 @@ sys.exit(f"unsupported gh release subcommand: {sub}")
 """
 
 
-def run_release(bin_dir, state_dir, tag, dist, changelog, installer, *, sign=False, key=None):
+def run_release(bin_dir, state_dir, tag, dist, changelog, installer, *, sign=False, key=None, path=None):
     env = dict(os.environ)
-    env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+    env["PATH"] = path or f"{bin_dir}:{env.get('PATH', '')}"
     env["FAKE_GH_STATE"] = state_dir
     env.pop("FORMATION_RELEASE_SIGNING_KEY_PEM", None)
     if key is not None:
@@ -574,7 +574,7 @@ def run_release(bin_dir, state_dir, tag, dist, changelog, installer, *, sign=Fal
     script = os.path.join(scratch, "scripts", "publish-release.sh")
     return subprocess.run(
         [
-            "sh",
+            shutil.which("sh"),
             script,
             *(["--sign"] if sign else []),
             tag,
@@ -751,17 +751,23 @@ try:
     assert res.returncode != 0 and "invalid release checksum signature" in res.stderr
     assert read_calls(s_sign) == [], "invalid signed assets must fail before GitHub calls"
 
-    # Signing keeps the key out of every program it starts, and starts no notes parser. Each
-    # shim records its own name and any sight of the key, then runs the real program.
+    # Signing keeps the key out of the programs it starts, and starts no notes parser. Each shim
+    # records its own name and any sight of the key, then runs the real program with the usual
+    # PATH. The script itself sees only the shims, so a program started by name without one fails
+    # the run, and the list must match what ran. A fixed list cannot show a program started by
+    # absolute path, what a real program starts or reads by itself, or a key passed in another
+    # form: only one line of the key is looked for, in arguments and environment. openssl gets
+    # the key as a private file, by path.
     c_env = os.path.join(scratch, "pub-env")
     dist_e, chg_e, inst_e = make_candidate(c_env)
     shims = os.path.join(c_env, "shims")
     key_line = signing_key.splitlines()[1]
     started, seen = os.path.join(c_env, "started"), os.path.join(c_env, "seen")
-    for name in ("cat", "cp", "grep", "mktemp", "openssl", "python3", "rm", "sha256sum", "shasum", "tr"):
+    digest = "sha256sum" if shutil.which("sha256sum") else "shasum"
+    expected = {"cp", "dirname", "grep", "mktemp", "openssl", "rm", "tr", digest}
+    for name in sorted(expected):
         real = shutil.which(name)
-        if real is None:
-            continue
+        assert real, f"signing needs {name}, which this host does not have"
         shim = os.path.join(shims, name)
         write_file(
             shim,
@@ -772,16 +778,18 @@ with open({started!r}, "a") as log:
 if any({key_line!r} in value for value in [*os.environ.values(), *sys.argv]):
     with open({seen!r}, "a") as log:
         log.write({name!r} + "\\n")
+os.environ["PATH"] = {os.environ["PATH"]!r}
 os.execv({real!r}, [{name!r}, *sys.argv[1:]])
 """,
         )
         os.chmod(shim, 0o755)
-    res = run_release(shims, c_env, "v0.5.0", dist_e, chg_e, inst_e, sign=True, key=signing_key)
+    res = run_release(
+        shims, c_env, "v0.5.0", dist_e, chg_e, inst_e, sign=True, key=signing_key, path=shims
+    )
     assert res.returncode == 0, res.stderr
     with open(started, encoding="utf-8") as log:
         programs = set(log.read().split())
-    assert {"grep", "mktemp", "openssl", "tr"} <= programs, f"shims did not run: {programs}"
-    assert "python3" not in programs, "signing must not parse the changelog"
+    assert programs == expected, f"signing started {sorted(programs)}, not {sorted(expected)}"
     if os.path.exists(seen):
         with open(seen, encoding="utf-8") as log:
             sys.exit(f"signing passed the key to a child process: {log.read().split()}")
