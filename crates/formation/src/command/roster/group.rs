@@ -3,10 +3,12 @@
 use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 use formation_core::Env;
 use formation_core::app::roster::{
-    self, ApplyRequest, CloseRequest, Command, GroupStatus, HandoffRequest, HandoffSubmission,
-    ImportRequest, OpenRequest, StartRequest, UpdateChange, UpdateRequest,
+    self, ApplyRequest, CloseEvidenceInput, CloseEvidenceRequest, CloseRequest, Command,
+    GroupStatus, HandoffRequest, HandoffSubmission, ImportRequest, OpenRequest, StartRequest,
+    UpdateChange, UpdateRequest,
 };
 use std::ffi::OsString;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use crate::command::common::contract::{self, GlobalOptions, TargetInput};
@@ -260,7 +262,8 @@ struct Start {
 #[derive(Args)]
 #[command(after_help = "\
 Stop new assignments and reconcile outstanding work before closing. Save the external
-close inventory as an artifact against the suspended group revision. A verified close
+close inventory with --inventory-file against the suspended group revision, then pass
+the returned artifact ID to --inventory --confirm. A verified close
 requires current evidence and the colonel's review of every platoon report. An incomplete
 close records its gaps and accepting successors from the inventory. Live writers and leases
 prevent either close.
@@ -275,8 +278,15 @@ struct Close {
     #[arg(long, value_name = "N")]
     revision: u64,
     /// Saved close inventory artifact at this revision.
-    #[arg(long, value_name = "ARTIFACT")]
-    inventory: String,
+    #[arg(
+        long,
+        value_name = "ARTIFACT",
+        required_unless_present = "inventory_file"
+    )]
+    inventory: Option<String>,
+    /// Save an inventory file at the suspended revision and return its ID.
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["inventory", "confirm", "incomplete"])]
+    inventory_file: Option<PathBuf>,
     /// Confirm final closure.
     #[arg(long)]
     confirm: bool,
@@ -293,7 +303,8 @@ struct Close {
 Read the current report or closed archive. With --unit, select a platoon. The assigned
 lieutenant files that report and the colonel files the group summary from bounded UTF-8
 standard input. Use revision zero for a new report and supply UNIT=REVISION for each
-reviewed platoon when filing the summary.")]
+reviewed platoon when filing the summary. With --accept, the joined successor records
+acceptance of an exact gap at the suspended group revision.")]
 struct Handoff {
     /// Group ID.
     #[arg(value_name = "GROUP")]
@@ -310,6 +321,20 @@ struct Handoff {
     /// Required saved evidence reference (repeat for multiple artifacts).
     #[arg(long, value_name = "GROUP/ARTIFACT", requires = "write")]
     evidence: Vec<String>,
+    /// Attach a local evidence file to the report (repeat for multiple files).
+    #[arg(long, value_name = "PATH", requires = "write")]
+    evidence_file: Vec<PathBuf>,
+    /// Accept one exact close gap from your joined seat.
+    #[arg(
+        long,
+        value_name = "GAP",
+        requires = "group_revision",
+        conflicts_with_all = ["write", "unit", "markdown"]
+    )]
+    accept: Option<String>,
+    /// Suspended group revision covered by acceptance.
+    #[arg(long, value_name = "N", requires = "accept")]
+    group_revision: Option<u64>,
     /// Exact platoon revision reviewed for the summary (repeat for multiple platoons).
     #[arg(
         long,
@@ -421,19 +446,30 @@ pub(crate) fn run(
                 Ok(group) => group,
                 Err(code) => return code,
             };
-            if !args.confirm {
+            if let Some(path) = args.inventory_file {
+                return exec(
+                    env,
+                    Command::SaveCloseEvidence(CloseEvidenceRequest {
+                        group,
+                        revision: args.revision,
+                        input: CloseEvidenceInput::Inventory(path),
+                    }),
+                    mode,
+                );
+            }
+            let Some(inventory) = args.inventory.filter(|_| args.confirm) else {
                 return output::contract_usage_error(
                     "close_confirmation_required",
                     "group close requires --confirm",
                     mode,
                 );
-            }
+            };
             exec(
                 env,
                 Command::CloseGroup(CloseRequest {
                     group,
                     revision: args.revision,
-                    inventory: args.inventory,
+                    inventory,
                     incomplete: args.incomplete,
                     host: Box::new(HostFence),
                 }),
@@ -509,6 +545,17 @@ fn handoff(env: &Env, global: &GlobalOptions, args: Handoff) -> ExitCode {
         Ok(group) => group,
         Err(code) => return code,
     };
+    if let (Some(item), Some(revision)) = (args.accept, args.group_revision) {
+        return exec(
+            env,
+            Command::SaveCloseEvidence(CloseEvidenceRequest {
+                group,
+                revision,
+                input: CloseEvidenceInput::Acceptance(item),
+            }),
+            mode,
+        );
+    }
     let submission = match args.revision {
         Some(revision) => {
             let body = stdin::read_bounded(MAX_HANDOFF_BYTES)
@@ -522,6 +569,7 @@ fn handoff(env: &Env, global: &GlobalOptions, args: Handoff) -> ExitCode {
                 revision,
                 body,
                 evidence: args.evidence,
+                evidence_files: args.evidence_file,
                 reviewed: args.review,
             })
         }

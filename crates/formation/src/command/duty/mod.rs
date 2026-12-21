@@ -3,6 +3,7 @@
 use clap::{Args, Subcommand};
 use formation_core::Env;
 use formation_core::app::duty::{self, Command};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use crate::command::common::contract::{self, GlobalOptions, TargetInput};
@@ -57,8 +58,15 @@ struct Evidence {
     #[command(flatten)]
     target: Target,
     /// Immutable evidence ID stored in this group.
-    #[arg(long)]
-    artifact: String,
+    #[arg(
+        long,
+        required_unless_present = "evidence_file",
+        conflicts_with = "evidence_file"
+    )]
+    artifact: Option<String>,
+    /// Save a local file as evidence for this duty.
+    #[arg(long, value_name = "PATH")]
+    evidence_file: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -132,17 +140,23 @@ pub(crate) fn run(env: &Env, global: &GlobalOptions, args: Duty) -> ExitCode {
             "duty report",
             args.target,
             duty::Action::Report,
-            Some(args.artifact),
+            (args.artifact, args.evidence_file),
             None,
         ),
-        Action::Verify(args) => record("duty verify", args, duty::Action::Verify, None, None),
-        Action::Block(args) => record("duty block", args, duty::Action::Block, None, None),
-        Action::Waive(args) => record("duty waive", args, duty::Action::Waive, None, None),
+        Action::Verify(args) => record(
+            "duty verify",
+            args,
+            duty::Action::Verify,
+            (None, None),
+            None,
+        ),
+        Action::Block(args) => record("duty block", args, duty::Action::Block, (None, None), None),
+        Action::Waive(args) => record("duty waive", args, duty::Action::Waive, (None, None), None),
         Action::Handoff(args) => record(
             "duty handoff",
             args.evidence.target,
             duty::Action::Handoff,
-            Some(args.evidence.artifact),
+            (args.evidence.artifact, args.evidence.evidence_file),
             Some(args.to),
         ),
         Action::List(args) => ("duty list", args.json, Command::List),
@@ -179,7 +193,7 @@ fn record(
     verb: &'static str,
     target: Target,
     action: duty::Action,
-    artifact: Option<String>,
+    (artifact, evidence_file): (Option<String>, Option<PathBuf>),
     recipient: Option<String>,
 ) -> (&'static str, bool, Command) {
     (
@@ -192,6 +206,7 @@ fn record(
             reason: target.reason,
             action,
             artifact,
+            evidence_file,
             recipient,
         }),
     )

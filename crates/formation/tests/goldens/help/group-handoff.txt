@@ -10,6 +10,9 @@ Options:
       --write                      File the report from standard input
       --revision <N>               Expected latest draft revision (zero to create)
       --evidence <GROUP/ARTIFACT>  Required saved evidence reference (repeat for multiple artifacts)
+      --evidence-file <PATH>       Attach a local evidence file to the report (repeat for multiple files)
+      --accept <GAP>               Accept one exact close gap from your joined seat
+      --group-revision <N>         Suspended group revision covered by acceptance
       --review <UNIT=REVISION>     Exact platoon revision reviewed for the summary (repeat for multiple platoons)
       --markdown                   Export a portable Markdown document
       --json                       Print the result as JSON
@@ -20,4 +23,5 @@ Options:
 Read the current report or closed archive. With --unit, select a platoon. The assigned
 lieutenant files that report and the colonel files the group summary from bounded UTF-8
 standard input. Use revision zero for a new report and supply UNIT=REVISION for each
-reviewed platoon when filing the summary.
+reviewed platoon when filing the summary. With --accept, the joined successor records
+acceptance of an exact gap at the suspended group revision.

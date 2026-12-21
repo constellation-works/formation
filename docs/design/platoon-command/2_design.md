@@ -286,6 +286,22 @@ From a terminal without an agent session, `roster list` defaults to all groups
 when no group is selected. Use `--group <id>` to list seats in one shift.
 `group list` lists the shifts themselves, with `--status` filtering shift state.
 
+### Preparing close evidence
+
+The joined colonel saves a bounded JSON inventory with `group close --inventory-file`
+at the exact suspended revision. The returned ID feeds the existing confirmed
+`group close --inventory` path. An accepting successor runs
+`group handoff --accept <gap> --group-revision <n>` from their joined source seat.
+The receipt cites immutable stored evidence with the source group, suspended revision,
+gap and verified seat attribution. A repeated inventory save or acceptance with identical
+input at the same revision returns the original ID.
+
+Duty reports and duty handoffs may save an evidence file in their assigned group.
+Report writers may attach handoff-visible files with `group handoff --write --evidence-file`.
+The shared store checks the group revision and seat binding when recording the intent
+and when publishing it. The final close still validates stored bytes, current evidence,
+outstanding writers and the independently owned admission fence.
+
 ### Example session
 
 The following is an alternative to the opening order, using one repository.

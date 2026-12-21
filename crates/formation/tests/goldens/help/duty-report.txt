@@ -1,6 +1,6 @@
 File evidence for your assigned phase
 
-Usage: formation duty report [OPTIONS] --phase <PHASE> --generation <GENERATION> --reason <REASON> --artifact <ARTIFACT> <SEAT>
+Usage: formation duty report [OPTIONS] --phase <PHASE> --generation <GENERATION> --reason <REASON> <SEAT>
 
 Arguments:
   <SEAT>  Seat holding the duty
@@ -11,6 +11,7 @@ Options:
       --reason <REASON>          Explanation saved in the duty history
       --json                     Print a JSON document
       --artifact <ARTIFACT>      Immutable evidence ID stored in this group
+      --evidence-file <PATH>     Save a local file as evidence for this duty
       --cli-version <VERSION>    CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
       --group <NAME|PATH>        Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
   -h, --help                     Print help

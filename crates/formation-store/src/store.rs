@@ -459,6 +459,15 @@ impl HomeStore {
         artifact::save(self, request)
     }
 
+    /// Save evidence only while the group remains at the artifact's stated revision.
+    pub fn save_artifact_at_revision(
+        &self,
+        request: &SaveArtifact<'_>,
+        revision: u64,
+    ) -> Result<SaveArtifactOutcome, Error> {
+        artifact::save_with_revision(self, request, Some(revision))
+    }
+
     /// Verify one persisted artifact's caller authorization, visibility, private permissions,
     /// regular-file status, byte size and SHA-256 digest.
     pub fn verify_artifact(

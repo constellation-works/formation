@@ -118,13 +118,15 @@ The local operator terminal can read the whole document, including an archive. A
 reads the reports in its command scope.
 
 ```sh
-formation --cli-version 2 group handoff g-23 --unit orbit --write --revision 0 < orbit.md
+formation --cli-version 2 group handoff g-23 --unit orbit --write --revision 0 --evidence-file checks.txt < orbit.md
 formation --cli-version 2 group handoff g-23 --write --revision 0 --review orbit=1 < summary.md
 ```
 
 The report revision starts at zero before the first write. Use the latest displayed revision
-to edit a draft, repeat `--evidence GROUP/ARTIFACT` for required citations, and repeat
-`--review UNIT=REVISION` for each platoon covered by the summary. A changed report requires
+to edit a draft. Repeat `--evidence-file PATH` to attach local files or
+`--evidence GROUP/ARTIFACT` to cite an existing artifact. Formation saves attachments
+with handoff visibility and returns their qualified references in the report.
+Repeat `--review UNIT=REVISION` for each platoon covered by the summary. A changed report requires
 another review. The write does not close the group or settle duties, grants, claims or requests.
 
 ### Picking up a prior handoff
@@ -151,8 +153,9 @@ remain under external ownership. Suspension stops new assignments and retains ex
 The closing general or verified colonel supplies a saved inventory artifact pinned to the
 suspended revision. No command in this sequence changes an external drain or deletes evidence.
 
-Use an existing JSON inventory ID for the suspended revision. For verified
-closure, the inventory has this shape:
+From the joined closing seat, save an owned JSON inventory file of at most 64 KiB.
+Use the suspended revision returned by `group update`. For verified closure the inventory
+has this shape:
 
 ```json
 {
@@ -184,12 +187,27 @@ summary. The close transaction freezes these reports and the seat history. A wai
 not count as verification. Scratch can be removed after its evidence verifies in the artifact
 store.
 
-Run `formation --cli-version 2 group close <id> --revision <n> --inventory <artifact> --confirm`
-to commit one archive. For acknowledged gaps, add `--incomplete <reason>`. Each outstanding item
-uses the exact gap ID printed by verified close and supplies `item`, `successor`, `next_action` and `acceptance` in the inventory. The acceptance
-references a saved JSON artifact authored by the named successor with `group`, `revision` and
-`item` matching the work they are accepting. The archive preserves gaps and durable references.
-An identical retry returns the same archive, and `roster close` remains the legacy room command.
+Save the file from the joined closing seat, then confirm with the returned `artifact_id`.
+A closing operator may also use an existing inventory ID for the same suspended revision.
+
+```sh
+formation --cli-version 2 group close g-23 --revision 2 --inventory-file inventory.json --json
+formation --cli-version 2 group close g-23 --revision 2 --inventory "$artifact_id" --confirm
+```
+
+For acknowledged gaps, the named successor records acceptance from their own joined seat in
+the suspended group. Use the exact gap ID printed by verified close.
+
+```sh
+formation --cli-version 2 group handoff g-23 --accept duty/orbit-lt/closing --group-revision 2 --json
+```
+
+For each outstanding item, supply `item`, `successor`, `next_action` and the returned
+`reference` as `acceptance` in the inventory. Formation binds the receipt to the
+group, revision, item and issuing seat. Save the completed inventory and add
+`--incomplete <reason>` to the confirmation. The archive preserves gaps and durable
+references. An identical confirmation returns the same archive. Use `roster close` for a
+legacy room.
 
 ### Importing closed history
 
@@ -256,11 +274,11 @@ Use `--assigned` to read the group’s pinned instructions even after editing or
 ```sh
 formation --cli-version 2 duty list --assigned --group g-23
 formation --cli-version 2 duty show orbit-lt --assigned --group g-23
-formation --cli-version 2 duty report orbit-lt --group g-23 --generation 1 --phase during --artifact "$artifact_id" --reason "Checks passed"
+formation --cli-version 2 duty report orbit-lt --group g-23 --generation 1 --phase during --evidence-file checks.txt --reason "Checks passed"
 formation --cli-version 2 duty verify orbit-lt --group g-23 --generation 1 --phase during --reason "Reviewed stored log"
 ```
 
-The joined owner files the report with an existing immutable evidence ID. A different joined seat runs the verification command, which rechecks the latest report’s stored bytes. Use `block` to record a blocker or `handoff` with `--artifact <id> --to <joined-seat>` to name a successor. The direct commander can `waive` a phase. Each requires the seat, generation, phase and reason. Only a successful independent verification counts as verified. A later event on that phase supersedes the verdict.
+The joined owner files a report or duty handoff with `--evidence-file PATH` or an existing `--artifact ID`. A different joined seat runs the verification command, which rechecks the latest report’s stored bytes. Use `block` to record a blocker or `handoff` with `--to <joined-seat>` to name a recipient. The direct commander can `waive` a phase. Each requires the seat, generation, phase and reason. Only a successful independent verification counts as verified. A later event on that phase supersedes the verdict.
 
 Under `--cli-version 1` (the default), bare `formation roster list` and legacy room/card commands keep their legacy output, and `formation mail join` writes to the legacy per-room adapter (`rooms/<room>/inbox.sqlite3`, `rooms/<room>/seats/<seat>`, and `sessions/<session>` pointer files), returning `seat_dir` in JSON and `Seat folder:` in human output.
 
@@ -590,10 +608,8 @@ printf 'handoff:\n' | formation card set orbit-0-capt --room g-15
 
 ## Verification artifacts
 
-Version 2 groups store shift evidence metadata in `formation.sqlite3` and private file copies under `<home>/groups/<group>/artifacts/<artifact-id>/<file-name>`, created lazily on the first file-backed save. The standalone artifact command has been removed. Existing IDs still work in duty reports,
-handoffs and group closure. These operations check the evidence they require. If a required
-ID is missing, keep the source and leave the operation pending. The CLI cannot create new
-evidence IDs from scratch files.
+Version 2 groups store shift evidence metadata in `formation.sqlite3` and private file copies under `<home>/groups/<group>/artifacts/<artifact-id>/<file-name>`, created lazily on the first file-backed save. Duty reporting, group handoff and close prepare the evidence they consume. Existing IDs
+remain usable through those workflows. Each workflow verifies the evidence it requires.
 
 Back up `formation.sqlite3` and `groups/*/artifacts/` together with `HomeStore::backup_home`.
 Restore into an empty private directory with `HomeStore::restore_home`. Keep the original

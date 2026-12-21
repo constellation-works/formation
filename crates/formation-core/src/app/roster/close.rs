@@ -6,16 +6,18 @@ use cw_base::{Error, Kind};
 use formation_store::contract::duty::Action;
 use formation_store::contract::handoff::{ArchivedHandoffGap, HandoffDraft};
 use formation_store::contract::{
-    ArtifactAccess, ArtifactId, ArtifactRecord, CloseGroup, GroupChangeKind, GroupCloseKind,
-    GroupClosure, GroupLifecycle, PrivateStatus, RequestState, SeatHistoryEvent, SeatStartState,
-    WatchState, bounded_identifier,
+    ArtifactAccess, ArtifactFileName, ArtifactId, ArtifactRecord, ArtifactSource,
+    ArtifactVisibility, CloseGroup, GroupChangeKind, GroupCloseKind, GroupClosure, GroupLifecycle,
+    PrivateStatus, RequestState, SeatHistoryEvent, SeatStartState, WatchState, bounded_identifier,
 };
 use formation_store::{GroupSnapshot, HomeStore, SessionId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use super::{handoff, staffing, unit};
+use crate::app::artifact::evidence;
 use crate::app::{duty, redact};
 use crate::composition;
 use crate::runtime::Ctx;
@@ -37,6 +39,37 @@ pub struct CloseRequest {
     pub incomplete: Option<String>,
     /// Read-only host port for the external admission fence.
     pub host: Box<dyn FencePort>,
+}
+
+/// Prepare one input to the close workflow at a suspended revision.
+pub struct CloseEvidenceRequest {
+    /// Source group ID.
+    pub group: String,
+    /// Suspended group revision.
+    pub revision: u64,
+    /// Operation-specific evidence.
+    pub input: CloseEvidenceInput,
+}
+
+/// Evidence created by an authorized participant in the close workflow.
+pub enum CloseEvidenceInput {
+    /// Inventory file verified by the closing seat.
+    Inventory(PathBuf),
+    /// Exact gap accepted by the joined successor.
+    Acceptance(String),
+}
+
+/// Immutable receipt for an input to the existing ID-based close workflow.
+#[derive(Serialize)]
+pub struct CloseEvidenceReceipt {
+    /// Owning group.
+    pub group: String,
+    /// Suspended revision covered by the evidence.
+    pub revision: u64,
+    /// Saved artifact ID.
+    pub artifact_id: String,
+    /// Qualified reference for use in the inventory.
+    pub reference: String,
 }
 
 /// Final archive identity and its close evidence.
@@ -77,7 +110,7 @@ struct Handoff {
     acceptance: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Acceptance {
     group: String,
@@ -104,6 +137,75 @@ struct Review {
     gaps: Vec<Gap>,
     evidence: Vec<ArtifactRecord>,
     reports: Vec<HandoffDraft>,
+}
+
+pub(super) fn save_evidence(
+    ctx: &Ctx<'_>,
+    request: CloseEvidenceRequest,
+) -> Result<CloseEvidenceReceipt, Error> {
+    let id = formation_store::GroupId::try_new(request.group)
+        .map_err(|_| refusal("invalid group ID"))?;
+    let session = composition::known_session(ctx.env)?
+        .ok_or_else(|| refusal("save close evidence from a joined seat"))?;
+    let store = staffing::existing_group(ctx.env, &id)?;
+    let snapshot = store.read_compat()?;
+    let group = snapshot.group(&id)?;
+    require_suspended(&group, request.revision)?;
+    let seat = snapshot
+        .session_route(&session)?
+        .filter(|seat| seat.group_id == id)
+        .ok_or_else(|| refusal("save close evidence from a joined seat in this group"))?;
+    if matches!(&request.input, CloseEvidenceInput::Inventory(_)) {
+        unit::authorize_structural(
+            Some(&session),
+            |caller| snapshot.session_route(caller),
+            &id,
+            &group.roster().seats()?,
+        )?;
+    }
+    drop(snapshot);
+    let (file_name, bytes) = match request.input {
+        CloseEvidenceInput::Inventory(path) => {
+            let path = evidence::local_path(ctx, &path)?;
+            let bytes = formation_store::scaffold::read_owned(&path, MAX_INVENTORY_BYTES)?
+                .ok_or_else(|| refusal("close inventory file does not exist"))?;
+            let inventory: Inventory = serde_json::from_slice(&bytes)
+                .map_err(|_| refusal("inventory file does not have the documented JSON fields"))?;
+            validate_inventory(&inventory)?;
+            ("close-inventory.json", bytes)
+        }
+        CloseEvidenceInput::Acceptance(item) => {
+            if !valid_gap_id(&item) {
+                return Err(refusal("supply an exact close gap ID"));
+            }
+            let bytes = serde_json::to_vec(&Acceptance {
+                group: id.to_string(),
+                revision: request.revision,
+                item,
+            })
+            .map_err(|_| refusal("could not encode acceptance"))?;
+            ("close-acceptance.json", bytes)
+        }
+    };
+    let file_name = ArtifactFileName::try_new(file_name)
+        .map_err(|_| refusal("invalid close evidence filename"))?;
+    let record = evidence::save(
+        ctx,
+        &store,
+        &seat,
+        request.revision,
+        ArtifactVisibility::GroupPrivate,
+        ArtifactSource::Bytes {
+            bytes: &bytes,
+            file_name: &file_name,
+        },
+    )?;
+    Ok(CloseEvidenceReceipt {
+        group: id.to_string(),
+        revision: request.revision,
+        artifact_id: record.artifact_id.to_string(),
+        reference: format!("{id}/{}", record.artifact_id),
+    })
 }
 
 pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, Error> {
@@ -521,8 +623,7 @@ fn validate_inventory(inventory: &Inventory) -> Result<Vec<String>, Error> {
     let mut items = BTreeSet::new();
     let mut successors = BTreeSet::new();
     for handoff in &inventory.outstanding {
-        if handoff.item.split('/').count() > 3
-            || !handoff.item.split('/').all(bounded_identifier)
+        if !valid_gap_id(&handoff.item)
             || !items.insert(&handoff.item)
             || !bounded_identifier(&handoff.successor)
             || handoff.next_action.trim().is_empty()
@@ -534,6 +635,10 @@ fn validate_inventory(inventory: &Inventory) -> Result<Vec<String>, Error> {
         successors.insert(handoff.successor.clone());
     }
     Ok(successors.into_iter().collect())
+}
+
+fn valid_gap_id(item: &str) -> bool {
+    item.split('/').count() <= 3 && item.split('/').all(bounded_identifier)
 }
 
 fn verify_evidence(
@@ -579,7 +684,8 @@ fn verify_evidence(
             .map_err(|_| refusal("a successor acceptance artifact cannot be verified"))?;
         let acceptance: Acceptance = serde_json::from_slice(&bytes)
             .map_err(|_| refusal("invalid successor acceptance artifact"))?;
-        if record.author() != Some(handoff.successor.as_str())
+        if group_id != inventory_record.group_id
+            || record.author() != Some(handoff.successor.as_str())
             || acceptance.group != inventory_record.group_id.as_str()
             || Some(acceptance.revision) != inventory_record.group_revision
             || acceptance.item != handoff.item

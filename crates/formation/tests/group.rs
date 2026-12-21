@@ -6368,6 +6368,274 @@ fn group_apply_refuses_reusing_commander_from_previously_retained_parent() {
 }
 
 #[test]
+fn fresh_groups_close_with_cli_evidence_and_preserve_the_archive() {
+    fn close_args<'a>(id: &'a str, incomplete: Option<&'a str>) -> Vec<&'a str> {
+        let mut args = vec![
+            "group",
+            "close",
+            "g-23",
+            "--revision",
+            "2",
+            "--inventory",
+            id,
+            "--confirm",
+            "--json",
+        ];
+        if let Some(reason) = incomplete {
+            args.extend(["--incomplete", reason]);
+        }
+        args
+    }
+
+    for incomplete in [None, Some("Follow up on missing duty and reports")] {
+        let home = Home::new();
+        home.write_duty(b"[duty.global]\n[duty.lieutenant]\nclosing=\"Verify results\"\n");
+        let plan = edited(|plan| {
+            plan["units"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|unit| matches!(unit["id"].as_str(), Some("hq" | "orbit")));
+        });
+        home.open("new-close-workflow", &plan);
+        home.join("0-colonel", OPENING);
+        home.join("orbit-lt", LIEUTENANT);
+        let evidence = home.root.path().join("results.txt");
+        std::fs::write(&evidence, b"Verified fixture evidence").unwrap();
+        let evidence = evidence.to_str().unwrap();
+        let mut required = Vec::new();
+        if incomplete.is_none() {
+            let mut duty = vec![
+                "duty",
+                "report",
+                "orbit-lt",
+                "--group",
+                "g-23",
+                "--phase",
+                "closing",
+                "--generation",
+                "1",
+                "--reason",
+                "Results ready",
+                "--json",
+            ];
+            duty.extend(["--evidence-file", evidence]);
+            let mut handoff = duty.clone();
+            handoff[1] = "handoff";
+            handoff.extend(["--to", "0-colonel"]);
+            let event = home.ok_as(Some(LIEUTENANT), &handoff, b"");
+            assert!(event["artifact"].is_string());
+            let result = home.ok_as(Some(LIEUTENANT), &duty, b"");
+            let id = result["artifact"].as_str().unwrap();
+            required.push(format!("g-23/{id}"));
+            duty[1] = "verify";
+            duty.truncate(duty.len() - 2);
+            let verified = home.ok_as(Some(OPENING), &duty, b"");
+            assert_eq!(verified["artifact"], id);
+            let report = home.ok_as(
+                Some(LIEUTENANT),
+                &[
+                    "group",
+                    "handoff",
+                    "g-23",
+                    "--unit",
+                    "orbit",
+                    "--write",
+                    "--revision",
+                    "0",
+                    "--evidence-file",
+                    evidence,
+                    "--json",
+                ],
+                b"Reviewed results",
+            );
+            let report_id = report["drafts"][0]["evidence"][0]["artifact"]
+                .as_str()
+                .unwrap();
+            required.push(format!("g-23/{report_id}"));
+            write_summary(&home, "0", &["orbit=1"]);
+        }
+        home.ok(
+            &[
+                "group",
+                "update",
+                "g-23",
+                "--suspend",
+                "--revision",
+                "1",
+                "--json",
+            ],
+            b"",
+        );
+        let mut inventory = json!({
+            "admission_fence": {"id": "close-fence", "owner": "external-owner"},
+            "reconciled": true, "active_writers": [],
+            "evidence": required, "outstanding": [],
+        });
+        let path = home.root.path().join("close.json");
+        let save = |inventory: &Value| {
+            std::fs::write(&path, inventory.to_string()).unwrap();
+            home.ok_as(
+                Some(OPENING),
+                &[
+                    "group",
+                    "close",
+                    "g-23",
+                    "--revision",
+                    "2",
+                    "--inventory-file",
+                    path.to_str().unwrap(),
+                    "--json",
+                ],
+                b"",
+            )
+        };
+        if incomplete.is_some() {
+            let accept_args = |revision, item| {
+                [
+                    "group",
+                    "handoff",
+                    "g-23",
+                    "--accept",
+                    item,
+                    "--group-revision",
+                    revision,
+                    "--json",
+                ]
+            };
+            let gap = "duty/orbit-lt/closing";
+            home.refused_as(
+                Some(LIEUTENANT),
+                &accept_args("1", gap),
+                b"",
+                "group_close_refused",
+            );
+            let accept = |session, item| home.ok_as(Some(session), &accept_args("2", item), b"");
+            let acceptance = accept(LIEUTENANT, gap);
+            assert_eq!(accept(LIEUTENANT, gap), acceptance);
+            let correct = |receipt: &Value| receipt["reference"].as_str().unwrap().to_owned();
+            let wrong_author = accept(OPENING, gap);
+            let wrong_gap = accept(LIEUTENANT, "another-gap");
+            for wrong in [
+                correct(&wrong_author),
+                correct(&wrong_gap),
+                format!("g-24/{}", acceptance["artifact_id"].as_str().unwrap()),
+            ] {
+                inventory["outstanding"] = json!([{
+                    "item": gap, "successor": "orbit-lt", "next_action": "Verify candidate",
+                    "acceptance": wrong,
+                }]);
+                let attempted = save(&inventory);
+                let id = attempted["artifact_id"].as_str().unwrap();
+                let output = home.run_as(Some(OPENING), &close_args(id, incomplete), b"");
+                assert!(!output.status.success(), "{output:?}");
+                assert!(String::from_utf8_lossy(&output.stderr).contains("successor acceptance"));
+            }
+            inventory["outstanding"] = json!(
+                [
+                    (gap, acceptance),
+                    ("handoff/orbit", accept(LIEUTENANT, "handoff/orbit")),
+                    ("handoff-summary", accept(LIEUTENANT, "handoff-summary")),
+                ]
+                .map(|(item, accepted)| json!({
+                    "item": item, "successor": "orbit-lt", "next_action": "Verify candidate",
+                    "acceptance": accepted["reference"],
+                }))
+            );
+        }
+        let saved = save(&inventory);
+        assert_eq!(save(&inventory), saved);
+        let id = saved["artifact_id"].as_str().unwrap();
+        let output = home.run_as(Some(OPENING), &close_args(id, incomplete), b"");
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("trusted close fence configuration")
+        );
+        let archived =
+            close_with_port(&home, id, incomplete, "external-owner", true, i64::MAX).unwrap();
+        let kind = if incomplete.is_some() {
+            "incomplete"
+        } else {
+            "verified"
+        };
+        assert_eq!(archived["revision"], 3);
+        assert_eq!(archived["closure"]["kind"], kind);
+        for reference in required {
+            assert!(
+                archived["evidence"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(reference))
+            );
+        }
+        assert_eq!(
+            home.ok_as(Some(OPENING), &close_args(id, incomplete), b""),
+            archived
+        );
+
+        let archive_args = ["group", "handoff", "g-23", "--unit", "orbit", "--json"];
+        let mut archive = home.command(None);
+        archive.args(["--cli-version", "2"]).args(archive_args);
+        let output = support::on_terminal(archive);
+        assert!(output.status.success(), "{}", output.stderr);
+        let source_view: Value = serde_json::from_str(&output.stdout).unwrap();
+        if incomplete.is_some() {
+            assert!(source_view["gaps"].as_array().unwrap().iter().any(|gap| {
+                gap["id"] == "duty/orbit-lt/closing" && gap["successor"] == "orbit-lt"
+            }));
+        }
+        let opening_args = [
+            "group",
+            "add",
+            "--attempt",
+            "successor",
+            "--scribe-id",
+            "g-24",
+            "--from",
+            "g-23",
+            "--json",
+        ];
+        let open_successor = || {
+            let mut command = home.command(None);
+            command.args(["--cli-version", "2"]).args(opening_args);
+            let output = support::on_terminal_with_input(command, home.root.path(), &plan);
+            assert!(output.status.success(), "{}", output.stderr);
+            serde_json::from_str::<Value>(&output.stdout).unwrap()
+        };
+        let opening = open_successor();
+        assert_eq!(opening["predecessor"]["group"], "g-23");
+        assert_eq!(opening["predecessor"]["revision"], 3);
+        assert_eq!(open_successor()["predecessor"], opening["predecessor"]);
+        home.ok_as(
+            Some("successor-session"),
+            &["mail", "join", "orbit-lt", "--group", "g-24", "--json"],
+            b"",
+        );
+        let successor_view = home.ok_as(Some("successor-session"), &archive_args, b"");
+        assert_eq!(successor_view["revision"], 3);
+        assert_eq!(
+            successor_view["closure"]["kind"],
+            source_view["closure"]["kind"]
+        );
+        if incomplete.is_some() {
+            assert!(
+                successor_view["gaps"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|gap| {
+                        gap["id"] == "duty/orbit-lt/closing" && gap["successor"] == "orbit-lt"
+                    })
+            );
+        } else {
+            assert_eq!(
+                successor_view["drafts"][0]["evidence"],
+                source_view["drafts"][0]["evidence"]
+            );
+        }
+    }
+}
+
+#[test]
 fn group_close_checks_authority_leases_and_durable_evidence_before_a_retryable_archive() {
     let home = Home::new();
     home.write_duty(b"[duty.global]\n");
