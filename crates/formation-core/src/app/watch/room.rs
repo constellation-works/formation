@@ -71,11 +71,26 @@ impl Room<'_> {
         }
     }
 
-    /// Whether this is a closed group, which takes no writes and has already stopped its reader.
-    pub(super) fn closed_group(&self) -> Result<bool, Error> {
+    /// Write as [`Self::write`] does, except that a closed group yields `None` and is not written.
+    ///
+    /// The lifecycle is read inside the write transaction, so a concurrent close cannot land
+    /// between the check and the write. A legacy room always takes `apply`.
+    pub(super) fn write_unless_closed_group<T>(
+        &self,
+        apply: impl FnOnce(&RoomTx<'_, '_>) -> Result<T, Error>,
+    ) -> Result<Option<T>, Error> {
         match self {
-            Self::Legacy { .. } => Ok(false),
-            Self::Group { .. } => self.read(|view| view.closed()),
+            Self::Legacy { .. } => self.write(apply).map(Some),
+            Self::Group { home, id } => home.write(|tx| {
+                let closed = tx
+                    .groups()
+                    .get(id)?
+                    .is_some_and(|record| matches!(record.lifecycle, GroupLifecycle::Closed(_)));
+                if closed {
+                    return Ok(None);
+                }
+                apply(&RoomTx::Group(&tx.group(id)?)).map(Some)
+            }),
         }
     }
 
