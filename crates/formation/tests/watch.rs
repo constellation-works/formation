@@ -2680,3 +2680,33 @@ fn closing_a_group_while_a_probe_is_in_flight_ends_the_reader_cleanly() {
     let mail = group.messages().unread("orbit-lt").unwrap();
     assert!(mail.is_empty(), "mail was delivered after the close");
 }
+
+#[cfg(unix)]
+#[test]
+fn closing_a_room_while_a_probe_is_in_flight_ends_the_reader_cleanly() {
+    let room = Room::new();
+    room.join("alpha");
+    let started = room.path().join("probe-started");
+    let release = room.path().join("probe-release");
+    // The probe reports its item only after the room has closed. The wait is bounded.
+    let probe = format!(
+        "touch '{}'; n=0; while [ ! -f '{}' ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done; \
+         printf 'fp\\tafter close\\n'",
+        started.display(),
+        release.display()
+    );
+    room.set_ok("alpha", &["add", "ci", "--", &probe]);
+    let mut reader = room.start_reader("alpha");
+    reader.until(Duration::from_secs(10), || started.exists().then_some(()));
+    let closed = room.sql_fixture(
+        "import sqlite3 as s,sys; s.connect(sys.argv[1]).executescript(sys.argv[2])",
+        "INSERT INTO room_close VALUES (1, 1, 'alpha');",
+    );
+    assert!(closed.status.success(), "{closed:?}");
+    std::fs::write(&release, "").unwrap();
+
+    let ended = reader.wait_within(Duration::from_secs(30));
+    assert_eq!(ended.status.code(), Some(0), "{ended:?}");
+    assert!(room.watches("alpha")[0]["last_read"].is_null());
+    assert_eq!(room.inbox("alpha")["messages"], serde_json::json!([]));
+}

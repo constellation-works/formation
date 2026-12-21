@@ -109,6 +109,14 @@ impl Drop for AuditGuard<'_> {
         }
         self.event.duration_ms = duration_ms(self.start);
         let outcome = match self.sink {
+            // A closed room takes no writes, so its refusals leave no event either.
+            AuditSink::Room(_) if self.event.error_code.as_deref() == Some("room_closed") => {
+                return;
+            }
+            // The event of `roster close` itself follows the closure it records.
+            AuditSink::Room(store) if self.event.status == AuditStatus::Success => {
+                store.write_closing(|tx| tx.audit().append(&self.event))
+            }
             AuditSink::Room(store) => store.write(|tx| tx.audit().append(&self.event)),
             AuditSink::Home { home, group } => home.write(|tx| {
                 let Ok(scoped) = tx.group(group) else {

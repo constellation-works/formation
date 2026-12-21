@@ -6,6 +6,7 @@ mod group;
 mod handoff;
 mod import;
 pub(crate) mod keeper;
+mod legacy;
 mod lifecycle;
 mod pickup;
 pub mod plan;
@@ -491,7 +492,7 @@ fn roster_error(error: Error) -> cw_base::Error {
 
 fn show(ctx: &Ctx<'_>) -> Result<View, cw_base::Error> {
     let mail = ctx.mail()?;
-    let snapshot = mail.store.read()?;
+    let snapshot = mail.store.read_compat()?;
     view_snapshot(&snapshot, &mail.room, (ctx.clock)().unix_timestamp())
 }
 

@@ -135,7 +135,7 @@ pub(super) fn close(ctx: &Ctx<'_>) -> Result<Close, Error> {
     {
         stamp
     } else {
-        mail.store.write(|tx| {
+        mail.store.write_closing(|tx| {
             if let Some(stamp) = tx.closure()? {
                 return Ok(stamp);
             }

@@ -2870,6 +2870,33 @@ fn roster_close_and_list_preserve_the_first_close_and_mail() {
         })
         .unwrap();
 
+    in_room(&root, cwd, &["mail", "join", "late", "--room", "earlier"]);
+    in_room(
+        &root,
+        cwd,
+        &[
+            "mail",
+            "send",
+            "late",
+            "--room",
+            "earlier",
+            "--as",
+            "chief",
+            "--id",
+            "one",
+            "--body",
+            "mail before close",
+        ],
+    );
+    let inbox = in_room(
+        &root,
+        cwd,
+        &["mail", "inbox", "--room", "earlier", "--as", "late"],
+    );
+    assert!(inbox.contains("mail before close"));
+    let latest = now + 60;
+    store.write(|tx| tx.seats().touch("late", latest)).unwrap();
+
     let database = rooms.join("earlier/inbox.sqlite3");
     let audit_before_close = audit_count(&root, &database);
     let close = in_room_env(&root, cwd, &session, &["roster", "close"]);
@@ -2936,10 +2963,8 @@ fn roster_close_and_list_preserve_the_first_close_and_mail() {
     assert!(!refused.status.success());
     let error: serde_json::Value = serde_json::from_slice(&refused.stderr).unwrap();
     assert_eq!(error["code"], "room_closed");
-    in_room(&root, cwd, &["mail", "join", "late", "--room", "earlier"]);
-    in_room(
-        &root,
-        cwd,
+    for args in [
+        &["mail", "join", "later", "--room", "earlier"][..],
         &[
             "mail",
             "send",
@@ -2949,19 +2974,16 @@ fn roster_close_and_list_preserve_the_first_close_and_mail() {
             "--as",
             "chief",
             "--id",
-            "one",
+            "two",
             "--body",
             "mail after close",
         ],
-    );
-    let inbox = in_room(
-        &root,
-        cwd,
-        &["mail", "inbox", "--room", "earlier", "--as", "late"],
-    );
-    assert!(inbox.contains("mail after close"));
-    let latest = now + 60;
-    store.write(|tx| tx.seats().touch("late", latest)).unwrap();
+    ] {
+        let refused = in_room_env(&root, cwd, &[], args);
+        assert!(!refused.status.success(), "{args:?}: {refused:?}");
+        let error: serde_json::Value = serde_json::from_slice(&refused.stderr).unwrap();
+        assert_eq!(error["code"], "room_closed", "{args:?}");
+    }
 
     let before = room_files(&cwd.join(".formation"));
     let list = in_room(&root, cwd, &["roster", "list", "--json"]);

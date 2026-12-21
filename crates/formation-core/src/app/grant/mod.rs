@@ -807,9 +807,9 @@ fn revoke_grant_group(
 }
 
 fn list_grants(store: &Store, caller: &Caller, query: ListQuery) -> Result<Outcome, Error> {
-    let snapshot = store.read()?;
+    let snapshot = store.read_compat()?;
     let version = GroupVersion::from_store_format(&snapshot.group().store_format()?);
-    let roster = require_roster_snapshot(&snapshot)?;
+    let roster = listed_roster_snapshot(&snapshot)?;
     validate_caller_snapshot(&snapshot, caller, &roster)?;
     let closed = snapshot.closure()?.is_some();
     let active = snapshot.grants().active()?;
@@ -933,7 +933,7 @@ fn check_grant(
     class: &str,
     workspace: Option<&str>,
 ) -> Result<Outcome, Error> {
-    let snapshot = store.read()?;
+    let snapshot = store.read_compat()?;
     let version = GroupVersion::from_store_format(&snapshot.group().store_format()?);
     let roster = require_roster_snapshot(&snapshot)?;
     validate_caller_snapshot(&snapshot, caller, &roster)?;
@@ -1003,9 +1003,9 @@ fn list_rules(
     about: Option<&str>,
     retired: bool,
 ) -> Result<Outcome, Error> {
-    let snapshot = store.read()?;
+    let snapshot = store.read_compat()?;
     let version = GroupVersion::from_store_format(&snapshot.group().store_format()?);
-    let roster = require_roster_snapshot(&snapshot)?;
+    let roster = listed_roster_snapshot(&snapshot)?;
     validate_caller_snapshot(&snapshot, caller, &roster)?;
     let workspace = workspace.map(rule::validate_workspace).transpose()?;
     let records = if retired {
@@ -1063,8 +1063,8 @@ fn render_rule_list(
 }
 
 fn show_rule(store: &Store, caller: &Caller, id: &str) -> Result<Outcome, Error> {
-    let snapshot = store.read()?;
-    let roster = require_roster_snapshot(&snapshot)?;
+    let snapshot = store.read_compat()?;
+    let roster = listed_roster_snapshot(&snapshot)?;
     validate_caller_snapshot(&snapshot, caller, &roster)?;
     let record = snapshot.rules().get(id)?.ok_or_else(|| {
         rule::refused(
@@ -1186,9 +1186,25 @@ pub(super) fn require_roster_tx(tx: &Tx<'_>) -> Result<Vec<RosterSeat>, Error> {
 pub(super) fn require_roster_snapshot(snapshot: &Snapshot) -> Result<Vec<RosterSeat>, Error> {
     let seats = snapshot.roster().seats()?;
     if seats.is_empty() {
+        if snapshot.closure()?.is_some() {
+            return Err(rule::refused(
+                "no_roster",
+                "this closed group never had a roster",
+            ));
+        }
         return Err(no_roster());
     }
     Ok(seats)
+}
+
+/// The roster a list reads against. A room that closed without one lists nothing from it, where
+/// an open one still needs its roster applied.
+pub(super) fn listed_roster_snapshot(snapshot: &Snapshot) -> Result<Vec<RosterSeat>, Error> {
+    let seats = snapshot.roster().seats()?;
+    if seats.is_empty() && snapshot.closure()?.is_some() {
+        return Ok(seats);
+    }
+    require_roster_snapshot(snapshot)
 }
 
 pub(super) fn require_roster_group_tx(tx: &GroupTx<'_>) -> Result<Vec<RosterSeat>, Error> {

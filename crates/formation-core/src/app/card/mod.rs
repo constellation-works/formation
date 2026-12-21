@@ -12,6 +12,7 @@ use crate::Env;
 use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 
 pub use set::Set;
+pub(in crate::app) use show::compose;
 pub use show::{Line, Shown, Source, Warning};
 
 /// Maximum size of stdin accepted by card set.

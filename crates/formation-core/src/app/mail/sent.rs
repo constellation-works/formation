@@ -1,7 +1,7 @@
 use formation_store::contract::GENERAL;
 use formation_store::{GroupId, HomeStore};
 
-use super::{ADMIRAL, Error, Outcome, SeatRef, Store, refused};
+use super::{Error, Outcome, SeatRef, Store, read_seat, refused};
 
 pub(super) fn run(store: &Store, caller: SeatRef<'_>, limit: i64) -> Result<Outcome, Error> {
     if limit < 1 {
@@ -10,25 +10,8 @@ pub(super) fn run(store: &Store, caller: SeatRef<'_>, limit: i64) -> Result<Outc
             "--limit must be a positive integer",
         ));
     }
-    let snapshot = store.read()?;
-    let seat = match caller {
-        SeatRef::Admiral => ADMIRAL.to_owned(),
-        SeatRef::Name(name) => {
-            if !snapshot.seats().contains(name)? {
-                return Err(refused(
-                    "unknown_seat",
-                    "seat has not joined this room; run `formation mail join` first",
-                ));
-            }
-            name.to_owned()
-        }
-        SeatRef::Session(session) => snapshot.seats().by_session(session)?.ok_or_else(|| {
-            refused(
-                "seat_required",
-                "seat required: pass --as <seat> or join this room from your session",
-            )
-        })?,
-    };
+    let snapshot = store.read_compat()?;
+    let seat = read_seat(&snapshot, caller)?;
     let (total, messages) = snapshot.messages().sent(&seat, limit)?;
     Ok(Outcome::SentHistory { messages, total })
 }

@@ -166,11 +166,42 @@ impl Store {
         })
     }
 
+    /// Whether this room is closed. Creates and changes no file when the sidecars are intact.
+    pub fn is_closed(&self) -> Result<bool, Error> {
+        Ok(self.read_compat()?.closure()?.is_some())
+    }
+
+    /// Refuse a closed room. A room not created yet, or one the reader refuses, passes: it is the
+    /// writer's to create or report.
+    pub fn require_open(&self) -> Result<(), Error> {
+        if matches!(self.is_closed(), Ok(true)) {
+            return Err(Failure::RoomClosed.into());
+        }
+        Ok(())
+    }
+
     /// Commit one legacy room operation atomically; application refusals roll it back.
     ///
-    /// Refuses stores that have been initialized as versioned groups so legacy writers cannot
-    /// mutate them.
+    /// Refuses a closed room before it opens the database for writing: closing a writer can
+    /// move the write-ahead log into the main file even when nothing was committed. Refuses
+    /// stores that have been initialized as versioned groups so legacy writers cannot mutate them.
     pub fn write<T>(&self, apply: impl FnOnce(&Tx<'_>) -> Result<T, Error>) -> Result<T, Error> {
+        self.require_open()?;
+        self.write_closing(|tx| {
+            if tx.closure()?.is_some() {
+                return Err(Failure::RoomClosed.into());
+            }
+            apply(tx)
+        })
+    }
+
+    /// Commit the operation that closes this room, or the audit of a committed operation.
+    ///
+    /// Unlike [`Store::write`], it accepts a closed room. Every other writer uses `write`.
+    pub fn write_closing<T>(
+        &self,
+        apply: impl FnOnce(&Tx<'_>) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         self.write_raw(|conn| {
             room::fence_legacy_write(conn)?;
             apply(&Tx { conn })
