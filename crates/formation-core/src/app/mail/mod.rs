@@ -272,7 +272,6 @@ impl<'a> App for Mail<'a> {
                     &home_join.group,
                     home_join.session.as_ref(),
                     name,
-                    ctx.actor,
                     now,
                 );
             }

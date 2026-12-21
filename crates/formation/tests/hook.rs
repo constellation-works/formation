@@ -7,6 +7,9 @@
 )]
 
 #[cfg(unix)]
+#[path = "support/bare_group.rs"]
+mod bare_group;
+#[cfg(unix)]
 mod support;
 
 use cw_testkit::TempRoot;
@@ -78,6 +81,7 @@ impl Room {
     /// Join `seat` in versioned group `group` from `session`, beside the legacy room.
     #[cfg(unix)]
     fn v2_join(&self, session: &str, seat: &str, group: &str) {
+        bare_group::open(self.0.path(), group);
         let mut cmd = self.command();
         cmd.env("CODEX_THREAD_ID", session).args([
             "--cli-version",
@@ -260,6 +264,7 @@ impl Home {
     }
 
     fn join(&self, session: &str, seat: &str, group: &str) {
+        bare_group::open(&self.dir(), group);
         let out = self.run(session, &["mail", "join", seat, "--group", group]);
         assert!(out.status.success(), "{out:?}");
     }
@@ -2051,6 +2056,9 @@ fn v2_home_hooks_deliver_by_indexed_route_and_never_deliver_when_stale_or_ambigu
 
     let root = TempRoot::new("FORMATION").unwrap();
     let home = root.path().join("formation-home");
+    for group in ["g-23", "g-24"] {
+        bare_group::open(&home, group);
+    }
 
     let run_cli = |session: Option<&str>, args: &[&str], stdin_bytes: &[u8]| {
         let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));

@@ -9,6 +9,8 @@
     reason = "a test sets up fixture files and runs the built binary; production code may not"
 )]
 
+#[path = "support/bare_group.rs"]
+mod bare_group;
 #[path = "support/evidence.rs"]
 mod evidence;
 mod support;
@@ -268,6 +270,7 @@ fn duty_show_output() {
 fn group_join_output() {
     let root = TempRoot::new("FORMATION").unwrap();
     let home = root.home().join(".formation");
+    bare_group::open(&home, "g-23");
     let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
     command
         .env("CODEX_THREAD_ID", "golden-group-join-sess")

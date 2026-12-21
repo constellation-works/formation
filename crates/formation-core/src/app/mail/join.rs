@@ -1,10 +1,6 @@
 mod claim;
 
-use cw_base::Kind;
-use formation_store::contract::{
-    GROUP_FORMAT_VERSION, GroupIdentityRequest, GroupSeatState, OpenGroup, OpeningAttempt,
-    SeatStart, SeatStartState,
-};
+use formation_store::contract::{GroupSeatState, SeatStart, SeatStartState};
 use formation_store::{GroupId, GroupTx, HomeStore};
 use std::path::Path;
 
@@ -63,40 +59,18 @@ pub(super) fn run(
 
 /// V2 database-only join in `formation.sqlite3`.
 ///
-/// Opens the group if absent and atomically binds the seat, occupant generation, indexed host
-/// session route and seat history inside one SQLite write transaction. Creates no per-seat folder,
-/// session pointer file or lock file.
+/// Atomically binds the seat, occupant generation, indexed host session route and seat history
+/// inside one SQLite write transaction. An absent group is refused: only `group add` opens one,
+/// with its plan and pinned duties. Creates no per-seat folder, session pointer file or lock file.
 pub(super) fn run_home(
     home: &HomeStore,
     group: &GroupId,
     session: Option<&SessionId>,
     name: String,
-    actor: Option<&str>,
     now: i64,
 ) -> Result<Outcome, Error> {
     super::rule::unreserved_group(&name)?;
-    let attempt = OpeningAttempt::try_new(format!("mail-join-{group}")).map_err(|_| {
-        Error::new(
-            Kind::Internal,
-            "invalid_opening_attempt",
-            std::io::Error::other("could not construct opening attempt for group join"),
-        )
-    })?;
     let bound = home.write(|tx| {
-        if tx.groups().get(group)?.is_none() {
-            let affected = [name.clone()];
-            let _ = tx.groups().open(&OpenGroup {
-                format_version: GROUP_FORMAT_VERSION,
-                opening_attempt: &attempt,
-                identity: GroupIdentityRequest::Local(Some(group)),
-                title: None,
-                actor,
-                reason: "mail join",
-                at: now,
-                affected_ids: &affected,
-                evidence_refs: &[],
-            })?;
-        }
         let scoped = tx.group(group)?;
         guard_host_start(&scoped, &name, session)?;
         scoped.seats().bind_at(&name, session, now)

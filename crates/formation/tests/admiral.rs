@@ -207,7 +207,7 @@ fn a_terminal_join_defaults_to_the_sole_active_room_and_names_the_selector_when_
     let none = home.terminal_cmd(None, &["--cli-version", "2", "mail", "join", "worker"]);
     terminal_readable_refused(
         &none,
-        "group required: no group is active; pass --group <group-id> to create one",
+        "group required: no group is active; open one with `formation --cli-version 2 group add`",
     );
 
     // Naming the room creates it.
