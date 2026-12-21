@@ -132,46 +132,6 @@ impl GroupSeatsRead<'_> {
             .map_err(error::sql)
     }
 
-    /// Look up the full active seat binding for `session` inside this group.
-    pub fn binding_by_session(&self, session: &SessionId) -> Result<Option<GroupSeatState>, Error> {
-        if !self.available {
-            return Ok(None);
-        }
-        let raw = if self.has_session_routing {
-            self.conn
-                .query_row(
-                    "SELECT s.group_id, s.name, s.generation, s.session_id, s.seen,
-                            s.hook_provider, s.hook_busy, s.wake_requested, s.retired_at
-                       FROM group_session_route AS r
-                       JOIN group_seat AS s
-                         ON s.group_id = r.group_id AND s.name = r.seat
-                      WHERE r.group_id = ?1
-                        AND r.session_id = ?2
-                        AND r.generation = s.generation
-                        AND s.session_id = r.session_id
-                        AND s.retired_at IS NULL",
-                    params![self.group_id.as_str(), session.as_str()],
-                    decode_raw_seat,
-                )
-                .optional()
-                .map_err(error::sql)?
-        } else {
-            let query = format!(
-                "SELECT {SEAT_COLUMNS} FROM group_seat
-                  WHERE group_id = ?1 AND session_id = ?2 AND retired_at IS NULL"
-            );
-            self.conn
-                .query_row(
-                    &query,
-                    params![self.group_id.as_str(), session.as_str()],
-                    decode_raw_seat,
-                )
-                .optional()
-                .map_err(error::sql)?
-        };
-        raw.map(validate_raw_seat).transpose()
-    }
-
     /// Read the immutable occupant-generation history for `name` in ascending generation order.
     pub fn history(&self, name: &str) -> Result<Vec<SeatHistoryEntry>, Error> {
         if !self.has_session_routing {
