@@ -37,13 +37,14 @@ output/
 
 ### Command handlers and host adapters
 
-`command/` defines the `Command` enum, `dispatch` routing, fourteen subcommand modules (with `rank` and `unit` definitions routed through `command/roster/`) and the shared host adapters under `command/common/`.
+`command/` defines the `Command` enum, `dispatch` routing, sixteen subcommand variants (`group`, `rank` and `unit` routed through `command/roster/`) and the shared host adapters under `command/common/`.
 
 | Subcommand | Role |
 | --- | --- |
 | `card` | File and read **seat cards** (structured per-seat summaries) |
 | `duty` | Validate and read the Formation home's duty file by scope and phase (`check`, `list`, `show`), inspect group assignments (`--assigned`) and record evidence (`report`, `verify`, `block`, `waive`, `handoff`) |
 | `grant` | Add, withhold, revoke, list and check **grants** (permissions delegated by the operator) |
+| `group` | Open, read, change and staff **groups** and read historical shifts |
 | `hook` | Deliver unread mail through client **hooks** (Claude Code, Codex or Antigravity callbacks) |
 | `house` | Validate and load the house catalog of grants, classes, subjects and rules |
 | `init` | Install the embedded Formation skill and provider hooks |
@@ -62,7 +63,8 @@ Shared host adapters in `command/common/`:
 | Adapter | Role |
 | --- | --- |
 | `codex_wake.rs` | Queues the fixed wake line for an idle Codex session using an allowlisted child environment |
-| `probe.rs` | Supervises every child process (watch probes, Codex wake, Scribe lookup, release updates) with timeouts, output caps and signal handling |
+| `host.rs` | Runs host adapter requests (planned seat starts and the close fence) through the supervised subprocess boundary with a cleared environment |
+| `probe.rs` | Supervises every child process (watch probes, Codex wake, Scribe lookup, host adapter requests, release updates) with timeouts, output caps and signal handling |
 | `stdin.rs` | Reads bounded standard input for commands that accept a document |
 
 ### Output rendering
