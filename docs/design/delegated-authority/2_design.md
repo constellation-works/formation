@@ -48,6 +48,8 @@ The catalog names the rows of today's authority table so that a grant can point 
 
 ### Grants
 
+Commands in this document are version 2 and leave out `--cli-version 2`. A joined session needs no `--group`.
+
 ```sh
 formation grant add --to colonel --class direction --workspace all \
     --limit "a setting inside one workspace that a later change can undo" \
@@ -63,12 +65,12 @@ formation grant check --seat <seat> --class <class> [--workspace <workspace>]
 | `--to` | A rank or one seat. Any rank can hold a grant, the major included |
 | `--class`, `--workspace` | What it covers. `all` (exact case) means every workspace in the group; any other name must be a workspace some seat is assigned through `workspace` or `workspaces` |
 | `--limit` | A condition in words. The holder judges whether a request meets it, and the settlement shows the limit beside the choice |
-| `--for` | `day` ends with the group: once `formation roster close` closes it, the day grant stops authorizing, so `grant check` answers `not_authorized`; `add`, `withhold` and `revoke` refuse with `group_state`, and so do the request writes (`request open`, `advise`, `settle`, `pass`, `reopen`). Persistent delegation is unavailable. |
+| `--for` | `day` ends with the group. Once `formation group close` has closed it, the grant authorizes nothing: `grant check` answers `not_authorized`, and every grant and request write is refused with `group_state`. Suspending a group does not end its grants. Persistent delegation is unavailable. |
 | `--source` | Where the general said it. The words themselves stay in the private store or the house file, never in this skill |
 
 - **`withhold` narrows a default.** It is how a direction that takes a default away is recorded, such as one that leaves landing in a workspace to the general for a day: the same record as a grant, with the opposite effect.
 - **Who enters a grant.** The general from a terminal, or the seat in whose chat he said it. A grant entered by the seat that gains from it is marked `self-entered` in every list.
-- **Who revokes a grant or loads the house file.** The general from a terminal, or the colonel. Any other seat is refused and nothing changes.
+- **Who revokes a grant or loads the house file.** The general from a terminal, or the opening colonel. Any other seat is refused with `opening_colonel_required` and nothing changes.
 - **A change is mailed.** `add`, `withhold` and `revoke` send one envelope to each joined seat whose reach changed, so no seat learns of it from a relay.
 - **Grant writes need a known workspace.** `grant add` and `grant withhold` spell-check the workspace as `invalid_workspace`, then require `all` (exact case, the default when omitted) or a workspace some seat in the applied roster is assigned. Anything else is refused with `unknown_workspace`, the same rule and code as `request open`, and stores and mails nothing: a typo or an `ALL` case slip cannot look like a successful delegation. The `grant list` view filter below stays spelling-only and still accepts an unstaffed workspace.
 - **House files can restrict authority.** Load a version 1, 2 or 3 catalog with `formation house load`. No catalog can extend authority. A group grant ends with that group, and a closed group accepts no grant or request write: its pending requests stay open in its record and `request carry` moves them to the next group.
@@ -147,12 +149,20 @@ formation request show <request>
 | --- | --- | --- |
 | `open` | Stores the request (with every `--binds <workspace>`, defaulting to the target workspace) and mails its holder, as the [routing table](#request-routing-table) shows. `--settle <option>` opens and settles in one step, for a seat using a grant on its own question. `--after <request>` opens it as a follow-up to the ruling that stands on its record | No roster, unknown class, unknown workspace (`unknown_workspace`), a standing ruling on the record that `--after` does not name (`ruling_exists`), `--after` with no standing ruling (`invalid_after`), or a routing refusal (`colonel_required`, `colonel_ambiguous`, `request_parent_not_colonel`, `request_parent_required`) |
 | `advise` | Appends the recommendation to the record. While the request is open with a non-general holder, Formation mails that holder; it leaves the request's state and holder unchanged. No holder notice is sent for a settled or general-held request | — |
-| `settle` | Records the choice and the grant that covers it (with several bound workspaces, the winning entry for each, sorted by workspace, as `settlement.workspaces`; a null `grant_id` is a catalog default, and the settlement's own `grant_id` is the lowest of them), and mails each joined seat among the asker, the lieutenant of every bound workspace and the colonel once each (with the request id on the envelope; unjoined seats are skipped) | No entry covers this seat, class and every bound workspace. The refusal names who holds the class. A binding of `all` is refused as `room_wide_binding` |
+| `settle` | Records the choice and the grant that covers it (with several bound workspaces, the winning entry for each, sorted by workspace, as `settlement.workspaces`; a null `grant_id` is a catalog default, and the settlement's own `grant_id` is the lowest of them), and mails each joined seat it [reaches](#who-hears-a-settlement) once, with the request id on the envelope | No entry covers this seat, class and every bound workspace. The refusal names who holds the class. A binding of `all` is refused as `room_wide_binding` |
 | `pass` | Moves the request to its next holder, as the [routing table](#request-routing-table) shows | The caller does not hold it, or the table shows a refusal (request and mail unchanged) |
-| `settle --general` | Records the general's answer with where he gave it, and mails the same recipients once each. Run by him, or by the seat he told | — |
+| `settle --general` | Records the general's answer with where he gave it, and mails the [same seats](#who-hears-a-settlement). Run by him, or by the seat he told | — |
 | `reopen` | Marks a settlement overturned and returns the request to the general. It always mails the general, and mails each joined seat among the asker and the settling seat, other than the general, once each | The caller is a seat acting without `--general` |
 
 The `all` refusal also applies to defaulted and older stored bindings, including records without a binding list whose target is `all`. They remain readable and the general can settle them; alternatively open a new request with concrete bound workspaces. Existing settlements remain unchanged. This avoids treating a group-wide grant as proof that narrower workspace withholds or limits were checked.
+
+#### Who hears a settlement
+
+A settlement is mailed to the asker, the lieutenant of every bound workspace, any company
+captain those lieutenants report to now, and the colonel. Each joined seat gets it once,
+and unjoined seats are skipped. This is the same for the general's answer. Hearing a
+settlement gives no part in it: the holder is the seat the request was routed to, and
+only a grant or default for the class allows a seat to decide.
 
 **Opening reads the rulings first.** In the same write transaction as the insert, `open` looks for requests on the same `--record` that are settled now. A settlement a `reopen` withdrew is not one, so that request does not block. The refusal comes before routing: it stores nothing, mails nobody and leaves the routing table unchanged. It prints the newest standing ruling, by settlement time, and `--after` must name that request; any other value is refused with `ruling_exists` again. With no standing ruling, `--after` has nothing to name and is refused as `invalid_after`. `--settle` does not skip the check. The stored request gains no field: the audit event of an open records the request `--after` named as a request id, set only once the check has matched it, and a refused open leaves the value redacted (STD-05 §R13). Audit rows from earlier builds read as before. The check matches the record text only, so a ruling filed under another record, or given in chat and not yet recorded, is not seen.
 
@@ -249,7 +259,7 @@ A grant suits a class whose decisions a later change can reverse, because the lo
 ### Compatibility
 
 - A group with no applied roster refuses `grant` and `request` with `no_roster`. Mail, watches and hooks are unchanged.
-- The new tables are added by append-only schema steps, and an older group file upgrades in place.
+- The new tables are added by append-only schema steps, and an older store upgrades in place.
 
 ### Passed over
 

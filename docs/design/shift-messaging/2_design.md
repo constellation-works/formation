@@ -29,12 +29,13 @@ An offline roster checker, a leased watch reader, and a local SQLite inbox with 
 
 ### Mailbox
 
-A seat needs a mailbox when one of its edges has no native channel. The app's session messages and the Codex collaboration tools stay in use where they exist, because they already wake the receiver and stamp the sender.
+A seat needs a mailbox when one of its edges has no native channel. The host's own chat messages stay in use between two seats on one provider where they are allowed, because they already wake the receiver and stamp the sender. Codex collaboration tools reach only a session's own children, which are helpers and not seats.
 
 | Edge | Channel |
 | --- | --- |
 | Claude colonel to Claude lieutenant | Session message, as today |
-| Codex lieutenant to its Codex sergeant | Collaboration tools, as today |
+| Codex lieutenant to its Codex sergeant, each in its own desktop chat | The host's chat messages where they are allowed, otherwise mail |
+| Any seat to its private helpers | The host's own subagent tools. A helper has no seat or mailbox |
 | Claude colonel to Codex lieutenant, and back | Mail |
 | A script or a watch to a lieutenant, on either provider | Mail |
 | An Antigravity roster seat to any joined mail seat | Mail, delivered by its hooks on a turn; the roster itself grants no route ([Antigravity](#antigravity)) |
@@ -138,7 +139,7 @@ The binary runs probes without a model. New sources use new scripts. A caller th
 | First build | Proposal | Why |
 | --- | --- | --- |
 | A seat is proven by a key file, named on every call | A seat is a name, found from the session id | The group serves sessions under one OS account, and any of them can read the keys. The key only prevents a slip, and the session id prevents the same slip with no file to pass |
-| `send` refuses a recipient not seen for 90 seconds | `send` stores it, and the reply says whether a hold is waiting on that mailbox | A lieutenant between two turns is the usual case, and its mail must wait for it |
+| `send` refuses a recipient not seen for 90 seconds | `send` stores it. The reply's receipt proves storage, and `held` only says the seat was seen in the last 90 seconds. `mail sent` shows later whether a hook delivered it | A lieutenant between two turns is the usual case, and its mail must wait for it |
 | A sentry child waits on the inbox for its parent | Claude Stop waits in the background. Formation queues a wake for an idle Codex seat | The local sentry trial found that an idle Codex parent started no turn on its child's report |
 | An envelope has no time | An envelope carries when it was sent | Mail can wait for hours, and its reader needs its age |
 
