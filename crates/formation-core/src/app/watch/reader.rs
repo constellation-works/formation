@@ -90,11 +90,7 @@ impl<'a> App for ReaderApp<'a> {
             reader.read_set(scope)
         });
         // Release only after cancelling and reaping the probes from this invocation.
-        let leave = if room.closed_group()? {
-            Ok(())
-        } else {
-            room.write(|tx| tx.leave(id, clock().unix_timestamp()))
-        };
+        let leave = room.write_unless_closed_group(|tx| tx.leave(id, clock().unix_timestamp()));
         result?;
         leave?;
         Ok(Outcome {
@@ -139,8 +135,9 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    fn commit(&self, watch: &WatchEntry, verdict: &ProbeVerdict) -> Result<(), Error> {
-        let inserted = self.room.write(|tx| {
+    /// Record one completed probe and mail what is new. `false` means the group has closed.
+    fn commit(&self, watch: &WatchEntry, verdict: &ProbeVerdict) -> Result<bool, Error> {
+        let written = self.room.write_unless_closed_group(|tx| {
             let now = (self.ctx.clock)().unix_timestamp();
             if !tx.holds_lease(self.id, now)? {
                 return Ok(false);
@@ -163,10 +160,13 @@ impl<'a> Reader<'a> {
             }
             Ok(false)
         })?;
+        let Some(inserted) = written else {
+            return Ok(false);
+        };
         if inserted {
             crate::app::wake::after_commit(self.ctx, &watch.recipient, self.queue);
         }
-        Ok(())
+        Ok(true)
     }
 
     fn read_set<'scope>(&mut self, scope: &'scope Scope<'scope, 'a>) -> Result<(), Error> {
@@ -264,20 +264,17 @@ impl<'a> Reader<'a> {
         if !beat_due && matches!(self.role, WatchRole::Reader) {
             return Ok(true);
         }
-        // Closing a group stops its reader and then refuses every write, including this beat.
-        if self.room.closed_group().map_err(store_err)? {
-            return Ok(false);
-        }
+        // A closed group takes no beat: closing it ends this reader.
         let role = self
             .room
-            .write(|tx| {
+            .write_unless_closed_group(|tx| {
                 tx.ensure_current(&self.occupant)?;
                 let now = (self.ctx.clock)().unix_timestamp();
                 let renewal = beat_due.then_some(now + LEASE_SECONDS);
                 tx.pulse(self.id, now, renewal)
             })
             .map_err(store_err)?;
-        let Some(role) = role else {
+        let Some(role) = role.flatten() else {
             return Ok(false);
         };
         self.role = role;
@@ -307,11 +304,15 @@ impl<'a> Reader<'a> {
             if self.runner.stopped() {
                 return Ok(true);
             }
-            if let Err(error) = self.commit(&watch, &verdict).map_err(store_err) {
-                if matches!(error, StorePassError::Io(_)) {
-                    self.pending.push_front((watch, verdict));
+            match self.commit(&watch, &verdict).map_err(store_err) {
+                Ok(true) => {}
+                Ok(false) => return Ok(false),
+                Err(error) => {
+                    if matches!(error, StorePassError::Io(_)) {
+                        self.pending.push_front((watch, verdict));
+                    }
+                    return Err(error);
                 }
-                return Err(error);
             }
             // A batch can contain multiple bounded queue calls. Keep the lease
             // renewed between them.

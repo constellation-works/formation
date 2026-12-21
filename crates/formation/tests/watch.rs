@@ -2624,3 +2624,59 @@ fn closing_a_group_ends_its_reader_and_refuses_new_watches() {
     );
     assert!(!out.status.success(), "{out:?}");
 }
+
+#[cfg(unix)]
+#[test]
+fn closing_a_group_while_a_probe_is_in_flight_ends_the_reader_cleanly() {
+    use formation_store::contract::{CloseGroup, GroupCloseKind};
+    use formation_store::{GroupId, HomeStore};
+
+    let home = Groups::new(&["g-1"]);
+    home.join("lt-1", "orbit-lt", "g-1");
+    let started = home.0.path().join("probe-started");
+    let release = home.0.path().join("probe-release");
+    // The probe reports its item only after the group has closed. The wait is bounded.
+    let probe = format!(
+        "touch '{}'; n=0; while [ ! -f '{}' ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done; \
+         printf 'fp\\tafter close\\n'",
+        started.display(),
+        release.display()
+    );
+    home.ok("lt-1", &["watch", "add", "ci", "--", &probe]);
+    let mut reader = home.reader("lt-1");
+    reader.until(Duration::from_secs(10), || started.exists().then_some(()));
+
+    let id = GroupId::try_new("g-1").unwrap();
+    let store = HomeStore::open(&home.dir()).unwrap();
+    store
+        .write(|tx| {
+            let revision = tx.groups().get(&id)?.unwrap().revision;
+            tx.groups().close(
+                &id,
+                &CloseGroup {
+                    expected_revision: revision,
+                    kind: GroupCloseKind::Verified,
+                    actor: Some("orbit-lt"),
+                    reason: "done",
+                    at: 1_700_000_000,
+                    affected_ids: &[],
+                    evidence_refs: &[],
+                    successors: &[],
+                },
+            )
+        })
+        .unwrap();
+    std::fs::write(&release, "").unwrap();
+
+    let ended = reader.wait_within(Duration::from_secs(30));
+    assert_eq!(ended.status.code(), Some(0), "{ended:?}");
+    let report: Value = serde_json::from_slice(&ended.stdout).unwrap();
+    assert_eq!(report["state"], "exited", "{report}");
+    // The completed probe neither recorded its read nor mailed the seat.
+    let snapshot = store.read().unwrap();
+    let group = snapshot.group(&id).unwrap();
+    let watches = group.watch().list().unwrap();
+    assert!(watches[0].last_read.is_none(), "a closed group was written");
+    let mail = group.messages().unread("orbit-lt").unwrap();
+    assert!(mail.is_empty(), "mail was delivered after the close");
+}
