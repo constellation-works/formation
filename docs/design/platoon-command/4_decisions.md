@@ -158,7 +158,10 @@ request fails with `assignment_changed` and creates no binding.
 Reconcile a `starting` seat by its token, and a hand-joined seat by its
 session ID, before launching; an unrecognized hand-joined session reports
 `outcome: failed` (`reason: unverified_session`) and persists a `failed` start
-while the separate staffing view stays `joined`. A missing adapter on a
+while the separate staffing view stays `joined`. An interrupted hand-joined
+check leaves the seat `starting` without replacement intent: when the host
+reports no session for its token, check the joined session ID again and launch
+nothing. A missing adapter on a
 planned (non-`starting`) seat leaves a pending manual start, whereas a
 missing adapter while a `starting` request is pending leaves the seat
 `uncertain` (`reason: host_adapter_missing`) with its pending token intact
