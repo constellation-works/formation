@@ -61,7 +61,7 @@ sha256_file() {
 	printf '%s\n' "${result%% *}"
 }
 
-if ! command -v python3 >/dev/null 2>&1; then
+if [ "$sign" = false ] && ! command -v python3 >/dev/null 2>&1; then
 	printf 'error: python3 is required to parse release metadata and notes\n' >&2
 	exit 1
 fi
@@ -69,8 +69,9 @@ fi
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/formation-publish-release.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 
+# Signing covers the assets only, so just the publish step reads the release notes.
 notes_file="$scratch/release-notes.md"
-python3 -I - "$changelog" "$version" "$notes_file" <<'PY'
+[ "$sign" = true ] || python3 -I - "$changelog" "$version" "$notes_file" <<'PY'
 import re
 import sys
 

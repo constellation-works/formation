@@ -361,6 +361,13 @@ for job in ("build", "publish", "smoke-published"):
             re.fullmatch(r"\s+persist-credentials:\s*false\s*", line) for line in step
         ):
             sys.exit(f"{job} checkout must set persist-credentials: false")
+with open(os.path.join(repo_root, ".github", "workflows", "ci.yml"), encoding="utf-8") as ci_file:
+    ci_steps = re.split(r"^      - ", ci_file.read(), flags=re.M)[1:]
+ci_checkouts = [step for step in ci_steps if "uses: actions/checkout@" in step]
+if not ci_checkouts or any(
+    not re.search(r"^[^#\n]*\bpersist-credentials:\s*false\b", step, re.M) for step in ci_checkouts
+):
+    sys.exit("every ci.yml checkout must set persist-credentials: false")
 assert (
     publish_job.index(secret)
     < publish_job.index("scripts/publish-release.sh --sign ")
@@ -743,6 +750,41 @@ try:
     res = run_release(bin_dir, s_sign, "v0.5.0", dist_s, chg_s, inst_s)
     assert res.returncode != 0 and "invalid release checksum signature" in res.stderr
     assert read_calls(s_sign) == [], "invalid signed assets must fail before GitHub calls"
+
+    # Signing keeps the key out of every program it starts, and starts no notes parser. Each
+    # shim records its own name and any sight of the key, then runs the real program.
+    c_env = os.path.join(scratch, "pub-env")
+    dist_e, chg_e, inst_e = make_candidate(c_env)
+    shims = os.path.join(c_env, "shims")
+    key_line = signing_key.splitlines()[1]
+    started, seen = os.path.join(c_env, "started"), os.path.join(c_env, "seen")
+    for name in ("cat", "cp", "grep", "mktemp", "openssl", "python3", "rm", "sha256sum", "shasum", "tr"):
+        real = shutil.which(name)
+        if real is None:
+            continue
+        shim = os.path.join(shims, name)
+        write_file(
+            shim,
+            f"""#!{sys.executable} -I
+import os, sys
+with open({started!r}, "a") as log:
+    log.write({name!r} + "\\n")
+if any({key_line!r} in value for value in [*os.environ.values(), *sys.argv]):
+    with open({seen!r}, "a") as log:
+        log.write({name!r} + "\\n")
+os.execv({real!r}, [{name!r}, *sys.argv[1:]])
+""",
+        )
+        os.chmod(shim, 0o755)
+    res = run_release(shims, c_env, "v0.5.0", dist_e, chg_e, inst_e, sign=True, key=signing_key)
+    assert res.returncode == 0, res.stderr
+    with open(started, encoding="utf-8") as log:
+        programs = set(log.read().split())
+    assert {"grep", "mktemp", "openssl", "tr"} <= programs, f"shims did not run: {programs}"
+    assert "python3" not in programs, "signing must not parse the changelog"
+    if os.path.exists(seen):
+        with open(seen, encoding="utf-8") as log:
+            sys.exit(f"signing passed the key to a child process: {log.read().split()}")
 
     print("publish-release.sh signing, asset verification & retry safety passed")
 
