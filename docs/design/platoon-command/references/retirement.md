@@ -103,8 +103,11 @@ terminal for that. Neither changes the source.
 | `--as admiral` | Remove | The operator's terminal needs no seat name |
 | `chief`, `advisor`, `aide`, `sentry` and `specialist` as a rank to grant to | Remove | `colonel`, `major`, `captain`, `lieutenant`, `sergeant`. Version 2 refuses the old names already |
 
-A removed command, argument or value fails with exit 2, names its replacement
-and writes nothing. Legacy groups keep their original rank names when read.
+A removed command, argument or value fails as any unknown one does, with exit 2 and
+nothing written. It gets no error of its own, no alias and no hidden form. The "Use
+instead" columns here are the source for the table in the changelog, which must cover
+every removed form. Settings that would otherwise be ignored in silence are different:
+see [Settings and files](#settings-and-files). Legacy groups keep their original rank names when read.
 
 STD-01 §R35 asks for one release that warns before a removal. This removal skips
 it, under a [recorded deviation](../4_decisions.md#legacy-commands-are-removed-at-once-deviating-from-std-017-r35).

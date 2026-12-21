@@ -244,15 +244,17 @@ write to.
 
 Remove the commands, arguments and settings in the
 [retirement list](references/retirement.md) in one release, with no warning
-release first. Each removed form is refused with exit 2, names its replacement
-and writes nothing. Closed legacy groups stay readable. The operator approved
-this on 2026-12-21.
+release first. A removed command, argument or value fails as an unknown one, with
+exit 2 and nothing written. Two old settings, `FORMATION_ROOM` and
+`holder = "admiral"`, still get a message, because an ignored setting gives none.
+Closed legacy groups stay readable. The operator approved this on 2026-12-21.
 
 ### Consequences
 
 - Cost: people who install from npm get no advance notice. The release notes
   must carry a complete table from each removed form to its replacement.
-- A script that uses a removed form fails at once and says what to use.
+- A script that uses a removed form fails at once. Its owner has to look up the
+  replacement in the changelog.
 - `--cli-version` goes too, with no hidden or ignored form. The operator decided on
   2026-12-21 that Formation has one command line and no version switch.
 - Cost: a session still working from the old skill text gets a usage error for the
