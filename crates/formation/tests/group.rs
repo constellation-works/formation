@@ -39,8 +39,9 @@ const LIEUTENANT: &str = "orbit-lt-session";
 /// `<seat>.fail` makes one start exit non-zero before any session exists, `<seat>.kill` records
 /// the session and then kills Formation mid-launch, `<seat>.hook` runs one shell snippet inside
 /// the in-flight start request before replying, `<seat>.status-hook` runs one shell snippet
-/// inside a status query before replying, `<seat>.rename-hook` runs one shell snippet inside a
-/// rename before replying, `<seat>.headless` reports a headless session and
+/// inside a status query before replying, `<seat>.status-kill` kills Formation inside a status
+/// query, `<seat>.rename-hook` runs one shell snippet inside a rename before replying,
+/// `<seat>.headless` reports a headless session and
 /// `<provider>.rename-unsupported` refuses renames.
 const FAKE_HOST: &str = r#"#!/bin/sh
 provider=${0##*/formation-host-}
@@ -94,6 +95,11 @@ start)
   printf '%s\n' "$reply"
   ;;
 status)
+  if [ -f "$dir/$seat.status-kill" ]; then
+    rm -f "$dir/$seat.status-kill"
+    kill -9 "$PPID"
+    exit 0
+  fi
   if [ -f "$dir/$seat.status-hook" ]; then
     hook="$dir/$seat.status-hook"
     mv "$hook" "$hook.ran"
@@ -3045,6 +3051,72 @@ fn joined_seat_reconciliation_accepts_its_current_session() {
     assert_eq!(reconciled["generation"], 1);
     assert_eq!(reconciled["start"], "online");
     assert!(home.requests("start", "orbit-lt").is_empty());
+}
+
+#[test]
+fn an_interrupted_check_of_a_hand_joined_seat_never_starts_a_second_session() {
+    for recognized in [true, false] {
+        let home = Home::new();
+        home.open_staffed();
+        home.join("orbit-lt", "hand-joined");
+        if recognized {
+            // The host knows this session by its ID only: it started nothing under any token.
+            std::fs::write(
+                home.fake_dir().join("sessions/hand-joined"),
+                r#"{"session_id":"hand-joined","provider":"codex","model":"sol","effort":"high"}"#,
+            )
+            .unwrap();
+        }
+        // Formation dies inside the status check, before it can record the reply.
+        home.steer("orbit-lt.status-kill", "");
+        let out = home.run(
+            &["group", "start", "g-23", "--seat", "orbit-lt", "--json"],
+            b"",
+        );
+        assert!(!out.status.success(), "{out:?}");
+        let starts = stored_starts(&home.path());
+        assert_eq!(
+            stored_start(&starts, "orbit-lt").state,
+            SeatStartState::Starting
+        );
+
+        let retried = home.start_as(None, &["--seat", "orbit-lt"]);
+        let entry = pickup(&retried, "orbit-lt");
+        let (outcome, reason) = if recognized {
+            ("reconciled", Value::Null)
+        } else {
+            ("failed", json!("unverified_session"))
+        };
+        assert_eq!(entry["outcome"], outcome, "{entry}");
+        assert_eq!(entry["reason"], reason, "{entry}");
+        assert_eq!(entry["replaced_session"], Value::Null, "{entry}");
+        assert!(home.requests("start", "orbit-lt").is_empty());
+        let bound = HomeStore::open(&home.path())
+            .unwrap()
+            .read()
+            .unwrap()
+            .group(&GroupId::try_new("g-23").unwrap())
+            .unwrap()
+            .seats()
+            .get("orbit-lt")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            bound.session_id.as_ref().map(SessionId::as_str),
+            Some("hand-joined")
+        );
+        assert_eq!(bound.generation, 1);
+
+        // An authorized handoff still replaces the joined session.
+        let replaced = home.start_as(
+            None,
+            &["--seat", "orbit-lt", "--replace", "--generation", "1"],
+        );
+        let entry = pickup(&replaced, "orbit-lt");
+        assert_eq!(entry["outcome"], "launched", "{entry}");
+        assert_eq!(entry["replaced_session"], "hand-joined", "{entry}");
+        assert_eq!(entry["generation"], 2, "{entry}");
+    }
 }
 
 #[test]
