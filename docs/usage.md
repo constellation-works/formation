@@ -127,6 +127,9 @@ The report revision starts at zero before the first write. Use the latest displa
 to edit a draft. Repeat `--evidence-file PATH` to attach local files or
 `--evidence GROUP/ARTIFACT` to cite an existing artifact. Formation saves attachments
 with handoff visibility and returns their qualified references in the report.
+An attachment becomes ready only when the report that cites it is filed. A refused write can
+leave an unpublished (`pending` or `failed`) artifact entry, which repeating the write with the
+same file at the same group revision reuses.
 Repeat `--review UNIT=REVISION` for each platoon covered by the summary. A changed report requires
 another review. The write does not close the group or settle duties, grants, claims or requests.
 

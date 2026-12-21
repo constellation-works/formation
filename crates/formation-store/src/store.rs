@@ -468,6 +468,16 @@ impl HomeStore {
         artifact::save_with_revision(self, request, Some(revision))
     }
 
+    /// Write and verify evidence at `revision` without making it ready. Publish the returned
+    /// record with [`HomeTx::publish_staged_artifact`] in the transaction that cites it.
+    pub fn stage_artifact_at_revision(
+        &self,
+        request: &SaveArtifact<'_>,
+        revision: u64,
+    ) -> Result<ArtifactRecord, Error> {
+        artifact::stage(self, request, revision)
+    }
+
     /// Verify one persisted artifact's caller authorization, visibility, private permissions,
     /// regular-file status, byte size and SHA-256 digest.
     pub fn verify_artifact(

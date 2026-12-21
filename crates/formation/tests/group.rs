@@ -15,8 +15,9 @@ mod support;
 
 use cw_testkit::TempRoot;
 use formation_store::contract::{
-    ArtifactAuthorRequest, ArtifactOperationId, ArtifactSource, ArtifactVisibility, BeginSeatStart,
-    ConfirmSeatStart, GroupChangeKind, GroupPlanRecord, SaveArtifact, SeatStart, SeatStartState,
+    ArtifactAuthorRequest, ArtifactOperationId, ArtifactSource, ArtifactStatus, ArtifactVisibility,
+    BeginSeatStart, ConfirmSeatStart, GroupChangeKind, GroupPlanRecord, SaveArtifact, SeatStart,
+    SeatStartState,
 };
 use formation_store::{GroupId, HomeStore, SessionId};
 use serde_json::{Value, json};
@@ -6815,6 +6816,67 @@ fn fresh_groups_close_with_cli_evidence_and_preserve_the_archive() {
             );
         }
     }
+}
+
+#[test]
+fn refused_handoff_reports_publish_no_attachment_and_a_retry_reuses_it() {
+    let home = Home::new();
+    home.open("refused-report", PLAN);
+    home.join("0-colonel", OPENING);
+    home.join("orbit-lt", LIEUTENANT);
+    let attachment = home.root.path().join("results.txt");
+    std::fs::write(&attachment, b"Verified fixture evidence").unwrap();
+    let attachment = attachment.to_str().unwrap();
+    let missing = home.root.path().join("absent.txt");
+    let missing = missing.to_str().unwrap();
+    let store = HomeStore::open(&home.path()).unwrap();
+    let artifacts = || {
+        let group = GroupId::try_new("g-23").unwrap();
+        let snapshot = store.read().unwrap();
+        snapshot.group(&group).unwrap().artifacts().list().unwrap()
+    };
+    let report = [
+        "group",
+        "handoff",
+        "g-23",
+        "--unit",
+        "orbit",
+        "--write",
+        "--revision",
+        "0",
+        "--evidence-file",
+        attachment,
+        "--json",
+    ];
+
+    // Refusals known before storing leave nothing; later ones leave only an unpublished intent.
+    for (extra, body, stored) in [
+        (["--evidence", "g-23/a-999999"], "Results", 0),
+        (["--review", "orbit"], "Results", 0),
+        (["--evidence-file", attachment], "  \n", 1),
+        (["--evidence-file", missing], "Results", 1),
+        (["--review", "orbit=1"], "Results", 1),
+    ] {
+        let mut args = report.to_vec();
+        args.extend(extra);
+        let out = home.run_as(Some(LIEUTENANT), &args, body.as_bytes());
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        let rows = artifacts();
+        assert_eq!(rows.len(), stored, "{args:?}: {rows:?}");
+        assert!(
+            rows.iter().all(|row| row.status != ArtifactStatus::Ready),
+            "{args:?}: {rows:?}"
+        );
+    }
+
+    let filed = home.ok_as(Some(LIEUTENANT), &report, b"Results");
+    let rows = artifacts();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].status, ArtifactStatus::Ready);
+    assert_eq!(
+        filed["drafts"][0]["evidence"],
+        json!([{"group": "g-23", "artifact": rows[0].artifact_id.as_str()}])
+    );
 }
 
 #[test]

@@ -299,8 +299,10 @@ input at the same revision returns the original ID.
 Duty reports and duty handoffs may save an evidence file in their assigned group.
 Report writers may attach handoff-visible files with `group handoff --write --evidence-file`.
 The shared store checks the group revision and seat binding when recording the intent
-and when publishing it. The final close still validates stored bytes, current evidence,
-outstanding writers and the independently owned admission fence.
+and when publishing it. A report attachment stays pending until the transaction that files its
+report makes it ready, so a refused report publishes nothing; a retry reuses the unpublished
+intent with the same author, content and group revision. The final close still validates stored
+bytes, current evidence, outstanding writers and the independently owned admission fence.
 
 ### Example session
 
