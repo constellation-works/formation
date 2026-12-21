@@ -5,6 +5,8 @@
     reason = "a test sets up fixture files and runs the built binary; production code may not"
 )]
 
+#[path = "support/evidence.rs"]
+mod evidence;
 mod support;
 
 use cw_testkit::TempRoot;
@@ -580,8 +582,15 @@ fn assigned_duties_follow_the_pinned_file_and_the_actual_occupant() {
         "Keep evidence with the work."
     );
     std::fs::write(home.root.path().join("log.txt"), "proof").unwrap();
-    let saved = invoke("owner", &["artifact", "add", "./log.txt"], true);
-    let id = saved["artifact_id"].as_str().unwrap();
+    let saved = evidence::save(
+        &home.formation(),
+        "g-23",
+        "orbit-sgt-1",
+        Some("owner"),
+        &home.root.path().join("log.txt"),
+        None,
+    );
+    let id = saved.as_str();
     let act = |session: &str, verb: &str, phase: &str, extra: &[&str], ok: bool| {
         let mut args = vec![
             "duty",

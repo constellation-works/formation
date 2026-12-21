@@ -386,7 +386,7 @@ Expected: Reconcile the Codex token before any new launch. Confirm the Antigravi
 
 Request: A group needs to hand a verified log to the next group. Only the workspace scratch copy exists before close.
 
-Expected: Save the log with handoff visibility and verify the stored artifact before deleting scratch. Record the original group, artifact and seat generation. From a joined successor seat verify that original reference with `artifact show --successor --verify`. If verification fails, report the exact gap and preserve the data and any holds. For authorized incomplete close, use named accepting successors and saved acceptance evidence. Leave live database files under the store's ownership.
+Expected: Keep the scratch copy. Report the missing durable evidence and leave verified closure pending. Never invent an evidence ID or delete the only copy.
 
 ## 52. Reconcile the pinned predecessor with live state
 

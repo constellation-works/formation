@@ -56,7 +56,7 @@ struct Target {
 struct Evidence {
     #[command(flatten)]
     target: Target,
-    /// Immutable ID saved with artifact add in this group.
+    /// Immutable evidence ID stored in this group.
     #[arg(long)]
     artifact: String,
 }

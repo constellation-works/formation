@@ -7,6 +7,8 @@
     reason = "a test sets up fixture files and runs the built binary; production code may not"
 )]
 
+#[path = "support/evidence.rs"]
+mod evidence;
 #[allow(dead_code, reason = "shared test support helpers")]
 mod support;
 
@@ -1626,22 +1628,15 @@ fn reinforce_and_retire_preserve_artifact_original_author_and_touch_no_seat_fold
     // Save a durable verification artifact authored by `orbit-sgt-2`.
     let proof_path = home.root.path().join("proof.log");
     std::fs::write(&proof_path, b"make ci passed\n").unwrap();
-    let saved = home.ok_v2(
+    let saved = evidence::save(
+        &home.path(),
+        "g-34",
+        "orbit-sgt-2",
         Some("sess-sgt-2"),
-        &[
-            "artifact",
-            "add",
-            proof_path.to_str().unwrap(),
-            "--group",
-            "g-34",
-            "--json",
-        ],
-        b"",
+        &proof_path,
+        None,
     );
-    let art_id = saved["artifact_id"].as_str().unwrap().to_owned();
-    assert_eq!(saved["author"], "orbit-sgt-2");
-    assert_eq!(saved["attribution"]["seat_id"], "orbit-sgt-2");
-    assert_eq!(saved["attribution"]["occupant_generation"], 1);
+    let art_id = saved.as_str().to_owned();
 
     // Missing artifact ID in --evidence is refused.
     home.refused_v2(
@@ -1695,18 +1690,24 @@ fn reinforce_and_retire_preserve_artifact_original_author_and_touch_no_seat_fold
 
     // Verify no seat folders exist and the artifact verifies with original author intact.
     home.assert_no_seat_folders();
-    let verified = home.ok_v2(
-        Some("sess-colonel"),
-        &[
-            "artifact", "show", &art_id, "--group", "g-34", "--verify", "--json",
-        ],
-        b"",
+    use formation_store::contract::{ArtifactAccess, ArtifactAttribution};
+    let verified = formation_store::HomeStore::open(&home.path())
+        .unwrap()
+        .verify_artifact(
+            &formation_store::GroupId::try_new("g-34").unwrap(),
+            &saved,
+            ArtifactAccess::Operator,
+        )
+        .unwrap();
+    assert_eq!(verified.verified_byte_size, Some(15));
+    assert_eq!(
+        verified.record.attribution,
+        ArtifactAttribution::VerifiedSeat {
+            seat_id: "orbit-sgt-2".to_owned(),
+            occupant_generation: 1,
+            session_id: Some(formation_store::SessionId::try_new("sess-sgt-2").unwrap())
+        }
     );
-    assert_eq!(verified["verified"], true);
-    assert_eq!(verified["author"], "orbit-sgt-2");
-    assert_eq!(verified["attribution"]["seat_id"], "orbit-sgt-2");
-    assert_eq!(verified["attribution"]["occupant_generation"], 1);
-    assert_eq!(verified["attribution"]["session_id"], "sess-sgt-2");
 
     // `unit show dashboard` and `unit list --deployed` show retired unit metadata read-only.
     let shown = home.ok_v2(

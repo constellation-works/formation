@@ -102,9 +102,7 @@ fn root_help_template(command: &clap::Command) -> String {
         ("Setup and help", &["init", "update", "completions", "help"]),
         (
             "Shift",
-            &[
-                "group", "status", "roster", "unit", "rank", "duty", "artifact", "card",
-            ],
+            &["group", "status", "roster", "unit", "rank", "duty", "card"],
         ),
         ("Communication", &["mail", "watch", "hook"]),
         ("Authority", &["grant", "house", "rule", "request"]),

@@ -8,6 +8,8 @@
     reason = "a test sets up fixture files and runs the built binary; production code may not"
 )]
 
+#[path = "support/evidence.rs"]
+mod evidence;
 #[allow(dead_code, reason = "this crate uses the stdin helper")]
 mod support;
 
@@ -6639,24 +6641,21 @@ fn save_close_fixture(
 ) -> Value {
     let scratch = home.root.path().join(format!("{name}.json"));
     std::fs::write(&scratch, contents).unwrap();
-    let saved = home.ok_as(
+    let seat = match session {
+        OPENING => "0-colonel",
+        LIEUTENANT => "orbit-lt",
+        _ => panic!("unexpected fixture session"),
+    };
+    let id = evidence::save(
+        &home.path(),
+        "g-23",
+        seat,
         Some(session),
-        &[
-            "artifact",
-            "add",
-            scratch.to_str().unwrap(),
-            "--group",
-            "g-23",
-            "--revision",
-            &revision.to_string(),
-            "--operation-id",
-            name,
-            "--json",
-        ],
-        b"",
+        &scratch,
+        Some(revision),
     );
     std::fs::remove_file(scratch).unwrap();
-    saved
+    json!({"artifact_id":id.as_str(),"file_name":format!("{name}.json")})
 }
 
 #[test]
@@ -7281,21 +7280,15 @@ fn successor_opening_pins_source_and_exports_verified_evidence_within_scope() {
     home.join("orbit-lt", LIEUTENANT);
     let proof = home.root.path().join("successor-proof.log");
     std::fs::write(&proof, b"artifact body may not appear in an export").unwrap();
-    let published = home.ok_as(
+    let published = evidence::save(
+        &home.path(),
+        "g-23",
+        "orbit-lt",
         Some(LIEUTENANT),
-        &[
-            "artifact",
-            "add",
-            proof.to_str().unwrap(),
-            "--group",
-            "g-23",
-            "--visibility",
-            "handoff",
-            "--json",
-        ],
-        b"",
+        &proof,
+        None,
     );
-    let artifact = published["artifact_id"].as_str().unwrap();
+    let artifact = published.as_str();
     let evidence = format!("g-23/{artifact}");
     std::fs::remove_file(proof).unwrap();
     write_report(&home, "orbit", LIEUTENANT, "0", Some(&evidence));

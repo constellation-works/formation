@@ -272,7 +272,6 @@ Use full rank names in commands and short forms in seat IDs. For example,
 | `rank` | `list show` | Read duties and eligible commands for a rank |
 | `duty` | `check list show` | Validate and read duty.toml or inspect assigned duties |
 | `duty` | `report verify block waive handoff` | Record evidence against a seat's assigned duty within a group |
-| `artifact` | `add list show` | Preserve and verify evidence for later shifts |
 
 Group membership is derived from roster entries. A group update cannot bypass
 the seat lifecycle. Suspension blocks new assignments and preserves existing
@@ -445,11 +444,7 @@ a deleted log cannot support the next shift's verdict. Before reporting
 verification, a seat saves the required evidence and checks the stored copy.
 Keep disposable scratch and reproducible build output outside `artifacts/`.
 
-```sh
-formation artifact add ./verification.log --group g-23
-formation artifact list --group g-23
-formation artifact show "$artifact_id" --group g-23 --verify
-```
+The CLI no longer exposes standalone artifact commands. The store retains the following guarantees for evidence used by duties and handoffs.
 
 Copy a regular file into the originating group's private `artifacts/` tree.
 Use generated immutable IDs and safe names. Refuse traversal, symlinks, special
