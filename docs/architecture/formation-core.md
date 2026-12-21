@@ -15,7 +15,7 @@ updated_date: 2026-12-21
 
 `formation-core` owns Formation apps and their shared runtime and may import `formation-store`, `cw-base`, `time`, `tracing`, `serde`, `serde_json`, `sha2`, `thiserror` and `toml`.
 
-It implements every command workflow, pure subject rule, environment lookup and the shared runtime guard that records audit outcomes. See the [Formation overview](../design/0-formation/1_overview.md), [roster](../design/roster/1_overview.md), [admiral-seat](../design/admiral-seat/1_overview.md), [delegated-authority](../design/delegated-authority/1_overview.md), [rule-catalog](../design/rule-catalog/1_overview.md), [seat-card](../design/seat-card/1_overview.md), [shift-messaging](../design/shift-messaging/1_overview.md), [watch](../design/watch/1_overview.md) and [setup](../design/setup/1_overview.md) designs for intent.
+It implements every command workflow, pure subject rule, environment lookup and the shared runtime guard that records audit outcomes. See the [Formation overview](../design/platoon-command/1_overview.md), [roster](../design/_archived/roster/1_overview.md), [admiral-seat](../design/_archived/admiral-seat/1_overview.md), [delegated-authority](../design/delegated-authority/1_overview.md), [rule-catalog](../design/rule-catalog/1_overview.md), [seat-card](../design/_archived/seat-card/1_overview.md), [shift-messaging](../design/shift-messaging/1_overview.md), [watch](../design/watch/1_overview.md) and [setup](../design/setup/1_overview.md) designs for intent.
 
 ## Main modules
 

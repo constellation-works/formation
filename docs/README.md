@@ -56,4 +56,4 @@ Visit the [Formation project website](https://formation.constellation-works.com)
 ## For maintainers and agents
 
 - [Documentation index](INDEX.md): browse the generated catalogue of documents.
-- [Designs](design/FEATURES.md): browse the feature board and design records, including the [Formation overview](design/0-formation/1_overview.md).
+- [Designs](design/FEATURES.md): browse the feature board and design records, including the [Formation overview](design/platoon-command/1_overview.md).

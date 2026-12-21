@@ -2,18 +2,20 @@
 title: Formation — Mail log and status
 owner: claude
 created_date: 2026-11-27
-updated_date: 2026-11-29
+updated_date: 2026-12-21
 status: Accepted
 feature: mail-log
 doc_role: overview
-summary: The admiral reads every envelope in a room with one command, replies link into threads, and one status screen shows the room, his inbox and the latest mail.
+summary: The general reads every envelope in a group with one command, replies link into threads, and one status screen shows the group, his inbox and the latest mail.
 stage: building
-next: Verify the room status figures against mail, roster, request and watch commands.
+next: Verify the group status figures against mail, roster, request and watch commands.
 ---
 
 # Formation — Mail log and status
 
-The operator approved this design on 2026-11-27 ([Decided](2_design.md#decided)). It builds on the [admiral seat](../admiral-seat/1_overview.md), which makes a terminal call the admiral's. The [read-only status command](../../usage.md#room-status) is available.
+The operator approved this design on 2026-11-27 ([Decided](2_design.md#decided)). It builds on the rule that a call from the operator's own terminal is the general's ([how a shift works](../platoon-command/2_design.md#7-how-a-shift-works)). The [read-only status command](../../usage.md#room-status) is available.
+
+Sections that record observations, decisions, trials and builds keep the names of their time. The [names table](../platoon-command/1_overview.md#names-in-older-records) gives today's names.
 
 [Design](2_design.md) · [Decisions](4_decisions.md)
 
@@ -29,9 +31,9 @@ The operator cannot read what his seats said to each other without opening each 
 
 ## Goal
 
-- One command lists a room's mail, newest first, for the admiral.
+- One command lists a group's mail, newest first, for the general.
 - A reply is linked to what it answers, so a matter can be followed from its first message to its last.
-- One command prints the state of the current formation on one screen: the room, the seats, the admiral's inbox, the open requests and the latest mail.
+- One command prints the state of the current formation on one screen: the group, the seats, the general's inbox, the open requests and the latest mail.
 - Every view has a JSON form, so a pane or a window built later reads the same commands.
 
 Out of scope: a graphical view or a tmux layout (below), searching message text, and editing or deleting mail.

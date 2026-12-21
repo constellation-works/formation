@@ -99,7 +99,7 @@ A single fixed value can be wider than the terminal. Formation accepts 96-charac
 
 ### Decision
 
-Daniel approved a Formation exception to [STD-01@6 §R37](../../standards/STD-01-cli-surface/STD-01.md#tables). When a table with a known terminal width has only its leading fixed column left and that column alone is still too wide, the shared kit shortens it with one `…` to keep the row on one line. JSON and output without a known width keep the full value.
+The operator approved a Formation exception to [STD-01@6 §R37](../../standards/STD-01-cli-surface/STD-01.md#tables). When a table with a known terminal width has only its leading fixed column left and that column alone is still too wide, the shared kit shortens it with one `…` to keep the row on one line. JSON and output without a known width keep the full value.
 
 ### Consequences
 
@@ -110,7 +110,7 @@ Daniel approved a Formation exception to [STD-01@6 §R37](../../standards/STD-01
 
 **Recorded:** 2026-11-29 · approved, built
 
-Daniel approved a Formation exception to [STD-01@6 §R37](../../standards/STD-01-cli-surface/STD-01.md#tables): if the table still exceeds the known width after declared optional columns are dropped, the kit drops further rightmost columns and names all omissions on stderr. JSON retains all fields. At 80 columns, two valid 45-character seats cause `mail log` to omit TO and `mail log --threads` to omit SEATS and COUNT. An independent macOS release-binary check recorded widths 61 and 14 respectively and confirmed both complete names in JSON. Readers can use JSON or a wider terminal to recover omitted values.
+The operator approved a Formation exception to [STD-01@6 §R37](../../standards/STD-01-cli-surface/STD-01.md#tables): if the table still exceeds the known width after declared optional columns are dropped, the kit drops further rightmost columns and names all omissions on stderr. JSON retains all fields. At 80 columns, two valid 45-character seats cause `mail log` to omit TO and `mail log --threads` to omit SEATS and COUNT. An independent macOS release-binary check recorded widths 61 and 14 respectively and confirmed both complete names in JSON. Readers can use JSON or a wider terminal to recover omitted values.
 
 ## Piped status and the 120-column cut
 

@@ -6,7 +6,7 @@ updated_date: 2026-12-21
 status: Accepted
 feature: watch
 doc_role: design
-summary: The room watch set, leased reader and standbys, probe contract, notices and verification.
+summary: The group watch set, leased reader and standbys, probe contract, notices and verification.
 ---
 
 # Formation — Watch set design
@@ -17,21 +17,21 @@ summary: The room watch set, leased reader and standbys, probe contract, notices
 
 | Part | What it is |
 | --- | --- |
-| Watch set | The room's list of watches. Each is a name, a command, a recipient and an interval |
+| Watch set | The group's list of watches. Each is a name, a command, a recipient and an interval |
 | Reader | One process that runs whichever watches are due and mails what is new. A second one waits as standby |
 | List | One command that prints the set, each watch's last read and the reader's state |
 | Check | A dry run of a probe that hands nothing over |
 
-The admiral at a terminal may list and check watches, stop the reader, and remove a watch with an explicit `--to <seat>`. Add, pause, resume, run and wait require a joined seat; the admiral receives `seat_required`. Removing without `--to` also returns `seat_required`.
+The general at a terminal may list and check watches, stop the reader, and remove a watch with an explicit `--to <seat>`. Add, pause, resume, run and wait require a joined seat; the general receives `seat_required`. Removing without `--to` also returns `seat_required`.
 
 ### The watch set
 
-The set lives in the room's store beside the mailboxes. A watch is identified by its recipient and its name, so two captains can each have a `ci`.
+The set lives in the group's store beside the mailboxes. A watch is identified by its recipient and its name, so two lieutenants can each have a `ci`.
 
 | Field | Meaning |
 | --- | --- |
 | name | 1 to 32 lowercase letters, digits or hyphens, as today |
-| to | The joined seat that is mailed. Defaults to the seat that adds the watch. `admiral` is the exception: only a seat holding the chief's rank in the applied roster may add or replace a watch for the admiral — `no_roster` without an applied roster, and `admiral_via_chief` for any other joined seat once a roster is applied |
+| to | The joined seat that is mailed. Defaults to the seat that adds the watch. `general` is the exception: only a seat holding the colonel's rank in the applied roster may add or replace a watch for the general — `no_roster` without an applied roster, and `general_via_colonel` for any other joined seat once a roster is applied |
 | command | Run through `sh -c`, in the working directory the watch was added from |
 | every | Seconds between reads. Default 120, minimum 10 |
 | state | `on` or `paused` |
@@ -47,7 +47,7 @@ formation watch resume ci
 formation watch remove release --to <seat>
 ```
 
-`add` with a name that exists replaces that watch and keeps its remembered fingerprints. `remove` forgets them. A change takes effect at the reader's next pass, at most ten seconds later, and nothing restarts. Adding or replacing a watch for `admiral` requires the chief's rank in the applied roster, as the `to` row says; the admiral's terminal can still remove such a watch with an explicit `--to admiral`.
+`add` with a name that exists replaces that watch and keeps its remembered fingerprints. `remove` forgets them. A change takes effect at the reader's next pass, at most ten seconds later, and nothing restarts. Adding or replacing a watch for `general` requires the colonel's rank in the applied roster, as the `to` row says; the general's terminal can still remove such a watch with an explicit `--to general`.
 
 ### Version 2 groups
 
@@ -61,14 +61,14 @@ A session from another group, an unbound session and a replaced session are refu
 
 ### The reader
 
-`formation watch run` is the only process that executes probes for a room.
+`formation watch run` is the only process that executes probes for a group.
 
 - **It runs what is due.** Each pass it reads the set, runs every `on` watch whose interval has passed, and mails new items to that watch's recipient. Probes run side by side with the 60-second limit they have today.
 - **It holds a lease.** The reader records its seat, process id and a beat every 15 seconds. A second `formation watch run` finds a live lease and waits as a standby.
-- **A standby takes over.** When the beat is older than 45 seconds, a standby takes the lease in one transaction and reads on. The remembered fingerprints are in the room, so the change of reader sends nothing twice.
-- **It stops on purpose.** `formation watch stop` leaves a mark in the room. The reader and its standbys exit at their next beat, and `run` clears the mark.
+- **A standby takes over.** When the beat is older than 45 seconds, a standby takes the lease in one transaction and reads on. The remembered fingerprints are in the group, so the change of reader sends nothing twice.
+- **It stops on purpose.** `formation watch stop` leaves a mark in the group. The reader and its standbys exit at their next beat, and `run` clears the mark.
 
-Each captain starts `formation watch run` in the background at the start of a shift. The first one reads and the others stand by, so the set is read for as long as any one of them is alive.
+Each lieutenant starts `formation watch run` in the background at the start of a shift. The first one reads and the others stand by, so the set is read for as long as any one of them is alive.
 
 A probe runs in the reader's environment, which may be another seat's shell. A probe that needs a tool or a token the reader lacks fails there, and that shows as `read failed` in the list and in the recipient's mail.
 
@@ -77,12 +77,12 @@ A probe runs in the reader's environment, which may be another seat's shell. A p
 `formation watch list` prints the reader's state and one row per watch. `--json` gives the same as a document.
 
 ```
-reader: orbit-0-capt, pid 4711, last beat 4 s ago; standby: scribe-0-capt
+reader: orbit-lt, pid 4711, last beat 4 s ago; standby: scribe-lt
 NAME       TO                EVERY  STATE   LAST READ  RESULT       SENT  ADDED BY
-attention  orbit-0-capt      120 s  on      38 s ago   ok, 3 items  5     orbit-0-capt
-ci         orbit-0-capt      300 s  on      2 min ago  ok, 0 items  2     orbit-0-capt
-ci         scribe-0-capt     300 s  on      2 min ago  read failed  0     scribe-0-capt
-release    formation-0-capt  60 s   paused  2 h ago    ok, 0 items  1     0-chief
+attention  orbit-lt          120 s  on      38 s ago   ok, 3 items  5     orbit-lt
+ci         orbit-lt          300 s  on      2 min ago  ok, 0 items  2     orbit-lt
+ci         scribe-lt         300 s  on      2 min ago  read failed  0     scribe-lt
+release    formation-lt      60 s   paused  2 h ago    ok, 0 items  1     0-colonel
 ```
 
 With no live lease the first line reads `reader: none since <time>`.
@@ -121,10 +121,9 @@ A watch's mail carries text from outside the formation: a check's name, an atten
 
 ### The plugin
 
-- **Start.** A captain that owns its workspace's attention adds the unit's two watches and starts a reader. The chief adds its own probes when the [seat network](../0-formation/references/network.md#watch-and-dispatch) design settles their recipient.
-- **Any seat, any time.** The skill says a seat may add a watch for something it waits on and removes it when it is done; a watch for the admiral follows the chief-only rule above.
-- **Orders.** A sentry's `rest` and `watch` orders become `pause` and `resume` on the unit's watches.
-- **Close.** Before close, capture `formation watch list --json`, run `formation watch stop`, then remove each watch before `formation roster close`. A nonempty watch set, including paused watches, makes close refuse `watches_active`; leases alone do not prevent close. After close, add, pause, resume, remove, stop, run and wait refuse `room_closed`; list and check remain available.
+- **Start.** A lieutenant that owns its workspace's attention adds the unit's two watches and starts a reader. The colonel may add its own probes.
+- **Any seat, any time.** The skill says a seat may add a watch for something it waits on and removes it when it is done; a watch for the general follows the colonel-only rule above.
+- **Close.** Each lieutenant pauses or removes its own watches. The colonel then runs `formation watch stop` and removes the rest. A live reader or a watch that is left stops a verified close. After close, only `list` and `check` still work.
 
 ### Passed over
 
@@ -176,7 +175,7 @@ Then one formation day: every captain's watches appear in `watch list` at the st
 ## Concerns & Honest Limitations
 
 - **One environment for all probes.** A probe that passes `check` in its author's shell can fail in the reader's. The failure is visible, and the fix is the seat's own reader or a probe that finds its tools itself.
-- **A stored command runs later in another process.** Any process that can write the room can have the reader run a command. Today's room has the same boundary: every seat already runs a shell under the one OS account.
+- **A stored command runs later in another process.** Any process that can write the group can have the reader run a command. Today's group has the same boundary: every seat already runs a shell under the one OS account.
 - **A reader in a session's background shell lives as long as that shell.** How long each provider keeps one alive after a turn is not measured. The standbys and the stopped-reader line are the cover, and the formation day measures how often they are needed.
 
 ## Task References

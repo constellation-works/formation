@@ -29,7 +29,7 @@ The alternative was to keep a key per seat. It would have to stay private to one
 
 ### Consequences
 
-- A seat that needs proof of who wrote to it gets that from the record the mail points at, as [the session network](../0-formation/references/network.md#rules) already requires.
+- A seat that needs proof of who wrote to it gets that from the record the mail points at, as [the session network](../_archived/0-formation/references/network.md#rules) already requires.
 - Cost: any process under the account can send as any seat and read any mailbox, and Formation cannot tell. A room must never be shared across accounts or machines on this design.
 
 ## Seat claims are same-user trust
@@ -55,7 +55,7 @@ The alternative was to refuse `mail join` onto an opening chief seat held by ano
 
 ## Remove `--identity` and `FORMATION_IDENTITY` without a deprecation window
 
-**Recorded:** 2026-11 · Chief's call on Daniel's approved design dropping key files; deviates from `STD-01@4 §R35`.
+**Recorded:** 2026-11 · Chief's call on the operator's approved design dropping key files; deviates from `STD-01@4 §R35`.
 
 ### Context
 

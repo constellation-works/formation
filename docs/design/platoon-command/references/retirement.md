@@ -14,7 +14,7 @@ rooms are removed. Closed legacy groups stay readable.
 
 This list was checked at `fa1117e` by running every command under both
 contract versions, against copies of 21 real closed groups and a new version 2
-group. Nothing here is removed yet.
+group. The designs are archived and corrected. No command is removed yet.
 
 - [What was decided](#what-was-decided)
 - [How closed legacy groups stay readable](#how-closed-legacy-groups-stay-readable)
@@ -53,9 +53,8 @@ moved.
 
 | Gap | What to do |
 | --- | --- |
-| No `watch` command works in a version 2 group at `fa1117e` | Land the open change that adds them, #898, first |
 | A legacy seat's brief is readable only through the old `card show` | Let `roster list` and `roster show <seat>` read a closed legacy group |
-| `mail inbox`, `mail who` and `mail ack` still change a closed legacy group | Make the reader read-only. Refuse `ack`. `inbox` and `who` report without recording delivery or presence |
+| `mail send`, `mail inbox`, `mail who` and `mail ack` still change a closed legacy group | Make the reader read-only. Refuse `send` and `ack`. `inbox` and `who` report without recording delivery or presence. This replaces the roster design's rule that a closed room still accepts mail |
 | Five of the 21 groups never had a roster. Their requests, grants and rules are refused with advice to run `roster apply` | Return an empty list |
 | Error messages and help still name removed commands, `--room`, the admiral and the chief | Reword them. Version 2 output also says "room" where it means group |
 
@@ -72,7 +71,7 @@ moved.
 | `roster show`, showing a room | Replace | `group show`. `roster show <seat>` shows one seat |
 | `mail join`, creating a room | Replace | `group add`, then `mail join`, which refuses an unknown group |
 | `group import` | Remove | `group show` and the other readers |
-| `watch add`, `check`, `list`, `pause`, `remove`, `resume`, `run`, `stop`, `wait` | Keep | They work in version 2 once #898 lands |
+| `watch add`, `check`, `list`, `pause`, `remove`, `resume`, `run`, `stop`, `wait` | Keep | They work in version 2 since #898 |
 
 Keep these. They are part of version 2 already. The readers, grants and mail were
 run in a version 2 group for this list. The unit, close and request writes were not.
@@ -154,8 +153,8 @@ the skill rewrite. The list of files that `init` installs changes with them.
 | `rule-catalog` | Keep, correct | Current apart from the names |
 | `shift-messaging` | Keep, correct | Hook delivery and its trials are current |
 | `terminal-output` | Keep, correct | Current apart from the names |
-| `watch` | Keep, correct | Current. #898 adds the version 2 rules |
+| `watch` | Keep, correct | Current, with the version 2 rules from #898 |
 | `setup` | Keep | Already current |
 
-Four deviations in `canon.toml` point at decisions in `0-formation`. Those
-decisions still hold, so their links must follow the folder.
+Five entries in `canon.toml` point at decisions in `0-formation`. Those decisions
+still hold, so their links follow the folder.

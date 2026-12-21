@@ -17,7 +17,7 @@ related_artifacts: []
 
 # Formation — Shift ROI telemetry and baseline — Design
 
-This document specifies how Formation measures a staffed shift at close-out and compares it against the solo-plus-residents baseline defined in the [Formation overview](../../0-formation/1_overview.md#how-we-know-it-works). It covers the collection boundary across Formation, Orbit and Scribe, the exact metric contract, cohort matching across seven-day windows, a deterministic fixture walkthrough, and the pilot plan that precedes any CLI or skill change.
+This document specifies how Formation measures a staffed shift at close-out and compares it against the solo-plus-residents baseline defined in the [Formation overview](../0-formation/1_overview.md#how-we-know-it-works). It covers the collection boundary across Formation, Orbit and Scribe, the exact metric contract, cohort matching across seven-day windows, a deterministic fixture walkthrough, and the pilot plan that precedes any CLI or skill change.
 
 ## Contents
 
@@ -154,7 +154,7 @@ Coordination cost is tracked separately from drain worker execution cost and kep
 
 ## 3. Matched seven-day baseline comparison
 
-The [Formation overview](../../0-formation/1_overview.md#how-we-know-it-works) sets a one-week rule: a formation that does not lower the questions reaching the operator per task shipped after a week of use is changed or dropped. This design preserves the **seven-day (`168h` UTC) window** per cohort because single-day shifts suffer severe carryover variance and weekday/weekend skew, while adding explicit matching guards so an invalid week is flagged rather than misread.
+The [Formation overview](../0-formation/1_overview.md#how-we-know-it-works) sets a one-week rule: a formation that does not lower the questions reaching the operator per task shipped after a week of use is changed or dropped. This design preserves the **seven-day (`168h` UTC) window** per cohort because single-day shifts suffer severe carryover variance and weekday/weekend skew, while adding explicit matching guards so an invalid week is flagged rather than misread.
 
 ### 3.1 Cohort definitions and matching criteria
 

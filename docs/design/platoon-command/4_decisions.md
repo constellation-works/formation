@@ -3,14 +3,14 @@ title: Formation — Platoon command decisions
 owner: codex
 created_date: 2026-12-19
 updated_date: 2026-12-21
-status: Draft
+status: Accepted
 feature: platoon-command
 doc_role: decisions
 type: design
 summary: Standing choices for delegation, accountability and temporary help in a group.
 tags: [platoon-command]
 paths: ["crates/formation/**", "crates/formation-core/**", "crates/formation-store/**", "plugin/skills/formation/**"]
-related_features: [0-formation, formation-scale, roster, seat-card, delegated-authority, watch, shift-messaging]
+related_features: [delegated-authority, watch, shift-messaging]
 related_artifacts: []
 ---
 
@@ -258,4 +258,6 @@ this on 2026-12-21.
 
 ## Task References
 
-- Pending public reference for the initial design review.
+- [#781](https://github.com/constellation-works/formation/pull/781) added the first version of this design.
+- [#782](https://github.com/constellation-works/formation/pull/782) added the home database, `duty.toml` and durable evidence, as approved.
+- [#898](https://github.com/constellation-works/formation/pull/898) made watches work in version 2 groups.

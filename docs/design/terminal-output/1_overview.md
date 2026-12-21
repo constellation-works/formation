@@ -2,7 +2,7 @@
 title: Formation — Terminal output overview
 owner: claude
 created_date: 2026-11-28
-updated_date: 2026-11-29
+updated_date: 2026-12-21
 status: Accepted
 feature: terminal-output
 doc_role: overview
@@ -14,6 +14,8 @@ summary: Every read command renders through one table writer that fits the termi
 # Formation — Terminal output overview
 
 The operator approved this design on 2026-11-28. All four build steps are built: `status`, `mail log`, `mail inbox`, `mail show`, `mail who`, `mail sent`, the roster views, `watch list`, `grant list` and the request views use the shared output conventions, and each list leaves out its empty and optional columns on a terminal. Table colour and threaded full-body placement remain to be built ([design](2_design.md)). It extends to every read command the changes `formation status` got for its recent mail: short times, aligned seats and text cut to the terminal's width. The [design](2_design.md) holds the rules and a before and after for each command, and the [decisions](4_decisions.md) hold the choices a later table must follow.
+
+Sections that record observations, decisions, trials and builds keep the names of their time. The [names table](../platoon-command/1_overview.md#names-in-older-records) gives today's names.
 
 ## 1. Motivation
 
