@@ -6389,6 +6389,52 @@ fn group_import_output() {
     let rendered = format!("{}\n", serde_json::to_string_pretty(&result).unwrap());
     Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
         .assert("output/group-import.json", &rendered);
+
+    // One damaged archive stays local: other groups list, and its history stays refused.
+    let duty = root.home().join(".formation/duty.toml");
+    std::fs::write(&duty, "[duty.global]\n").unwrap();
+    std::fs::set_permissions(&duty, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let mut add = root.command(env!("CARGO_BIN_EXE_formation"));
+    add.args(["--cli-version", "2", "group", "add", "--attempt", "live"])
+        .args(["--scribe-id", "g-23", "--json"]);
+    let plan = include_bytes!("../../../examples/plan.json");
+    let added = support::output_with_input(&mut add, root.path(), plan);
+    assert!(added.status.success(), "{added:?}");
+    let archive = root
+        .home()
+        .join(".formation/imports")
+        .join(&key)
+        .join("inbox.sqlite3");
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(archive)
+        .unwrap()
+        .write_all(b"damage")
+        .unwrap();
+    let inspect = |args: &[&str]| {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.args(["--cli-version", "2", "group"]).args(args);
+        support::output_with_input(&mut command, root.path(), b"")
+    };
+    for filter in [&["--status", "active"][..], &[]] {
+        let output = inspect(&[&["list", "--json"], filter].concat());
+        assert!(output.status.success(), "{filter:?}: {output:?}");
+        let listing: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let groups = listing["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 1, "{filter:?}: {listing}");
+        assert_eq!(groups[0]["id"], "g-23", "{filter:?}");
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            "formation: could not read room archived-fixture: \
+             historical backup database failed integrity verification\n",
+            "{filter:?}"
+        );
+    }
+    let output = inspect(&["show", "archived-fixture", "--json"]);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "room_import_refused", "{error}");
 }
 
 #[test]

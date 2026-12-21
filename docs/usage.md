@@ -229,6 +229,8 @@ The original room remains readable. Version 2 group readers show the imported hi
 Both the recorded room name and the original group ID select the pinned archived view.
 The room name stays reserved if the original directory is moved. Version 1 `mail join`
 refuses to reuse it, and version 2 group allocation skips it.
+If an archive is unavailable or fails its integrity check, `group list` omits that group,
+names its room on stderr and lists the others. `group show` on that history refuses.
 A normal home backup includes the archive and original private files.
 A retry of the same preview and evidence selection returns the original manifest.
 
