@@ -1,8 +1,10 @@
 ---
 type: guide
 summary: Find Formation documentation by subject, from installation to design.
+reader: a reader new to Formation looking for the right page
+question: where do I find the Formation page for a subject?
 created_date: 2026-12-10
-updated_date: 2026-12-14
+updated_date: 2026-12-21
 ---
 
 # Documentation
