@@ -4,7 +4,7 @@ summary: Application workflows, domain rules, composition and shared runtime in 
 reader: a contributor adding or changing a subject workflow, domain rule, environment lookup or runtime check
 question: what does formation-core own, how are its apps and runtime structured, and what are its public entry points?
 created_date: 2026-12-08
-updated_date: 2026-12-20
+updated_date: 2026-12-21
 ---
 
 # formation-core
@@ -37,7 +37,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 
 | Module | Owns |
 | --- | --- |
-| `app/artifact/` | Durable shift evidence workflows (`add`, `list`, `show --verify`) backed by `HomeStore` with real seat/session/successor access checks, immutable originating seat metadata, redacted restricted references and pure validation/projection rules in `rule.rs` |
+| `app/artifact/` | Durable shift evidence saved and checked by `duty report`, `duty handoff`, `duty verify`, `group handoff` and `group close`. `evidence.rs` publishes local bytes at a group revision under the verified seat's attribution; `rule.rs` holds the pure source-path and operation-id rules |
 | `app/card/` | **Seat-card** (per-seat summary) filing and reading, with pure parsing rules in `rule.rs` |
 | `app/duty/` | Offline reading and validation of the operator's duty file in the Formation home (`file.rs`: the global and rank tables, three phases, additive composition) and the exact text and SHA-256 digest a group pins. `assigned.rs` checks occupant generations, independent verification and stored evidence for phase events |
 | `app/grant/` | Authority grants, withholds, house catalogs (`house` commands) and room rules (`rule` commands), with pure rules in `rule.rs`. Reach collects the store's borrowed `RosterSeat` workspace view into sorted sets |
@@ -93,7 +93,6 @@ Public `exec` entry points per subject app:
 
 | App | Public `exec` functions |
 | --- | --- |
-| `artifact` | `app::artifact::exec` |
 | `card` | `app::card::exec` |
 | `duty` | `app::duty::exec` |
 | `grant` | `app::grant::exec` |
