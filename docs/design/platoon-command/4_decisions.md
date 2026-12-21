@@ -217,6 +217,36 @@ Every other close check is unchanged.
 - Nothing outside Formation proves that drains are quiet. A wrong statement is on record with its
   author, but it does not stop a drain.
 
+## Legacy commands are removed at once, deviating from STD-01@7 §R35
+
+**Recorded:** 2026-12-21
+
+**Principles:** CP-3 over CP-2. One way to run a shift matters more than a softer change-over.
+
+### Context
+
+STD-01@7 §R35 keeps a removed command or flag accepted for one release, with a
+warning, before it becomes a usage error. The version 2 commands and their
+warnings are in no tagged release, and `card` and the old `roster` commands never
+warn. Every legacy group is closed, so the old writers have nothing left to
+write to.
+
+### Decision
+
+Remove the commands, arguments and settings in the
+[retirement list](references/retirement.md) in one release, with no warning
+release first. Each removed form is refused with exit 2, names its replacement
+and writes nothing. Closed legacy groups stay readable. The operator approved
+this on 2026-12-21.
+
+### Consequences
+
+- Cost: people who install from npm get no advance notice. The release notes
+  must carry a complete table from each removed form to its replacement.
+- A script that uses a removed form fails at once and says what to use.
+- `--cli-version 2` stays accepted with no effect, so running sessions keep
+  working.
+
 ## Task References
 
 - Pending public reference for the initial design review.

@@ -538,6 +538,9 @@ Keep the new hierarchy distinct from the historical meaning of a rank.
 | Solo, duo, trio and squad sizes | Explicit platoon mode and actual squad membership |
 | Aide, dedicated sentry and repair toggle | No aide, watch coverage and explicit duties in both modes |
 
+The [retirement list](references/retirement.md) marks every legacy command, flag,
+setting, hook route and design as remove, keep or replace.
+
 `formation procedure` is not an existing surface to migrate: it was removed
 and archived in the [seat-procedures
 overview](../_archived/seat-procedures/1_overview.md). The proposed
