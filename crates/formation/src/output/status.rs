@@ -76,7 +76,9 @@ fn render_group(
         let pending = platoon
             .seats
             .iter()
-            .filter(|seat| seat.pickup != "online" || seat.replacement_pending)
+            .filter(|seat| {
+                (seat.pickup != "online" && seat.pickup != "retired") || seat.replacement_pending
+            })
             .count();
         let parent = platoon.reports_to.as_deref().unwrap_or("unassigned");
         line(&format!(
