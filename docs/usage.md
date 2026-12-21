@@ -703,7 +703,7 @@ Without `--provider`, `init` inspects every client whose directory exists (omitt
 | Outcome | Meaning |
 | --- | --- |
 | Installed | The skill and hooks were written, or updated from an earlier `init` |
-| Skipped: plugin-managed | A Formation plugin is already installed (for example via `make update-plugins` or `agy plugin install`); the reason prints the uninstall command |
+| Skipped: plugin-managed | A Formation plugin is already installed (for example via `make update-plugins` or `agy plugin install`); the reason prints the uninstall command. If the registry entry is not a valid plugin ID, the reason names the file to correct and prints no command |
 | Skipped: refused | The directory or a target file is writable by group or other users, or a plugin registry is over 4 MiB; other clients still install, or `init` fails if none can |
 
 `init` reads Claude Code's `plugins/installed_plugins.json` and Codex's `config.toml` whatever their mode, because it never writes them. A group-writable registry that lists a Formation plugin still skips its provider; its mode alone never refuses it. The 4 MiB cap still applies, and a symbolic link or non-regular file is not read, so its provider stays installable. For example, a `0664` `installed_plugins.json` is read the same way; the mode Claude Code creates the file with is not established here.

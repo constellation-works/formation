@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use super::Mode;
+use super::common::text::display_line;
 
 pub(crate) fn write(result: Result<Report, formation_core::Error>, mode: Mode) -> ExitCode {
     match result {
@@ -37,7 +38,7 @@ fn human(report: &Report) -> ExitCode {
                 ProviderStatus::Skipped => writeln!(
                     out,
                     "{name}: skipped, {}",
-                    provider.reason.as_deref().unwrap_or("not selected")
+                    display_line(provider.reason.as_deref().unwrap_or("not selected"))
                 )?,
             }
         }
