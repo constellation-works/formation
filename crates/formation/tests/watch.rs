@@ -193,13 +193,20 @@ impl Groups {
     }
 
     fn command(&self, session: &str, args: &[&str]) -> Command {
+        let mut cmd = self.without_session(args);
+        cmd.env("CODEX_THREAD_ID", session);
+        cmd
+    }
+
+    /// The CLI run with no agent session in its environment, so only `--as` names a seat.
+    fn without_session(&self, args: &[&str]) -> Command {
         let mut cmd = self.0.command(env!("CARGO_BIN_EXE_formation"));
         cmd.env("FORMATION_HOME", self.dir())
             .env_remove("FORMATION_ROOM")
             .env_remove("FORMATION_GROUP")
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("ANTIGRAVITY_CONVERSATION_ID")
-            .env("CODEX_THREAD_ID", session)
+            .env_remove("CODEX_THREAD_ID")
             .args(["--cli-version", "2"])
             .args(args);
         cmd
@@ -207,6 +214,10 @@ impl Groups {
 
     fn run(&self, session: &str, args: &[&str]) -> Output {
         support::output_with_input(&mut self.command(session, args), self.0.path(), b"")
+    }
+
+    fn run_without_session(&self, args: &[&str]) -> Output {
+        support::output_with_input(&mut self.without_session(args), self.0.path(), b"")
     }
 
     fn ok(&self, session: &str, args: &[&str]) -> Value {
@@ -2722,11 +2733,20 @@ fn closing_a_group_ends_its_reader_and_refuses_new_watches() {
         .unwrap();
     let ended = reader.wait_within(Duration::from_secs(30));
     assert!(ended.status.success(), "{ended:?}");
-    let out = home.run(
-        "lt-1",
-        &["watch", "add", "ci", "--group", "g-1", "--", "true"],
-    );
-    assert!(!out.status.success(), "{out:?}");
+
+    // The former occupant's session has no route into the closed group, so the caller check
+    // refuses it before any mutation reaches the closed-state guard.
+    let add = ["watch", "add", "ci", "--group", "g-1", "--", "true"];
+    home.refused("lt-1", &add, "unauthorized_session");
+
+    // A caller with no agent session that names its seat with `--as` passes the caller check,
+    // so the closed group's own guard refuses the same mutation with `group_state`.
+    let local = home.run_without_session(&[
+        "watch", "add", "ci", "--group", "g-1", "--as", "orbit-lt", "--", "true",
+    ]);
+    assert!(!local.status.success(), "{local:?}");
+    assert!(local.stdout.is_empty(), "{local:?}");
+    assert_eq!(refusal_code(&local), "group_state", "{local:?}");
 }
 
 #[cfg(unix)]

@@ -662,7 +662,7 @@ The same watch commands work on a version 2 group, selected by the joined sessio
 
 - **A watch for the general:** The operator is `general`, not `admiral`. Only the active seat holding the colonel's rank in the applied roster may add or replace a watch addressed to `general` (`formation watch add --to general`): without an applied roster it refuses with `no_roster`, and any other joined seat refuses with `general_via_colonel` and should open a request with `formation request open` instead. The check runs again at each delivery. `--to admiral` refuses with `reserved_seat`, because `admiral` is not a seat in a version 2 group.
 - **One occupant per reader:** A reader, standby or wait belongs to the one session occupying its seat. When that seat is handed to another session or retired, the reader, standby or wait ends with `unauthorized_session` and delivers nothing more; the new occupant starts its own reader.
-- **Closed group:** Closing the group ends its reader and standbys normally. The closed group takes no new watches, and its watch mutations refuse with `group_state`.
+- **Closed group:** Closing the group ends its reader and standbys normally, and the closed group takes no new watches. Which refusal a watch command gets depends on the caller. A session that held a seat before the close has no route into the group any more, so with `--group` naming it, its watch commands refuse with `unauthorized_session` before any mutation runs, the same as a handed-off occupant. A caller with no agent session that names its seat with `--as`, or the general from a terminal, passes that check and reaches the closed group's own guard, which refuses its watch mutations with `group_state`.
 
 ## Hooks
 
