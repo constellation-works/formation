@@ -183,13 +183,20 @@ pub enum Outcome {
     },
     /// Rules in the room matching a room-wide query.
     RuleRoomList {
+        /// Group the rules belong to.
+        group: String,
         /// Matching rules.
         rules: Vec<RuleView>,
         /// Whether this list holds retired rules.
         retired: bool,
     },
     /// Rules resolved for one seat in the applied roster.
-    RuleSeatList(SeatRuleList),
+    RuleSeatList {
+        /// Group the seat belongs to.
+        group: String,
+        /// The seat's rules.
+        list: SeatRuleList,
+    },
     /// One rule record retrieved by identifier.
     RuleShown(RuleView),
 }
@@ -318,11 +325,14 @@ impl<'a> App for GrantApp<'a> {
                         retired,
                     } => list_rules(
                         store,
+                        &mail.room,
                         &mail.caller,
-                        seat.as_deref(),
-                        workspace.as_deref(),
-                        about.as_deref(),
-                        retired,
+                        RuleQuery {
+                            seat: seat.as_deref(),
+                            workspace: workspace.as_deref(),
+                            about: about.as_deref(),
+                            retired,
+                        },
                     ),
                     Command::ShowRule { id } => show_rule(store, &mail.caller, &id),
                 }
@@ -404,10 +414,12 @@ impl<'a> App for GrantApp<'a> {
                         home,
                         group,
                         &home_group.caller,
-                        seat.as_deref(),
-                        workspace.as_deref(),
-                        about.as_deref(),
-                        retired,
+                        RuleQuery {
+                            seat: seat.as_deref(),
+                            workspace: workspace.as_deref(),
+                            about: about.as_deref(),
+                            retired,
+                        },
                     ),
                     Command::ShowRule { id } => {
                         show_rule_group(home, group, &home_group.caller, &id)
@@ -428,10 +440,19 @@ impl<'a> App for GrantApp<'a> {
             | Outcome::AuthorityList(_)
             | Outcome::Checked { .. }
             | Outcome::RuleRoomList { .. }
-            | Outcome::RuleSeatList(_)
+            | Outcome::RuleSeatList { .. }
             | Outcome::RuleShown(_) => None,
         }
     }
+}
+
+/// What `rule list` asks for.
+#[derive(Clone, Copy)]
+struct RuleQuery<'a> {
+    seat: Option<&'a str>,
+    workspace: Option<&'a str>,
+    about: Option<&'a str>,
+    retired: bool,
 }
 
 /// Run a grant operation and hand its typed outcome to the CLI surface.
@@ -795,57 +816,58 @@ fn run_check_grant(
 
 fn list_rules(
     store: &Store,
+    room: &str,
     caller: &Caller,
-    seat: Option<&str>,
-    workspace: Option<&str>,
-    about: Option<&str>,
-    retired: bool,
+    query: RuleQuery<'_>,
 ) -> Result<Outcome, Error> {
     let snapshot = store.read_compat()?;
     let version = GroupVersion::Legacy;
     let roster = listed_roster_snapshot(&snapshot)?;
     validate_caller_snapshot(&snapshot, caller, &roster)?;
-    let workspace = workspace.map(rule::validate_workspace).transpose()?;
-    let records = if retired {
+    let workspace = query.workspace.map(rule::validate_workspace).transpose()?;
+    let query = RuleQuery { workspace, ..query };
+    let records = if query.retired {
         snapshot.rules().retired()?
     } else {
         snapshot.rules().active()?
     };
-    render_rule_list(version, &roster, records, seat, workspace, about, retired)
+    render_rule_list(room, version, &roster, records, query)
 }
 
 fn list_rules_group(
     home: &HomeStore,
     group: &GroupId,
     caller: &Caller,
-    seat: Option<&str>,
-    workspace: Option<&str>,
-    about: Option<&str>,
-    retired: bool,
+    query: RuleQuery<'_>,
 ) -> Result<Outcome, Error> {
     let home_snap = home.read()?;
     let snapshot = home_snap.group(group)?;
     let version = GroupVersion::from_format(snapshot.record().format_version);
     let roster = require_roster_group_snapshot(&snapshot)?;
     validate_caller_group_snapshot(&snapshot, caller, &roster)?;
-    let workspace = workspace.map(rule::validate_workspace).transpose()?;
-    let records = if retired {
+    let workspace = query.workspace.map(rule::validate_workspace).transpose()?;
+    let query = RuleQuery { workspace, ..query };
+    let records = if query.retired {
         snapshot.rules().retired()?
     } else {
         snapshot.rules().active()?
     };
-    render_rule_list(version, &roster, records, seat, workspace, about, retired)
+    render_rule_list(group.as_str(), version, &roster, records, query)
 }
 
 fn render_rule_list(
+    group: &str,
     version: GroupVersion,
     roster: &[RosterSeat],
     records: Vec<formation_store::contract::RuleRecord>,
-    seat: Option<&str>,
-    workspace: Option<&str>,
-    about: Option<&str>,
-    retired: bool,
+    query: RuleQuery<'_>,
 ) -> Result<Outcome, Error> {
+    let RuleQuery {
+        seat,
+        workspace,
+        about,
+        retired,
+    } = query;
     if let Some(seat_name) = seat {
         if version.is_platoon() && seat_name == Rank::Private.as_str() {
             return Err(rule::private_no_seat());
@@ -853,10 +875,17 @@ fn render_rule_list(
         let roster_seat = find_roster_seat(roster, seat_name)?;
         let list =
             binding::seat_rules_for(version, roster_seat, &records, workspace, about, retired);
-        Ok(Outcome::RuleSeatList(list))
+        Ok(Outcome::RuleSeatList {
+            group: group.to_owned(),
+            list,
+        })
     } else {
         let rules = binding::filter_room_rules(records, workspace, about);
-        Ok(Outcome::RuleRoomList { rules, retired })
+        Ok(Outcome::RuleRoomList {
+            group: group.to_owned(),
+            rules,
+            retired,
+        })
     }
 }
 

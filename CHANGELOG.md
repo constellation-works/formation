@@ -91,6 +91,8 @@ Meanings that changed under the same name:
 
 - `group list` still lists every other group when one legacy group holds a time it cannot read. It
   names that group on stderr.
+- On a terminal, `rule list` shows each rule in full under its subject, wrapped to the width, and
+  says once what all rules share. The piped list and JSON are unchanged.
 - The help pages of `group`, `mail`, `watch`, `duty` and `request` list their commands under short
   headings, as `formation --help` does, and wrap them to the terminal.
 - `make update-plugins` reports what Codex says about the trust of the Formation hooks after it

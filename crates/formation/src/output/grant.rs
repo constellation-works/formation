@@ -142,7 +142,7 @@ pub(crate) fn write(out: &Outcome, mode: Mode) -> ExitCode {
             | Outcome::SeatList(_)
             | Outcome::AuthorityList(_)
             | Outcome::RuleRoomList { .. }
-            | Outcome::RuleSeatList(_)
+            | Outcome::RuleSeatList { .. }
             | Outcome::RuleShown(_) => None,
         };
         if let Some(text) = text {
@@ -267,8 +267,10 @@ fn payload(out: &Outcome) -> Value {
             "limit": entry.limit,
             "self_entered": entry.self_entered,
         }),
-        Outcome::RuleRoomList { rules, retired } => super::rule::room_list_payload(rules, *retired),
-        Outcome::RuleSeatList(list) => super::rule::seat_list_payload(list),
+        Outcome::RuleRoomList { rules, retired, .. } => {
+            super::rule::room_list_payload(rules, *retired)
+        }
+        Outcome::RuleSeatList { list, .. } => super::rule::seat_list_payload(list),
         Outcome::RuleShown(rule) => super::rule::rule_payload(rule),
     }
 }
