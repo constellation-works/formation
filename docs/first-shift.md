@@ -101,7 +101,7 @@ Name each repository and its mode, and separate them with commas. Say it in your
 formation orbit attack, scribe defend. Orbit on Codex, scribe on Claude, and an architecture major.
 ```
 
-The repository's name comes from `orbit workspace list`, in the first column. A seat name can hold only lowercase letters, digits and hyphens, at most 24 characters. A [house file](#the-house-file) can record a short name for a long one.
+The repository's name comes from `orbit workspace list`, in the first column. A seat name can hold 1 to 96 ASCII letters (either case), digits, hyphens or underscores, and it cannot be a reserved name such as `general` or `platoon`. A [house file](#the-house-file) can record a short name for a long one.
 
 Later, ask in the colonel's chat for a change: another repository, more help, or a switch of mode.
 
