@@ -6,22 +6,31 @@
     reason = "a test sets up fixture files and runs the built binary; production code may not"
 )]
 
+#[cfg(unix)]
 #[path = "support/bare_group.rs"]
 mod bare_group;
 mod support;
 
 use cw_testkit::TempRoot;
 use serde_json::Value;
+#[cfg(unix)]
 use std::collections::HashSet;
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Output};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
+#[cfg(unix)]
+use std::process::ExitStatus;
+use std::process::{Command, Output};
 #[cfg(unix)]
 use std::sync::Arc;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 use support::SpawnedChild;
 
 struct Room(TempRoot);
@@ -64,6 +73,7 @@ impl Room {
         );
     }
 
+    #[cfg(unix)]
     fn inbox(&self, seat: &str) -> Value {
         let out = self.mail_cmd(seat).args(["inbox"]).output().unwrap();
         assert!(
@@ -84,6 +94,7 @@ impl Room {
         serde_json::from_slice(&out.stdout).unwrap()
     }
 
+    #[cfg(unix)]
     fn start_reader(&self, seat: &str) -> SpawnedChild {
         SpawnedChild::spawn(self.watch_cmd(seat).arg("run"))
     }
@@ -127,6 +138,7 @@ impl Room {
 
     /// Make the room's next receipt `i64::MAX` by writing the row just below it, as the room's SQL
     /// fixtures do in the other CLI tests.
+    #[cfg(unix)]
     fn seed_last_receipt(&self) {
         let out = self.sql_fixture(
             "import sqlite3 as s,sys; s.connect(sys.argv[1]).executescript(sys.argv[2])",
@@ -149,6 +161,7 @@ impl Room {
             .unwrap()
     }
 
+    #[cfg(unix)]
     fn script(&self, name: &str, body: &str) -> PathBuf {
         let path = self.0.path().join(name);
         std::fs::write(&path, body).unwrap();
@@ -165,6 +178,7 @@ impl Room {
 /// Version 2 groups in one Formation home, each seat joined from its own session.
 struct Groups(TempRoot);
 
+#[cfg(unix)]
 impl Groups {
     fn new(groups: &[&str]) -> Self {
         let home = Self(TempRoot::new("FORMATION").unwrap());
@@ -229,6 +243,7 @@ impl Groups {
     }
 }
 
+#[cfg(unix)]
 fn bounded_utf8(bytes: &[u8], max_bytes: usize) -> String {
     let text = String::from_utf8_lossy(bytes);
     if text.len() <= max_bytes {
@@ -1354,6 +1369,7 @@ fn standby_takes_over_after_kill_and_stop_exits_all_invocations() {
 }
 
 /// Run `check` on a command that must fail: exit 1, nothing on stdout, and the error document.
+#[cfg(unix)]
 fn check_error(room: &Room, seat: &str, command: &str) -> Value {
     let out = room.set_run(seat, &["check", "--", command]);
     assert_eq!(out.status.code(), Some(1), "{command}");
@@ -2451,11 +2467,13 @@ fn mail_database_diagnostic_names_the_sqlite_cause_in_json_and_human_modes() {
     );
 }
 
+#[cfg(unix)]
 fn refusal_code(out: &Output) -> String {
     let error: Value = serde_json::from_slice(&out.stderr).unwrap();
     error["code"].as_str().unwrap().to_owned()
 }
 
+#[cfg(unix)]
 #[test]
 fn group_watches_deliver_only_to_their_own_group_and_create_no_room() {
     let home = Groups::new(&["g-1", "g-2"]);
@@ -2530,6 +2548,7 @@ fn group_watches_deliver_only_to_their_own_group_and_create_no_room() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_group_watch_belongs_to_the_current_occupant_and_reaches_only_allowed_seats() {
     use formation_store::{GroupId, HomeStore, RosterSeat};
@@ -2588,6 +2607,7 @@ fn a_group_watch_belongs_to_the_current_occupant_and_reaches_only_allowed_seats(
     assert!(stopped.status.success(), "{stopped:?}");
 }
 
+#[cfg(unix)]
 #[test]
 fn closing_a_group_ends_its_reader_and_refuses_new_watches() {
     use formation_store::contract::{CloseGroup, GroupCloseKind};
