@@ -573,7 +573,7 @@ The watch set, the reader lease and the remembered fingerprints live in the grou
 - **Stopped reader:** If watches are on and no reader is running, the reporting seat and the seat that added the watch each get one notice. Ask a live seat to start `formation watch run` in a background shell.
 - **Shift close:** Before close, capture `formation watch list --json`, run `formation watch stop`, then remove each watch with `formation watch remove <name> --to <seat>`. A verified close refuses while a watch or a live lease remains.
 - **Partial attention reads:** When just Orbit's CI source is unavailable, a read with usable items delivers them alongside an incomplete CI notice. `watch list` shows `partial` and `watch check` includes a JSON `warning`. Unseen fingerprints stay remembered until complete reads confirm absence. The separate CI watch keeps polling independently.
-- **Closed group:** Closing the group ends its reader and standbys normally. `formation watch add`, `pause`, `resume`, `remove`, `stop`, `run` and `wait` then refuse with `group_state`. `watch list` and `watch check` remain available.
+- **Closed group:** Closing the group ends its reader and standbys normally, and the closed group takes no new watches. `watch list` and `watch check` remain available to a caller the group still accepts. Which refusal the other watch commands give depends on the caller. A session that held a seat before the close has no route into the group any more, so with `--group` naming it, its watch commands refuse with `unauthorized_session`, as for a handed-off occupant. A caller with no agent session that names its seat with `--as`, or the general from a terminal, passes that check and gets `group_state`.
 
 ## Hooks
 
@@ -712,7 +712,7 @@ Groups from before `formation.sqlite3` were called rooms and used other ranks. E
 
 `roster show` marks each line a seat filed itself with `[filed]`. A seat that joined without being on a roster is listed as `unlisted`. Handoff history from before group handoffs is reported as unavailable.
 
-No command changes a file in such a group: every write refuses with `legacy_read_only`. `group add --from` and `request carry --from` accept one as their source and leave it as it was.
+No command changes a file in such a group: every write refuses with `legacy_read_only`. One file can appear: if the room has a `-wal` file but no `-shm` file, SQLite creates the `-shm` when it is read. If a group cannot be read, `group list` names it on stderr and lists the others. `group add --from` and `request carry --from` accept one as their source and leave it as it was.
 
 Group names stay unique across both kinds. The [changelog](../CHANGELOG.md) lists every command, flag and value that was removed with the old rooms, and what to use now.
 

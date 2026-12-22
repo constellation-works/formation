@@ -4163,7 +4163,34 @@ fn a_damaged_archive_does_not_hide_other_groups() {
     store.write(|tx| tx.close_room(20, "chief")).unwrap();
     let key = import(&root.home().join(".formation"), "archived-fixture");
 
-    // One damaged archive stays local: other groups list, and its history stays refused.
+    // A second archive verifies, but its first join time cannot be summarized.
+    let unsummarized = root.home().join(".formation/rooms/bad-stamp");
+    std::fs::create_dir(&unsummarized).unwrap();
+    std::fs::set_permissions(
+        &unsummarized,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    formation_store::Store::create(&unsummarized)
+        .unwrap()
+        .write(|tx| tx.close_room(20, "chief"))
+        .unwrap();
+    // The typed audit API cannot write a malformed time.
+    let mut corrupt = root.command("python3");
+    corrupt
+        .args([
+            "-I",
+            "-c",
+            "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); \
+             db.execute('INSERT INTO audit(event) VALUES(?)', (sys.argv[2],)); db.commit()",
+        ])
+        .arg(unsummarized.join("inbox.sqlite3"))
+        .arg(r#"{"at":"not-a-time","command":"mail join","status":"success"}"#);
+    let corrupted = support::output_with_input(&mut corrupt, root.path(), b"");
+    assert!(corrupted.status.success(), "{corrupted:?}");
+    import(&root.home().join(".formation"), "bad-stamp");
+
+    // Each bad archive stays local: other groups list, and its history stays refused.
     let duty = root.home().join(".formation/duty.toml");
     std::fs::write(&duty, "[duty.global]\n").unwrap();
     std::fs::set_permissions(&duty, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
@@ -4199,7 +4226,9 @@ fn a_damaged_archive_does_not_hide_other_groups() {
         assert_eq!(
             String::from_utf8(output.stderr).unwrap(),
             "formation: could not read legacy group archived-fixture: \
-             historical backup database failed integrity verification\n",
+             historical backup database failed integrity verification\n\
+             formation: could not read legacy group bad-stamp: \
+             group `bad-stamp` has an invalid opening timestamp\n",
             "{filter:?}"
         );
     }
@@ -4208,6 +4237,11 @@ fn a_damaged_archive_does_not_hide_other_groups() {
     assert!(output.stdout.is_empty(), "{output:?}");
     let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(error["code"], "room_import_refused", "{error}");
+    // A named read reports the recorded time as it is; only the listing needs to parse it.
+    let output = inspect(&["show", "bad-stamp", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let shown: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(shown["opened_at"], "not-a-time");
 }
 
 /// Import the closed `room` through the store, as `group import` did, and return its fingerprint.

@@ -6687,7 +6687,7 @@ fn fresh_groups_close_with_cli_evidence_and_preserve_the_archive() {
             path.to_str().unwrap(),
         ];
         let save = |inventory: &Value| {
-            std::fs::write(&path, inventory.to_string()).unwrap();
+            write_inventory(&path, inventory);
             let mut args = inventory_args.to_vec();
             args.push("--json");
             home.ok_as(Some(OPENING), &args, b"")
@@ -6767,9 +6767,14 @@ fn fresh_groups_close_with_cli_evidence_and_preserve_the_archive() {
         let human_inventory = human_id(OPENING, &inventory_args);
         assert_eq!(human_inventory, saved["artifact_id"]);
         let id = human_inventory.as_str();
-        let output = home.run_as(Some(OPENING), &close_args(id, incomplete), b"");
-        assert!(!output.status.success(), "{output:?}");
-        assert!(String::from_utf8_lossy(&output.stderr).contains("closer_confirmation"));
+        let error = close_without_checker(&home, id, incomplete).unwrap_err();
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .contains("closer_confirmation"),
+            "{error}"
+        );
         let archived =
             close_with_port(&home, id, incomplete, "external-owner", true, i64::MAX).unwrap();
         let kind = if incomplete.is_some() {
@@ -7069,11 +7074,27 @@ fn group_close_checks_authority_leases_and_durable_evidence_before_a_retryable_a
         "id": "close-fence", "owner": "external-owner", "group": "g-23",
         "revision": 2, "active": true, "valid_until": i64::MAX, "active_writers": [],
     });
-    let forged = format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", forged);
+    let ran = home.root.path().join("forged-verifier-ran");
+    let forged = format!(
+        "#!/bin/sh\n: > '{}'\nprintf '%s\\n' '{}'\n",
+        ran.display(),
+        forged
+    );
     support::write_executable(&caller_bin.join("formation-close-fence"), forged.as_bytes());
-    let output = home.run_as(Some(OPENING), &close, b"");
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("closer_confirmation"));
+    // The built binary reads the real system path, which may hold no checker, a working one or
+    // a broken one. Each refuses at the fence without running the caller's verifier.
+    let refused_at_fence = |output: Output| {
+        assert!(!output.status.success(), "{output:?}");
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["code"], "group_close_refused");
+        assert!(
+            error["error"].as_str().unwrap().contains("fence"),
+            "{error}"
+        );
+        assert!(!ran.exists(), "the caller's verifier ran");
+        assert_eq!(home.show("g-23")["status"], "suspended");
+    };
+    refused_at_fence(home.run_as(Some(OPENING), &close, b""));
     // Relocating the Formation executable beside a caller-owned verifier cannot
     // change the system authority path either.
     let relocated = caller_bin.join("formation");
@@ -7081,9 +7102,11 @@ fn group_close_checks_authority_leases_and_durable_evidence_before_a_retryable_a
     std::fs::write(caller_bin.join("owner"), "external-owner\n").unwrap();
     let mut command = home.command_for(&relocated, Some(OPENING));
     command.args(&close);
-    let output = support::output_with_input(&mut command, home.root.path(), b"");
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("closer_confirmation"));
+    refused_at_fence(support::output_with_input(
+        &mut command,
+        home.root.path(),
+        b"",
+    ));
     for (owner, active, valid_until) in [
         ("external-owner", true, 1),
         ("external-owner", false, i64::MAX),
@@ -7139,6 +7162,13 @@ fn group_close_checks_authority_leases_and_durable_evidence_before_a_retryable_a
         b"late edit",
         "group_handoff_refused",
     );
+}
+
+/// Write a close inventory with a fixed mode. The CLI refuses a file writable by group or other
+/// users, so the mode must not follow the umask.
+fn write_inventory(path: &Path, inventory: &Value) {
+    std::fs::write(path, inventory.to_string()).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
 
 fn close_args<'a>(id: &'a str, incomplete: Option<&'a str>) -> Vec<&'a str> {
@@ -7507,7 +7537,8 @@ fn verified_group_close_reports_pending_mode_handoffs_as_gaps() {
 }
 
 /// The whole path on a host without a fence checker: open, suspend, close on the closer's word,
-/// and open a successor that reads the handoff.
+/// and open a successor that reads the handoff. The checker's state comes from the close port
+/// fixture, never from this host.
 #[test]
 fn a_group_closes_on_the_closers_confirmation_and_hands_off_to_its_successor() {
     let home = Home::new();
@@ -7556,21 +7587,19 @@ fn a_group_closes_on_the_closers_confirmation_and_hands_off_to_its_successor() {
         json!({"revision": 1, "no_outside_writers": true}),
         json!({"revision": 2, "no_outside_writers": false}),
     ] {
-        std::fs::write(&path, inventory(wrong).to_string()).unwrap();
+        write_inventory(&path, &inventory(wrong));
         home.refused_as(Some(OPENING), &save_args, b"", "group_close_refused");
     }
     let save = |document: &Value| {
-        std::fs::write(&path, document.to_string()).unwrap();
+        write_inventory(&path, document);
         let saved = home.ok_as(Some(OPENING), &save_args, b"");
         saved["artifact_id"].as_str().unwrap().to_owned()
     };
     let refused = |key: &str, message: &str| {
-        let output = home.run_as(Some(OPENING), &close_args(key, None), b"");
-        assert!(!output.status.success(), "{output:?}");
-        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        let error = close_without_checker(&home, key, None).unwrap_err();
         assert_eq!(error["code"], "group_close_refused");
         assert!(
-            error["error"].as_str().unwrap().contains(message),
+            error["message"].as_str().unwrap().contains(message),
             "{error}"
         );
         assert_eq!(home.show("g-23")["status"], "suspended");
@@ -7627,7 +7656,7 @@ fn a_group_closes_on_the_closers_confirmation_and_hands_off_to_its_successor() {
     close_with_port(&home, &both, None, "external-owner", false, i64::MAX).unwrap_err();
     assert_eq!(home.show("g-23")["status"], "suspended");
 
-    let archived = home.ok_as(Some(OPENING), &close_args(&key, None), b"");
+    let archived = close_without_checker(&home, &key, None).unwrap();
     assert_eq!(archived["revision"], 3);
     let shown = home.show("g-23");
     let reason = shown["close_reason"].as_str().unwrap();
@@ -7691,6 +7720,21 @@ fn close_with_port(
         json!({
             "inventory": inventory, "incomplete": incomplete, "owner": owner,
             "observation": observation, "installed": "trusted",
+        }),
+    )
+}
+
+/// Close as [`close_with_port`] does, on a host with no checker installed.
+fn close_without_checker(
+    home: &Home,
+    inventory: &str,
+    incomplete: Option<&str>,
+) -> Result<Value, Value> {
+    run_close_port(
+        home,
+        json!({
+            "inventory": inventory, "incomplete": incomplete, "owner": "external-owner",
+            "observation": {}, "installed": "absent",
         }),
     )
 }
