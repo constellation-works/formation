@@ -89,7 +89,7 @@ impl<'a> Page<'a> {
         }
     }
 
-    /// Print the page: the rules on stdout, the count and the hint around them on stderr.
+    /// Print the page: the rules on stdout, the count and (on an active page) the hint on stderr.
     pub(super) fn print(&self) -> ExitCode {
         let width = terminal::decide(Mode::Human).width();
         let traits = Traits::of(self);
@@ -102,8 +102,13 @@ impl<'a> Page<'a> {
             .and_then(|()| out.flush());
         match written {
             Ok(()) => {
-                let hint = "A rule's source and date: formation rule show <id>";
-                let _ = writeln!(err, "\n{}", wrap(hint, width).join("\n"));
+                // Active IDs are unique in a group, so `rule show` finds the listed record. A
+                // retired ID can be shared: `rule show` reads the active record, else the newest
+                // retired one. So a retired page names no command for a source or date.
+                if !self.retired {
+                    let hint = "A rule's source and date: formation rule show <id>";
+                    let _ = writeln!(err, "\n{}", wrap(hint, width).join("\n"));
+                }
                 ExitCode::SUCCESS
             }
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
