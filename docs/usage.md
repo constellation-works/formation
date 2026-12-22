@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the chief, 
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 last_validated: 2026-12-20
 ---
 
@@ -114,8 +114,9 @@ or its frozen archive. Use `--markdown` for a portable view and add `--unit <pla
 select one platoon. Closed legacy rooms report unavailable handoff history. A joined lieutenant can
 file the report for the platoon they command. The joined colonel files the group summary.
 The local operator terminal can read the whole document, including an archive. A joined seat
-reads the reports in its command scope. The default text and Markdown put `> ` before every line of
-report text and state that a report is a record that grants no authority.
+reads the reports in its command scope. The default text and Markdown quote report text with
+`> ` on nonblank lines and bare `>` on blank lines, and state that a report is a record that
+grants no authority.
 
 ```sh
 formation --cli-version 2 group handoff g-23 --unit orbit --write --revision 0 --evidence-file checks.txt < orbit.md
