@@ -2235,7 +2235,7 @@ fn home_group_targets_resolve_or_refuse_in_each_command_familys_words() {
              formation.sqlite3",
         ),
         (
-            &["roster", "show", "orbit-lt"],
+            &["roster", "update", "orbit-lt", "--title", "scheduler"],
             "v2 roster commands require a group ID in formation.sqlite3, not a directory path",
             "`old` is a legacy room; use v1 `formation roster` / `formation card` for legacy \
              rooms",
