@@ -939,10 +939,10 @@ fn retains_and_verifies_after_source_removal_seat_retirement_group_close_and_res
                 file_name: None,
                 max_bytes: None,
             },
-            attribution: ArtifactAuthorRequest::HistoricalImport {
-                source_room: "late-room",
-                source_path: "late.log",
-                source_seat: None,
+            attribution: ArtifactAuthorRequest::VerifiedSeat {
+                seat_id: "0-colonel",
+                occupant_generation: 1,
+                session_id: None,
             },
             visibility: ArtifactVisibility::Handoff,
             task_ref: None,
@@ -1006,137 +1006,6 @@ fn retains_and_verifies_after_source_removal_seat_retirement_group_close_and_res
 }
 
 #[test]
-fn historical_imports_preserve_provenance_without_inventing_unavailable_identities()
--> Result<(), Box<dyn std::error::Error>> {
-    let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let home_dir = root.path().join("home");
-    let home = HomeStore::create(&home_dir)?;
-    let g_imp = open_group(&home, "g-imported", "0-colonel", 100)?;
-
-    // Build an isolated legacy room tree containing a brief, a mute file and a review log.
-    let legacy_room = root.path().join("legacy-room");
-    let seat_dir = legacy_room.join("seats/captain");
-    std::fs::create_dir_all(&seat_dir)?;
-    let brief = seat_dir.join("brief.md");
-    let mute = seat_dir.join("mute");
-    let review_log = seat_dir.join("review.log");
-    std::fs::write(&brief, b"# old brief\n")?;
-    std::fs::write(&mute, b"muted\n")?;
-    std::fs::write(&review_log, b"historical verdict: pass\n")?;
-
-    // Import ONLY the selected review log, once with known legacy seat and once with unknown seat.
-    let op_known = ArtifactOperationId::try_new("op-import-known")?;
-    let imported_known = home
-        .save_artifact(&SaveArtifact {
-            group_id: &g_imp,
-            operation_id: &op_known,
-            source: ArtifactSource::File {
-                path: &review_log,
-                file_name: None,
-                max_bytes: None,
-            },
-            attribution: ArtifactAuthorRequest::HistoricalImport {
-                source_room: "legacy-shift-7",
-                source_path: "seats/captain/review.log",
-                source_seat: Some("captain"),
-            },
-            visibility: ArtifactVisibility::Handoff,
-            task_ref: None,
-            group_revision: None,
-            at: 150,
-        })?
-        .into_record();
-
-    let op_unknown = ArtifactOperationId::try_new("op-import-unknown")?;
-    let imported_unknown = home
-        .save_artifact(&SaveArtifact {
-            group_id: &g_imp,
-            operation_id: &op_unknown,
-            source: ArtifactSource::File {
-                path: &review_log,
-                file_name: Some(&ArtifactFileName::try_new("unknown-seat-review.log")?),
-                max_bytes: None,
-            },
-            attribution: ArtifactAuthorRequest::HistoricalImport {
-                source_room: "legacy-shift-7",
-                source_path: "evidence/review.log",
-                source_seat: None,
-            },
-            visibility: ArtifactVisibility::Handoff,
-            task_ref: None,
-            group_revision: None,
-            at: 151,
-        })?
-        .into_record();
-
-    assert_eq!(imported_known.author(), None);
-    assert_eq!(
-        imported_known.attribution,
-        ArtifactAttribution::HistoricalImport {
-            source_room: "legacy-shift-7".to_owned(),
-            source_path: "seats/captain/review.log".to_owned(),
-            source_seat: Some("captain".to_owned()),
-        }
-    );
-    assert_eq!(imported_unknown.author(), None);
-    assert_eq!(
-        imported_unknown.attribution,
-        ArtifactAttribution::HistoricalImport {
-            source_room: "legacy-shift-7".to_owned(),
-            source_path: "evidence/review.log".to_owned(),
-            source_seat: None,
-        }
-    );
-
-    // SQLite row must leave author, seat_id, occupant_generation and session_id NULL.
-    let conn = Connection::open(home_dir.join(HOME_DB_FILENAME))?;
-    let nulls: i64 = conn.query_row(
-        "SELECT count(*) FROM group_artifact
-          WHERE group_id = 'g-imported'
-            AND source_kind = 'historical_import'
-            AND author IS NULL
-            AND seat_id IS NULL
-            AND occupant_generation IS NULL
-            AND session_id IS NULL",
-        [],
-        |row| row.get(0),
-    )?;
-    assert_eq!(nulls, 2);
-
-    // No seat directory, brief or mute file is restored under the new group; originals stay intact.
-    assert!(!home_dir.join("groups/g-imported/seats").exists());
-    assert!(brief.is_file());
-    assert!(mute.is_file());
-    assert!(review_log.is_file());
-
-    // Unsafe traversal in historical source_path is refused.
-    let op_bad_prov = ArtifactOperationId::try_new("op-bad-prov")?;
-    let bad_prov = home
-        .save_artifact(&SaveArtifact {
-            group_id: &g_imp,
-            operation_id: &op_bad_prov,
-            source: ArtifactSource::File {
-                path: &review_log,
-                file_name: None,
-                max_bytes: None,
-            },
-            attribution: ArtifactAuthorRequest::HistoricalImport {
-                source_room: "legacy-shift-7",
-                source_path: "../escape/review.log",
-                source_seat: None,
-            },
-            visibility: ArtifactVisibility::Handoff,
-            task_ref: None,
-            group_revision: None,
-            at: 152,
-        })
-        .err()
-        .ok_or("traversal in import provenance path must fail")?;
-    assert_eq!(bad_prov.kind(), Kind::Usage);
-    Ok(())
-}
-
-#[test]
 fn backup_and_restore_database_and_files_against_one_consistent_manifest()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
@@ -1145,6 +1014,7 @@ fn backup_and_restore_database_and_files_against_one_consistent_manifest()
 
     let g1 = open_group(&home, "g-alpha", "0-colonel", 100)?;
     let g2 = open_group(&home, "g-beta", "0-colonel", 105)?;
+    let _ = home.write_group(&g2, |tx| tx.seats().bind_at("0-colonel", None, 105))?;
     let sess = SessionId::try_new("sess-alpha")?;
     home.write_group(&g1, |tx| {
         tx.seats().bind_at("orbit-sgt-1", Some(&sess), 100)?;
@@ -1190,10 +1060,10 @@ fn backup_and_restore_database_and_files_against_one_consistent_manifest()
                 file_name: None,
                 max_bytes: None,
             },
-            attribution: ArtifactAuthorRequest::HistoricalImport {
-                source_room: "room-old",
-                source_path: "logs/beta.log",
-                source_seat: None,
+            attribution: ArtifactAuthorRequest::VerifiedSeat {
+                seat_id: "0-colonel",
+                occupant_generation: 1,
+                session_id: None,
             },
             visibility: ArtifactVisibility::GroupPrivate,
             task_ref: None,
@@ -1464,6 +1334,7 @@ fn backup_home_succeeds_for_artifact_larger_than_default_cap()
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let home = HomeStore::create(&root.path().join("home"))?;
     let group_id = open_group(&home, "g-large-backup", "0-colonel", 100)?;
+    let _ = home.write_group(&group_id, |tx| tx.seats().bind_at("0-colonel", None, 100))?;
 
     let size = DEFAULT_MAX_ARTIFACT_BYTES + 1;
     let payload_len = usize::try_from(size).map_err(|_| "payload size overflow")?;
@@ -1480,10 +1351,10 @@ fn backup_home_succeeds_for_artifact_larger_than_default_cap()
                 file_name: None,
                 max_bytes: Some(size),
             },
-            attribution: ArtifactAuthorRequest::HistoricalImport {
-                source_room: "room-old",
-                source_path: "logs/large.log",
-                source_seat: None,
+            attribution: ArtifactAuthorRequest::VerifiedSeat {
+                seat_id: "0-colonel",
+                occupant_generation: 1,
+                session_id: None,
             },
             visibility: ArtifactVisibility::GroupPrivate,
             task_ref: None,

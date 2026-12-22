@@ -9,7 +9,7 @@
 )]
 
 use cw_base::{Error, Kind};
-use formation_store::contract::{ADMIRAL, GENERAL, GroupLifecycle, StoreFormat};
+use formation_store::contract::{ADMIRAL, GENERAL, GroupLifecycle};
 use formation_store::{GroupId, HomeStore, InvalidGroupId, InvalidSessionId, SessionId, Store};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -506,7 +506,7 @@ pub(crate) fn legacy_room_exists(env: &Env, name: &str) -> Result<bool, Error> {
     Ok(legacy_room(env, name)?.is_some())
 }
 
-/// The store at `<home>/rooms/<name>`, a legacy room or interim singleton group, if there is one.
+/// The store at `<home>/rooms/<name>`, if there is one.
 pub(crate) fn legacy_room(env: &Env, name: &str) -> Result<Option<Store>, Error> {
     match Store::open(&formation_home(env)?.join("rooms").join(name)) {
         Ok(store) => Ok(Some(store)),
@@ -523,13 +523,7 @@ pub(crate) fn legacy_room_closed(env: &Env, id: &GroupId) -> Result<Option<bool>
         Err(error) if error.kind() == Kind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    let format = store.read_compat()?.group().store_format()?;
-    Ok(Some(match format {
-        StoreFormat::LegacyRoom { closed, .. } => closed.is_some(),
-        StoreFormat::VersionedGroup(record) => {
-            matches!(record.lifecycle, GroupLifecycle::Closed(_))
-        }
-    }))
+    store.is_closed().map(Some)
 }
 
 pub(crate) fn resolve_read_target(env: &Env) -> Result<ReadTarget, Error> {

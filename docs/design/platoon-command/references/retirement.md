@@ -15,8 +15,7 @@ rooms are gone, and so is `--cli-version`. Closed legacy groups stay readable.
 This list was checked at `fa1117e` by running every command under both
 contract versions, against copies of 21 real closed groups and a new version 2
 group. The designs are archived and corrected, and the commands, arguments and settings below
-are removed. The code that only `group import` and the interim group format use follows
-in its own change.
+are removed. The code that only `group import` and the interim group format used is gone too.
 
 - [What was decided](#what-was-decided)
 - [How closed legacy groups stay readable](#how-closed-legacy-groups-stay-readable)

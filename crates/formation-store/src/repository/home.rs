@@ -78,22 +78,6 @@ impl HomeSnapshot {
         verify_home_format(&self.reader, self.reader.version())
     }
 
-    /// Get the durable manifest for an imported historical group.
-    pub fn import_manifest(
-        &self,
-        id: &GroupId,
-    ) -> Result<Option<crate::contract::import::ImportManifest>, Error> {
-        super::import::manifest(&self.reader, self.reader.version(), id)
-    }
-
-    /// Get the pinned historical archive for its original source room name.
-    pub fn import_manifest_for_room(
-        &self,
-        room: &str,
-    ) -> Result<Option<crate::contract::import::ImportManifest>, Error> {
-        super::import::manifest_for_room(&self.reader, self.reader.version(), room)
-    }
-
     /// Group records, opening attempts and ID-keyed history visible at this snapshot.
     pub fn groups(&self) -> HomeGroupRead<'_> {
         HomeGroupRead { conn: &self.reader }
@@ -1726,11 +1710,7 @@ fn resume_existing_attempt(
 
 pub(super) fn group_id_exists(conn: &Connection, id: &GroupId) -> Result<bool, Error> {
     conn.query_row(
-        "SELECT EXISTS(
-            SELECT 1 FROM group_record WHERE group_id = ?1
-            UNION ALL
-            SELECT 1 FROM group_import WHERE source_room = ?1
-        )",
+        "SELECT EXISTS(SELECT 1 FROM group_record WHERE group_id = ?1)",
         [id.as_str()],
         |row| row.get(0),
     )

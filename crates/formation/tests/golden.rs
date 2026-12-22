@@ -5,7 +5,6 @@
 )]
 #![expect(
     clippy::disallowed_methods,
-    clippy::disallowed_types,
     reason = "a test sets up fixture files and runs the built binary; production code may not"
 )]
 
@@ -4048,11 +4047,8 @@ fn unit_show_distinguishes_kind_from_instance_and_24_reads_write_nothing() {
 }
 
 #[test]
-fn group_reads_interleave_identical_local_ids_dedupe_migrated_and_refuse_ambiguity() {
-    use formation_store::contract::{
-        GROUP_FORMAT_VERSION, GroupIdentityRequest, OpenGroup, OpeningAttempt,
-    };
-    use formation_store::{GroupId, Store};
+fn group_reads_interleave_identical_local_ids_and_refuse_ambiguity() {
+    use formation_store::GroupId;
 
     let root = TempRoot::new("FORMATION").unwrap();
     let cwd = root.home();
@@ -4135,52 +4131,7 @@ fn group_reads_interleave_identical_local_ids_dedupe_migrated_and_refuse_ambigui
     assert_eq!(find_seat(&beta_group, "orbit-lt")["model"], "beta-model");
     assert!(!find_seat(&beta_group, "orbit-lt")["retired_at"].is_null());
 
-    // Migrated interim singleton group with matching id/attempt/origin is shown ONCE.
-    let rooms_dir = cwd.join(".formation/rooms");
-    let attempts_dir = cwd.join(".formation/attempts");
-    let g_mig = GroupId::try_new("g-mig").unwrap();
-    let att_mig = OpeningAttempt::try_new("att-mig").unwrap();
-    let _ = Store::open_group(
-        &rooms_dir,
-        &attempts_dir,
-        &OpenGroup {
-            format_version: GROUP_FORMAT_VERSION,
-            opening_attempt: &att_mig,
-            identity: GroupIdentityRequest::Local(Some(&g_mig)),
-            title: Some("Old copy"),
-            actor: Some("colonel"),
-            reason: "singleton open",
-            at: stamp + 40,
-            affected_ids: &[],
-            evidence_refs: &[],
-        },
-    )
-    .unwrap();
-    home.open_group(&OpenGroup {
-        format_version: GROUP_FORMAT_VERSION,
-        opening_attempt: &att_mig,
-        identity: GroupIdentityRequest::Local(Some(&g_mig)),
-        title: Some("Home copy"),
-        actor: Some("colonel"),
-        reason: "migrated",
-        at: stamp + 45,
-        affected_ids: &[],
-        evidence_refs: &[],
-    })
-    .unwrap();
-    let list_doc: serde_json::Value =
-        serde_json::from_str(&in_room(&root, &cwd, &["group", "list", "--json"])).unwrap();
-    let mig_entries: Vec<_> = list_doc["groups"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|entry| entry["id"] == "g-mig")
-        .collect();
-    assert_eq!(mig_entries.len(), 1, "{list_doc}");
-    assert_eq!(mig_entries[0]["source"], "home_group");
-    assert_eq!(mig_entries[0]["title"], "Home copy");
-
-    // Case 1: Legacy room colliding with home group ID is refused as ambiguous.
+    // A legacy room colliding with home group ID is refused as ambiguous.
     seed_divided_legacy_room(&root, "g-alpha", stamp + 50, true);
     for args in [
         &["group", "list", "--json"][..],
@@ -4192,47 +4143,7 @@ fn group_reads_interleave_identical_local_ids_dedupe_migrated_and_refuse_ambigui
         assert_eq!(err["code"], "ambiguous_group_id", "{args:?}: {err}");
     }
 
-    // Case 2: Singleton group with matching group_id but conflicting opening_attempt.
-    let amb_root = TempRoot::new("FORMATION").unwrap();
-    let amb_cwd = amb_root.home();
-    let amb_home = seed_home_group(
-        &amb_root,
-        "g-att",
-        "att-home",
-        stamp,
-        default_home_seats("sol", "high"),
-        serde_json::json!({}),
-    );
-    let _ = amb_home;
-    let g_att = GroupId::try_new("g-att").unwrap();
-    let att_other = OpeningAttempt::try_new("att-other").unwrap();
-    let _ = Store::open_group(
-        &amb_cwd.join(".formation/rooms"),
-        &amb_cwd.join(".formation/attempts"),
-        &OpenGroup {
-            format_version: GROUP_FORMAT_VERSION,
-            opening_attempt: &att_other,
-            identity: GroupIdentityRequest::Local(Some(&g_att)),
-            title: Some("Conflicting copy"),
-            actor: Some("colonel"),
-            reason: "conflict",
-            at: stamp + 5,
-            affected_ids: &[],
-            evidence_refs: &[],
-        },
-    )
-    .unwrap();
-    let out = in_room_env(
-        &amb_root,
-        &amb_cwd,
-        &[],
-        &["group", "show", "g-att", "--json"],
-    );
-    assert_eq!(out.status.code(), Some(1));
-    let err: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
-    assert_eq!(err["code"], "ambiguous_group_id", "{err}");
-
-    // Case 3: Corrupt formation.sqlite3 propagates error instead of falling back to rooms/.
+    // A corrupt formation.sqlite3 propagates error instead of falling back to rooms/.
     let corrupt_root = TempRoot::new("FORMATION").unwrap();
     let corrupt_cwd = corrupt_root.home();
     seed_divided_legacy_room(&corrupt_root, "legacy-only", stamp, false);
@@ -4255,7 +4166,7 @@ fn group_reads_interleave_identical_local_ids_dedupe_migrated_and_refuse_ambigui
 }
 
 #[test]
-fn a_damaged_archive_does_not_hide_other_groups() {
+fn a_damaged_closed_room_does_not_hide_other_groups() {
     let root = TempRoot::new("FORMATION").unwrap();
     let room = root.home().join(".formation/rooms/archived-fixture");
     for directory in [
@@ -4273,9 +4184,8 @@ fn a_damaged_archive_does_not_hide_other_groups() {
     let room = root.home().join(".formation/rooms/archived-fixture");
     let store = formation_store::Store::create(&room).unwrap();
     store.write(|tx| tx.close_room(20, "chief")).unwrap();
-    let key = import(&root.home().join(".formation"), "archived-fixture");
 
-    // A second archive verifies, but its first join time cannot be summarized.
+    // A second room opens, but its first join time cannot be summarized.
     let unsummarized = root.home().join(".formation/rooms/bad-stamp");
     std::fs::create_dir(&unsummarized).unwrap();
     std::fs::set_permissions(
@@ -4300,9 +4210,8 @@ fn a_damaged_archive_does_not_hide_other_groups() {
         .arg(r#"{"at":"not-a-time","command":"mail join","status":"success"}"#);
     let corrupted = support::output_with_input(&mut corrupt, root.path(), b"");
     assert!(corrupted.status.success(), "{corrupted:?}");
-    import(&root.home().join(".formation"), "bad-stamp");
 
-    // Each bad archive stays local: other groups list, and its history stays refused.
+    // Each bad room stays local: other groups list, and its history stays refused.
     let duty = root.home().join(".formation/duty.toml");
     std::fs::write(&duty, "[duty.global]\n").unwrap();
     std::fs::set_permissions(&duty, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
@@ -4312,17 +4221,10 @@ fn a_damaged_archive_does_not_hide_other_groups() {
     let plan = include_bytes!("../../../examples/plan.json");
     let added = support::output_with_input(&mut add, root.path(), plan);
     assert!(added.status.success(), "{added:?}");
-    let archive = root
-        .home()
-        .join(".formation/imports")
-        .join(&key)
-        .join("inbox.sqlite3");
-    std::fs::OpenOptions::new()
-        .append(true)
-        .open(archive)
-        .unwrap()
-        .write_all(b"damage")
-        .unwrap();
+    drop(store);
+    for (name, bytes) in [("", &b"damage"[..]), ("-wal", b""), ("-shm", b"")] {
+        std::fs::write(room.join(format!("inbox.sqlite3{name}")), bytes).unwrap();
+    }
     let inspect = |args: &[&str]| {
         let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
         command.arg("group").args(args);
@@ -4335,12 +4237,18 @@ fn a_damaged_archive_does_not_hide_other_groups() {
         let groups = listing["groups"].as_array().unwrap();
         assert_eq!(groups.len(), 1, "{filter:?}: {listing}");
         assert_eq!(groups[0]["id"], "g-23", "{filter:?}");
+        let warned = String::from_utf8(output.stderr).unwrap();
+        let warned: Vec<&str> = warned.lines().collect();
+        assert_eq!(warned.len(), 2, "{filter:?}: {warned:?}");
+        assert!(
+            warned[0].starts_with("formation: could not read legacy group archived-fixture: ")
+                && warned[0].ends_with("is not a valid SQLite database"),
+            "{filter:?}: {warned:?}"
+        );
         assert_eq!(
-            String::from_utf8(output.stderr).unwrap(),
-            "formation: could not read legacy group archived-fixture: \
-             historical backup database failed integrity verification\n\
-             formation: could not read legacy group bad-stamp: \
-             group `bad-stamp` has an invalid opening timestamp\n",
+            warned[1],
+            "formation: could not read legacy group bad-stamp: \
+             group `bad-stamp` has an invalid opening timestamp",
             "{filter:?}"
         );
     }
@@ -4348,109 +4256,12 @@ fn a_damaged_archive_does_not_hide_other_groups() {
     assert!(!output.status.success(), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(error["code"], "room_import_refused", "{error}");
+    assert_eq!(error["code"], "mail_database", "{error}");
     // A named read reports the recorded time as it is; only the listing needs to parse it.
     let output = inspect(&["show", "bad-stamp", "--json"]);
     assert!(output.status.success(), "{output:?}");
     let shown: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(shown["opened_at"], "not-a-time");
-}
-
-/// Import the closed `room` through the store, as `group import` did, and return its fingerprint.
-fn import(home: &std::path::Path, room: &str) -> String {
-    let preview = formation_store::HomeStore::preview_room_import(home, room, 30).unwrap();
-    formation_store::HomeStore::create(home)
-        .unwrap()
-        .import_room(&formation_store::contract::import::ImportRoom {
-            room,
-            fingerprint: &preview.fingerprint,
-            evidence: &[],
-            at: 30,
-        })
-        .unwrap();
-    preview.fingerprint
-}
-
-#[test]
-fn imported_singleton_room_alias_reads_the_pinned_archive() {
-    use formation_store::contract::{
-        CloseGroup, GROUP_FORMAT_VERSION, GroupCloseKind, GroupIdentityRequest, OpenGroup,
-    };
-    use formation_store::{GroupId, OpeningAttempt, Store};
-
-    let root = TempRoot::new("FORMATION").unwrap();
-    let home = root.home().join(".formation");
-    let rooms = home.join("rooms");
-    let id = GroupId::try_new("logical-group").unwrap();
-    let attempt = OpeningAttempt::try_new("alias-fixture").unwrap();
-    let args = OpenGroup {
-        format_version: GROUP_FORMAT_VERSION,
-        opening_attempt: &attempt,
-        identity: GroupIdentityRequest::Local(Some(&id)),
-        title: Some("Pinned historical title"),
-        actor: Some("old-colonel"),
-        reason: "fixture open",
-        at: 10,
-        affected_ids: &[],
-        evidence_refs: &[],
-    };
-    let (source, _) = Store::open_group(&rooms, &home.join("attempts"), &args).unwrap();
-    source
-        .write_group(|tx| {
-            tx.group().close(&CloseGroup {
-                expected_revision: 1,
-                kind: GroupCloseKind::Verified,
-                actor: Some("old-colonel"),
-                reason: "fixture close",
-                successors: &[],
-                at: 20,
-                affected_ids: &[],
-                evidence_refs: &[],
-            })
-        })
-        .unwrap();
-    std::fs::rename(rooms.join("logical-group"), rooms.join("g-1")).unwrap();
-    let run = |args: &[&str]| {
-        let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
-        cmd.args(args);
-        let out = support::output_with_input(&mut cmd, root.path(), b"");
-        assert!(out.status.success(), "{args:?}: {out:?}");
-        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
-    };
-    import(&home, "g-1");
-    std::fs::rename(rooms.join("g-1"), root.path().join("kept-source")).unwrap();
-    let by_id = run(&["group", "show", "logical-group", "--json"]);
-    let by_alias = run(&["group", "show", "g-1", "--json"]);
-    assert_eq!(by_alias, by_id);
-    assert_eq!(by_alias["title"], "Pinned historical title");
-    assert_eq!(by_alias["source"], "singleton_group");
-    let listing = run(&["group", "list", "--json"]);
-    assert_eq!(listing["groups"].as_array().unwrap().len(), 1);
-
-    let home_store = formation_store::HomeStore::open(&home).unwrap();
-    let reserved = GroupId::try_new("g-1").unwrap();
-    let new = OpeningAttempt::try_new("after-import").unwrap();
-    let explicit = OpenGroup {
-        opening_attempt: &new,
-        identity: GroupIdentityRequest::Scribe(&reserved),
-        ..args
-    };
-    let refused = home_store.open_group(&explicit).unwrap_err();
-    assert_eq!(refused.code(), "group_identity_conflict");
-    let explicit_local = OpenGroup {
-        identity: GroupIdentityRequest::Local(Some(&reserved)),
-        ..explicit
-    };
-    assert_eq!(
-        home_store.open_group(&explicit_local).unwrap_err().code(),
-        "group_identity_conflict",
-    );
-    let local = OpenGroup {
-        identity: GroupIdentityRequest::Local(None),
-        ..explicit
-    };
-    assert_ne!(home_store.open_group(&local).unwrap().record().id, reserved);
-    assert_eq!(run(&["group", "show", "g-1", "--json"]), by_id);
 }
 
 #[test]

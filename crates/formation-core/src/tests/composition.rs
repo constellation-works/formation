@@ -85,10 +85,8 @@ fn a_join_needs_an_existing_group_and_a_hook_follows_only_the_database_route() {
     let old = Store::create(&home.join("rooms/old")).unwrap();
     old.write(|tx| tx.seats().bind("chief", Some(&session)).map(|_| ()))
         .unwrap();
-    Store::lock_session(&home.join("sessions"), &session)
-        .unwrap()
-        .record("old")
-        .unwrap();
+    std::fs::create_dir(home.join("sessions")).unwrap();
+    std::fs::write(home.join("sessions/joined"), "old\n").unwrap();
 
     let join = |target, session| compose_join(&test_env(&home, target, None, session, false), "lt");
     let refused = |target| join(Some(target), Some("joined")).err().unwrap().code();

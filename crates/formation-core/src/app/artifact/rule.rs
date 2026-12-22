@@ -182,7 +182,7 @@ pub(crate) fn citation(record: &ArtifactRecord) -> ArtifactCitation {
     }
 }
 
-/// Project immutable originating seat or historical import metadata without filesystem access.
+/// Project immutable originating seat metadata without filesystem access.
 pub(crate) fn origin(attribution: &ArtifactAttribution) -> ArtifactOrigin {
     match attribution {
         ArtifactAttribution::VerifiedSeat {
@@ -193,15 +193,6 @@ pub(crate) fn origin(attribution: &ArtifactAttribution) -> ArtifactOrigin {
             seat_id: seat_id.clone(),
             occupant_generation: *occupant_generation,
             session_id: session_id.as_ref().map(|id| id.as_str().to_owned()),
-        },
-        ArtifactAttribution::HistoricalImport {
-            source_room,
-            source_path,
-            source_seat,
-        } => ArtifactOrigin::HistoricalImport {
-            source_room: source_room.clone(),
-            source_path: source_path.clone(),
-            source_seat: source_seat.clone(),
         },
     }
 }

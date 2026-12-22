@@ -428,6 +428,72 @@ fn a_schema_23_group_reads_each_message_as_its_own_thread() {
     assert!(files(&home.room("old")) == before);
 }
 
+#[test]
+fn a_refused_write_on_a_closed_group_prints_one_json_object() {
+    let home = Home::closed(false);
+    let old = home.room("old");
+    let before = files(&old);
+    for (id, body) in [("bad id!", "x"), ("two", ""), ("two", "x")] {
+        let out = home.run(
+            "json",
+            &[
+                "mail",
+                "send",
+                "0-chief",
+                "--group",
+                "old",
+                "--as",
+                "demo-capt",
+                "--id",
+                id,
+                "--body",
+                body,
+            ],
+            b"",
+        );
+        assert_eq!(out.status.code(), Some(1), "{id}: {out:?}");
+        assert!(out.stdout.is_empty(), "{id}: {out:?}");
+        let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "legacy_read_only", "{error}");
+        assert!(files(&old) == before, "{id} changed the closed group");
+    }
+}
+
+/// Unreleased builds kept one group in a room's database. It must not read as an empty room.
+#[test]
+fn a_room_that_holds_a_group_record_is_refused_and_unchanged() {
+    let home = Home::closed(true);
+    home.python(
+        "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); \
+         db.execute(\"INSERT INTO group_record(singleton, group_id, id_origin, format_version, \
+         revision, opening_attempt, lifecycle, opened_at, updated_at) \
+         VALUES(1, 'g-old', 'local', 2, 1, 'one', 'active', 1, 1)\"); db.commit()",
+    );
+    let old = home.room("old");
+    let before = files(&old);
+    for args in [
+        &["group", "show", "old"][..],
+        &["mail", "log", "--group", "old", "--as", "demo-capt"],
+        &["request", "list", "--group", "old"],
+        &["grant", "list", "--group", "old"],
+        &["status", "--group", "old"],
+    ] {
+        let out = home.run("json", args, b"");
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
+        let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], "interim_group", "{args:?}: {error}");
+    }
+    let listed = home.run("json", &["group", "list"], b"");
+    assert!(listed.status.success(), "{listed:?}");
+    let listing: Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(listing["groups"], serde_json::json!([]));
+    assert!(
+        String::from_utf8_lossy(&listed.stderr).contains("could not read legacy group old"),
+        "{listed:?}"
+    );
+    assert!(files(&old) == before, "a read changed the room");
+}
+
 /// Every writer refuses, warns of nothing and leaves the files as they were.
 fn refuse_writers(home: &Home, before: &Files) {
     let old = home.room("old");

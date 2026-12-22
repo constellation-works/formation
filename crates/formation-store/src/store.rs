@@ -1,22 +1,20 @@
-//! Owns the room facade over snapshots, transactions and session pointers and may import
-//! contract, driver, error, repository, cw-base, cw-fs and cw-sqlite.
+//! Owns the room facade over snapshots and transactions and may import contract, driver, error,
+//! repository, cw-base, cw-fs and cw-sqlite.
 
-use cw_base::{Error, Kind};
+use cw_base::Error;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use crate::contract::{
     ArtifactAccess, ArtifactFileName, ArtifactId, ArtifactRecord, ArtifactVerification, CloseGroup,
-    CloseGroupMaintenance, CloseGroupOutcome, CompatRoomEntry, GroupId, GroupIdentityRequest,
-    HOME_DB_FILENAME, HomeBackupManifest, HomeRestoreReport, HomeWalFileBytes, OpenGroup,
-    OpenGroupOutcome, SaveArtifact, SaveArtifactOutcome, SessionId, StoreFormat,
-    WalMaintenanceReport, bounded_identifier,
+    CloseGroupMaintenance, CloseGroupOutcome, GroupId, HOME_DB_FILENAME, HomeBackupManifest,
+    HomeRestoreReport, HomeWalFileBytes, OpenGroup, OpenGroupOutcome, SaveArtifact,
+    SaveArtifactOutcome, WalMaintenanceReport,
 };
 use crate::driver::sqlite;
 use crate::error::Failure;
 use crate::repository::{
-    GroupTx, HomeSnapshot, HomeTx, SessionRoute, Snapshot, SnapshotReader, Tx, artifact, group,
-    home, room,
+    GroupTx, HomeSnapshot, HomeTx, Snapshot, SnapshotReader, Tx, artifact, group, home,
 };
 
 const DEFAULT_HOME_LOCK_WAIT: Duration = Duration::from_secs(5);
@@ -51,82 +49,9 @@ impl Store {
         })
     }
 
-    /// Open a new versioned group under `rooms_dir`, or idempotently resume a recorded opening
-    /// attempt recorded in `attempts_dir`.
-    ///
-    /// Serializes directory-level opens with a private advisory lock in `attempts_dir`, avoids
-    /// duplicating groups on retry (including local ID allocation across crashes or restarts),
-    /// rejects conflicting identities and unsupported format versions, and refuses to convert an
-    /// existing legacy room in place.
-    pub fn open_group(
-        rooms_dir: &Path,
-        attempts_dir: &Path,
-        request: &OpenGroup<'_>,
-    ) -> Result<(Self, OpenGroupOutcome), Error> {
-        group::validate_requested_format(request.format_version)?;
-        let _lock = group::lock_open_dir(attempts_dir)?;
-        if let Some(recorded_id) =
-            group::read_attempt_pointer(attempts_dir, request.opening_attempt)?
-        {
-            let store = Self::open(&rooms_dir.join(recorded_id.as_str()))?;
-            let outcome = store.write_group(|tx| tx.group().open(request))?;
-            return Ok((store, outcome));
-        }
-
-        let explicit_id = explicit_group_id(request.identity);
-        if cw_fs::inspect_dir(rooms_dir).map_err(Failure::from)?
-            && let Some(found) =
-                scan_existing_groups(rooms_dir, attempts_dir, request, explicit_id)?
-        {
-            return Ok(found);
-        }
-
-        let target_id = match explicit_id {
-            Some(id) => id.clone(),
-            None => allocate_unused_local_id(rooms_dir)?,
-        };
-        if !cw_fs::inspect_dir(rooms_dir).map_err(Failure::from)? {
-            cw_fs::create_private_dir(rooms_dir).map_err(Failure::from)?;
-            let _ = cw_fs::inspect_dir(rooms_dir).map_err(Failure::from)?;
-        }
-        let store = Self::create(&rooms_dir.join(target_id.as_str()))?;
-        let resolved_identity = match request.identity {
-            GroupIdentityRequest::Scribe(id) => GroupIdentityRequest::Scribe(id),
-            GroupIdentityRequest::Local(_) => GroupIdentityRequest::Local(Some(&target_id)),
-        };
-        let resolved = OpenGroup {
-            format_version: request.format_version,
-            opening_attempt: request.opening_attempt,
-            identity: resolved_identity,
-            title: request.title,
-            actor: request.actor,
-            reason: request.reason,
-            at: request.at,
-            affected_ids: request.affected_ids,
-            evidence_refs: request.evidence_refs,
-        };
-        let outcome = store.write_group(|tx| tx.group().open(&resolved))?;
-        group::write_attempt_pointer(attempts_dir, request.opening_attempt, &outcome.record().id)?;
-        Ok((store, outcome))
-    }
-
     /// List room directory entries under the supplied rooms root without creating it.
     pub fn room_names(rooms: &Path) -> Result<Vec<String>, Error> {
         cw_fs::list(rooms).map_err(|error| Failure::from(error).into())
-    }
-
-    /// Read the room recorded for `session`, if any.
-    pub fn session_room(sessions_dir: &Path, session: &SessionId) -> Result<Option<String>, Error> {
-        crate::repository::session::read(sessions_dir, session).map_err(Into::into)
-    }
-
-    /// Take ownership of `session`'s pointer, creating the sessions directory if absent.
-    /// Every pointer write goes through the returned hold.
-    ///
-    /// # Errors
-    /// Busy when another holder keeps the session past the lock deadline.
-    pub fn lock_session(sessions_dir: &Path, session: &SessionId) -> Result<SessionRoute, Error> {
-        SessionRoute::lock(sessions_dir, session).map_err(Into::into)
     }
 
     /// Create the seat's private folder in this room if missing and return its absolute path.
@@ -159,6 +84,9 @@ impl Store {
     /// A clean close removes the write-ahead log and its index, and the main file then holds every
     /// row. Such a room is read from that file alone, because an ordinary read would create both
     /// again. With a log beside it, the ordinary reader sees the rows that only the log holds.
+    ///
+    /// # Errors
+    /// Refuses a store that holds a group record. Only unreleased builds wrote one there.
     pub fn read_compat(&self) -> Result<Snapshot, Error> {
         let db = sqlite::open(&self.root);
         let reader = match db.read_strict() {
@@ -184,7 +112,9 @@ impl Store {
             }
             Err(error) => return Err(Failure::from(error).into()),
         };
-        Ok(Snapshot { reader })
+        let snapshot = Snapshot { reader };
+        snapshot.refuse_interim_group()?;
+        Ok(snapshot)
     }
 
     /// Whether this room is closed. Creates and changes no file when the sidecars are intact.
@@ -204,8 +134,7 @@ impl Store {
     /// Commit one legacy room operation atomically; application refusals roll it back.
     ///
     /// Refuses a closed room before it opens the database for writing: closing a writer can
-    /// move the write-ahead log into the main file even when nothing was committed. Refuses
-    /// stores that have been initialized as versioned groups so legacy writers cannot mutate them.
+    /// move the write-ahead log into the main file even when nothing was committed.
     pub fn write<T>(&self, apply: impl FnOnce(&Tx<'_>) -> Result<T, Error>) -> Result<T, Error> {
         self.require_open()?;
         self.write_closing(|tx| {
@@ -223,40 +152,7 @@ impl Store {
         &self,
         apply: impl FnOnce(&Tx<'_>) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        self.write_raw(|conn| {
-            room::fence_legacy_write(conn)?;
-            apply(&Tx { conn })
-        })
-    }
-
-    /// Commit one versioned-group operation atomically; refusals roll it back.
-    ///
-    /// Refuses stores containing legacy room state before migrating `user_version`, and refuses
-    /// stores whose stored group format version is unsupported by this build.
-    pub fn write_group<T>(
-        &self,
-        apply: impl FnOnce(&Tx<'_>) -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        self.refuse_legacy_before_write_group()?;
-        self.write_raw(|conn| {
-            group::verify_supported_format(conn)?;
-            apply(&Tx { conn })
-        })
-    }
-
-    fn refuse_legacy_before_write_group(&self) -> Result<(), Error> {
-        let snapshot = match self.read() {
-            Ok(snapshot) => snapshot,
-            Err(error) if error.kind() == Kind::NotFound => return Ok(()),
-            Err(error) => return Err(error),
-        };
-        match snapshot.group().record()? {
-            Some(_) => Ok(()),
-            None if snapshot.group().has_legacy_state()? => {
-                Err(Failure::LegacyRoomConversionRefused.into())
-            }
-            None => Ok(()),
-        }
+        self.write_raw(|conn| apply(&Tx { conn }))
     }
 
     fn write_raw<T>(
@@ -313,15 +209,6 @@ impl HomeStore {
             root: root.to_owned(),
             lock_wait: DEFAULT_HOME_LOCK_WAIT,
         })
-    }
-
-    /// Preview a single closed room without creating an import or shared database.
-    pub fn preview_room_import(
-        root: &Path,
-        room: &str,
-        now: i64,
-    ) -> Result<crate::contract::import::ImportPreview, Error> {
-        crate::repository::import::preview(root, room, now)
     }
 
     /// Restore a Formation home database and its durable artifact files from a single consistent
@@ -573,80 +460,10 @@ impl HomeStore {
         artifact::artifact_file_path(&self.root, group_id, artifact_id, file_name)
     }
 
-    /// Import one frozen source and preserve its original database and private files.
-    pub fn import_room(
-        &self,
-        request: &crate::contract::import::ImportRoom<'_>,
-    ) -> Result<crate::contract::import::ImportManifest, Error> {
-        crate::repository::import::run(self, request)
-    }
-
-    /// Read an imported source through the original compatibility contract.
-    pub fn imported_room(
-        &self,
-        manifest: &crate::contract::import::ImportManifest,
-    ) -> Result<Snapshot, Error> {
-        crate::repository::import::snapshot(self.root(), manifest)
-    }
-
-    /// Restore one imported room into an empty private recovery directory.
-    pub fn restore_imported_room(&self, id: &GroupId, destination: &Path) -> Result<(), Error> {
-        crate::repository::import::restore(self, id, destination)
-    }
-
     /// Back up `formation.sqlite3` and every ready durable artifact file together into an empty
     /// private `destination` directory against one consistent `manifest.json`.
     pub fn backup_home(&self, destination: &Path, at: i64) -> Result<HomeBackupManifest, Error> {
         artifact::backup_home(self, destination, self.lock_wait, at)
-    }
-
-    /// Read-only compatibility classification of one legacy room or interim singleton group under
-    /// `<home>/rooms/<room_name>/inbox.sqlite3` without modifying it.
-    pub fn compat_room(&self, room_name: &str) -> Result<StoreFormat, Error> {
-        let snapshot = self.compat_room_snapshot(room_name)?;
-        snapshot.group().store_format()
-    }
-
-    /// Open a read-only compatibility snapshot of one legacy room or interim singleton group under
-    /// `<home>/rooms/<room_name>/inbox.sqlite3` without migrating or modifying it.
-    pub fn compat_room_snapshot(&self, room_name: &str) -> Result<Snapshot, Error> {
-        if !bounded_identifier(room_name) {
-            return Err(Failure::InvalidHomePath("room name must be a valid identifier").into());
-        }
-        let rooms_dir = self.root.join("rooms");
-        if !cw_fs::inspect_dir(&rooms_dir).map_err(Failure::from)? {
-            return Err(Failure::RoomNotFound(rooms_dir.join(room_name)).into());
-        }
-        let room_root = rooms_dir.join(room_name);
-        Store::open(&room_root)?.read_compat()
-    }
-
-    /// Discover and classify all legacy rooms and interim singleton groups under `<home>/rooms/`
-    /// in read-only mode without creating or modifying any files.
-    pub fn compat_rooms(&self) -> Result<Vec<CompatRoomEntry>, Error> {
-        let rooms_dir = self.root.join("rooms");
-        if !cw_fs::inspect_dir(&rooms_dir).map_err(Failure::from)? {
-            return Ok(Vec::new());
-        }
-        let mut entries = Vec::new();
-        for name in cw_fs::list(&rooms_dir).map_err(Failure::from)? {
-            if !bounded_identifier(&name) {
-                return Err(Failure::InvalidHomePath(
-                    "rooms directory contains an invalid room name",
-                )
-                .into());
-            }
-            let candidate_root = rooms_dir.join(&name);
-            if !cw_fs::inspect_dir(&candidate_root).map_err(Failure::from)? {
-                continue;
-            }
-            if !cw_fs::inspect_file(&candidate_root.join("inbox.sqlite3")).map_err(Failure::from)? {
-                continue;
-            }
-            let format = self.compat_room(&name)?;
-            entries.push(CompatRoomEntry { name, format });
-        }
-        Ok(entries)
     }
 }
 
@@ -672,85 +489,4 @@ fn validate_home_root(root: &Path) -> Result<(), Error> {
         return Err(Failure::InvalidHomePath("path must be absolute").into());
     }
     Ok(())
-}
-
-fn explicit_group_id(identity: GroupIdentityRequest<'_>) -> Option<&GroupId> {
-    match identity {
-        GroupIdentityRequest::Scribe(id) | GroupIdentityRequest::Local(Some(id)) => Some(id),
-        GroupIdentityRequest::Local(None) => None,
-    }
-}
-
-fn scan_existing_groups(
-    rooms_dir: &Path,
-    attempts_dir: &Path,
-    request: &OpenGroup<'_>,
-    explicit_id: Option<&GroupId>,
-) -> Result<Option<(Store, OpenGroupOutcome)>, Error> {
-    for name in cw_fs::list(rooms_dir).map_err(Failure::from)? {
-        let candidate_root = rooms_dir.join(&name);
-        if !cw_fs::inspect_dir(&candidate_root).map_err(Failure::from)? {
-            continue;
-        }
-        if !cw_fs::inspect_file(&candidate_root.join("inbox.sqlite3")).map_err(Failure::from)? {
-            continue;
-        }
-        let store = Store::open(&candidate_root)?;
-        let snapshot = match store.read() {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
-                if explicit_id.is_some_and(|id| id.as_str() == name)
-                    || error.kind() == Kind::Incompatible
-                {
-                    return Err(error);
-                }
-                continue;
-            }
-        };
-        match snapshot.group().record() {
-            Ok(Some(existing)) => {
-                if existing.opening_attempt == *request.opening_attempt {
-                    drop(snapshot);
-                    let outcome = store.write_group(|tx| tx.group().open(request))?;
-                    group::write_attempt_pointer(
-                        attempts_dir,
-                        request.opening_attempt,
-                        &outcome.record().id,
-                    )?;
-                    return Ok(Some((store, outcome)));
-                }
-                if explicit_id.is_some_and(|id| *id == existing.id || id.as_str() == name) {
-                    return Err(Failure::GroupIdentityConflict(
-                        "group id already belongs to another opening attempt",
-                    )
-                    .into());
-                }
-            }
-            Ok(None) => {
-                if explicit_id.is_some_and(|id| id.as_str() == name)
-                    && snapshot.group().has_legacy_state()?
-                {
-                    return Err(Failure::LegacyRoomConversionRefused.into());
-                }
-            }
-            Err(error) => {
-                if explicit_id.is_some_and(|id| id.as_str() == name)
-                    || error.kind() == Kind::Incompatible
-                {
-                    return Err(error);
-                }
-            }
-        }
-    }
-    Ok(None)
-}
-
-fn allocate_unused_local_id(rooms_dir: &Path) -> Result<GroupId, Error> {
-    loop {
-        let candidate = group::allocate_local_id()?;
-        let candidate_root = rooms_dir.join(candidate.as_str());
-        if !cw_fs::inspect_dir(&candidate_root).map_err(Failure::from)? {
-            return Ok(candidate);
-        }
-    }
 }

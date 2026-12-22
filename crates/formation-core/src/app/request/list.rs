@@ -12,7 +12,7 @@ const CHIEF: &str = "chief";
 
 /// Read the requests that match `filter` from a legacy room snapshot.
 pub(super) fn read(snapshot: &Snapshot, filter: Filter) -> Result<Listing, Error> {
-    let version = GroupVersion::from_store_format(&snapshot.group().store_format()?);
+    let version = GroupVersion::Legacy;
     let roster = crate::app::grant::listed_roster_snapshot(snapshot)?;
     let requests = super::list_snapshot(snapshot)?;
     let joined = snapshot.seats().names()?;

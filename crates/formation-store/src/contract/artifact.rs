@@ -310,15 +310,6 @@ pub enum ArtifactAttribution {
         /// Verified host session bound to the seat, if any.
         session_id: Option<SessionId>,
     },
-    /// Preserved from a historical room import without inventing unavailable occupant identities.
-    HistoricalImport {
-        /// Legacy room or source store identifier.
-        source_room: String,
-        /// Safe relative path inside the historical source.
-        source_path: String,
-        /// Originating seat name recorded by the legacy source, or `None` when unknown.
-        source_seat: Option<String>,
-    },
 }
 
 /// Caller-supplied attribution binding verified before recording an artifact intent.
@@ -332,16 +323,6 @@ pub enum ArtifactAuthorRequest<'a> {
         occupant_generation: u64,
         /// Host session bound to `seat_id` (required when the seat holds a session).
         session_id: Option<&'a SessionId>,
-    },
-    /// Selected evidence imported from a closed historical room without fabricating unavailable
-    /// occupant generations or host sessions.
-    HistoricalImport {
-        /// Validated legacy room identifier.
-        source_room: &'a str,
-        /// Safe relative provenance path inside the historical source.
-        source_path: &'a str,
-        /// Originating seat name if known in the legacy source, or `None` when unknown.
-        source_seat: Option<&'a str>,
     },
 }
 
@@ -388,7 +369,7 @@ pub struct SaveArtifact<'a> {
     pub operation_id: &'a ArtifactOperationId,
     /// Source file or external restricted reference to record.
     pub source: ArtifactSource<'a>,
-    /// Verified live seat occupant or historical import provenance.
+    /// Verified live seat occupant.
     pub attribution: ArtifactAuthorRequest<'a>,
     /// Visibility policy controlling cross-group citation and local storage.
     pub visibility: ArtifactVisibility,
@@ -442,7 +423,7 @@ pub struct ArtifactRecord {
     pub file_name: ArtifactFileName,
     /// Original source filename recorded at save time.
     pub original_name: String,
-    /// Immutable verified-seat attribution or historical import provenance.
+    /// Immutable verified-seat attribution.
     pub attribution: ArtifactAttribution,
     /// Visibility and storage policy.
     pub visibility: ArtifactVisibility,
@@ -466,13 +447,11 @@ pub struct ArtifactRecord {
 }
 
 impl ArtifactRecord {
-    /// Verified seat author for live artifacts; `None` for historical imports so unavailable
-    /// identities are never fabricated.
+    /// Verified seat author.
     #[must_use]
     pub fn author(&self) -> Option<&str> {
         match &self.attribution {
             ArtifactAttribution::VerifiedSeat { seat_id, .. } => Some(seat_id.as_str()),
-            ArtifactAttribution::HistoricalImport { .. } => None,
         }
     }
 
@@ -600,9 +579,6 @@ pub struct HomeBackupManifest {
     /// Ready artifacts present in the backed-up database snapshot, ordered by
     /// `(group_id, artifact_id)`.
     pub artifacts: Vec<BackupArtifactEntry>,
-    /// Imported room recovery trees referenced by this snapshot.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub imports: Vec<super::import::ImportManifest>,
 }
 
 /// Verification summary returned after restoring a Formation home from a backup manifest.

@@ -10,7 +10,6 @@ pub(crate) mod group;
 mod handoff;
 pub(crate) mod home;
 mod hook_waiter;
-pub(crate) mod import;
 mod message;
 mod request;
 pub(crate) mod room;
@@ -19,7 +18,6 @@ mod rule;
 pub mod scaffold;
 mod seat;
 pub(crate) mod seat_dir;
-pub(crate) mod session;
 pub(crate) mod start_hold;
 mod watch;
 mod watch_reader;
@@ -32,7 +30,6 @@ use crate::driver::sqlite;
 pub use artifact::{GroupArtifactRead, HomeArtifactRead};
 pub(crate) use audit::Audit;
 pub use grant::{GrantMut, GrantRead};
-pub use group::{GroupMut, GroupRead};
 pub use home::{
     GroupAudit, GroupAuditRead, GroupCardMut, GroupCardRead, GroupGrantMut, GroupGrantRead,
     GroupHookWaiter, GroupHookWaiterRead, GroupMessages, GroupMessagesMut, GroupRequestMut,
@@ -47,7 +44,6 @@ pub use request::{RequestMut, RequestRead};
 pub use roster::{RosterRead, RosterSeat, RosterSeats};
 pub use rule::{RuleMut, RuleRead};
 pub use seat::{Seats, SeatsRead};
-pub use session::{SessionPointer, SessionRoute};
 pub use watch::{Watch, WatchRead};
 pub use watch_reader::WatchLease;
 
@@ -82,6 +78,14 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// Refuse a room that holds a group record, so that it never reads as an empty legacy room.
+    pub(crate) fn refuse_interim_group(&self) -> Result<(), cw_base::Error> {
+        if sqlite::has_group(self.reader.version()) {
+            room::refuse_interim_group(&self.reader)?;
+        }
+        Ok(())
+    }
+
     /// First successful join recorded by the room, if available.
     pub fn first_join(&self) -> Result<Option<String>, cw_base::Error> {
         if self.reader.version() < 3 {
@@ -96,17 +100,6 @@ impl Snapshot {
             return Ok(None);
         }
         room::closure(&self.reader)
-    }
-
-    /// Versioned group record, compatibility format and history visible at the snapshot.
-    pub fn group(&self) -> GroupRead<'_> {
-        let version = self.reader.version();
-        GroupRead {
-            conn: &self.reader,
-            schema_version: version,
-            has_group: sqlite::has_group(version),
-            has_room_close: sqlite::has_room_close(version),
-        }
     }
 
     /// Applied roster visible at the snapshot.
@@ -211,11 +204,6 @@ impl Tx<'_> {
     /// Record the first and only close of this room.
     pub fn close_room(&self, at: i64, seat: &str) -> Result<(), cw_base::Error> {
         room::close(self.conn, at, seat)
-    }
-
-    /// Versioned group record and transaction history inside this write transaction.
-    pub fn group(&self) -> GroupMut<'_> {
-        GroupMut { conn: self.conn }
     }
 
     /// Applied roster records in this transaction.

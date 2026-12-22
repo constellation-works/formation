@@ -2,7 +2,7 @@
 title: Formation — Platoon command design
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-22
+updated_date: 2026-12-21
 status: Accepted
 feature: platoon-command
 doc_role: design
@@ -268,7 +268,7 @@ Use full rank names in commands and short forms in seat IDs. For example,
 
 | Resource | Verbs | Contract |
 | --- | --- | --- |
-| `group` | `add list show update check apply start import handoff close` | Open a session, inspect its tree, change metadata or suspend and resume an open group, start and replace seats through host adapters, import closed history and record closure |
+| `group` | `add list show update check apply start handoff close` | Open a session, inspect its tree, change metadata or suspend and resume an open group, start and replace seats through host adapters and record closure |
 | `status` | top-level command | Keep the operational overview, including mail, reader, watches, requests and degraded sources |
 | `roster` | `add list show update retire` | Manage individual seats, including the brief formerly on a card. Filter by group, rank, unit and active state |
 | `unit` | `add list show update move retire` | Inspect unit definitions or manage deployed units, modes and parents |
@@ -562,7 +562,8 @@ The steps below record how these commands were introduced beside the old ones, b
 `--cli-version` flag. The last step, removing the old commands and the flag, is done. It
 skipped the warning release under a
 [recorded deviation](4_decisions.md#legacy-commands-are-removed-at-once-deviating-from-std-017-r35).
-`group import`, described under the transition, went with them.
+`group import`, described under the transition, went with them, and so did the reader of the interim
+singleton format. No release had either.
 
 1. Introduce group reads, schema versioning and a compatibility reader first.
    Preserve historical IDs, original role labels, transcripts, grants, decisions

@@ -390,20 +390,6 @@ pub struct GroupChange {
     pub evidence_refs: Vec<String>,
 }
 
-/// Compatibility classification of a store read through a snapshot.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StoreFormat {
-    /// Pre-group legacy room (no versioned group record; implicit format 1).
-    LegacyRoom {
-        /// SQLite `user_version` visible in the snapshot.
-        schema_version: u32,
-        /// Legacy close timestamp and seat, if closed.
-        closed: Option<(i64, String)>,
-    },
-    /// Versioned group store supported by this build.
-    VersionedGroup(Box<GroupRecord>),
-}
-
 /// Input for opening a new versioned group or retrying a recorded opening attempt.
 #[derive(Clone, Copy, Debug)]
 pub struct OpenGroup<'a> {

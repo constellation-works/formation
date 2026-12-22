@@ -89,6 +89,8 @@ Meanings that changed under the same name:
 
 ### Changed
 
+- `group list` still lists every other group when one legacy group holds a time it cannot read. It
+  names that group on stderr.
 - The help pages of `group`, `mail`, `watch`, `duty` and `request` list their commands under short
   headings, as `formation --help` does, and wrap them to the terminal.
 - `make update-plugins` reports what Codex says about the trust of the Formation hooks after it

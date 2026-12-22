@@ -146,15 +146,6 @@ pub enum ArtifactOrigin {
         /// Verified host session bound to the seat at save time, if any.
         session_id: Option<String>,
     },
-    /// Historical room import provenance without inventing unavailable live identities.
-    HistoricalImport {
-        /// Legacy room identifier.
-        source_room: String,
-        /// Safe relative path inside the historical source.
-        source_path: String,
-        /// Originating seat name recorded in the legacy source, if known.
-        source_seat: Option<String>,
-    },
 }
 
 /// Machine-readable summary and metadata of one artifact (never inlines raw file bytes).
@@ -172,9 +163,9 @@ pub struct ArtifactView {
     pub file_name: String,
     /// Original source filename recorded at save time.
     pub original_name: String,
-    /// Verified seat author for live artifacts, or `None` for historical imports.
+    /// Verified seat author.
     pub author: Option<String>,
-    /// Immutable originating seat metadata or historical import provenance.
+    /// Immutable originating seat metadata.
     pub attribution: ArtifactOrigin,
     /// Visibility policy (`group_private`, `handoff`, or `restricted_reference`).
     pub visibility: ArtifactVisibility,

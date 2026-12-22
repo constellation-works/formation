@@ -66,9 +66,7 @@ pub(crate) trait RoomRecords {
 
 impl RoomRecords for Snapshot {
     fn group_version(&self) -> Result<GroupVersion, Error> {
-        Ok(GroupVersion::from_store_format(
-            &self.group().store_format()?,
-        ))
+        Ok(GroupVersion::Legacy)
     }
 
     fn roster_seats(&self) -> Result<Vec<RosterSeat>, Error> {

@@ -1,14 +1,14 @@
 //! Read-only group, historical shift and deployed-unit inspection.
 //!
 //! Reads versioned groups from the per-home `formation.sqlite3` index without scanning
-//! `<home>/groups/` for membership, and reads unimported legacy rooms and interim singleton
-//! groups through the read-only compatibility reader without migrating or writing events.
+//! `<home>/groups/` for membership, and reads legacy rooms through the read-only compatibility
+//! reader without migrating or writing events.
 
 use cw_base::{Error, Kind};
 use formation_store::contract::roster::Workspace;
 use formation_store::contract::{
     ADMIRAL, GroupLifecycle, GroupRecord, GroupSeatState, GroupUnitPrivateRecord, GroupUnitRecord,
-    Mailbox, PrivateStatus, StoreFormat, rfc3339,
+    Mailbox, PrivateStatus, rfc3339,
 };
 use formation_store::{GroupId, HomeSnapshot, HomeStore, RosterSeat, Snapshot, Store};
 use serde::Serialize;
@@ -29,8 +29,6 @@ use crate::runtime::{Ctx, held};
 pub enum GroupSource {
     /// Versioned group stored in the shared per-home `formation.sqlite3` database.
     HomeGroup,
-    /// Unimported interim singleton group stored in `rooms/<name>/inbox.sqlite3`.
-    SingletonGroup,
     /// Pre-group legacy room stored in `rooms/<name>/inbox.sqlite3` (implicit format 1).
     LegacyRoom,
 }
@@ -41,7 +39,6 @@ impl GroupSource {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::HomeGroup => "home_group",
-            Self::SingletonGroup => "singleton_group",
             Self::LegacyRoom => "legacy_room",
         }
     }
@@ -51,7 +48,6 @@ impl GroupSource {
     pub const fn label(self) -> &'static str {
         match self {
             Self::HomeGroup => "home",
-            Self::SingletonGroup => "singleton",
             Self::LegacyRoom => "legacy",
         }
     }
@@ -128,11 +124,11 @@ pub struct GroupSummary {
     pub grants_routes: bool,
 }
 
-/// Result of listing groups across `formation.sqlite3` and unimported compat rooms.
+/// Result of listing groups across `formation.sqlite3` and legacy rooms.
 pub struct GroupListing {
     /// Groups matching the optional filter, newest first.
     pub groups: Vec<GroupSummary>,
-    /// Legacy or singleton rooms, and imported archives, that could not be read.
+    /// Legacy rooms that could not be read.
     pub unreadable: Vec<Unreadable>,
     /// Requested status filter, if any.
     pub filter: Option<GroupStatus>,
@@ -184,7 +180,7 @@ pub struct GroupUnlistedSeat {
     pub seen: Option<String>,
 }
 
-/// Read-only view of one versioned group, interim singleton group or legacy room.
+/// Read-only view of one versioned group or legacy room.
 #[derive(Serialize)]
 pub struct GroupView {
     /// Group identifier or legacy room name.
@@ -358,10 +354,9 @@ impl From<Failure> for Error {
 }
 
 struct CompatEntry {
-    dir_name: String,
-    logical_id: String,
-    format: StoreFormat,
+    name: String,
     snapshot: Snapshot,
+    closed: Option<(i64, String)>,
 }
 
 struct LoadedGroup {
@@ -371,7 +366,7 @@ struct LoadedGroup {
     persisted_privates: Vec<GroupUnitPrivateRecord>,
 }
 
-/// List groups from the per-home `formation.sqlite3` index and unimported compat rooms.
+/// List groups from the per-home `formation.sqlite3` index and legacy rooms.
 pub(super) fn list(ctx: &Ctx<'_>, filter: Option<GroupStatus>) -> Result<GroupListing, Error> {
     let now = (ctx.clock)().unix_timestamp();
     let store = composition::open_existing_home_store(ctx.env)?;
@@ -380,64 +375,38 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: Option<GroupStatus>) -> Result<GroupLi
         Some(snapshot) => snapshot.groups().list()?,
         None => Vec::new(),
     };
-    let home_by_id: BTreeMap<&str, &GroupRecord> = home_records
+    let home_by_id: BTreeSet<&str> = home_records
         .iter()
-        .map(|record| (record.id.as_str(), record))
+        .map(|record| record.id.as_str())
         .collect();
 
-    let (mut compat, mut unreadable) = scan_compat_rooms(ctx.env)?;
-    // `None` marks an import whose archive failed to open or verify.
-    let mut imports = BTreeMap::new();
-    if let (Some(store), Some(snapshot)) = (&store, &home) {
-        for record in &home_records {
-            if let Some(manifest) = snapshot.import_manifest(&record.id)? {
-                let room = manifest.source.room.clone();
-                compat.retain(|entry| entry.dir_name != room);
-                let archive = match imported_entry(store, manifest) {
-                    Ok(archive) => Some(archive),
-                    Err(error) => {
-                        unreadable.push(Unreadable { room, error });
-                        None
-                    }
-                };
-                imports.insert(record.id.as_str(), archive);
-            }
-        }
-    }
-    let (deduped_compat, mut conflicts) = partition_compat(&home_by_id, compat);
-
-    if let Some(conflict) = conflicts.pop() {
-        return Err(Failure::AmbiguousGroupId(conflict).into());
+    let (compat, mut unreadable) = scan_compat_rooms(ctx.env)?;
+    if let Some(entry) = compat
+        .iter()
+        .find(|entry| home_by_id.contains(entry.name.as_str()))
+    {
+        return Err(ambiguous(&entry.name).into());
     }
 
     let mut entries = Vec::new();
-    if let Some(snapshot) = &home {
-        for record in &home_records {
-            let summary = match imports.get(record.id.as_str()) {
-                Some(Some(archive)) => match summarize_compat(archive, now) {
-                    Ok(summary) => summary,
-                    // An archive can verify and still hold a row no summary can read.
-                    Err(error) => {
-                        unreadable.push(Unreadable {
-                            room: archive.dir_name.clone(),
-                            error,
-                        });
-                        continue;
-                    }
-                },
-                // The index record alone is not verified history.
-                Some(None) => continue,
-                None => summarize_home_group(snapshot, record, now)?,
-            };
-            if filter.is_none_or(|status| summary.1.status == status) {
-                entries.push(summary);
-            }
-        }
-    }
-    for entry in deduped_compat {
-        let summary = summarize_compat(&entry, now)?;
+    let mut add = |summary: (Option<OffsetDateTime>, GroupSummary)| {
         if filter.is_none_or(|status| summary.1.status == status) {
             entries.push(summary);
+        }
+    };
+    if let Some(snapshot) = &home {
+        for record in &home_records {
+            add(summarize_home_group(snapshot, record, now)?);
+        }
+    }
+    for entry in compat {
+        match summarize_compat(&entry, now) {
+            Ok(summary) => add(summary),
+            // A room can open and still hold a row no summary can read.
+            Err(error) => unreadable.push(Unreadable {
+                room: entry.name,
+                error,
+            }),
         }
     }
 
@@ -504,44 +473,8 @@ fn load_selected(ctx: &Ctx<'_>, now: i64) -> Result<LoadedGroup, Error> {
 fn load_path_group(path: &Path, now: i64) -> Result<LoadedGroup, Error> {
     let store = Store::open(path)?;
     let snapshot = store.read_compat()?;
-    let format = snapshot.group().store_format()?;
-    let label = path.to_string_lossy().into_owned();
-    let (id, source, record) = match format {
-        StoreFormat::LegacyRoom { closed, .. } => (label, GroupSource::LegacyRoom, closed),
-        StoreFormat::VersionedGroup(record) => {
-            return load_singleton_snapshot(&snapshot, *record, now);
-        }
-    };
-    load_legacy_snapshot(&snapshot, id, source, record, now)
-}
-
-fn imported_entry(
-    store: &HomeStore,
-    manifest: formation_store::contract::import::ImportManifest,
-) -> Result<CompatEntry, Error> {
-    let snapshot = store.imported_room(&manifest)?;
-    let format = snapshot.group().store_format()?;
-    Ok(CompatEntry {
-        dir_name: manifest.source.room,
-        logical_id: manifest.source.group.to_string(),
-        format,
-        snapshot,
-    })
-}
-
-fn load_imported(entry: CompatEntry, now: i64) -> Result<LoadedGroup, Error> {
-    match entry.format {
-        StoreFormat::LegacyRoom { closed, .. } => load_legacy_snapshot(
-            &entry.snapshot,
-            entry.logical_id,
-            GroupSource::LegacyRoom,
-            closed,
-            now,
-        ),
-        StoreFormat::VersionedGroup(record) => {
-            load_singleton_snapshot(&entry.snapshot, *record, now)
-        }
-    }
+    let closed = snapshot.closure()?;
+    load_legacy_snapshot(&snapshot, path.to_string_lossy().into_owned(), closed, now)
 }
 
 fn load_named_group(env: &crate::Env, target: &str, now: i64) -> Result<LoadedGroup, Error> {
@@ -558,135 +491,28 @@ fn load_named_group(env: &crate::Env, target: &str, now: i64) -> Result<LoadedGr
         None => None,
     };
 
-    if let (Some(store), Some(snapshot)) = (&store, &home) {
-        let archive = if let Some(record) = &home_record {
-            snapshot.import_manifest(&record.id)?
-        } else {
-            snapshot.import_manifest_for_room(target)?
-        };
-        if let Some(manifest) = archive {
-            return load_imported(imported_entry(store, manifest)?, now);
-        }
-    }
-
     let (compat, unreadable) = scan_compat_rooms(env)?;
-    let mut matching_compat = Vec::new();
-    let mut dir_collisions = Vec::new();
-
-    for entry in compat {
-        let id_match = entry.logical_id == target;
-        let dir_match = entry.dir_name == target;
-        if !id_match && !dir_match {
-            continue;
-        }
-        if let Some(home_rec) = &home_record {
-            match &entry.format {
-                StoreFormat::VersionedGroup(rec)
-                    if rec.id == home_rec.id
-                        && rec.opening_attempt == home_rec.opening_attempt
-                        && rec.id_origin == home_rec.id_origin =>
-                {
-                    // Same migrated group; prefer formation.sqlite3 and show it once.
-                    continue;
-                }
-                StoreFormat::VersionedGroup(_) => {
-                    return Err(Failure::AmbiguousGroupId(format!(
-                        "ambiguous group identity `{target}`: home database record conflicts \
-                         with compat room `{}`",
-                        entry.dir_name
-                    ))
-                    .into());
-                }
-                StoreFormat::LegacyRoom { .. } => {
-                    return Err(Failure::AmbiguousGroupId(format!(
-                        "ambiguous group identity `{target}`: legacy room `rooms/{}` \
-                         conflicts with group in formation.sqlite3",
-                        entry.dir_name
-                    ))
-                    .into());
-                }
-            }
-        }
-        if id_match {
-            matching_compat.push(entry);
-        } else {
-            dir_collisions.push(entry);
-        }
-    }
-
+    let room = compat.into_iter().find(|entry| entry.name == target);
     if let (Some(snapshot), Some(record)) = (&home, home_record) {
+        if room.is_some() {
+            return Err(ambiguous(target).into());
+        }
         return load_home_snapshot(snapshot, &record, now);
     }
-
+    if let Some(entry) = room {
+        return load_legacy_snapshot(&entry.snapshot, entry.name, entry.closed, now);
+    }
     if let Some(bad) = unreadable.into_iter().find(|entry| entry.room == target) {
         return Err(bad.error);
     }
-
-    if matching_compat.len() > 1 {
-        let names = matching_compat
-            .iter()
-            .map(|entry| format!("rooms/{}", entry.dir_name))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(Failure::AmbiguousGroupId(format!(
-            "ambiguous group identity `{target}`: matched multiple compat rooms ({names})"
-        ))
-        .into());
-    }
-    if !matching_compat.is_empty() && !dir_collisions.is_empty() {
-        let others = dir_collisions
-            .iter()
-            .map(|entry| format!("rooms/{} (id `{}`)", entry.dir_name, entry.logical_id))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(Failure::AmbiguousGroupId(format!(
-            "ambiguous group identity `{target}`: matches both id `{target}` and \
-             directory name of {others}"
-        ))
-        .into());
-    }
-    if let Some(entry) = matching_compat.pop() {
-        return match entry.format {
-            StoreFormat::LegacyRoom { closed, .. } => load_legacy_snapshot(
-                &entry.snapshot,
-                entry.logical_id,
-                GroupSource::LegacyRoom,
-                closed,
-                now,
-            ),
-            StoreFormat::VersionedGroup(record) => {
-                load_singleton_snapshot(&entry.snapshot, *record, now)
-            }
-        };
-    }
-    if dir_collisions.len() == 1 {
-        let entry = dir_collisions.remove(0);
-        return match entry.format {
-            StoreFormat::LegacyRoom { closed, .. } => load_legacy_snapshot(
-                &entry.snapshot,
-                entry.logical_id,
-                GroupSource::LegacyRoom,
-                closed,
-                now,
-            ),
-            StoreFormat::VersionedGroup(record) => {
-                load_singleton_snapshot(&entry.snapshot, *record, now)
-            }
-        };
-    }
-    if dir_collisions.len() > 1 {
-        let names = dir_collisions
-            .iter()
-            .map(|entry| format!("rooms/{} (id `{}`)", entry.dir_name, entry.logical_id))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(Failure::AmbiguousGroupId(format!(
-            "ambiguous group identity `{target}`: {names}"
-        ))
-        .into());
-    }
-
     Err(Failure::GroupNotFound(target.to_owned()).into())
+}
+
+fn ambiguous(name: &str) -> Failure {
+    Failure::AmbiguousGroupId(format!(
+        "ambiguous group identity `{name}`: legacy room `rooms/{name}` conflicts with group in \
+         formation.sqlite3"
+    ))
 }
 
 /// The unnamed default, chosen as `status` chooses it. Legacy rooms are not read.
@@ -706,98 +532,22 @@ fn scan_compat_rooms(env: &crate::Env) -> Result<(Vec<CompatEntry>, Vec<Unreadab
     let mut entries = Vec::new();
     let mut unreadable = Vec::new();
     for candidate in composition::discover_rooms(env)? {
-        let dir_name = candidate.name;
-        match candidate.store {
-            Ok(store) => match store.read_compat() {
-                Ok(snapshot) => match snapshot.group().store_format() {
-                    Ok(format) => {
-                        let logical_id = match &format {
-                            StoreFormat::LegacyRoom { .. } => dir_name.clone(),
-                            StoreFormat::VersionedGroup(record) => record.id.as_str().to_owned(),
-                        };
-                        entries.push(CompatEntry {
-                            dir_name,
-                            logical_id,
-                            format,
-                            snapshot,
-                        });
-                    }
-                    Err(error) => unreadable.push(Unreadable {
-                        room: dir_name,
-                        error,
-                    }),
-                },
-                Err(error) => unreadable.push(Unreadable {
-                    room: dir_name,
-                    error,
-                }),
-            },
-            Err(error) => unreadable.push(Unreadable {
-                room: dir_name,
-                error,
+        let name = candidate.name;
+        let opened = candidate.store.and_then(|store| {
+            let snapshot = store.read_compat()?;
+            let closed = snapshot.closure()?;
+            Ok((snapshot, closed))
+        });
+        match opened {
+            Ok((snapshot, closed)) => entries.push(CompatEntry {
+                name,
+                snapshot,
+                closed,
             }),
+            Err(error) => unreadable.push(Unreadable { room: name, error }),
         }
     }
     Ok((entries, unreadable))
-}
-
-fn partition_compat(
-    home_by_id: &BTreeMap<&str, &GroupRecord>,
-    compat: Vec<CompatEntry>,
-) -> (Vec<CompatEntry>, Vec<String>) {
-    let mut deduped = Vec::new();
-    let mut conflicts = Vec::new();
-    let mut seen_ids: BTreeMap<String, String> = BTreeMap::new();
-
-    for entry in compat {
-        if let Some(home_rec) = home_by_id.get(entry.logical_id.as_str()) {
-            match &entry.format {
-                StoreFormat::VersionedGroup(rec)
-                    if rec.id == home_rec.id
-                        && rec.opening_attempt == home_rec.opening_attempt
-                        && rec.id_origin == home_rec.id_origin =>
-                {
-                    // Migrated group present in both stores; show formation.sqlite3 copy once.
-                    continue;
-                }
-                StoreFormat::VersionedGroup(_) => {
-                    conflicts.push(format!(
-                        "ambiguous group identity `{}`: home database record conflicts with \
-                         rooms/{}",
-                        entry.logical_id, entry.dir_name
-                    ));
-                    continue;
-                }
-                StoreFormat::LegacyRoom { .. } => {
-                    conflicts.push(format!(
-                        "ambiguous group identity `{}`: legacy room `rooms/{}` conflicts with \
-                         group in formation.sqlite3",
-                        entry.logical_id, entry.dir_name
-                    ));
-                    continue;
-                }
-            }
-        }
-        if entry.dir_name != entry.logical_id && home_by_id.contains_key(entry.dir_name.as_str()) {
-            conflicts.push(format!(
-                "ambiguous group identity `{}`: compat room `rooms/{}` holds group `{}` \
-                 but conflicts with home group `{}`",
-                entry.dir_name, entry.dir_name, entry.logical_id, entry.dir_name
-            ));
-            continue;
-        }
-        if let Some(previous_dir) = seen_ids.get(&entry.logical_id) {
-            conflicts.push(format!(
-                "ambiguous group identity `{}`: claimed by both `rooms/{previous_dir}` and \
-                 `rooms/{}`",
-                entry.logical_id, entry.dir_name
-            ));
-            continue;
-        }
-        seen_ids.insert(entry.logical_id.clone(), entry.dir_name.clone());
-        deduped.push(entry);
-    }
-    (deduped, conflicts)
 }
 
 fn summarize_home_group(
@@ -902,82 +652,21 @@ fn summarize_compat(
         .flat_map(RosterSeat::assigned_workspaces)
         .collect();
 
-    let (
-        source,
-        format_version,
-        id_origin,
-        revision,
-        status,
-        title,
-        opened,
-        opened_at,
-        opened_by,
-        closed_at,
-        closed_by,
-        close_kind,
-        is_closed,
-    ) = match &entry.format {
-        StoreFormat::LegacyRoom {
-            schema_version: _,
-            closed,
-        } => {
-            let opened_stamp = match application {
-                Some((at, _)) => rfc3339(at),
-                None => entry.snapshot.first_join()?,
-            };
-            let parsed = opened_stamp
-                .as_deref()
-                .map(|stamp| OffsetDateTime::parse(stamp, &Rfc3339))
-                .transpose()
-                .map_err(|error| Failure::InvalidOpenTime(entry.logical_id.clone(), error))?;
-            let (closed_at, closed_by) = lifecycle::closure_fields(closed.clone());
-            let is_closed = closed.is_some();
-            (
-                GroupSource::LegacyRoom,
-                formation_store::contract::LEGACY_ROOM_FORMAT_VERSION,
-                None,
-                None,
-                if is_closed {
-                    GroupStatus::Closed
-                } else {
-                    GroupStatus::Active
-                },
-                None,
-                parsed,
-                parsed.and_then(|at| rfc3339(at.unix_timestamp())),
-                None,
-                closed_at,
-                closed_by,
-                None,
-                is_closed,
-            )
-        }
-        StoreFormat::VersionedGroup(record) => {
-            let (closed_at, closed_by, close_kind) = match &record.lifecycle {
-                GroupLifecycle::Closed(closure) => (
-                    rfc3339(closure.at),
-                    closure.by.clone(),
-                    Some(closure.kind.as_str().to_owned()),
-                ),
-                GroupLifecycle::Active | GroupLifecycle::Suspended(_) => (None, None, None),
-            };
-            let is_closed = matches!(record.lifecycle, GroupLifecycle::Closed(_));
-            (
-                GroupSource::SingletonGroup,
-                record.format_version,
-                Some(record.id_origin.as_str().to_owned()),
-                Some(record.revision),
-                GroupStatus::from_lifecycle(&record.lifecycle),
-                record.title.clone(),
-                OffsetDateTime::from_unix_timestamp(record.opened_at).ok(),
-                rfc3339(record.opened_at),
-                record.opened_by.clone(),
-                closed_at,
-                closed_by,
-                close_kind,
-                is_closed,
-            )
-        }
+    let opened_stamp = match application {
+        Some((at, _)) => rfc3339(at),
+        None => entry.snapshot.first_join()?,
+    };
+    let opened = opened_stamp
+        .as_deref()
+        .map(|stamp| OffsetDateTime::parse(stamp, &Rfc3339))
+        .transpose()
+        .map_err(|error| Failure::InvalidOpenTime(entry.name.clone(), error))?;
+    let (closed_at, closed_by) = lifecycle::closure_fields(entry.closed.clone());
+    let is_closed = entry.closed.is_some();
+    let status = if is_closed {
+        GroupStatus::Closed
+    } else {
+        GroupStatus::Active
     };
 
     let held_count = if is_closed {
@@ -994,18 +683,18 @@ fn summarize_compat(
     Ok((
         opened,
         GroupSummary {
-            id: entry.logical_id.clone(),
-            source,
-            format_version,
-            id_origin,
-            revision,
+            id: entry.name.clone(),
+            source: GroupSource::LegacyRoom,
+            format_version: formation_store::contract::LEGACY_ROOM_FORMAT_VERSION,
+            id_origin: None,
+            revision: None,
             status,
-            title,
-            opened_at,
-            opened_by,
+            title: None,
+            opened_at: opened.and_then(|at| rfc3339(at.unix_timestamp())),
+            opened_by: None,
             closed_at,
             closed_by,
-            close_kind,
+            close_kind: None,
             seats: SeatCounts {
                 held: held_count,
                 planned,
@@ -1100,82 +789,9 @@ fn load_home_snapshot(
     })
 }
 
-fn load_singleton_snapshot(
-    snapshot: &Snapshot,
-    record: GroupRecord,
-    now: i64,
-) -> Result<LoadedGroup, Error> {
-    let roster = snapshot.roster().seats()?;
-    let stamp = snapshot.roster().application()?;
-    let workspaces = snapshot.roster().workspaces()?;
-    let mailboxes = snapshot.seats().mailboxes()?;
-    let status = GroupStatus::from_lifecycle(&record.lifecycle);
-    let is_closed = status == GroupStatus::Closed;
-    let (seats, not_on_roster) = build_group_seats(roster, mailboxes, None, is_closed, now);
-    let roster_applied = !seats.is_empty() || stamp.is_some();
-    let (applied_at, applied_by) = match stamp {
-        Some((at, by)) => (rfc3339(at), by),
-        None => (None, None),
-    };
-    let (suspended_at, suspended_by, suspended_reason) = match &record.lifecycle {
-        GroupLifecycle::Suspended(suspension) => (
-            rfc3339(suspension.at),
-            suspension.by.clone(),
-            suspension.reason.clone(),
-        ),
-        GroupLifecycle::Active | GroupLifecycle::Closed(_) => (None, None, None),
-    };
-    let (closed_at, closed_by, close_kind, close_reason, close_successors) = match &record.lifecycle
-    {
-        GroupLifecycle::Closed(closure) => (
-            rfc3339(closure.at),
-            closure.by.clone(),
-            Some(closure.kind.as_str().to_owned()),
-            closure.reason.clone(),
-            closure.successors.clone(),
-        ),
-        GroupLifecycle::Active | GroupLifecycle::Suspended(_) => {
-            (None, None, None, None, Vec::new())
-        }
-    };
-    Ok(LoadedGroup {
-        view: GroupView {
-            id: record.id.as_str().to_owned(),
-            source: GroupSource::SingletonGroup,
-            format_version: record.format_version,
-            id_origin: Some(record.id_origin.as_str().to_owned()),
-            revision: Some(record.revision),
-            opening_attempt: Some(record.opening_attempt.as_str().to_owned()),
-            title: record.title,
-            status,
-            opened_at: rfc3339(record.opened_at),
-            opened_by: record.opened_by,
-            suspended_at,
-            suspended_by,
-            suspended_reason,
-            closed_at,
-            closed_by,
-            close_kind,
-            close_reason,
-            close_successors,
-            applied_at,
-            applied_by,
-            roster_applied,
-            grants_authority: false,
-            grants_routes: false,
-            seats,
-            not_on_roster,
-        },
-        workspaces,
-        persisted_units: Vec::new(),
-        persisted_privates: Vec::new(),
-    })
-}
-
 fn load_legacy_snapshot(
     snapshot: &Snapshot,
     id: String,
-    source: GroupSource,
     closed: Option<(i64, String)>,
     now: i64,
 ) -> Result<LoadedGroup, Error> {
@@ -1203,7 +819,7 @@ fn load_legacy_snapshot(
     Ok(LoadedGroup {
         view: GroupView {
             id,
-            source,
+            source: GroupSource::LegacyRoom,
             format_version: formation_store::contract::LEGACY_ROOM_FORMAT_VERSION,
             id_origin: None,
             revision: None,
