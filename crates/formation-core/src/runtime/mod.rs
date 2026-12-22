@@ -10,7 +10,7 @@ mod tests;
 
 use crate::composition::{HomeGroupContext, HomeHookContext, HomeJoinContext, MailContext};
 
-pub(crate) use audit::{AuditAction, record_delivery};
+pub(crate) use audit::{AuditAction, AuditCaller, record_delivery, record_group_transaction};
 pub(crate) use envelope::reserve_envelope_id;
 pub(crate) use exec::{App, RoomAccess, exec};
 pub(crate) use presence::held;

@@ -5,10 +5,11 @@ use super::{
     GroupTx, GroupUpdate, HOME_GROUP, Instant, NewGroupUnit, PlanUnit, PlatoonPlan, Rank,
     RequestState, RetireGroupUnit, RosterSeat, SEAT_ID_EXAMPLE, STRUCTURAL_RULE, Serialize,
     UNIT_ID_RESERVED, UnitKind, authorize_structural, check_assignable, commit_plan_tx,
-    composition, guard_start_in_flight, plan, record_audit, seed_units_from_plan_tx, unit_diff_ids,
+    composition, guard_start_in_flight, plan, seed_units_from_plan_tx, unit_diff_ids,
     validate_required_text, validate_seat_id, validate_unit_id,
 };
 use crate::app::roster::plan_error;
+use crate::runtime;
 
 /// Structural operation authorized by the bound colonel.
 pub enum CompanyAction {
@@ -404,14 +405,15 @@ pub(in crate::app::roster) fn change(
         )?;
         commit_plan_tx(&group, &plan, updated.revision)?;
         group.roster().stamp(at, Some(&actor))?;
-        record_audit(
+        runtime::record_group_transaction(
+            ctx,
             &group,
-            ctx.actor,
-            "unit move",
-            &actor,
-            false,
+            runtime::AuditAction::new("unit move", [("reason", AuditInput::Redacted)]),
+            runtime::AuditCaller {
+                seat: &actor,
+                terminal: false,
+            },
             &cut.parent,
-            [("reason", AuditInput::Redacted)],
             now,
             start,
         )?;

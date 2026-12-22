@@ -8,8 +8,8 @@
 use cw_base::{Error, Kind};
 use formation_store::contract::roster::{AIDE, GENERAL, Rank};
 use formation_store::contract::{
-    ADMIRAL, AuditEvent, AuditInput, AuditStatus, FiledCard, GroupChangeKind, GroupLifecycle,
-    GroupSeatState, GroupUpdate, NewSeatStart, SeatHistoryEntry, SeatStartState, rfc3339,
+    ADMIRAL, AuditInput, FiledCard, GroupChangeKind, GroupLifecycle, GroupSeatState, GroupUpdate,
+    NewSeatStart, SeatHistoryEntry, SeatStartState, rfc3339,
 };
 use formation_store::{GroupId, GroupSnapshot, GroupTx, HomeStore, RosterSeat, SessionId};
 use serde::Serialize;
@@ -570,17 +570,21 @@ pub(super) fn add(ctx: &Ctx<'_>, request: AddSeatRequest) -> Result<SeatMutation
             }
         }
 
-        record_audit(
+        runtime::record_group_transaction(
+            ctx,
             &group,
-            ctx.actor,
-            "roster add",
-            &actor,
-            session.is_none(),
+            runtime::AuditAction::new(
+                "roster add",
+                [
+                    ("rank", AuditInput::Redacted),
+                    ("set", AuditInput::Labels(set_labels.clone())),
+                ],
+            ),
+            runtime::AuditCaller {
+                seat: &actor,
+                terminal: session.is_none(),
+            },
             &request.seat,
-            [
-                ("rank", AuditInput::Redacted),
-                ("set", AuditInput::Labels(set_labels.clone())),
-            ],
             now,
             start,
         )?;
@@ -947,17 +951,21 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<SeatMu
                 )?;
             }
         }
-        record_audit(
+        runtime::record_group_transaction(
+            ctx,
             &group,
-            ctx.actor,
-            "roster update",
-            &actor,
-            session.is_none(),
+            runtime::AuditAction::new(
+                "roster update",
+                [
+                    ("set", AuditInput::Labels(set_labels.clone())),
+                    ("removed", AuditInput::Labels(removed_labels.clone())),
+                ],
+            ),
+            runtime::AuditCaller {
+                seat: &actor,
+                terminal: session.is_none(),
+            },
             &target.name,
-            [
-                ("set", AuditInput::Labels(set_labels.clone())),
-                ("removed", AuditInput::Labels(removed_labels.clone())),
-            ],
             now,
             start,
         )?;
@@ -1108,14 +1116,15 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireSeatRequest) -> Result<SeatRe
         )?;
 
         let group = tx.group(&group_id)?;
-        record_audit(
+        runtime::record_group_transaction(
+            ctx,
             &group,
-            ctx.actor,
-            "roster retire",
-            &actor,
-            session.is_none(),
+            runtime::AuditAction::new("roster retire", [("confirm", AuditInput::Flag(true))]),
+            runtime::AuditCaller {
+                seat: &actor,
+                terminal: session.is_none(),
+            },
             &target.name,
-            [("confirm", AuditInput::Flag(true))],
             now,
             start,
         )?;
@@ -2079,36 +2088,4 @@ fn notify_brief_change(
         messages.mark_terminal(receipt)?;
     }
     Ok(true)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn record_audit<const N: usize>(
-    group: &GroupTx<'_>,
-    os_actor: Option<&str>,
-    command: &str,
-    caller: &str,
-    terminal: bool,
-    target: &str,
-    inputs: [(&str, AuditInput); N],
-    now: time::OffsetDateTime,
-    start: Instant,
-) -> Result<(), Error> {
-    let mut map = BTreeMap::new();
-    for (key, value) in inputs {
-        map.insert(key.to_owned(), value);
-    }
-    let event = AuditEvent {
-        at: now,
-        actor: os_actor.map(str::to_owned),
-        caller: Some(caller.to_owned()),
-        terminal,
-        command: command.to_owned(),
-        inputs: Some(map),
-        status: AuditStatus::Success,
-        target: Some(target.to_owned()),
-        error_code: None,
-        duration_ms: u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
-    };
-    let _ = group.audit().append(&event)?;
-    Ok(())
 }

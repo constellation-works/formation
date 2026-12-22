@@ -14,10 +14,10 @@ use formation_store::contract::roster::{
     GENERAL, PlanPrivate, PlanUnit, PlatoonMode, PlatoonPlan, Rank, UnitKind,
 };
 use formation_store::contract::{
-    ArtifactId, ArtifactStatus, AuditEvent, AuditInput, AuditStatus, GroupChangeKind,
-    GroupLifecycle, GroupSeatState, GroupUnitPrivateRecord, GroupUnitRecord, GroupUpdate,
-    NewGroupUnit, NewGroupUnitPrivate, NewSeatStart, PinnedDuty, PrivateStatus, RequestState,
-    RetireGroupUnit, SeatStart, SeatStartState, UpdateGroupUnit, UpdateGroupUnitPrivate, rfc3339,
+    ArtifactId, ArtifactStatus, AuditInput, GroupChangeKind, GroupLifecycle, GroupSeatState,
+    GroupUnitPrivateRecord, GroupUnitRecord, GroupUpdate, NewGroupUnit, NewGroupUnitPrivate,
+    NewSeatStart, PinnedDuty, PrivateStatus, RequestState, RetireGroupUnit, SeatStart,
+    SeatStartState, UpdateGroupUnit, UpdateGroupUnitPrivate, rfc3339,
 };
 use formation_store::{GroupId, GroupSnapshot, GroupTx, HomeStore, RosterSeat};
 use serde::Serialize;
@@ -34,7 +34,7 @@ use super::{
 };
 use crate::app::duty;
 use crate::composition;
-use crate::runtime::Ctx;
+use crate::runtime::{self, Ctx};
 
 /// How these commands name themselves when they refuse a group target.
 const HOME_GROUP: &str = "unit commands";
@@ -614,17 +614,21 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireUnitRequest) -> Result<UnitRe
 
         remove_units_from_plan_tx(&group, &retired_unit_ids, updated.revision)?;
 
-        record_audit(
+        runtime::record_group_transaction(
+            ctx,
             &group,
-            ctx.actor,
-            "unit retire",
-            &actor,
-            session.is_none(),
+            runtime::AuditAction::new(
+                "unit retire",
+                [
+                    ("kind", AuditInput::Redacted),
+                    ("confirm", AuditInput::Flag(true)),
+                ],
+            ),
+            runtime::AuditCaller {
+                seat: &actor,
+                terminal: session.is_none(),
+            },
             &target.unit_id,
-            [
-                ("kind", AuditInput::Redacted),
-                ("confirm", AuditInput::Flag(true)),
-            ],
             now,
             start,
         )?;
@@ -1667,14 +1671,15 @@ fn add_platoon(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, E
             },
         )?;
 
-        record_audit(
+        runtime::record_group_transaction(
+            ctx,
             &group,
-            ctx.actor,
-            "unit add",
-            &actor,
-            session.is_none(),
+            runtime::AuditAction::new("unit add", [("kind", AuditInput::Redacted)]),
+            runtime::AuditCaller {
+                seat: &actor,
+                terminal: session.is_none(),
+            },
             &request.id,
-            [("kind", AuditInput::Redacted)],
             now,
             start,
         )?;
@@ -2113,14 +2118,15 @@ fn add_squad(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, Err
             updated.revision,
         )?;
 
-        record_audit(
+        runtime::record_group_transaction(
+            ctx,
             &group,
-            ctx.actor,
-            "unit add",
-            &actor,
-            session.is_none(),
+            runtime::AuditAction::new("unit add", [("kind", AuditInput::Redacted)]),
+            runtime::AuditCaller {
+                seat: &actor,
+                terminal: session.is_none(),
+            },
             &request.id,
-            [("kind", AuditInput::Redacted)],
             now,
             start,
         )?;
@@ -3597,39 +3603,4 @@ fn is_empty_helper_pickup(text: &str) -> bool {
 
 fn start_action(group: &GroupId, seat: &str, provider: &str) -> String {
     format!("join in a {provider} session: formation mail join {seat} --group {group}")
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "matches the group audit event payload shape"
-)]
-fn record_audit<const N: usize>(
-    group: &GroupTx<'_>,
-    os_actor: Option<&str>,
-    command: &str,
-    caller: &str,
-    terminal: bool,
-    target: &str,
-    inputs: [(&str, AuditInput); N],
-    now: time::OffsetDateTime,
-    start: Instant,
-) -> Result<(), Error> {
-    let mut map = BTreeMap::new();
-    for (key, value) in inputs {
-        map.insert(key.to_owned(), value);
-    }
-    let event = AuditEvent {
-        at: now,
-        actor: os_actor.map(str::to_owned),
-        caller: Some(caller.to_owned()),
-        terminal,
-        command: command.to_owned(),
-        inputs: Some(map),
-        status: AuditStatus::Success,
-        target: Some(target.to_owned()),
-        error_code: None,
-        duration_ms: u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX),
-    };
-    let _ = group.audit().append(&event)?;
-    Ok(())
 }
