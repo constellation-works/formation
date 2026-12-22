@@ -11,8 +11,8 @@ Options:
       --option <LABEL: TEXT>   Choice as "label: text". Supply this flag two to four times
       --recommend <LABEL>      Label of the option you recommend
       --blocking               Mark the request as blocking the asker's work
-      --workspace <WORKSPACE>  Workspace name or `all`; defaults to first assigned or `all` if none
-      --binds <WORKSPACE>      Workspace binds, repeatable; default: effective target workspace
+      --workspace <WORKSPACE>  Workspace it concerns, or `all` [default: first assigned, else all]
+      --binds <WORKSPACE>      Workspace the decision binds, repeatable [default: target workspace]
       --settle <LABEL>         Open and settle with this option under your own authority
       --after <REQUEST>        Follow up on the ruling the refusal names
       --group <NAME|PATH>      Group [default: $FORMATION_GROUP, session's, or the only active]
