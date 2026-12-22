@@ -264,7 +264,9 @@ prevent either close.
 
 A group that nobody used needs none of this, on a host without a close fence checker. From the
 general's terminal, name only the group to see what was found, then add --confirm. Any other
-group, and any group on a host with a fence checker, is told what the full close needs.
+group, and any group on a host with a valid fence checker, is told what the full close needs. On a
+host whose fence checker is incomplete or not protected, the close refuses instead, and an
+administrator must repair or remove the checker.
 
 Examples:
   formation group close g-26 --confirm
