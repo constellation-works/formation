@@ -27,6 +27,11 @@ use support::{bare_group, staffed};
 #[cfg(unix)]
 const LEASE_TEST_BUDGET: Duration = Duration::from_secs(100);
 
+/// How long a pause waits for the locks on the database, and then for the stop. The stop
+/// wait also covers a [`Reader`]'s cold start on a loaded runner.
+#[cfg(unix)]
+const PAUSE_DEADLINE: Duration = Duration::from_secs(30);
+
 const PROVIDERS: [&str; 2] = ["claude", "codex"];
 
 const EVENTS: [&str; 2] = ["user-prompt", "stop"];
@@ -176,8 +181,8 @@ impl HookProcess {
     /// Stop the waiter holding no lock on `db`; the caller sends `SIGCONT`. One stopped
     /// while it rebuilds the write-ahead index would keep SQLite's write lock, and every
     /// other open of the database would fail with `locking protocol`.
-    fn freeze(&self, db: &Path) {
-        self.freeze_after(db, || {});
+    fn freeze(&mut self, db: &Path) {
+        self.freeze_after(db, PAUSE_DEADLINE, || {});
     }
 
     /// [`Self::freeze`], calling `contended` first if a lock on `db` delays the stop.
@@ -185,25 +190,45 @@ impl HookProcess {
     /// In WAL mode every SQLite connection holds a shared lock on the database file until
     /// it closes. While this fixture holds the exclusive lock no process has a connection,
     /// so one `SIGSTOP` lands where the waiter holds nothing. Another process's lock is
-    /// waited out with the waiter still running. The caller must have no connection to
-    /// `db` open: closing the file here drops this process's locks on it.
-    fn freeze_after(&self, db: &Path, contended: impl FnOnce()) {
+    /// waited out with the waiter still running, for at most `timeout`. The caller must
+    /// have no connection to `db` open: closing the file here drops this process's locks
+    /// on it.
+    fn freeze_after(&mut self, db: &Path, timeout: Duration, contended: impl FnOnce()) {
         let gate = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .open(db)
             .unwrap();
-        if let Err(error) = whole_file_lock(&gate, libc::F_SETLK) {
+        let mut contended = Some(contended);
+        let mut deadline = Instant::now() + timeout;
+        while let Err(error) = whole_file_lock(&gate, libc::F_SETLK) {
             assert!(
                 matches!(error.raw_os_error(), Some(libc::EACCES | libc::EAGAIN)),
                 "lock {}: {error}",
                 db.display()
             );
-            contended();
-            whole_file_lock(&gate, libc::F_SETLKW).unwrap();
+            if let Some(contended) = contended.take() {
+                contended();
+                deadline = Instant::now() + timeout;
+                continue;
+            }
+            let status = self.0.as_mut().unwrap().try_wait().unwrap();
+            assert!(
+                status.is_none(),
+                "hook {} exited while a lock delayed its pause: {status:?}",
+                self.pid()
+            );
+            assert!(
+                Instant::now() < deadline,
+                "no exclusive lock on {} within {timeout:?} to pause hook {}; held by process {:?}",
+                db.display(),
+                self.pid(),
+                conflicting_owner(&gate)
+            );
+            std::thread::sleep(Duration::from_millis(10));
         }
         self.signal(libc::SIGSTOP);
-        await_stop(self.pid());
+        await_stop(self.pid(), PAUSE_DEADLINE);
     }
 
     fn is_alive(&mut self) -> bool {
@@ -282,7 +307,7 @@ impl Reader {
         let mut cmd = group.0.command("python3");
         cmd.args(["-c", script]).arg(group.db());
         let child = SpawnedChild::spawn(&mut cmd);
-        await_stop(child.pid());
+        await_stop(child.pid(), PAUSE_DEADLINE);
         Self(child)
     }
 
@@ -1398,15 +1423,31 @@ fn body_lines_stay_quoted_and_controls_escaped_for_both_hooks() {
     }
 }
 
-/// Return once the unreaped child `pid` has stopped: `kill` returns before the stop takes
-/// effect.
+/// Return once the unreaped child `pid` has stopped, failing after `timeout`: `kill`
+/// returns before the stop takes effect.
 #[cfg(unix)]
-fn await_stop(pid: u32) {
+fn await_stop(pid: u32, timeout: Duration) {
     let pid = libc::pid_t::try_from(pid).unwrap();
+    let deadline = Instant::now() + timeout;
     let mut status = 0;
-    // SAFETY: `status` outlives the call, and the pid is this fixture's child.
-    let waited = unsafe { libc::waitpid(pid, &mut status, libc::WUNTRACED) };
-    assert_eq!(waited, pid);
+    loop {
+        // SAFETY: `status` outlives the call, and the pid is this fixture's child.
+        let waited = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG | libc::WUNTRACED) };
+        if waited != 0 {
+            assert_eq!(
+                waited,
+                pid,
+                "wait for child {pid}: {}",
+                std::io::Error::last_os_error()
+            );
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "child {pid} did not stop within {timeout:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert!(libc::WIFSTOPPED(status), "child exited: {status}");
 }
 
@@ -1429,6 +1470,13 @@ fn whole_file_lock(file: &std::fs::File, command: libc::c_int) -> std::io::Resul
     }
 }
 
+/// A process whose lock conflicts with a write lock over all of `file`, if any does.
+#[cfg(unix)]
+fn conflicting_owner(file: &std::fs::File) -> Option<libc::pid_t> {
+    let lock = whole_file_lock(file, libc::F_GETLK).unwrap();
+    (lock.l_type != flock_field(libc::F_UNLCK)).then_some(lock.l_pid)
+}
+
 /// A process holding a lock on `db` or on its write-ahead index, if any does. The caller
 /// must have no connection to `db` open: closing these files drops this process's locks.
 #[cfg(unix)]
@@ -1442,8 +1490,7 @@ fn lock_owner(db: &Path) -> Option<libc::pid_t> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
             Err(error) => panic!("open {}: {error}", path.display()),
         };
-        let lock = whole_file_lock(&file, libc::F_GETLK).unwrap();
-        (lock.l_type != flock_field(libc::F_UNLCK)).then_some(lock.l_pid)
+        conflicting_owner(&file)
     })
 }
 
@@ -1903,7 +1950,7 @@ fn freezing_a_waiter_does_not_count_an_independent_readers_lock_as_the_waiters()
     // A reader's lock delays the stop, and the waiter keeps running until it is gone.
     let reader = Reader::hold(&group);
     let mut contended = false;
-    waiter.freeze_after(&db, || {
+    waiter.freeze_after(&db, PAUSE_DEADLINE, || {
         let mut status = 0;
         // SAFETY: `status` outlives the call, and the pid is this fixture's child.
         let changed = unsafe {
@@ -1934,6 +1981,47 @@ fn freezing_a_waiter_does_not_count_an_independent_readers_lock_as_the_waiters()
             .count(),
         1
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pause_that_cannot_complete_fails_at_its_deadline() {
+    fn failure(pause: impl FnOnce()) -> String {
+        let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(pause)).unwrap_err();
+        *payload.downcast::<String>().unwrap()
+    }
+
+    let group = Group::new();
+    let db = group.db();
+    let reader = Reader::hold(&group);
+    // A child that never opens the database leaves the reader as its only lock holder.
+    let mut cmd = group.0.command("sleep");
+    cmd.arg("60");
+    let mut paused = HookProcess::spawn_command(&mut cmd, &json!({}));
+    let pid = libc::pid_t::try_from(paused.pid()).unwrap();
+
+    // Nothing signals the child, so no stop is acknowledged.
+    let text = failure(|| await_stop(paused.pid(), Duration::from_millis(100)));
+    assert!(text.contains("did not stop within"), "{text}");
+    assert!(paused.is_alive());
+
+    // The reader stays stopped, so its lock outlasts the deadline.
+    let text = failure(move || paused.freeze_after(&db, Duration::from_millis(100), || {}));
+    let holder = format!("held by process Some({})", reader.pid());
+    assert!(text.contains(&holder), "{text}");
+
+    // Unwinding killed and reaped the child.
+    let mut status = 0;
+    // SAFETY: `status` outlives the call.
+    assert_eq!(
+        unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) },
+        -1
+    );
+    assert_eq!(
+        std::io::Error::last_os_error().raw_os_error(),
+        Some(libc::ECHILD)
+    );
+    reader.release();
 }
 
 #[cfg(unix)]
