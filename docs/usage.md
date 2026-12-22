@@ -60,7 +60,7 @@ watch -n 5 formation status   # keep it open in a pane
 
 Status reads the selected group's current revision. It shows each platoon's reporting parent, effective and requested mode, pickup gaps and current seat assignments. A pending replacement appears alongside the incumbent's presence. Open requests appear as missed follow-ups one hour after the last holder or state change. Unavailable mail, requests or watch data stay visible as gaps. Use `--after-revision <n>` to page the group changes in JSON, taking `next_after` as the next cursor. `--full` shows visible reasons and evidence references in the text view. Status reads leave history and presence untouched.
 
-**Which group a command uses.** Pass `--group <name>` before or after the subcommand to name it. Without that, a command uses `FORMATION_GROUP`, then the group this session has joined, then, from a terminal with no agent session, the only active group. With several active groups or none, the command refuses with `room_required` and lists them. A closed group from before `formation.sqlite3` can also be named by its directory path. Run `formation group list` to see every group and `formation group show <group>` to inspect one.
+**Which group a command uses.** Pass `--group <name>` before or after the subcommand to name it. Without that, a command uses `FORMATION_GROUP`, then the group this session has joined, then, from a terminal with no agent session, the only active group. A group from an older release is never picked this way, so name it, or give its directory path, to read it. With several active groups or none, the command refuses with `room_required` and lists them. Run `formation group list` to see every group and `formation group show <group>` to inspect one.
 
 Commands that act on no group, such as `init`, `update`, `completions`, `hook`, `rank`, `group list`, `group add`, `group check`, `house check`, `duty check` and the offline `duty list` and `duty show`, refuse `--group`. A repeated `--group` is refused too. Both happen before a command reads stdin or opens storage.
 
@@ -431,8 +431,8 @@ You run it from a terminal. A colonel can run it when their session is the recor
 | --- | --- |
 | Settled | Skips it |
 | Held by you, by the colonel, or by a seat above the asker on the new roster | Keeps the holder |
-| Held by any other seat; asker on the new roster | Routes to the seat above the asker |
-| Held by any other seat; asker not on it | Routes to you and puts a notice in your inbox |
+| Held by any other seat; asker on the new roster | Routes to the new roster's colonel |
+| Held by any other seat; asker not on it, or that colonel is missing | Routes to you and puts a notice in your inbox |
 
 Grants are never carried. A closed group is read-only for requests: `request open`, `advise`, `settle`, `pass` and `reopen` refuse there with `group_state` and mail nothing. Closing a group settles none of its requests, so the open ones stay open in its record until you carry them. `request list` and `request show` still read a closed group.
 
@@ -767,7 +767,7 @@ Groups from before `formation.sqlite3` were called rooms and used other ranks. E
 
 `roster show` marks each line a seat filed itself with `[filed]`. A seat that joined without being on a roster is listed as `unlisted`. Handoff history from before group handoffs is reported as unavailable.
 
-No command changes a file in such a group: every write refuses with `legacy_read_only`. One file can appear: if the room has a `-wal` file but no `-shm` file, SQLite creates the `-shm` when it is read. If a group cannot be read, `group list` names it on stderr and lists the others. `group add --from` and `request carry --from` accept one as their source and leave it as it was.
+No command changes a room's rows or its database file: every write refuses with `legacy_read_only`. A read can create or rewrite one file, the room's `-shm` WAL index, and only when the room has a `-wal` file but no usable `-shm`: SQLite then builds the index so the read sees the rows the log holds. A room with no `-wal` file is read from its database file alone, and nothing is created. If a group cannot be read, `group list` names it on stderr and lists the others. `group add --from` and `request carry --from` accept one as their source and leave it as it was.
 
 Group names stay unique across both kinds. The [changelog](../CHANGELOG.md) lists every command, flag and value that was removed with the old rooms, and what to use now.
 

@@ -342,8 +342,6 @@ enum Failure {
     GroupNotFound(String),
     #[error("{0}")]
     AmbiguousGroupId(String),
-    #[error("group required: {0}")]
-    ActiveGroupRequired(String),
     #[error("group `{0}` has an invalid opening timestamp")]
     InvalidOpenTime(String, #[source] time::error::Parse),
 }
@@ -353,7 +351,6 @@ impl From<Failure> for Error {
         let (kind, code) = match &error {
             Failure::GroupNotFound(_) => (Kind::NotFound, "group_not_found"),
             Failure::AmbiguousGroupId(_) => (Kind::Refused, "ambiguous_group_id"),
-            Failure::ActiveGroupRequired(_) => (Kind::Refused, "room_required"),
             Failure::InvalidOpenTime(..) => (Kind::Io, "invalid_open_time"),
         };
         Self::new(kind, code, error)
@@ -692,106 +689,17 @@ fn load_named_group(env: &crate::Env, target: &str, now: i64) -> Result<LoadedGr
     Err(Failure::GroupNotFound(target.to_owned()).into())
 }
 
+/// The unnamed default, chosen as `status` chooses it. Legacy rooms are not read.
 fn load_sole_active_group(env: &crate::Env, now: i64) -> Result<LoadedGroup, Error> {
-    let home = composition::open_existing_home_store(env)?
-        .map(|store| store.read_compat())
-        .transpose()?;
-    let home_records = match &home {
-        Some(snapshot) => snapshot.groups().list()?,
-        None => Vec::new(),
-    };
-    let home_by_id: BTreeMap<&str, &GroupRecord> = home_records
-        .iter()
-        .map(|record| (record.id.as_str(), record))
-        .collect();
-    let (compat, unreadable) = scan_compat_rooms(env)?;
-    let (deduped_compat, mut conflicts) = partition_compat(&home_by_id, compat);
-    if let Some(conflict) = conflicts.pop() {
-        return Err(Failure::AmbiguousGroupId(conflict).into());
-    }
-
-    enum ActiveCandidate<'a> {
-        Home(&'a GroupRecord),
-        Compat(CompatEntry),
-    }
-
-    let mut active = Vec::new();
-    for record in &home_records {
-        if !matches!(record.lifecycle, GroupLifecycle::Closed(_)) {
-            active.push((record.id.as_str().to_owned(), ActiveCandidate::Home(record)));
+    let store = composition::open_existing_home_store(env)?;
+    let id = composition::sole_active_group(store.as_ref())?;
+    if let Some(store) = store {
+        let snapshot = store.read_compat()?;
+        if let Some(record) = snapshot.groups().get(&id)? {
+            return load_home_snapshot(&snapshot, &record, now);
         }
     }
-    for entry in deduped_compat {
-        let is_active = match &entry.format {
-            StoreFormat::LegacyRoom { closed, .. } => closed.is_none(),
-            StoreFormat::VersionedGroup(record) => {
-                !matches!(record.lifecycle, GroupLifecycle::Closed(_))
-            }
-        };
-        if is_active {
-            active.push((entry.logical_id.clone(), ActiveCandidate::Compat(entry)));
-        }
-    }
-    active.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
-
-    if active.len() == 1 && unreadable.is_empty() {
-        return match active.remove(0).1 {
-            ActiveCandidate::Home(record) => {
-                let snapshot = home.as_ref().ok_or_else(|| {
-                    Error::new(
-                        Kind::Internal,
-                        "missing_context",
-                        std::io::Error::other("home snapshot unavailable"),
-                    )
-                })?;
-                load_home_snapshot(snapshot, record, now)
-            }
-            ActiveCandidate::Compat(entry) => match entry.format {
-                StoreFormat::LegacyRoom { closed, .. } => load_legacy_snapshot(
-                    &entry.snapshot,
-                    entry.logical_id,
-                    GroupSource::LegacyRoom,
-                    closed,
-                    now,
-                ),
-                StoreFormat::VersionedGroup(record) => {
-                    load_singleton_snapshot(&entry.snapshot, *record, now)
-                }
-            },
-        };
-    }
-
-    let active_names: Vec<String> = active.into_iter().map(|(name, _)| name).collect();
-    let mut bad_names: Vec<String> = unreadable.into_iter().map(|entry| entry.room).collect();
-    bad_names.sort_unstable();
-    let message = match (
-        active_names.is_empty(),
-        active_names.len(),
-        bad_names.is_empty(),
-    ) {
-        (true, _, true) => "no group is active".to_owned(),
-        (true, _, false) => format!(
-            "cannot determine active groups; unreadable groups: {}",
-            bad_names.join(", ")
-        ),
-        (false, 1, false) => format!(
-            "cannot confirm there is exactly one active group; active group: {}; \
-             unreadable groups: {}",
-            active_names[0],
-            bad_names.join(", ")
-        ),
-        (false, _, _) => {
-            let mut message = format!(
-                "multiple groups are active: {}; pass --group NAME|PATH",
-                active_names.join(", ")
-            );
-            if !bad_names.is_empty() {
-                message.push_str(&format!("; unreadable groups: {}", bad_names.join(", ")));
-            }
-            message
-        }
-    };
-    Err(Failure::ActiveGroupRequired(message).into())
+    Err(Failure::GroupNotFound(id.to_string()).into())
 }
 
 fn scan_compat_rooms(env: &crate::Env) -> Result<(Vec<CompatEntry>, Vec<Unreadable>), Error> {

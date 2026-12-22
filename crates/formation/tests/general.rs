@@ -6,6 +6,8 @@
     reason = "test fixtures run the built binary"
 )]
 
+#[path = "support/legacy_room.rs"]
+mod legacy_room;
 #[allow(dead_code, reason = "this crate needs only the terminal helper")]
 mod support;
 
@@ -86,6 +88,56 @@ fn ambiguous_and_missing_active_groups_are_named_in_group_required_refusals() {
     terminal_refused(&none, "room_required");
     let message = &none.stderr;
     assert!(message.contains("no group is active"), "{message}");
+}
+
+#[test]
+fn unnamed_group_show_and_status_pick_the_same_current_group_beside_legacy_rooms() {
+    let home = Home::new();
+    let rooms = home.dir().join("rooms");
+    drop(legacy_room::create(&rooms.join("old-open"), true));
+    std::fs::create_dir_all(rooms.join("old-broken")).unwrap();
+    std::fs::write(rooms.join("old-broken/inbox.sqlite3"), "not a database").unwrap();
+
+    let status = json_of(&home.terminal_cmd(None, &["status", "--json"]));
+    assert_eq!(status["group"], "trial", "{status}");
+    let shown = json_of(&home.terminal_cmd(None, &["group", "show", "--json"]));
+    assert_eq!(shown["id"], "trial", "{shown}");
+
+    let named = json_of(&home.terminal_cmd(None, &["group", "show", "old-open", "--json"]));
+    assert_eq!(
+        (&named["id"], &named["source"]),
+        (&json!("old-open"), &json!("legacy_room"))
+    );
+
+    // Two current groups are ambiguous, and one of none is never a legacy room.
+    staffed::join(&home.dir(), "second", "colonel", Some("second-colonel"));
+    for args in [
+        ["status", "--json"].as_slice(),
+        &["group", "show", "--json"],
+    ] {
+        let out = home.terminal_cmd(None, args);
+        terminal_refused(&out, "room_required");
+        assert!(
+            out.stderr
+                .contains("multiple groups are active: second, trial; pass --group"),
+            "{args:?}: {}",
+            out.stderr
+        );
+    }
+    home.close_group("trial");
+    home.close_group("second");
+    for args in [
+        ["status", "--json"].as_slice(),
+        &["group", "show", "--json"],
+    ] {
+        let out = home.terminal_cmd(None, args);
+        terminal_refused(&out, "room_required");
+        assert!(
+            out.stderr.contains("no group is active"),
+            "{args:?}: {}",
+            out.stderr
+        );
+    }
 }
 
 #[test]

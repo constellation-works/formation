@@ -54,7 +54,7 @@ Each repository in `formation-store` owns one record family's SQL queries and ro
 
 The session repository uses `cw-fs` to read and write private **session pointers** (files mapping a provider session id to its current room). A join from a provider session holds that session's advisory lock while replacing the pointer and restores the prior pointer if the join fails.
 
-That session advisory lock is always taken before the room database's write lock, and no path takes them in the reverse order (STD-03 §R3). Callers never receive a database connection. Existing room files keep their published `seats` and `messages` table names and upgrade in place for compatibility with the original inbox format (STD-12 §R1).
+That session advisory lock is always taken before the room database's write lock, and no path takes them in the reverse order (STD-03 §R3). Callers never receive a database connection. Existing room files keep their published `seats` and `messages` table names. This build reads them in place without migrating them, for compatibility with the original inbox format (STD-12 §R1).
 
 ## Group and roster commands
 
@@ -63,9 +63,17 @@ The [roster app](../../crates/formation-core/src/app/roster/mod.rs) enters throu
 | Command | Storage access | Behavior |
 | --- | --- | --- |
 | `group check` | None (offline) | Validates a plan without opening a group |
-| `group list` | Read snapshots | Reads the home database, then each legacy room, without creating or updating SQLite sidecars |
+| `group list` | Read snapshots | Reads the home database, then each legacy room, through the compatibility reader. Reads change no row or database file; the sidecar exceptions follow the table |
 | `roster list` and `roster show` | Read snapshot | Show seats and briefs without renewing presence, from a group or a closed legacy room |
 | `group apply` and `group close` | Write transaction | Recheck the group's revision and state inside the write transaction |
+
+The compatibility reader (`Store::read_compat`) first opens a database strictly: read-only, creating no file, when its `-wal` and `-shm` are both present and the index opens read-only. When one is missing or the index needs recovery, it falls back:
+
+- A legacy room with no `-wal` file is read from its database file alone, with no file created.
+- The home database, and a legacy room with a `-wal` file, use the ordinary reader. In a directory the process can write, that reader may create a missing `-wal` or `-shm`, or rewrite an index that needs recovery, so that it sees the committed rows in the log. For a legacy room, only the `-shm` can appear this way.
+- In a directory the process cannot write, the reader writes nothing.
+
+The [usage guide](../usage.md) states the legacy-room case for operators.
 
 ## Setup and self-update
 
