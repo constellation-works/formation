@@ -312,20 +312,6 @@ impl HomeWalFileBytes {
     pub fn wal_bytes_or_zero(&self) -> u64 {
         self.wal_bytes.unwrap_or(0)
     }
-
-    /// Size of `formation.sqlite3-shm` in bytes, treating an absent file as zero.
-    #[must_use]
-    pub fn shm_bytes_or_zero(&self) -> u64 {
-        self.shm_bytes.unwrap_or(0)
-    }
-
-    /// Combined byte size of the main database and any present WAL sidecars.
-    #[must_use]
-    pub fn total_bytes(&self) -> u64 {
-        self.db_bytes
-            .saturating_add(self.wal_bytes_or_zero())
-            .saturating_add(self.shm_bytes_or_zero())
-    }
 }
 
 /// SQLite WAL checkpoint mode executed during Formation home maintenance.
