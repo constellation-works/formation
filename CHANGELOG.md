@@ -100,10 +100,16 @@ Meanings that changed under the same name:
 - `group close <group> --confirm` closes a group that was never used, from the general's terminal,
   without a suspension or an inventory, on a host without a close fence checker. Any other group,
   and an unused one on a host with a fence checker, refuses with `full_close_required`, which
-  names the missing arguments and the next command. On a host without a fence checker, passing
-  `--revision`, `--inventory`, `--inventory-file` or `--incomplete` to a group that was never used
-  refuses with `plain_close_required`, which names the plain command. Leaving out `--revision` or
-  `--inventory` used to be a usage error.
+  names the missing arguments and the next command. On a host without a fence checker, incomplete
+  full-close arguments routed through the general's plain-close branch — for example
+  `--revision <n>` alone, `--inventory <artifact>` alone, `--inventory-file <path>` alone or
+  `--incomplete <reason>` alone — refuse with `plain_close_required`, which names the plain
+  command. The complete pairs keep their full-close routes and never take that branch:
+  `--revision <n> --inventory-file <path>` goes to evidence intake, which saves the inventory at
+  the suspended revision and returns its artifact ID, and `--revision <n> --inventory <artifact>`
+  without `--confirm` refuses with `close_confirmation_required` before any group lookup; with
+  `--confirm` it takes the full close. Leaving out `--revision` or `--inventory` used to be a
+  usage error.
 - On a terminal, `rule list` shows each rule in full under its subject, wrapped to the width, and
   says once what all rules share. The piped list and JSON are unchanged.
 - The help pages of `group`, `mail`, `watch`, `duty` and `request` list their commands under short
