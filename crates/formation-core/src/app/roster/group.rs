@@ -417,7 +417,17 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: Option<GroupStatus>) -> Result<GroupLi
     if let Some(snapshot) = &home {
         for record in &home_records {
             let summary = match imports.get(record.id.as_str()) {
-                Some(Some(archive)) => summarize_compat(archive, now)?,
+                Some(Some(archive)) => match summarize_compat(archive, now) {
+                    Ok(summary) => summary,
+                    // An archive can verify and still hold a row no summary can read.
+                    Err(error) => {
+                        unreadable.push(Unreadable {
+                            room: archive.dir_name.clone(),
+                            error,
+                        });
+                        continue;
+                    }
+                },
                 // The index record alone is not verified history.
                 Some(None) => continue,
                 None => summarize_home_group(snapshot, record, now)?,
