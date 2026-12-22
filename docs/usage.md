@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the colonel
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-22
+updated_date: 2026-12-21
 last_validated: 2026-12-20
 ---
 
@@ -656,7 +656,61 @@ A rerun updates or retires unchanged files and hook groups that `init` wrote, an
 - **Codex:** Review and trust the hooks when prompted, and again whenever they change.
 - **Every client:** Open a new chat so the new hooks load; an open chat keeps the hooks it started with.
 - **Permission refusal:** If `init` refuses a directory writable by others, run `chmod go-w` on that directory and rerun.
-- **From a checkout:** Run `make update-plugins` instead of `init`, and rerun it after pulling changes.
+- **From a checkout:** Run `make update-plugins` instead of `init`, rerun it after pulling changes, then [check Codex mail](#check-codex-mail-after-a-refresh).
+
+### Check Codex mail after a refresh
+
+Codex skips a plugin hook until you trust it, and a successful install does not show that mail will arrive. After `make update-plugins` refreshes the Codex plugin, it prints what Codex's app server reports for the Formation hooks, `UserPromptSubmit` and `Stop`:
+
+| Report | What to do |
+| --- | --- |
+| `NEEDS REVIEW` | Open **Settings → Hooks** (desktop app) or run `/hooks` (CLI). Review, enable and trust the named hooks |
+| `trusted` | Do not approve again. Run the smoke check |
+| `UNVERIFIED` | Codex gave no usable status, so trust and delivery are unverified. Check both hooks in **Settings → Hooks** or `/hooks`, then run the smoke check |
+
+Only you approve hooks: Formation never writes Codex trust. With `codex-cli` 0.179.0, a change to any file in the installed plugin, including the skill alone, can turn a trusted hook into `modified`. The report describes the `codex` on your `PATH` and its `CODEX_HOME`, which can differ from what a desktop app uses. To print the report again, run `python3 -I scripts/report-codex-hook-trust.py` from the checkout.
+
+Run the smoke check after each plugin refresh or Codex upgrade, and again after you approve hooks. It opens a small test group with one seat, so run it between shifts: a second active group makes other terminal commands ask for `--group`. Use a new token each time, such as `smoke-20261222a`, in place of `<token>`:
+
+1. Note `codex --version` (and the desktop app's version), the `formation` version in `codex plugin list`, `git rev-parse HEAD` and the trust report.
+2. Open the test group from your terminal:
+
+   ```sh
+   echo '{"version":1,"units":[{"id":"hq","kind":"battalion"}]}' | formation group add --attempt <token> --scribe-id <token>
+   ```
+
+3. Restart Codex, open a new chat and send it: `Run formation mail join 0-colonel --group <token>, then stop. When Formation mail arrives, quote its header line. Do not run formation mail inbox or log.`
+4. When that turn ends, send one message from your terminal, not from an agent chat:
+
+   ```sh
+   formation mail send 0-colonel --group <token> --id <token> --body <token>
+   ```
+
+   Note the receipt it prints.
+5. Watch the test chat. If nothing arrives within a minute, send it `OK`.
+6. Read the delivery record from your terminal:
+
+   ```sh
+   formation mail log --group <token> --seat 0-colonel --json
+   ```
+
+7. Close the test group. Suspend it from your terminal:
+
+   ```sh
+   formation group update <token> --revision 1 --suspend
+   ```
+
+   Send the test chat: `Prepare the incomplete close of group <token> at revision 2. For each of handoff-summary, duty/0-colonel/starting and duty/0-colonel/closing, run formation group handoff <token> --accept <item> --group-revision 2 --json. List the three in the inventory's outstanding, each with successor 0-colonel, next_action "none" and the returned reference as acceptance. No outside writer works for this group. Save the inventory with formation group close <token> --revision 2 --inventory-file and tell me the artifact ID.` The inventory's shape is in [closing a group](#closing-a-group). Then confirm from your terminal with that ID:
+
+   ```sh
+   formation group close <token> --revision 2 --inventory <artifact-id> --confirm --incomplete "mail check only"
+   ```
+
+The check passes only when **both** are true for your receipt: the chat quotes `From general, sent from a terminal at …, receipt <n>, id <token>:`, and the log entry has a `delivered` time. None of these passes by itself: a `stored` message, a wake prompt, or a message read with `formation mail inbox`, which never sets `delivered`.
+
+When the report is `NEEDS REVIEW`, run the check once **before** you approve, so you have a baseline: expect `delivered` to be `null`. Then approve the hooks, print the report again, and repeat from step 1. Keep both results: version, trust report, receipt and `delivered`.
+
+To rehearse on a disposable profile, set `CODEX_HOME` to an empty directory, run `codex login`, `codex plugin marketplace add "$PWD"` and `codex plugin add formation@formation-local`, then use the `codex` CLI from that shell. That profile has its own trust, so a pass there says nothing about your everyday profile.
 
 ### Updating Formation
 

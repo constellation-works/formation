@@ -82,6 +82,12 @@ Meanings that changed under the same name:
   `roster show <seat>` and the `mail`, `request`, `grant`, `rule` and `watch` readers, with their
   original seat and rank names.
 
+### Changed
+
+- `make update-plugins` reports what Codex says about the trust of the Formation hooks after it
+  refreshes the plugin, and `docs/usage.md` gives a smoke check for mail delivery. It only
+  reports: approving hooks stays manual.
+
 ### Rollback
 
 Reinstall 0.6.0. It reads and writes rooms as before and does not read groups, so finish or
