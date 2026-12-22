@@ -19,6 +19,10 @@ mod tests;
 mod unit;
 
 use cw_base::Kind;
+use formation_store::contract::roster::{GENERAL, Rank};
+use formation_store::contract::{GroupLifecycle, GroupRecord, GroupSeatState, RequestState};
+use formation_store::{GroupId, GroupTx, RosterSeat, SessionId};
+use std::collections::{BTreeSet, HashSet};
 
 use crate::Env;
 use crate::runtime;
@@ -220,6 +224,33 @@ pub struct View {
     pub seats: Vec<ViewSeat>,
     /// Joined seats absent from the roster.
     pub not_on_roster: Vec<crate::app::mail::SeatStatus>,
+}
+
+/// The command surface refusing a new assignment; each keeps its own wording.
+#[derive(Clone, Copy)]
+enum AssignableKind {
+    Seat,
+    Unit,
+    Staffing,
+}
+
+/// Refusals shared by the seat, unit and staffing commands.
+#[derive(Debug, thiserror::Error)]
+enum GuardFailure {
+    #[error("{1}")]
+    Usage(&'static str, String),
+    #[error("{1}")]
+    Refused(&'static str, String),
+}
+
+impl From<GuardFailure> for cw_base::Error {
+    fn from(error: GuardFailure) -> Self {
+        let (kind, code) = match &error {
+            GuardFailure::Usage(code, _) => (Kind::Usage, *code),
+            GuardFailure::Refused(code, _) => (Kind::Refused, *code),
+        };
+        Self::new(kind, code, error)
+    }
 }
 
 struct Roster;
@@ -447,4 +478,214 @@ pub(crate) fn view_snapshot(
         seats,
         not_on_roster: live,
     })
+}
+
+fn check_assignable(record: &GroupRecord, kind: AssignableKind) -> Result<(), cw_base::Error> {
+    let id = &record.id;
+    let message = match (&record.lifecycle, kind) {
+        (GroupLifecycle::Active, _) => return Ok(()),
+        (GroupLifecycle::Suspended(_), AssignableKind::Seat) => {
+            format!("group `{id}` is suspended and takes no new assignments")
+        }
+        (GroupLifecycle::Suspended(_), AssignableKind::Unit) => {
+            format!("group `{id}` is suspended and takes no new unit assignments")
+        }
+        (GroupLifecycle::Suspended(_), AssignableKind::Staffing) => format!(
+            "group {id} is suspended and takes no new assignments; resume it with \
+             `formation group update {id} --resume --revision {}`",
+            record.revision
+        ),
+        (GroupLifecycle::Closed(_), AssignableKind::Seat | AssignableKind::Unit) => {
+            format!("group `{id}` is closed")
+        }
+        (GroupLifecycle::Closed(_), AssignableKind::Staffing) => format!("group {id} is closed"),
+    };
+    Err(GuardFailure::Refused("group_state", message).into())
+}
+
+/// Authorize structural writes to a group's membership or units.
+///
+/// Only the general (no agent session) or a verified session holding a seat whose stored roster
+/// rank is `colonel` may make them; authority is never inferred from a seat's name. `rule` states
+/// that limit in the calling surface's words.
+fn authorize_structural(
+    session: Option<&SessionId>,
+    route: impl FnOnce(&SessionId) -> Result<Option<GroupSeatState>, cw_base::Error>,
+    group_id: &GroupId,
+    roster: &[RosterSeat],
+    rule: &str,
+) -> Result<String, cw_base::Error> {
+    let Some(session) = session else {
+        return Ok(GENERAL.to_owned());
+    };
+    let Some(bound) = route(session)? else {
+        return Err(GuardFailure::Refused(
+            "unauthorized_session",
+            "session is not bound to an active seat".to_owned(),
+        )
+        .into());
+    };
+    let is_colonel = bound.group_id == *group_id
+        && roster
+            .iter()
+            .any(|entry| entry.name == bound.name && entry.role == Rank::Colonel.as_str());
+    if is_colonel {
+        return Ok(bound.name);
+    }
+    Err(GuardFailure::Refused(
+        "colonel_required",
+        format!(
+            "this session holds seat `{}` in group `{}`; {rule} in group `{group_id}`",
+            bound.name, bound.group_id
+        ),
+    )
+    .into())
+}
+
+/// List what still ties `seat` to the group. `retiring_seats` leave in the same change, so their
+/// reporting lines do not count.
+fn occupied_obligations(
+    group: &GroupTx<'_>,
+    roster: &[RosterSeat],
+    seat: &str,
+    retiring_seats: &HashSet<&str>,
+    retired: &BTreeSet<String>,
+    now: i64,
+) -> Result<Vec<String>, cw_base::Error> {
+    let mut blockers = Vec::new();
+
+    let active_reports: Vec<&str> = roster
+        .iter()
+        .filter(|entry| {
+            entry.name != seat
+                && entry.reports_to.as_deref() == Some(seat)
+                && !retired.contains(&entry.name)
+                && !retiring_seats.contains(entry.name.as_str())
+        })
+        .map(|entry| entry.name.as_str())
+        .collect();
+    if !active_reports.is_empty() {
+        blockers.push(format!(
+            "active direct reports: {}",
+            active_reports.join(", ")
+        ));
+    }
+
+    let open_requests: Vec<String> = group
+        .requests()
+        .list()?
+        .into_iter()
+        .filter(|req| match &req.state {
+            RequestState::Open { holder } => holder.as_deref() == Some(seat) || req.asker == seat,
+            RequestState::Settled(_) => false,
+        })
+        .map(|req| req.id)
+        .collect();
+    if !open_requests.is_empty() {
+        blockers.push(format!("open requests: {}", open_requests.join(", ")));
+    }
+
+    let watches: Vec<String> = group
+        .watch()
+        .list()?
+        .into_iter()
+        .filter(|watch| watch.recipient == seat)
+        .map(|watch| watch.name)
+        .collect();
+    if !watches.is_empty() {
+        blockers.push(format!("watches targeting seat: {}", watches.join(", ")));
+    }
+
+    let lease = group.watch().readers(now)?;
+    if lease
+        .reader
+        .as_ref()
+        .is_some_and(|reader| reader.seat == seat && reader.expires_at > now)
+    {
+        blockers.push("active watch reader lease".to_owned());
+    }
+    if lease
+        .standbys
+        .iter()
+        .any(|standby| standby.seat == seat && standby.expires_at > now)
+    {
+        blockers.push("active watch standby lease".to_owned());
+    }
+
+    Ok(blockers)
+}
+
+fn retired_set_tx(group: &GroupTx<'_>) -> Result<BTreeSet<String>, cw_base::Error> {
+    let all = group.seats().all_names()?;
+    let active: HashSet<String> = group.seats().all_active_names()?.into_iter().collect();
+    Ok(all
+        .into_iter()
+        .filter(|name| !active.contains(name))
+        .collect())
+}
+
+/// `reserved` completes the refusal of a unit kind name used as a unit ID.
+fn validate_unit_id(unit: &str, reserved: &str) -> Result<(), cw_base::Error> {
+    if catalog::is_reserved_id(unit) {
+        return Err(GuardFailure::Usage(
+            "reserved_id",
+            format!("unit ID `{unit}` is reserved {reserved}"),
+        )
+        .into());
+    }
+    if !formation_store::contract::bounded_identifier(unit) {
+        return Err(GuardFailure::Usage(
+            "invalid_identifier",
+            format!(
+                "invalid unit ID {unit:?} (use 1-{} ASCII letters, digits, hyphens or underscores)",
+                formation_store::contract::MAX_IDENTIFIER_LEN
+            ),
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// `example` is the stable instance ID suggested in place of a reserved one.
+fn validate_seat_id(seat: &str, example: &str) -> Result<(), cw_base::Error> {
+    if seat == Rank::Private.as_str() {
+        return Err(GuardFailure::Refused(
+            "private_no_seat",
+            "private subagents hold no Formation seat, mailbox, grant or independent assignment"
+                .to_owned(),
+        )
+        .into());
+    }
+    if catalog::is_reserved_id(seat) || Rank::from_wire(seat).is_some() {
+        return Err(GuardFailure::Usage(
+            "reserved_id",
+            format!("seat ID `{seat}` is reserved; use a stable instance ID such as `{example}`"),
+        )
+        .into());
+    }
+    if !formation_store::contract::bounded_identifier(seat) {
+        return Err(GuardFailure::Usage(
+            "invalid_identifier",
+            format!(
+                "invalid seat ID {seat:?} (use 1-{} ASCII letters, digits, hyphens or underscores)",
+                formation_store::contract::MAX_IDENTIFIER_LEN
+            ),
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn validate_optional_text(value: Option<&str>, field: &str) -> Result<(), cw_base::Error> {
+    let Some(value) = value else {
+        return Ok(());
+    };
+    if value.trim().is_empty() || value.chars().any(char::is_control) {
+        return Err(GuardFailure::Usage(
+            "invalid_text",
+            format!("field `{field}` must be non-empty single-line text"),
+        )
+        .into());
+    }
+    Ok(())
 }
