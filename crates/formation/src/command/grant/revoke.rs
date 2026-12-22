@@ -18,7 +18,7 @@ pub(super) struct Revoke {
     /// Grant identifier printed by `grant add`, `grant withhold` or `grant list`.
     #[arg(value_name = "GRANT", value_parser = clap::value_parser!(i64).range(1..))]
     grant: i64,
-    /// Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json).
+    /// Print JSON, whatever $FORMATION_FORMAT says.
     #[arg(long)]
     pub(super) json: bool,
 }

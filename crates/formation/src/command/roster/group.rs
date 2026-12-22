@@ -89,7 +89,7 @@ read-only without scanning group folders.
 Example:
   formation group list --json")]
 struct List {
-    /// Keep groups of this status. Defaults to all statuses.
+    /// Only in state [default: all].
     #[arg(long, value_enum)]
     status: Option<StatusArg>,
     /// Print the result as JSON.
@@ -239,8 +239,7 @@ struct Start {
     /// Group ID.
     #[arg(value_name = "GROUP")]
     group_pos: Option<String>,
-    /// Start only this seat; repeat for more. Defaults to all non-retired planned seats.
-    /// After admission, selecting a retired planned seat returns seat_retired.
+    /// Start only this seat, repeatable [default: every active planned seat].
     #[arg(long = "seat", value_name = "SEAT")]
     seats: Vec<String>,
     /// Replace the seat's current occupant; requires one --seat and --generation.
@@ -313,10 +312,10 @@ struct Handoff {
     /// Expected latest draft revision (zero to create).
     #[arg(long, value_name = "N", requires = "write")]
     revision: Option<u64>,
-    /// Required saved evidence reference (repeat for multiple artifacts).
+    /// Saved evidence the report needs, repeatable.
     #[arg(long, value_name = "GROUP/ARTIFACT", requires = "write")]
     evidence: Vec<String>,
-    /// Attach a local evidence file to the report (repeat for multiple files).
+    /// Local evidence file to attach, repeatable.
     #[arg(long, value_name = "PATH", requires = "write")]
     evidence_file: Vec<PathBuf>,
     /// Accept one exact close gap from your joined seat.
@@ -330,7 +329,7 @@ struct Handoff {
     /// Suspended group revision covered by acceptance.
     #[arg(long, value_name = "N", requires = "accept")]
     group_revision: Option<u64>,
-    /// Exact platoon revision reviewed for the summary (repeat for multiple platoons).
+    /// Platoon revision you reviewed, repeatable.
     #[arg(
         long,
         value_name = "UNIT=REVISION",

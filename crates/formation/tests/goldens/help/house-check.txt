@@ -4,7 +4,7 @@ Usage: formation house check [OPTIONS]
 
 Options:
       --json               Print the result as JSON
-      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help
 
 Reads TOML or JSON. Validates catalog structure offline without opening a group or roster.

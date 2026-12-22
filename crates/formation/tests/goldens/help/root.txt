@@ -28,6 +28,8 @@ Authority:
   request      File, route and decide requests under delegated authority
 
 Options:
-      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help
   -V, --version            Print version
+
+Guide: https://github.com/constellation-works/formation/blob/main/docs/usage.md

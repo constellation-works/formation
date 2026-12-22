@@ -3,7 +3,7 @@ List every watch in the group and whether anything reads the set
 Usage: formation watch list [OPTIONS]
 
 Options:
-      --as <SEAT>          Seat name for this command (default: seat recorded for this session)
+      --as <SEAT>          Seat to act as [default: your session's]
       --json               Print a JSON document
-      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help

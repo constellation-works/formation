@@ -58,7 +58,7 @@ pub(super) struct Update {
     /// Clear the seat's deployed unit ID.
     #[arg(long)]
     clear_unit: bool,
-    /// Replace the seat's assigned workspaces (repeat for multiple workspaces).
+    /// Workspace that replaces the assigned ones, repeatable.
     #[arg(
         long = "workspace",
         value_name = "WORKSPACE",
@@ -101,10 +101,10 @@ pub(super) struct Update {
     /// Replace the brief title (normalized to one `[<group>]` prefix).
     #[arg(long, value_name = "TEXT")]
     title: Option<String>,
-    /// Set or remove one brief line in `<label>: <text>` form (empty value removes; repeatable).
+    /// Set one brief line, or remove it with no text; repeatable.
     #[arg(long = "brief-line", value_name = "LABEL: TEXT")]
     brief_lines: Vec<String>,
-    /// Read `<label>: <text>` brief edits from stdin (maximum 64 KiB input, 8 KiB filed).
+    /// Read `<label>: <text>` brief edits from stdin.
     #[arg(long)]
     brief_stdin: bool,
     /// Print the result as JSON.

@@ -89,6 +89,8 @@ Meanings that changed under the same name:
 
 ### Changed
 
+- Every option in a help page is one line of at most 100 columns, with its default in brackets.
+  `formation --help` ends with a link to the usage guide, which has the details.
 - `group close <group> --confirm` closes a group that was never used, from the general's terminal,
   without a suspension or an inventory. Any other group refuses with `full_close_required`, which
   names the missing arguments and the next command. Leaving out `--revision` or `--inventory` used
@@ -97,6 +99,7 @@ Meanings that changed under the same name:
   says once what all rules share. The piped list and JSON are unchanged.
 - The help pages of `group`, `mail`, `watch`, `duty` and `request` list their commands under short
   headings, as `formation --help` does, and wrap them to the terminal.
+- `formation --help` calls its first heading Setup, and `init` and `update` have new descriptions.
 - `make update-plugins` reports what Codex says about the trust of the Formation hooks after it
   refreshes the plugin, and `docs/usage.md` gives a smoke check for mail delivery. It only
   reports: approving hooks stays manual.

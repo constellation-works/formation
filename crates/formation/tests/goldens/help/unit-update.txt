@@ -10,7 +10,7 @@ Options:
       --receipt <REVISION>  Read an owner-verified inventory from stdin for this group revision
       --accept <REVISION>   Accept the recorded inventory as its receiving seat
       --json                Print a JSON document
-      --group <NAME|PATH>   Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>   Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help                Print help
 
 The colonel or general records external task and drain receipts. The bound receiving seat accepts the inspected revision. See docs/usage.md for the JSON format.

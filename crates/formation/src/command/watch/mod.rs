@@ -20,7 +20,7 @@ use crate::output;
 
 #[derive(Args)]
 pub(crate) struct Watch {
-    /// Seat name for this command (default: seat recorded for this session).
+    /// Seat to act as [default: your session's].
     #[arg(long = "as", global = true, value_name = "SEAT")]
     seat: Option<String>,
     #[command(subcommand)]

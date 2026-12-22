@@ -7,7 +7,7 @@ Arguments:
 
 Options:
       --json               Print a JSON document
-      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help
 
 Use a reserved unit kind name (army-group, battalion, company, platoon, squad) to explain a

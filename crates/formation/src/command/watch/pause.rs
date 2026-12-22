@@ -12,7 +12,7 @@ use crate::output;
 pub(super) struct Pause {
     /// Watch name.
     name: String,
-    /// Seat the watch mails (default: the calling seat).
+    /// Seat the watch mails [default: the calling seat].
     #[arg(long, value_name = "SEAT")]
     to: Option<String>,
 }

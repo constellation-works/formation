@@ -13,7 +13,7 @@ Options:
       --resume             Resume a suspended group
       --reason <TEXT>      Reason recorded with --suspend or --resume
       --json               Print the result as JSON
-      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help
 
 Exactly one GROUP or --group is required. Each change commits one revision against --revision

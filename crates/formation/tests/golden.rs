@@ -175,6 +175,7 @@ fn help_output() {
     // Checked on these live captures, never on the stored help files: a regeneration run
     // rewrites those one at a time, so a read here could pair a new root with an old command.
     root_help_matches_subcommands(&captures);
+    options_stay_on_one_line(&captures);
     for (name, text) in &captures {
         goldens.check(name, text).unwrap();
     }
@@ -746,6 +747,36 @@ fn root_help_matches_subcommands(captures: &[(&str, String)]) {
                 .to_owned()
         };
         assert_eq!(&first, about, "{name}");
+    }
+}
+
+/// Every page is captured, and each of its options is one line of at most 100 columns.
+fn options_stay_on_one_line(captures: &[(&str, String)]) {
+    let names: Vec<&str> = captures.iter().map(|(name, _)| *name).collect();
+    let pages = captures
+        .iter()
+        .filter(|(name, _)| name.starts_with("help/"));
+    for (page, text) in pages {
+        let (before, options) = text.split_once("\nOptions:\n").unwrap();
+        for line in options.split("\n\n").next().unwrap().lines() {
+            assert!(line.trim_start().starts_with('-'), "{page}: {line}");
+            assert!(line.chars().count() <= 100, "{page}: {line}");
+        }
+        if !before.lines().any(|line| line.ends_with(" <COMMAND>")) {
+            continue;
+        }
+        let parent = page.trim_end_matches(".txt");
+        for line in before.lines().filter(|line| line.starts_with("  ")) {
+            let command = line.split_whitespace().next().unwrap();
+            let child = match parent {
+                "help/root" => format!("help/{command}.txt"),
+                _ => format!("{parent}-{command}.txt"),
+            };
+            assert!(
+                command == "help" || names.contains(&child.as_str()),
+                "{child}"
+            );
+        }
     }
 }
 

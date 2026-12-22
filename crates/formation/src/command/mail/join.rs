@@ -12,9 +12,10 @@ use crate::command::common::probe::run_scribe_process;
 use crate::output::{self, Mode};
 
 /// Register this seat, or rebind it to this session.
-///
-/// Without a seat, the seat and group come from this session's open Scribe group.
 #[derive(Args)]
+#[command(
+    after_help = "Without a seat, the seat and group come from this session's open Scribe group."
+)]
 pub(super) struct Join {
     /// Seat name to register or rebind.
     pub(super) name: Option<String>,

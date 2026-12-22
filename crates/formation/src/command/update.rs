@@ -57,7 +57,7 @@ pub(crate) const CHILD_ENV: &[&str] = &[
     "CODEX_HOME",
 ];
 
-/// Install the newest Formation release, or an exact one, then refresh the skill and hooks.
+/// Install the newest Formation release, or an exact one, and bring its files up to date.
 #[derive(Args)]
 #[command(after_help = concat!(
     "Without --version it installs the newest published release; it never moves a newer ",

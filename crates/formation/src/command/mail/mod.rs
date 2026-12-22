@@ -18,11 +18,10 @@ use crate::output;
 
 #[derive(Args)]
 pub(crate) struct Mail {
-    /// Seat name for this command (default: seat recorded for this session, or the general at
-    /// a terminal).
+    /// Seat to act as [default: your session's; general in a terminal].
     #[arg(long = "as", global = true, value_name = "SEAT")]
     seat: Option<String>,
-    /// Print JSON, overriding $FORMATION_FORMAT (auto, human or json).
+    /// Print JSON, whatever $FORMATION_FORMAT says.
     #[arg(long, global = true)]
     json: bool,
     #[command(subcommand)]

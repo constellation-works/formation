@@ -3,9 +3,9 @@ List groups in the Formation home and closed legacy groups, newest first
 Usage: formation group list [OPTIONS]
 
 Options:
-      --status <STATUS>    Keep groups of this status. Defaults to all statuses [possible values: active, suspended, closed]
+      --status <STATUS>    Only in state [default: all] [possible values: active, suspended, closed]
       --json               Print the result as JSON
-      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help
 
 Reads the shared Formation home index (formation.sqlite3) and closed legacy groups
