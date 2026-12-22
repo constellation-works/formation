@@ -788,7 +788,7 @@ impl GroupTx<'_> {
         staffing::plan_starts(self.conn, &self.record.id, starts, revision, at)
     }
 
-    /// Drop still-planned host starts for seats removed from the plan.
+    /// Drop still-planned host starts, except released ones, for seats removed from the plan.
     pub fn drop_planned_starts(&self, seats: &[String]) -> Result<(), Error> {
         staffing::drop_planned_starts(self.conn, &self.record.id, seats)
     }

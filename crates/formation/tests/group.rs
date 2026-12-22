@@ -142,26 +142,44 @@ esac
 /// The opening chat's session, which takes the colonel seat by joining.
 const OPENING: &str = "claude-opening";
 
-/// Rows that opening a group or changing its plan writes, which leave the group unused.
-const HARMLESS_TABLES: &[&str] = &[
-    "group_audit",
-    "group_duty_snapshot",
-    "group_history",
-    "group_mode",
-    "group_plan",
-    "group_record",
-    "group_roster_application",
-    "group_roster_route",
-    "group_roster_seat_workspace",
-    "group_roster_workspace",
-    "group_seat_card",
-    "group_seat_card_line",
-    "group_seat_history",
-    "group_sequence",
-    "group_unit",
-    "group_unit_private",
-    "home_store",
-    "opening_attempt",
+/// Tables whose rows never show use, each with what writes it.
+const HARMLESS_TABLES: &[(&str, &str)] = &[
+    (
+        "group_audit",
+        "every command, beside the row that it changed",
+    ),
+    ("group_duty_snapshot", "opening"),
+    (
+        "group_history",
+        "every change of the revision, beside the row that it changed",
+    ),
+    ("group_plan", "opening, and each change of the plan"),
+    (
+        "group_record",
+        "opening, and each change of the group itself",
+    ),
+    (
+        "group_roster_application",
+        "opening, and each change of the roster",
+    ),
+    (
+        "group_roster_route",
+        "nothing now: older rosters named their routes",
+    ),
+    (
+        "group_roster_seat_workspace",
+        "opening, and each change of a seat's repositories",
+    ),
+    (
+        "group_roster_workspace",
+        "nothing now: older rosters described their repositories",
+    ),
+    (
+        "group_seat_history",
+        "joining and leaving, beside the row in group_seat that decides",
+    ),
+    ("home_store", "creating the database"),
+    ("opening_attempt", "opening"),
 ];
 
 /// Tables whose rows count by what they hold, each covered case by case below.
@@ -170,6 +188,8 @@ const CONDITIONAL_TABLES: &[&str] = &[
     "group_roster_seat",
     "group_seat",
     "group_seat_start",
+    "group_sequence",
+    "group_unit",
 ];
 
 /// Tables where any row of the group means it was used.
@@ -183,11 +203,15 @@ const USED_TABLES: &[&str] = &[
     "group_house_subject",
     "group_import",
     "group_message",
+    "group_mode",
     "group_predecessor",
     "group_request",
     "group_rule",
+    "group_seat_card",
+    "group_seat_card_line",
     "group_session_route",
     "group_transfer",
+    "group_unit_private",
     "group_watch_failure",
     "group_watch_handover",
     "group_watch_notice",
@@ -8028,7 +8052,8 @@ fn every_table_of_a_group_is_classified_and_any_work_needs_the_full_close() {
          \x20   out[name] = [[r[1], r[2]] for r in conn.execute(f'PRAGMA table_info({name})')]\n\
          print(json.dumps(out))",
     );
-    let mut known: Vec<&str> = [HARMLESS_TABLES, CONDITIONAL_TABLES, USED_TABLES].concat();
+    let mut known = [CONDITIONAL_TABLES, USED_TABLES].concat();
+    known.extend(HARMLESS_TABLES.iter().map(|(table, _)| *table));
     known.sort_unstable();
     let found: Vec<&str> = tables
         .as_object()
@@ -8103,7 +8128,7 @@ fn every_table_of_a_group_is_classified_and_any_work_needs_the_full_close() {
 }
 
 #[test]
-fn a_held_seat_a_task_record_a_live_waiter_and_a_begun_start_need_the_full_close() {
+fn each_sign_of_work_in_a_planned_row_needs_the_full_close() {
     let home = Home::new();
     home.open("opening-1", PLAN);
     let seat = "g-23' AND seat = 'orbit-lt";
@@ -8180,6 +8205,135 @@ fn one_failed_start_attempt_needs_the_full_close() {
     start.args(["group", "start", "g-23", "--seat", "orbit-lt"]);
     support::on_terminal(start);
     assert_eq!(home.requests("start", "orbit-lt").len(), 1);
+    assert_full_close(&home, "seat start: 1");
+}
+
+#[test]
+fn an_advisors_subject_is_a_task_on_any_other_seat() {
+    let home = Home::new();
+    home.open("opening-1", PLAN);
+    // The planned subject is no task on that advisor's own seat, and one on any other.
+    home.sql("UPDATE group_roster_seat SET record = 'architecture' WHERE name = 'orbit-lt';");
+    assert_full_close(&home, "orbit-lt names task architecture");
+    home.sql("UPDATE group_roster_seat SET record = COALESCE(unit, 'architecture');");
+    assert!(plain_close(&home, &["--confirm"]).status.success());
+}
+
+#[test]
+fn a_unit_with_anything_a_plan_does_not_write_needs_the_full_close() {
+    let home = Home::new();
+    home.open("opening-1", PLAN);
+    let clean = "temporary = 0, scopes = '[]', worktree = NULL, reason = NULL, \
+                 exit_condition = NULL, via_seat = NULL, request_id = NULL, retired_at = NULL, \
+                 retired_by = NULL, retire_reason = NULL, pickup_claims = NULL, \
+                 pickup_evidence = '[]', pickup_worktree = NULL, pickup_helper_results = NULL, \
+                 pickup_owner = NULL";
+    for (field, value) in [
+        ("temporary", "1"),
+        ("scopes", "'[\"docs\"]'"),
+        ("worktree", "'w'"),
+        ("reason", "'r'"),
+        ("exit_condition", "'e'"),
+        ("via_seat", "'v'"),
+        ("request_id", "'q'"),
+        ("retired_at", "1"),
+        ("retired_by", "'b'"),
+        ("retire_reason", "'r'"),
+        ("pickup_claims", "'c'"),
+        ("pickup_evidence", "'[\"e\"]'"),
+        ("pickup_worktree", "'w'"),
+        ("pickup_helper_results", "'h'"),
+        ("pickup_owner", "'o'"),
+    ] {
+        home.sql(&format!(
+            "UPDATE group_unit SET {clean};
+             UPDATE group_unit SET {field} = {value} WHERE unit_id = 'orbit';"
+        ));
+        assert_full_close(&home, "unit with work: 1");
+    }
+    home.sql(&format!("UPDATE group_unit SET {clean};"));
+    assert!(plain_close(&home, &["--confirm"]).status.success());
+}
+
+#[test]
+fn a_number_given_out_needs_the_full_close_after_its_row_is_gone() {
+    let home = Home::new();
+    home.open("opening-1", PLAN);
+    // A number that was given out shows a record whose row is gone.
+    for field in [
+        "last_receipt",
+        "last_grant_id",
+        "last_rule_seq",
+        "last_watch_participant_id",
+    ] {
+        home.sql(&format!(
+            "DELETE FROM group_sequence;
+             INSERT INTO group_sequence (group_id, {field}) VALUES ('g-23', 1);"
+        ));
+        assert_full_close(&home, "numbered record: 1");
+    }
+    home.sql("DELETE FROM group_sequence;");
+    assert!(plain_close(&home, &["--confirm"]).status.success());
+}
+
+#[test]
+fn a_seat_counts_as_held_until_its_history_says_it_was_left() {
+    let home = Home::new();
+    home.open("opening-1", PLAN);
+    let id = GroupId::try_new("g-23").unwrap();
+    let store = HomeStore::open(&home.path()).unwrap();
+    store
+        .write_group(&id, |tx| {
+            tx.seats().bind_at("orbit-lt", None, 1).map(|_| ())
+        })
+        .unwrap();
+    // The seat counts as held even where its history is missing.
+    home.sql("DELETE FROM group_seat_history;");
+    assert_full_close(&home, "joined seat: 1");
+    home.sql("UPDATE group_seat SET hook_busy = 1, session_id = NULL;");
+    assert_full_close(&home, "joined seat: 1");
+    home.sql(
+        "UPDATE group_seat SET hook_busy = NULL;
+         INSERT INTO group_seat_history (group_id, seat, generation, event, at)
+         VALUES ('g-23', 'orbit-lt', 1, 'unbind', 2);",
+    );
+    assert!(plain_close(&home, &["--confirm"]).status.success());
+}
+
+/// A host that cannot start a seat releases the start. Its trace outlives the seat.
+#[test]
+fn a_released_start_needs_the_full_close_after_its_seat_left_the_plan() {
+    let home = Home::new();
+    home.install_fake_hosts();
+    let host = home.root.bin().join("formation-host-codex");
+    std::fs::write(
+        &host,
+        "#!/bin/sh\ncat >/dev/null\necho '{\"unsupported\":true}'\n",
+    )
+    .unwrap();
+    home.open("opening-1", PLAN);
+    let mut start = home.command(None);
+    start.args(["group", "start", "g-23", "--seat", "orbit-lt", "--json"]);
+    let report = support::on_terminal(start).stdout;
+    assert!(report.contains("\"manual\""), "{report}");
+    assert_full_close(&home, "seat start: 1");
+
+    let smaller = edited(|plan| {
+        let units = plan["units"].as_array_mut().unwrap();
+        units.retain(|unit| unit["id"] != "orbit");
+    });
+    let revision = home.show("g-23")["revision"].to_string();
+    let args = [
+        "group",
+        "apply",
+        "g-23",
+        "--revision",
+        &revision,
+        "--confirm",
+        "--json",
+    ];
+    let applied = home.ok(&args, &smaller);
+    assert_eq!(applied["applied"], true);
     assert_full_close(&home, "seat start: 1");
 }
 

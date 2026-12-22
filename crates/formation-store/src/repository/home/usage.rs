@@ -9,45 +9,46 @@ use cw_sqlite::rusqlite::{Connection, params};
 use crate::contract::{GroupId, GroupUse};
 use crate::error;
 
-/// Tables written by opening a group or by changing its plan, which are no work by themselves.
+/// Tables whose rows are no work by themselves: those that opening a group or changing its plan
+/// writes, and the logs that stand beside the row a command changed.
 const HARMLESS: &[&str] = &[
     "group_record",
     "group_history",
     "group_audit",
-    "group_sequence",
     "opening_attempt",
     "group_plan",
     "group_duty_snapshot",
-    "group_mode",
-    "group_unit",
-    "group_unit_private",
     "group_roster_application",
     "group_roster_route",
     "group_roster_workspace",
     "group_roster_seat_workspace",
-    "group_seat_card",
-    "group_seat_card_line",
     "group_seat_history",
 ];
 
 /// A roster record that opening the group did not write. Opening records each seat's own unit
-/// there, or an advisor's planned subject.
+/// there, or the planned subject on an advisor's own seat.
 const NAMES_A_TASK: &str = "t.record IS NOT NULL AND t.record IS NOT t.unit AND NOT EXISTS (
             SELECT 1 FROM group_plan AS p, json_each(p.plan, '$.advisors') AS advisor
-             WHERE p.group_id = t.group_id
+             WHERE p.group_id = t.group_id AND t.unit IS NULL
+               AND COALESCE(json_extract(advisor.value, '$.seat'),
+                       '0-maj-' || json_extract(advisor.value, '$.id')) = t.name
                AND json_extract(advisor.value, '$.subject') = t.record)";
 
 /// Tables whose rows count as use only when the condition holds, and what they then show. The
 /// condition reads the row as `t` and the current Unix time as `?2`.
 const CONDITIONAL: &[(&str, &str, &str)] = &[
     ("group_roster_seat", NAMES_A_TASK, "seat with a task record"),
-    // A seat joined without a session has no session ID, so its latest event decides.
+    // A seat joined without a session has no session ID, so it is held until its history says that
+    // it was left.
     (
         "group_seat",
-        "t.session_id IS NOT NULL OR (t.retired_at IS NULL AND EXISTS (
-            SELECT 1 FROM group_seat_history AS h
-             WHERE h.group_id = t.group_id AND h.seat = t.name AND h.generation = t.generation
-               AND h.event IN ('join', 'rebind', 'transfer_in')))",
+        "t.session_id IS NOT NULL OR t.hook_provider IS NOT NULL OR t.hook_busy IS NOT NULL
+            OR t.wake_requested <> 0
+            OR (t.retired_at IS NULL AND NOT EXISTS (
+                SELECT 1 FROM group_seat_history AS h
+                 WHERE h.group_id = t.group_id AND h.seat = t.name
+                   AND h.generation = t.generation
+                   AND h.event IN ('unbind', 'transfer_out', 'retire', 'group_close')))",
         "joined seat",
     ),
     (
@@ -65,6 +66,24 @@ const CONDITIONAL: &[(&str, &str, &str)] = &[
             OR t.title IS NOT NULL OR t.title_state IS NOT NULL OR t.replacing <> 0
             OR t.expected_assignment_rev IS NOT NULL",
         "seat start",
+    ),
+    // A plan fills in none of these. Adding or retiring a unit does.
+    (
+        "group_unit",
+        "t.temporary <> 0 OR t.scopes <> '[]' OR t.worktree IS NOT NULL OR t.reason IS NOT NULL
+            OR t.exit_condition IS NOT NULL OR t.via_seat IS NOT NULL OR t.request_id IS NOT NULL
+            OR t.retired_at IS NOT NULL OR t.retired_by IS NOT NULL
+            OR t.retire_reason IS NOT NULL OR t.pickup_claims IS NOT NULL
+            OR t.pickup_evidence <> '[]' OR t.pickup_worktree IS NOT NULL
+            OR t.pickup_helper_results IS NOT NULL OR t.pickup_owner IS NOT NULL",
+        "unit with work",
+    ),
+    // A number once given out shows a record even where its row is gone.
+    (
+        "group_sequence",
+        "t.last_receipt > 0 OR t.last_grant_id > 0 OR t.last_rule_seq > 0
+            OR t.last_watch_participant_id > 0",
+        "numbered record",
     ),
 ];
 

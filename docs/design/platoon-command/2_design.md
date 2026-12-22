@@ -299,7 +299,8 @@ the command says what it found and changes nothing. The archive records the gene
 
 Use is decided from the schema. Every table is read for rows of the group, on either side of a link.
 A short list names the tables and conditions that opening a group or changing its plan produces.
-Everything else is use: a table the build does not know, a record it cannot read, and any file in
+Everything else is use: a unit added or
+retired by hand, a private, a filed brief, a mode checkpoint, a table the build does not know, a record it cannot read, and any file in
 the group's folder. The check runs again inside the transaction that archives the group.
 
 ### Preparing close evidence

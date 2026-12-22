@@ -245,9 +245,13 @@ message or request is still use, because a group with a history deserves the ful
 
 - A planned seat start is not use while no host or attempt has touched it, because opening a group
   plans one for each seat.
-- A roster record is not use while it holds what opening wrote: the seat's own unit or the
-  advisor's planned subject. Any other value names a task.
-- A seat joined without a session counts as held.
+- A roster record is not use while it holds what opening wrote: the seat's own unit, or the planned
+  subject on that advisor's own seat. Any other value names a task.
+- A unit is not use while it holds only what a plan writes. A private is always use, as it is in the
+  full close.
+- A start that a host was asked for keeps its row after its seat is removed, because nothing else
+  would show it.
+- A seat joined without a session counts as held until its history says that it was left.
 
 A colonel's session cannot close this way. A joined seat makes the group used, so a colonel always
 closes with an inventory. Where a fence checker is installed, it decides and the full close applies.

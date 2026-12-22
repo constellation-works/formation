@@ -167,7 +167,7 @@ formation group close g-26
 formation group close g-26 --confirm
 ```
 
-It needs no suspension and no inventory. Unused means that no seat is held and nothing was recorded: no message, request, grant, rule, watch, begun seat start, named task, duty event, report, saved file, or link to another group. The plan, its units and its planned seats do not count. A record that Formation cannot read or does not know counts as use. Only you can close this way, from a terminal without an agent session, and only on a host without a fence checker (below). Formation checks again while it closes, so a seat that joins in between stops it.
+It needs no suspension and no inventory. Unused means that no seat is held and nothing was recorded: no message, request, grant, rule, watch, begun seat start, named task, duty event, report, saved file, or link to another group. The plan, its units and its planned seats do not count, but a private, a filed brief, a mode change, and a unit that was added or retired by hand do. A record that Formation cannot read or does not know counts as use. Only you can close this way, from a terminal without an agent session, and only on a host without a fence checker (below). Formation checks again while it closes, so a seat that joins in between stops it.
 
 Any other group needs the full close, which the rest of this section describes. `group close` then refuses with `full_close_required`, says what it found and prints the next command.
 
