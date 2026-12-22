@@ -3,7 +3,7 @@
 mod schema;
 
 use cw_base::Error;
-use cw_sqlite::rusqlite::{Connection, ErrorCode};
+use cw_sqlite::rusqlite::{Connection, ErrorCode, OpenFlags};
 use std::path::Path;
 use std::time::Duration;
 
@@ -20,6 +20,35 @@ pub(crate) fn open(root: &Path) -> cw_sqlite::Db {
 
 pub(crate) fn open_home(root: &Path, lock_wait: Duration) -> cw_sqlite::Db {
     cw_sqlite::Db::new(root.join(HOME_DB_FILENAME), schema::HOME_MIGRATIONS).lock_wait(lock_wait)
+}
+
+/// Open the database at `path` as one that never changes, inside a read transaction.
+///
+/// SQLite then opens the main file alone, read-only and without a lock: it creates no `-wal` or
+/// `-shm` and ignores one that exists. Use it only where no process writes the database.
+pub(crate) fn open_immutable(path: &Path) -> Result<Connection, Error> {
+    let real = crate::repository::scaffold::canonical(path)?;
+    let path = real.to_str().ok_or(Failure::DatabasePath)?;
+    let mut uri = String::from("file:");
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/._-".contains(&byte) {
+            uri.push(char::from(byte));
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    uri.push_str("?mode=ro&immutable=1");
+    let connection = Connection::open_with_flags(
+        uri,
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+            | OpenFlags::SQLITE_OPEN_URI
+            | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )
+    .map_err(crate::error::sql)?;
+    connection
+        .execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; BEGIN;")
+        .map_err(crate::error::sql)?;
+    Ok(connection)
 }
 
 /// Confirm that `conn` still runs with `PRAGMA synchronous = FULL` (`2`).

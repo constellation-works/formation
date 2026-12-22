@@ -1153,6 +1153,31 @@ fn general_answers_and_overturns_delegated_settlements() {
     );
 }
 
+#[test]
+fn list_puts_blocking_requests_first_and_newer_ones_before_older() {
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
+    let calm: Vec<&str> = OPEN
+        .iter()
+        .copied()
+        .filter(|arg| *arg != "--blocking")
+        .collect();
+    let open = |args: &[&str]| group.json(Some(LIEUTENANT), args)["id"].clone();
+    let blocking_old = open(OPEN);
+    let calm_old = open(&calm);
+    let blocking_new = open(OPEN);
+    let calm_new = open(&calm);
+
+    let listed = group.json(None, &["list"]);
+    let ids: Vec<&Value> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|request| &request["id"])
+        .collect();
+    assert_eq!(ids, [&blocking_new, &blocking_old, &calm_new, &calm_old]);
+}
+
 /// An empty list means that nothing waits on a seat, so a name the group does not know refuses.
 #[test]
 fn list_filters_refuse_a_name_the_group_does_not_know() {

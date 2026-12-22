@@ -14,6 +14,8 @@ pub(crate) enum Failure {
     Query(#[from] cw_sqlite::rusqlite::Error),
     #[error("group not found: {}; run `formation group list` to see groups", .0.display())]
     RoomNotFound(PathBuf),
+    #[error("the database path must be valid UTF-8")]
+    DatabasePath,
     #[error("formation home store not found: {}", .0.display())]
     HomeNotFound(PathBuf),
     #[error("invalid formation home path: {0}")]
@@ -154,6 +156,7 @@ impl From<Failure> for Error {
             Failure::SeatDirPath(..) => (Kind::Io, "seat_dir_unavailable"),
             Failure::SeatDirMode { .. } => (Kind::Refused, "seat_dir_unavailable"),
             Failure::RoomNotFound(_) => (Kind::NotFound, "room_not_found"),
+            Failure::DatabasePath => (Kind::Refused, "database_path"),
             Failure::HomeNotFound(_) => (Kind::NotFound, "home_not_found"),
             Failure::InvalidHomePath(_) => (Kind::Usage, "invalid_home_path"),
             Failure::UnsupportedHomeFormat { .. } => {

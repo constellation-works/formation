@@ -84,7 +84,7 @@ impl App for Status {
 
 fn room(ctx: &Ctx<'_>, limit: usize) -> Result<View, Error> {
     let mail = ctx.mail()?;
-    let snapshot = mail.store.read_strict()?;
+    let snapshot = mail.store.read_compat()?;
     let seat = match &mail.caller {
         Caller::Admiral => super::mail::SeatRef::Admiral,
         Caller::Explicit(name) => super::mail::SeatRef::Name(name),

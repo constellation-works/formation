@@ -271,11 +271,15 @@ impl<'a> App for Mail<'a> {
 
         match ctx.target()? {
             Target::Legacy(mail) => {
+                if matches!(cmd, Command::Send { .. } | Command::Ack(_)) {
+                    return Err(read_only());
+                }
                 let seat = caller_to_seat_ref(&mail.caller)?;
                 let snapshot = mail.store.read_compat()?;
                 match cmd {
-                    Command::Join(_) => Err(missing_context()),
-                    Command::Send { .. } | Command::Ack(_) => Err(read_only()),
+                    Command::Join(_) | Command::Send { .. } | Command::Ack(_) => {
+                        Err(missing_context())
+                    }
                     Command::Who => legacy::who(&snapshot, seat, now),
                     Command::Inbox(_) => legacy::inbox(&snapshot, seat),
                     Command::Sent(limit) => sent::run(&snapshot, seat, limit),

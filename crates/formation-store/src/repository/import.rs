@@ -324,7 +324,7 @@ pub(crate) fn snapshot(home: &Path, manifest: &ImportManifest) -> Result<Snapsho
             "historical backup database failed integrity verification",
         ));
     }
-    let conn = immutable_db(&path)?;
+    let conn = sqlite::open_immutable(&path)?;
     let version = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(error::sql)?;
@@ -339,33 +339,6 @@ pub(crate) fn snapshot(home: &Path, manifest: &ImportManifest) -> Result<Snapsho
             version,
         },
     })
-}
-
-fn immutable_db(path: &Path) -> Result<Connection, Error> {
-    let real = scaffold::canonical(path)?;
-    let path = real
-        .to_str()
-        .ok_or_else(|| refused("archive path must be valid UTF-8"))?;
-    let mut uri = String::from("file:");
-    for byte in path.bytes() {
-        if byte.is_ascii_alphanumeric() || b"/._-".contains(&byte) {
-            uri.push(char::from(byte));
-        } else {
-            uri.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    uri.push_str("?mode=ro&immutable=1");
-    let connection = Connection::open_with_flags(
-        uri,
-        OpenFlags::SQLITE_OPEN_READ_ONLY
-            | OpenFlags::SQLITE_OPEN_URI
-            | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )
-    .map_err(error::sql)?;
-    connection
-        .execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; BEGIN;")
-        .map_err(error::sql)?;
-    Ok(connection)
 }
 
 pub(crate) fn restore(home: &HomeStore, id: &GroupId, destination: &Path) -> Result<(), Error> {
@@ -524,7 +497,7 @@ fn stage_backup(home: &Path, parent: &Path, source: &Source, now: i64) -> Result
     scaffold::ensure_dir(parent, &backup)?;
     let backup = scaffold::canonical(&backup)?;
     if cw_fs::inspect_file(&backup.join(DB_NAME)).map_err(Failure::from)? {
-        let imported = database_fingerprint(&immutable_db(&backup.join(DB_NAME))?, now)?;
+        let imported = database_fingerprint(&sqlite::open_immutable(&backup.join(DB_NAME))?, now)?;
         if imported != database_fingerprint(&Store::open(&source.root)?.read_compat()?.reader, now)?
             || inventory(&backup.join("private"))? != source.preview.files
         {
@@ -538,7 +511,7 @@ fn stage_backup(home: &Path, parent: &Path, source: &Source, now: i64) -> Result
         .execute("VACUUM INTO ?1", [target.to_string_lossy().as_ref()])
         .map_err(error::sql)?;
     scaffold::chmod(&target, 0o600)?;
-    let copied = database_fingerprint(&immutable_db(&target)?, now)?;
+    let copied = database_fingerprint(&sqlite::open_immutable(&target)?, now)?;
     if copied != database_fingerprint(&Store::open(&source.root)?.read_compat()?.reader, now)? {
         return Err(refused("backup differs from the committed source snapshot"));
     }

@@ -40,6 +40,23 @@ db.execute('PRAGMA user_version = 25')
 db.commit()
 ";
 
+/// Take a schema 25 room back to schema 23, whose messages carry no reply link.
+const TO_SCHEMA_23: &str = "
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute('ALTER TABLE messages DROP COLUMN reply_to')
+db.execute('PRAGMA user_version = 23')
+db.commit()
+";
+
+/// Move every row from the write-ahead log into the main file, as a clean close does.
+const FOLD_LOG: &str = "
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+assert db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0] == 0
+db.close()
+";
+
 const WRITERS: &[&[&str]] = &[
     &["watch", "run"],
     &["grant", "revoke", "1"],
@@ -93,6 +110,40 @@ impl Home {
 
     fn room(&self, name: &str) -> PathBuf {
         self.0.home().join(".formation/rooms").join(name)
+    }
+
+    /// Run Python `script` on the database of `old`.
+    fn python(&self, script: &str) {
+        let mut python = self.0.command("python3");
+        python
+            .args(["-I", "-c", script])
+            .arg(self.room("old").join("inbox.sqlite3"));
+        let out = support::output_with_input(&mut python, self.0.path(), b"");
+        assert!(out.status.success(), "{out:?}");
+    }
+
+    /// Leave `old` as a clean close does: the main file alone, with no log or index beside it.
+    fn fold_log(&self) {
+        self.python(FOLD_LOG);
+        for name in ["inbox.sqlite3-wal", "inbox.sqlite3-shm"] {
+            let path = self.room("old").join(name);
+            if path.exists() {
+                fs::remove_file(path).unwrap();
+            }
+        }
+    }
+
+    /// Take or give back write permission on every entry of `old`.
+    fn set_writable(&self, writable: bool) {
+        let old = self.room("old");
+        for (path, (mode, _)) in files(&old).into_iter().chain([(old, (0o700, Vec::new()))]) {
+            let mode = if writable {
+                mode | 0o200
+            } else {
+                mode & !0o222
+            };
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        }
     }
 
     fn run(&self, format: &str, args: &[&str], input: &[u8]) -> Output {
@@ -177,7 +228,50 @@ fn copy_room(from: &Path, to: &Path) {
 
 #[test]
 fn a_closed_group_with_a_roster_reads_the_same_and_changes_no_file() {
+    assert_reads_and_refusals(&Home::closed(true));
+}
+
+/// SQLite would create both companions again on an ordinary read.
+#[test]
+fn a_closed_group_without_a_log_reads_the_same_and_gains_no_file() {
     let home = Home::closed(true);
+    home.fold_log();
+    assert_eq!(files(&home.room("old")).len(), 4);
+    assert_reads_and_refusals(&home);
+    home.set_writable(false);
+    assert_reads_and_refusals(&home);
+    home.set_writable(true);
+}
+
+#[test]
+fn an_open_request_carries_out_of_a_closed_legacy_group_and_leaves_it_unchanged() {
+    for folded in [false, true] {
+        let home = Home::closed(true);
+        if folded {
+            home.fold_log();
+        }
+        let before = files(&home.room("old"));
+        support::staffed::apply(
+            &home.0.home().join(".formation"),
+            "new",
+            &json!({"seats": [{"name": "0-colonel", "role": "colonel"}]}),
+        );
+        let mut carry = home.0.command(env!("CARGO_BIN_EXE_formation"));
+        carry.args([
+            "request", "carry", "--from", "old", "--group", "new", "--json",
+        ]);
+        let out = support::on_terminal(carry);
+        assert!(out.status.success(), "folded {folded}: {}", out.stderr);
+        let listed = home.ok(&["request", "list", "--group", "new"], b"");
+        assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+        assert_eq!(listed[0]["id"], "old-r1", "{listed}");
+        assert_eq!(listed[0]["holder"], "general", "{listed}");
+        assert_eq!(listed[0]["asker"], "0-chief", "{listed}");
+        assert!(files(&home.room("old")) == before, "folded {folded}");
+    }
+}
+
+fn assert_reads_and_refusals(home: &Home) {
     let old = home.room("old");
     let before = files(&old);
     let listing = home.read(&["roster", "list"]);
@@ -274,6 +368,9 @@ fn a_closed_group_with_a_roster_reads_the_same_and_changes_no_file() {
         &["mail", "log", "--as", "demo-capt"][..],
         &["mail", "sent", "--as", "demo-capt"],
         &["watch", "list", "--as", "demo-capt"],
+        &["status", "--as", "demo-capt"],
+        &["group", "handoff"],
+        &["group", "show"],
         &["request", "list"],
         &["grant", "list"],
         &["rule", "list"],
@@ -283,19 +380,14 @@ fn a_closed_group_with_a_roster_reads_the_same_and_changes_no_file() {
         assert!(out.status.success(), "{args:?}: {out:?}");
         assert!(files(&old) == before, "{args:?} changed the closed group");
     }
-    refuse_writers(&home, &before);
+    refuse_writers(home, &before);
 }
 
 #[test]
 fn a_schema_25_group_without_a_roster_lists_its_seats_and_empty_records() {
     let home = Home::closed(false);
     let old = home.room("old");
-    let mut downgrade = home.0.command("python3");
-    downgrade
-        .args(["-I", "-c", TO_SCHEMA_25])
-        .arg(old.join("inbox.sqlite3"));
-    let out = support::output_with_input(&mut downgrade, home.0.path(), b"");
-    assert!(out.status.success(), "{out:?}");
+    home.python(TO_SCHEMA_25);
     // Python removes the sidecars that a closed group still has.
     drop(Store::open(&old).unwrap().read().unwrap());
     let before = files(&old);
@@ -317,6 +409,23 @@ fn a_schema_25_group_without_a_roster_lists_its_seats_and_empty_records() {
         "note"
     );
     refuse_writers(&home, &before);
+}
+
+/// Mail from before replies were linked reads as one thread per message.
+#[test]
+fn a_schema_23_group_reads_each_message_as_its_own_thread() {
+    let home = Home::closed(false);
+    home.python(TO_SCHEMA_25);
+    home.python(TO_SCHEMA_23);
+    home.fold_log();
+    let before = files(&home.room("old"));
+    let log = home.read(&["mail", "log", "--threads", "--as", "demo-capt"]);
+    assert_eq!(log["total"], 2, "{log}");
+    for thread in log["threads"].as_array().unwrap() {
+        assert_eq!(thread["count"], 1, "{log}");
+        assert_eq!(thread["messages"][0]["reply_to"], Value::Null, "{log}");
+    }
+    assert!(files(&home.room("old")) == before);
 }
 
 /// Every writer refuses, warns of nothing and leaves the files as they were.
