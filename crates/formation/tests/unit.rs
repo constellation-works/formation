@@ -116,6 +116,28 @@ impl Home {
         )
     }
 
+    /// Audit events of the seat and unit commands, oldest first.
+    fn structural_audit(&self) -> Vec<Value> {
+        let mut python = self.root.command("python3");
+        python
+            .args([
+                "-c",
+                "import sqlite3 as s,sys,json; print(json.dumps([json.loads(r[0]) for r in \
+                 s.connect(sys.argv[1]).execute('SELECT event FROM group_audit ORDER BY seq')]))",
+            ])
+            .arg(self.path().join("formation.sqlite3"));
+        let out = support::output_with_input(&mut python, self.root.path(), b"");
+        assert!(out.status.success(), "{out:?}");
+        let events: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
+        events
+            .into_iter()
+            .filter(|event| {
+                let command = event["command"].as_str().unwrap();
+                command.starts_with("roster ") || command.starts_with("unit ")
+            })
+            .collect()
+    }
+
     fn assert_no_seat_folders(&self) {
         let dir = self.path();
         assert!(!dir.join("rooms").exists(), "legacy rooms/ must not exist");
@@ -2378,5 +2400,122 @@ fn home_group_targets_resolve_or_refuse_in_each_command_familys_words() {
     for (args, ..) in families {
         let out = on_terminal(args);
         assert_eq!(refusal(out.stderr.as_bytes()), multiple, "{args:?}");
+    }
+}
+
+#[test]
+fn seat_and_unit_changes_record_who_made_them() {
+    let home = Home::new();
+    home.open_plan("g-83", "audit", &company_plan());
+    home.join("g-83", "0-colonel", "session-hq");
+    home.join("g-83", "tools-capt", "session-tools");
+    let run = |session: Option<&str>, args: &str| {
+        let mut args: Vec<&str> = args.split('|').collect();
+        args.extend(["--group", "g-83", "--json"]);
+        let mut command = home.command(session);
+        command.env("USER", "auditor").args(&args);
+        let out = support::output_with_input(&mut command, home.root.path(), b"");
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+        result
+    };
+    let mut expected = Vec::new();
+    for (session, caller, seat, unit, planned) in [
+        (None, "general", "0-maj-one", "one", "scribe"),
+        (Some("session-hq"), "0-colonel", "0-maj-two", "two", "canon"),
+    ] {
+        for (args, command, target, inputs) in [
+            (
+                format!("{seat}|--rank|major|--reports-to|0-colonel|--brief-line|task: audit"),
+                "roster add",
+                seat,
+                json!({"rank": "redacted", "set": {"labels": ["task"]}}),
+            ),
+            (
+                format!("{seat}|--brief-line|order: next|--brief-line|task:"),
+                "roster update",
+                seat,
+                json!({"set": {"labels": ["order"]}, "removed": {"labels": ["task"]}}),
+            ),
+            (
+                format!("{seat}|--confirm"),
+                "roster retire",
+                seat,
+                json!({"confirm": {"flag": true}}),
+            ),
+            (
+                format!("platoon|{unit}|--provider|codex|--mode|defend"),
+                "unit add",
+                unit,
+                json!({"kind": "redacted"}),
+            ),
+            (
+                format!(
+                    "platoon|{unit}|--confirm|--claims|none left|--evidence|PR 1 green\
+                     |--worktree|removed|--helper-results|none"
+                ),
+                "unit retire",
+                unit,
+                json!({"kind": "redacted", "confirm": {"flag": true}}),
+            ),
+            (
+                format!("{planned}|--mode|attack"),
+                "unit update",
+                planned,
+                json!({}),
+            ),
+        ] {
+            let _ = run(session, &format!("{}|{args}", command.replace(' ', "|")));
+            expected.push((command, caller, session.is_none(), target, inputs));
+        }
+    }
+
+    // Only the colonel's session can move a platoon into a company.
+    let colonel = Some("session-hq");
+    let added = run(
+        colonel,
+        "unit|add|platoon|docs|--provider|codex|--mode|defend",
+    );
+    expected.push((
+        "unit add",
+        "0-colonel",
+        false,
+        "docs",
+        json!({"kind": "redacted"}),
+    ));
+    let revision = &added["revision"];
+    let _ = run(
+        colonel,
+        &format!(
+            "unit|move|docs|--parent|tools|--revision|{revision}|--generation|1\
+             |--authorize-expansion|--reason|shared releases"
+        ),
+    );
+    expected.push((
+        "unit move",
+        "0-colonel",
+        false,
+        "tools",
+        json!({"reason": "redacted"}),
+    ));
+
+    let events = home.structural_audit();
+    assert_eq!(events.len(), expected.len());
+    for (event, (command, caller, terminal, target, inputs)) in events.iter().zip(expected) {
+        assert_eq!(event["command"], command, "{event}");
+        assert_eq!(event["actor"], "auditor", "{event}");
+        assert_eq!(event["caller"], caller, "{event}");
+        assert!(event["at"].is_string(), "{event}");
+        // The stored event leaves out a false `terminal`.
+        assert_eq!(
+            event["terminal"].as_bool().unwrap_or(false),
+            terminal,
+            "{event}"
+        );
+        assert_eq!(event["target"], target, "{event}");
+        assert_eq!(event["inputs"], inputs, "{event}");
+        assert_eq!(event["status"], "success", "{event}");
+        assert!(event["error_code"].is_null(), "{event}");
+        assert!(event["duration_ms"].is_u64(), "{event}");
     }
 }
