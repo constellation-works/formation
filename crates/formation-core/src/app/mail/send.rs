@@ -159,7 +159,7 @@ fn deliver_group(
 
     let held = if to == GENERAL {
         if sender != GENERAL {
-            only_colonel_or_direct_answer(tx, &roster, &sender, reply_to)?;
+            only_colonel_or_direct_answer(tx, &roster, !roster.is_empty(), &sender, reply_to)?;
         }
         false
     } else {
@@ -213,10 +213,11 @@ fn deliver_group(
 fn only_colonel_or_direct_answer(
     tx: &GroupTx<'_>,
     roster: &[formation_store::RosterSeat],
+    roster_applied: bool,
     sender: &str,
     reply_to: Option<i64>,
 ) -> Result<(), Error> {
-    if roster.is_empty() {
+    if !roster_applied {
         return Err(refused(
             "no_roster",
             "no roster applied to this group, so it has no colonel to mail the general",
@@ -248,10 +249,14 @@ fn only_colonel_or_direct_answer(
 /// Only the active seat holding the colonel's rank in the roster brings new mail to the general.
 pub(in crate::app) fn only_the_colonel(tx: &GroupTx<'_>, sender: &str) -> Result<(), Error> {
     let mut roster = tx.roster().seats()?;
+    // Whether a roster was applied must be settled before an inactive sender is
+    // filtered out: filtering a sole retired colonel would otherwise leave an
+    // empty roster and misreport the refusal as `no_roster`.
+    let roster_applied = !roster.is_empty();
     if tx.seats().active_seen(sender)?.is_none() {
         roster.retain(|seat| seat.name != sender);
     }
-    only_colonel_or_direct_answer(tx, &roster, sender, None)
+    only_colonel_or_direct_answer(tx, &roster, roster_applied, sender, None)
 }
 
 /// Only the seat holding the chief's rank in the applied roster mails the admiral; every other
