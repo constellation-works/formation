@@ -16,7 +16,7 @@ related_artifacts: []
 
 # Seat procedures — Design
 
-The core and CLI are built. This contract extends the [house catalog](../../rule-catalog/2_design.md), [roster](../../roster/1_overview.md), and existing authority and close flows. Catalog version 3 decodes and persists, plans resolve for every rostered seat, evidence is verified and recorded through the core and `formation procedure report`/`verify` commands, reload keeps retired history, and startup readiness and clean close are gated. `formation roster close` records an incomplete-close handoff with its `--handoff-owner`, `--handoff-reason`, `--unresolved`, and `--next-action` flags. House-specific readers remain external. The operator approved the high-level direction on 2026-12-13; this detailed document remains Draft for review.
+The core and CLI are built. This contract extends the [house catalog](../../rule-catalog/2_design.md), [roster](../roster/1_overview.md), and existing authority and close flows. Catalog version 3 decodes and persists, plans resolve for every rostered seat, evidence is verified and recorded through the core and `formation procedure report`/`verify` commands, reload keeps retired history, and startup readiness and clean close are gated. `formation roster close` records an incomplete-close handoff with its `--handoff-owner`, `--handoff-reason`, `--unresolved`, and `--next-action` flags. House-specific readers remain external. The operator approved the high-level direction on 2026-12-13; this detailed document remains Draft for review.
 
 Procedure commands and `roster close` accept a trailing room name or path after existing
 positional operands, or `--room NAME|PATH`; the two forms cannot be combined.

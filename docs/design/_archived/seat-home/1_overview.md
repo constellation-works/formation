@@ -50,7 +50,7 @@ On 2026-11-23 the operator chose to allow or run each refused command himself an
 | Server | A house catalog record: one MCP server definition, for the ranks that get it |
 | Home apply | The operator's terminal command that renders every home from the catalog. It prints the changes and writes only with `--confirm` |
 | Home check | A read-only command any seat may run. It reports each home as `current`, `stale`, `drifted` or `missing` |
-| Seat folder | A different thing, already built: the seat's own files for one room ([seat folder](../../seat-folder/1_overview.md)). The seat writes it. Formation writes the home |
+| Seat folder | A different thing, already built: the seat's own files for one room ([seat folder](../seat-folder/1_overview.md)). The seat writes it. Formation writes the home |
 
 ## 3. At a Glance
 

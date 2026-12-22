@@ -3,14 +3,14 @@ title: Formation — Platoon command decisions
 owner: codex
 created_date: 2026-12-19
 updated_date: 2026-12-21
-status: Draft
+status: Accepted
 feature: platoon-command
 doc_role: decisions
 type: design
 summary: Standing choices for delegation, accountability and temporary help in a group.
 tags: [platoon-command]
 paths: ["crates/formation/**", "crates/formation-core/**", "crates/formation-store/**", "plugin/skills/formation/**"]
-related_features: [0-formation, formation-scale, roster, seat-card, delegated-authority, watch, shift-messaging]
+related_features: [delegated-authority, watch, shift-messaging]
 related_artifacts: []
 ---
 
@@ -244,18 +244,24 @@ write to.
 
 Remove the commands, arguments and settings in the
 [retirement list](references/retirement.md) in one release, with no warning
-release first. Each removed form is refused with exit 2, names its replacement
-and writes nothing. Closed legacy groups stay readable. The operator approved
-this on 2026-12-21.
+release first. A removed command, argument or value fails as an unknown one, with
+exit 2 and nothing written. Two old settings, `FORMATION_ROOM` and
+`holder = "admiral"`, still get a message, because an ignored setting gives none.
+Closed legacy groups stay readable. The operator approved this on 2026-12-21.
 
 ### Consequences
 
 - Cost: people who install from npm get no advance notice. The release notes
   must carry a complete table from each removed form to its replacement.
-- A script that uses a removed form fails at once and says what to use.
-- `--cli-version 2` stays accepted with no effect, so running sessions keep
-  working.
+- A script that uses a removed form fails at once. Its owner has to look up the
+  replacement in the changelog.
+- `--cli-version` goes too, with no hidden or ignored form. The operator decided on
+  2026-12-21 that Formation has one command line and no version switch.
+- Cost: a session still working from the old skill text gets a usage error for the
+  flag until it reloads the skill. Installed hooks never pass it and keep working.
 
 ## Task References
 
-- Pending public reference for the initial design review.
+- [#781](https://github.com/constellation-works/formation/pull/781) added the first version of this design.
+- [#782](https://github.com/constellation-works/formation/pull/782) added the home database, `duty.toml` and durable evidence, as approved.
+- [#898](https://github.com/constellation-works/formation/pull/898) made watches work in version 2 groups.

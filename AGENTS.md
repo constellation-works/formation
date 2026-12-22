@@ -9,7 +9,7 @@ Keep the template architecture: the CLI maps arguments and outcomes, core apps o
 ## Rules
 
 - A roster check grants no routes. Qualify wake on the exact receiving host before exposing it as a capability.
-- Start with the [Formation overview](docs/design/0-formation/1_overview.md) for roles, units and authority. Update the [shift-messaging design](docs/design/shift-messaging/2_design.md) once a proposed delivery capability is verified.
+- Start with the [Formation overview](docs/design/platoon-command/1_overview.md) for ranks, units and the map of designs. Update the [shift-messaging design](docs/design/shift-messaging/2_design.md) once a proposed delivery capability is verified.
 - Never commit secrets: not in code, docs, records, commit messages or filenames.
 
 ## Branching
@@ -38,13 +38,13 @@ Keep the template architecture: the CLI maps arguments and outcomes, core apps o
 
 | Contract | Code | Usage | Design | Shipped skill |
 | --- | --- | --- | --- | --- |
-| Request routing | `crates/formation-core/src/app/request/rule.rs` | `docs/usage.md` | `docs/design/delegated-authority/2_design.md`; `docs/design/admiral-seat/2_design.md` | `plugin/skills/formation/references/mail.md` |
+| Request routing | `crates/formation-core/src/app/request/rule.rs` | `docs/usage.md` | `docs/design/delegated-authority/2_design.md`; `docs/design/platoon-command/2_design.md` | `plugin/skills/formation/references/mail.md` |
 | Threaded mail | `crates/formation/src/output/mail.rs` | `docs/usage.md` | `docs/design/mail-log/2_design.md` | `plugin/skills/formation/references/mail.md` |
 | Init | `crates/formation-core/src/app/init/`; `crates/formation/src/command/init.rs`; `crates/formation-store/src/repository/scaffold.rs` | `docs/usage.md`; `README.md`; `npm/README.md` | `docs/design/setup/2_design.md`; `docs/design/setup/4_decisions.md` | `—` |
 | Update | `crates/formation-core/src/app/update/mod.rs`; `crates/formation/src/command/update.rs` | `docs/usage.md`; `npm/README.md` | `docs/design/setup/2_design.md`; `docs/design/setup/4_decisions.md` | `—` |
 | Rule catalog | `crates/formation-core/src/app/grant/house.rs`; `crates/formation-core/src/app/grant/binding.rs`; `crates/formation-core/src/app/grant/rule.rs` | `docs/usage.md` | `docs/design/rule-catalog/2_design.md` | `plugin/skills/formation/references/start.md` |
 | Grant list | `crates/formation/src/command/grant/list.rs`; `crates/formation/src/output/grant.rs` | `docs/usage.md` | `docs/design/delegated-authority/2_design.md` | `plugin/skills/formation/references/authority.md` |
-| Seat card | `crates/formation-core/src/app/card/`; `crates/formation/src/command/card/`; `crates/formation/src/output/card.rs`; `crates/formation-store/src/driver/sqlite/schema/card.rs`; `crates/formation-store/src/contract/card.rs`; `crates/formation-store/src/contract/roster.rs`; `crates/formation-store/src/repository/card.rs`; `crates/formation-store/src/repository/roster.rs` | `docs/usage.md` | `docs/design/seat-card/2_design.md` | `—` |
+| Seat card | `crates/formation-core/src/app/card/`; `crates/formation/src/command/card/`; `crates/formation/src/output/card.rs`; `crates/formation-store/src/driver/sqlite/schema/card.rs`; `crates/formation-store/src/contract/card.rs`; `crates/formation-store/src/contract/roster.rs`; `crates/formation-store/src/repository/card.rs`; `crates/formation-store/src/repository/roster.rs` | `docs/usage.md` | `docs/design/_archived/seat-card/2_design.md` | `—` |
 
 <!-- canon:begin -->
 <!-- Managed by canon sync; edits inside this block are overwritten. -->

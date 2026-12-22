@@ -14,7 +14,7 @@ rooms are removed. Closed legacy groups stay readable.
 
 This list was checked at `fa1117e` by running every command under both
 contract versions, against copies of 21 real closed groups and a new version 2
-group. Nothing here is removed yet.
+group. The designs are archived and corrected. No command is removed yet.
 
 - [What was decided](#what-was-decided)
 - [How closed legacy groups stay readable](#how-closed-legacy-groups-stay-readable)
@@ -51,13 +51,17 @@ moved.
 
 ## Fix before removing anything
 
-| Gap | What to do |
-| --- | --- |
-| No `watch` command works in a version 2 group at `fa1117e` | Land the open change that adds them, #898, first |
-| A legacy seat's brief is readable only through the old `card show` | Let `roster list` and `roster show <seat>` read a closed legacy group |
-| `mail inbox`, `mail who` and `mail ack` still change a closed legacy group | Make the reader read-only. Refuse `ack`. `inbox` and `who` report without recording delivery or presence |
-| Five of the 21 groups never had a roster. Their requests, grants and rules are refused with advice to run `roster apply` | Return an empty list |
-| Error messages and help still name removed commands, `--room`, the admiral and the chief | Reword them. Version 2 output also says "room" where it means group |
+[#921](https://github.com/constellation-works/formation/pull/921) closed three gaps. On a
+closed legacy group:
+
+- `roster list` and `roster show <seat>` read it, with each seat's brief;
+- every reader leaves its files unchanged, and `mail send`, `mail ack` and `mail join` are
+  refused. This replaces the older rule that a closed room still accepts mail;
+- a group that never had a roster gives empty lists of requests, grants and rules.
+
+One gap is left. Error messages and help still name removed commands, `--room`, the
+admiral and the chief, and version 2 output says "room" where it means group. Reword
+them as the commands go.
 
 ## Commands
 
@@ -72,7 +76,7 @@ moved.
 | `roster show`, showing a room | Replace | `group show`. `roster show <seat>` shows one seat |
 | `mail join`, creating a room | Replace | `group add`, then `mail join`, which refuses an unknown group |
 | `group import` | Remove | `group show` and the other readers |
-| `watch add`, `check`, `list`, `pause`, `remove`, `resume`, `run`, `stop`, `wait` | Keep | They work in version 2 once #898 lands |
+| `watch add`, `check`, `list`, `pause`, `remove`, `resume`, `run`, `stop`, `wait` | Keep | They work in version 2 since #898 |
 
 Keep these. They are part of version 2 already. The readers, grants and mail were
 run in a version 2 group for this list. The unit, close and request writes were not.
@@ -94,8 +98,7 @@ terminal for that. Neither changes the source.
 
 | Legacy form | Verdict | Use instead |
 | --- | --- | --- |
-| `--cli-version 2` | Keep, with no effect | Running sessions and scripts pass it |
-| `--cli-version 1` | Remove | |
+| `--cli-version`, with either value | Remove | Leave it out. There is one command line, and it does what version 2 does today |
 | `--room`, on every command that takes it, visible or hidden | Replace | `--group` |
 | A room name as the last argument, `[ROOM]` | Replace | `--group` |
 | `request settle --admiral`, `request reopen --admiral` | Replace | `--general`, which is a hidden alias today |
@@ -105,8 +108,11 @@ terminal for that. Neither changes the source.
 | `--as admiral` | Remove | The operator's terminal needs no seat name |
 | `chief`, `advisor`, `aide`, `sentry` and `specialist` as a rank to grant to | Remove | `colonel`, `major`, `captain`, `lieutenant`, `sergeant`. Version 2 refuses the old names already |
 
-A removed command, argument or value fails with exit 2, names its replacement
-and writes nothing. Legacy groups keep their original rank names when read.
+A removed command, argument or value fails as any unknown one does, with exit 2 and
+nothing written. It gets no error of its own, no alias and no hidden form. The "Use
+instead" columns here are the source for the table in the changelog, which must cover
+every removed form. Settings that would otherwise be ignored in silence are different:
+see [Settings and files](#settings-and-files). Legacy groups keep their original rank names when read.
 
 STD-01 §R35 asks for one release that warns before a removal. This removal skips
 it, under a [recorded deviation](../4_decisions.md#legacy-commands-are-removed-at-once-deviating-from-std-017-r35).
@@ -154,8 +160,8 @@ the skill rewrite. The list of files that `init` installs changes with them.
 | `rule-catalog` | Keep, correct | Current apart from the names |
 | `shift-messaging` | Keep, correct | Hook delivery and its trials are current |
 | `terminal-output` | Keep, correct | Current apart from the names |
-| `watch` | Keep, correct | Current. #898 adds the version 2 rules |
+| `watch` | Keep, correct | Current, with the version 2 rules from #898 |
 | `setup` | Keep | Already current |
 
-Four deviations in `canon.toml` point at decisions in `0-formation`. Those
-decisions still hold, so their links must follow the folder.
+Five entries in `canon.toml` point at decisions in `0-formation`. Those decisions
+still hold, so their links follow the folder.

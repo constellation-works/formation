@@ -15,7 +15,7 @@ updated_date: 2026-12-21
 
 `formation` owns CLI composition, dispatch and output and may import `formation-core`, `cw-app`, `cw-cli`, `clap`, `serde`, `serde_json`, `tempfile`, `time`, `tracing-subscriber`, `unicode-width` and (on Unix) `libc`.
 
-The crate defines the `clap` command grammar, adapts **host ports** (supervised subprocesses for watch probes, Codex wake queues, Scribe seat lookup and release updates), and owns stdout, stderr, terminal probing and human or JSON rendering. See the [Formation overview](../design/0-formation/1_overview.md), [terminal-output](../design/terminal-output/1_overview.md), [setup](../design/setup/1_overview.md) and [usage guide](../usage.md) for intent.
+The crate defines the `clap` command grammar, adapts **host ports** (supervised subprocesses for watch probes, Codex wake queues, Scribe seat lookup and release updates), and owns stdout, stderr, terminal probing and human or JSON rendering. See the [Formation overview](../design/platoon-command/1_overview.md), [terminal-output](../design/terminal-output/1_overview.md), [setup](../design/setup/1_overview.md) and [usage guide](../usage.md) for intent.
 
 ## Main modules
 

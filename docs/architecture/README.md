@@ -9,7 +9,7 @@ updated_date: 2026-12-21
 
 This page lists Formation's component architecture guides and traces how commands flow across the workspace for contributors new to the codebase.
 
-Formation coordinates desktop and headless agent sessions during a **shift** (a period of coordinated work) through a private local **room** where each participant holds a named **seat**. See [ARCHITECTURE.md](../../ARCHITECTURE.md) for the layering rules and dependency table, and the [Formation overview](../design/0-formation/1_overview.md) and [feature board](../design/FEATURES.md) for design intent.
+Formation coordinates desktop and headless agent sessions during a **shift** (a period of coordinated work) through a private local **room** where each participant holds a named **seat**. See [ARCHITECTURE.md](../../ARCHITECTURE.md) for the layering rules and dependency table, and the [Formation overview](../design/platoon-command/1_overview.md) and [feature board](../design/FEATURES.md) for design intent.
 
 ## Component pages
 
