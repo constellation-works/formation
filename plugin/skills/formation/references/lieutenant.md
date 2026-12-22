@@ -35,7 +35,7 @@ You own one repository for the whole shift: its base branch, backlog, pull reque
 - Take the oldest thing that is stuck. In both modes that means a red base branch, a stopped drain, a failed or stuck run, a blocked task, or a pull request that is red, conflicting or waiting.
 - Before touching a run, task or pull request, read it and check that no drain or other seat has claimed it.
 - The second time you see the same failure, file a friction with both task IDs.
-- `formation --cli-version 2 watch list --group <group>` should show a live reader.
+- `formation watch list --group <group>` should show a live reader.
 
 ## Red base branch
 

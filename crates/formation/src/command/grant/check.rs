@@ -13,7 +13,7 @@ use crate::output;
 Exits 0 with the covering entry when authorized, or exits 1 with a refusal on stderr.
 
 Examples:
-  formation grant check --seat chief --class direction
+  formation grant check --seat 0-colonel --class direction
   formation grant check --seat site-captain --class land --workspace site")]
 pub(super) struct Check {
     /// Seat name in the applied roster.
@@ -28,9 +28,6 @@ pub(super) struct Check {
     /// Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json).
     #[arg(long)]
     pub(super) json: bool,
-    /// Room name or directory path.
-    #[arg(value_name = "ROOM", conflicts_with = "room")]
-    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(env: &Env, args: Check) -> ExitCode {

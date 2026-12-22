@@ -1,10 +1,10 @@
-//! Roster validation, platoon plan validation, rank/unit catalog, presentation and room lifecycle.
+//! Platoon plan validation, rank/unit catalog, group and seat operations and legacy room views.
 
+mod brief;
 pub mod catalog;
 mod close;
 mod group;
 mod handoff;
-mod import;
 pub(crate) mod keeper;
 mod legacy;
 mod lifecycle;
@@ -19,17 +19,15 @@ mod tests;
 mod unit;
 
 use cw_base::Kind;
-use formation_store::Tx;
-use formation_store::contract::{ADMIRAL, AuditInput};
 
 use crate::Env;
-use crate::composition::Caller;
 use crate::runtime;
 use crate::runtime::App;
 use crate::runtime::AuditAction;
 use crate::runtime::Ctx;
 use crate::runtime::RoomAccess;
 
+pub use brief::MAX_INPUT_BYTES;
 pub use catalog::{RankDefinition, UnitDefinition};
 pub use close::{
     CloseEvidenceInput, CloseEvidenceKind, CloseEvidenceReceipt, CloseEvidenceRequest,
@@ -42,8 +40,7 @@ pub use group::{
     GroupUnlistedSeat, GroupView, GroupViewSeat, UnitMember,
 };
 pub use handoff::{HandoffRequest, HandoffSubmission, HandoffView};
-pub use import::{ImportOutcome, ImportRequest};
-pub use lifecycle::{Close, Listing, Room, SeatCounts, Status, Unreadable};
+pub use lifecycle::{SeatCounts, Status, Unreadable};
 pub use pickup::{
     HOST_PROGRAM_PREFIX, HostOutput, HostPort, PickupOutcome, SeatPickup, StartReport, StartRequest,
 };
@@ -52,7 +49,6 @@ pub use plan::{
     validate_plan,
 };
 pub(super) use rule::chain;
-pub use rule::{Error, Summary};
 pub use seat::{
     AddSeatRequest, BriefSource, FieldChange, RetireSeatRequest, SeatBrief, SeatBriefLine,
     SeatDetail, SeatDutyRef, SeatHistoryView, SeatListEntry, SeatListFilter, SeatListing,
@@ -74,8 +70,6 @@ pub use unit::{
 pub enum Command {
     /// Move platoons under a prepared commander.
     Company(CompanyRequest),
-    /// Check a versioned legacy roster.
-    Check(Vec<u8>),
     /// Validate and expand a platoon plan offline without granting routes.
     CheckPlan(Vec<u8>),
     /// List platoon-command rank definitions from the shared catalog.
@@ -90,17 +84,15 @@ pub enum Command {
     ListGroups(Option<GroupStatus>),
     /// Show one group or historical room read-only without joining or writing events.
     ShowGroup,
-    /// Preview or confirm import of one quiescent historical room.
-    ImportGroup(ImportRequest),
     /// List deployed unit instances derived from the selected group's roster workspaces.
     ListDeployedUnits,
     /// Show one deployed unit instance derived from the selected group's roster workspaces.
     ShowDeployedUnit(String),
-    /// Add a repository platoon or reinforce a platoon with a feature squad (v2).
+    /// Add a repository platoon or reinforce a platoon with a feature squad.
     AddUnit(AddUnitRequest),
     /// Prepare or accept a platoon handoff.
     UpdateUnit(ModeRequest),
-    /// Permanently retire an active platoon or squad with confirmed pickup (v2).
+    /// Permanently retire an active platoon or squad with confirmed pickup.
     RetireUnit(RetireUnitRequest),
     /// Open a group from a platoon plan, or resume the group its opening attempt created.
     OpenGroup(OpenRequest),
@@ -116,32 +108,22 @@ pub enum Command {
     GroupHandoff(HandoffRequest),
     /// Start, reconcile or replace planned seats through the host adapter.
     StartSeats(StartRequest),
-    /// Add one individual seat with a stable seat ID to a versioned group (v2).
+    /// Add one individual seat with a stable seat ID to a versioned group.
     AddSeat(AddSeatRequest),
-    /// List individual seats in one group or across all versioned groups (v2).
+    /// List individual seats in one group or across all versioned groups.
     ListSeats(SeatListFilter),
-    /// Show one seat and its live brief by exact seat ID (v2).
+    /// Show one seat and its live brief by exact seat ID.
     ShowSeat(String),
-    /// Partially update one active seat's assignment metadata and/or filed brief (v2).
+    /// Partially update one active seat's assignment metadata and/or filed brief.
     UpdateSeat(UpdateSeatRequest),
-    /// Permanently retire one active seat (v2).
+    /// Permanently retire one active seat.
     RetireSeat(RetireSeatRequest),
-    /// Apply a version 2 or 3 roster to an existing room.
-    Apply(Vec<u8>),
-    /// Show a room without changing presence.
-    Show,
-    /// List rooms in the Formation home, optionally filtered by status.
-    List(Option<Status>),
-    /// Mark an existing room closed.
-    Close,
 }
 
 /// A successful roster command.
 pub enum Outcome {
     /// Committed command tree revision.
     Company(CompanyChange),
-    /// Legacy roster validation summary.
-    Summary(Summary),
     /// Expanded, validated platoon plan.
     Plan(ExpandedPlan),
     /// Every rank definition in hierarchy order.
@@ -178,11 +160,9 @@ pub enum Outcome {
     GroupClosed(ClosedGroup),
     /// Scope-checked live or archived handoff document.
     GroupHandoff(Box<HandoffView>),
-    /// Preview or committed manifest of a historical import.
-    GroupImported(ImportOutcome),
     /// Seats started, reconciled or replaced through the host adapter.
     Started(Box<StartReport>),
-    /// Individual seats matching a v2 roster list query.
+    /// Individual seats matching a roster list query.
     SeatListed(SeatListing),
     /// One seat and its live brief.
     SeatShown(Box<SeatDetail>),
@@ -190,12 +170,6 @@ pub enum Outcome {
     SeatMutated(Box<SeatMutation>),
     /// One permanently retired seat.
     SeatRetired(SeatRetirement),
-    /// Current roster view.
-    View(View),
-    /// Rooms in the Formation home.
-    Listed(Listing),
-    /// The room's first close.
-    Closed(Close),
 }
 
 /// Applied seat with its current mailbox state.
@@ -253,14 +227,12 @@ impl App for Roster {
 
     fn room_access(cmd: &Command) -> RoomAccess<'_> {
         match cmd {
-            Command::Check(_)
-            | Command::CheckPlan(_)
+            Command::CheckPlan(_)
             | Command::ListRanks
             | Command::ShowRank(_)
             | Command::ListUnits
             | Command::ShowUnit(_)
             | Command::ListGroups(_)
-            | Command::ImportGroup(_)
             | Command::ShowGroup
             | Command::ListDeployedUnits
             | Command::ShowDeployedUnit(_)
@@ -279,24 +251,18 @@ impl App for Roster {
             | Command::ListSeats(_)
             | Command::ShowSeat(_)
             | Command::UpdateSeat(_)
-            | Command::RetireSeat(_)
-            | Command::List(_) => RoomAccess::None,
-            Command::Show => RoomAccess::OptionalSeat,
-            Command::Apply(_) | Command::Close => RoomAccess::OptionalMember,
+            | Command::RetireSeat(_) => RoomAccess::None,
         }
     }
 
     fn audit(cmd: &Command) -> Option<AuditAction> {
         match cmd {
-            Command::Close => Some(AuditAction::new(runtime::ROSTER_CLOSE, [])),
-            Command::Check(_)
-            | Command::CheckPlan(_)
+            Command::CheckPlan(_)
             | Command::ListRanks
             | Command::ShowRank(_)
             | Command::ListUnits
             | Command::ShowUnit(_)
             | Command::ListGroups(_)
-            | Command::ImportGroup(_)
             | Command::ShowGroup
             | Command::ListDeployedUnits
             | Command::ShowDeployedUnit(_)
@@ -315,19 +281,12 @@ impl App for Roster {
             | Command::ListSeats(_)
             | Command::ShowSeat(_)
             | Command::UpdateSeat(_)
-            | Command::RetireSeat(_)
-            | Command::Show
-            | Command::List(_) => None,
-            Command::Apply(_) => Some(AuditAction::new(
-                "roster apply",
-                [("roster", AuditInput::Redacted)],
-            )),
+            | Command::RetireSeat(_) => None,
         }
     }
 
     fn run(ctx: &Ctx<'_>, cmd: Command) -> Result<Outcome, cw_base::Error> {
         match cmd {
-            Command::Check(bytes) => decode(&bytes).map(|(_, summary)| Outcome::Summary(summary)),
             Command::CheckPlan(bytes) => check_plan(&bytes).map(Outcome::Plan),
             Command::ListRanks => Ok(Outcome::Ranks(catalog::ranks())),
             Command::ShowRank(name) => show_rank(&name).map(Outcome::Rank),
@@ -341,7 +300,6 @@ impl App for Roster {
             Command::GroupHandoff(request) => handoff::run(ctx, request)
                 .map(Box::new)
                 .map(Outcome::GroupHandoff),
-            Command::ImportGroup(request) => import::run(ctx, request).map(Outcome::GroupImported),
             Command::ShowGroup => group::show(ctx).map(|view| Outcome::Group(Box::new(view))),
             Command::ListDeployedUnits => {
                 group::list_deployed_units(ctx).map(Outcome::DeployedUnits)
@@ -380,10 +338,6 @@ impl App for Roster {
                 seat::update(ctx, request).map(|mutation| Outcome::SeatMutated(Box::new(mutation)))
             }
             Command::RetireSeat(request) => seat::retire(ctx, request).map(Outcome::SeatRetired),
-            Command::Apply(bytes) => apply(ctx, &bytes).map(Outcome::Summary),
-            Command::Show => show(ctx).map(Outcome::View),
-            Command::List(status) => lifecycle::list(ctx, status).map(Outcome::Listed),
-            Command::Close => lifecycle::close(ctx).map(Outcome::Closed),
         }
     }
 }
@@ -395,13 +349,6 @@ pub fn exec<R>(
     finish: impl FnOnce(Result<Outcome, cw_base::Error>) -> R,
 ) -> R {
     runtime::exec::<Roster, R>(env, cmd, finish)
-}
-
-fn decode(bytes: &[u8]) -> Result<(formation_store::Roster, Summary), cw_base::Error> {
-    let roster =
-        formation_store::decode(bytes).map_err(|error| roster_error(Error::Decode(error)))?;
-    let summary = rule::validate(&roster).map_err(roster_error)?;
-    Ok((roster, summary))
 }
 
 fn check_plan(bytes: &[u8]) -> Result<ExpandedPlan, cw_base::Error> {
@@ -437,63 +384,6 @@ fn show_unit(name: &str) -> Result<&'static UnitDefinition, cw_base::Error> {
             )),
         )
     })
-}
-
-fn apply(ctx: &Ctx<'_>, bytes: &[u8]) -> Result<Summary, cw_base::Error> {
-    let mail = ctx.mail()?;
-    let decoded = decode(bytes);
-    mail.store.write(|tx| {
-        if tx.closure()?.is_some() {
-            return Err(lifecycle::Failure::RoomClosed(mail.room.clone()).into());
-        }
-        let (roster, summary) = decoded?;
-        if !matches!(roster.version, 2 | 3) {
-            return Err(cw_base::Error::new(
-                Kind::Usage,
-                "roster_version_required",
-                std::io::Error::other("apply requires roster version 2 or 3"),
-            ));
-        }
-        let seat = caller_seat(tx, &mail.caller)?;
-        let current = tx.roster().seats()?;
-        // The first roster bootstraps the room; replacing one takes room authority.
-        if !current.is_empty() || tx.roster().application()?.is_some() {
-            let claimant = keeper::Claimant::of(&mail.caller, seat.as_deref());
-            keeper::require(tx, claimant, "roster apply", keeper::Disclose::Holder)?;
-        }
-        tx.roster()
-            .apply(&roster, (ctx.clock)().unix_timestamp(), seat.as_deref())?;
-        Ok(summary)
-    })
-}
-
-fn caller_seat(tx: &Tx<'_>, caller: &Caller) -> Result<Option<String>, cw_base::Error> {
-    match caller {
-        Caller::Session(id) => tx.seats().by_session(id),
-        Caller::Explicit(name) if !name.is_empty() => Ok(Some(name.clone())),
-        Caller::Admiral => Ok(Some(ADMIRAL.to_owned())),
-        Caller::Join { .. } | Caller::Explicit(_) | Caller::None => Ok(None),
-    }
-}
-
-fn roster_error(error: Error) -> cw_base::Error {
-    let code = match error {
-        Error::UnknownParent => "unknown_parent",
-        Error::ParentCycle => "roster_cycle",
-        Error::ReservedSeat => "reserved_seat",
-        Error::Decode(_)
-        | Error::Invalid(_)
-        | Error::InvalidSeatName { .. }
-        | Error::SeatNameTooLong { .. }
-        | Error::DuplicateSeat { .. } => "invalid_roster",
-    };
-    cw_base::Error::new(cw_base::Kind::Usage, code, error)
-}
-
-fn show(ctx: &Ctx<'_>) -> Result<View, cw_base::Error> {
-    let mail = ctx.mail()?;
-    let snapshot = mail.store.read_compat()?;
-    view_snapshot(&snapshot, &mail.room, (ctx.clock)().unix_timestamp())
 }
 
 pub(crate) fn view_snapshot(

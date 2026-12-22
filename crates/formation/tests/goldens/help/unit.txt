@@ -3,15 +3,14 @@ Inspect unit definitions and deployed instances
 Usage: formation unit [OPTIONS] <COMMAND>
 
 Commands:
-  add     Add a company, platoon or feature squad (--cli-version 2)
+  add     Add a company, platoon or feature squad
   move    Move a platoon or retry notices for a committed revision as colonel
-  update  Request, inspect or accept a platoon mode handoff (--cli-version 2)
+  update  Request, inspect or accept a platoon mode handoff
   list    List unit kind definitions, or deployed unit instances with --deployed
-  show    Explain a unit kind definition, or show a deployed unit instance under --cli-version 2
-  retire  Dissolve a company or retire a platoon or squad (--cli-version 2)
+  show    Explain a unit kind definition, or show a deployed unit instance
+  retire  Dissolve a company or retire a platoon or squad
   help    Print this message or the help of the given subcommand(s)
 
 Options:
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help

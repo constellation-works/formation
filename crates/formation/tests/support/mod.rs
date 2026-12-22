@@ -9,9 +9,13 @@
     reason = "a test helper runs the built binary and a pty; production code may not"
 )]
 
+#[allow(dead_code, reason = "only suites that need a bare group open one")]
+pub(crate) mod bare_group;
 #[cfg(unix)]
-pub(crate) mod admiral;
+pub(crate) mod general;
 pub(crate) mod process_guard;
+#[allow(dead_code, reason = "each suite uses a subset of the group fixtures")]
+pub(crate) mod staffed;
 
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};

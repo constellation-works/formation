@@ -10,26 +10,24 @@ Setup and help:
 
 Shift:
   group        Open, inspect and staff groups and read historical shifts
-  status       Show a read-only overview of the room
-  roster       Inspect a shift roster
+  status       Show a read-only overview of the group
+  roster       Manage individual seats and their live briefs within a group
   unit         Inspect unit definitions and deployed instances
   rank         Inspect rank definitions
   duty         Validate and read duties by rank and phase from duty.toml
-  card         File and read seat cards
 
 Communication:
-  mail         Exchange messages in a private local room
-  watch        Manage the room's watches and wait for probe results
+  mail         Exchange messages in a private local group
+  watch        Manage the group's watches and wait for probe results
   hook         Hand unread mail to a Claude Code, Codex or Antigravity session
 
 Authority:
   grant        Manage delegated authority grants and check what a seat settles
   house        Validate and load the house catalog of grants, classes, subjects and rules
-  rule         List and inspect standing rules in the room
+  rule         List and inspect standing rules in the group
   request      File, route and decide requests under delegated authority
 
 Options:
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
-  -V, --version                Print version
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help
+  -V, --version            Print version

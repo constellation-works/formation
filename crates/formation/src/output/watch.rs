@@ -155,7 +155,7 @@ fn participant_payload(participant: &Participant) -> Value {
 
 fn list(reader: &Reader, watches: &[Entry], format: SetListFormat) -> ExitCode {
     if watches.is_empty() {
-        let _ = writeln!(io::stderr().lock(), "No watches in this room.");
+        let _ = writeln!(io::stderr().lock(), "No watches in this group.");
     }
     if matches!(format, SetListFormat::Json) {
         return super::common::json::write_json(&list_payload(reader, watches));

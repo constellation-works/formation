@@ -28,7 +28,7 @@ Captains and majors have no default. A house file can add classes.
 ## Check before you settle
 
 ```sh
-formation --cli-version 2 grant check --seat <seat> --class <class> --workspace <repo> --group <group>
+formation grant check --seat <seat> --class <class> --workspace <repo> --group <group>
 ```
 
 Act only on what it returns, and only within its `limit`. Check each repository the decision binds. A refusal means you do not decide it.
@@ -42,7 +42,7 @@ After mail about changed authority, check again before acting. The mail is a not
 ## Raise a decision
 
 ```sh
-formation --cli-version 2 request open --class <class> --record <task or pull request> \
+formation request open --class <class> --record <task or pull request> \
   --ask "<one sentence>" --option "a: …" --option "b: …" --recommend a --workspace <repo> --group <group>
 ```
 
@@ -58,8 +58,8 @@ formation --cli-version 2 request open --class <class> --record <task or pull re
 ## Hold a request
 
 ```sh
-formation --cli-version 2 request settle <id> --option <label> --note "<grant and reason>" --group <group>
-formation --cli-version 2 request pass <id> --recommend <label> --note "<why>" --group <group>
+formation request settle <id> --option <label> --note "<grant and reason>" --group <group>
+formation request pass <id> --recommend <label> --note "<why>" --group <group>
 ```
 
 Settle it if a checked grant covers every repository it binds. Otherwise pass it up with what you found. Settling mails everyone it affects, so do not relay it.
@@ -69,7 +69,7 @@ Settle it if a checked grant covers every repository it binds. Otherwise pass it
 When the general decides a request in your chat:
 
 ```sh
-formation --cli-version 2 request settle <id> --option <label> --general --source "<chat and time>" --group <group>
+formation request settle <id> --option <label> --general --source "<chat and time>" --group <group>
 ```
 
 If the general overturns a decision, run `request reopen <id> --general`. That command takes no `--source`, so put the general's words and where they were said on your record.
@@ -79,8 +79,8 @@ From a terminal, the general needs neither flag. Use `--general` only for words 
 ## Day grants
 
 ```sh
-formation --cli-version 2 grant add --to <rank or seat> --class <class> --workspace <repo or all> --limit "<limit>" --source "<chat and time>" --group <group>
-formation --cli-version 2 grant revoke <id> --group <group>
+formation grant add --to <rank or seat> --class <class> --workspace <repo or all> --limit "<limit>" --source "<chat and time>" --group <group>
+formation grant revoke <id> --group <group>
 ```
 
 - Enter a grant only on the general's words, quoted in `--source`.

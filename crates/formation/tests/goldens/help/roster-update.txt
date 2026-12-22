@@ -1,4 +1,4 @@
-Partially update one active seat's assignment metadata or brief (requires --cli-version 2)
+Partially update one active seat's assignment metadata or brief
 
 Usage: formation roster update [OPTIONS] <--unit <UNIT>|--clear-unit|--workspace <WORKSPACE>|--clear-workspace|--reports-to <SEAT>|--clear-reports-to|--model <MODEL>|--clear-model|--effort <EFFORT>|--clear-effort|--record <RECORD>|--clear-record|--crew <CREW>|--clear-crew|--title <TEXT>|--brief-line <LABEL: TEXT>|--brief-stdin> <SEAT>
 
@@ -24,7 +24,6 @@ Options:
       --brief-line <LABEL: TEXT>  Set or remove one brief line in `<label>: <text>` form (empty value removes; repeatable)
       --brief-stdin               Read `<label>: <text>` brief edits from stdin (maximum 64 KiB input, 8 KiB filed)
       --json                      Print the result as JSON
-      --cli-version <VERSION>     CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
       --group <NAME|PATH>         Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
   -h, --help                      Print help
 
@@ -33,7 +32,7 @@ remain unchanged. Brief text is bounded to 8 KiB after applying the patch, and t
 normalized to carry exactly one [<group>] prefix. Retired seats cannot be updated.
 
 Examples:
-  formation --cli-version 2 roster update orbit-sgt-1 --title 'scheduler' \
+  formation roster update orbit-sgt-1 --title 'scheduler' \
     --brief-line 'order: stabilize queue' --group g-23
-  printf 'handoff:\n' | formation --cli-version 2 roster update orbit-sgt-1 \
+  printf 'handoff:\n' | formation roster update orbit-sgt-1 \
     --brief-stdin --group g-23 --json

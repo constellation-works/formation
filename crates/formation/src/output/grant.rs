@@ -164,9 +164,9 @@ pub(crate) fn refusal(refused: &formation_core::Error, mode: Mode) -> ExitCode {
     super::common::error::error(refused)
 }
 
-pub(crate) fn room_list(grants: &[GrantView], mode: Mode) -> ExitCode {
+pub(crate) fn group_list(grants: &[GrantView], mode: Mode) -> ExitCode {
     if grants.is_empty() {
-        let _ = writeln!(io::stderr().lock(), "No active grants in this room.");
+        let _ = writeln!(io::stderr().lock(), "No active grants in this group.");
     }
     if mode == Mode::Json {
         return super::common::json::write_json(&room_list_payload(grants));

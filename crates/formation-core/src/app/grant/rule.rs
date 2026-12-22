@@ -233,7 +233,7 @@ pub(super) fn validate_source(source: &str) -> Result<&str, Error> {
     if trimmed.is_empty() {
         return Err(refused(
             "source_required",
-            "`--source` must name where the admiral gave this direction",
+            "`--source` must name where the general gave this direction",
         ));
     }
     if trimmed.len() > MAX_TEXT_LEN {

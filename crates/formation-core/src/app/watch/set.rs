@@ -238,7 +238,6 @@ impl App for Set {
             Command::Resume { name, to } => set_state(room, seat, name, to, WatchState::On),
             Command::List => list(room, seat, now),
             Command::Stop => room.write(|tx| {
-                tx.ensure_open(room)?;
                 if !matches!(seat, SeatRef::Admiral) {
                     tx.occupant(seat)?;
                 }
@@ -279,7 +278,6 @@ fn add(room: &Room<'_>, seat: SeatRef<'_>, now: i64, request: Request) -> Result
     let stored_every =
         i64::try_from(every).map_err(|_| refused("invalid_interval", "--every is too large"))?;
     room.write(|tx| {
-        tx.ensure_open(room)?;
         let caller = tx.occupant(seat)?.seat;
         let recipient = tx.recipient(&caller, request.to.clone())?;
         // Removing an operator's watch stays open to the operator's terminal.
@@ -311,7 +309,6 @@ fn remove(
     to: Option<String>,
 ) -> Result<Outcome, Error> {
     room.write(|tx| {
-        tx.ensure_open(room)?;
         let recipient = match (seat, &to) {
             (SeatRef::Admiral, Some(_)) => tx.recipient("", to)?,
             _ => tx.recipient(&tx.occupant(seat)?.seat, to)?,
@@ -335,7 +332,6 @@ fn set_state(
     state: WatchState,
 ) -> Result<Outcome, Error> {
     room.write(|tx| {
-        tx.ensure_open(room)?;
         let caller = tx.occupant(seat)?.seat;
         let recipient = tx.recipient(&caller, to)?;
         let changed = tx

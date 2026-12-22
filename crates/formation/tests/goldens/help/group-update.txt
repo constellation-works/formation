@@ -6,16 +6,15 @@ Arguments:
   [GROUP]  Group ID
 
 Options:
-      --revision <N>           Revision the change was prepared against
-      --title <TEXT>           Replace the title
-      --clear-title            Remove the title
-      --suspend                Suspend an active group
-      --resume                 Resume a suspended group
-      --reason <TEXT>          Reason recorded with --suspend or --resume
-      --json                   Print the result as JSON
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --revision <N>       Revision the change was prepared against
+      --title <TEXT>       Replace the title
+      --clear-title        Remove the title
+      --suspend            Suspend an active group
+      --resume             Resume a suspended group
+      --reason <TEXT>      Reason recorded with --suspend or --resume
+      --json               Print the result as JSON
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help
 
 Exactly one GROUP or --group is required. Each change commits one revision against --revision
 and is refused when the group has moved on. Suspension blocks new assignments and keeps every
@@ -23,5 +22,5 @@ seat, session, claim and history entry; resume restores assignment. Membership c
 roster: a group update never adds, removes or reassigns a seat.
 
 Examples:
-  formation --cli-version 2 group update g-23 --revision 2 --suspend --reason "host upgrade"
-  formation --cli-version 2 group update g-23 --revision 3 --resume
+  formation group update g-23 --revision 2 --suspend --reason "host upgrade"
+  formation group update g-23 --revision 3 --resume

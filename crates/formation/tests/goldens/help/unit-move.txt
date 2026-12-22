@@ -13,6 +13,5 @@ Options:
       --authorize-expansion      Authorize captain reach into the incoming repository
       --reason <REASON>          Record why the platoon is moving
       --json                     Print a JSON document
-      --cli-version <VERSION>    CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
       --group <NAME|PATH>        Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
   -h, --help                     Print help

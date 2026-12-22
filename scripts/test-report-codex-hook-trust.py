@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Cases for the Codex hook trust notice and its place in `make update-plugins`."""
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -95,6 +96,9 @@ class HookTrustCases(unittest.TestCase):
             timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+        # Whatever Codex answers, the script starts one app server and only reads from it.
+        asked = set(self.calls.read_text().split())
+        self.assertLessEqual(asked, {"app-server", "initialize", "initialized", "hooks/list"})
         return result.stdout
 
     def test_needs_review_names_the_hooks_and_never_writes_trust(self):
@@ -146,6 +150,15 @@ class HookTrustCases(unittest.TestCase):
                 self.assertIn("UserPromptSubmit and Stop are enabled and trusted", output)
                 self.assertIn("/hooks (CLI)", output)
                 self.assertNotIn("No reapproval", output)
+
+    def test_the_script_refuses_to_send_anything_but_a_read(self):
+        spec = importlib.util.spec_from_file_location("report", CHECKER)
+        report = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(report)
+        server = report.AppServer(1)
+        for method in ("config/value/write", "config/batchWrite", "hooks/trust"):
+            with self.subTest(method), self.assertRaises(ValueError):
+                server.request(1, method, {})
 
     def test_failed_plugin_refresh_keeps_its_failure(self):
         # The recipe's other clients are stand-ins too, so a regression cannot reach real ones.

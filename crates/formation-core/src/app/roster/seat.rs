@@ -18,25 +18,23 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::time::Instant;
 
+use super::brief;
+use super::brief::rule::OwnedEdit;
 use super::catalog;
 use super::group::GroupStatus;
 use super::legacy;
 use super::plan::{self, ExpandedPlan};
-use crate::app::card::rule::{self as card_rule, OwnedEdit};
 use crate::app::grant;
-use crate::composition::{self, HomeGroupWording};
+use crate::composition;
 use crate::runtime::{self, Ctx, held};
 
-/// How the v2 roster seat commands word a group target refusal.
-const HOME_GROUP: HomeGroupWording = HomeGroupWording {
-    commands: "v2 roster commands",
-    legacy_guidance: "use v1 `formation roster` / `formation card` for legacy rooms",
-};
+/// How these commands name themselves when they refuse a group target.
+const HOME_GROUP: &str = "roster commands";
 
-/// Extra brief labels reserved in v2 because they are rendered live from group state.
-const V2_RESERVED_LABELS: &[&str] = &["group", "seat", "rank", "unit", "provider", "duties"];
+/// Extra brief labels reserved because they are rendered live from group state.
+const RESERVED_LABELS: &[&str] = &["group", "seat", "rank", "unit", "provider", "duties"];
 
-/// Stable line ordering for rendered v2 briefs.
+/// Stable line ordering for rendered briefs.
 const BRIEF_ORDER: &[&str] = &[
     "group",
     "seat",
@@ -107,7 +105,7 @@ pub struct AddSeatRequest {
     pub brief_stdin: Option<Vec<u8>>,
 }
 
-/// Filters for v2 `roster list`.
+/// Filters for `roster list`.
 #[derive(Clone, Debug, Default)]
 pub struct SeatListFilter {
     /// Filter by exact full rank name.
@@ -156,7 +154,7 @@ pub struct RetireSeatRequest {
     pub reason: Option<String>,
 }
 
-/// One seat entry returned by v2 `roster list`.
+/// One seat entry returned by `roster list`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SeatListEntry {
     /// Owning group ID.
@@ -203,7 +201,7 @@ pub struct SeatListEntry {
     pub grants_routes: bool,
 }
 
-/// Result of v2 `roster list`.
+/// Result of `roster list`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SeatListing {
     /// Selected group ID, or `None` for a listing across all groups.
@@ -224,7 +222,7 @@ pub struct SeatListing {
     pub grants_routes: bool,
 }
 
-/// Origin of one line in a v2 live brief.
+/// Origin of one line in a live brief.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BriefSource {
@@ -234,7 +232,7 @@ pub enum BriefSource {
     Filed,
 }
 
-/// One line in a v2 seat brief.
+/// One line in a seat brief.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SeatBriefLine {
     /// Line label.
@@ -438,7 +436,7 @@ pub(super) fn add(ctx: &Ctx<'_>, request: AddSeatRequest) -> Result<SeatMutation
     validate_optional_text(request.record.as_deref(), "record")?;
     validate_optional_text(request.crew.as_deref(), "crew")?;
 
-    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
     let edits = parse_brief_edits(
         group_id.as_str(),
         &request.seat,
@@ -515,7 +513,7 @@ pub(super) fn add(ctx: &Ctx<'_>, request: AddSeatRequest) -> Result<SeatMutation
             &retired,
         )?;
 
-        let patch = card_rule::prepare_owned(&[], &edits)?;
+        let patch = brief::rule::prepare_owned(&[], &edits)?;
         let new_seat = RosterSeat {
             name: request.seat.clone(),
             role: rank.as_str().to_owned(),
@@ -675,7 +673,7 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: SeatListFilter) -> Result<SeatListing,
         });
     }
 
-    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
     let snapshot = store.read_compat()?;
     let group = snapshot.group(&group_id)?;
     let mut seats = Vec::new();
@@ -705,7 +703,7 @@ pub(super) fn show(ctx: &Ctx<'_>, seat_id: &str) -> Result<SeatDetail, Error> {
         return room.show(seat_id, (ctx.clock)().unix_timestamp());
     }
     reject_non_seat_lookup(seat_id)?;
-    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
     let snapshot = store.read_compat()?;
     let group = snapshot.group(&group_id)?;
     let now = (ctx.clock)().unix_timestamp();
@@ -735,7 +733,7 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<SeatMu
         validate_optional_text(Some(crew.as_str()), "crew")?;
     }
 
-    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
     let edits = parse_brief_edits(
         group_id.as_str(),
         &request.seat,
@@ -877,7 +875,7 @@ pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<SeatMu
         let existing_lines = old_card
             .as_ref()
             .map_or(&[][..], |card: &FiledCard| card.lines.as_slice());
-        let patch = card_rule::prepare_owned(existing_lines, &edits)?;
+        let patch = brief::rule::prepare_owned(existing_lines, &edits)?;
         let set_labels: Vec<String> = patch.set.iter().map(|line| line.label.clone()).collect();
         let removed_labels = patch.removed;
         let unchanged_labels = patch.unchanged;
@@ -986,7 +984,7 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireSeatRequest) -> Result<SeatRe
     reject_non_seat_lookup(&request.seat)?;
     validate_optional_text(request.reason.as_deref(), "reason")?;
 
-    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?;
     let now = (ctx.clock)();
     let at = now.unix_timestamp();
@@ -1392,7 +1390,7 @@ fn build_seat_detail(
             filed_at,
             filed_by,
             filed_bytes,
-            filed_limit_bytes: card_rule::MAX_CARD_BYTES,
+            filed_limit_bytes: brief::rule::MAX_CARD_BYTES,
             lines,
             text: brief_text,
         },
@@ -1612,7 +1610,7 @@ fn find_exact_seat<'a>(
             "ambiguous_rank_lookup",
             format!(
                 "rank `{seat_id}` is repeatable and cannot select one seat; pass an exact seat ID \
-                 from `formation --cli-version 2 roster list --rank {rank_name} \
+                 from `formation roster list --rank {rank_name} \
                  --group {group_id}`{hint}"
             ),
         )
@@ -1851,7 +1849,8 @@ fn authorize_update(
     let is_colonel = roster
         .iter()
         .any(|entry| entry.name == bound.name && entry.role == Rank::Colonel.as_str());
-    if bound.name != target.name && (is_colonel || card_rule::above(roster, &bound.name, target)) {
+    if bound.name != target.name && (is_colonel || brief::rule::above(roster, &bound.name, target))
+    {
         return Ok(bound.name);
     }
     Err(Failure::Refused(
@@ -1885,7 +1884,7 @@ fn parse_brief_edits(
     }
 
     for (index, raw_line) in brief_lines.iter().enumerate() {
-        let (label, text) = card_rule::parse_line(raw_line, index + 1, V2_RESERVED_LABELS)?;
+        let (label, text) = brief::rule::parse_line(raw_line, index + 1, RESERVED_LABELS)?;
         if !seen_labels.insert(label.to_owned()) {
             return Err(Failure::Refused(
                 "card_label_repeated",
@@ -1906,7 +1905,7 @@ fn parse_brief_edits(
 
     if let Some(bytes) = brief_stdin {
         let parsed =
-            card_rule::into_owned(card_rule::parse_with_reserved(bytes, V2_RESERVED_LABELS)?);
+            brief::rule::into_owned(brief::rule::parse_with_reserved(bytes, RESERVED_LABELS)?);
         for mut edit in parsed {
             if !seen_labels.insert(edit.label.clone()) {
                 return Err(Failure::Refused(
@@ -2231,7 +2230,7 @@ fn start_action(group: &GroupId, seat: &str, rank: Rank) -> String {
     } else {
         "in an agent session"
     };
-    format!("join {opener}: formation --cli-version 2 mail join {seat} --group {group}")
+    format!("join {opener}: formation mail join {seat} --group {group}")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2252,12 +2251,12 @@ fn notify_brief_change(
         .collect::<Vec<_>>()
         .join(", ");
     let body = format!(
-        "Your seat brief changed: {labels}. Run `formation --cli-version 2 roster show {seat} \
+        "Your seat brief changed: {labels}. Run `formation roster show {seat} \
          --group {group_id}` to read it."
     );
     let messages = group.messages();
     let mut next = messages.next_receipt()?;
-    let id = runtime::reserve_group_envelope_id(group, caller, &mut next, "roster-update")?;
+    let id = runtime::reserve_envelope_id(group, caller, &mut next, "roster-update")?;
     let receipt = messages.insert(caller, seat, &id, &body, at)?;
     if terminal {
         messages.mark_terminal(receipt)?;

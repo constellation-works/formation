@@ -10,10 +10,8 @@ mod tests;
 
 use crate::composition::{HomeGroupContext, HomeHookContext, HomeJoinContext, MailContext};
 
-pub(crate) use audit::{
-    AuditAction, ROSTER_CLOSE, record_delivery, record_group_delivery, record_transaction,
-};
-pub(crate) use envelope::{reserve_envelope_id, reserve_group_envelope_id};
+pub(crate) use audit::{AuditAction, record_delivery};
+pub(crate) use envelope::reserve_envelope_id;
 pub(crate) use exec::{App, RoomAccess, exec};
 pub(crate) use presence::held;
 
@@ -32,7 +30,6 @@ pub(crate) struct Ctx<'a> {
     pub(crate) actor: Option<&'a str>,
     pub(crate) cwd: Option<&'a std::path::Path>,
     pub(crate) clock: fn() -> time::OffsetDateTime,
-    pub(crate) audit_write: std::cell::Cell<bool>,
 }
 
 impl Ctx<'_> {

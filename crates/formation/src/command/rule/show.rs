@@ -10,10 +10,10 @@ use crate::output;
 /// Print one rule's full record by identifier.
 #[derive(Args)]
 #[command(after_help = "\
-Prints the full record for one active or retired rule in the room.
+Prints the full record for one active or retired rule in the group.
 
 Example:
-  formation rule show admiral-starts-drains")]
+  formation rule show general-starts-drains")]
 pub(super) struct Show {
     /// Rule slug identifier.
     #[arg(value_name = "ID")]
@@ -21,9 +21,6 @@ pub(super) struct Show {
     /// Print a JSON document.
     #[arg(long)]
     pub(super) json: bool,
-    /// Room name or directory path.
-    #[arg(value_name = "ROOM", conflicts_with = "room")]
-    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(env: &Env, args: Show) -> ExitCode {

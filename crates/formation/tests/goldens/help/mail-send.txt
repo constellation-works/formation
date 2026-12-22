@@ -1,18 +1,15 @@
 Send to a joined seat, present or not. Reuse the ID when retrying
 
-Usage: formation mail send [OPTIONS] --id <ID> --body <BODY> <TO> [ROOM]
+Usage: formation mail send [OPTIONS] --id <ID> --body <BODY> <TO>
 
 Arguments:
-  <TO>    Joined recipient seat name
-  [ROOM]  Room name or directory path
+  <TO>  Joined recipient seat name
 
 Options:
-      --id <ID>                Caller-generated message identifier
-      --room <NAME|PATH>       Room name or directory path (default: $FORMATION_ROOM or session file)
-      --as <SEAT>              Seat name for this command (default: seat recorded for this session, or admiral at a terminal)
-      --body <BODY>            Message text (up to 8192 bytes)
-      --json                   Print JSON, overriding $FORMATION_FORMAT (auto, human or json)
-      --re <RECEIPT>           Reply to a receipt from your mail log
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --as <SEAT>          Seat name for this command (default: seat recorded for this session, or the general at a terminal)
+      --id <ID>            Caller-generated message identifier
+      --body <BODY>        Message text (up to 8192 bytes)
+      --json               Print JSON, overriding $FORMATION_FORMAT (auto, human or json)
+      --re <RECEIPT>       Reply to a receipt from your mail log
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help

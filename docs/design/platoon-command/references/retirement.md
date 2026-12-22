@@ -9,12 +9,14 @@ tags: [platoon-command]
 
 # Formation — Retiring the legacy rooms
 
-Version 2 becomes the only way to run a shift. The commands that wrote legacy
-rooms are removed. Closed legacy groups stay readable.
+Version 2 is the only way to run a shift. The commands that wrote legacy
+rooms are gone, and so is `--cli-version`. Closed legacy groups stay readable.
 
 This list was checked at `fa1117e` by running every command under both
 contract versions, against copies of 21 real closed groups and a new version 2
-group. The designs are archived and corrected. No command is removed yet.
+group. The designs are archived and corrected, and the commands, arguments and settings below
+are removed. The code that only `group import` and the interim group format use follows
+in its own change.
 
 - [What was decided](#what-was-decided)
 - [How closed legacy groups stay readable](#how-closed-legacy-groups-stay-readable)
@@ -59,9 +61,8 @@ closed legacy group:
   refused. This replaces the older rule that a closed room still accepts mail;
 - a group that never had a roster gives empty lists of requests, grants and rules.
 
-One gap is left. Error messages and help still name removed commands, `--room`, the
-admiral and the chief, and version 2 output says "room" where it means group. Reword
-them as the commands go.
+The removal closed the last one: error messages and help no longer name removed
+commands, `--room`, the admiral or the chief, except when a legacy group is read.
 
 ## Commands
 
@@ -101,15 +102,16 @@ terminal for that. Neither changes the source.
 | `--cli-version`, with either value | Remove | Leave it out. There is one command line, and it does what version 2 does today |
 | `--room`, on every command that takes it, visible or hidden | Replace | `--group` |
 | A room name as the last argument, `[ROOM]` | Replace | `--group` |
-| `request settle --admiral`, `request reopen --admiral` | Replace | `--general`, which is a hidden alias today |
+| `request settle --admiral`, `request reopen --admiral` | Replace | `--general` |
 | `request list --waiting admiral` | Replace | `--waiting general` |
 | `request list --chief` | Remove | A group has one colonel, so it filters nothing |
 | `roster list --status` | Replace | `group list --status`, or `roster list --active` |
 | `--as admiral` | Remove | The operator's terminal needs no seat name |
 | `chief`, `advisor`, `aide`, `sentry` and `specialist` as a rank to grant to | Remove | `colonel`, `major`, `captain`, `lieutenant`, `sergeant`. Version 2 refuses the old names already |
 
-A removed command, argument or value fails as any unknown one does, with exit 2 and
-nothing written. It gets no error of its own, no alias and no hidden form. The "Use
+A removed command or flag fails as any unknown one does, with exit 2 and nothing
+written. A removed name used as a value, such as `--waiting admiral`, is refused with
+exit 1 as a name the group does not know. A removed form gets no error of its own, no alias and no hidden form. The "Use
 instead" columns here are the source for the table in the changelog, which must cover
 every removed form. Settings that would otherwise be ignored in silence are different:
 see [Settings and files](#settings-and-files). Legacy groups keep their original rank names when read.

@@ -26,6 +26,8 @@ OUTPUT_LIMIT = 4 * 1024 * 1024
 GRACE_SECONDS = 0.2
 NEEDS_OPERATOR = ("untrusted", "modified", "disabled")
 APPROVED = ("trusted", "managed")
+# Every message this script may send. None of them changes a hook or its trust.
+READ_ONLY = ("initialize", "initialized", "hooks/list")
 
 
 class Unavailable(Exception):
@@ -73,6 +75,8 @@ class AppServer:
             pass  # Nothing left in the group to signal.
 
     def send(self, message):
+        if message["method"] not in READ_ONLY:
+            raise ValueError(f"{message['method']} is not a read")
         try:
             self.child.stdin.write(json.dumps(message).encode() + b"\n")
             self.child.stdin.flush()

@@ -165,7 +165,7 @@ fn render(
     let roster = &view.roster;
     write!(
         out,
-        "room {}, {}",
+        "group {} (legacy), {}",
         display_line(&roster.room),
         roster.status.as_str()
     )?;

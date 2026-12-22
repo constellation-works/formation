@@ -3,14 +3,13 @@ List unit kind definitions, or deployed unit instances with --deployed
 Usage: formation unit list [OPTIONS]
 
 Options:
-      --deployed               List deployed unit instances in the selected group (requires --cli-version 2)
-      --json                   Print a JSON document
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --deployed           List deployed unit instances in the selected group
+      --json               Print a JSON document
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help
 
 Unit kind names (army-group, battalion, company, platoon, squad) are reserved for definitions.
-Pass --deployed under --cli-version 2 to list deployed unit instances in the selected group.
+Pass --deployed to list deployed unit instances in the selected group.
 
 Example:
   formation unit list --json

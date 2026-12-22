@@ -145,7 +145,7 @@ pub(super) fn run(
         Caller::Admiral => mail::SeatRef::Admiral,
         Caller::Explicit(name) => mail::SeatRef::Name(name),
         Caller::Session(session) => mail::SeatRef::Session(session),
-        Caller::Join { .. } | Caller::None => {
+        Caller::None => {
             return Err(Error::new(
                 Kind::Refused,
                 "seat_required",

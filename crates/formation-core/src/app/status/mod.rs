@@ -65,15 +65,15 @@ impl App for Status {
 
     fn run(ctx: &Ctx<'_>, options: Options) -> Result<Outcome, Error> {
         match ctx.target()? {
-            Target::Home(home) if ctx.env.is_cli_v2() => {
+            Target::Home(home) => {
                 group::run(ctx, home, options).map(|view| Outcome::Group(Box::new(view)))
             }
-            Target::Home(_) | Target::Legacy(_) => {
+            Target::Legacy(_) => {
                 if options.after_revision.is_some() {
                     return Err(Error::new(
                         Kind::Usage,
                         "group_history_required",
-                        std::io::Error::other("revision history requires a v2 group"),
+                        std::io::Error::other("a legacy group has no revision history"),
                     ));
                 }
                 room(ctx, options.recent).map(|view| Outcome::Room(Box::new(view)))
@@ -84,17 +84,17 @@ impl App for Status {
 
 fn room(ctx: &Ctx<'_>, limit: usize) -> Result<View, Error> {
     let mail = ctx.mail()?;
-    let snapshot = mail.store.read_strict()?;
+    let snapshot = mail.store.read_compat()?;
     let seat = match &mail.caller {
         Caller::Admiral => super::mail::SeatRef::Admiral,
         Caller::Explicit(name) => super::mail::SeatRef::Name(name),
         Caller::Session(session) => super::mail::SeatRef::Session(session),
-        Caller::None | Caller::Join { .. } => {
+        Caller::None => {
             return Err(Error::new(
                 Kind::Refused,
                 "seat_required",
                 std::io::Error::other(
-                    "seat required: pass --as <seat> or join this room from your session",
+                    "seat required: pass --as <seat> or join this group from your session",
                 ),
             ));
         }

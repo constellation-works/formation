@@ -12,7 +12,7 @@ use std::process::ExitCode;
 
 use command::Command;
 use command::common::codex_wake;
-use command::common::contract::{CliVersion, GlobalOptions};
+use command::common::contract::GlobalOptions;
 
 /// Run Formation using one snapshot of its environment.
 #[expect(
@@ -22,8 +22,7 @@ use command::common::contract::{CliVersion, GlobalOptions};
 pub fn run(env: formation_core::Env) -> ExitCode {
     let argv: Vec<_> = std::env::args_os().collect();
     let hook_invocation = is_hook_invocation(&argv);
-    let selected_version = selected_cli_version(&argv);
-    let matches = match cli::root_for(selected_version).try_get_matches_from(&argv) {
+    let matches = match cli::root().try_get_matches_from(&argv) {
         Ok(matches) => matches,
         Err(error) if error.use_stderr() && hook_invocation => {
             return output::hook_usage(&error);
@@ -32,27 +31,15 @@ pub fn run(env: formation_core::Env) -> ExitCode {
     };
     // Clap propagates global options after validation, so one occurrence on each
     // side of a subcommand otherwise silently replaces the first value.
-    for (flag, message) in [
-        (
-            b"--cli-version".as_slice(),
-            "--cli-version cannot be used multiple times\n",
-        ),
-        (
-            b"--group".as_slice(),
+    if count_option(&argv, b"--group") > 1 {
+        let error = clap::Error::raw(
+            clap::error::ErrorKind::ArgumentConflict,
             "--group cannot be used multiple times\n",
-        ),
-        (
-            b"--room".as_slice(),
-            "--room cannot be used multiple times\n",
-        ),
-    ] {
-        if count_option(&argv, flag) > 1 {
-            let error = clap::Error::raw(clap::error::ErrorKind::ArgumentConflict, message);
-            if hook_invocation {
-                return output::hook_usage(&error);
-            }
-            error.exit();
+        );
+        if hook_invocation {
+            return output::hook_usage(&error);
         }
+        error.exit();
     }
     if matches.subcommand_name() == Some("completions") {
         if matches.get_one::<String>("group").is_some() {
@@ -62,7 +49,7 @@ pub fn run(env: formation_core::Env) -> ExitCode {
                 output::resolve_mode(false),
             );
         }
-        return output::completions(&matches, &cli::completion_root(selected_version));
+        return output::completions(&matches, &cli::completion_root());
     }
     let args = match cli::Cli::from_arg_matches(&matches) {
         Ok(args) => args,
@@ -71,13 +58,8 @@ pub fn run(env: formation_core::Env) -> ExitCode {
     if !matches!(args.command, Command::Hook(_)) {
         output::init_logging();
     }
-    let global = GlobalOptions {
-        cli_version: args.cli_version,
-        group: args.group,
-    };
-    let env = env
-        .with_terminal(output::attached_to_terminal())
-        .with_cli_v2(global.cli_version == CliVersion::V2);
+    let global = GlobalOptions { group: args.group };
+    let env = env.with_terminal(output::attached_to_terminal());
     let snapshot = |names: &[&'static str]| -> Vec<(&'static str, OsString)> {
         names
             .iter()
@@ -115,33 +97,6 @@ fn count_option(argv: &[OsString], flag: &[u8]) -> usize {
         .count()
 }
 
-/// Detect whether `argv` selects `--cli-version 2` before `--` so help and versioned subcommand
-/// metadata render for the requested contract version.
-fn selected_cli_version(argv: &[OsString]) -> CliVersion {
-    let mut index = 1;
-    while let Some(arg) = argv.get(index) {
-        let bytes = arg.as_encoded_bytes();
-        if bytes == b"--" {
-            break;
-        }
-        if bytes == b"--cli-version" {
-            if argv
-                .get(index + 1)
-                .is_some_and(|value| value.as_encoded_bytes() == b"2")
-            {
-                return CliVersion::V2;
-            }
-            index += 2;
-            continue;
-        }
-        if bytes == b"--cli-version=2" {
-            return CliVersion::V2;
-        }
-        index += 1;
-    }
-    CliVersion::V1
-}
-
 /// Whether `argv` invokes `formation hook`, ignoring leading root options.
 fn is_hook_invocation(argv: &[OsString]) -> bool {
     let mut index = 1;
@@ -150,11 +105,11 @@ fn is_hook_invocation(argv: &[OsString]) -> bool {
         if bytes == b"--" {
             return false;
         }
-        if bytes == b"--cli-version" || bytes == b"--group" {
+        if bytes == b"--group" {
             index += 2;
             continue;
         }
-        if bytes.starts_with(b"--cli-version=") || bytes.starts_with(b"--group=") {
+        if bytes.starts_with(b"--group=") {
             index += 1;
             continue;
         }

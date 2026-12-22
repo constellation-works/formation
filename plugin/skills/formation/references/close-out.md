@@ -26,15 +26,15 @@ The lieutenant works from the bottom up:
 5. **Write the handoff**, with evidence attached:
 
    ```sh
-   formation --cli-version 2 group handoff <group> --unit <repo> --write --revision 0 --evidence-file <path> < handoff.md
+   formation group handoff <group> --unit <repo> --write --revision 0 --evidence-file <path> < handoff.md
    ```
 
    Say what was delivered and verified, what is unfinished and where, every blocker and hold, and the next action with its owner. Say what you could not check. To edit it, use the revision it now shows.
 6. **Report your duties.** Every seat reports its starting and closing duty with evidence. Another seat verifies each one:
 
    ```sh
-   formation --cli-version 2 duty report <seat> --generation <n> --phase closing --evidence-file <path> --reason "<result>" --group <group>
-   formation --cli-version 2 duty verify <seat> --generation <n> --phase closing --reason "<what you checked>" --group <group>
+   formation duty report <seat> --generation <n> --phase closing --evidence-file <path> --reason "<result>" --group <group>
+   formation duty verify <seat> --generation <n> --phase closing --reason "<what you checked>" --group <group>
    ```
 
 7. Remove your own worktrees that are clean and merged or pushed. Leave Orbit's alone, and keep anything unpushed.
@@ -46,22 +46,22 @@ The lieutenant works from the bottom up:
 2. Read every platoon's handoff. Then write the group summary, naming the revision you read of each:
 
    ```sh
-   formation --cli-version 2 group handoff <group> --write --revision 0 --review <repo>=<revision> < summary.md
+   formation group handoff <group> --write --revision 0 --review <repo>=<revision> < summary.md
    ```
 
    Cover the goal, what was achieved, decisions and why, what is unfinished, and the first three actions for the next shift. If a platoon changes its report, read it again and update `--review`.
 3. Settle or pass up every open request. List what stays open with its ID and holder.
 4. Run [record-check.sh](../scripts/record-check.sh) again and fix what differs.
 5. Record the shift's measures: requests that reached the general and how many could have been settled lower, how long they waited, tasks shipped, seats and reinforcements used, and reader gaps. Write "not measured" where you have no evidence.
-6. Run `formation --cli-version 2 watch stop`, then remove the remaining watches.
+6. Run `formation watch stop`, then remove the remaining watches.
 7. Write your record's execution summary and move it to review.
 
 ## Close the group
 
 ```sh
-formation --cli-version 2 group update <group> --revision <n> --suspend --reason "<why>"
-formation --cli-version 2 group close <group> --revision <suspended revision> --inventory-file inventory.json --json
-formation --cli-version 2 group close <group> --revision <suspended revision> --inventory <artifact> --confirm
+formation group update <group> --revision <n> --suspend --reason "<why>"
+formation group close <group> --revision <suspended revision> --inventory-file inventory.json --json
+formation group close <group> --revision <suspended revision> --inventory <artifact> --confirm
 ```
 
 1. Finish duty reports and checks first. Suspending stops new assignments. Use the revision it prints for both `close` commands.
@@ -100,7 +100,7 @@ formation --cli-version 2 group close <group> --revision <suspended revision> --
 1. Each gap needs a named successor, who accepts it from their own joined seat:
 
    ```sh
-   formation --cli-version 2 group handoff <group> --accept <gap> --group-revision <revision> --json
+   formation group handoff <group> --accept <gap> --group-revision <revision> --json
    ```
 
 2. Add each gap to the inventory with `item`, `successor`, `next_action` and the returned `reference` as `acceptance`.

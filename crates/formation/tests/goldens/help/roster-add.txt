@@ -1,4 +1,4 @@
-Add one individual seat with a stable seat ID to a versioned group (requires --cli-version 2)
+Add one individual seat with a stable seat ID to a group
 
 Usage: formation roster add [OPTIONS] --rank <RANK> <SEAT>
 
@@ -18,17 +18,16 @@ Options:
       --brief-line <LABEL: TEXT>  Initial brief line in `<label>: <text>` form (repeatable)
       --brief-stdin               Read initial `<label>: <text>` brief lines from stdin (maximum 64 KiB input, 8 KiB filed)
       --json                      Print the result as JSON
-      --cli-version <VERSION>     CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
       --group <NAME|PATH>         Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
   -h, --help                      Print help
 
-Adds one seat to a versioned group in formation.sqlite3 without creating any per-seat directory,
-room database or session pointer file. Seat IDs are stable within a group; retired seat IDs cannot
-be reused. Titles are normalized to carry exactly one [<group>] prefix.
+Adds one seat to a group in formation.sqlite3 without creating a directory or file
+for it. Seat IDs are stable within a group; retired seat IDs cannot be reused. Titles are
+normalized to carry exactly one [<group>] prefix.
 
 Examples:
-  formation --cli-version 2 roster add orbit-sgt-2 --rank sergeant --unit dashboard \
+  formation roster add orbit-sgt-2 --rank sergeant --unit dashboard \
     --workspace orbit --reports-to orbit-lt --group g-23
-  printf 'order: implement dashboard\n' | formation --cli-version 2 roster add orbit-sgt-2 \
+  printf 'order: implement dashboard\n' | formation roster add orbit-sgt-2 \
     --rank sergeant --unit dashboard --workspace orbit --reports-to orbit-lt \
     --title 'dashboard' --brief-stdin --group g-23 --json

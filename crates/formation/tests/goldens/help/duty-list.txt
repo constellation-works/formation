@@ -3,11 +3,10 @@ List every duty instruction by source scope and phase
 Usage: formation duty list [OPTIONS]
 
 Options:
-      --assigned               Read pinned group assignments and occupant history
-      --json                   Print a JSON document
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --assigned           Read pinned group assignments and occupant history
+      --json               Print a JSON document
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help
 
 Shows each non-blank instruction with the table it came from. Needs no group or database.
 

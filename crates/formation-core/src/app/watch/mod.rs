@@ -137,9 +137,7 @@ impl<'a> App for Watch<'a> {
 
     fn run(ctx: &Ctx<'_>, cmd: Command<'a>) -> Result<Outcome, Error> {
         let (room, caller) = room::resolve(ctx)?;
-        if room.read(|view| view.closed())? {
-            return Err(room.closed_error());
-        }
+        room.ensure_open()?;
         poll::run(ctx, &room, caller, cmd)
     }
 }
@@ -149,7 +147,7 @@ fn caller_ref(caller: &Caller) -> Result<SeatRef<'_>, Error> {
         Caller::Explicit(name) => Ok(SeatRef::Name(name)),
         Caller::Session(session) => Ok(SeatRef::Session(session)),
         Caller::Admiral => Ok(SeatRef::Admiral),
-        Caller::Join { .. } | Caller::None => Err(Error::new(
+        Caller::None => Err(Error::new(
             Kind::Internal,
             "missing_context",
             std::io::Error::other("seat context unavailable"),

@@ -2,7 +2,7 @@
 title: Formation — Watch set design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 status: Accepted
 feature: watch
 doc_role: design
@@ -49,9 +49,9 @@ formation watch remove release --to <seat>
 
 `add` with a name that exists replaces that watch and keeps its remembered fingerprints. `remove` forgets them. A change takes effect at the reader's next pass, at most ten seconds later, and nothing restarts. Adding or replacing a watch for `general` requires the colonel's rank in the applied roster, as the `to` row says; the general's terminal can still remove such a watch with an explicit `--to general`.
 
-### Version 2 groups
+### Groups
 
-The same commands work on a version 2 group, selected by the session's seat or `--group`. The set, the lease and the remembered fingerprints live in the group's records in `formation.sqlite3`, so nothing is shared between groups and no room directory appears. Three rules differ from a room:
+A watch command acts on one group, selected by the session's seat or `--group`. The set, the lease and the remembered fingerprints live in the group's records in `formation.sqlite3`, so nothing is shared between groups. Three rules follow from that:
 
 - **The operator is `general`.** Only the active seat holding the colonel's rank may add a watch for `general` (`no_roster`, `general_via_colonel`), and the check runs again at each delivery. `admiral` is refused with `reserved_seat`.
 - **A reader belongs to one occupant.** When its seat is handed to another session or retired, the reader, standby or wait ends with `unauthorized_session` and delivers nothing more. The new occupant starts its own.
@@ -123,7 +123,7 @@ A watch's mail carries text from outside the formation: a check's name, an atten
 
 - **Start.** A lieutenant that owns its workspace's attention adds the unit's two watches and starts a reader. The colonel may add its own probes.
 - **Any seat, any time.** The skill says a seat may add a watch for something it waits on and removes it when it is done; a watch for the general follows the colonel-only rule above.
-- **Close.** Each lieutenant pauses or removes its own watches. The colonel then runs `formation watch stop` and removes the rest. A live reader or a watch that is left stops a verified close. After close, only `list` and `check` still work.
+- **Close.** Each lieutenant pauses or removes its own watches. The colonel then runs `formation watch stop` and removes the rest. A live reader, or a watch that is on, stops a verified close. A paused watch does not. After close, only `list` and `check` still work.
 
 ### Passed over
 

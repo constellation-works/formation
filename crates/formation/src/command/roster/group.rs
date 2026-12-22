@@ -4,14 +4,14 @@ use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 use formation_core::Env;
 use formation_core::app::roster::{
     self, ApplyRequest, CloseEvidenceInput, CloseEvidenceRequest, CloseRequest, Command,
-    GroupStatus, HandoffRequest, HandoffSubmission, ImportRequest, OpenRequest, StartRequest,
-    UpdateChange, UpdateRequest,
+    GroupStatus, HandoffRequest, HandoffSubmission, OpenRequest, StartRequest, UpdateChange,
+    UpdateRequest,
 };
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use crate::command::common::contract::{self, GlobalOptions, TargetInput};
+use crate::command::common::contract::{self, GlobalOptions};
 use crate::command::common::host::{Host, HostFence};
 use crate::command::common::stdin;
 use crate::output;
@@ -32,9 +32,9 @@ pub(crate) struct Group {
 enum Action {
     /// Open a group from a platoon plan on stdin, or resume its opening attempt.
     Add(Add),
-    /// List groups in the Formation home and unimported legacy rooms, newest first.
+    /// List groups in the Formation home and closed legacy groups, newest first.
     List(List),
-    /// Show a group or historical room without joining or writing events.
+    /// Show a group or closed legacy group without joining or writing events.
     Show(Show),
     /// Change a group's title, or suspend or resume it, at an expected revision.
     Update(Update),
@@ -48,8 +48,6 @@ enum Action {
     Handoff(Handoff),
     /// Verify and archive a suspended group at a confirmed revision.
     Close(Close),
-    /// Preview or explicitly import a closed legacy room.
-    Import(Import),
 }
 
 #[derive(Args)]
@@ -58,13 +56,13 @@ Reads one JSON platoon plan on stdin (maximum 256 KiB) and validates it and one 
 duty.toml before anything is written. One transaction then records the group, its opening attempt,
 the exact duty.toml text and digest, the planned seats and their pending host starts. Formation
 starts no host and binds no session: each pending start names the join that completes it. It creates
-no room database, session pointer or group directory.
+no group directory.
 
 Repeating the same --attempt resumes the group it opened, from the pinned duty snapshot, without
 reading duty.toml again. A different plan, title or group ID under that attempt is refused.
 
 Example:
-  formation --cli-version 2 group add --attempt opening-1 --json < examples/plan.json")]
+  formation group add --attempt opening-1 --json < examples/plan.json")]
 struct Add {
     /// Opening-attempt key, unique within the Formation home; reuse it to retry.
     #[arg(long, value_name = "KEY")]
@@ -75,7 +73,7 @@ struct Add {
     /// Scope title.
     #[arg(long, value_name = "TEXT")]
     title: Option<String>,
-    /// Select the prior closed group or legacy room explicitly.
+    /// Select the prior closed group explicitly.
     #[arg(long, value_name = "GROUP")]
     from: Option<String>,
     /// Print the result as JSON.
@@ -85,11 +83,11 @@ struct Add {
 
 #[derive(Args)]
 #[command(after_help = "\
-Reads the shared Formation home index (formation.sqlite3) and unimported legacy rooms
-read-only without scanning new group folders or converting legacy shifts.
+Reads the shared Formation home index (formation.sqlite3) and closed legacy groups
+read-only without scanning group folders.
 
 Example:
-  formation --cli-version 2 group list --json")]
+  formation group list --json")]
 struct List {
     /// Keep groups of this status. Defaults to all statuses.
     #[arg(long, value_enum)]
@@ -118,18 +116,15 @@ impl From<StatusArg> for GroupStatus {
 
 #[derive(Args)]
 #[command(after_help = "\
-Reads a group or historical room without joining, changing presence or writing events.
+Reads a group or closed legacy group without joining, changing presence or writing events.
 Original legacy ranks, IDs and closure state are retained verbatim.
 
 Example:
-  formation --cli-version 2 group show g-23 --json")]
+  formation group show g-23 --json")]
 struct Show {
-    /// Group ID, legacy room name or directory path.
-    #[arg(value_name = "GROUP", conflicts_with = "room_flag")]
+    /// Group ID, or the name or path of a closed legacy group.
+    #[arg(value_name = "GROUP")]
     group_pos: Option<String>,
-    /// Legacy alias for --group.
-    #[arg(long = "room", value_name = "NAME|PATH")]
-    room_flag: Option<String>,
     /// Print the result as JSON.
     #[arg(long)]
     json: bool,
@@ -149,8 +144,8 @@ seat, session, claim and history entry; resume restores assignment. Membership c
 roster: a group update never adds, removes or reassigns a seat.
 
 Examples:
-  formation --cli-version 2 group update g-23 --revision 2 --suspend --reason \"host upgrade\"
-  formation --cli-version 2 group update g-23 --revision 3 --resume"
+  formation group update g-23 --revision 2 --suspend --reason \"host upgrade\"
+  formation group update g-23 --revision 3 --resume"
 )]
 struct Update {
     /// Group ID.
@@ -185,7 +180,7 @@ Reads one JSON platoon plan on stdin (maximum 256 KiB) and expands its seats wit
 Formation home. A valid plan grants no routes or authority.
 
 Example:
-  formation --cli-version 2 group check --json < examples/plan.json")]
+  formation group check --json < examples/plan.json")]
 struct Check {
     /// Print the result as JSON.
     #[arg(long)]
@@ -201,8 +196,8 @@ a seat a session has held. A suspended or closed group takes no new assignments.
 duty.toml snapshot pinned when the group opened.
 
 Examples:
-  formation --cli-version 2 group apply g-23 --revision 1 < plan.json
-  formation --cli-version 2 group apply g-23 --revision 1 --confirm --json < plan.json")]
+  formation group apply g-23 --revision 1 < plan.json
+  formation group apply g-23 --revision 1 --confirm --json < plan.json")]
 struct Apply {
     /// Group ID.
     #[arg(value_name = "GROUP")]
@@ -237,9 +232,9 @@ own session, the colonel or the general may hand it off. The seat, its history a
 stay; the replaced session can no longer write, deliver hooks or join the seat again.
 
 Examples:
-  formation --cli-version 2 group start g-23 --json
-  formation --cli-version 2 group start g-23 --seat scribe-lt
-  formation --cli-version 2 group start g-23 --seat 0-colonel --replace --generation 1")]
+  formation group start g-23 --json
+  formation group start g-23 --seat scribe-lt
+  formation group start g-23 --seat 0-colonel --replace --generation 1")]
 struct Start {
     /// Group ID.
     #[arg(value_name = "GROUP")]
@@ -269,7 +264,7 @@ close records its gaps and accepting successors from the inventory. Live writers
 prevent either close.
 
 Example:
-  formation --cli-version 2 group close g-23 --revision 3 --inventory ARTIFACT --confirm")]
+  formation group close g-23 --revision 3 --inventory ARTIFACT --confirm")]
 struct Close {
     /// Group ID.
     #[arg(value_name = "GROUP")]
@@ -346,29 +341,6 @@ struct Handoff {
     /// Export a portable Markdown document.
     #[arg(long, conflicts_with_all = ["json", "write"])]
     markdown: bool,
-    /// Print the result as JSON.
-    #[arg(long)]
-    json: bool,
-}
-
-#[derive(Args)]
-#[command(after_help = "\
-Preview a closed room under the Formation home's rooms/ directory, including committed
-database rows and legacy files. To publish its history, repeat with --confirm and
-the exact --fingerprint from preview. Repeat --evidence only for selected relative
-files to preserve as historical artifacts. The source and its backup remain in place.")]
-struct Import {
-    /// Closed room name under rooms/.
-    room: String,
-    /// Publish a previewed import.
-    #[arg(long, requires = "fingerprint")]
-    confirm: bool,
-    /// Fingerprint returned by preview.
-    #[arg(long, requires = "confirm")]
-    fingerprint: Option<String>,
-    /// Explicitly select a relative legacy file to publish as evidence.
-    #[arg(long, requires = "confirm", value_name = "RELATIVE_FILE")]
-    evidence: Vec<String>,
     /// Print the result as JSON.
     #[arg(long)]
     json: bool,
@@ -476,21 +448,6 @@ pub(crate) fn run(
                 mode,
             )
         }
-        Action::Import(args) => {
-            let mode = output::resolve_mode(args.json);
-            if global.group.is_some() {
-                return contract::reject_group_for_command("group import", mode);
-            }
-            exec(
-                env,
-                Command::ImportGroup(ImportRequest {
-                    room: args.room,
-                    fingerprint: args.fingerprint,
-                    evidence: args.evidence,
-                }),
-                mode,
-            )
-        }
         Action::Check(args) => {
             let mode = output::resolve_mode(args.json);
             if global.group.is_some() {
@@ -534,13 +491,6 @@ pub(crate) fn run(
 
 fn handoff(env: &Env, global: &GlobalOptions, args: Handoff) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    if global.cli_version != contract::CliVersion::V2 {
-        return output::contract_usage_error(
-            "cli_version_required",
-            "group handoff requires --cli-version 2",
-            mode,
-        );
-    }
     let group = match target(global, args.group_pos, "group handoff", mode) {
         Ok(group) => group,
         Err(code) => return code,
@@ -635,28 +585,9 @@ fn show(env: &Env, global: &GlobalOptions, args: Show) -> ExitCode {
                 mode,
             );
         }
-        if args.room_flag.is_some() {
-            return output::contract_usage_error(
-                "group_selector_conflict",
-                "GROUP cannot be used with --room; choose one group selector",
-                mode,
-            );
-        }
         Some(group_pos)
     } else {
-        match contract::resolve_target(
-            env,
-            global,
-            TargetInput {
-                room_flag: args.room_flag,
-                room_pos: None,
-                require_explicit: false,
-                command_name: "group show",
-                legacy_mail_conflict: false,
-                uses_env_default: true,
-                mode,
-            },
-        ) {
+        match contract::resolve_target(env, global, mode) {
             Ok(target) => target,
             Err(code) => return code,
         }

@@ -1,15 +1,13 @@
 //! Delivery to a session through its host hook.
 
-use cw_base::{Error, Kind};
+use cw_base::Error;
 use formation_store::contract::Message;
-use formation_store::{GroupId, GroupTx, HomeStore, SessionId, Store, Tx};
+use formation_store::{GroupId, GroupTx, HomeStore};
 use std::time::{Duration, Instant};
 
 use super::mail::{HEARTBEAT_INTERVAL, POLL_INTERVAL};
 use crate::Env;
-use crate::composition::{
-    Caller, HomeHookContext, has_conflicting_legacy_hook_route, is_hook_room,
-};
+use crate::composition::HomeHookContext;
 use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 
 pub use formation_store::contract::HookProvider as Provider;
@@ -77,94 +75,8 @@ impl<'a> App for Hook<'a> {
         if let Some(home_hook) = &ctx.home_hook {
             return run_home(ctx, home_hook, cmd);
         }
-        let Some(mail) = &ctx.mail else {
-            return Ok(None);
-        };
-        let Caller::Session(session) = &mail.caller else {
-            return Err(Error::new(
-                Kind::Internal,
-                "missing_context",
-                std::io::Error::other("hook session context unavailable"),
-            ));
-        };
-        // A closed room delivers nothing and takes no writes.
-        if mail.store.is_closed()? {
-            return Ok(None);
-        }
-        if matches!(cmd.provider, Provider::Claude)
-            && let Event::Stop(hold) = cmd.event
-            && !hold.is_zero()
-        {
-            return wait_leased(ctx, &mail.store, session, hold, cmd.pid, cmd.stopped);
-        }
-
-        let busy = matches!(cmd.event, Event::UserPrompt);
-        // Publish idle before the final read so a send can always see idle
-        // or leave mail for this hook to find.
-        if !mail
-            .store
-            .write(|tx| mark_hook(ctx, tx, session, cmd.provider, busy))?
-        {
-            return Ok(None);
-        }
-        wait_unleased(
-            ctx,
-            &mail.store,
-            session,
-            cmd.provider,
-            cmd.event,
-            cmd.stopped,
-        )
+        Ok(None)
     }
-}
-
-struct WaiterLease {
-    seat: String,
-    token: i64,
-}
-
-struct LeaseGuard<'a> {
-    store: &'a Store,
-    lease: Option<WaiterLease>,
-}
-
-impl<'a> LeaseGuard<'a> {
-    fn new(store: &'a Store, lease: WaiterLease) -> Self {
-        Self {
-            store,
-            lease: Some(lease),
-        }
-    }
-
-    fn disarm(&mut self) {
-        self.lease = None;
-    }
-
-    fn release(&mut self) -> Result<(), Error> {
-        if let Some(lease) = self.lease.take()
-            && !self.store.is_closed()?
-        {
-            self.store
-                .write(|tx| tx.hook_waiter().release(&lease.seat, lease.token))?;
-        }
-        Ok(())
-    }
-}
-
-impl Drop for LeaseGuard<'_> {
-    fn drop(&mut self) {
-        if let Some(lease) = self.lease.take() {
-            let _ = self
-                .store
-                .write(|tx| tx.hook_waiter().release(&lease.seat, lease.token));
-        }
-    }
-}
-
-enum StartOutcome {
-    Silent,
-    Delivered(String),
-    Acquired(WaiterLease),
 }
 
 enum DeliverStep {
@@ -172,121 +84,6 @@ enum DeliverStep {
     Expired,
     Lost,
     Continue,
-}
-
-/// A Claude Stop hold that owns one waiter lease until it delivers, expires or is released.
-struct LeasedWait<'a> {
-    ctx: &'a Ctx<'a>,
-    store: &'a Store,
-    session: &'a SessionId,
-    stopped: &'a dyn Fn() -> bool,
-    hold: Duration,
-    start: Instant,
-    seat: String,
-    token: i64,
-    next_beat: Instant,
-    guard: LeaseGuard<'a>,
-}
-
-impl<'a> LeasedWait<'a> {
-    fn new(
-        ctx: &'a Ctx<'a>,
-        store: &'a Store,
-        session: &'a SessionId,
-        stopped: &'a dyn Fn() -> bool,
-        hold: Duration,
-        start: Instant,
-        lease: WaiterLease,
-    ) -> Self {
-        Self {
-            ctx,
-            store,
-            session,
-            stopped,
-            hold,
-            start,
-            seat: lease.seat.clone(),
-            token: lease.token,
-            next_beat: start + HEARTBEAT_INTERVAL,
-            guard: LeaseGuard::new(store, lease),
-        }
-    }
-
-    /// Reads the held lease. `None` means the wait ends and releases the lease.
-    fn check(&self) -> Result<Option<Check>, Error> {
-        if (self.stopped)() {
-            return Ok(None);
-        }
-        let mail = self.ctx.mail()?;
-        if !is_hook_room(self.ctx.env, &mail.room, self.session)? {
-            return Ok(None);
-        }
-
-        let expiring = self.start.elapsed() >= self.hold;
-        let snapshot = self.store.read()?;
-        let now = (self.ctx.clock)().unix_timestamp();
-        if snapshot.closure()?.is_some() {
-            return Ok(None);
-        }
-        if !snapshot
-            .hook_waiter()
-            .holds_lease(&self.seat, self.token, self.session, now)?
-        {
-            return Ok(None);
-        }
-        let pending = snapshot.messages().has_undelivered(&self.seat)?
-            || snapshot.watch().has_stopped_notice(&self.seat, now)?;
-        drop(snapshot);
-
-        if (self.stopped)() {
-            return Ok(None);
-        }
-        Ok(Some(Check { pending, expiring }))
-    }
-
-    /// Sleeps until the next poll, the end of the hold or the next heartbeat, whichever is first.
-    fn pause(&self) {
-        let until_end = self.hold.saturating_sub(self.start.elapsed());
-        let until_beat = self.next_beat.saturating_duration_since(Instant::now());
-        std::thread::sleep(POLL_INTERVAL.min(until_end).min(until_beat));
-    }
-
-    /// One pass of the wait: deliver when mail waits or the hold expires, then renew the lease.
-    fn turn(&mut self) -> Result<Turn, Error> {
-        let Some(check) = self.check()? else {
-            self.guard.release()?;
-            return Ok(Turn::Finish(None));
-        };
-        if check.pending || check.expiring {
-            match deliver_leased(
-                self.ctx,
-                self.store,
-                self.session,
-                &self.seat,
-                self.token,
-                self.start,
-                check.expiring,
-            )? {
-                DeliverStep::Delivered(rendering) => {
-                    self.guard.disarm();
-                    return Ok(Turn::Finish(Some(rendering)));
-                }
-                DeliverStep::Expired | DeliverStep::Lost => {
-                    self.guard.disarm();
-                    return Ok(Turn::Finish(None));
-                }
-                DeliverStep::Continue => {}
-            }
-        }
-        if Instant::now() >= self.next_beat {
-            if !renew_leased(self.ctx, self.store, self.session, &self.seat, self.token)? {
-                self.guard.disarm();
-                return Ok(Turn::Finish(None));
-            }
-            self.next_beat = Instant::now() + HEARTBEAT_INTERVAL;
-        }
-        Ok(Turn::Wait)
-    }
 }
 
 /// What one turn of a leased wait decided.
@@ -311,14 +108,14 @@ struct Batch {
     receipts: Vec<i64>,
 }
 
-struct HomeLeaseGuard<'a> {
+struct LeaseGuard<'a> {
     home: &'a HomeStore,
     group: &'a GroupId,
     seat: &'a str,
     token: Option<i64>,
 }
 
-impl<'a> HomeLeaseGuard<'a> {
+impl<'a> LeaseGuard<'a> {
     fn new(home: &'a HomeStore, group: &'a GroupId, seat: &'a str, token: i64) -> Self {
         Self {
             home,
@@ -334,27 +131,27 @@ impl<'a> HomeLeaseGuard<'a> {
 
     fn release(&mut self) -> Result<(), Error> {
         if let Some(token) = self.token.take() {
-            release_home_lease(self.home, self.group, self.seat, token)?;
+            release_lease(self.home, self.group, self.seat, token)?;
         }
         Ok(())
     }
 }
 
-impl Drop for HomeLeaseGuard<'_> {
+impl Drop for LeaseGuard<'_> {
     fn drop(&mut self) {
         if let Some(token) = self.token.take() {
-            let _ = release_home_lease(self.home, self.group, self.seat, token);
+            let _ = release_lease(self.home, self.group, self.seat, token);
         }
     }
 }
 
-enum HomeStartOutcome {
+enum StartOutcome {
     Silent,
     Delivered(String),
     Acquired(i64),
 }
 
-struct LeasedWaitHome<'a> {
+struct LeasedWait<'a> {
     ctx: &'a Ctx<'a>,
     hook: &'a HomeHookContext,
     stopped: &'a dyn Fn() -> bool,
@@ -362,10 +159,10 @@ struct LeasedWaitHome<'a> {
     start: Instant,
     token: i64,
     next_beat: Instant,
-    guard: HomeLeaseGuard<'a>,
+    guard: LeaseGuard<'a>,
 }
 
-impl<'a> LeasedWaitHome<'a> {
+impl<'a> LeasedWait<'a> {
     fn new(
         ctx: &'a Ctx<'a>,
         hook: &'a HomeHookContext,
@@ -382,15 +179,12 @@ impl<'a> LeasedWaitHome<'a> {
             start,
             token,
             next_beat: start + HEARTBEAT_INTERVAL,
-            guard: HomeLeaseGuard::new(&hook.home, &hook.group, &hook.seat, token),
+            guard: LeaseGuard::new(&hook.home, &hook.group, &hook.seat, token),
         }
     }
 
     fn check(&self) -> Result<Option<Check>, Error> {
         if (self.stopped)() {
-            return Ok(None);
-        }
-        if has_conflicting_legacy_hook_route(self.ctx.env, &self.hook.session)? {
             return Ok(None);
         }
 
@@ -437,8 +231,7 @@ impl<'a> LeasedWaitHome<'a> {
             return Ok(Turn::Finish(None));
         };
         if check.pending || check.expiring {
-            match deliver_leased_home(self.ctx, self.hook, self.token, self.start, check.expiring)?
-            {
+            match deliver_leased(self.ctx, self.hook, self.token, self.start, check.expiring)? {
                 DeliverStep::Delivered(rendering) => {
                     self.guard.disarm();
                     return Ok(Turn::Finish(Some(rendering)));
@@ -451,7 +244,7 @@ impl<'a> LeasedWaitHome<'a> {
             }
         }
         if Instant::now() >= self.next_beat {
-            if !renew_leased_home(self.ctx, self.hook, self.token)? {
+            if !renew_leased(self.ctx, self.hook, self.token)? {
                 self.guard.disarm();
                 return Ok(Turn::Finish(None));
             }
@@ -470,235 +263,7 @@ pub fn exec<R>(
     runtime::exec::<Hook<'_>, R>(env, cmd, finish)
 }
 
-fn wait_leased(
-    ctx: &Ctx<'_>,
-    store: &Store,
-    session: &SessionId,
-    hold: Duration,
-    pid: u32,
-    stopped: &dyn Fn() -> bool,
-) -> Result<Option<String>, Error> {
-    let start = Instant::now();
-    let lease = match claim_or_deliver(ctx, store, session, pid, start, stopped)? {
-        StartOutcome::Silent => return Ok(None),
-        StartOutcome::Delivered(rendering) => return Ok(Some(rendering)),
-        StartOutcome::Acquired(lease) => lease,
-    };
-    let mut wait = LeasedWait::new(ctx, store, session, stopped, hold, start, lease);
-    loop {
-        match wait.turn()? {
-            Turn::Finish(outcome) => return Ok(outcome),
-            Turn::Wait => wait.pause(),
-        }
-    }
-}
-
-fn claim_or_deliver(
-    ctx: &Ctx<'_>,
-    store: &Store,
-    session: &SessionId,
-    pid: u32,
-    start: Instant,
-    stopped: &dyn Fn() -> bool,
-) -> Result<StartOutcome, Error> {
-    store.write(|tx| {
-        let mail = ctx.mail()?;
-        if !is_hook_room(ctx.env, &mail.room, session)? {
-            return Ok(StartOutcome::Silent);
-        }
-        let Some(seat) = tx.seats().by_session(session)? else {
-            return Ok(StartOutcome::Silent);
-        };
-        tx.seats().mark_hook(session, Provider::Claude, false)?;
-
-        let now = (ctx.clock)().unix_timestamp();
-        let expires_at = now.saturating_add(WAITER_LEASE_SECONDS);
-        let Some(token) = tx
-            .hook_waiter()
-            .claim(&seat, session, pid, now, expires_at)?
-        else {
-            return Ok(StartOutcome::Silent);
-        };
-
-        if stopped() {
-            tx.hook_waiter().release(&seat, token)?;
-            return Ok(StartOutcome::Silent);
-        }
-        if let Some(rendering) = deliver_in_tx(ctx, tx, session, &seat, Provider::Claude, start)? {
-            tx.hook_waiter().release(&seat, token)?;
-            return Ok(StartOutcome::Delivered(rendering));
-        }
-        tx.seats().touch_session(session, now)?;
-        Ok(StartOutcome::Acquired(WaiterLease { seat, token }))
-    })
-}
-
-fn deliver_leased(
-    ctx: &Ctx<'_>,
-    store: &Store,
-    session: &SessionId,
-    seat: &str,
-    token: i64,
-    start: Instant,
-    expiring: bool,
-) -> Result<DeliverStep, Error> {
-    store.write(|tx| {
-        let mail = ctx.mail()?;
-        let now = (ctx.clock)().unix_timestamp();
-        if !is_hook_room(ctx.env, &mail.room, session)?
-            || !tx.hook_waiter().holds_lease(seat, token, session, now)?
-        {
-            tx.hook_waiter().release(seat, token)?;
-            return Ok(DeliverStep::Lost);
-        }
-        if let Some(rendering) = deliver_in_tx(ctx, tx, session, seat, Provider::Claude, start)? {
-            tx.hook_waiter().release(seat, token)?;
-            return Ok(DeliverStep::Delivered(rendering));
-        }
-        if expiring {
-            tx.hook_waiter().release(seat, token)?;
-            return Ok(DeliverStep::Expired);
-        }
-        Ok(DeliverStep::Continue)
-    })
-}
-
-fn renew_leased(
-    ctx: &Ctx<'_>,
-    store: &Store,
-    session: &SessionId,
-    seat: &str,
-    token: i64,
-) -> Result<bool, Error> {
-    store.write(|tx| {
-        let mail = ctx.mail()?;
-        let now = (ctx.clock)().unix_timestamp();
-        if !is_hook_room(ctx.env, &mail.room, session)? {
-            tx.hook_waiter().release(seat, token)?;
-            return Ok(false);
-        }
-        let expires_at = now.saturating_add(WAITER_LEASE_SECONDS);
-        if !tx
-            .hook_waiter()
-            .renew(seat, token, session, now, expires_at)?
-        {
-            tx.hook_waiter().release(seat, token)?;
-            return Ok(false);
-        }
-        tx.seats().touch_session(session, now)?;
-        Ok(true)
-    })
-}
-
-fn wait_unleased(
-    ctx: &Ctx<'_>,
-    store: &Store,
-    session: &SessionId,
-    provider: Provider,
-    event: Event,
-    stopped: &dyn Fn() -> bool,
-) -> Result<Option<String>, Error> {
-    let hold = match event {
-        Event::UserPrompt => Duration::ZERO,
-        Event::Stop(hold) => hold,
-    };
-    let start = Instant::now();
-    let mut heartbeat: Option<Instant> = None;
-    loop {
-        if !hold.is_zero() && stopped() {
-            return Ok(None);
-        }
-        let snapshot = store.read()?;
-        let Some(seat) = snapshot.seats().by_session(session)? else {
-            return Ok(None);
-        };
-        let _ = seat;
-        if snapshot.closure()?.is_some() {
-            return Ok(None);
-        }
-        drop(snapshot);
-        if let Some(rendering) = deliver(ctx, store, session, provider, start)? {
-            return Ok(Some(rendering));
-        }
-        if start.elapsed() >= hold {
-            return Ok(None);
-        }
-        if heartbeat.is_none_or(|last| last.elapsed() >= HEARTBEAT_INTERVAL) {
-            let active = store.write(|tx| {
-                tx.seats()
-                    .touch_session(session, (ctx.clock)().unix_timestamp())
-            })?;
-            if active.is_none() {
-                return Ok(None);
-            }
-            heartbeat = Some(Instant::now());
-        }
-        std::thread::sleep(POLL_INTERVAL.min(hold.saturating_sub(start.elapsed())));
-    }
-}
-
-fn deliver(
-    ctx: &Ctx<'_>,
-    store: &Store,
-    session: &SessionId,
-    provider: Provider,
-    start: Instant,
-) -> Result<Option<String>, Error> {
-    store.write(|tx| {
-        // A concurrent join, ack or hook may have changed the snapshot.
-        let mail = ctx.mail()?;
-        if !is_hook_room(ctx.env, &mail.room, session)? {
-            return Ok(None);
-        }
-        let Some(seat) = tx.seats().by_session(session)? else {
-            return Ok(None);
-        };
-        deliver_in_tx(ctx, tx, session, &seat, provider, start)
-    })
-}
-
-fn deliver_in_tx(
-    ctx: &Ctx<'_>,
-    tx: &Tx<'_>,
-    session: &SessionId,
-    seat: &str,
-    provider: Provider,
-    start: Instant,
-) -> Result<Option<String>, Error> {
-    let messages = tx.messages();
-    let waiting = messages.count_undelivered(seat)?;
-    let notice = tx
-        .watch_reader()
-        .claim_stopped_notice(seat, (ctx.clock)().unix_timestamp())?;
-    if waiting == 0 && notice.is_none() {
-        return Ok(None);
-    }
-
-    let batch = render_batch(tx, seat, provider, notice, waiting)?;
-    tx.seats().mark_hook(session, provider, true)?;
-    let now = (ctx.clock)();
-    for receipt in batch.receipts {
-        messages.deliver(receipt, now.unix_timestamp())?;
-        runtime::record_delivery(ctx, tx, receipt, provider, now, start)?;
-    }
-    Ok(Some(batch.text))
-}
-
-/// Renders the opening text, then as many of the oldest undelivered messages as the provider's
-/// character limit allows.
 fn render_batch(
-    tx: &Tx<'_>,
-    seat: &str,
-    provider: Provider,
-    notice: Option<(i64, i64)>,
-    undelivered: i64,
-) -> Result<Batch, Error> {
-    render_batch_with(provider, notice, undelivered, |visit| {
-        tx.messages().visit_undelivered(seat, visit)
-    })
-}
-
-fn render_batch_with(
     provider: Provider,
     notice: Option<(i64, i64)>,
     undelivered: i64,
@@ -735,12 +300,7 @@ fn render_batch_with(
     Ok(Batch { text, receipts })
 }
 
-fn release_home_lease(
-    home: &HomeStore,
-    group: &GroupId,
-    seat: &str,
-    token: i64,
-) -> Result<(), Error> {
+fn release_lease(home: &HomeStore, group: &GroupId, seat: &str, token: i64) -> Result<(), Error> {
     home.write(|tx| {
         let Ok(scoped) = tx.group(group) else {
             return Ok(());
@@ -759,17 +319,17 @@ fn run_home(
         && let Event::Stop(hold) = cmd.event
         && !hold.is_zero()
     {
-        return wait_leased_home(ctx, hook, hold, cmd.pid, cmd.stopped);
+        return wait_leased(ctx, hook, hold, cmd.pid, cmd.stopped);
     }
 
     let busy = matches!(cmd.event, Event::UserPrompt);
-    if !mark_hook_home(ctx, hook, cmd.provider, busy)? {
+    if !mark_hook(ctx, hook, cmd.provider, busy)? {
         return Ok(None);
     }
-    wait_unleased_home(ctx, hook, cmd.provider, cmd.event, cmd.stopped)
+    wait_unleased(ctx, hook, cmd.provider, cmd.event, cmd.stopped)
 }
 
-fn wait_leased_home(
+fn wait_leased(
     ctx: &Ctx<'_>,
     hook: &HomeHookContext,
     hold: Duration,
@@ -777,12 +337,12 @@ fn wait_leased_home(
     stopped: &dyn Fn() -> bool,
 ) -> Result<Option<String>, Error> {
     let start = Instant::now();
-    let token = match claim_or_deliver_home(ctx, hook, pid, start, stopped)? {
-        HomeStartOutcome::Silent => return Ok(None),
-        HomeStartOutcome::Delivered(rendering) => return Ok(Some(rendering)),
-        HomeStartOutcome::Acquired(token) => token,
+    let token = match claim_or_deliver(ctx, hook, pid, start, stopped)? {
+        StartOutcome::Silent => return Ok(None),
+        StartOutcome::Delivered(rendering) => return Ok(Some(rendering)),
+        StartOutcome::Acquired(token) => token,
     };
-    let mut wait = LeasedWaitHome::new(ctx, hook, stopped, hold, start, token);
+    let mut wait = LeasedWait::new(ctx, hook, stopped, hold, start, token);
     loop {
         match wait.turn()? {
             Turn::Finish(outcome) => return Ok(outcome),
@@ -791,18 +351,16 @@ fn wait_leased_home(
     }
 }
 
-fn claim_or_deliver_home(
+fn claim_or_deliver(
     ctx: &Ctx<'_>,
     hook: &HomeHookContext,
     pid: u32,
     start: Instant,
     stopped: &dyn Fn() -> bool,
-) -> Result<HomeStartOutcome, Error> {
+) -> Result<StartOutcome, Error> {
     hook.home.write(|tx| {
-        if has_conflicting_legacy_hook_route(ctx.env, &hook.session)?
-            || !tx.verify_session_route(&hook.group, &hook.seat, hook.generation, &hook.session)?
-        {
-            return Ok(HomeStartOutcome::Silent);
+        if !tx.verify_session_route(&hook.group, &hook.seat, hook.generation, &hook.session)? {
+            return Ok(StartOutcome::Silent);
         }
         let scoped = tx.group(&hook.group)?;
         scoped.seats().mark_hook_for_generation(
@@ -823,15 +381,15 @@ fn claim_or_deliver_home(
             expires_at,
         )?
         else {
-            return Ok(HomeStartOutcome::Silent);
+            return Ok(StartOutcome::Silent);
         };
         if stopped() {
             scoped.hook_waiter().release(&hook.seat, token)?;
-            return Ok(HomeStartOutcome::Silent);
+            return Ok(StartOutcome::Silent);
         }
-        if let Some(rendering) = deliver_in_group_tx(ctx, &scoped, hook, Provider::Claude, start)? {
+        if let Some(rendering) = deliver_in_tx(ctx, &scoped, hook, Provider::Claude, start)? {
             scoped.hook_waiter().release(&hook.seat, token)?;
-            return Ok(HomeStartOutcome::Delivered(rendering));
+            return Ok(StartOutcome::Delivered(rendering));
         }
         let _ = scoped.seats().touch_session_for_generation(
             &hook.seat,
@@ -839,11 +397,11 @@ fn claim_or_deliver_home(
             &hook.session,
             now,
         )?;
-        Ok(HomeStartOutcome::Acquired(token))
+        Ok(StartOutcome::Acquired(token))
     })
 }
 
-fn deliver_leased_home(
+fn deliver_leased(
     ctx: &Ctx<'_>,
     hook: &HomeHookContext,
     token: i64,
@@ -852,9 +410,7 @@ fn deliver_leased_home(
 ) -> Result<DeliverStep, Error> {
     hook.home.write(|tx| {
         let now = (ctx.clock)().unix_timestamp();
-        if has_conflicting_legacy_hook_route(ctx.env, &hook.session)?
-            || !tx.verify_session_route(&hook.group, &hook.seat, hook.generation, &hook.session)?
-        {
+        if !tx.verify_session_route(&hook.group, &hook.seat, hook.generation, &hook.session)? {
             if let Ok(scoped) = tx.group(&hook.group) {
                 let _ = scoped.hook_waiter().release(&hook.seat, token)?;
             }
@@ -871,7 +427,7 @@ fn deliver_leased_home(
             let _ = scoped.hook_waiter().release(&hook.seat, token)?;
             return Ok(DeliverStep::Lost);
         }
-        if let Some(rendering) = deliver_in_group_tx(ctx, &scoped, hook, Provider::Claude, start)? {
+        if let Some(rendering) = deliver_in_tx(ctx, &scoped, hook, Provider::Claude, start)? {
             let _ = scoped.hook_waiter().release(&hook.seat, token)?;
             return Ok(DeliverStep::Delivered(rendering));
         }
@@ -883,12 +439,10 @@ fn deliver_leased_home(
     })
 }
 
-fn renew_leased_home(ctx: &Ctx<'_>, hook: &HomeHookContext, token: i64) -> Result<bool, Error> {
+fn renew_leased(ctx: &Ctx<'_>, hook: &HomeHookContext, token: i64) -> Result<bool, Error> {
     hook.home.write(|tx| {
         let now = (ctx.clock)().unix_timestamp();
-        if has_conflicting_legacy_hook_route(ctx.env, &hook.session)?
-            || !tx.verify_session_route(&hook.group, &hook.seat, hook.generation, &hook.session)?
-        {
+        if !tx.verify_session_route(&hook.group, &hook.seat, hook.generation, &hook.session)? {
             if let Ok(scoped) = tx.group(&hook.group) {
                 let _ = scoped.hook_waiter().release(&hook.seat, token)?;
             }
@@ -917,7 +471,7 @@ fn renew_leased_home(ctx: &Ctx<'_>, hook: &HomeHookContext, token: i64) -> Resul
     })
 }
 
-fn wait_unleased_home(
+fn wait_unleased(
     ctx: &Ctx<'_>,
     hook: &HomeHookContext,
     provider: Provider,
@@ -934,9 +488,6 @@ fn wait_unleased_home(
         if !hold.is_zero() && stopped() {
             return Ok(None);
         }
-        if has_conflicting_legacy_hook_route(ctx.env, &hook.session)? {
-            return Ok(None);
-        }
         let snapshot = hook.home.read()?;
         if !snapshot.verify_session_route(
             &hook.group,
@@ -947,7 +498,7 @@ fn wait_unleased_home(
             return Ok(None);
         }
         drop(snapshot);
-        if let Some(rendering) = deliver_home(ctx, hook, provider, start)? {
+        if let Some(rendering) = deliver(ctx, hook, provider, start)? {
             return Ok(Some(rendering));
         }
         if start.elapsed() >= hold {
@@ -955,14 +506,12 @@ fn wait_unleased_home(
         }
         if heartbeat.is_none_or(|last| last.elapsed() >= HEARTBEAT_INTERVAL) {
             let active = hook.home.write(|tx| {
-                if has_conflicting_legacy_hook_route(ctx.env, &hook.session)?
-                    || !tx.verify_session_route(
-                        &hook.group,
-                        &hook.seat,
-                        hook.generation,
-                        &hook.session,
-                    )?
-                {
+                if !tx.verify_session_route(
+                    &hook.group,
+                    &hook.seat,
+                    hook.generation,
+                    &hook.session,
+                )? {
                     return Ok(false);
                 }
                 let scoped = tx.group(&hook.group)?;
@@ -982,16 +531,14 @@ fn wait_unleased_home(
     }
 }
 
-fn mark_hook_home(
-    ctx: &Ctx<'_>,
+fn mark_hook(
+    _ctx: &Ctx<'_>,
     hook: &HomeHookContext,
     provider: Provider,
     busy: bool,
 ) -> Result<bool, Error> {
     hook.home.write(|tx| {
-        if has_conflicting_legacy_hook_route(ctx.env, &hook.session)?
-            || !tx.verify_session_route(&hook.group, &hook.seat, hook.generation, &hook.session)?
-        {
+        if !tx.verify_session_route(&hook.group, &hook.seat, hook.generation, &hook.session)? {
             return Ok(false);
         }
         let scoped = tx.group(&hook.group)?;
@@ -1006,24 +553,22 @@ fn mark_hook_home(
     })
 }
 
-fn deliver_home(
+fn deliver(
     ctx: &Ctx<'_>,
     hook: &HomeHookContext,
     provider: Provider,
     start: Instant,
 ) -> Result<Option<String>, Error> {
     hook.home.write(|tx| {
-        if has_conflicting_legacy_hook_route(ctx.env, &hook.session)?
-            || !tx.verify_session_route(&hook.group, &hook.seat, hook.generation, &hook.session)?
-        {
+        if !tx.verify_session_route(&hook.group, &hook.seat, hook.generation, &hook.session)? {
             return Ok(None);
         }
         let scoped = tx.group(&hook.group)?;
-        deliver_in_group_tx(ctx, &scoped, hook, provider, start)
+        deliver_in_tx(ctx, &scoped, hook, provider, start)
     })
 }
 
-fn deliver_in_group_tx(
+fn deliver_in_tx(
     ctx: &Ctx<'_>,
     group: &GroupTx<'_>,
     hook: &HomeHookContext,
@@ -1039,7 +584,7 @@ fn deliver_in_group_tx(
         return Ok(None);
     }
 
-    let batch = render_batch_with(provider, notice, waiting, |visit| {
+    let batch = render_batch(provider, notice, waiting, |visit| {
         group.messages().visit_undelivered(&hook.seat, visit)
     })?;
     group.seats().mark_hook_for_generation(
@@ -1052,7 +597,7 @@ fn deliver_in_group_tx(
     let now = (ctx.clock)();
     for receipt in batch.receipts {
         messages.deliver(receipt, now.unix_timestamp())?;
-        runtime::record_group_delivery(ctx, group, receipt, provider, now, start)?;
+        runtime::record_delivery(ctx, group, receipt, provider, now, start)?;
     }
     Ok(Some(batch.text))
 }
@@ -1063,7 +608,7 @@ fn opening_text(notice: Option<(i64, i64)>, undelivered: i64) -> String {
     if let Some((count, since)) = notice {
         let stamp = formation_store::contract::rfc3339(since).unwrap_or_else(|| "unknown".into());
         text.push_str(&format!(
-            "watch: nothing has read this room's {count} watches since {stamp}. \
+            "watch: nothing has read this group's {count} watches since {stamp}. \
              Start a reader: formation watch run"
         ));
     }
@@ -1148,18 +693,6 @@ pub(crate) fn hidden(ch: char) -> bool {
                 | '\u{202a}'..='\u{202e}'
                 | '\u{2066}'..='\u{2069}'
         )
-}
-
-fn mark_hook(
-    ctx: &Ctx<'_>,
-    tx: &Tx<'_>,
-    session: &SessionId,
-    provider: Provider,
-    busy: bool,
-) -> Result<bool, Error> {
-    let mail = ctx.mail()?;
-    Ok(is_hook_room(ctx.env, &mail.room, session)?
-        && tx.seats().mark_hook(session, provider, busy)?)
 }
 
 fn waiting_line(waiting: i64) -> String {

@@ -36,7 +36,7 @@ If the host cannot run that model, leave the seat unfilled and report it. Never 
 - **Attention.** Read `orbit.attention` with `limit: 1` for the counts, `orbit.resident.list` for standing seats, and open warnings with `orbit.notice.list` (`kind: ["warn"]`).
 - **Standing seat or resident.** If one owns a repository's attention, it keeps it until the general pauses it and its live shift has ended. See [standing seats](colonel.md#standing-seats-and-residents).
 - **Drains and claims.** Note running drains, active claims and holds. Leave them as they are.
-- **The last shift.** Find it with `formation --cli-version 2 group list` and read its [handoff](#pick-up-the-last-shift). Also read the Scribe group and Orbit records it names.
+- **The last shift.** Find it with `formation group list` and read its [handoff](#pick-up-the-last-shift). Also read the Scribe group and Orbit records it names.
 
 ## 3. File the records
 
@@ -70,8 +70,8 @@ A sergeant works on the task it is given and needs no record. Claim yours in one
 This gives five agent seats: `0-colonel`, `0-maj-architecture`, `orbit-lt`, `orbit-sgt-1` and `scribe-lt`. Name the squad only to set its sergeant's seat, model or effort. An attack platoon gets one anyway. To name your own seat, set `seat` on the battalion.
 
 ```sh
-formation --cli-version 2 duty check
-formation --cli-version 2 group check < plan.json
+formation duty check
+formation group check < plan.json
 ```
 
 `duty check` reads `duty.toml` in the Formation home. The group keeps the text it reads now, so later edits apply to the next group. `group check` counts the seats and starts nothing. Add `--json` to list them. Fix the plan until both are what the general asked for.
@@ -82,8 +82,8 @@ Where Scribe is configured, open its group first with the general's typed line, 
 
 ```sh
 scribe group open --kind formation --project "$project" --title "$title" --quote "$typed_line"
-formation --cli-version 2 group add --attempt <key> --scribe-id <id> --title "<repos>" < plan.json
-formation --cli-version 2 mail join <your seat> --group <group>
+formation group add --attempt <key> --scribe-id <id> --title "<repos>" < plan.json
+formation mail join <your seat> --group <group>
 ```
 
 - Choose any `--attempt` key and write it on your record. To retry, repeat the same key, plan, title and ID. You get the same group back.
@@ -91,14 +91,14 @@ formation --cli-version 2 mail join <your seat> --group <group>
 - Join before anything else that changes the group. An unjoined session is refused with `unauthorized_session`.
 - Read what binds you, as every seat does: `duty show <your seat> --assigned` and `rule list --seat <your seat>`.
 - Retitle this chat `[<group>] <your seat>: <repos>` and write the group ID on your record.
-- Set each seat's record and crew: `formation --cli-version 2 roster update <seat> --record <task> --crew <crew> --title "<scope>" --group <group>`.
+- Set each seat's record and crew: `formation roster update <seat> --record <task> --crew <crew> --title "<scope>" --group <group>`.
 
 ## 6. Load authority and rules
 
 ```sh
-formation --cli-version 2 house load --group <group> < <house catalog>
-formation --cli-version 2 grant add --to <seat> --class <class> --workspace <repo> --limit "<limit>" --source "<chat and time>" --group <group>
-formation --cli-version 2 grant list --group <group>
+formation house load --group <group> < <house catalog>
+formation grant add --to <seat> --class <class> --workspace <repo> --limit "<limit>" --source "<chat and time>" --group <group>
+formation grant list --group <group>
 ```
 
 Load the catalog if the house file names one. Report any `warnings` and `unstaffed_workspaces` it prints. Enter only the day grants the general gave, in the general's words, with where they gave them. Grants from the last shift ended with it.
@@ -106,13 +106,13 @@ Load the catalog if the house file names one. Report any `warnings` and `unstaff
 Open requests from an earlier group can be carried over. For a closed group, the general does that from a terminal:
 
 ```sh
-formation --cli-version 2 request carry --from <closed group> --group <group>
+formation request carry --from <closed group> --group <group>
 ```
 
 ## 7. Start the seats
 
 ```sh
-formation --cli-version 2 group start <group>
+formation group start <group>
 ```
 
 Add `--seat <seat>` to start only some. Formation asks the host adapter, `formation-host-<provider>`, to open each chat. Read the outcome for each seat:
@@ -135,7 +135,7 @@ When you open chats yourself, open majors first, then lieutenants, then sergeant
 
 ## 8. Report
 
-Run `formation --cli-version 2 status --group <group>` and tell the general:
+Run `formation status --group <group>` and tell the general:
 
 - who is online, with each model and where the choice came from;
 - which seats are unfilled, and what would fill them. `status` calls a planned seat that nobody has taken a pickup gap;
@@ -148,8 +148,8 @@ Then follow [colonel](colonel.md).
 Formation links a new group to the last closed one when it opens. If two could fit, or to choose one yourself, the general runs `group add` from a terminal with `--from <closed group>` and the same attempt key and plan. An agent session is refused with `predecessor_operator_required`.
 
 ```sh
-formation --cli-version 2 group handoff <closed group> --markdown
-formation --cli-version 2 group handoff <closed group> --unit <repo> --markdown
+formation group handoff <closed group> --markdown
+formation group handoff <closed group> --unit <repo> --markdown
 ```
 
 A closed legacy group has no handoff here. Read its Scribe group and Orbit records instead.

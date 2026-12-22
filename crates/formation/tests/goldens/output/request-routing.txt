@@ -1,33 +1,15 @@
 | Seat | `reports_to` | `request open` holder | `request pass` holder |
 | --- | --- | --- | --- |
-| chief | none | `admiral` | `admiral` |
-| chief | `upper-chief` | `upper-chief` | `upper-chief` |
-| captain | none | `chief` | refused `request_parent_required` |
-| captain | `chief` | `chief` | `chief` |
-| advisor | none | `chief` | refused `request_parent_required` |
-| advisor | `chief` | `chief` | `chief` |
-| aide | none | `chief` | refused `request_parent_required` |
-| aide | `chief` | `chief` | `chief` |
+| colonel | none | `general` | `general` |
+| colonel | `general` | `general` | `general` |
+| major | none | `colonel` | refused `request_parent_required` |
+| major | `colonel` | `colonel` | `colonel` |
+| captain | none | `colonel` | refused `request_parent_required` |
+| captain | `colonel` | `colonel` | `colonel` |
 | lieutenant | none | refused `request_parent_required` | refused `request_parent_required` |
-| lieutenant | `chief` | `chief` | `chief` |
-| worker | none | refused `request_parent_required` | refused `request_parent_required` |
-| worker | `chief` | `chief` | `chief` |
+| lieutenant | `captain` | `captain` | `captain` |
+| lieutenant | `colonel` | `colonel` | `colonel` |
 | sergeant | none | refused `request_parent_required` | refused `request_parent_required` |
-| sergeant | `chief` | `chief` | `chief` |
-| sentry | none | refused `request_parent_required` | refused `request_parent_required` |
-| sentry | `chief` | `chief` | `chief` |
-| specialist | none | refused `request_parent_required` | refused `request_parent_required` |
-| specialist | `chief` | `chief` | `chief` |
-| colonel (v2) | none | `general` | `general` |
-| colonel (v2) | `general` | `general` | `general` |
-| major (v2) | none | `colonel` | refused `request_parent_required` |
-| major (v2) | `colonel` | `colonel` | `colonel` |
-| captain (v2) | none | `colonel` | refused `request_parent_required` |
-| captain (v2) | `colonel` | `colonel` | `colonel` |
-| lieutenant (v2) | none | refused `request_parent_required` | refused `request_parent_required` |
-| lieutenant (v2) | `captain` | `captain` | `captain` |
-| lieutenant (v2) | `colonel` | `colonel` | `colonel` |
-| sergeant (v2) | none | refused `request_parent_required` | refused `request_parent_required` |
-| sergeant (v2) | `lieutenant` | `lieutenant` | `lieutenant` |
-| sergeant (v2) | `colonel` | refused `request_parent_invalid` | refused `request_parent_invalid` |
-| private (v2) | `sergeant` | refused `private_no_seat` | refused `private_no_seat` |
+| sergeant | `lieutenant` | `lieutenant` | `lieutenant` |
+| sergeant | `colonel` | refused `request_parent_invalid` | refused `request_parent_invalid` |
+| private | `sergeant` | refused `private_no_seat` | refused `private_no_seat` |

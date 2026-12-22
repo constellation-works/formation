@@ -1,9 +1,9 @@
 //! Local seat and inbox operations.
 
 mod ack;
-mod closed;
 pub(crate) mod inbox;
 mod join;
+mod legacy;
 pub(crate) mod log;
 mod rule;
 pub(super) mod send;
@@ -13,8 +13,7 @@ pub(crate) mod who;
 
 use cw_base::{Error, Kind};
 use formation_store::contract::{ADMIRAL, AuditInput, GENERAL};
-use formation_store::{GroupTx, SessionId, Snapshot, Store, Tx};
-use std::path::PathBuf;
+use formation_store::{GroupTx, SessionId, Snapshot};
 use std::time::Duration;
 
 use crate::Env;
@@ -87,17 +86,8 @@ pub struct Thread {
 
 /// Mail outcomes, independent of CLI presentation.
 pub enum Outcome {
-    /// Registered seat in a legacy room, with its per-seat folder.
+    /// Registered seat.
     Joined {
-        /// Seat name that joined the room.
-        seat: String,
-        /// Previous session id when a different session took over the seat.
-        replaced_session: Option<String>,
-        /// Absolute path of the seat's folder in the room directory.
-        seat_dir: PathBuf,
-    },
-    /// Registered seat in a versioned home-database group, with no per-seat folder.
-    JoinedGroup {
         /// Group identifier that the seat joined.
         group: String,
         /// Seat name that joined the group.
@@ -268,7 +258,7 @@ impl<'a> App for Mail<'a> {
 
         if let Command::Join(name) = cmd {
             if let Some(home_join) = &ctx.home_join {
-                return join::run_home(
+                return join::run(
                     &home_join.home,
                     &home_join.group,
                     home_join.session.as_ref(),
@@ -276,81 +266,32 @@ impl<'a> App for Mail<'a> {
                     now,
                 );
             }
-            let mail = ctx.mail()?;
-            let Caller::Join {
-                session,
-                sessions_dir,
-                room_record,
-            } = &mail.caller
-            else {
-                return Err(Error::new(
-                    Kind::Internal,
-                    "missing_context",
-                    std::io::Error::other("join context unavailable"),
-                ));
-            };
-            let route = sessions_dir.as_deref().map(|sessions_dir| join::Route {
-                sessions_dir,
-                room: room_record,
-            });
-            let outcome = join::run(&mail.store, session.as_ref(), name, route)?;
-            return Ok(outcome);
+            return Err(missing_context());
         }
 
         match ctx.target()? {
             Target::Legacy(mail) => {
-                let seat = caller_to_seat_ref(&mail.caller)?;
-                if matches!(cmd, Command::Who | Command::Inbox(_)) && mail.store.is_closed()? {
-                    ctx.audit_write.set(false);
-                    let snapshot = mail.store.read_compat()?;
-                    return if matches!(cmd, Command::Who) {
-                        closed::who(&snapshot, seat, now)
-                    } else {
-                        closed::inbox(&snapshot, seat)
-                    };
+                if matches!(cmd, Command::Send { .. } | Command::Ack(_)) {
+                    return Err(read_only());
                 }
+                let seat = caller_to_seat_ref(&mail.caller)?;
+                let snapshot = mail.store.read_compat()?;
                 match cmd {
-                    Command::Join(_) => Err(Error::new(
-                        Kind::Internal,
-                        "missing_context",
-                        std::io::Error::other("join already handled"),
-                    )),
-                    Command::Who => who::run(&mail.store, seat, now),
-                    Command::Send {
-                        to,
-                        id,
-                        body,
-                        reply_to,
-                        queue,
-                    } => {
-                        let draft = send::Draft {
-                            to: &to,
-                            id,
-                            body: &body,
-                            reply_to,
-                        };
-                        let (outcome, inserted) = send::commit(&mail.store, seat, now, draft)?;
-                        if inserted {
-                            super::wake::after_commit(ctx, &to, queue);
-                        }
-                        Ok(outcome)
+                    Command::Join(_) | Command::Send { .. } | Command::Ack(_) => {
+                        Err(missing_context())
                     }
-                    Command::Inbox(wait) => inbox::run(ctx, &mail.store, seat, wait),
-                    Command::Sent(limit) => sent::run(&mail.store, seat, limit),
-                    Command::Log(options) => log::run(&mail.store, seat, options),
-                    Command::Show(receipt) => log::show(&mail.store, seat, receipt),
-                    Command::Ack(receipt) => ack::run(&mail.store, seat, now, receipt),
+                    Command::Who => legacy::who(&snapshot, seat, now),
+                    Command::Inbox(_) => legacy::inbox(&snapshot, seat),
+                    Command::Sent(limit) => sent::run(&snapshot, seat, limit),
+                    Command::Log(options) => log::run(&snapshot, seat, options),
+                    Command::Show(receipt) => log::show(&snapshot, seat, receipt),
                 }
             }
             Target::Home(home_group) => {
                 let seat = caller_to_seat_ref(&home_group.caller)?;
                 match cmd {
-                    Command::Join(_) => Err(Error::new(
-                        Kind::Internal,
-                        "missing_context",
-                        std::io::Error::other("join already handled"),
-                    )),
-                    Command::Who => who::run_group(&home_group.home, &home_group.group, seat, now),
+                    Command::Join(_) => Err(missing_context()),
+                    Command::Who => who::run(&home_group.home, &home_group.group, seat, now),
                     Command::Send {
                         to,
                         id,
@@ -364,20 +305,15 @@ impl<'a> App for Mail<'a> {
                             body: &body,
                             reply_to,
                         };
-                        let (outcome, inserted) = send::commit_group(
-                            &home_group.home,
-                            &home_group.group,
-                            seat,
-                            now,
-                            draft,
-                        )?;
+                        let (outcome, inserted) =
+                            send::commit(&home_group.home, &home_group.group, seat, now, draft)?;
                         if inserted && to != GENERAL {
                             super::wake::after_commit(ctx, &to, queue);
                         }
                         Ok(outcome)
                     }
                     Command::Inbox(wait) => {
-                        inbox::run_group(ctx, &home_group.home, &home_group.group, seat, wait)
+                        inbox::run(ctx, &home_group.home, &home_group.group, seat, wait)
                     }
                     Command::Sent(limit) => {
                         sent::run_group(&home_group.home, &home_group.group, seat, limit)
@@ -389,7 +325,7 @@ impl<'a> App for Mail<'a> {
                         log::show_group(&home_group.home, &home_group.group, seat, receipt)
                     }
                     Command::Ack(receipt) => {
-                        ack::run_group(&home_group.home, &home_group.group, seat, now, receipt)
+                        ack::run(&home_group.home, &home_group.group, seat, now, receipt)
                     }
                 }
             }
@@ -400,7 +336,6 @@ impl<'a> App for Mail<'a> {
         match out {
             Outcome::Sent { receipt, .. } | Outcome::Ack(receipt) => Some(receipt.to_string()),
             Outcome::Joined { .. }
-            | Outcome::JoinedGroup { .. }
             | Outcome::Seats(_)
             | Outcome::Inbox { .. }
             | Outcome::SentHistory { .. }
@@ -416,6 +351,22 @@ pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Outcome, 
     runtime::exec::<Mail<'_>, R>(env, cmd, finish)
 }
 
+/// A write to a legacy room, which is only read.
+pub(in crate::app) fn read_only() -> Error {
+    refused(
+        "legacy_read_only",
+        "this is a legacy group and read-only; `group show`, `roster show` and `mail log` read it",
+    )
+}
+
+fn missing_context() -> Error {
+    Error::new(
+        Kind::Internal,
+        "missing_context",
+        std::io::Error::other("mail context unavailable"),
+    )
+}
+
 fn refused(code: &'static str, message: impl Into<String>) -> Error {
     Error::new(Kind::Refused, code, Refusal(message.into()))
 }
@@ -427,12 +378,7 @@ fn caller_to_seat_ref(caller: &Caller) -> Result<SeatRef<'_>, Error> {
         Caller::Session(session) => Ok(SeatRef::Session(session)),
         Caller::None => Err(refused(
             "seat_required",
-            "seat required: pass --as <seat> or join this room from your session",
-        )),
-        Caller::Join { .. } => Err(Error::new(
-            Kind::Internal,
-            "missing_context",
-            std::io::Error::other("seat context unavailable"),
+            "seat required: pass --as <seat> or join this group from your session",
         )),
     }
 }
@@ -442,41 +388,11 @@ fn read_seat(snapshot: &Snapshot, caller: SeatRef<'_>) -> Result<String, Error> 
     match caller {
         SeatRef::Admiral => Ok(ADMIRAL.to_owned()),
         SeatRef::Name(name) if snapshot.seats().contains(name)? => Ok(name.to_owned()),
-        SeatRef::Name(_) if snapshot.closure()?.is_some() => Err(refused(
-            "unknown_seat",
-            "seat did not join this group before it closed",
-        )),
-        SeatRef::Name(_) => Err(refused(
-            "unknown_seat",
-            "seat has not joined this room; run `formation mail join` first",
-        )),
+        SeatRef::Name(_) => Err(refused("unknown_seat", "seat never joined this group")),
         SeatRef::Session(session) => snapshot.seats().by_session(session)?.ok_or_else(|| {
             refused(
                 "seat_required",
-                "seat required: pass --as <seat> or join this room from your session",
-            )
-        }),
-    }
-}
-
-/// Resolve the caller's seat and renew its presence. The admiral's seat has no presence.
-fn touch(tx: &Tx<'_>, caller: SeatRef<'_>, now: i64) -> Result<String, Error> {
-    match caller {
-        SeatRef::Admiral => Ok(ADMIRAL.to_owned()),
-        SeatRef::Name(name) => {
-            if tx.seats().touch(name, now)? {
-                Ok(name.to_owned())
-            } else {
-                Err(refused(
-                    "unknown_seat",
-                    "seat has not joined this room; run `formation mail join` first",
-                ))
-            }
-        }
-        SeatRef::Session(session) => tx.seats().touch_session(session, now)?.ok_or_else(|| {
-            refused(
-                "seat_required",
-                "seat required: pass --as <seat> or join this room from your session",
+                "seat required: pass --as <seat> or join this group from your session",
             )
         }),
     }

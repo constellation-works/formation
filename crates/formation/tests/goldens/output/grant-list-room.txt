@@ -1,4 +1,0 @@
-ID  EFFECT    TO       CLASS      WORKSPACE  FOR       FROM        ENTERED BY  FLAGS         LIMIT
- 1  grant     chief    direction  all        day       room        0-chief     self-entered  reversible workspace settings
- 2  grant     captain  operator   site       day       room        0-chief     -             answering a tracker decision that a later change can undo
- 3  withhold  captain  land       site       standing  house file  0-chief     -             -

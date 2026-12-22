@@ -6,9 +6,6 @@
     reason = "a test sets up fixture files and runs the built binary; production code may not"
 )]
 
-#[cfg(unix)]
-#[path = "support/bare_group.rs"]
-mod bare_group;
 mod support;
 
 use cw_testkit::TempRoot;
@@ -32,12 +29,25 @@ use std::time::{Duration, Instant};
 
 #[cfg(unix)]
 use support::SpawnedChild;
+use support::{bare_group, staffed};
 
-struct Room(TempRoot);
+struct Group(TempRoot);
 
-impl Room {
+impl Group {
     fn new() -> Self {
-        Self(TempRoot::new("FORMATION").unwrap())
+        let group = Self(TempRoot::new("FORMATION").unwrap());
+        bare_group::open(&group.home(), "trial");
+        group
+    }
+
+    fn home(&self) -> PathBuf {
+        self.0.path().join("formation-home")
+    }
+
+    fn formation(&self) -> Command {
+        let mut cmd = self.0.command(env!("CARGO_BIN_EXE_formation"));
+        cmd.env("FORMATION_HOME", self.home());
+        cmd
     }
 
     fn path(&self) -> &Path {
@@ -45,22 +55,14 @@ impl Room {
     }
 
     fn mail_cmd(&self, seat: &str) -> Command {
-        let mut cmd = self.0.command(env!("CARGO_BIN_EXE_formation"));
-        cmd.arg("mail")
-            .arg("--room")
-            .arg(self.0.path())
-            .arg("--as")
-            .arg(seat);
+        let mut cmd = self.formation();
+        cmd.args(["mail", "--group", "trial", "--as", seat]);
         cmd
     }
 
     fn watch_cmd(&self, seat: &str) -> Command {
-        let mut cmd = self.0.command(env!("CARGO_BIN_EXE_formation"));
-        cmd.arg("watch")
-            .arg("--room")
-            .arg(self.0.path())
-            .arg("--as")
-            .arg(seat);
+        let mut cmd = self.formation();
+        cmd.args(["watch", "--group", "trial", "--as", seat]);
         cmd
     }
 
@@ -136,15 +138,14 @@ impl Room {
         listing["watches"].as_array().unwrap().clone()
     }
 
-    /// Make the room's next receipt `i64::MAX` by writing the row just below it, as the room's SQL
-    /// fixtures do in the other CLI tests.
+    /// Make the group's next receipt `i64::MAX`.
     #[cfg(unix)]
     fn seed_last_receipt(&self) {
         let out = self.sql_fixture(
             "import sqlite3 as s,sys; s.connect(sys.argv[1]).executescript(sys.argv[2])",
             &format!(
-                "INSERT INTO messages (receipt, sender, recipient, id, body, ack, sent) \
-                 VALUES ({}, 'seed', 'seed', 'seed', 'seed', 1, 0);",
+                "INSERT OR REPLACE INTO group_sequence (group_id, last_receipt) \
+                 VALUES ('trial', {});",
                 i64::MAX - 1
             ),
         );
@@ -155,7 +156,7 @@ impl Room {
         self.0
             .command("python3")
             .args(["-c", script])
-            .arg(self.path().join("inbox.sqlite3"))
+            .arg(self.home().join("formation.sqlite3"))
             .arg(sql)
             .output()
             .unwrap()
@@ -175,7 +176,7 @@ impl Room {
 }
 
 #[cfg(unix)]
-/// Version 2 groups in one Formation home, each seat joined from its own session.
+/// Groups in one Formation home, each seat joined from its own session.
 struct Groups(TempRoot);
 
 #[cfg(unix)]
@@ -202,12 +203,10 @@ impl Groups {
     fn without_session(&self, args: &[&str]) -> Command {
         let mut cmd = self.0.command(env!("CARGO_BIN_EXE_formation"));
         cmd.env("FORMATION_HOME", self.dir())
-            .env_remove("FORMATION_ROOM")
             .env_remove("FORMATION_GROUP")
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("ANTIGRAVITY_CONVERSATION_ID")
             .env_remove("CODEX_THREAD_ID")
-            .args(["--cli-version", "2"])
             .args(args);
         cmd
     }
@@ -295,40 +294,42 @@ fn assert_reader_exited_cleanly(output: Output) {
 #[cfg(unix)]
 #[test]
 fn refusals_follow_the_output_mode() {
-    let room = Room::new();
-    room.join("sentry");
-    let missing = room.path().join("missing-room");
+    let group = Group::new();
+    group.join("sentry");
     let cases: &[(&[&str], &str, &str)] = &[
-        (&["list"], "seat_required", "room"),
-        (&["stop"], "seat_required", "room"),
-        (&["run"], "seat_required", "room"),
-        (&["add", "ci", "--", "true"], "seat_required", "room"),
-        (&["remove", "ci"], "seat_required", "room"),
-        (&["pause", "ci"], "seat_required", "room"),
-        (&["resume", "ci"], "seat_required", "room"),
-        (&["check", "--", "true"], "seat_required", "room"),
+        (&["list"], "unauthorized_session", "group"),
+        (&["stop"], "unauthorized_session", "group"),
+        (&["run"], "unauthorized_session", "group"),
+        (
+            &["add", "ci", "--", "true"],
+            "unauthorized_session",
+            "group",
+        ),
+        (&["remove", "ci"], "unauthorized_session", "group"),
+        (&["pause", "ci"], "unauthorized_session", "group"),
+        (&["resume", "ci"], "unauthorized_session", "group"),
+        (&["check", "--", "true"], "unauthorized_session", "group"),
         (
             &["wait", "--probe", "ci=true", "--timeout", "0"],
-            "seat_required",
-            "room",
+            "unauthorized_session",
+            "group",
         ),
-        (&["list", "--as", "ghost"], "unknown_seat", "room"),
+        (&["list", "--as", "ghost"], "unauthorized_session", "group"),
         (&["list", "--as", "sentry"], "room_not_found", "missing"),
         (&["list"], "room_required", "none"),
     ];
     for &(args, code, location) in cases {
         let command = || {
-            let mut cmd = room.0.command(env!("CARGO_BIN_EXE_formation"));
+            let mut cmd = group.formation();
             cmd.env_remove("FORMATION_FORMAT")
-                .env_remove("FORMATION_ROOM")
                 .env("CODEX_THREAD_ID", "unjoined-session");
             cmd.arg("watch");
             match location {
-                "room" => {
-                    cmd.arg("--room").arg(room.path());
+                "group" => {
+                    cmd.args(["--group", "trial"]);
                 }
                 "missing" => {
-                    cmd.arg("--room").arg(&missing);
+                    cmd.args(["--group", "missing"]);
                 }
                 _ => {}
             }
@@ -364,32 +365,30 @@ fn refusals_follow_the_output_mode() {
             payload
         );
     }
-    let mut flag = room.0.command(env!("CARGO_BIN_EXE_formation"));
+    let mut flag = group.formation();
     flag.env("CODEX_THREAD_ID", "unjoined-session")
         .env("FORMATION_FORMAT", "human")
-        .args(["watch", "--room"])
-        .arg(room.path())
-        .args(["list", "--json"]);
+        .args(["watch", "--group", "trial", "list", "--json"]);
     let flagged = support::on_terminal(flag);
     assert_eq!(flagged.status.code(), Some(1));
     assert_eq!(
         serde_json::from_str::<Value>(&flagged.stderr).unwrap()["code"],
-        "seat_required"
+        "unauthorized_session"
     );
 }
 
 #[cfg(unix)]
 #[test]
 fn item_is_returned_once_and_second_run_expires() {
-    let room = Room::new();
-    room.join("sentry");
-    let script = room.script(
+    let group = Group::new();
+    group.join("sentry");
+    let script = group.script(
         "probe.sh",
         "#!/bin/sh\nprintf 'fp-1\\tbuild red on main\\n'\n",
     );
     let probe = format!("ci={}", script.display());
 
-    let first = room.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let first = group.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(first["expired"], false);
     assert_eq!(first["remaining"], 0);
     assert_eq!(first["failed"], serde_json::json!([]));
@@ -402,7 +401,7 @@ fn item_is_returned_once_and_second_run_expires() {
         }])
     );
 
-    let second = room.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let second = group.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(second["expired"], true);
     assert_eq!(second["remaining"], 0);
     assert_eq!(second["items"], serde_json::json!([]));
@@ -412,14 +411,14 @@ fn item_is_returned_once_and_second_run_expires() {
 #[cfg(unix)]
 #[test]
 fn wait_hands_over_a_finished_probe_when_another_is_cancelled_at_the_deadline() {
-    let room = Room::new();
-    room.join("sentry");
+    let group = Group::new();
+    group.join("sentry");
     let fast = "fast=printf 'ready\\tcompleted result\\n'; printf complete > completed.flag";
     let slow = "lag=exec sleep 12";
     let args = ["wait", "--probe", fast, "--probe", slow, "--timeout", "2"];
 
     let start = Instant::now();
-    let first = room.watch_ok("sentry", &args);
+    let first = group.watch_ok("sentry", &args);
     assert!(
         start.elapsed() < Duration::from_secs(10),
         "wait outlived its deadline: {:?}",
@@ -437,12 +436,12 @@ fn wait_hands_over_a_finished_probe_when_another_is_cancelled_at_the_deadline() 
         }])
     );
     assert_eq!(
-        std::fs::read_to_string(room.path().join("completed.flag")).unwrap(),
+        std::fs::read_to_string(group.path().join("completed.flag")).unwrap(),
         "complete"
     );
 
     let start = Instant::now();
-    let second = room.watch_ok("sentry", &args);
+    let second = group.watch_ok("sentry", &args);
     assert!(
         start.elapsed() < Duration::from_secs(10),
         "wait outlived its deadline: {:?}",
@@ -484,12 +483,11 @@ fn interrupted_wait_does_not_handover_a_completed_probe() {
         }
     }
 
-    let room = Room::new();
-    room.join("sentry");
-    let env = formation_core::Env::default().with_mail_options(
-        Some(room.path().to_string_lossy().into_owned()),
-        Some("sentry".to_owned()),
-    );
+    let group = Group::new();
+    group.join("sentry");
+    let env = formation_core::Env::default()
+        .with_home(group.home())
+        .with_mail_options(Some("trial".to_owned()), Some("sentry".to_owned()));
     let runner = Interrupted(AtomicBool::new(false));
     let interrupted = watch::exec(
         &env,
@@ -506,7 +504,7 @@ fn interrupted_wait_does_not_handover_a_completed_probe() {
     assert!(interrupted.failed.is_empty());
     assert_eq!(interrupted.remaining, 0);
 
-    let next = room.watch_ok(
+    let next = group.watch_ok(
         "sentry",
         &[
             "wait",
@@ -523,11 +521,11 @@ fn interrupted_wait_does_not_handover_a_completed_probe() {
 #[cfg(unix)]
 #[test]
 fn failed_probe_reported_once_until_successful_read() {
-    let room = Room::new();
-    room.join("sentry");
-    let mode_file = room.path().join("mode");
+    let group = Group::new();
+    group.join("sentry");
+    let mode_file = group.path().join("mode");
     std::fs::write(&mode_file, "fail").unwrap();
-    let script = room.script(
+    let script = group.script(
         "flaky.sh",
         &format!(
             "#!/bin/sh\nif [ \"$(cat '{}')\" = 'fail' ]; then\n  printf 'upstream down\\nsecond line\\n' >&2\n  exit 1\nfi\nexit 0\n",
@@ -536,7 +534,7 @@ fn failed_probe_reported_once_until_successful_read() {
     );
     let probe = format!("ci={}", script.display());
 
-    let first_fail = room.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let first_fail = group.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(first_fail["expired"], false);
     assert_eq!(first_fail["items"], serde_json::json!([]));
     assert_eq!(
@@ -544,18 +542,18 @@ fn failed_probe_reported_once_until_successful_read() {
         serde_json::json!([{"probe": "ci", "error": "upstream down"}])
     );
 
-    let repeat_fail = room.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let repeat_fail = group.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(repeat_fail["expired"], true);
     assert_eq!(repeat_fail["items"], serde_json::json!([]));
     assert_eq!(repeat_fail["failed"], serde_json::json!([]));
 
     std::fs::write(&mode_file, "ok").unwrap();
-    let recovered = room.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let recovered = group.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(recovered["expired"], true);
     assert_eq!(recovered["failed"], serde_json::json!([]));
 
     std::fs::write(&mode_file, "fail").unwrap();
-    let fail_again = room.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let fail_again = group.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(fail_again["expired"], false);
     assert_eq!(
         fail_again["failed"],
@@ -566,15 +564,15 @@ fn failed_probe_reported_once_until_successful_read() {
 #[cfg(unix)]
 #[test]
 fn line_without_tab_is_reported_as_failed_read_with_line_number() {
-    let room = Room::new();
-    room.join("sentry");
-    let script = room.script(
+    let group = Group::new();
+    group.join("sentry");
+    let script = group.script(
         "bad-line.sh",
         "#!/bin/sh\nprintf 'fp-1\\tvalid item\\nmissing-tab-line\\n'\n",
     );
     let probe = format!("ci={}", script.display());
 
-    let out = room.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let out = group.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(out["expired"], false);
     assert_eq!(out["items"], serde_json::json!([]));
     let failed = out["failed"].as_array().unwrap();
@@ -590,20 +588,20 @@ fn line_without_tab_is_reported_as_failed_read_with_line_number() {
 #[cfg(unix)]
 #[test]
 fn a_reader_mail_takes_the_last_free_envelope_identifier() {
-    let room = Room::new();
-    room.join("sentry");
-    room.join("captain");
-    room.seed_last_receipt();
-    let script = room.script(
+    let group = Group::new();
+    group.join("sentry");
+    group.join("captain");
+    group.seed_last_receipt();
+    let script = group.script(
         "probe.sh",
         "#!/bin/sh\nprintf 'fp-1\\tbuild red on main\\n'\n",
     );
     let command = script.to_str().unwrap();
-    room.set_ok("captain", &["add", "ci", "--every", "10", "--", command]);
+    group.set_ok("captain", &["add", "ci", "--every", "10", "--", command]);
 
-    let mut reader = room.start_reader("sentry");
+    let mut reader = group.start_reader("sentry");
     let inbox = reader.until(Duration::from_secs(10), || {
-        let inbox = room.inbox("captain");
+        let inbox = group.inbox("captain");
         (inbox["messages"].as_array().unwrap().len() == 1).then_some(inbox)
     });
     assert_eq!(inbox["messages"][0]["body"], "ci | build red on main");
@@ -614,27 +612,27 @@ fn a_reader_mail_takes_the_last_free_envelope_identifier() {
             .ends_with(&format!("-{}", i64::MAX))
     );
 
-    room.set_ok("captain", &["stop"]);
+    group.set_ok("captain", &["stop"]);
     assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
 }
 
 #[cfg(unix)]
 #[test]
 fn reader_mails_lines_and_chunks_25_items_into_20_and_5() {
-    let room = Room::new();
-    room.join("sentry");
-    room.join("captain");
-    let script = room.script(
+    let group = Group::new();
+    group.join("sentry");
+    group.join("captain");
+    let script = group.script(
         "twenty-five.sh",
         "#!/bin/sh\nidx=1\nwhile [ \"$idx\" -le 25 ]; do\n  printf 'fp-%02d\\titem %02d\\n' \"$idx\" \"$idx\"\n  idx=$((idx + 1))\ndone\n",
     );
-    room.set_ok("captain", &["add", "ci", "--", script.to_str().unwrap()]);
-    let mut reader = room.start_reader("sentry");
+    group.set_ok("captain", &["add", "ci", "--", script.to_str().unwrap()]);
+    let mut reader = group.start_reader("sentry");
     let inbox = reader.until(Duration::from_secs(10), || {
-        let inbox = room.inbox("captain");
+        let inbox = group.inbox("captain");
         (inbox["messages"].as_array().unwrap().len() == 2).then_some(inbox)
     });
-    room.set_ok("captain", &["stop"]);
+    group.set_ok("captain", &["stop"]);
     assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
 
     let messages = inbox["messages"].as_array().unwrap();
@@ -655,17 +653,17 @@ fn reader_mails_lines_and_chunks_25_items_into_20_and_5() {
 #[cfg(unix)]
 #[test]
 fn concurrent_waits_hand_over_each_fingerprint_once_between_them() {
-    let room = Room::new();
-    room.join("sentry");
-    let script = room.script(
+    let group = Group::new();
+    group.join("sentry");
+    let script = group.script(
         "race.sh",
         "#!/bin/sh\nidx=1\nwhile [ \"$idx\" -le 25 ]; do\n  printf 'fp-%02d\\titem %02d\\n' \"$idx\" \"$idx\"\n  idx=$((idx + 1))\ndone\n",
     );
     let probe = format!("ci={}", script.display());
 
-    let mut cmd_a = room.watch_cmd("sentry");
+    let mut cmd_a = group.watch_cmd("sentry");
     cmd_a.args(["wait", "--probe", &probe, "--timeout", "0"]);
-    let mut cmd_b = room.watch_cmd("sentry");
+    let mut cmd_b = group.watch_cmd("sentry");
     cmd_b.args(["wait", "--probe", &probe, "--timeout", "0"]);
 
     let child_a = SpawnedChild::spawn(&mut cmd_a);
@@ -705,15 +703,15 @@ fn concurrent_waits_hand_over_each_fingerprint_once_between_them() {
 #[cfg(unix)]
 #[test]
 fn wait_returns_20_with_remaining_5_then_other_5() {
-    let room = Room::new();
-    room.join("sentry");
-    let script = room.script(
+    let group = Group::new();
+    group.join("sentry");
+    let script = group.script(
         "batch.sh",
         "#!/bin/sh\nidx=1\nwhile [ \"$idx\" -le 25 ]; do\n  printf 'fp-%02d\\titem %02d\\n' \"$idx\" \"$idx\"\n  idx=$((idx + 1))\ndone\n",
     );
     let probe = format!("ci={}", script.display());
 
-    let first = room.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let first = group.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(first["expired"], false);
     assert_eq!(first["remaining"], 5);
     let first_items = first["items"].as_array().unwrap();
@@ -721,7 +719,7 @@ fn wait_returns_20_with_remaining_5_then_other_5() {
     assert_eq!(first_items[0]["fingerprint"], "fp-01");
     assert_eq!(first_items[19]["fingerprint"], "fp-20");
 
-    let second = room.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let second = group.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(second["expired"], false);
     assert_eq!(second["remaining"], 0);
     let second_items = second["items"].as_array().unwrap();
@@ -733,9 +731,9 @@ fn wait_returns_20_with_remaining_5_then_other_5() {
 #[cfg(unix)]
 #[test]
 fn concurrent_long_probes_keep_the_reader_lease_and_enforce_the_timeout() {
-    let room = Room::new();
-    room.join("sentry");
-    let script = room.script(
+    let group = Group::new();
+    group.join("sentry");
+    let script = group.script(
         "slow.sh",
         concat!(
             "#!/bin/sh\nsleep 300 </dev/null >/dev/null 2>&1 &\nworker=$!\n",
@@ -744,14 +742,14 @@ fn concurrent_long_probes_keep_the_reader_lease_and_enforce_the_timeout() {
         ),
     );
 
-    let add = room
+    let add = group
         .watch_cmd("sentry")
-        .current_dir(room.path())
+        .current_dir(group.path())
         .args(["add", "slow", "--", script.to_str().unwrap()])
         .output()
         .unwrap();
     assert!(add.status.success(), "{:?}", add.stderr);
-    room.set_ok(
+    group.set_ok(
         "sentry",
         &[
             "add",
@@ -761,14 +759,14 @@ fn concurrent_long_probes_keep_the_reader_lease_and_enforce_the_timeout() {
         ],
     );
     let start = Instant::now();
-    let mut reader = room.start_reader("sentry");
+    let mut reader = group.start_reader("sentry");
     let pid = reader.pid();
     let first_beat = reader.until(Duration::from_secs(5), || {
-        let active = room.listing("sentry")["reader"]["active"].clone();
+        let active = group.listing("sentry")["reader"]["active"].clone();
         active["last_beat"].as_str().map(str::to_owned)
     });
     let status = reader.until(Duration::from_secs(75), || {
-        let listing = room.listing("sentry");
+        let listing = group.listing("sentry");
         assert_eq!(listing["reader"]["active"]["pid"], pid);
         (listing["watches"][1]["last_result"] == "read failed").then_some(listing)
     });
@@ -779,7 +777,7 @@ fn concurrent_long_probes_keep_the_reader_lease_and_enforce_the_timeout() {
     );
     assert_ne!(status["reader"]["active"]["last_beat"], first_beat);
     assert_eq!(status["watches"][0]["last_result"], "ok, 1 item");
-    let inbox = room.inbox("sentry");
+    let inbox = group.inbox("sentry");
     let messages = inbox["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[0]["body"], "overlap | completed");
@@ -790,11 +788,11 @@ fn concurrent_long_probes_keep_the_reader_lease_and_enforce_the_timeout() {
 
     reader.terminate().unwrap();
     assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
-    let stopped = room.listing("sentry");
+    let stopped = group.listing("sentry");
     assert_eq!(stopped["reader"]["state"], "none");
     assert!(stopped["reader"]["since"].is_string());
 
-    let pid_file = room.path().join("pids");
+    let pid_file = group.path().join("pids");
     let pid_text = std::fs::read_to_string(&pid_file).unwrap();
     let pids: Vec<libc::pid_t> = pid_text
         .lines()
@@ -833,13 +831,13 @@ fn rows(watches: &[Value]) -> Vec<(&str, &str, &str)> {
 
 #[test]
 fn same_name_watches_are_scoped_to_each_recipient() {
-    let room = Room::new();
-    room.join("alpha");
-    room.join("beta");
-    room.set_ok("alpha", &["add", "ci", "--every", "300", "--", "true"]);
-    room.set_ok("beta", &["add", "ci", "--", "true"]);
-    room.set_ok("beta", &["add", "rel", "--to", "alpha", "--", "true"]);
-    let watches = room.watches("beta");
+    let group = Group::new();
+    group.join("alpha");
+    group.join("beta");
+    group.set_ok("alpha", &["add", "ci", "--every", "300", "--", "true"]);
+    group.set_ok("beta", &["add", "ci", "--", "true"]);
+    group.set_ok("beta", &["add", "rel", "--to", "alpha", "--", "true"]);
+    let watches = group.watches("beta");
     assert_eq!(
         rows(&watches),
         [
@@ -852,46 +850,41 @@ fn same_name_watches_are_scoped_to_each_recipient() {
     assert_eq!(watches[1]["every_seconds"], 120);
     assert_eq!(watches[2]["added_by"], "beta");
 
-    let paused = room.set_ok("alpha", &["pause", "ci"]);
+    let paused = group.set_ok("alpha", &["pause", "ci"]);
     assert_eq!(
         paused,
         serde_json::json!({"name": "ci", "to": "alpha", "state": "paused", "changed": true})
     );
     assert_eq!(
-        rows(&room.watches("alpha")),
+        rows(&group.watches("alpha")),
         [
             ("ci", "alpha", "paused"),
             ("ci", "beta", "on"),
             ("rel", "alpha", "on")
         ]
     );
-    let again = room.set_ok("alpha", &["pause", "ci"]);
+    let again = group.set_ok("alpha", &["pause", "ci"]);
     assert_eq!(again["changed"], false);
 
-    let resumed = room.set_ok("beta", &["resume", "ci", "--to", "alpha"]);
+    let resumed = group.set_ok("beta", &["resume", "ci", "--to", "alpha"]);
     assert_eq!(resumed["state"], "on");
     assert_eq!(resumed["changed"], true);
 
-    room.set_ok("beta", &["remove", "ci"]);
-    room.set_ok("alpha", &["remove", "rel"]);
-    assert_eq!(rows(&room.watches("beta")), [("ci", "alpha", "on")]);
+    group.set_ok("beta", &["remove", "ci"]);
+    group.set_ok("alpha", &["remove", "rel"]);
+    assert_eq!(rows(&group.watches("beta")), [("ci", "alpha", "on")]);
 }
 
 #[test]
-fn watch_mutations_refuse_a_closed_room_and_reads_stay_available() {
-    let room = Room::new();
-    room.join("alpha");
-    let marker = room.path().join("probe-ran");
+fn watch_mutations_refuse_a_closed_group_and_reads_stay_available() {
+    let group = Group::new();
+    group.join("alpha");
+    let marker = group.path().join("probe-ran");
     let probe = format!("touch {}", marker.display());
-    room.set_ok("alpha", &["add", "ci", "--every", "10", "--", &probe]);
-    // The marker `roster close` writes; closing through the command needs a roster and a session.
-    let closed = room.sql_fixture(
-        "import sqlite3 as s,sys; s.connect(sys.argv[1]).executescript(sys.argv[2])",
-        "INSERT INTO room_close VALUES (1, 1, 'alpha');",
-    );
-    assert!(closed.status.success(), "{closed:?}");
+    group.set_ok("alpha", &["add", "ci", "--every", "10", "--", &probe]);
+    staffed::close(&group.home(), "trial", "alpha");
 
-    let before = room.listing("alpha");
+    let before = group.listing("alpha");
     let wait_probe = format!("ci={probe}");
     let cases: &[&[&str]] = &[
         &["add", "late", "--every", "10", "--", "true"],
@@ -903,66 +896,64 @@ fn watch_mutations_refuse_a_closed_room_and_reads_stay_available() {
         &["wait", "--probe", &wait_probe, "--timeout", "0"],
     ];
     for args in cases {
-        let body = room.set_refused_body("alpha", args);
-        assert_eq!(body["code"], "room_closed", "{args:?}");
-        assert_eq!(room.listing("alpha"), before, "{args:?}");
+        let body = group.set_refused_body("alpha", args);
+        assert_eq!(body["code"], "group_state", "{args:?}");
+        assert_eq!(group.listing("alpha"), before, "{args:?}");
     }
     assert!(!marker.exists());
-    room.watch_ok("alpha", &["check", "--", "true"]);
+    group.watch_ok("alpha", &["check", "--", "true"]);
 }
 
 #[test]
 fn watch_set_refuses_invalid_names_intervals_and_recipients() {
-    let room = Room::new();
-    room.join("alpha");
+    let group = Group::new();
+    group.join("alpha");
     let too_long = "a".repeat(33);
     for name in ["", "Bad", "has_underscore", "has space", too_long.as_str()] {
         assert_eq!(
-            room.set_refused("alpha", &["add", name, "--", "true"]),
+            group.set_refused("alpha", &["add", name, "--", "true"]),
             "invalid_watch_name",
             "{name:?}"
         );
     }
     assert_eq!(
-        room.set_refused("alpha", &["add", "ci", "--to", "ghost", "--", "true"]),
+        group.set_refused("alpha", &["add", "ci", "--to", "ghost", "--", "true"]),
         "unknown_recipient"
     );
     assert_eq!(
-        room.set_refused("alpha", &["add", "ci", "--to", "bad name", "--", "true"]),
+        group.set_refused("alpha", &["add", "ci", "--to", "bad name", "--", "true"]),
         "invalid_identifier"
     );
     assert_eq!(
-        room.set_refused("alpha", &["add", "ci", "--", " "]),
+        group.set_refused("alpha", &["add", "ci", "--", " "]),
         "invalid_command"
     );
     assert_eq!(
-        room.set_refused("ghost", &["add", "ci", "--", "true"]),
+        group.set_refused("ghost", &["add", "ci", "--", "true"]),
         "unknown_seat"
     );
     assert_eq!(
-        room.set_refused("alpha", &["pause", "missing"]),
+        group.set_refused("alpha", &["pause", "missing"]),
         "unknown_watch"
     );
     assert_eq!(
-        room.set_refused("alpha", &["resume", "missing"]),
+        group.set_refused("alpha", &["resume", "missing"]),
         "unknown_watch"
     );
     assert_eq!(
-        room.set_refused("alpha", &["remove", "missing"]),
+        group.set_refused("alpha", &["remove", "missing"]),
         "unknown_watch"
     );
     assert_eq!(
-        room.set_refused("alpha", &["remove", "missing", "--to", "ghost"]),
+        group.set_refused("alpha", &["remove", "missing", "--to", "ghost"]),
         "unknown_recipient"
     );
     // An explicitly supplied joined recipient is accepted.
-    room.set_ok("alpha", &["add", "explicit", "--to", "alpha", "--", "true"]);
-    room.set_ok("alpha", &["remove", "explicit"]);
+    group.set_ok("alpha", &["add", "explicit", "--to", "alpha", "--", "true"]);
+    group.set_ok("alpha", &["remove", "explicit"]);
 
-    let user: Vec<String> = (0..31).map(|index| format!("seat-{index:02}")).collect();
-    let mut listed = vec!["admiral".to_owned()];
-    listed.extend(user.clone());
-    let boundary = Room::new();
+    let user: Vec<String> = (0..32).map(|index| format!("seat-{index:02}")).collect();
+    let boundary = Group::new();
     for seat in &user {
         boundary.join(seat);
     }
@@ -971,8 +962,8 @@ fn watch_set_refuses_invalid_names_intervals_and_recipients() {
     assert_eq!(
         body["error"].as_str().unwrap(),
         format!(
-            "ghost has not joined this room; joined seats: {}",
-            listed.join(", ")
+            "ghost is not an active seat in this group; joined seats: {}",
+            user.join(", ")
         )
     );
     boundary.set_ok(
@@ -981,8 +972,8 @@ fn watch_set_refuses_invalid_names_intervals_and_recipients() {
     );
 
     let mut overflow_user = user.clone();
-    overflow_user.push("seat-31".to_owned());
-    let crowded = Room::new();
+    overflow_user.push("seat-32".to_owned());
+    let crowded = Group::new();
     for seat in &overflow_user {
         crowded.join(seat);
     }
@@ -994,8 +985,8 @@ fn watch_set_refuses_invalid_names_intervals_and_recipients() {
     assert_eq!(
         body["error"].as_str().unwrap(),
         format!(
-            "ghost has not joined this room; joined seats: {} and more",
-            listed.join(", ")
+            "ghost is not an active seat in this group; joined seats: {} and more",
+            user.join(", ")
         )
     );
 
@@ -1008,21 +999,21 @@ fn watch_set_refuses_invalid_names_intervals_and_recipients() {
         &["wait", "--probe", "a=true", "--to", "alpha"],
     ] {
         assert_eq!(
-            room.set_run("alpha", args).status.code(),
+            group.set_run("alpha", args).status.code(),
             Some(2),
             "{args:?}"
         );
     }
-    assert!(room.watches("alpha").is_empty());
+    assert!(group.watches("alpha").is_empty());
 }
 
 #[cfg(unix)]
 #[test]
 fn watch_round_trips_command_directory_interval_state_and_attribution() {
-    let room = Room::new();
-    room.join("alpha");
-    room.join("beta");
-    let dir = std::fs::canonicalize(room.path()).unwrap().join("work");
+    let group = Group::new();
+    group.join("alpha");
+    group.join("beta");
+    let dir = std::fs::canonicalize(group.path()).unwrap().join("work");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(
         dir.join("probe.sh"),
@@ -1030,7 +1021,7 @@ fn watch_round_trips_command_directory_interval_state_and_attribution() {
     )
     .unwrap();
 
-    let out = room
+    let out = group
         .watch_cmd("alpha")
         .current_dir(&dir)
         .args(["add", "args", "--to", "beta", "--every", "45", "--"])
@@ -1042,7 +1033,7 @@ fn watch_round_trips_command_directory_interval_state_and_attribution() {
     assert_eq!(added["replaced"], false);
     assert_eq!(added["to"], "beta");
 
-    let watches = room.watches("beta");
+    let watches = group.watches("beta");
     assert_eq!(watches.len(), 1);
     let watch = &watches[0];
     assert_eq!(watch["name"], "args");
@@ -1066,103 +1057,103 @@ fn watch_round_trips_command_directory_interval_state_and_attribution() {
         format!("two words|it's|$HOME||{}\n", dir.display())
     );
 
-    let single = room
+    let single = group
         .watch_cmd("alpha")
         .args(["add", "pipe", "--", "echo a | cat"])
         .output()
         .unwrap();
     assert!(single.status.success());
-    let stored = room.watches("alpha");
+    let stored = group.watches("alpha");
     assert_eq!(stored[1]["command"], "echo a | cat");
 }
 
 #[cfg(unix)]
 #[test]
 fn replacing_a_watch_keeps_fingerprints_and_removing_it_forgets_them() {
-    let room = Room::new();
-    room.join("sentry");
-    let script = room.script(
+    let group = Group::new();
+    group.join("sentry");
+    let script = group.script(
         "probe.sh",
         "#!/bin/sh\nprintf 'fp-1\\tred\\nfp-2\\tblue\\n'\n",
     );
     let command = script.to_str().unwrap();
     let probe = format!("ci={command}");
-    room.set_ok("sentry", &["add", "ci", "--", command]);
-    let first = room.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
+    group.set_ok("sentry", &["add", "ci", "--", command]);
+    let first = group.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(first["items"].as_array().unwrap().len(), 2);
-    assert_eq!(room.watches("sentry")[0]["sent"], 2);
+    assert_eq!(group.watches("sentry")[0]["sent"], 2);
 
-    room.set_ok("sentry", &["pause", "ci"]);
-    let replaced = room.set_ok("sentry", &["add", "ci", "--every", "30", "--", "true"]);
+    group.set_ok("sentry", &["pause", "ci"]);
+    let replaced = group.set_ok("sentry", &["add", "ci", "--every", "30", "--", "true"]);
     assert_eq!(replaced["replaced"], true);
-    let watches = room.watches("sentry");
+    let watches = group.watches("sentry");
     assert_eq!(watches.len(), 1);
     assert_eq!(watches[0]["state"], "on");
     assert_eq!(watches[0]["every_seconds"], 30);
     assert_eq!(watches[0]["command"], "true");
     assert_eq!(watches[0]["sent"], 2);
-    let second = room.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let second = group.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(second["items"], serde_json::json!([]));
 
-    let removed = room.set_ok("sentry", &["remove", "ci"]);
+    let removed = group.set_ok("sentry", &["remove", "ci"]);
     assert_eq!(removed["forgotten"], 2);
-    assert!(room.watches("sentry").is_empty());
-    room.set_ok("sentry", &["add", "ci", "--", "true"]);
-    assert_eq!(room.watches("sentry")[0]["sent"], 0);
-    let third = room.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
+    assert!(group.watches("sentry").is_empty());
+    group.set_ok("sentry", &["add", "ci", "--", "true"]);
+    assert_eq!(group.watches("sentry")[0]["sent"], 0);
+    let third = group.watch_ok("sentry", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(third["items"].as_array().unwrap().len(), 2);
 }
 
 #[cfg(unix)]
 #[test]
 fn replacing_a_failed_watch_mails_the_new_failure_once() {
-    let room = Room::new();
-    room.join("alpha");
-    let first = room.script("first.sh", "#!/bin/sh\necho 'first failure' >&2\nexit 1\n");
-    let second = room.script(
+    let group = Group::new();
+    group.join("alpha");
+    let first = group.script("first.sh", "#!/bin/sh\necho 'first failure' >&2\nexit 1\n");
+    let second = group.script(
         "second.sh",
         "#!/bin/sh\necho 'second failure' >&2\nexit 2\n",
     );
-    room.set_ok(
+    group.set_ok(
         "alpha",
         &["add", "ci", "--every", "10", "--", first.to_str().unwrap()],
     );
-    let mut reader = room.start_reader("alpha");
+    let mut reader = group.start_reader("alpha");
     reader.until(Duration::from_secs(10), || {
-        (room.inbox("alpha")["messages"].as_array().unwrap().len() == 1).then_some(())
+        (group.inbox("alpha")["messages"].as_array().unwrap().len() == 1).then_some(())
     });
-    room.set_ok(
+    group.set_ok(
         "alpha",
         &["add", "ci", "--every", "10", "--", second.to_str().unwrap()],
     );
     reader.until(Duration::from_secs(10), || {
-        (room.inbox("alpha")["messages"].as_array().unwrap().len() == 2).then_some(())
+        (group.inbox("alpha")["messages"].as_array().unwrap().len() == 2).then_some(())
     });
-    let first_read = room.watches("alpha")[0]["last_read"].clone();
+    let first_read = group.watches("alpha")[0]["last_read"].clone();
     reader.until(Duration::from_secs(15), || {
-        (room.watches("alpha")[0]["last_read"] != first_read).then_some(())
+        (group.watches("alpha")[0]["last_read"] != first_read).then_some(())
     });
-    room.set_ok("alpha", &["stop"]);
+    group.set_ok("alpha", &["stop"]);
     assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
 
-    let inbox = room.inbox("alpha");
+    let inbox = group.inbox("alpha");
     let messages = inbox["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[0]["body"], "ci | read failed: first failure");
     assert_eq!(messages[1]["body"], "ci | read failed: second failure");
-    let row = room.sql_fixture(
+    let row = group.sql_fixture(
         "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute(sys.argv[2]).fetchone()[0])",
-        "SELECT error FROM watch_failure WHERE seat='alpha' AND probe='ci'",
+        "SELECT error FROM group_watch_failure WHERE seat='alpha' AND probe='ci'",
     );
     assert!(row.status.success(), "{row:?}");
     assert_eq!(String::from_utf8(row.stdout).unwrap(), "second failure\n");
 }
 
 #[test]
-fn list_in_an_empty_room_reports_no_reader_and_no_watches() {
-    let room = Room::new();
-    room.join("alpha");
-    let listing = room.set_ok("alpha", &["list", "--json"]);
+fn list_in_an_empty_group_reports_no_reader_and_no_watches() {
+    let group = Group::new();
+    group.join("alpha");
+    let listing = group.set_ok("alpha", &["list", "--json"]);
     assert_eq!(
         listing,
         serde_json::json!({
@@ -1170,33 +1161,34 @@ fn list_in_an_empty_room_reports_no_reader_and_no_watches() {
             "watches": []
         })
     );
-    let text = room.set_run("alpha", &["list"]);
+    let text = group.set_run("alpha", &["list"]);
     assert_eq!(String::from_utf8_lossy(&text.stdout), "reader: none\n");
     assert_eq!(
         String::from_utf8_lossy(&text.stderr),
-        "No watches in this room.\n"
+        "No watches in this group.\n"
     );
 }
 
 #[cfg(unix)]
 #[test]
 fn live_reader_picks_up_edits_and_honors_each_watch_schedule() {
-    let room = Room::new();
+    let group = Group::new();
     for seat in ["reader", "alpha", "beta"] {
-        room.join(seat);
+        group.join(seat);
     }
     let mut reader = SpawnedChild::spawn(
-        room.watch_cmd("reader")
+        group
+            .watch_cmd("reader")
             .env("TEST_PROBE_MARKER", "reader-env")
-            .env("TEST_CONTROL_PASSES", room.path().join("passes"))
+            .env("TEST_CONTROL_PASSES", group.path().join("passes"))
             .arg("run"),
     );
     let pid = reader.pid();
     reader.until(Duration::from_secs(5), || {
-        (room.listing("reader")["reader"]["active"]["pid"] == pid).then_some(())
+        (group.listing("reader")["reader"]["active"]["pid"] == pid).then_some(())
     });
-    let fast = room.path().join("fast");
-    let slow = room.path().join("slow");
+    let fast = group.path().join("fast");
+    let slow = group.path().join("slow");
     for path in [&fast, &slow] {
         std::fs::create_dir(path).unwrap();
         std::fs::write(
@@ -1208,7 +1200,7 @@ fn live_reader_picks_up_edits_and_honors_each_watch_schedule() {
     let probe = "read_label=$(cat input) || exit 1; date +%s >> reads; \
                  printf 'fp\\t%s %s\\n' \"$read_label\" \"$TEST_PROBE_MARKER\"";
     for (path, seat, interval) in [(&fast, "alpha", "10"), (&slow, "beta", "15")] {
-        let add = room
+        let add = group
             .watch_cmd("reader")
             .current_dir(path)
             .args([
@@ -1219,7 +1211,7 @@ fn live_reader_picks_up_edits_and_honors_each_watch_schedule() {
         assert!(add.status.success(), "{:?}", add.stderr);
     }
     reader.until(Duration::from_secs(20), || {
-        let listing = room.listing("reader");
+        let listing = group.listing("reader");
         assert_eq!(listing["reader"]["active"]["pid"], pid);
         listing["watches"]
             .as_array()
@@ -1229,11 +1221,11 @@ fn live_reader_picks_up_edits_and_honors_each_watch_schedule() {
             .then_some(())
     });
     assert_eq!(
-        room.inbox("alpha")["messages"][0]["body"],
+        group.inbox("alpha")["messages"][0]["body"],
         "test | fast reader-env"
     );
     assert_eq!(
-        room.inbox("beta")["messages"][0]["body"],
+        group.inbox("beta")["messages"][0]["body"],
         "test | slow reader-env"
     );
     let reads = |path: &Path| {
@@ -1250,12 +1242,12 @@ fn live_reader_picks_up_edits_and_honors_each_watch_schedule() {
     });
     assert!(fast_reads[1].saturating_sub(fast_reads[0]) >= 10);
     assert_eq!(reads(&slow).len(), 1);
-    room.set_ok("reader", &["pause", "test", "--to", "alpha"]);
-    room.set_ok("reader", &["remove", "test", "--to", "beta"]);
+    group.set_ok("reader", &["pause", "test", "--to", "alpha"]);
+    group.set_ok("reader", &["remove", "test", "--to", "beta"]);
     let fast_count = reads(&fast).len();
 
     // Observe two control passes without starting a competing list process every 100 ms.
-    room.set_ok(
+    group.set_ok(
         "reader",
         &[
             "add",
@@ -1266,16 +1258,19 @@ fn live_reader_picks_up_edits_and_honors_each_watch_schedule() {
             r#"printf x >> "$TEST_CONTROL_PASSES""#,
         ],
     );
-    let passes = room.path().join("passes");
+    let passes = group.path().join("passes");
     reader.until(Duration::from_secs(30), || {
         (std::fs::metadata(&passes).ok()?.len() >= 2).then_some(())
     });
     assert_eq!(reads(&fast).len(), fast_count);
     assert_eq!(reads(&slow).len(), 1);
-    assert_eq!(room.inbox("alpha")["messages"].as_array().unwrap().len(), 1);
-    room.set_ok("reader", &["stop"]);
+    assert_eq!(
+        group.inbox("alpha")["messages"].as_array().unwrap().len(),
+        1
+    );
+    group.set_ok("reader", &["stop"]);
     assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
-    let post_stop = room.listing("reader");
+    let post_stop = group.listing("reader");
     assert_eq!(post_stop["reader"]["state"], "stopped");
     assert!(post_stop["reader"]["active"].is_null());
     assert_eq!(post_stop["reader"]["standbys"], serde_json::json!([]));
@@ -1284,28 +1279,28 @@ fn live_reader_picks_up_edits_and_honors_each_watch_schedule() {
 #[cfg(unix)]
 #[test]
 fn standby_takes_over_after_kill_and_stop_exits_all_invocations() {
-    let room = Room::new();
+    let group = Group::new();
     for seat in ["alpha", "beta", "recipient"] {
-        room.join(seat);
+        group.join(seat);
     }
     let probe = concat!(
         "printf 'same\\tfirst item\\n'\n",
         "if [ -f new-item ]; then printf 'new\\tsecond item\\n'; fi",
     );
-    let add = room
+    let add = group
         .watch_cmd("recipient")
-        .current_dir(room.path())
+        .current_dir(group.path())
         .args(["add", "ci", "--every", "10", "--", probe])
         .output()
         .unwrap();
     assert!(add.status.success(), "{:?}", add.stderr);
-    room.set_ok("recipient", &["add", "control", "--", "true"]);
-    let mut alpha = room.start_reader("alpha");
-    let beta = room.start_reader("beta");
+    group.set_ok("recipient", &["add", "control", "--", "true"]);
+    let mut alpha = group.start_reader("alpha");
+    let beta = group.start_reader("beta");
     let alpha_pid = alpha.pid();
     let beta_pid = beta.pid();
     let elected = alpha.until(Duration::from_secs(8), || {
-        let listing = room.listing("recipient");
+        let listing = group.listing("recipient");
         let status = &listing["reader"];
         (status["active"].is_object() && status["standbys"][0].is_object()).then(|| status.clone())
     });
@@ -1319,70 +1314,70 @@ fn standby_takes_over_after_kill_and_stop_exits_all_invocations() {
     assert_eq!(elected["standbys"].as_array().unwrap().len(), 1);
     assert_eq!(elected["standbys"][0]["pid"], standby.pid());
     let standby_seat = elected["standbys"][0]["seat"].as_str().unwrap();
-    let table = room.set_run("recipient", &["list"]);
+    let table = group.set_run("recipient", &["list"]);
     let header = String::from_utf8_lossy(&table.stdout);
     assert!(header.starts_with(&format!("reader: {seat}, pid {}", holder.pid())));
     assert!(header.contains(&format!("; standby: {standby_seat}, pid {}", standby.pid())));
     let control_read = holder.until(Duration::from_secs(5), || {
-        let inbox = room.inbox("recipient");
+        let inbox = group.inbox("recipient");
         let messages = inbox["messages"].as_array().unwrap();
         assert!(messages.len() <= 1);
         let first = messages.first()?;
         assert_eq!(first["sender"], seat);
-        let read = room.watches("recipient")[1]["last_read"].clone();
+        let read = group.watches("recipient")[1]["last_read"].clone();
         read.is_string().then_some(read)
     });
 
     holder.kill().unwrap();
     assert!(!holder.wait_within(Duration::from_secs(5)).status.success());
-    std::fs::write(room.path().join("new-item"), "").unwrap();
+    std::fs::write(group.path().join("new-item"), "").unwrap();
     let standby_pid = standby.pid();
     standby.until(Duration::from_secs(60), || {
-        let listing = room.listing("recipient");
+        let listing = group.listing("recipient");
         let status = &listing["reader"];
         (status["active"]["pid"] == standby_pid
             && status["standbys"].as_array().unwrap().is_empty()
             && listing["watches"][0]["sent"] == 2)
             .then_some(())
     });
-    assert_eq!(room.watches("recipient")[1]["last_read"], control_read);
-    let inbox = room.inbox("recipient");
+    assert_eq!(group.watches("recipient")[1]["last_read"], control_read);
+    let inbox = group.inbox("recipient");
     let messages = inbox["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[1]["sender"], standby_seat);
     assert_eq!(messages[1]["body"], "ci | second item");
 
-    let replacement = room.start_reader(seat);
+    let replacement = group.start_reader(seat);
     let replacement_pid = replacement.pid();
     standby.until(Duration::from_secs(5), || {
-        let listing = room.listing("recipient");
+        let listing = group.listing("recipient");
         (listing["reader"]["standbys"][0]["pid"] == replacement_pid).then_some(())
     });
-    room.set_ok("recipient", &["stop"]);
+    group.set_ok("recipient", &["stop"]);
     assert_reader_exited_cleanly(standby.wait_within(Duration::from_secs(5)));
     assert_reader_exited_cleanly(replacement.wait_within(Duration::from_secs(5)));
-    let listing = room.listing("recipient");
+    let listing = group.listing("recipient");
     assert_eq!(listing["reader"]["state"], "stopped");
     assert!(listing["reader"]["active"].is_null());
     assert!(listing["reader"]["since"].is_string());
     assert_eq!(listing["reader"]["standbys"], serde_json::json!([]));
-    let table = room.set_run("recipient", &["list"]);
+    let table = group.set_run("recipient", &["list"]);
     assert!(String::from_utf8_lossy(&table.stdout).starts_with("reader: stopped since "));
 
-    let mut restarted = room.start_reader(seat);
+    let mut restarted = group.start_reader(seat);
     let restarted_pid = restarted.pid();
     restarted.until(Duration::from_secs(5), || {
-        let listing = room.listing("recipient");
+        let listing = group.listing("recipient");
         (listing["reader"]["active"]["pid"] == restarted_pid).then_some(())
     });
-    room.set_ok("recipient", &["stop"]);
+    group.set_ok("recipient", &["stop"]);
     assert_reader_exited_cleanly(restarted.wait_within(Duration::from_secs(5)));
 }
 
 /// Run `check` on a command that must fail: exit 1, nothing on stdout, and the error document.
 #[cfg(unix)]
-fn check_error(room: &Room, seat: &str, command: &str) -> Value {
-    let out = room.set_run(seat, &["check", "--", command]);
+fn check_error(group: &Group, seat: &str, command: &str) -> Value {
+    let out = group.set_run(seat, &["check", "--", command]);
     assert_eq!(out.status.code(), Some(1), "{command}");
     assert!(out.stdout.is_empty());
     serde_json::from_slice(&out.stderr).unwrap()
@@ -1391,11 +1386,11 @@ fn check_error(room: &Room, seat: &str, command: &str) -> Value {
 #[cfg(unix)]
 #[test]
 fn check_prints_parsed_items_and_the_first_real_read_sends_them_once() {
-    let room = Room::new();
-    room.join("sentry");
-    room.join("captain");
-    let runs = room.path().join("runs");
-    let script = room.script(
+    let group = Group::new();
+    group.join("sentry");
+    group.join("captain");
+    let runs = group.path().join("runs");
+    let script = group.script(
         "probe.sh",
         &format!(
             "#!/bin/sh\necho run >> '{}'\n{}",
@@ -1408,7 +1403,7 @@ fn check_prints_parsed_items_and_the_first_real_read_sends_them_once() {
     );
     let command = script.to_str().unwrap();
 
-    let checked = room.set_ok("sentry", &["check", "--", command]);
+    let checked = group.set_ok("sentry", &["check", "--", command]);
     assert_eq!(
         checked,
         serde_json::json!({"items": [
@@ -1417,15 +1412,15 @@ fn check_prints_parsed_items_and_the_first_real_read_sends_them_once() {
         ]})
     );
     assert_eq!(std::fs::read_to_string(&runs).unwrap(), "run\n");
-    // A dry run leaves the room as it was: no watch, no reader lease and no mail.
-    assert_eq!(room.listing("sentry")["watches"], serde_json::json!([]));
-    assert_eq!(room.listing("sentry")["reader"]["state"], "none");
-    assert_eq!(room.inbox("captain")["messages"], serde_json::json!([]));
+    // A dry run leaves the group as it was: no watch, no reader lease and no mail.
+    assert_eq!(group.listing("sentry")["watches"], serde_json::json!([]));
+    assert_eq!(group.listing("sentry")["reader"]["state"], "none");
+    assert_eq!(group.inbox("captain")["messages"], serde_json::json!([]));
 
-    room.set_ok("captain", &["add", "ci", "--every", "10", "--", command]);
-    let mut reader = room.start_reader("sentry");
+    group.set_ok("captain", &["add", "ci", "--every", "10", "--", command]);
+    let mut reader = group.start_reader("sentry");
     let inbox = reader.until(Duration::from_secs(10), || {
-        let inbox = room.inbox("captain");
+        let inbox = group.inbox("captain");
         (inbox["messages"].as_array().unwrap().len() == 1).then_some(inbox)
     });
     assert_eq!(
@@ -1434,30 +1429,30 @@ fn check_prints_parsed_items_and_the_first_real_read_sends_them_once() {
     );
 
     // The reader makes a second pass once the interval has passed. It mails nothing new.
-    let first_read = room.watches("captain")[0]["last_read"].clone();
+    let first_read = group.watches("captain")[0]["last_read"].clone();
     reader.until(Duration::from_secs(15), || {
-        (room.watches("captain")[0]["last_read"] != first_read).then_some(())
+        (group.watches("captain")[0]["last_read"] != first_read).then_some(())
     });
     assert_eq!(
-        room.inbox("captain")["messages"].as_array().unwrap().len(),
+        group.inbox("captain")["messages"].as_array().unwrap().len(),
         1
     );
-    let watches = room.watches("captain");
+    let watches = group.watches("captain");
     assert_eq!(watches[0]["sent"], 2);
     assert_eq!(watches[0]["last_result"], "ok, 2 items");
 
-    room.set_ok("captain", &["stop"]);
+    group.set_ok("captain", &["stop"]);
     assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
 }
 
 #[cfg(unix)]
 #[test]
 fn check_reports_an_empty_result_as_success() {
-    let room = Room::new();
-    room.join("sentry");
-    let script = room.script("quiet.sh", "#!/bin/sh\nexit 0\n");
+    let group = Group::new();
+    group.join("sentry");
+    let script = group.script("quiet.sh", "#!/bin/sh\nexit 0\n");
 
-    let out = room.set_run("sentry", &["check", "--", script.to_str().unwrap()]);
+    let out = group.set_run("sentry", &["check", "--", script.to_str().unwrap()]);
     assert!(out.status.success(), "{:?}", out.stderr);
     assert_eq!(
         serde_json::from_slice::<Value>(&out.stdout).unwrap(),
@@ -1472,26 +1467,26 @@ fn check_reports_an_empty_result_as_success() {
 #[cfg(unix)]
 #[test]
 fn check_points_at_the_line_that_breaks_the_contract() {
-    let room = Room::new();
-    room.join("sentry");
-    let no_tab = room.script(
+    let group = Group::new();
+    group.join("sentry");
+    let no_tab = group.script(
         "no-tab.sh",
         "#!/bin/sh\nprintf 'fp-1\\tfine\\nbare text\\n'\n",
     );
-    let no_fingerprint = room.script(
+    let no_fingerprint = group.script(
         "no-fingerprint.sh",
         "#!/bin/sh\nprintf 'fp-1\\tfine\\n\\tno fingerprint\\n'\n",
     );
 
     assert_eq!(
-        check_error(&room, "sentry", no_tab.to_str().unwrap()),
+        check_error(&group, "sentry", no_tab.to_str().unwrap()),
         serde_json::json!({
             "code": "probe_contract",
             "error": "probe output breaks the contract: line 2: expected <fingerprint><TAB><text>",
         })
     );
     assert_eq!(
-        check_error(&room, "sentry", no_fingerprint.to_str().unwrap()),
+        check_error(&group, "sentry", no_fingerprint.to_str().unwrap()),
         serde_json::json!({
             "code": "probe_contract",
             "error": concat!(
@@ -1505,15 +1500,15 @@ fn check_points_at_the_line_that_breaks_the_contract() {
 #[cfg(unix)]
 #[test]
 fn check_reports_a_failed_run_with_its_first_diagnostic_line() {
-    let room = Room::new();
-    room.join("sentry");
-    let script = room.script(
+    let group = Group::new();
+    group.join("sentry");
+    let script = group.script(
         "broken.sh",
         "#!/bin/sh\necho 'upstream unavailable' >&2\nexit 3\n",
     );
 
     assert_eq!(
-        check_error(&room, "sentry", script.to_str().unwrap()),
+        check_error(&group, "sentry", script.to_str().unwrap()),
         serde_json::json!({"code": "probe_failed", "error": "upstream unavailable"})
     );
 }
@@ -1521,12 +1516,12 @@ fn check_reports_a_failed_run_with_its_first_diagnostic_line() {
 #[cfg(unix)]
 #[test]
 fn check_reports_a_run_past_the_reader_limit() {
-    let room = Room::new();
-    room.join("sentry");
-    let script = room.script("stuck.sh", "#!/bin/sh\nsleep 300\n");
+    let group = Group::new();
+    group.join("sentry");
+    let script = group.script("stuck.sh", "#!/bin/sh\nsleep 300\n");
 
     let started = Instant::now();
-    let error = check_error(&room, "sentry", script.to_str().unwrap());
+    let error = check_error(&group, "sentry", script.to_str().unwrap());
     assert!(
         started.elapsed() >= Duration::from_secs(59),
         "run ended too early: {:?}",
@@ -1541,13 +1536,13 @@ fn check_reports_a_run_past_the_reader_limit() {
 #[cfg(unix)]
 #[test]
 fn check_runs_the_command_from_the_callers_directory() {
-    let room = Room::new();
-    room.join("sentry");
-    let dir = room.path().join("work");
+    let group = Group::new();
+    group.join("sentry");
+    let dir = group.path().join("work");
     std::fs::create_dir(&dir).unwrap();
     std::fs::write(dir.join("input"), "from-work").unwrap();
 
-    let out = room
+    let out = group
         .watch_cmd("sentry")
         .current_dir(&dir)
         .args(["check", "--", "printf 'fp\\t%s\\n' \"$(cat input)\""])
@@ -1562,10 +1557,10 @@ fn check_runs_the_command_from_the_callers_directory() {
 
 #[test]
 fn check_requires_a_command_after_double_dash() {
-    let room = Room::new();
-    room.join("sentry");
+    let group = Group::new();
+    group.join("sentry");
 
-    let out = room.set_run("sentry", &["check"]);
+    let out = group.set_run("sentry", &["check"]);
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
 }
@@ -1573,23 +1568,23 @@ fn check_requires_a_command_after_double_dash() {
 #[cfg(unix)]
 #[test]
 fn check_refuses_a_seat_that_has_not_joined() {
-    let room = Room::new();
-    room.join("sentry");
-    let script = room.script("probe.sh", "#!/bin/sh\nprintf 'fp\\tfine\\n'\n");
+    let group = Group::new();
+    group.join("sentry");
+    let script = group.script("probe.sh", "#!/bin/sh\nprintf 'fp\\tfine\\n'\n");
 
     assert_eq!(
-        check_error(&room, "stranger", script.to_str().unwrap()),
+        check_error(&group, "stranger", script.to_str().unwrap()),
         serde_json::json!({
             "code": "unknown_seat",
-            "error": "seat has not joined this room; run `formation mail join` first",
+            "error": "seat is not an active seat in this group; run `formation mail join` first",
         })
     );
 }
 
 /// Build a probe script that steps through `actions` on successive invocations, repeating the last.
 #[cfg(unix)]
-fn sequence_script(room: &Room, name: &str, actions: &[&str]) -> (PathBuf, PathBuf) {
-    let count_file = room.path().join(format!("{name}.count"));
+fn sequence_script(group: &Group, name: &str, actions: &[&str]) -> (PathBuf, PathBuf) {
+    let count_file = group.path().join(format!("{name}.count"));
     let mut cases = String::new();
     for (index, action) in actions.iter().enumerate() {
         let step = index + 1;
@@ -1615,7 +1610,7 @@ fn sequence_script(room: &Room, name: &str, actions: &[&str]) -> (PathBuf, PathB
         count = count_file.display(),
         cases = cases,
     );
-    let script = room.script(&format!("{name}.sh"), &body);
+    let script = group.script(&format!("{name}.sh"), &body);
     (script, count_file)
 }
 
@@ -1630,11 +1625,11 @@ fn call_count(path: &Path) -> usize {
 #[cfg(unix)]
 #[test]
 fn wait_forgets_after_two_clean_omissions_and_ignores_interleaved_failures() {
-    let room = Room::new();
-    room.join("alpha");
-    room.join("beta");
-    let mode_file = room.path().join("mode");
-    let script = room.script(
+    let group = Group::new();
+    group.join("alpha");
+    group.join("beta");
+    let mode_file = group.path().join("mode");
+    let script = group.script(
         "state.sh",
         &format!(
             concat!(
@@ -1659,57 +1654,57 @@ fn wait_forgets_after_two_clean_omissions_and_ignores_interleaved_failures() {
         ("beta", probe.as_str()),
         ("alpha", other_probe.as_str()),
     ] {
-        let out = room.watch_ok(seat, &["wait", "--probe", spec, "--timeout", "0"]);
+        let out = group.watch_ok(seat, &["wait", "--probe", spec, "--timeout", "0"]);
         assert_eq!(out["items"].as_array().unwrap().len(), 1);
     }
 
     // Single omission followed by return stays quiet and resets the absence streak.
     std::fs::write(&mode_file, "absent").unwrap();
-    let miss_one = room.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let miss_one = group.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(miss_one["expired"], true);
     std::fs::write(&mode_file, "present").unwrap();
-    let returned_early = room.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let returned_early = group.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(returned_early["expired"], true);
     assert_eq!(returned_early["items"], serde_json::json!([]));
 
     // Interleaved failures after one omission never advance the threshold to two.
     std::fs::write(&mode_file, "absent").unwrap();
-    room.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
+    group.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
     std::fs::write(&mode_file, "fail").unwrap();
-    let first_fail = room.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let first_fail = group.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(
         first_fail["failed"],
         serde_json::json!([{"probe": "ci", "error": "probe offline"}])
     );
-    let second_fail = room.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let second_fail = group.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(second_fail["expired"], true);
     assert_eq!(second_fail["failed"], serde_json::json!([]));
     std::fs::write(&mode_file, "present").unwrap();
-    let still_remembered = room.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let still_remembered = group.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(still_remembered["expired"], true);
     assert_eq!(still_remembered["items"], serde_json::json!([]));
 
     // Two consecutive successful omissions (with a failure between) forget alpha/ci only.
     std::fs::write(&mode_file, "absent").unwrap();
-    room.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
+    group.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
     std::fs::write(&mode_file, "fail").unwrap();
-    let mid_fail = room.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let mid_fail = group.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(mid_fail["failed"].as_array().unwrap().len(), 1);
     std::fs::write(&mode_file, "absent").unwrap();
-    let forgotten = room.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let forgotten = group.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(forgotten["expired"], true);
 
     std::fs::write(&mode_file, "present").unwrap();
-    let renotified = room.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let renotified = group.watch_ok("alpha", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(renotified["expired"], false);
     assert_eq!(renotified["items"].as_array().unwrap().len(), 1);
     assert_eq!(renotified["items"][0]["fingerprint"], "fp-1");
 
     // Same watch name for beta and other watch name for alpha remain untouched.
-    let beta = room.watch_ok("beta", &["wait", "--probe", &probe, "--timeout", "0"]);
+    let beta = group.watch_ok("beta", &["wait", "--probe", &probe, "--timeout", "0"]);
     assert_eq!(beta["expired"], true);
     assert_eq!(beta["items"], serde_json::json!([]));
-    let other = room.watch_ok(
+    let other = group.watch_ok(
         "alpha",
         &["wait", "--probe", &other_probe, "--timeout", "0"],
     );
@@ -1720,13 +1715,13 @@ fn wait_forgets_after_two_clean_omissions_and_ignores_interleaved_failures() {
 #[cfg(unix)]
 #[test]
 fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
-    let room = Room::new();
+    let group = Group::new();
     for seat in ["sentry", "alpha", "beta"] {
-        room.join(seat);
+        group.join(seat);
     }
 
     let (cycle_alpha, cycle_alpha_count) = sequence_script(
-        &room,
+        &group,
         "cycle-alpha",
         &[
             "printf 'fp-1\\talpha alert\\n'",
@@ -1736,9 +1731,9 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
         ],
     );
     let (cycle_beta, cycle_beta_count) =
-        sequence_script(&room, "cycle-beta", &["printf 'fp-1\\tbeta alert\\n'"]);
+        sequence_script(&group, "cycle-beta", &["printf 'fp-1\\tbeta alert\\n'"]);
     let (flicker, flicker_count) = sequence_script(
-        &room,
+        &group,
         "flicker",
         &[
             "printf 'fp-f\\tflicker alert\\n'",
@@ -1749,7 +1744,7 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
         ],
     );
     let (flaky, flaky_count) = sequence_script(
-        &room,
+        &group,
         "flaky",
         &[
             "printf 'fp-k\\tflaky alert\\n'",
@@ -1760,7 +1755,7 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
         ],
     );
     let (fail_gap, fail_gap_count) = sequence_script(
-        &room,
+        &group,
         "fail-gap",
         &[
             "printf 'fp-g\\tgap alert\\n'",
@@ -1771,7 +1766,7 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
         ],
     );
 
-    room.set_ok(
+    group.set_ok(
         "alpha",
         &[
             "add",
@@ -1782,7 +1777,7 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
             cycle_alpha.to_str().unwrap(),
         ],
     );
-    room.set_ok(
+    group.set_ok(
         "beta",
         &[
             "add",
@@ -1793,7 +1788,7 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
             cycle_beta.to_str().unwrap(),
         ],
     );
-    room.set_ok(
+    group.set_ok(
         "alpha",
         &[
             "add",
@@ -1804,7 +1799,7 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
             flicker.to_str().unwrap(),
         ],
     );
-    room.set_ok(
+    group.set_ok(
         "alpha",
         &[
             "add",
@@ -1815,7 +1810,7 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
             flaky.to_str().unwrap(),
         ],
     );
-    room.set_ok(
+    group.set_ok(
         "beta",
         &[
             "add",
@@ -1827,7 +1822,7 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
         ],
     );
 
-    let mut reader = room.start_reader("sentry");
+    let mut reader = group.start_reader("sentry");
     reader.until(Duration::from_secs(55), || {
         let ready = call_count(&cycle_alpha_count) >= 4
             && call_count(&cycle_beta_count) >= 4
@@ -1837,13 +1832,13 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
         if !ready {
             return None;
         }
-        let alpha_bodies: Vec<String> = room.inbox("alpha")["messages"]
+        let alpha_bodies: Vec<String> = group.inbox("alpha")["messages"]
             .as_array()
             .unwrap()
             .iter()
             .map(|msg| msg["body"].as_str().unwrap().to_owned())
             .collect();
-        let beta_bodies: Vec<String> = room.inbox("beta")["messages"]
+        let beta_bodies: Vec<String> = group.inbox("beta")["messages"]
             .as_array()
             .unwrap()
             .iter()
@@ -1865,10 +1860,10 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
         (alpha_done && beta_done).then_some(())
     });
 
-    room.set_ok("sentry", &["stop"]);
+    group.set_ok("sentry", &["stop"]);
     assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
 
-    let alpha_bodies: Vec<String> = room.inbox("alpha")["messages"]
+    let alpha_bodies: Vec<String> = group.inbox("alpha")["messages"]
         .as_array()
         .unwrap()
         .iter()
@@ -1907,7 +1902,7 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
         "alpha/flaky failure should mail once: {alpha_bodies:?}"
     );
 
-    let beta_bodies: Vec<String> = room.inbox("beta")["messages"]
+    let beta_bodies: Vec<String> = group.inbox("beta")["messages"]
         .as_array()
         .unwrap()
         .iter()
@@ -1942,12 +1937,12 @@ fn reader_mails_returning_conditions_after_two_omissions_scoped_by_watch() {
 #[cfg(unix)]
 #[test]
 fn returning_condition_reuses_persisted_absence_across_reader_takeover() {
-    let room = Room::new();
+    let group = Group::new();
     for seat in ["alpha", "beta", "recipient"] {
-        room.join(seat);
+        group.join(seat);
     }
     let (script, count_file) = sequence_script(
-        &room,
+        &group,
         "takeover",
         &[
             "printf 'fp-1\\ttakeover alert\\n'",
@@ -1956,16 +1951,16 @@ fn returning_condition_reuses_persisted_absence_across_reader_takeover() {
             "printf 'fp-1\\ttakeover alert\\n'",
         ],
     );
-    room.set_ok(
+    group.set_ok(
         "recipient",
         &["add", "ci", "--every", "10", "--", script.to_str().unwrap()],
     );
 
-    let mut first = room.start_reader("alpha");
-    let second = room.start_reader("beta");
+    let mut first = group.start_reader("alpha");
+    let second = group.start_reader("beta");
     let first_pid = first.pid();
     let elected = first.until(Duration::from_secs(8), || {
-        let status = room.listing("recipient")["reader"].clone();
+        let status = group.listing("recipient")["reader"].clone();
         (status["active"].is_object() && status["standbys"][0].is_object()).then_some(status)
     });
     let (first_seat, mut holder, standby_seat, mut standby) =
@@ -1977,12 +1972,12 @@ fn returning_condition_reuses_persisted_absence_across_reader_takeover() {
 
     // Wait for pass 1 (present -> mailed) and pass 2 (first clean omission -> persisted).
     holder.until(Duration::from_secs(20), || {
-        let watches = room.watches("recipient");
+        let watches = group.watches("recipient");
         (call_count(&count_file) >= 2 && watches[0]["last_result"] == "ok, 0 items").then_some(())
     });
-    assert_eq!(room.watches("recipient")[0]["sent"], 1);
+    assert_eq!(group.watches("recipient")[0]["sent"], 1);
     assert_eq!(
-        room.inbox("recipient")["messages"]
+        group.inbox("recipient")["messages"]
             .as_array()
             .unwrap()
             .len(),
@@ -1994,18 +1989,18 @@ fn returning_condition_reuses_persisted_absence_across_reader_takeover() {
     assert_reader_exited_cleanly(holder.wait_within(Duration::from_secs(5)));
     let standby_pid = standby.pid();
     standby.until(Duration::from_secs(5), || {
-        (room.listing("recipient")["reader"]["active"]["pid"] == standby_pid).then_some(())
+        (group.listing("recipient")["reader"]["active"]["pid"] == standby_pid).then_some(())
     });
 
     // Pass 3 (second clean omission) forgets fp-1; pass 4 (present) mails it again via standby.
     standby.until(Duration::from_secs(28), || {
-        let inbox = room.inbox("recipient");
+        let inbox = group.inbox("recipient");
         (inbox["messages"].as_array().unwrap().len() == 2).then_some(())
     });
-    room.set_ok("recipient", &["stop"]);
+    group.set_ok("recipient", &["stop"]);
     assert_reader_exited_cleanly(standby.wait_within(Duration::from_secs(5)));
 
-    let inbox = room.inbox("recipient");
+    let inbox = group.inbox("recipient");
     let messages = inbox["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[0]["sender"], first_seat);
@@ -2022,9 +2017,9 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
     /// Which half of the stop race the second probe pass exercises.
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Mode {
-        /// The probe stops the room, then must observe its own cancellation.
+        /// The probe stops the group, then must observe its own cancellation.
         CancelInFlight,
-        /// The probe finishes first; the room is stopped from the reader's own thread after the
+        /// The probe finishes first; the group is stopped from the reader's own thread after the
         /// completed result is available but before the transactional commit, so the commit must
         /// be refused by the lease fence rather than by the reader's earlier lease check.
         LateResult,
@@ -2065,7 +2060,7 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
     }
 
     impl SecondPassStop {
-        fn stop_room(&self) {
+        fn stop_group(&self) {
             set::exec(&self.env, set::Command::Stop, |result| {
                 result.unwrap();
             });
@@ -2086,7 +2081,7 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
             }
             match self.mode {
                 Mode::CancelInFlight => {
-                    self.stop_room();
+                    self.stop_group();
                     // Production turns a probe panic into a failed probe, so record the timeout
                     // for the test body instead of asserting here.
                     let deadline = Instant::now() + Duration::from_secs(5);
@@ -2141,7 +2136,7 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
                 if self.worker_exited.load(Ordering::SeqCst) {
                     let poll = self.calls_after_done.fetch_add(1, Ordering::SeqCst) + 1;
                     if poll == 2 && !self.stopped_after_result.swap(true, Ordering::SeqCst) {
-                        self.stop_room();
+                        self.stop_group();
                     }
                 }
             }
@@ -2150,13 +2145,12 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
     }
 
     for mode in [Mode::CancelInFlight, Mode::LateResult] {
-        let room = Room::new();
-        room.join("reader");
-        room.set_ok("reader", &["add", "control", "--every", "10", "--", "true"]);
-        let env = formation_core::Env::default().with_mail_options(
-            Some(room.path().to_string_lossy().into_owned()),
-            Some("reader".to_owned()),
-        );
+        let group = Group::new();
+        group.join("reader");
+        group.set_ok("reader", &["add", "control", "--every", "10", "--", "true"]);
+        let env = formation_core::Env::default()
+            .with_home(group.home())
+            .with_mail_options(Some("trial".to_owned()), Some("reader".to_owned()));
         // Backdate the first pass once it completes so the second pass runs immediately without
         // waiting 10 seconds, then trigger `watch stop` on the second pass.
         let runner = SecondPassStop {
@@ -2177,15 +2171,15 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
             let backdate = scope.spawn(|| {
                 let deadline = Instant::now() + Duration::from_secs(5);
                 while Instant::now() < deadline {
-                    if !room.watches("reader")[0]["last_read"].is_null() {
-                        let out = room.sql_fixture(
+                    if !group.watches("reader")[0]["last_read"].is_null() {
+                        let out = group.sql_fixture(
                             "import sqlite3 as s,sys; c=s.connect(sys.argv[1]); \
                              c.execute(sys.argv[2]); c.commit()",
-                            "UPDATE watch_set SET last_read = last_read - 20 \
+                            "UPDATE group_watch_set SET last_read = last_read - 20 \
                              WHERE last_read IS NOT NULL",
                         );
                         assert!(out.status.success(), "{out:?}");
-                        return room.watches("reader")[0]["last_read"].clone();
+                        return group.watches("reader")[0]["last_read"].clone();
                     }
                     std::thread::sleep(Duration::from_millis(20));
                 }
@@ -2229,12 +2223,12 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
                 );
                 assert!(
                     runner.stopped_after_result.load(Ordering::SeqCst),
-                    "the room was never stopped after the late result was published"
+                    "the group was never stopped after the late result was published"
                 );
                 assert!(!runner.saw_cancelled.load(Ordering::SeqCst));
             }
         }
-        let listing = room.listing("reader");
+        let listing = group.listing("reader");
         assert_eq!(listing["reader"]["state"], "stopped", "{mode:?}");
         assert!(listing["reader"]["active"].is_null(), "{mode:?}");
         assert_eq!(
@@ -2243,13 +2237,13 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
             "{mode:?}"
         );
         // The first pass committed; the revoked second pass wrote neither probe state nor mail.
-        let watches = room.watches("reader");
+        let watches = group.watches("reader");
         assert!(!backdated_read.is_null(), "first pass never committed");
         assert_eq!(watches[0]["last_read"], backdated_read, "{mode:?}");
         assert_eq!(watches[0]["last_result"], "ok, 0 items", "{mode:?}");
         assert_eq!(watches[0]["sent"], 0, "{mode:?}");
         assert_eq!(
-            room.inbox("reader")["messages"],
+            group.inbox("reader")["messages"],
             serde_json::json!([]),
             "{mode:?}"
         );
@@ -2287,20 +2281,20 @@ fn skill_watch_snippet_passes_values_to_the_probe_unchanged() {
     ];
     let doc = "watches.md";
     for (selector, repo, branch) in cards {
-        let room = Room::new();
-        room.join("captain");
-        std::fs::create_dir_all(room.path().join("skill/scripts")).unwrap();
-        std::fs::create_dir_all(room.path().join("bin")).unwrap();
+        let group = Group::new();
+        group.join("captain");
+        std::fs::create_dir_all(group.path().join("skill/scripts")).unwrap();
+        std::fs::create_dir_all(group.path().join("bin")).unwrap();
         for name in ["attention-read.sh", "ci-read.sh"] {
-            room.script(
+            group.script(
                 &format!("skill/scripts/{name}"),
                 "#!/bin/sh\nprintf 'fp\\t'\nprintf '%s|' \"$@\"\nprintf '\\n'\n",
             );
         }
-        // The snippet's `formation`, as the captain in this room.
-        let bin = room.script(
+        // The snippet's `formation`, as the captain in this group.
+        let bin = group.script(
             "bin/formation",
-            "#!/bin/sh\n[ \"$1 $2\" = '--cli-version 2' ] || exit 64\nshift 2\nsub=$1 verb=$2\nshift 2\nexec \"$FORMATION_BIN\" \"$sub\" \"$verb\" --room \"$ROOM\" --as captain \"$@\"\n",
+            "#!/bin/sh\nsub=$1 verb=$2\nshift 2\nexec \"$FORMATION_BIN\" \"$sub\" \"$verb\" --group trial --as captain \"$@\"\n",
         );
         let text = std::fs::read_to_string(format!(
             "{}/../../plugin/skills/formation/references/{doc}",
@@ -2311,9 +2305,9 @@ fn skill_watch_snippet_passes_values_to_the_probe_unchanged() {
             .replace("<selector>", selector)
             .replace("<repo>", repo)
             .replace("<base>", branch)
-            .replace("formation --cli-version 2 watch run\n", "");
+            .replace("formation watch run\n", "");
 
-        let mut shell = room.0.command("sh");
+        let mut shell = group.0.command("sh");
         shell
             .args(["-c", &snippet])
             .env(
@@ -2321,9 +2315,9 @@ fn skill_watch_snippet_passes_values_to_the_probe_unchanged() {
                 format!("{}:/usr/bin:/bin", bin.parent().unwrap().display()),
             )
             .env("HOME", "/fixture")
-            .env("formation_skill", room.path().join("skill"))
+            .env("formation_skill", group.path().join("skill"))
             .env("FORMATION_BIN", env!("CARGO_BIN_EXE_formation"))
-            .env("ROOM", room.path());
+            .env("FORMATION_HOME", group.home());
         let out = SpawnedChild::spawn(&mut shell).wait_within(Duration::from_secs(30));
         assert!(
             out.status.success() && out.stderr.is_empty(),
@@ -2331,7 +2325,7 @@ fn skill_watch_snippet_passes_values_to_the_probe_unchanged() {
             String::from_utf8_lossy(&out.stderr)
         );
 
-        let watches = room.watches("captain");
+        let watches = group.watches("captain");
         for (name, expected) in [
             ("attention", format!("{selector}|")),
             ("ci", format!("{repo}|{branch}|")),
@@ -2340,7 +2334,7 @@ fn skill_watch_snippet_passes_values_to_the_probe_unchanged() {
                 .iter()
                 .find(|watch| watch["name"] == name)
                 .unwrap_or_else(|| panic!("{doc}: no {name} watch in {watches:?}"));
-            let checked = room.set_ok(
+            let checked = group.set_ok(
                 "captain",
                 &["check", "--", watch["command"].as_str().unwrap()],
             );
@@ -2365,32 +2359,32 @@ fn reader_survives_transient_store_io_error_and_resumes_delivering() {
         }
     }
 
-    let room = Room::new();
-    room.join("sentry");
-    room.join("captain");
-    let recovered = room.path().join("recovered");
-    let script = room.script(
+    let group = Group::new();
+    group.join("sentry");
+    group.join("captain");
+    let recovered = group.path().join("recovered");
+    let script = group.script(
         "after-recovery.sh",
         &format!(
             "#!/bin/sh\nif [ -f '{}' ]; then printf 'fp-1\\tafter recovery\\n'; fi\n",
             recovered.display()
         ),
     );
-    room.set_ok(
+    group.set_ok(
         "captain",
         &["add", "ci", "--every", "10", "--", script.to_str().unwrap()],
     );
 
-    let err_log = room.path().join("reader.err");
+    let err_log = group.path().join("reader.err");
     let err_file = std::fs::File::create(&err_log).unwrap();
     let mut reader =
-        SpawnedChild::spawn_with_stderr_file(room.watch_cmd("sentry").arg("run"), err_file);
+        SpawnedChild::spawn_with_stderr_file(group.watch_cmd("sentry").arg("run"), err_file);
     let pid = reader.pid();
     reader.until(Duration::from_secs(5), || {
-        (room.listing("captain")["reader"]["active"]["pid"] == pid).then_some(())
+        (group.listing("captain")["reader"]["active"]["pid"] == pid).then_some(())
     });
 
-    let db = room.path().join("inbox.sqlite3");
+    let db = group.home().join("formation.sqlite3");
     let _restore = RestoreMode(db.clone());
     std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o000)).unwrap();
 
@@ -2406,28 +2400,28 @@ fn reader_survives_transient_store_io_error_and_resumes_delivering() {
     std::fs::write(&recovered, "").unwrap();
 
     let inbox = reader.until(Duration::from_secs(20), || {
-        let inbox = room.inbox("captain");
+        let inbox = group.inbox("captain");
         (inbox["messages"].as_array().unwrap().len() == 1).then_some(inbox)
     });
     assert_eq!(inbox["messages"][0]["body"], "ci | after recovery");
-    assert_eq!(room.listing("captain")["reader"]["active"]["pid"], pid);
+    assert_eq!(group.listing("captain")["reader"]["active"]["pid"], pid);
 
-    room.set_ok("captain", &["stop"]);
+    group.set_ok("captain", &["stop"]);
     assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
 }
 
 #[cfg(unix)]
 #[test]
 fn incompatible_schema_ends_watch_run_with_mail_database() {
-    let room = Room::new();
-    room.join("sentry");
-    let bumped = room.sql_fixture(
+    let group = Group::new();
+    group.join("sentry");
+    let bumped = group.sql_fixture(
         "import sqlite3 as s,sys; c=s.connect(sys.argv[1]); c.execute(sys.argv[2]); c.commit()",
         "PRAGMA user_version = 999;",
     );
     assert!(bumped.status.success(), "{bumped:?}");
 
-    let out = SpawnedChild::spawn(room.watch_cmd("sentry").arg("run"))
+    let out = SpawnedChild::spawn(group.watch_cmd("sentry").arg("run"))
         .wait_within(Duration::from_secs(5));
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
@@ -2443,18 +2437,18 @@ fn incompatible_schema_ends_watch_run_with_mail_database() {
 #[cfg(unix)]
 #[test]
 fn mail_database_diagnostic_names_the_sqlite_cause_in_json_and_human_modes() {
-    let room = Room::new();
-    room.join("sentry");
-    let trigger = room.sql_fixture(
+    let group = Group::new();
+    group.join("sentry");
+    let trigger = group.sql_fixture(
         "import sqlite3 as s,sys; c=s.connect(sys.argv[1]); c.executescript(sys.argv[2]); c.commit()",
         "CREATE TABLE parent(id INTEGER PRIMARY KEY); \
          CREATE TABLE child(parent INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED); \
-         CREATE TRIGGER fail_commit AFTER INSERT ON watch_set \
+         CREATE TRIGGER fail_commit AFTER INSERT ON group_watch_set \
          BEGIN INSERT INTO child VALUES(1); END;",
     );
     assert!(trigger.status.success(), "{trigger:?}");
 
-    let json = room.set_refused_body("sentry", &["add", "ci", "--", "true"]);
+    let json = group.set_refused_body("sentry", &["add", "ci", "--", "true"]);
     assert_eq!(json["code"], "mail_database");
     let json_message = json["error"].as_str().unwrap();
     assert!(
@@ -2463,7 +2457,8 @@ fn mail_database_diagnostic_names_the_sqlite_cause_in_json_and_human_modes() {
     );
 
     let human = SpawnedChild::spawn(
-        room.watch_cmd("sentry")
+        group
+            .watch_cmd("sentry")
             .env("FORMATION_FORMAT", "human")
             .args(["add", "ci", "--", "true"]),
     )
@@ -2803,34 +2798,4 @@ fn closing_a_group_while_a_probe_is_in_flight_ends_the_reader_cleanly() {
     assert!(watches[0].last_read.is_none(), "a closed group was written");
     let mail = group.messages().unread("orbit-lt").unwrap();
     assert!(mail.is_empty(), "mail was delivered after the close");
-}
-
-#[cfg(unix)]
-#[test]
-fn closing_a_room_while_a_probe_is_in_flight_ends_the_reader_cleanly() {
-    let room = Room::new();
-    room.join("alpha");
-    let started = room.path().join("probe-started");
-    let release = room.path().join("probe-release");
-    // The probe reports its item only after the room has closed. The wait is bounded.
-    let probe = format!(
-        "touch '{}'; n=0; while [ ! -f '{}' ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done; \
-         printf 'fp\\tafter close\\n'",
-        started.display(),
-        release.display()
-    );
-    room.set_ok("alpha", &["add", "ci", "--", &probe]);
-    let mut reader = room.start_reader("alpha");
-    reader.until(Duration::from_secs(10), || started.exists().then_some(()));
-    let closed = room.sql_fixture(
-        "import sqlite3 as s,sys; s.connect(sys.argv[1]).executescript(sys.argv[2])",
-        "INSERT INTO room_close VALUES (1, 1, 'alpha');",
-    );
-    assert!(closed.status.success(), "{closed:?}");
-    std::fs::write(&release, "").unwrap();
-
-    let ended = reader.wait_within(Duration::from_secs(30));
-    assert_eq!(ended.status.code(), Some(0), "{ended:?}");
-    assert!(room.watches("alpha")[0]["last_read"].is_null());
-    assert_eq!(room.inbox("alpha")["messages"], serde_json::json!([]));
 }

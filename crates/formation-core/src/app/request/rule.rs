@@ -42,15 +42,20 @@ const PRIVATE: &str = "private";
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum Failure {
-    #[error("pass --as <seat> or join this room from your session before changing a request")]
+    #[error("pass --as <seat> or join this group from your session before changing a request")]
     SeatRequired,
     #[error("unauthorized session: {0}")]
     UnauthorizedSession(String),
     #[error("private subagents hold no Formation seat, mailbox, grant or independent assignment")]
     PrivateNoSeat,
-    #[error("seat `{0}` has not joined this room; run `formation mail join` first")]
+    #[error("seat `{0}` has not joined this group; run `formation mail join` first")]
     UnjoinedSeat(String),
-    #[error("no request {0:?} in this room; use `formation request list` to see ids")]
+    #[error(
+        "{0:?} is not a seat of this group and is on none of its requests; \
+         `formation roster list` shows the seats"
+    )]
+    UnknownName(String),
+    #[error("no request {0:?} in this group; use `formation request list` to see ids")]
     UnknownRequest(String),
     #[error("request `{0}` is already settled")]
     Settled(String),
@@ -67,7 +72,7 @@ pub(super) enum Failure {
     #[error("workspace {0:?} is not in the applied roster; choose `all`{1}")]
     UnknownWorkspace(String, String),
     #[error(
-        "room-wide binding `all` cannot be settled by a seat; ask the {0} or open a request naming each bound workspace"
+        "group-wide binding `all` cannot be settled by a seat; ask the {0} or open a request naming each bound workspace"
     )]
     RoomWideBinding(&'static str),
     #[error(
@@ -84,7 +89,7 @@ pub(super) enum Failure {
     NoteRequiresRecommendation,
     #[error("invalid `--since` {0:?}; use an RFC 3339 timestamp with an offset")]
     InvalidSince(String),
-    #[error("a joined seat must pass --admiral to reopen a request")]
+    #[error("a joined seat must pass --general to reopen a request")]
     AdmiralRequired,
     #[error("`--source` is for a joined seat recording the {0}'s chat answer")]
     AdmiralSourceFromTerminal(&'static str),
@@ -141,7 +146,7 @@ impl From<Failure> for Error {
             Failure::SeatRequired => "seat_required",
             Failure::UnauthorizedSession(_) => "unauthorized_session",
             Failure::PrivateNoSeat => "private_no_seat",
-            Failure::UnjoinedSeat(_) => "unknown_seat",
+            Failure::UnjoinedSeat(_) | Failure::UnknownName(_) => "unknown_seat",
             Failure::UnknownRequest(_) => "unknown_request",
             Failure::Settled(_) => "request_settled",
             Failure::NotHolder(..) => "request_not_holder",
@@ -181,6 +186,25 @@ impl ListFilter {
             settled_by: filter.settled_by,
             since,
         })
+    }
+
+    /// Refuse a filter that names nobody in the group: an empty list would read as "nothing waits".
+    /// `seats` holds every seat, retired ones included.
+    pub(super) fn require_known(
+        &self,
+        version: GroupVersion,
+        seats: &BTreeSet<String>,
+        requests: &[Request],
+    ) -> Result<(), Error> {
+        for name in [&self.waiting, &self.settled_by].into_iter().flatten() {
+            let known = name == version.operator()
+                || seats.contains(name)
+                || requests.iter().any(|request| names(request, name));
+            if !known {
+                return Err(Failure::UnknownName(name.clone()).into());
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn matches_for(&self, version: GroupVersion, request: &Request) -> bool {
@@ -223,6 +247,17 @@ impl ListFilter {
             request.updated_at >= since || request.advice.iter().any(|advice| advice.at >= since)
         })
     }
+}
+
+/// Whether `name` asked, holds, advised on or settled `request`.
+fn names(request: &Request, name: &str) -> bool {
+    let now = match &request.state {
+        RequestState::Open { holder } => holder.as_deref() == Some(name),
+        RequestState::Settled(settlement) => settlement.seat == name,
+    };
+    now || request.asker == name
+        || request.advice.iter().any(|advice| advice.seat == name)
+        || request.overturned.iter().any(|entry| entry.seat == name)
 }
 
 /// Pick who holds a request the asker opens under `version`.

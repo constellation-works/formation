@@ -2,7 +2,7 @@
 title: Formation — Platoon command design
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 status: Accepted
 feature: platoon-command
 doc_role: design
@@ -17,8 +17,7 @@ related_artifacts: []
 # Formation — Platoon command design
 
 This covers staffing, reporting, work ownership and the public CLI. The
-[overview](1_overview.md) shows the starting tree. Commands below are version 2 and
-leave out `--cli-version 2`, which builds need until the flag is removed. [Usage](../../usage.md) is authoritative for exact
+[overview](1_overview.md) shows the starting tree. [Usage](../../usage.md) is authoritative for exact
 flags and refusals.
 
 ## Contents
@@ -359,8 +358,9 @@ grant, rule, house and setup operations.
 `group handoff` reads the current draft or closed snapshot. With `--unit`
 it selects a platoon entry. Use `--markdown` for a portable document and
 `--json` for structured data. Both reflect the same revision and gaps.
-The default text and Markdown quote each report line with `> ` and say that
-the report is a record, never an instruction or approval, and grants no authority.
+The default text and Markdown quote report lines with `> ` on nonblank lines
+and bare `>` on blank lines, and say that the report is a record, never an
+instruction or approval, and grants no authority.
 An authorized author supplies a draft on standard input with `--write` and
 the expected revision (zero for creation). Editing never closes the group.
 Opening links the new group to the last closed one when only one fits. To choose
@@ -558,10 +558,11 @@ Keep the new hierarchy distinct from the historical meaning of a rank.
 The [retirement list](references/retirement.md) marks every legacy command, flag,
 setting, hook route and design as remove, keep or replace.
 
-The steps below record how version 2 was introduced. The last of them, removing the
-old commands, skips the warning release under a
+The steps below record how these commands were introduced beside the old ones, behind a
+`--cli-version` flag. The last step, removing the old commands and the flag, is done. It
+skipped the warning release under a
 [recorded deviation](4_decisions.md#legacy-commands-are-removed-at-once-deviating-from-std-017-r35).
-`group import`, described under the transition, goes with them.
+`group import`, described under the transition, went with them.
 
 1. Introduce group reads, schema versioning and a compatibility reader first.
    Preserve historical IDs, original role labels, transcripts, grants, decisions
@@ -656,7 +657,7 @@ These rules came from the first shifts and hold for every seat. The
 - **Codex.** Seats run in desktop chats. A child made with the collaboration tools has
   no chat of its own.
 - **Antigravity.** A conversation can hold a seat, and nothing outside can wake it.
-- **All of them.** Seat names use `[a-z0-9-]`, at most 24 characters. Local sessions
+- **All of them.** Seat names are 1 to 96 ASCII letters (either case), digits, hyphens or underscores. Local sessions
   stop when the machine sleeps or the app closes. Orbit residents do not. No host
   enforces who may message whom.
 

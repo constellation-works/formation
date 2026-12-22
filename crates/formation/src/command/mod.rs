@@ -1,7 +1,6 @@
 //! Owns translation of CLI arguments into Formation app commands and may import
 //! formation-core, output, clap, serde_json, tempfile and (on Unix) libc.
 
-pub(crate) mod card;
 pub(crate) mod common;
 pub(crate) mod duty;
 pub(crate) mod grant;
@@ -22,15 +21,15 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use common::contract::{self, CliVersion, GlobalOptions};
+use common::contract::{self, GlobalOptions};
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// Open, inspect and staff groups and read historical shifts.
     Group(roster::Group),
-    /// Show a read-only overview of the room.
+    /// Show a read-only overview of the group.
     Status(status::Status),
-    /// Inspect a shift roster.
+    /// Manage individual seats and their live briefs within a group.
     Roster(roster::Roster),
     /// Inspect unit definitions and deployed instances.
     Unit(roster::Unit),
@@ -38,11 +37,9 @@ pub(crate) enum Command {
     Rank(roster::Rank),
     /// Validate and read duties by rank and phase from duty.toml.
     Duty(duty::Duty),
-    /// File and read seat cards.
-    Card(card::Card),
-    /// Exchange messages in a private local room.
+    /// Exchange messages in a private local group.
     Mail(mail::Mail),
-    /// Manage the room's watches and wait for probe results.
+    /// Manage the group's watches and wait for probe results.
     Watch(watch::Watch),
     /// Hand unread mail to a Claude Code, Codex or Antigravity session.
     Hook(hook::Hook),
@@ -50,7 +47,7 @@ pub(crate) enum Command {
     Grant(grant::Grant),
     /// Validate and load the house catalog of grants, classes, subjects and rules.
     House(house::House),
-    /// List and inspect standing rules in the room.
+    /// List and inspect standing rules in the group.
     Rule(rule::Rule),
     /// File, route and decide requests under delegated authority.
     Request(request::Request),
@@ -80,39 +77,6 @@ pub(crate) fn dispatch(
     children: ChildEnv<'_>,
     current_exe: Option<PathBuf>,
 ) -> ExitCode {
-    if global.cli_version == CliVersion::V2 {
-        match &command {
-            Command::Roster(args) if args.is_v1_only() => {
-                return contract::reject_unsupported_v2(
-                    args.verb_name(),
-                    "room",
-                    crate::output::resolve_mode(args.json()),
-                );
-            }
-            Command::Card(args) => {
-                return contract::reject_unsupported_v2(
-                    args.verb_name(),
-                    "seat-card",
-                    crate::output::resolve_mode(args.json()),
-                );
-            }
-            Command::Roster(_)
-            | Command::Group(_)
-            | Command::Init(_)
-            | Command::Update(_)
-            | Command::Status(_)
-            | Command::Unit(_)
-            | Command::Rank(_)
-            | Command::Duty(_)
-            | Command::Mail(_)
-            | Command::Hook(_)
-            | Command::Watch(_)
-            | Command::Grant(_)
-            | Command::House(_)
-            | Command::Rule(_)
-            | Command::Request(_) => {}
-        }
-    }
     match command {
         Command::Init(args) => {
             if global.group.is_some() {
@@ -138,7 +102,6 @@ pub(crate) fn dispatch(
         Command::Unit(args) => roster::run_unit(&env, &global, args),
         Command::Rank(args) => roster::run_rank(&env, &global, args),
         Command::Duty(args) => duty::run(&env, &global, args),
-        Command::Card(args) => card::run(env, &global, args),
         Command::Mail(args) => mail::run(env, &global, args, queue),
         Command::Hook(args) => {
             if global.group.is_some() {

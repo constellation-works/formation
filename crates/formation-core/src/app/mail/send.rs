@@ -2,7 +2,7 @@ use formation_store::contract::GENERAL;
 use formation_store::contract::roster::Rank;
 use formation_store::{GroupId, GroupTx, HomeStore};
 
-use super::{ADMIRAL, Error, Outcome, SeatRef, Store, Tx, refused, rule, touch, touch_group};
+use super::{ADMIRAL, Error, Outcome, SeatRef, refused, rule, touch_group};
 use crate::runtime;
 
 /// Joined seats named in an `unknown_recipient` refusal.
@@ -16,16 +16,6 @@ pub(in crate::app) struct Draft<'a> {
 }
 
 pub(super) fn commit(
-    store: &Store,
-    caller: SeatRef<'_>,
-    now: i64,
-    draft: Draft<'_>,
-) -> Result<(Outcome, bool), Error> {
-    validate(&draft)?;
-    store.write(|tx| deliver(tx, caller, now, draft))
-}
-
-pub(super) fn commit_group(
     home: &HomeStore,
     group: &GroupId,
     caller: SeatRef<'_>,
@@ -33,27 +23,17 @@ pub(super) fn commit_group(
     draft: Draft<'_>,
 ) -> Result<(Outcome, bool), Error> {
     validate(&draft)?;
-    home.write_group(group, |tx| deliver_group(tx, caller, now, draft))
+    home.write_group(group, |tx| deliver(tx, caller, now, draft))
 }
 
 pub(in crate::app) fn in_transaction(
-    tx: &Tx<'_>,
-    caller: SeatRef<'_>,
-    now: i64,
-    draft: Draft<'_>,
-) -> Result<(Outcome, bool), Error> {
-    validate(&draft)?;
-    deliver(tx, caller, now, draft)
-}
-
-pub(in crate::app) fn in_group_transaction(
     tx: &GroupTx<'_>,
     caller: SeatRef<'_>,
     now: i64,
     draft: Draft<'_>,
 ) -> Result<(Outcome, bool), Error> {
     validate(&draft)?;
-    deliver_group(tx, caller, now, draft)
+    deliver(tx, caller, now, draft)
 }
 
 fn validate(draft: &Draft<'_>) -> Result<(), Error> {
@@ -63,65 +43,6 @@ fn validate(draft: &Draft<'_>) -> Result<(), Error> {
 }
 
 fn deliver(
-    tx: &Tx<'_>,
-    caller: SeatRef<'_>,
-    now: i64,
-    Draft {
-        to,
-        id,
-        body,
-        reply_to,
-    }: Draft<'_>,
-) -> Result<(Outcome, bool), Error> {
-    let sender = touch(tx, caller, now)?;
-    if to == ADMIRAL {
-        only_the_chief(tx, &sender)?;
-    }
-
-    let Some(seen) = tx.seats().seen(to)? else {
-        return Err(unknown_recipient(tx, to));
-    };
-    let held = runtime::held(seen, now);
-
-    let messages = tx.messages();
-    if let Some(prior) = messages.prior_delivery(&sender, &id)? {
-        if prior.recipient == to && prior.body == body && prior.reply_to == reply_to {
-            return Ok((
-                Outcome::Sent {
-                    id,
-                    receipt: prior.receipt,
-                    held,
-                },
-                false,
-            ));
-        }
-        return Err(refused(
-            "message_conflict",
-            "message ID already used with different content, recipient or reply receipt",
-        ));
-    }
-
-    if let Some(reply_to) = reply_to {
-        let participant = (!matches!(caller, SeatRef::Admiral)).then_some(sender.as_str());
-        if !messages.can_reply_to(reply_to, participant)? {
-            return Err(refused(
-                "invalid_reply_receipt",
-                format!("cannot reply to receipt {reply_to}; choose a receipt from your mail log"),
-            ));
-        }
-    }
-
-    let receipt = messages.insert(&sender, to, &id, body, now)?;
-    if let Some(reply_to) = reply_to {
-        messages.mark_reply(receipt, reply_to)?;
-    }
-    if matches!(caller, SeatRef::Admiral) {
-        messages.mark_terminal(receipt)?;
-    }
-    Ok((Outcome::Sent { id, receipt, held }, true))
-}
-
-fn deliver_group(
     tx: &GroupTx<'_>,
     caller: SeatRef<'_>,
     now: i64,
@@ -141,7 +62,7 @@ fn deliver_group(
     if to == ADMIRAL {
         return Err(refused(
             "reserved_seat",
-            "`admiral` is not a seat in this versioned group; only the colonel mails `general`",
+            "`admiral` is not a seat in this group; only the colonel mails `general`",
         ));
     }
     let sender = touch_group(tx, caller, now)?;
@@ -164,7 +85,7 @@ fn deliver_group(
         false
     } else {
         let Some(seen) = tx.seats().active_seen(to)? else {
-            return Err(unknown_group_recipient(tx, to));
+            return Err(unknown_recipient(tx, to));
         };
         runtime::held(seen, now)
     };
@@ -207,7 +128,7 @@ fn deliver_group(
     Ok((Outcome::Sent { id, receipt, held }, true))
 }
 
-/// Only the colonel initiates mail to the general in a versioned group; another seat may reply
+/// Only the colonel initiates mail to the general in a group; another seat may reply
 /// in place only with `--re <receipt>` answering a direct non-request question sent by `general`
 /// to that seat.
 fn only_colonel_or_direct_answer(
@@ -259,48 +180,7 @@ pub(in crate::app) fn only_the_colonel(tx: &GroupTx<'_>, sender: &str) -> Result
     only_colonel_or_direct_answer(tx, &roster, roster_applied, sender, None)
 }
 
-/// Only the seat holding the chief's rank in the applied roster mails the admiral; every other
-/// seat reaches the admiral through a request.
-pub(in crate::app) fn only_the_chief(tx: &Tx<'_>, sender: &str) -> Result<(), Error> {
-    let roster = tx.roster().seats()?;
-    if roster.is_empty() {
-        return Err(refused(
-            "no_roster",
-            "no roster applied to this room, so it has no chief to mail the admiral; \
-             run `formation roster apply --room <room>` first",
-        ));
-    }
-    if roster
-        .iter()
-        .any(|seat| seat.name == sender && seat.role == "chief")
-    {
-        return Ok(());
-    }
-    Err(refused(
-        "admiral_via_chief",
-        "only the chief mails the admiral; open a request with `formation request open` instead",
-    ))
-}
-
-pub(in crate::app) fn unknown_recipient(tx: &Tx<'_>, to: &str) -> Error {
-    let joined = match tx.seats().names(LISTED_SEATS + 1) {
-        Ok(joined) => joined,
-        Err(error) => return error,
-    };
-    let more = joined.len() > LISTED_SEATS;
-    let mut joined = joined;
-    joined.truncate(LISTED_SEATS);
-    let more = if more { " and more" } else { "" };
-    refused(
-        "unknown_recipient",
-        format!(
-            "{to} has not joined this room; joined seats: {}{more}",
-            joined.join(", ")
-        ),
-    )
-}
-
-pub(in crate::app) fn unknown_group_recipient(tx: &GroupTx<'_>, to: &str) -> Error {
+pub(in crate::app) fn unknown_recipient(tx: &GroupTx<'_>, to: &str) -> Error {
     let joined = match tx.seats().active_names(LISTED_SEATS + 1) {
         Ok(joined) => joined,
         Err(error) => return error,

@@ -19,18 +19,15 @@ use std::time::Instant;
 use time::OffsetDateTime;
 
 use crate::Env;
-use crate::composition::{self, HomeGroupWording};
+use crate::composition;
 use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 
 pub use formation_store::contract::{ArtifactStatus, ArtifactVisibility};
 
 static AUTO_OP_SEQ: AtomicU64 = AtomicU64::new(1);
 
-/// How artifact evidence, and the duty events that cite it, word a group target refusal.
-pub(crate) const HOME_GROUP: HomeGroupWording = HomeGroupWording {
-    commands: "artifact commands",
-    legacy_guidance: "durable artifacts require a versioned group in formation.sqlite3",
-};
+/// How these commands name themselves when they refuse a group target.
+pub(crate) const HOME_GROUP: &str = "artifact commands";
 
 /// Source payload passed to `artifact add`.
 pub enum AddSource {
@@ -476,7 +473,7 @@ fn add(ctx: &Ctx<'_>, request: AddRequest) -> Result<ArtifactAdded, Error> {
         }
     };
 
-    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?;
     let snapshot = store.read_compat()?;
     let writer = resolve_write_author(
@@ -563,7 +560,7 @@ fn add(ctx: &Ctx<'_>, request: AddRequest) -> Result<ArtifactAdded, Error> {
 }
 
 fn list(ctx: &Ctx<'_>, request: ListRequest) -> Result<Outcome, Error> {
-    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?;
     let snapshot = store.read_compat()?;
     let access = resolve_read_access(
@@ -618,7 +615,7 @@ fn show(ctx: &Ctx<'_>, request: ShowRequest) -> Result<ArtifactDetail, Error> {
     let artifact_id = ArtifactId::try_new(request.artifact_id).map_err(|error| {
         Error::from(Failure::Usage("invalid_artifact_input", error.to_string()))
     })?;
-    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?;
     let snapshot = store.read_compat()?;
     let access = resolve_read_access(

@@ -15,7 +15,8 @@ use crate::contract::{
 use crate::driver::sqlite;
 use crate::error::Failure;
 use crate::repository::{
-    GroupTx, HomeSnapshot, HomeTx, SessionRoute, Snapshot, Tx, artifact, group, home, room,
+    GroupTx, HomeSnapshot, HomeTx, SessionRoute, Snapshot, SnapshotReader, Tx, artifact, group,
+    home, room,
 };
 
 const DEFAULT_HOME_LOCK_WAIT: Duration = Duration::from_secs(5);
@@ -139,7 +140,7 @@ impl Store {
     pub fn read(&self) -> Result<Snapshot, Error> {
         let reader = sqlite::open(&self.root).read().map_err(Failure::from)?;
         Ok(Snapshot {
-            reader: crate::repository::SnapshotReader::Room(reader),
+            reader: SnapshotReader::Room(reader),
         })
     }
 
@@ -149,21 +150,41 @@ impl Store {
             .read_strict()
             .map_err(Failure::from)?;
         Ok(Snapshot {
-            reader: crate::repository::SnapshotReader::Room(reader),
+            reader: SnapshotReader::Room(reader),
         })
     }
 
     /// Open one committed read-only compatibility snapshot without migrating it.
+    ///
+    /// A clean close removes the write-ahead log and its index, and the main file then holds every
+    /// row. Such a room is read from that file alone, because an ordinary read would create both
+    /// again. With a log beside it, the ordinary reader sees the rows that only the log holds.
     pub fn read_compat(&self) -> Result<Snapshot, Error> {
         let db = sqlite::open(&self.root);
         let reader = match db.read_strict() {
-            Ok(reader) => reader,
-            Err(cw_sqlite::Error::WalUnavailable { .. }) => db.read().map_err(Failure::from)?,
+            Ok(reader) => SnapshotReader::Room(reader),
+            Err(cw_sqlite::Error::WalUnavailable { missing, .. })
+                if missing
+                    .iter()
+                    .any(|path| path.ends_with("inbox.sqlite3-wal")) =>
+            {
+                // Refuses a newer schema, a rollback journal and a file others can write.
+                db.preflight().map_err(Failure::from)?;
+                let conn = sqlite::open_immutable(&self.root.join("inbox.sqlite3"))?;
+                let version = conn
+                    .pragma_query_value(None, "user_version", |row| row.get(0))
+                    .map_err(crate::error::sql)?;
+                SnapshotReader::Archive {
+                    conn: Box::new(conn),
+                    version,
+                }
+            }
+            Err(cw_sqlite::Error::WalUnavailable { .. }) => {
+                SnapshotReader::Room(db.read().map_err(Failure::from)?)
+            }
             Err(error) => return Err(Failure::from(error).into()),
         };
-        Ok(Snapshot {
-            reader: crate::repository::SnapshotReader::Room(reader),
-        })
+        Ok(Snapshot { reader })
     }
 
     /// Whether this room is closed. Creates and changes no file when the sidecars are intact.

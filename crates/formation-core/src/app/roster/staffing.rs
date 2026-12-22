@@ -1393,7 +1393,7 @@ pub(super) fn authorize(
     .into())
 }
 
-/// Open the home store holding `id`, refusing a legacy room that stays on its own writer.
+/// Open the home store holding `id`, refusing a legacy room.
 pub(super) fn existing_group(env: &crate::Env, id: &GroupId) -> Result<HomeStore, Error> {
     if let Some(store) = composition::open_existing_home_store(env)?
         && store.read()?.groups().get(id)?.is_some()
@@ -1402,11 +1402,8 @@ pub(super) fn existing_group(env: &crate::Env, id: &GroupId) -> Result<HomeStore
     }
     if composition::legacy_room_exists(env, id.as_str())? {
         return Err(Failure::Refused(
-            "legacy_writer",
-            format!(
-                "{id} is a legacy room; it stays on its existing writer (`formation roster apply`, \
-                 `formation roster close`) until it closes"
-            ),
+            "legacy_read_only",
+            format!("`{id}` is a legacy group and read-only"),
         )
         .into());
     }
@@ -1476,7 +1473,7 @@ pub(super) fn start_action(group: &GroupId, seat: &ExpandedSeat) -> String {
         format!("in {host} session")
     };
     format!(
-        "join {opener}: formation --cli-version 2 mail join {} --group {group}",
+        "join {opener}: formation mail join {} --group {group}",
         seat.name
     )
 }
