@@ -28,6 +28,7 @@ use std::time::Duration;
 use super::plan::ExpandedSeat;
 use super::seat;
 use super::staffing::{self, Checked};
+use super::{AssignableKind, check_assignable};
 use crate::composition;
 use crate::runtime::Ctx;
 
@@ -1378,7 +1379,7 @@ pub(super) fn start(ctx: &Ctx<'_>, request: StartRequest) -> Result<StartReport,
         let snapshot = store.read()?;
         let group = snapshot.group(&id)?;
         if matches!(group.record().lifecycle, GroupLifecycle::Closed(_)) {
-            staffing::check_assignable(group.record())?;
+            check_assignable(group.record(), AssignableKind::Staffing)?;
         }
         let checked = staffing::staffed_plan(&group)?;
         let roster_seats: BTreeMap<String, RosterSeat> = group
@@ -1607,7 +1608,7 @@ fn admit(
     authority: Authority<'_>,
 ) -> Result<(), Error> {
     if matches!(record.lifecycle, GroupLifecycle::Closed(_)) {
-        return staffing::check_assignable(record);
+        return check_assignable(record, AssignableKind::Staffing);
     }
     match authority {
         Authority::Start => {
@@ -1617,7 +1618,7 @@ fn admit(
             authorize_handoff(session, route, &record.id, colonel, seat, generation)?;
         }
     }
-    staffing::check_assignable(record)
+    check_assignable(record, AssignableKind::Staffing)
 }
 
 /// A replacement is handed off by the seat's own verified session, the colonel or the general,

@@ -9,7 +9,7 @@ Options:
       --revision <N>       Revision the plan was prepared against
       --confirm            Apply the previewed change
       --json               Print the result as JSON
-      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help
 
 Exactly one GROUP or --group is required. Reads one JSON platoon plan on stdin (maximum 256 KiB)

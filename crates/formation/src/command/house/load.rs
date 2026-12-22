@@ -27,8 +27,7 @@ receives one mail envelope.
 Example:
   formation house load --group g-12 < catalog.toml")]
 pub(super) struct Load {
-    /// Seat name for this command (default: seat recorded for this session, or the general at
-    /// a terminal).
+    /// Seat to act as [default: your session's; general in a terminal].
     #[arg(id = "as_seat", long = "as", value_name = "SEAT")]
     as_seat: Option<String>,
 }

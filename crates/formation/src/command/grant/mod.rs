@@ -15,8 +15,7 @@ use crate::output;
 
 #[derive(Args)]
 pub(crate) struct Grant {
-    /// Seat name for this command (default: seat recorded for this session, or the general at
-    /// a terminal).
+    /// Seat to act as [default: your session's; general in a terminal].
     #[arg(id = "as_seat", long = "as", global = true, value_name = "SEAT")]
     as_seat: Option<String>,
     #[command(subcommand)]

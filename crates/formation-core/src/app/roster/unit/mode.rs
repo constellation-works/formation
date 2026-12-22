@@ -5,11 +5,12 @@ use formation_store::contract::{WatchState, bounded_identifier};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    BTreeSet, Ctx, Error, Failure, GroupChangeKind, GroupTx, GroupUnitRecord, GroupUpdate,
-    HOME_GROUP, HashSet, HomeStore, Instant, PlatoonMode, PrivateStatus, RetireGroupUnit,
-    UnitManageKind, UpdateGroupUnit, authorize_structural, check_assignable, check_unit_kind,
-    commit_plan_tx, composition, find_unit, guard_start_in_flight, occupied_obligations, plan,
-    record_audit, retired_set_tx, seed_units_from_plan_tx,
+    AssignableKind, BTreeSet, Ctx, Error, Failure, GroupChangeKind, GroupTx, GroupUnitRecord,
+    GroupUpdate, HOME_GROUP, HashSet, HomeStore, Instant, PlatoonMode, PrivateStatus,
+    RetireGroupUnit, STRUCTURAL_RULE, UnitManageKind, UpdateGroupUnit, authorize_structural,
+    check_assignable, check_unit_kind, commit_plan_tx, composition, find_unit,
+    guard_start_in_flight, occupied_obligations, plan, record_audit, retired_set_tx,
+    seed_units_from_plan_tx,
 };
 use crate::app::redact::persisted;
 
@@ -269,7 +270,7 @@ pub(in crate::app::roster) fn update(
             .groups()
             .get(&id)?
             .ok_or_else(|| Failure::GroupNotFound(id.to_string()))?;
-        check_assignable(&record)?;
+        check_assignable(&record, AssignableKind::Unit)?;
         let group = tx.group(&id)?;
         let roster = group.roster().seats()?;
         seed_units_from_plan_tx(&group, at)?;
@@ -321,6 +322,7 @@ pub(in crate::app::roster) fn update(
                 |session_id| tx.session_route(session_id),
                 &id,
                 &roster,
+                STRUCTURAL_RULE,
             )?
         };
         let pending = prior

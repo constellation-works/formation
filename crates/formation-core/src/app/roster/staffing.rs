@@ -9,9 +9,8 @@ use cw_base::{Error, Kind};
 use formation_store::contract::roster::{PlatoonPlan, Rank, UnitKind};
 use formation_store::contract::{
     GENERAL, GROUP_FORMAT_VERSION, GroupChangeKind, GroupId, GroupIdOrigin, GroupIdentityRequest,
-    GroupLifecycle, GroupPlanRecord, GroupRecord, GroupSeatState, GroupTransition, GroupUpdate,
-    NewSeatStart, OpenGroup, OpeningAttempt, PinnedDuty, SeatStart, SeatStartState, StageOpening,
-    rfc3339,
+    GroupLifecycle, GroupPlanRecord, GroupSeatState, GroupTransition, GroupUpdate, NewSeatStart,
+    OpenGroup, OpeningAttempt, PinnedDuty, SeatStart, SeatStartState, StageOpening, rfc3339,
 };
 use formation_store::{GroupRosterSeats, GroupSnapshot, HomeStore, HomeTx, RosterSeat, SessionId};
 use serde::Serialize;
@@ -20,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::group::GroupStatus;
 use super::plan::{self, ExpandedPlan, ExpandedSeat};
 use super::predecessor::{self, PredecessorBrief};
+use super::{AssignableKind, check_assignable, retired_set_tx};
 use crate::app::duty;
 use crate::composition;
 use crate::runtime::Ctx;
@@ -574,7 +574,7 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
     )?;
     keep_command(&current, &checked)?;
     check_revision(request.revision, group.record().revision)?;
-    check_assignable(group.record())?;
+    check_assignable(group.record(), AssignableKind::Staffing)?;
     let seats = group.seats().list()?;
     let diff = Diff::of(&current.expanded, &checked.expanded);
     guard_membership(&diff, |name| {
@@ -629,7 +629,7 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
             .get(&id)?
             .ok_or_else(|| Failure::NotFound(id.to_string()))?;
         check_revision(request.revision, record.revision)?;
-        check_assignable(&record)?;
+        check_assignable(&record, AssignableKind::Staffing)?;
         let group = tx.group(&id)?;
         let current = decode_staffed_plan(group.group_id(), group.plan()?)?;
         keep_command(&current, &checked)?;
@@ -638,14 +638,7 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
         guard_handoff(&current, &checked)?;
         let existing_seats = roster_seat_map(group.roster().seats()?);
         guard_roster_collisions(&diff, |name| Ok(existing_seats.contains_key(name)))?;
-        let all = group.seats().all_names()?;
-        let all_set: BTreeSet<String> = all.into_iter().collect();
-        let active: BTreeSet<String> = group.seats().all_active_names()?.into_iter().collect();
-        let retired: BTreeSet<String> = all_set
-            .iter()
-            .filter(|name| !active.contains(*name))
-            .cloned()
-            .collect();
+        let retired = retired_set_tx(&group)?;
         guard_active_reports(
             &current.expanded.seats,
             &checked.expanded.seats,
@@ -656,6 +649,7 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
         if diff.is_empty() {
             return Ok(diff);
         }
+        let all_set: BTreeSet<String> = group.seats().all_names()?.into_iter().collect();
         super::unit::guard_retained_commanders(
             &current.expanded,
             &checked.expanded,
@@ -1088,24 +1082,6 @@ fn check_revision(expected: u64, actual: u64) -> Result<(), Error> {
         .into());
     }
     Ok(())
-}
-
-pub(super) fn check_assignable(record: &GroupRecord) -> Result<(), Error> {
-    match record.lifecycle {
-        GroupLifecycle::Active => Ok(()),
-        GroupLifecycle::Suspended(_) => Err(Failure::Refused(
-            "group_state",
-            format!(
-                "group {} is suspended and takes no new assignments; resume it with \
-                 `formation group update {} --resume --revision {}`",
-                record.id, record.id, record.revision
-            ),
-        )
-        .into()),
-        GroupLifecycle::Closed(_) => {
-            Err(Failure::Refused("group_state", format!("group {} is closed", record.id)).into())
-        }
-    }
 }
 
 /// Refuse a plan that removes or reassigns a seat a session has held.

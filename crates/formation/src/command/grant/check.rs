@@ -22,10 +22,10 @@ pub(super) struct Check {
     /// Authority class from the catalog.
     #[arg(long, required = true, value_name = "CLASS")]
     class: String,
-    /// Workspace to check (default: the seat's workspace, or `all`).
+    /// Workspace to check [default: the seat's, or `all`].
     #[arg(long, value_name = "WORKSPACE|all")]
     workspace: Option<String>,
-    /// Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json).
+    /// Print JSON, whatever $FORMATION_FORMAT says.
     #[arg(long)]
     pub(super) json: bool,
 }

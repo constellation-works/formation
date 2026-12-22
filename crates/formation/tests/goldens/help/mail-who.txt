@@ -3,7 +3,7 @@ List every joined seat, not only those seen lately: undelivered, unacknowledged,
 Usage: formation mail who [OPTIONS]
 
 Options:
-      --as <SEAT>          Seat name for this command (default: seat recorded for this session, or the general at a terminal)
-      --json               Print JSON, overriding $FORMATION_FORMAT (auto, human or json)
-      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --as <SEAT>          Seat to act as [default: your session's; general in a terminal]
+      --json               Print JSON, whatever $FORMATION_FORMAT says
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help

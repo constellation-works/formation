@@ -21,7 +21,7 @@ Examples:
 pub(super) struct Add {
     /// Watch name (1 to 32 lowercase ASCII letters, digits or hyphens).
     name: String,
-    /// Joined seat to mail new items to (default: the calling seat).
+    /// Joined seat to mail new items to [default: the calling seat].
     #[arg(long, value_name = "SEAT")]
     to: Option<String>,
     /// Seconds between reads (minimum 10).

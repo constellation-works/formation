@@ -3,8 +3,8 @@ Load the house catalog from standard input, replacing the group's house entries 
 Usage: formation house load [OPTIONS]
 
 Options:
-      --as <SEAT>          Seat name for this command (default: seat recorded for this session, or the general at a terminal)
-      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --as <SEAT>          Seat to act as [default: your session's; general in a terminal]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help
 
 Reads a version 1 grants file or a version 2 or 3 house catalog (classes, subjects, withholds

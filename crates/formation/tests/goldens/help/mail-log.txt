@@ -3,14 +3,14 @@ List group mail, newest first
 Usage: formation mail log [OPTIONS]
 
 Options:
-      --as <SEAT>          Seat name for this command (default: seat recorded for this session, or the general at a terminal)
+      --as <SEAT>          Seat to act as [default: your session's; general in a terminal]
       --seat <SEAT>        Include envelopes sent or received by this seat
-      --json               Print JSON, overriding $FORMATION_FORMAT (auto, human or json)
+      --json               Print JSON, whatever $FORMATION_FORMAT says
       --with <WITH>        Include envelopes involving this other seat
       --since <SINCE>      Include envelopes stored at or after this RFC 3339 timestamp
       --limit <LIMIT>      Maximum number of envelopes or threads [default: 50]
       --no-watch           Exclude envelopes produced by watches
       --full               Print whole bodies
       --threads            Group envelopes linked by a reply or a request
-      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help

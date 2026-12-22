@@ -3,10 +3,10 @@ List requests, blocking first, then newest first
 Usage: formation request list [OPTIONS]
 
 Options:
-      --as <SEAT>               Joined seat to act as (default: session seat; a terminal acts as the general)
-      --waiting <SEAT|general>  Show open requests held by a seat or by the general (default: any state)
+      --as <SEAT>               Seat to act as [default: your session's; general in a terminal]
+      --waiting <SEAT|general>  Open requests this seat or the general holds [default: any state]
       --json                    Print machine-readable JSON
       --settled-by <SEAT>       Show only decisions made by this seat
-      --since <TIME>            Show activity at or after an RFC 3339 time, or settlements when using --settled-by
-      --group <NAME|PATH>       Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --since <TIME>            From this RFC 3339 time, by activity, or by ruling with --settled-by
+      --group <NAME|PATH>       Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help                    Print help

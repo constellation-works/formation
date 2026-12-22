@@ -9,8 +9,7 @@ use cw_base::{Error, Kind};
 use formation_store::contract::roster::{AIDE, GENERAL, Rank};
 use formation_store::contract::{
     ADMIRAL, AuditEvent, AuditInput, AuditStatus, FiledCard, GroupChangeKind, GroupLifecycle,
-    GroupRecord, GroupSeatState, GroupUpdate, NewSeatStart, RequestState, SeatHistoryEntry,
-    SeatStartState, rfc3339,
+    GroupSeatState, GroupUpdate, NewSeatStart, SeatHistoryEntry, SeatStartState, rfc3339,
 };
 use formation_store::{GroupId, GroupSnapshot, GroupTx, HomeStore, RosterSeat, SessionId};
 use serde::Serialize;
@@ -24,12 +23,25 @@ use super::catalog;
 use super::group::GroupStatus;
 use super::legacy;
 use super::plan::{self, ExpandedPlan};
+use super::{
+    AssignableKind, authorize_structural, check_assignable, occupied_obligations, retired_set_tx,
+    validate_optional_text, validate_seat_id, validate_unit_id,
+};
 use crate::app::grant;
 use crate::composition;
 use crate::runtime::{self, Ctx, held};
 
 /// How these commands name themselves when they refuse a group target.
 const HOME_GROUP: &str = "roster commands";
+
+/// Suggested in place of a reserved seat ID.
+const SEAT_ID_EXAMPLE: &str = "orbit-sgt-1";
+
+/// Completes the refusal of a unit kind name used as a unit ID.
+const UNIT_ID_RESERVED: &str = "for a unit kind definition";
+
+/// Who may change membership, as the refusal words it.
+const STRUCTURAL_RULE: &str = "only a seat with rank `colonel` or the general changes membership";
 
 /// Extra brief labels reserved because they are rendered live from group state.
 const RESERVED_LABELS: &[&str] = &["group", "seat", "rank", "unit", "provider", "duties"];
@@ -417,10 +429,10 @@ struct PresenceSummary {
 
 /// Add one individual seat with a stable seat ID to an active versioned group.
 pub(super) fn add(ctx: &Ctx<'_>, request: AddSeatRequest) -> Result<SeatMutation, Error> {
-    validate_new_seat_id(&request.seat)?;
+    validate_seat_id(&request.seat, SEAT_ID_EXAMPLE)?;
     let rank = validate_seated_rank(&request.rank)?;
     if let Some(unit) = request.unit.as_deref() {
-        validate_unit_id(unit)?;
+        validate_unit_id(unit, UNIT_ID_RESERVED)?;
     }
     let workspaces = validate_workspaces(&request.workspaces)?;
     validate_optional_text(request.model.as_deref(), "model")?;
@@ -446,7 +458,7 @@ pub(super) fn add(ctx: &Ctx<'_>, request: AddSeatRequest) -> Result<SeatMutation
             .groups()
             .get(&group_id)?
             .ok_or_else(|| Failure::GroupNotFound(group_id.to_string()))?;
-        check_assignable(&record)?;
+        check_assignable(&record, AssignableKind::Seat)?;
         let group = tx.group(&group_id)?;
         let roster = group.roster().seats()?;
         let actor = authorize_structural(
@@ -454,6 +466,7 @@ pub(super) fn add(ctx: &Ctx<'_>, request: AddSeatRequest) -> Result<SeatMutation
             |sess| tx.session_route(sess),
             &group_id,
             &roster,
+            STRUCTURAL_RULE,
         )?;
 
         if let Some(existing_state) = group.seats().get(&request.seat)?
@@ -706,7 +719,7 @@ pub(super) fn show(ctx: &Ctx<'_>, seat_id: &str) -> Result<SeatDetail, Error> {
 pub(super) fn update(ctx: &Ctx<'_>, request: UpdateSeatRequest) -> Result<SeatMutation, Error> {
     reject_non_seat_lookup(&request.seat)?;
     if let FieldChange::Set(unit) = &request.unit {
-        validate_unit_id(unit)?;
+        validate_unit_id(unit, UNIT_ID_RESERVED)?;
     }
     let new_workspaces = match &request.workspaces {
         FieldChange::Set(list) => Some(validate_workspaces(list)?),
@@ -993,6 +1006,7 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireSeatRequest) -> Result<SeatRe
             |sess| snapshot.session_route(sess),
             &group_id,
             &roster,
+            STRUCTURAL_RULE,
         )?;
         return Err(Failure::Refused(
             "confirmation_required",
@@ -1023,6 +1037,7 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireSeatRequest) -> Result<SeatRe
             |sess| tx.session_route(sess),
             &group_id,
             &roster,
+            STRUCTURAL_RULE,
         )?;
 
         let current_state = group.seats().get(&target.name)?;
@@ -1041,7 +1056,14 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireSeatRequest) -> Result<SeatRe
         }
 
         guard_start_in_flight(&store, &group, &target.name)?;
-        let obligations = occupied_obligations(&group, &roster, &target.name, at)?;
+        let obligations = occupied_obligations(
+            &group,
+            &roster,
+            &target.name,
+            &HashSet::new(),
+            &retired_set_tx(&group)?,
+            at,
+        )?;
         if !obligations.is_empty() {
             return Err(Failure::Refused(
                 "seat_obligations",
@@ -1427,35 +1449,6 @@ fn seat_presence(state: Option<&GroupSeatState>, group_closed: bool, now: i64) -
     }
 }
 
-fn validate_new_seat_id(seat: &str) -> Result<(), Error> {
-    if seat == Rank::Private.as_str() {
-        return Err(Failure::Refused(
-            "private_no_seat",
-            "private subagents hold no Formation seat, mailbox, grant or independent assignment"
-                .to_owned(),
-        )
-        .into());
-    }
-    if catalog::is_reserved_id(seat) || Rank::from_wire(seat).is_some() {
-        return Err(Failure::Usage(
-            "reserved_id",
-            format!("seat ID `{seat}` is reserved; use a stable instance ID such as `orbit-sgt-1`"),
-        )
-        .into());
-    }
-    if !formation_store::contract::bounded_identifier(seat) {
-        return Err(Failure::Usage(
-            "invalid_identifier",
-            format!(
-                "invalid seat ID {seat:?} (use 1-{} ASCII letters, digits, hyphens or underscores)",
-                formation_store::contract::MAX_IDENTIFIER_LEN
-            ),
-        )
-        .into());
-    }
-    Ok(())
-}
-
 fn validate_seated_rank(raw: &str) -> Result<Rank, Error> {
     if raw == Rank::Private.as_str() {
         return Err(Failure::Refused(
@@ -1491,27 +1484,6 @@ fn validate_seated_rank(raw: &str) -> Result<Rank, Error> {
     Ok(rank)
 }
 
-fn validate_unit_id(unit: &str) -> Result<(), Error> {
-    if catalog::is_reserved_id(unit) {
-        return Err(Failure::Usage(
-            "reserved_id",
-            format!("unit ID `{unit}` is reserved for a unit kind definition"),
-        )
-        .into());
-    }
-    if !formation_store::contract::bounded_identifier(unit) {
-        return Err(Failure::Usage(
-            "invalid_identifier",
-            format!(
-                "invalid unit ID {unit:?} (use 1-{} ASCII letters, digits, hyphens or underscores)",
-                formation_store::contract::MAX_IDENTIFIER_LEN
-            ),
-        )
-        .into());
-    }
-    Ok(())
-}
-
 fn validate_unit_filter(unit: &str) -> Result<(), Error> {
     if !formation_store::contract::bounded_identifier(unit) {
         return Err(Failure::Usage(
@@ -1544,20 +1516,6 @@ fn validate_workspaces(workspaces: &[String]) -> Result<Vec<String>, Error> {
         }
     }
     Ok(deduped)
-}
-
-fn validate_optional_text(value: Option<&str>, field: &str) -> Result<(), Error> {
-    let Some(value) = value else {
-        return Ok(());
-    };
-    if value.trim().is_empty() || value.chars().any(char::is_control) {
-        return Err(Failure::Usage(
-            "invalid_text",
-            format!("field `{field}` must be non-empty single-line text"),
-        )
-        .into());
-    }
-    Ok(())
 }
 
 fn reject_non_seat_lookup(seat_id: &str) -> Result<(), Error> {
@@ -1752,61 +1710,6 @@ fn ensure_no_cycle(
             .and_then(|entry| entry.reports_to.as_deref());
     }
     Ok(())
-}
-
-fn check_assignable(record: &GroupRecord) -> Result<(), Error> {
-    match record.lifecycle {
-        GroupLifecycle::Active => Ok(()),
-        GroupLifecycle::Suspended(_) => Err(Failure::Refused(
-            "group_state",
-            format!(
-                "group `{}` is suspended and takes no new assignments",
-                record.id
-            ),
-        )
-        .into()),
-        GroupLifecycle::Closed(_) => {
-            Err(Failure::Refused("group_state", format!("group `{}` is closed", record.id)).into())
-        }
-    }
-}
-
-/// Authorize structural membership writes (`roster add`, `roster retire`).
-///
-/// Only the general (no agent session) or a verified session holding a seat whose stored roster
-/// rank is `colonel` may mutate membership; authority is never inferred from a seat's name.
-fn authorize_structural(
-    session: Option<&SessionId>,
-    route: impl FnOnce(&SessionId) -> Result<Option<GroupSeatState>, Error>,
-    group_id: &GroupId,
-    roster: &[RosterSeat],
-) -> Result<String, Error> {
-    let Some(session) = session else {
-        return Ok(GENERAL.to_owned());
-    };
-    let Some(bound) = route(session)? else {
-        return Err(Failure::Refused(
-            "unauthorized_session",
-            "session is not bound to an active seat".to_owned(),
-        )
-        .into());
-    };
-    let is_colonel = bound.group_id == *group_id
-        && roster
-            .iter()
-            .any(|entry| entry.name == bound.name && entry.role == Rank::Colonel.as_str());
-    if is_colonel {
-        return Ok(bound.name);
-    }
-    Err(Failure::Refused(
-        "colonel_required",
-        format!(
-            "this session holds seat `{}` in group `{}`; only a seat with rank `colonel` or \
-             the general changes membership in group `{group_id}`",
-            bound.name, bound.group_id
-        ),
-    )
-    .into())
 }
 
 /// Authorize `roster update`: general, a verified session strictly above `target` on the
@@ -2018,84 +1921,6 @@ pub(super) fn guard_start_in_flight(
         store.hold_seat_start(group.group_id(), seat, || Ok(()))?;
     }
     Ok(())
-}
-
-fn occupied_obligations(
-    group: &GroupTx<'_>,
-    roster: &[RosterSeat],
-    seat: &str,
-    now: i64,
-) -> Result<Vec<String>, Error> {
-    let mut blockers = Vec::new();
-    let retired = retired_set_tx(group)?;
-
-    let active_reports: Vec<&str> = roster
-        .iter()
-        .filter(|entry| {
-            entry.name != seat
-                && entry.reports_to.as_deref() == Some(seat)
-                && !retired.contains(&entry.name)
-        })
-        .map(|entry| entry.name.as_str())
-        .collect();
-    if !active_reports.is_empty() {
-        blockers.push(format!(
-            "active direct reports: {}",
-            active_reports.join(", ")
-        ));
-    }
-
-    let open_requests: Vec<String> = group
-        .requests()
-        .list()?
-        .into_iter()
-        .filter(|req| match &req.state {
-            RequestState::Open { holder } => holder.as_deref() == Some(seat) || req.asker == seat,
-            RequestState::Settled(_) => false,
-        })
-        .map(|req| req.id)
-        .collect();
-    if !open_requests.is_empty() {
-        blockers.push(format!("open requests: {}", open_requests.join(", ")));
-    }
-
-    let watches: Vec<String> = group
-        .watch()
-        .list()?
-        .into_iter()
-        .filter(|watch| watch.recipient == seat)
-        .map(|watch| watch.name)
-        .collect();
-    if !watches.is_empty() {
-        blockers.push(format!("watches targeting seat: {}", watches.join(", ")));
-    }
-
-    let lease = group.watch().readers(now)?;
-    if lease
-        .reader
-        .as_ref()
-        .is_some_and(|reader| reader.seat == seat && reader.expires_at > now)
-    {
-        blockers.push("active watch reader lease".to_owned());
-    }
-    if lease
-        .standbys
-        .iter()
-        .any(|standby| standby.seat == seat && standby.expires_at > now)
-    {
-        blockers.push("active watch standby lease".to_owned());
-    }
-
-    Ok(blockers)
-}
-
-fn retired_set_tx(group: &GroupTx<'_>) -> Result<BTreeSet<String>, Error> {
-    let all = group.seats().all_names()?;
-    let active: HashSet<String> = group.seats().all_active_names()?.into_iter().collect();
-    Ok(all
-        .into_iter()
-        .filter(|name| !active.contains(name))
-        .collect())
 }
 
 fn load_expanded_plan(group: &GroupSnapshot<'_>) -> Option<ExpandedPlan> {

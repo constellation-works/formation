@@ -47,16 +47,16 @@ const SKILL: &[(&str, &[u8])] = skill_files![
 #[command(after_help = concat!(
     "Writes the skill and hooks embedded in this binary into each provider's user configuration ",
     "and creates the Formation home with an example duty.toml when none exists; an existing ",
-    "duty.toml is never replaced. Without --provider it installs for every provider whose ",
-    "configuration directory exists. A directory writable by group or other users is refused, not ",
-    "treated as absent: it is reported as skipped with the reason, or the command fails with the ",
-    "refusal when no provider can install. Rerunning updates what formation init wrote and preserves ",
-    "your edits and unrelated settings. It never marks hooks trusted; a provider whose ",
-    "Formation plugin is installed is skipped.\n\n",
+    "duty.toml is never replaced. Repeat --provider to name several; without it, init installs ",
+    "for every provider whose configuration directory exists. A directory writable by group or ",
+    "other users is refused, not treated as absent: it is reported as skipped with the reason, or ",
+    "the command fails with the refusal when no provider can install. Rerunning updates what ",
+    "formation init wrote and preserves your edits and unrelated settings. It never marks hooks ",
+    "trusted; a provider whose Formation plugin is installed is skipped.\n\n",
     "Examples:\n  formation init\n  formation init --provider codex --json"
 ))]
 pub(crate) struct Init {
-    /// Provider to install for (repeatable; default: every provider found).
+    /// Host [default: all found].
     #[arg(long, value_enum)]
     provider: Vec<Provider>,
     /// Print the result as JSON.

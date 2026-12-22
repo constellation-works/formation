@@ -18,7 +18,7 @@ use crate::output::{self, RequestFormat};
 
 #[derive(Args)]
 pub(crate) struct Request {
-    /// Joined seat to act as (default: session seat; a terminal acts as the general).
+    /// Seat to act as [default: your session's; general in a terminal].
     #[arg(id = "as_seat", long = "as", global = true, value_name = "SEAT")]
     as_seat: Option<String>,
     /// Print machine-readable JSON.

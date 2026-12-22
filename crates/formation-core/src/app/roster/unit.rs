@@ -15,12 +15,11 @@ use formation_store::contract::roster::{
 };
 use formation_store::contract::{
     ArtifactId, ArtifactStatus, AuditEvent, AuditInput, AuditStatus, GroupChangeKind,
-    GroupLifecycle, GroupRecord, GroupSeatState, GroupUnitPrivateRecord, GroupUnitRecord,
-    GroupUpdate, NewGroupUnit, NewGroupUnitPrivate, NewSeatStart, PinnedDuty, PrivateStatus,
-    RequestState, RetireGroupUnit, SeatStart, SeatStartState, UpdateGroupUnit,
-    UpdateGroupUnitPrivate, rfc3339,
+    GroupLifecycle, GroupSeatState, GroupUnitPrivateRecord, GroupUnitRecord, GroupUpdate,
+    NewGroupUnit, NewGroupUnitPrivate, NewSeatStart, PinnedDuty, PrivateStatus, RequestState,
+    RetireGroupUnit, SeatStart, SeatStartState, UpdateGroupUnit, UpdateGroupUnitPrivate, rfc3339,
 };
-use formation_store::{GroupId, GroupSnapshot, GroupTx, HomeStore, RosterSeat, SessionId};
+use formation_store::{GroupId, GroupSnapshot, GroupTx, HomeStore, RosterSeat};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::Instant;
@@ -29,12 +28,25 @@ use super::catalog;
 use super::plan::{self, ExpandedPlan, ExpandedPrivate, ExpandedUnit};
 use super::seat::guard_start_in_flight;
 use super::staffing::DutyPin;
+use super::{
+    AssignableKind, authorize_structural, check_assignable, occupied_obligations, retired_set_tx,
+    validate_optional_text, validate_seat_id, validate_unit_id,
+};
 use crate::app::duty;
 use crate::composition;
 use crate::runtime::Ctx;
 
 /// How these commands name themselves when they refuse a group target.
 const HOME_GROUP: &str = "unit commands";
+
+/// Suggested in place of a reserved seat ID.
+const SEAT_ID_EXAMPLE: &str = "orbit-sgt-2";
+
+/// Completes the refusal of a unit kind name used as a unit ID.
+const UNIT_ID_RESERVED: &str = "and cannot be used for a deployed instance";
+
+/// Who may change units, as the refusal words it.
+pub(super) const STRUCTURAL_RULE: &str = "only the colonel or the general changes units";
 
 // Marks a comma kept inside a coordinated list; no pickup word can equal it.
 const LIST_COMMA: &str = ",";
@@ -373,7 +385,7 @@ pub(super) fn add(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition
 
 /// Permanently retire an active platoon or squad after confirming pickup and non-abandonment.
 pub(super) fn retire(ctx: &Ctx<'_>, request: RetireUnitRequest) -> Result<UnitRetirement, Error> {
-    validate_unit_id(&request.id)?;
+    validate_unit_id(&request.id, UNIT_ID_RESERVED)?;
     validate_optional_text(request.reason.as_deref(), "reason")?;
 
     let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
@@ -397,6 +409,7 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireUnitRequest) -> Result<UnitRe
             |sess| snapshot.session_route(sess),
             &group_id,
             &roster,
+            STRUCTURAL_RULE,
         )?;
         let units = snapshot_units(&group)?;
         let target = find_unit(&units, &request.id, group_id.as_str())?;
@@ -446,6 +459,7 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireUnitRequest) -> Result<UnitRe
             |sess| tx.session_route(sess),
             &group_id,
             &roster,
+            STRUCTURAL_RULE,
         )?;
         seed_units_from_plan_tx(&group, at)?;
         let units = group.units()?;
@@ -1243,7 +1257,7 @@ pub(crate) fn scopes_overlap(left: &str, right: &str) -> bool {
 }
 
 fn add_platoon(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, Error> {
-    validate_unit_id(&request.id)?;
+    validate_unit_id(&request.id, UNIT_ID_RESERVED)?;
     if request.exit_condition.is_some() {
         return Err(Failure::Usage(
             "unexpected_field",
@@ -1309,7 +1323,7 @@ fn add_platoon(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, E
         .into());
     }
     if let Some(seat) = request.seat.as_deref() {
-        validate_seat_id(seat)?;
+        validate_seat_id(seat, SEAT_ID_EXAMPLE)?;
     }
     validate_optional_text(request.model.as_deref(), "model")?;
     validate_optional_text(request.effort.as_deref(), "effort")?;
@@ -1331,7 +1345,7 @@ fn add_platoon(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, E
             .groups()
             .get(&group_id)?
             .ok_or_else(|| Failure::GroupNotFound(group_id.to_string()))?;
-        check_assignable(&record)?;
+        check_assignable(&record, AssignableKind::Unit)?;
         let group = tx.group(&group_id)?;
         let roster = group.roster().seats()?;
         let actor = authorize_structural(
@@ -1339,6 +1353,7 @@ fn add_platoon(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, E
             |sess| tx.session_route(sess),
             &group_id,
             &roster,
+            STRUCTURAL_RULE,
         )?;
         seed_units_from_plan_tx(&group, at)?;
         let units = group.units()?;
@@ -1365,7 +1380,7 @@ fn add_platoon(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, E
             .seat
             .clone()
             .unwrap_or_else(|| format!("{}-lt", request.id));
-        validate_seat_id(&requested_lt_seat)?;
+        validate_seat_id(&requested_lt_seat, SEAT_ID_EXAMPLE)?;
 
         if let Some(req_id) = request.request_id.as_deref()
             && let Some(existing) = group.unit_by_request_id(req_id)?
@@ -1509,7 +1524,7 @@ fn add_platoon(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, E
 
         let initial_squad = if mode == PlatoonMode::Attack {
             let squad_id = format!("{}-squad-1", request.id);
-            validate_unit_id(&squad_id)?;
+            validate_unit_id(&squad_id, UNIT_ID_RESERVED)?;
             if units.iter().any(|unit| unit.unit_id == squad_id)
                 || all_privates
                     .iter()
@@ -1671,7 +1686,7 @@ fn add_platoon(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, E
 }
 
 fn add_squad(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, Error> {
-    validate_unit_id(&request.id)?;
+    validate_unit_id(&request.id, UNIT_ID_RESERVED)?;
     if request.mode.is_some() {
         return Err(Failure::Usage(
             "unexpected_field",
@@ -1719,7 +1734,7 @@ fn add_squad(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, Err
         validate_provider(&request.id, provider)?;
     }
     if let Some(seat) = request.seat.as_deref() {
-        validate_seat_id(seat)?;
+        validate_seat_id(seat, SEAT_ID_EXAMPLE)?;
     }
     validate_optional_text(request.model.as_deref(), "model")?;
     validate_optional_text(request.effort.as_deref(), "effort")?;
@@ -1770,7 +1785,7 @@ fn add_squad(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, Err
             .groups()
             .get(&group_id)?
             .ok_or_else(|| Failure::GroupNotFound(group_id.to_string()))?;
-        check_assignable(&record)?;
+        check_assignable(&record, AssignableKind::Unit)?;
         let group = tx.group(&group_id)?;
         let roster = group.roster().seats()?;
         let actor = authorize_structural(
@@ -1778,6 +1793,7 @@ fn add_squad(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, Err
             |sess| tx.session_route(sess),
             &group_id,
             &roster,
+            STRUCTURAL_RULE,
         )?;
         seed_units_from_plan_tx(&group, at)?;
         let units = group.units()?;
@@ -2745,7 +2761,7 @@ fn allocate_sergeant_seat(
     for index in 1usize..=10_000 {
         let candidate = format!("{platoon_id}-sgt-{index}");
         if !used.contains(&candidate) {
-            validate_seat_id(&candidate)?;
+            validate_seat_id(&candidate, SEAT_ID_EXAMPLE)?;
             return Ok(candidate);
         }
     }
@@ -3146,187 +3162,6 @@ fn check_unit_kind(unit: &GroupUnitRecord, expected: UnitManageKind) -> Result<(
     Ok(())
 }
 
-fn occupied_obligations(
-    group: &GroupTx<'_>,
-    roster: &[RosterSeat],
-    seat: &str,
-    retiring_seats: &HashSet<&str>,
-    retired: &BTreeSet<String>,
-    now: i64,
-) -> Result<Vec<String>, Error> {
-    let mut blockers = Vec::new();
-
-    let active_reports: Vec<&str> = roster
-        .iter()
-        .filter(|entry| {
-            entry.name != seat
-                && entry.reports_to.as_deref() == Some(seat)
-                && !retired.contains(&entry.name)
-                && !retiring_seats.contains(entry.name.as_str())
-        })
-        .map(|entry| entry.name.as_str())
-        .collect();
-    if !active_reports.is_empty() {
-        blockers.push(format!(
-            "active direct reports: {}",
-            active_reports.join(", ")
-        ));
-    }
-
-    let open_requests: Vec<String> = group
-        .requests()
-        .list()?
-        .into_iter()
-        .filter(|req| match &req.state {
-            RequestState::Open { holder } => holder.as_deref() == Some(seat) || req.asker == seat,
-            RequestState::Settled(_) => false,
-        })
-        .map(|req| req.id)
-        .collect();
-    if !open_requests.is_empty() {
-        blockers.push(format!("open requests: {}", open_requests.join(", ")));
-    }
-
-    let watches: Vec<String> = group
-        .watch()
-        .list()?
-        .into_iter()
-        .filter(|watch| watch.recipient == seat)
-        .map(|watch| watch.name)
-        .collect();
-    if !watches.is_empty() {
-        blockers.push(format!("watches targeting seat: {}", watches.join(", ")));
-    }
-
-    let lease = group.watch().readers(now)?;
-    if lease
-        .reader
-        .as_ref()
-        .is_some_and(|reader| reader.seat == seat && reader.expires_at > now)
-    {
-        blockers.push("active watch reader lease".to_owned());
-    }
-    if lease
-        .standbys
-        .iter()
-        .any(|standby| standby.seat == seat && standby.expires_at > now)
-    {
-        blockers.push("active watch standby lease".to_owned());
-    }
-
-    Ok(blockers)
-}
-
-fn retired_set_tx(group: &GroupTx<'_>) -> Result<BTreeSet<String>, Error> {
-    let all = group.seats().all_names()?;
-    let active: HashSet<String> = group.seats().all_active_names()?.into_iter().collect();
-    Ok(all
-        .into_iter()
-        .filter(|name| !active.contains(name))
-        .collect())
-}
-
-fn check_assignable(record: &GroupRecord) -> Result<(), Error> {
-    match record.lifecycle {
-        GroupLifecycle::Active => Ok(()),
-        GroupLifecycle::Suspended(_) => Err(Failure::Refused(
-            "group_state",
-            format!(
-                "group `{}` is suspended and takes no new unit assignments",
-                record.id
-            ),
-        )
-        .into()),
-        GroupLifecycle::Closed(_) => {
-            Err(Failure::Refused("group_state", format!("group `{}` is closed", record.id)).into())
-        }
-    }
-}
-
-pub(super) fn authorize_structural(
-    session: Option<&SessionId>,
-    route: impl FnOnce(&SessionId) -> Result<Option<GroupSeatState>, Error>,
-    group_id: &GroupId,
-    roster: &[RosterSeat],
-) -> Result<String, Error> {
-    let Some(session) = session else {
-        return Ok(GENERAL.to_owned());
-    };
-    let Some(bound) = route(session)? else {
-        return Err(Failure::Refused(
-            "unauthorized_session",
-            "session is not bound to an active seat".to_owned(),
-        )
-        .into());
-    };
-    let is_colonel = bound.group_id == *group_id
-        && roster
-            .iter()
-            .any(|entry| entry.name == bound.name && entry.role == Rank::Colonel.as_str());
-    if is_colonel {
-        return Ok(bound.name);
-    }
-    Err(Failure::Refused(
-        "colonel_required",
-        format!(
-            "this session holds seat `{}` in group `{}`; only the colonel or the general changes \
-             units in group `{group_id}`",
-            bound.name, bound.group_id
-        ),
-    )
-    .into())
-}
-
-fn validate_unit_id(unit: &str) -> Result<(), Error> {
-    if catalog::is_reserved_id(unit) {
-        return Err(Failure::Usage(
-            "reserved_id",
-            format!("unit ID `{unit}` is reserved and cannot be used for a deployed instance"),
-        )
-        .into());
-    }
-    if !formation_store::contract::bounded_identifier(unit) {
-        return Err(Failure::Usage(
-            "invalid_identifier",
-            format!(
-                "invalid unit ID {unit:?} (use 1-{} ASCII letters, digits, hyphens or underscores)",
-                formation_store::contract::MAX_IDENTIFIER_LEN
-            ),
-        )
-        .into());
-    }
-    Ok(())
-}
-
-fn validate_seat_id(seat: &str) -> Result<(), Error> {
-    if seat == Rank::Private.as_str() {
-        return Err(Failure::Refused(
-            "private_no_seat",
-            "private subagents hold no Formation seat, mailbox, grant or independent assignment"
-                .to_owned(),
-        )
-        .into());
-    }
-    if catalog::is_reserved_id(seat) || Rank::from_wire(seat).is_some() {
-        return Err(Failure::Usage(
-            "reserved_id",
-            format!("seat ID `{seat}` is reserved; use a stable instance ID such as `orbit-sgt-2`"),
-        )
-        .into());
-    }
-    if !formation_store::contract::bounded_identifier(seat) {
-        return Err(Failure::Usage(
-            "invalid_identifier",
-            format!(
-                "invalid seat ID {seat:?} (use 1-{} ASCII letters, digits, hyphens or underscores)",
-                formation_store::contract::MAX_IDENTIFIER_LEN
-            ),
-        )
-        .into());
-    }
-    Ok(())
-}
-
 fn validate_private_id(id: &str) -> Result<(), Error> {
     if catalog::is_reserved_id(id) || Rank::from_wire(id).is_some() {
         return Err(Failure::Usage(
@@ -3397,20 +3232,6 @@ fn validate_required_text(
         .into());
     }
     Ok(trimmed.to_owned())
-}
-
-fn validate_optional_text(value: Option<&str>, field: &str) -> Result<(), Error> {
-    let Some(raw) = value else {
-        return Ok(());
-    };
-    if raw.trim().is_empty() || raw.chars().any(char::is_control) {
-        return Err(Failure::Usage(
-            "invalid_text",
-            format!("field `{field}` must be non-empty single-line text"),
-        )
-        .into());
-    }
-    Ok(())
 }
 
 fn normalize_scopes(raw_scopes: &[String]) -> Result<Vec<String>, Error> {

@@ -25,19 +25,19 @@ pub(super) struct Add {
     /// Authority class from the catalog.
     #[arg(long, required = true, value_name = "CLASS")]
     class: String,
-    /// Workspace identifier, or `all` for every workspace in the group.
+    /// Workspace it covers.
     #[arg(long, default_value = grant::ALL_WORKSPACES, value_name = "WORKSPACE|all")]
     workspace: String,
     /// Optional condition in words narrowing this grant.
     #[arg(long, value_name = "TEXT")]
     limit: Option<String>,
-    /// Lifetime of the grant (`day` only).
+    /// How long it holds; only `day` works here.
     #[arg(long = "for", default_value = "day", value_name = "LIFETIME")]
     lifetime: String,
-    /// Where the general gave this direction (required from a seat; optional from a terminal).
+    /// Where the general gave this direction; a seat must say.
     #[arg(long, value_name = "TEXT")]
     source: Option<String>,
-    /// Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json).
+    /// Print JSON, whatever $FORMATION_FORMAT says.
     #[arg(long)]
     pub(super) json: bool,
 }

@@ -7,7 +7,7 @@ Arguments:
 
 Options:
       --json               Print the result as JSON
-      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help
 
 Reads a group or closed legacy group without joining, changing presence or writing events.

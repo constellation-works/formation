@@ -39,7 +39,7 @@ enum Action {
 struct Target {
     /// Seat holding the duty.
     seat: String,
-    /// Phase in the group's pinned instructions.
+    /// Phase of the duty.
     #[arg(long,value_parser=["starting","during","closing"])]
     phase: String,
     /// Expected occupant generation from duty show --assigned.
