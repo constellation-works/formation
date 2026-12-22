@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the colonel
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 last_validated: 2026-12-20
 ---
 
@@ -204,8 +204,9 @@ Formation never falls back to the confirmation then.
 
 Use immutable `GROUP/ARTIFACT` references for required evidence. A close refuses live writers,
 pending host starts, wake reservations and live leases. For a verified close, every required
-starting and closing duty must have current independently verified evidence, and watches,
-requests, private helper results and pending mode handoffs must be reconciled. Every platoon,
+starting and closing duty must have current independently verified evidence, and enabled
+watches, requests, private helper results and pending mode handoffs must be reconciled.
+Paused watches need no reconciliation for that close: they add no gap. Every platoon,
 including a retired platoon, needs a report at its reviewed revision in the current colonel's
 summary. The close transaction freezes these reports and the seat history. A waiver remains in history and does
 not count as verification. Scratch can be removed after its evidence verifies in the artifact
@@ -572,7 +573,7 @@ The watch set, the reader lease and the remembered fingerprints live in the grou
 - **One occupant per reader:** A reader, standby or wait belongs to the session occupying its seat. When that seat is handed to another session or retired, it ends with `unauthorized_session` and delivers nothing more. The new occupant starts its own reader.
 - **Failed probes:** The `RESULT` column prints `read failed` when a probe breaks, and the seat the watch reports to gets one mail about it.
 - **Stopped reader:** If watches are on and no reader is running, the reporting seat and the seat that added the watch each get one notice. Ask a live seat to start `formation watch run` in a background shell.
-- **Shift close:** Before close, capture `formation watch list --json`, run `formation watch stop`, then remove each watch with `formation watch remove <name> --to <seat>`. A verified close refuses while a watch or a live lease remains.
+- **Shift close:** Before close, capture `formation watch list --json`, run `formation watch stop`, then remove each enabled watch with `formation watch remove <name> --to <seat>` (pausing it is enough for the close itself). A verified close refuses while an enabled watch remains — the `watches` gap — or while a live reader, standby or hook-waiter lease remains. A paused watch adds no gap and does not block a verified close.
 - **Partial attention reads:** When just Orbit's CI source is unavailable, a read with usable items delivers them alongside an incomplete CI notice. `watch list` shows `partial` and `watch check` includes a JSON `warning`. Unseen fingerprints stay remembered until complete reads confirm absence. The separate CI watch keeps polling independently.
 - **Closed group:** Closing the group ends its reader and standbys normally, and the closed group takes no new watches. `watch list` and `watch check` remain available to a caller the group still accepts. Which refusal the other watch commands give depends on the caller. A session that held a seat before the close has no route into the group any more, so with `--group` naming it, its watch commands refuse with `unauthorized_session`, as for a handed-off occupant. A caller with no agent session that names its seat with `--as`, or the general from a terminal, passes that check and gets `group_state`.
 
