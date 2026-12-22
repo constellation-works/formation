@@ -148,7 +148,7 @@ struct Add {
     /// When a squad is done and retires; a squad needs one.
     #[arg(long, value_name = "TEXT")]
     exit_condition: Option<String>,
-    /// Superior seat making the request; needed under a company.
+    /// Named consolidation seat; required for a squad under a company.
     #[arg(long, value_name = "SEAT")]
     via: Option<String>,
     /// Optional idempotency key for replaying a reinforcement request.

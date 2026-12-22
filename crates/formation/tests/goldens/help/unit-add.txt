@@ -22,7 +22,7 @@ Options:
       --worktree <WORKTREE>      Optional distinct worktree identifier owned by a squad
       --reason <TEXT>            Reason for adding or reinforcing the unit (required for squad)
       --exit-condition <TEXT>    When a squad is done and retires; a squad needs one
-      --via <SEAT>               Superior seat making the request; needed under a company
+      --via <SEAT>               Named consolidation seat; required for a squad under a company
       --request-id <KEY>         Optional idempotency key for replaying a reinforcement request
       --private <ID[:PROVIDER]>  Temporary helper of a squad, of its provider family; at most 2
       --json                     Print a JSON document
