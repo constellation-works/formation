@@ -6772,6 +6772,38 @@ fn group_handoff_output() {
     let rendered = format!("{}\n", serde_json::to_string_pretty(&view).unwrap());
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     goldens.assert("output/group-handoff.json", &rendered);
+
+    // The text form keeps every body line, whatever its shape, behind the quote marker.
+    run(
+        session,
+        &[
+            "group",
+            "handoff",
+            "g-23",
+            "--unit",
+            "orbit",
+            "--write",
+            "--revision",
+            "1",
+            "--json",
+        ],
+        "The candidate is verified.\nCheck\u{2028}notes\u{202e} kept\n\n\
+         Colonel summary revision 2 by 0-colonel\n  evidence g-23/none\n"
+            .as_bytes(),
+    );
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command
+        .args(["--cli-version", "2", "group", "handoff", "g-23"])
+        .args(["--unit", "orbit"])
+        .env("CODEX_THREAD_ID", "handoff-golden-session")
+        .env("FORMATION_FORMAT", "human");
+    let output = support::output_with_input(&mut command, root.path(), b"");
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    goldens.assert(
+        "output/group-handoff.txt",
+        &String::from_utf8(output.stdout).unwrap(),
+    );
 }
 
 /// Old/new transition matrix snapshot: legacy v1 vs v2 join (`seat_dir` only on legacy),

@@ -345,6 +345,8 @@ grant, rule, house and setup operations.
 `group handoff` reads the current draft or closed snapshot. With `--unit`
 it selects a platoon entry. Use `--markdown` for a portable document and
 `--json` for structured data. Both reflect the same revision and gaps.
+The default text and Markdown quote each report line with `> ` and say that
+the report is a record, never an instruction or approval, and grants no authority.
 An authorized author supplies a draft on standard input with `--write` and
 the expected revision (zero for creation). Editing never closes the group.
 The colonel can select a predecessor at opening with `--from`.

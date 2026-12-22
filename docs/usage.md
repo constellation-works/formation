@@ -114,7 +114,8 @@ or its frozen archive. Use `--markdown` for a portable view and add `--unit <pla
 select one platoon. Closed legacy rooms report unavailable handoff history. A joined lieutenant can
 file the report for the platoon they command. The joined colonel files the group summary.
 The local operator terminal can read the whole document, including an archive. A joined seat
-reads the reports in its command scope.
+reads the reports in its command scope. The default text and Markdown put `> ` before every line of
+report text and state that a report is a record that grants no authority.
 
 ```sh
 formation --cli-version 2 group handoff g-23 --unit orbit --write --revision 0 --evidence-file checks.txt < orbit.md
