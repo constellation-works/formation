@@ -431,8 +431,8 @@ You run it from a terminal. A colonel can run it when their session is the recor
 | --- | --- |
 | Settled | Skips it |
 | Held by you, by the colonel, or by a seat above the asker on the new roster | Keeps the holder |
-| Held by any other seat; asker on the new roster | Routes to the seat above the asker |
-| Held by any other seat; asker not on it | Routes to you and puts a notice in your inbox |
+| Held by any other seat; asker on the new roster | Routes to the new roster's colonel |
+| Held by any other seat; asker not on it, or that colonel is missing | Routes to you and puts a notice in your inbox |
 
 Grants are never carried. A closed group is read-only for requests: `request open`, `advise`, `settle`, `pass` and `reopen` refuse there with `group_state` and mail nothing. Closing a group settles none of its requests, so the open ones stay open in its record until you carry them. `request list` and `request show` still read a closed group.
 
