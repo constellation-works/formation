@@ -1915,6 +1915,20 @@ report
         "2 active rules for 0-colonel in shift, in orbit, from the house catalog unless noted"
     );
 
+    // `everywhere` is replaced in orbit, which this list does not mark. The heading says only
+    // what the rules declare, so it does not claim they hold in every workspace.
+    let every = seat(&["--workspace", "all"]);
+    assert_eq!(every.stdout, "drain\n  everywhere\n      Ask first.\n");
+    assert_eq!(
+        first(&every),
+        "1 active rule for 0-colonel in shift, declared for all workspaces, from the house catalog"
+    );
+    let lieutenant = page(&root, &["--seat", "orbit-lt", "--workspace", "all"], 200);
+    assert_eq!(
+        first(&lieutenant),
+        "1 active rule for orbit-lt in shift, declared for all workspaces, from the house catalog"
+    );
+
     let group = page(&root, &["--workspace", "docs"], 200);
     assert_eq!(
         first(&group),
@@ -1926,13 +1940,14 @@ report
 #[test]
 fn retired_records_that_share_an_id_all_stand_on_a_seats_page() {
     let root = page_group(&[]);
-    for (at, text, workspaces) in [
-        (1, "Old words.", "all"),
-        (2, "New words.", "all"),
-        (3, "Same words.", "orbit docs"),
-        (3, "Same words.", "orbit docs"),
+    for (at, id, text, workspaces) in [
+        (1, "ctl", "Old words.", "all"),
+        (2, "ctl", "New words.", "all"),
+        (3, "twin", "Same words.", "orbit docs"),
+        (3, "twin", "Same words.", "orbit docs"),
+        // Shares its ID with the two wider rules, and replaces neither of them.
+        (4, "ctl", "Orbit words.", "orbit"),
     ] {
-        let id = if at < 3 { "ctl" } else { "twin" };
         add_page_rules(
             &root,
             &[PageRule {
@@ -1948,8 +1963,14 @@ fn retired_records_that_share_an_id_all_stand_on_a_seats_page() {
                 .map(|_| ())
         });
     }
+    let expected = [
+        ("Old words.", 1),
+        ("New words.", 1),
+        ("Same words.", 2),
+        ("Orbit words.", 1),
+    ];
     let shown = page(&root, &["--seat", "0-colonel", "--retired"], 80);
-    for (text, count) in [("Old words.", 1), ("New words.", 1), ("Same words.", 2)] {
+    for (text, count) in expected {
         assert_eq!(
             shown.stdout.matches(text).count(),
             count,
@@ -1957,10 +1978,68 @@ fn retired_records_that_share_an_id_all_stand_on_a_seats_page() {
             shown.stdout
         );
     }
+    assert!(
+        shown.stdout.contains("Orbit words.\n      (in orbit)\n"),
+        "{}",
+        shown.stdout
+    );
     assert!(!shown.stdout.contains("replaced in"), "{}", shown.stdout);
     assert!(
-        shown.stderr.starts_with("4 retired rules for 0-colonel"),
+        shown.stderr.starts_with("5 retired rules for 0-colonel"),
         "{}",
         shown.stderr
     );
+
+    // Through a pipe, which is how a seat reads the list, and in JSON, the same five records.
+    let piped = run(
+        &root,
+        &[
+            "rule",
+            "list",
+            "--group",
+            "shift",
+            "--seat",
+            "0-colonel",
+            "--retired",
+        ],
+        None,
+    );
+    assert!(piped.status.success());
+    let piped = String::from_utf8(piped.stdout).unwrap();
+    // Each workspace section names every record it holds, so each twin stands under both.
+    for (text, count) in [
+        ("Old words.", 1),
+        ("New words.", 1),
+        ("Same words.", 4),
+        ("Orbit words.", 1),
+    ] {
+        assert_eq!(piped.matches(text).count(), count, "{piped}");
+    }
+    let json = ok_json(
+        &root,
+        &[
+            "rule",
+            "list",
+            "--group",
+            "shift",
+            "--seat",
+            "0-colonel",
+            "--retired",
+            "--json",
+        ],
+    );
+    let texts: Vec<&str> = json["rules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|rule| rule["rule"].as_str().unwrap())
+        .collect();
+    assert_eq!(texts.len(), 5, "{json}");
+    for (text, count) in expected {
+        assert_eq!(
+            texts.iter().filter(|shown| **shown == text).count(),
+            count,
+            "{json}"
+        );
+    }
 }

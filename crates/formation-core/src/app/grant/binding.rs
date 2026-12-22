@@ -94,23 +94,27 @@ impl SeatRuleList {
         self.rules.is_empty() && self.by_workspace.is_empty()
     }
 
-    /// Unique rules binding this seat, in display order.
+    /// Each record binding this seat once, in display order.
+    ///
+    /// A rule for several workspaces stands in several sections, and two retired records may share
+    /// an ID and even every word. A section never repeats a record, so its second equal line is
+    /// another record.
     pub fn all_rules(&self) -> Vec<&RuleView> {
-        let mut seen = HashSet::new();
-        let mut ordered = Vec::new();
-        for rule in &self.rules {
-            if seen.insert(rule.id.as_str()) {
-                ordered.push(rule);
-            }
-        }
-        for group in &self.by_workspace {
-            for rule in &group.rules {
-                if seen.insert(rule.id.as_str()) {
-                    ordered.push(rule);
+        let mut records: Vec<&RuleView> = Vec::new();
+        let sections =
+            std::iter::once(&self.rules).chain(self.by_workspace.iter().map(|group| &group.rules));
+        for rules in sections {
+            for (index, rule) in rules.iter().enumerate() {
+                let here = rules[..=index]
+                    .iter()
+                    .filter(|other| *other == rule)
+                    .count();
+                if records.iter().filter(|other| **other == rule).count() < here {
+                    records.push(rule);
                 }
             }
         }
-        ordered
+        records
     }
 }
 
@@ -540,7 +544,9 @@ fn resolve_cross_room_unfiltered<'a>(
 
     let global = resolve(global_candidates.clone(), retired);
     let rules = filter_about(&global, about);
-    let listed: HashSet<&str> = rules.iter().map(|rule| rule.id.as_str()).collect();
+    // Records, not IDs: a retired record may share its ID with a wider rule it does not replace.
+    let listed: HashSet<*const RuleRecord> =
+        rules.iter().map(|rule| std::ptr::from_ref(*rule)).collect();
 
     let mut by_workspace = Vec::new();
     for (ws, ws_own) in grouped {
@@ -563,7 +569,7 @@ fn resolve_cross_room_unfiltered<'a>(
             .collect();
         let own: Vec<&RuleRecord> = effective
             .into_iter()
-            .filter(|record| !listed.contains(record.id.as_str()))
+            .filter(|record| !listed.contains(&std::ptr::from_ref(*record)))
             .collect();
         let group_rules = filter_about(&own, about);
         if !group_rules.is_empty() || !suppressed.is_empty() {

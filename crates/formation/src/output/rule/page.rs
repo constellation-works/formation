@@ -69,7 +69,8 @@ impl<'a> Page<'a> {
     }
 
     pub(super) fn of_seat(group: &'a str, list: &'a SeatRuleList) -> Self {
-        let mut entries: Vec<Entry<'_>> = records(list).into_iter().map(Entry::declared).collect();
+        let mut entries: Vec<Entry<'_>> =
+            list.all_rules().into_iter().map(Entry::declared).collect();
         // A retired rule is in force nowhere, so nothing replaces it.
         if !list.retired && !list.by_workspace.is_empty() {
             for entry in &mut entries {
@@ -125,10 +126,16 @@ impl<'a> Page<'a> {
         if let Some(subject) = self.filter.about {
             text.push_str(&format!(" about {}", display_line(subject)));
         }
-        let workspace = self.filter.workspace.map(|workspace| match workspace {
-            ALL_WORKSPACES => "for every workspace".to_owned(),
-            workspace => format!("in {}", display_line(workspace)),
-        });
+        let workspace = self
+            .filter
+            .workspace
+            .map(|workspace| match (workspace, self.seat) {
+                // A seat's list does not mark a rule that another replaces in one workspace, so it
+                // says only what the rules declare.
+                (ALL_WORKSPACES, Some(_)) => "declared for all workspaces".to_owned(),
+                (ALL_WORKSPACES, None) => "for every workspace".to_owned(),
+                (workspace, _) => format!("in {}", display_line(workspace)),
+            });
         for part in workspace.into_iter().chain(traits.heading()) {
             text.push_str(", ");
             text.push_str(&part);
@@ -288,28 +295,6 @@ impl<'a> Traits<'a> {
         }
         notes
     }
-}
-
-/// Each record of a seat's list once, in display order.
-///
-/// A rule for several workspaces stands in several sections, and two retired records may share an
-/// ID and even every word. A section never repeats a record, so its second equal line is another.
-fn records(list: &SeatRuleList) -> Vec<&RuleView> {
-    let mut records: Vec<&RuleView> = Vec::new();
-    let sections =
-        std::iter::once(&list.rules).chain(list.by_workspace.iter().map(|section| &section.rules));
-    for rules in sections {
-        for (index, rule) in rules.iter().enumerate() {
-            let here = rules[..=index]
-                .iter()
-                .filter(|other| *other == rule)
-                .count();
-            if records.iter().filter(|other| **other == rule).count() < here {
-                records.push(rule);
-            }
-        }
-    }
-    records
 }
 
 /// Work out where `entry` is in force for a seat that works across workspaces.
