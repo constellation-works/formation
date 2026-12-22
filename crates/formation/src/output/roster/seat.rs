@@ -18,7 +18,7 @@ pub(super) fn seat_list_output(listing: &SeatListing, mode: Mode) -> ExitCode {
     if listing.seats.is_empty() {
         let mut stderr = io::stderr().lock();
         let scope = match listing.group.as_deref() {
-            Some(group) => format!(" in group {}", cw_cli::escape(group)),
+            Some(group) => format!(" in group {}", display_line(group)),
             None => " across all groups".to_owned(),
         };
         let _ = writeln!(stderr, "No matching seats found{scope}.");
@@ -60,8 +60,8 @@ pub(super) fn seat_mutation_output(mutation: &SeatMutation, mode: Mode) -> ExitC
         writeln!(
             out,
             "{} {} {} at rev {}{suffix}",
-            cw_cli::escape(&mutation.detail.group),
-            cw_cli::escape(&mutation.detail.seat),
+            display_line(&mutation.detail.group),
+            display_line(&mutation.detail.seat),
             mutation.action,
             mutation.revision,
         )?;
@@ -76,16 +76,16 @@ pub(super) fn seat_retirement_output(retirement: &SeatRetirement, mode: Mode) ->
     }
     let mut line = format!(
         "{} {} ({}) retired at rev {} gen {} by {} at {}",
-        cw_cli::escape(&retirement.group),
-        cw_cli::escape(&retirement.seat),
-        cw_cli::escape(&retirement.rank),
+        display_line(&retirement.group),
+        display_line(&retirement.seat),
+        display_line(&retirement.rank),
         retirement.revision,
         retirement.generation,
-        cw_cli::escape(&retirement.retired_by),
+        display_line(&retirement.retired_by),
         retirement.retired_at,
     );
     if let Some(reason) = retirement.reason.as_deref() {
-        line.push_str(&format!(" ({})", cw_cli::escape(reason)));
+        line.push_str(&format!(" ({})", display_line(reason)));
     }
     stdout_result(writeln!(io::stdout().lock(), "{line}"))
 }
@@ -122,32 +122,32 @@ fn seat_list_table(listing: &SeatListing) -> Table {
 
 fn all_group_cells(seat: &SeatListEntry) -> [Cell; 7] {
     [
-        Cell::new(cw_cli::escape(&seat.group)),
-        Cell::new(cw_cli::escape(&seat.seat)),
-        Cell::new(cw_cli::escape(&seat.rank)),
+        Cell::new(display_line(&seat.group)),
+        Cell::new(display_line(&seat.seat)),
+        Cell::new(display_line(&seat.rank)),
         Cell::from(
             seat.unit
                 .as_deref()
-                .map(|unit| cw_cli::escape(unit).into_owned()),
+                .map(|unit| display_line(unit).into_owned()),
         ),
-        Cell::new(cw_cli::escape(&seat.reports_to)),
+        Cell::new(display_line(&seat.reports_to)),
         Cell::new(seat.state),
-        Cell::new(cw_cli::escape(&seat.title)),
+        Cell::new(display_line(&seat.title)),
     ]
 }
 
 fn single_group_cells(seat: &SeatListEntry) -> [Cell; 6] {
     [
-        Cell::new(cw_cli::escape(&seat.seat)),
-        Cell::new(cw_cli::escape(&seat.rank)),
+        Cell::new(display_line(&seat.seat)),
+        Cell::new(display_line(&seat.rank)),
         Cell::from(
             seat.unit
                 .as_deref()
-                .map(|unit| cw_cli::escape(unit).into_owned()),
+                .map(|unit| display_line(unit).into_owned()),
         ),
-        Cell::new(cw_cli::escape(&seat.reports_to)),
+        Cell::new(display_line(&seat.reports_to)),
         Cell::new(seat.state),
-        Cell::new(cw_cli::escape(&seat.title)),
+        Cell::new(display_line(&seat.title)),
     ]
 }
 
