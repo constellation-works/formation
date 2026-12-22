@@ -112,16 +112,20 @@ impl Drop for AuditGuard<'_> {
         }
         self.event.duration_ms = duration_ms(self.start);
         let outcome = match self.sink {
-            // A closed room takes no writes, so its refusals leave no event either.
-            AuditSink::Room(_) if self.event.error_code.as_deref() == Some("room_closed") => {
-                return;
-            }
             // Only the event of `roster close` itself follows the closure it records.
             AuditSink::Room(store)
                 if self.event.status == AuditStatus::Success
                     && self.event.command == ROSTER_CLOSE =>
             {
                 store.write_closing(|tx| tx.audit().append(&self.event))
+            }
+            // A closed room takes no writes, so its refusals leave no event either: neither
+            // one refused with `room_closed`, nor one refused earlier for another reason.
+            AuditSink::Room(store)
+                if self.event.error_code.as_deref() == Some("room_closed")
+                    || matches!(store.is_closed(), Ok(true)) =>
+            {
+                return;
             }
             AuditSink::Room(store) => store.write(|tx| tx.audit().append(&self.event)),
             AuditSink::Home { home, group } => home.write(|tx| {
@@ -132,7 +136,10 @@ impl Drop for AuditGuard<'_> {
                 Ok(())
             }),
         };
-        if let Err(err) = outcome {
+        // A room that closed after the check above refuses the same way; that is no warning.
+        if let Err(err) = outcome
+            && err.code() != "room_closed"
+        {
             tracing::warn!(error=%err, "could not record Formation audit event");
         }
     }

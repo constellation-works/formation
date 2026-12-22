@@ -284,6 +284,32 @@ fn a_schema_25_group_without_a_roster_lists_its_seats_and_empty_records() {
     refuse_writers(&home, &before);
 }
 
+#[test]
+fn a_closed_group_refusal_for_another_reason_writes_one_json_error() {
+    let home = Home::closed(false);
+    let old = home.room("old");
+    let before = files(&old);
+    for (writer, code) in [
+        (
+            &["mail", "send", "0-chief", "--id", "bad id!", "--body", "x"][..],
+            "invalid_identifier",
+        ),
+        (
+            &["mail", "send", "0-chief", "--id", "two", "--body", ""][..],
+            "invalid_body",
+        ),
+    ] {
+        let (verb, rest) = writer.split_at(2);
+        let target = ["--group", "old", "--as", "demo-capt"];
+        let args = [&["--cli-version", "2"], verb, &target, rest].concat();
+        let out = home.run("json", &args, b"");
+        assert_eq!(out.status.code(), Some(1), "{writer:?}: {out:?}");
+        let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], code, "{writer:?}: {error}");
+        assert!(files(&old) == before, "{writer:?} changed the closed group");
+    }
+}
+
 /// Every writer refuses, warns of nothing and leaves the files as they were.
 fn refuse_writers(home: &Home, before: &Files) {
     let old = home.room("old");
