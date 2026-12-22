@@ -2,7 +2,7 @@
 //! formation-store, cw-base, time, tracing, serde, serde_json, sha2,
 //! thiserror and toml.
 
-pub mod artifact;
+pub(crate) mod artifact;
 pub mod duty;
 pub mod grant;
 pub mod hook;
