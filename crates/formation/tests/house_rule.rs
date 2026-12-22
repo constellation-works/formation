@@ -2041,6 +2041,19 @@ fn retired_records_that_share_an_id_all_stand_on_a_seats_page() {
         "{}",
         shown.stderr
     );
+    // `rule show <id>` reads one record per ID, the active one first and then the newest. Two
+    // retired records share `ctl`, so the page must not point a reader there for a source or date.
+    assert!(
+        !shown.stderr.contains("formation rule show"),
+        "{}",
+        shown.stderr
+    );
+    let group = page(&root, &["--retired"], 80);
+    assert!(
+        !group.stderr.contains("formation rule show"),
+        "{}",
+        group.stderr
+    );
 
     // Through a pipe, which is how a seat reads the list, and in JSON, the same five records.
     let piped = run(
