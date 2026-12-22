@@ -37,7 +37,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 
 | Module | Owns |
 | --- | --- |
-| `app/artifact/` | Durable shift evidence saved and checked by `duty report`, `duty handoff`, `duty verify`, `group handoff` and `group close`. `evidence.rs` publishes local bytes at a group revision under the verified seat's attribution; `rule.rs` holds the pure source-path and operation-id rules |
+| `app/artifact.rs` | Internal publication of shift evidence for `duty report`, `duty handoff`, `group handoff` and `group close`: checks local source paths, derives operation ids, and saves or stages bytes at a group revision under the verified seat's attribution |
 | `app/duty/` | Offline reading and validation of the operator's duty file in the Formation home (`file.rs`: the global and rank tables, three phases, additive composition) and the exact text and SHA-256 digest a group pins. `assigned.rs` checks occupant generations, independent verification and stored evidence for phase events |
 | `app/grant/` | Authority grants, withholds, house catalogs (`house` commands) and group rules (`rule` commands), with pure rules in `rule.rs`. Reach collects the store's borrowed `RosterSeat` workspace view into sorted sets |
 | `app/hook.rs` | Mail delivery into client **hooks** (Claude Code, Codex and Antigravity callbacks), including generation-fenced Claude waiter leases across indexed `formation.sqlite3` session routes |

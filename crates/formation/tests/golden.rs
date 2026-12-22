@@ -4197,19 +4197,7 @@ fn a_damaged_closed_room_does_not_hide_other_groups() {
         .unwrap()
         .write(|tx| tx.close_room(20, "chief"))
         .unwrap();
-    // The typed audit API cannot write a malformed time.
-    let mut corrupt = root.command("python3");
-    corrupt
-        .args([
-            "-I",
-            "-c",
-            "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); \
-             db.execute('INSERT INTO audit(event) VALUES(?)', (sys.argv[2],)); db.commit()",
-        ])
-        .arg(unsummarized.join("inbox.sqlite3"))
-        .arg(r#"{"at":"not-a-time","command":"mail join","status":"success"}"#);
-    let corrupted = support::output_with_input(&mut corrupt, root.path(), b"");
-    assert!(corrupted.status.success(), "{corrupted:?}");
+    append_unparseable_join(&root, &unsummarized);
 
     // Each bad room stays local: other groups list, and its history stays refused.
     let duty = root.home().join(".formation/duty.toml");
@@ -4262,6 +4250,22 @@ fn a_damaged_closed_room_does_not_hide_other_groups() {
     assert!(output.status.success(), "{output:?}");
     let shown: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(shown["opened_at"], "not-a-time");
+}
+
+/// Append a `mail join` audit event with an unparseable time, which the typed audit API refuses.
+fn append_unparseable_join(root: &TempRoot, room: &std::path::Path) {
+    let mut corrupt = root.command("python3");
+    corrupt
+        .args([
+            "-I",
+            "-c",
+            "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); \
+             db.execute('INSERT INTO audit(event) VALUES(?)', (sys.argv[2],)); db.commit()",
+        ])
+        .arg(room.join("inbox.sqlite3"))
+        .arg(r#"{"at":"not-a-time","command":"mail join","status":"success"}"#);
+    let corrupted = support::output_with_input(&mut corrupt, root.path(), b"");
+    assert!(corrupted.status.success(), "{corrupted:?}");
 }
 
 #[test]

@@ -69,14 +69,6 @@ pub enum FieldChange<T> {
     Clear,
 }
 
-impl<T> FieldChange<T> {
-    /// Whether this field was explicitly modified.
-    #[must_use]
-    pub const fn is_changed(&self) -> bool {
-        !matches!(self, Self::Keep)
-    }
-}
-
 /// Request to add one individual seat to a versioned group.
 pub struct AddSeatRequest {
     /// Stable seat identifier unique within the group.

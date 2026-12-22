@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use super::{handoff, staffing, unit};
-use crate::app::artifact::evidence;
+use crate::app::artifact;
 use crate::app::{duty, redact};
 use crate::composition;
 use crate::runtime::Ctx;
@@ -183,7 +183,7 @@ pub(super) fn save_evidence(
     drop(snapshot);
     let (file_name, bytes, kind) = match request.input {
         CloseEvidenceInput::Inventory(path) => {
-            let path = evidence::local_path(ctx, &path)?;
+            let path = artifact::local_path(ctx, &path)?;
             let bytes = formation_store::scaffold::read_owned(&path, MAX_INVENTORY_BYTES)?
                 .ok_or_else(|| refusal("close inventory file does not exist"))?;
             let inventory: Inventory = serde_json::from_slice(&bytes)
@@ -210,7 +210,7 @@ pub(super) fn save_evidence(
     };
     let file_name = ArtifactFileName::try_new(file_name)
         .map_err(|_| refusal("invalid close evidence filename"))?;
-    let record = evidence::save(
+    let record = artifact::save(
         ctx,
         &store,
         &seat,
