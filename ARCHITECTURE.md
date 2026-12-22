@@ -2,7 +2,7 @@
 type: architecture
 summary: Crate layering, the component dependency table and links to Formation's architecture pages.
 created_date: 2026-11-24
-updated_date: 2026-12-16
+updated_date: 2026-12-21
 ---
 
 # Formation architecture
@@ -21,11 +21,11 @@ Dependencies point strictly downward across three layers: **Surface** (`formatio
 | --- | --- | --- | --- |
 | **Surface** | `formation` | CLI argument parsing, typed app-command translation, host subprocess ports, stdout/stderr, terminal probing and rendering via `cw-cli` and `cw-app` | Never opens a store or database |
 | **Application** | `formation-core` | Subject workflows, pure rules, process-environment composition and the shared execution runtime (`runtime::exec`) | Reaches storage only through `Store`, `Snapshot`, `Tx` and `scaffold`, never files or SQLite directly |
-| **Persistence** | `formation-store` | Record contracts, SQLite schema and transactions (`cw-sqlite`), private session pointers (`cw-fs`), seat folders and host scaffold installation | Never exposes a database connection to callers |
+| **Persistence** | `formation-store` | Record contracts, SQLite schema and transactions (`cw-sqlite`), private files and seat folders (`cw-fs`) and host scaffold installation | Never exposes a database connection to callers |
 
 Workspace invariants:
 
-- **Lock order:** a session pointer lock is always taken before a room database's write lock, never in the reverse order (STD-03 §R3).
+- **Lock order:** a seat's start lock (`<home>/starts/<group>/<seat>.lock`) is always taken before the home database's write lock, never in the reverse order. The one reverse-order acquisition, the probe in `guard_start_in_flight` (`formation-core`), takes the start lock without waiting, so it cannot deadlock (STD-03 §R3).
 - **No network sockets:** no crate opens a network socket (`std::net`).
 - **Test and surface isolation:** `cw-testkit` is dev-only; `formation-store` and `formation-core` never depend on surface, terminal or process-management crates.
 - **Placement:** new code goes in the lowest unit whose STD-02 §R43 sentence covers it without adding an upward import.

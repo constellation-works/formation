@@ -2,7 +2,7 @@
 type: architecture
 summary: End-to-end data flow across Formation's crates and links to each component architecture page.
 created_date: 2026-12-08
-updated_date: 2026-12-22
+updated_date: 2026-12-21
 ---
 
 # Formation architecture overview
@@ -15,7 +15,7 @@ Formation coordinates desktop and headless agent sessions during a **shift** (a 
 
 - [formation](formation.md): CLI entry points, argument parsing, host subprocess adapters and terminal or JSON output rendering.
 - [formation-core](formation-core.md): Subject applications, pure domain rules, environment composition and the shared execution runtime.
-- [formation-store](formation-store.md): Record contracts, SQLite migrations, transactional repositories, session pointers and host scaffolding.
+- [formation-store](formation-store.md): Record contracts, SQLite migrations, transactional repositories and host scaffolding.
 
 ## Follow a message
 
