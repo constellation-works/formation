@@ -28,10 +28,10 @@ pub(super) struct Open {
     /// Mark the request as blocking the asker's work.
     #[arg(long)]
     blocking: bool,
-    /// Workspace name or `all`; defaults to first assigned or `all` if none.
+    /// Workspace it concerns, or `all` [default: first assigned, else all]
     #[arg(long, value_name = "WORKSPACE")]
     workspace: Option<String>,
-    /// Workspace binds, repeatable; default: effective target workspace.
+    /// Workspace the decision binds, repeatable [default: target workspace]
     #[arg(long = "binds", value_name = "WORKSPACE")]
     binds: Vec<String>,
     /// Open and settle with this option under your own authority.
