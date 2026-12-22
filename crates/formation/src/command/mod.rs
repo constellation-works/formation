@@ -51,9 +51,9 @@ pub(crate) enum Command {
     Rule(rule::Rule),
     /// File, route and decide requests under delegated authority.
     Request(request::Request),
-    /// Install the Formation skill and provider hooks from this binary.
+    /// Set up Formation: install its skill and provider hooks.
     Init(init::Init),
-    /// Install a Formation release, then refresh the skill and hooks.
+    /// Install a Formation release and bring its files up to date.
     Update(update::Update),
 }
 

@@ -1,4 +1,4 @@
-Install the Formation skill and provider hooks from this binary
+Set up Formation: install its skill and provider hooks
 
 Usage: formation init [OPTIONS]
 

@@ -138,7 +138,7 @@ When you open chats yourself, open majors first, then lieutenants, then sergeant
 Run `formation status --group <group>` and tell the general:
 
 - who is online, with each model and where the choice came from;
-- which seats are unfilled, and what would fill them. `status` calls a planned seat that nobody has taken a pickup gap;
+- which seats are unfilled, and what would fill them. `status` counts a pickup gap for each seat that is neither online nor retired (pending, starting, offline or failed), and for each seat with a replacement pending, even while its incumbent is online;
 - what carried over, and what needs a decision now.
 
 Then follow [colonel](colonel.md).

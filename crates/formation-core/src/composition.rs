@@ -455,7 +455,7 @@ fn parse_group_id(raw: &str) -> Result<GroupId, Error> {
 }
 
 /// The one group that is not closed. Legacy rooms are never picked: they must be named.
-fn sole_active_group(home: Option<&HomeStore>) -> Result<GroupId, Error> {
+pub(crate) fn sole_active_group(home: Option<&HomeStore>) -> Result<GroupId, Error> {
     let mut active = Vec::new();
     if let Some(store) = home {
         for record in store.read_compat()?.groups().list()? {

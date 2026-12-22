@@ -1,8 +1,146 @@
 //! Owns the root command declaration and may import command, clap and cw-cli.
 
 use clap::{CommandFactory, Parser};
+use cw_cli::help::{self, Group};
 
 use crate::command::Command;
+
+/// The headings of the root page, each with its commands in working order.
+pub(crate) const ROOT: &[Group<'_>] = &[
+    Group {
+        heading: "Setup",
+        commands: &["init", "update", "completions", "help"],
+    },
+    Group {
+        heading: "Shift",
+        commands: &["group", "status", "roster", "unit", "rank", "duty"],
+    },
+    Group {
+        heading: "Communication",
+        commands: &["mail", "watch", "hook"],
+    },
+    Group {
+        heading: "Authority",
+        commands: &["grant", "house", "rule", "request"],
+    },
+];
+
+/// The headings of each command whose own help page is long enough to need them.
+pub(crate) const NOUNS: &[(&str, &[Group<'_>])] = &[
+    (
+        "group",
+        &[
+            Group {
+                heading: "Inspect",
+                commands: &["list", "show"],
+            },
+            Group {
+                heading: "Open",
+                commands: &["check", "add", "start"],
+            },
+            Group {
+                heading: "Run",
+                commands: &["apply", "update", "handoff"],
+            },
+            Group {
+                heading: "Finish",
+                commands: &["close"],
+            },
+            Group {
+                heading: "Help",
+                commands: &["help"],
+            },
+        ],
+    ),
+    (
+        "duty",
+        &[
+            Group {
+                heading: "Inspect",
+                commands: &["list", "show", "check"],
+            },
+            Group {
+                heading: "Work",
+                commands: &["report", "block", "handoff"],
+            },
+            Group {
+                heading: "Settle",
+                commands: &["verify", "waive"],
+            },
+            Group {
+                heading: "Help",
+                commands: &["help"],
+            },
+        ],
+    ),
+    (
+        "mail",
+        &[
+            Group {
+                heading: "Join",
+                commands: &["join", "who"],
+            },
+            Group {
+                heading: "Send",
+                commands: &["send", "sent"],
+            },
+            Group {
+                heading: "Read",
+                commands: &["inbox", "show", "log", "ack"],
+            },
+            Group {
+                heading: "Help",
+                commands: &["help"],
+            },
+        ],
+    ),
+    (
+        "watch",
+        &[
+            Group {
+                heading: "Inspect",
+                commands: &["list", "check"],
+            },
+            Group {
+                heading: "Manage",
+                commands: &["add", "pause", "resume", "remove"],
+            },
+            Group {
+                heading: "Read",
+                commands: &["run", "wait", "stop"],
+            },
+            Group {
+                heading: "Help",
+                commands: &["help"],
+            },
+        ],
+    ),
+    (
+        "request",
+        &[
+            Group {
+                heading: "Inspect",
+                commands: &["list", "show"],
+            },
+            Group {
+                heading: "Ask",
+                commands: &["open", "advise", "pass"],
+            },
+            Group {
+                heading: "Decide",
+                commands: &["settle", "reopen"],
+            },
+            Group {
+                heading: "Transfer",
+                commands: &["carry"],
+            },
+            Group {
+                heading: "Help",
+                commands: &["help"],
+            },
+        ],
+    ),
+];
 
 /// Coordinate agent sessions, shifts and communication.
 #[derive(Parser)]
@@ -16,88 +154,35 @@ pub(crate) struct Cli {
     pub(crate) command: Command,
 }
 
-/// The derived commands and kit completions.
-pub(crate) fn root() -> clap::Command {
-    let command = Cli::command().subcommand(cw_cli::completion::command());
-    let mut help_command = command.clone();
-    help_command.build();
-    command.help_template(root_help_template(&help_command))
+/// The derived commands and kit completions, with the long help pages grouped by the kit and
+/// wrapped to `help_width`.
+pub(crate) fn root(help_width: Option<usize>) -> clap::Command {
+    let command = tree();
+    // A page needs its built form: the full command path, the global options and `help`.
+    let mut built = command.clone();
+    built.build();
+    let command = command.mut_subcommands(|page| {
+        let name = page.get_name();
+        let sections = NOUNS.iter().find(|(noun, _)| *noun == name);
+        match (sections, built.find_subcommand(name)) {
+            (Some((_, sections)), Some(built)) => {
+                let mut grouped = help::grouped(built.clone(), sections, help_width);
+                page.override_help(grouped.render_help())
+            }
+            _ => page,
+        }
+    });
+    help::grouped(command, ROOT, help_width)
 }
 
-/// Render grouped root help from clap's assembled command tree.
-///
-/// Each section lists command names; the description for a name is read from
-/// that subcommand's clap declaration (`get_about`), so the root list cannot
-/// drift from `Command` or attach a summary to the wrong command by position.
-fn root_help_template(command: &clap::Command) -> String {
-    const SECTIONS: [(&str, &[&str]); 4] = [
-        ("Setup and help", &["init", "update", "completions", "help"]),
-        (
-            "Shift",
-            &["group", "status", "roster", "unit", "rank", "duty"],
-        ),
-        ("Communication", &["mail", "watch", "hook"]),
-        ("Authority", &["grant", "house", "rule", "request"]),
-    ];
-
-    let visible_commands = || {
-        command
-            .get_subcommands()
-            .filter(|subcommand| !subcommand.is_hide_set())
-    };
-    let name_width = visible_commands()
-        .map(|subcommand| subcommand.get_name().len())
-        .max()
-        .unwrap_or_default();
-    let mut listed = 0;
-    let sections = SECTIONS
-        .iter()
-        .map(|(heading, names)| {
-            let mut section = format!("{heading}:");
-            for name in *names {
-                let subcommand = command.find_subcommand(name).unwrap_or_else(|| {
-                    panic!("root help section {heading} names unknown command {name}")
-                });
-                if subcommand.is_hide_set() {
-                    continue;
-                }
-                listed += 1;
-                let about = subcommand.get_about().map(|about| about.to_string());
-                let about = about.unwrap_or_else(|| {
-                    panic!("root help command {name} has no clap about description")
-                });
-                assert!(
-                    !about.is_empty(),
-                    "root help command {name} has no clap about description"
-                );
-                section.push_str(&format!(
-                    "\n  {:<name_width$}  {about}",
-                    subcommand.get_name()
-                ));
-            }
-            section
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(listed, visible_commands().count());
-    for subcommand in visible_commands() {
-        assert!(
-            SECTIONS
-                .iter()
-                .any(|(_, names)| names.contains(&subcommand.get_name())),
-            "root help sections must include visible command {}",
-            subcommand.get_name()
-        );
-    }
-
-    format!(
-        "{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{}\n\nOptions:\n{{options}}\n",
-        sections.join("\n\n")
-    )
+/// The commands as declared, before their help is grouped.
+pub(crate) fn tree() -> clap::Command {
+    Cli::command().subcommand(cw_cli::completion::command())
 }
 
 /// The root command without `--version`, used to generate completions. The kit
 /// copies the visible arguments onto a bare command, and clap's debug assertions reject a copied
 /// version action there, so the script leaves `-V` out.
 pub(crate) fn completion_root() -> clap::Command {
-    root().disable_version_flag(true)
+    root(None).disable_version_flag(true)
 }

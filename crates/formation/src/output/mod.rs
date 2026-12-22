@@ -30,6 +30,7 @@ pub(crate) use common::error;
 pub(crate) use common::failure;
 pub(crate) use common::init_logging;
 pub(crate) use common::mode::resolve as resolve_mode;
+pub(crate) use common::terminal::help_width;
 pub(crate) use completion::write as completions;
 pub(crate) use duty::result as duty_result;
 pub(crate) use grant::{
