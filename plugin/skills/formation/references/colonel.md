@@ -41,7 +41,7 @@ formation --cli-version 2 group start <group> --seat <new sergeant>
 Add `--via <captain>` when the platoon is in a company. Scopes must not overlap (`overlapping_scope`). Repeating the same request returns the same seat. When the work is accepted, retire the squad:
 
 ```sh
-formation --cli-version 2 unit retire squad <id> --confirm --claims "<state>" --evidence <group/artifact> --worktree "<state>" --helper-results "<state>" --group <group>
+formation --cli-version 2 unit retire squad <id> --confirm --claims "<state>" --evidence <artifact> --worktree "<state>" --helper-results "<state>" --group <group>
 ```
 
 To add a repository to the group: `unit add platoon <repo> --provider <family> --mode <attack|defend> --repo <repo>`.
@@ -73,7 +73,7 @@ Review the reporting load at the sixth platoon, or sooner if requests wait or yo
 3. Send the captain its first message, `formation seat <company>-capt <group>`, and set its record with `roster update`.
 4. Send any notices the change lists as pending with `unit move --retry --revision <n>`.
 
-Dissolve it with `unit retire company <company>` when the work can come back to you.
+Dissolve it with `unit retire company <company> --confirm --revision <n> --reason "<why>"` when the work can come back to you.
 
 ## Majors and design rounds
 
@@ -83,7 +83,7 @@ Dissolve it with `unit retire company <company>` when the work can come back to 
 | Something new | The major with the fewest open asks |
 | A review | A major who did not write it, on another model family where the risk is high |
 
-Add a major with `roster add 0-maj-<subject> --rank major --reports-to <your seat>`, then start it.
+Add a major with `roster add 0-maj-<subject> --rank major --reports-to <your seat>`. `roster add` does not add the seat to the plan, so `group start` will refuse it with `unknown_seat`; open it manually with `formation seat <seat> <group>` (or add the seat to the plan with `group apply --confirm` first, then `group start` can pick it up).
 
 A **round** gives one design to several majors who write alone. Only the general orders one. Give each the task, the word `round` and a letter, and nothing else. A later addition goes to all of them in the same words. When all have answered, read every draft, choose one, fold in the best of the others and open one `design` request for the general. Say in it if you run on the same model as a writer.
 
