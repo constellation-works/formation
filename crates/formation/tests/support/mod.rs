@@ -190,6 +190,13 @@ impl SpawnedChild {
         }
     }
 
+    /// The owned handle, for a wait that must leave reaping and the status to it.
+    #[cfg(unix)]
+    #[allow(dead_code, reason = "only hook fixtures wait for a stopped child")]
+    pub(crate) fn child_mut(&mut self) -> &mut Child {
+        self.0.as_mut().unwrap()
+    }
+
     #[cfg(unix)]
     #[allow(dead_code, reason = "only fixture tests inspect a terminal writer")]
     pub(crate) fn is_running(&mut self) -> bool {
@@ -401,26 +408,26 @@ impl SpawnedChild {
 
 impl Drop for SpawnedChild {
     fn drop(&mut self) {
-        if self.0.is_some() {
-            #[cfg(unix)]
-            if matches!(
-                self.0.as_mut().and_then(|child| child.try_wait().ok()),
-                Some(None)
-            ) {
-                let _ = self.terminate();
-                let child = self.0.as_mut().unwrap();
-                let deadline = Instant::now() + Duration::from_secs(3);
-                while Instant::now() < deadline {
-                    if matches!(child.try_wait(), Ok(Some(_))) {
-                        return;
-                    }
-                    std::thread::sleep(Duration::from_millis(20));
+        // Signal only a child known to be running. One already reaped, here or behind the
+        // handle's back (`ECHILD`), leaves no PID this guard may signal (STD-03 §R14).
+        if !matches!(self.0.as_mut().map(Child::try_wait), Some(Ok(None))) {
+            return;
+        }
+        #[cfg(unix)]
+        {
+            let _ = self.terminate();
+            let child = self.0.as_mut().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    return;
                 }
+                std::thread::sleep(Duration::from_millis(20));
             }
-            let _ = self.kill();
-            if let Some(mut child) = self.0.take() {
-                let _ = child.wait();
-            }
+        }
+        let _ = self.kill();
+        if let Some(mut child) = self.0.take() {
+            let _ = child.wait();
         }
     }
 }
