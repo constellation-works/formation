@@ -51,12 +51,17 @@ moved.
 
 ## Fix before removing anything
 
-| Gap | What to do |
-| --- | --- |
-| A legacy seat's brief is readable only through the old `card show` | Let `roster list` and `roster show <seat>` read a closed legacy group |
-| `mail send`, `mail inbox`, `mail who` and `mail ack` still change a closed legacy group | Make the reader read-only. Refuse `send` and `ack`. `inbox` and `who` report without recording delivery or presence. This replaces the roster design's rule that a closed room still accepts mail |
-| Five of the 21 groups never had a roster. Their requests, grants and rules are refused with advice to run `roster apply` | Return an empty list |
-| Error messages and help still name removed commands, `--room`, the admiral and the chief | Reword them. Version 2 output also says "room" where it means group |
+[#921](https://github.com/constellation-works/formation/pull/921) closed three gaps. On a
+closed legacy group:
+
+- `roster list` and `roster show <seat>` read it, with each seat's brief;
+- every reader leaves its files unchanged, and `mail send`, `mail ack` and `mail join` are
+  refused. This replaces the older rule that a closed room still accepts mail;
+- a group that never had a roster gives empty lists of requests, grants and rules.
+
+One gap is left. Error messages and help still name removed commands, `--room`, the
+admiral and the chief, and version 2 output says "room" where it means group. Reword
+them as the commands go.
 
 ## Commands
 
