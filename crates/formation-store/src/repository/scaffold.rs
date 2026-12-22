@@ -600,7 +600,7 @@ pub fn close_fence_config() -> Result<Option<(std::path::PathBuf, String)>, Erro
     // inspect the untrusted suffix's components without following any other link.
     let system = canonical(Path::new("/etc"))?;
     let directory = system.join("formation").join("close-fence");
-    load_close_fence_config(&directory)
+    load_close_fence_config(&directory, Path::new("/"), 0)
 }
 
 /// Refuse verification when file ownership guarantees are unavailable.
@@ -612,18 +612,26 @@ pub fn close_fence_config() -> Result<Option<(std::path::PathBuf, String)>, Erro
     ))
 }
 
+/// Load the verifier in `directory`, trusting only entries that `owner` alone can write, from
+/// `anchor` down. Production passes `/` and root; tests pass a directory they control.
 #[cfg(unix)]
 pub(super) fn load_close_fence_config(
     directory: &Path,
+    anchor: &Path,
+    owner: u32,
 ) -> Result<Option<(std::path::PathBuf, String)>, Error> {
     use std::os::unix::fs::MetadataExt;
-    for path in directory.ancestors().collect::<Vec<_>>().into_iter().rev() {
+    // Only the anchor's own parents are skipped, so an unrelated anchor skips nothing.
+    let trusted = directory
+        .ancestors()
+        .filter(|path| *path == anchor || !anchor.starts_with(path));
+    for path in trusted.collect::<Vec<_>>().into_iter().rev() {
         let meta = match std::fs::symlink_metadata(path) {
             Ok(meta) => meta,
             Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(source) => return Err(io_error("inspect", path, source)),
         };
-        if !meta.is_dir() || meta.uid() != 0 || mode_of(&meta) & 0o022 != 0 {
+        if !meta.is_dir() || meta.uid() != owner || mode_of(&meta) & 0o022 != 0 {
             return Err(refused(path, "is not a protected system directory"));
         }
     }
@@ -632,7 +640,7 @@ pub(super) fn load_close_fence_config(
     for file in [&path, &owner_file] {
         let meta =
             std::fs::symlink_metadata(file).map_err(|source| io_error("inspect", file, source))?;
-        if !meta.is_file() || meta.uid() != 0 || mode_of(&meta) & 0o022 != 0 {
+        if !meta.is_file() || meta.uid() != owner || mode_of(&meta) & 0o022 != 0 {
             return Err(refused(
                 file,
                 "must be a protected file owned by the host administrator",
@@ -643,11 +651,11 @@ pub(super) fn load_close_fence_config(
         return Err(refused(&path, "is not executable"));
     }
     let bytes = read(&owner_file, 128)?;
-    let owner = std::str::from_utf8(&bytes)
+    let external = std::str::from_utf8(&bytes)
         .map_err(|_| refused(&owner_file, "is not UTF-8"))?
         .trim();
-    if !crate::contract::bounded_identifier(owner) {
+    if !crate::contract::bounded_identifier(external) {
         return Err(refused(&owner_file, "does not name a valid owner"));
     }
-    Ok(Some((path, owner.to_owned())))
+    Ok(Some((path, external.to_owned())))
 }
