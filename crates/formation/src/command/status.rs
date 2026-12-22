@@ -10,7 +10,7 @@ use super::common::contract::{self, GlobalOptions};
 /// Show a read-only overview of the group.
 #[derive(Args)]
 pub(crate) struct Status {
-    /// Calling seat (defaults to the session seat or the general at a terminal).
+    /// Seat to act as [default: your session's; general in a terminal].
     #[arg(long = "as", value_name = "SEAT")]
     seat: Option<String>,
     /// Print full recent message bodies.

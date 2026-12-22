@@ -28,17 +28,16 @@ pub(super) struct Open {
     /// Mark the request as blocking the asker's work.
     #[arg(long)]
     blocking: bool,
-    /// Workspace the request concerns: `all` or one in the roster (default: your own).
+    /// Workspace it concerns, or `all` [default: your own].
     #[arg(long, value_name = "WORKSPACE")]
     workspace: Option<String>,
-    /// Workspace this decision binds. Repeat for each bound workspace (default: target workspace).
+    /// Workspace the decision binds, repeatable [default: --workspace].
     #[arg(long = "binds", value_name = "WORKSPACE")]
     binds: Vec<String>,
     /// Open and settle with this option under your own authority.
     #[arg(long, value_name = "LABEL")]
     settle: Option<String>,
-    /// Open anyway, as a follow-up, when the record already has a ruling: name the request the
-    /// refusal prints.
+    /// Follow up on this settled request of the same record.
     #[arg(long, value_name = "REQUEST")]
     after: Option<String>,
 }

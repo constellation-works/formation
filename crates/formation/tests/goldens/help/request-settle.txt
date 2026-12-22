@@ -6,11 +6,11 @@ Arguments:
   <REQUEST>  Request identifier
 
 Options:
-      --as <SEAT>          Joined seat to act as (default: session seat; a terminal acts as the general)
+      --as <SEAT>          Seat to act as [default: your session's; general in a terminal]
       --option <LABEL>     Label of the option you choose
       --json               Print machine-readable JSON
       --note <TEXT>        Explain the decision
       --general            Record the general's chat answer from a joined seat
       --source <TEXT>      Where the general gave the answer (required with --general)
-      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>  Group to use [default: $FORMATION_GROUP, else your session's]
   -h, --help               Print help

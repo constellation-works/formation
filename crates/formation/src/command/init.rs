@@ -56,8 +56,8 @@ const SKILL: &[(&str, &[u8])] = skill_files![
     "Examples:\n  formation init\n  formation init --provider codex --json"
 ))]
 pub(crate) struct Init {
-    /// Provider to install for (repeatable; default: every provider found).
-    #[arg(long, value_enum)]
+    /// Provider (claude, codex, antigravity), repeatable [default: all found].
+    #[arg(long, value_enum, hide_possible_values = true)]
     provider: Vec<Provider>,
     /// Print the result as JSON.
     #[arg(long)]

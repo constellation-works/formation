@@ -6,11 +6,11 @@ Arguments:
   [GROUP]  Group ID
 
 Options:
-      --seat <SEAT>        Start only this seat; repeat for more. Defaults to all non-retired planned seats. After admission, selecting a retired planned seat returns seat_retired
+      --seat <SEAT>        Start only this seat, repeatable [default: every active planned seat]
       --replace            Replace the seat's current occupant; requires one --seat and --generation
       --generation <N>     Occupant generation the replacement expects to find
       --json               Print the result as JSON
-      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>  Group to use [default: $FORMATION_GROUP, else your session's]
   -h, --help               Print help
 
 Exactly one GROUP or --group is required. For each selected planned seat, in hierarchy order,

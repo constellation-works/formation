@@ -6,9 +6,9 @@ Arguments:
   <REQUEST>  Request identifier
 
 Options:
-      --as <SEAT>          Joined seat to act as (default: session seat; a terminal acts as the general)
+      --as <SEAT>          Seat to act as [default: your session's; general in a terminal]
       --recommend <LABEL>  Label of the option you recommend
       --json               Print machine-readable JSON
       --note <TEXT>        Explain the recommendation supplied with --recommend
-      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>  Group to use [default: $FORMATION_GROUP, else your session's]
   -h, --help               Print help

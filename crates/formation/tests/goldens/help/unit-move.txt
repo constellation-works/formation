@@ -13,5 +13,5 @@ Options:
       --authorize-expansion      Authorize captain reach into the incoming repository
       --reason <REASON>          Record why the platoon is moving
       --json                     Print a JSON document
-      --group <NAME|PATH>        Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>        Group to use [default: $FORMATION_GROUP, else your session's]
   -h, --help                     Print help

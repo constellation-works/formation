@@ -24,8 +24,8 @@ pub(super) struct List {
     /// Filter seats by deployed unit or workspace ID.
     #[arg(long, value_name = "UNIT")]
     unit: Option<String>,
-    /// Filter by active state (`true` active including offline, `false` retired only; default all).
-    #[arg(long, value_name = "BOOL", action = clap::ArgAction::Set)]
+    /// Active seats (true, also offline) or retired (false) [default: all].
+    #[arg(long, value_name = "BOOL", hide_possible_values = true, action = clap::ArgAction::Set)]
     active: Option<bool>,
     /// List seats across every group from a terminal.
     #[arg(long)]

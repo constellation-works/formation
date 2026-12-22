@@ -22,10 +22,10 @@ const MAX_BYTES: u64 = 1024 * 1024;
     "  formation hook --provider antigravity --event user-prompt"
 ))]
 pub(crate) struct Hook {
-    /// Host that supplies the hook input.
+    /// Host that runs the hook.
     #[arg(long, value_enum)]
     provider: Provider,
-    /// Lifecycle event that invoked this command.
+    /// Event that ran the hook.
     #[arg(long, value_enum)]
     event: HookEvent,
     /// Seconds a Stop hook may wait for mail (nonnegative).

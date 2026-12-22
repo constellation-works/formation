@@ -11,22 +11,22 @@ Options:
       --revision <REVISION>      Expected group revision for company creation
       --generation <GENERATION>  Bound generation of the prepared captain
       --authorize-expansion      Authorize captain reach into the incoming repository
-      --parent <UNIT>            Parent unit ID (battalion or company for platoon; parent platoon for squad)
-      --repo <REPO>              Repository owned by a platoon (defaults to ID; platoon only)
-      --provider <PROVIDER>      Provider family (required for platoon; optional and must match parent platoon for squad)
-      --mode <MODE>              Execution mode for a platoon (platoon only) [possible values: attack, defend]
-      --seat <SEAT>              Explicit commander seat ID override (defaults to <id>-lt or <platoon>-sgt-<n>)
+      --parent <UNIT>            Parent unit: a squad's platoon, or a platoon's battalion or company
+      --repo <REPO>              Repository a platoon owns [default: its ID]
+      --provider <PROVIDER>      Provider family; a platoon needs one, a squad keeps its platoon's
+      --mode <MODE>              A platoon's mode [possible values: attack, defend]
+      --seat <SEAT>              Commander's seat ID [default: <id>-lt or <platoon>-sgt-<n>]
       --model <MODEL>            Optional external model policy name for the commander seat
       --effort <EFFORT>          Optional external effort policy string for the commander seat
-      --scope <SCOPE>            Disjoint write scope owned by a squad (repeatable; required for squad)
+      --scope <SCOPE>            Write scope only this squad owns, repeatable; a squad needs one
       --worktree <WORKTREE>      Optional distinct worktree identifier owned by a squad
       --reason <TEXT>            Reason for adding or reinforcing the unit (required for squad)
-      --exit-condition <TEXT>    Condition under which a squad completes and retires (required for squad)
-      --via <SEAT>               Current superior seat consolidating the request (required when under a company)
+      --exit-condition <TEXT>    When a squad is done and retires; a squad needs one
+      --via <SEAT>               Superior seat making the request; needed under a company
       --request-id <KEY>         Optional idempotency key for replaying a reinforcement request
-      --private <ID[:PROVIDER]>  Temporary same-family private helper as ID or ID:PROVIDER (max 2; squad only)
+      --private <ID[:PROVIDER]>  Temporary helper of a squad, of its provider family; at most 2
       --json                     Print a JSON document
-      --group <NAME|PATH>        Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>        Group to use [default: $FORMATION_GROUP, else your session's]
   -h, --help                     Print help
 
 Runs as the colonel or the general. Adding a platoon in attack mode

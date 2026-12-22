@@ -6,5 +6,5 @@ Arguments:
   <shell>  [possible values: bash, zsh, fish]
 
 Options:
-      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>  Group to use [default: $FORMATION_GROUP, else your session's]
   -h, --help               Print help

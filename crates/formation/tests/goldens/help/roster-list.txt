@@ -5,10 +5,10 @@ Usage: formation roster list [OPTIONS]
 Options:
       --rank <RANK>        Filter seats by exact full rank name
       --unit <UNIT>        Filter seats by deployed unit or workspace ID
-      --active <BOOL>      Filter by active state (`true` active including offline, `false` retired only; default all) [possible values: true, false]
+      --active <BOOL>      Active seats (true, also offline) or retired (false) [default: all]
       --all-groups         List seats across every group from a terminal
       --json               Print the result as JSON
-      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>  Group to use [default: $FORMATION_GROUP, else your session's]
   -h, --help               Print help
 
 Lists active and retired seats. Offline seats remain active. From a terminal without an agent

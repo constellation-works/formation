@@ -3,12 +3,12 @@ Check whether a seat may settle an authority class in a workspace
 Usage: formation grant check [OPTIONS] --seat <SEAT> --class <CLASS>
 
 Options:
-      --as <SEAT>                  Seat name for this command (default: seat recorded for this session, or the general at a terminal)
+      --as <SEAT>                  Seat to act as [default: your session's; general in a terminal]
       --seat <SEAT>                Seat name in the applied roster
       --class <CLASS>              Authority class from the catalog
-      --workspace <WORKSPACE|all>  Workspace to check (default: the seat's workspace, or `all`)
-      --json                       Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json)
-      --group <NAME|PATH>          Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --workspace <WORKSPACE|all>  Workspace to check [default: the seat's, or `all`]
+      --json                       Print JSON, whatever $FORMATION_FORMAT says
+      --group <NAME|PATH>          Group to use [default: $FORMATION_GROUP, else your session's]
   -h, --help                       Print help
 
 Exits 0 with the covering entry when authorized, or exits 1 with a refusal on stderr.

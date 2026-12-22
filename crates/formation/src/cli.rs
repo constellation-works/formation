@@ -144,10 +144,12 @@ pub(crate) const NOUNS: &[(&str, &[Group<'_>])] = &[
 
 /// Coordinate agent sessions, shifts and communication.
 #[derive(Parser)]
-#[command(version)]
+#[command(
+    version,
+    after_help = "Guide: https://github.com/constellation-works/formation/blob/main/docs/usage.md"
+)]
 pub(crate) struct Cli {
-    /// Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal
-    /// group).
+    /// Group to use [default: $FORMATION_GROUP, else your session's].
     #[arg(long, global = true, value_name = "NAME|PATH", display_order = 901)]
     pub(crate) group: Option<String>,
     #[command(subcommand)]

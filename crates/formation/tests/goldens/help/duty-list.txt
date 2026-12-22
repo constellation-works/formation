@@ -5,7 +5,7 @@ Usage: formation duty list [OPTIONS]
 Options:
       --assigned           Read pinned group assignments and occupant history
       --json               Print a JSON document
-      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>  Group to use [default: $FORMATION_GROUP, else your session's]
   -h, --help               Print help
 
 Shows each non-blank instruction with the table it came from. Needs no group or database.

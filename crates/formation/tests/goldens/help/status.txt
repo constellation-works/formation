@@ -3,10 +3,10 @@ Show a read-only overview of the group
 Usage: formation status [OPTIONS]
 
 Options:
-      --as <SEAT>           Calling seat (defaults to the session seat or the general at a terminal)
+      --as <SEAT>           Seat to act as [default: your session's; general in a terminal]
       --full                Print full recent message bodies
       --recent <RECENT>     Number of recent messages to show [default: 5]
       --after-revision <N>  Show changes after this group revision
       --json                Print JSON, overriding $FORMATION_FORMAT
-      --group <NAME|PATH>   Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>   Group to use [default: $FORMATION_GROUP, else your session's]
   -h, --help                Print help

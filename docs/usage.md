@@ -60,7 +60,7 @@ watch -n 5 formation status   # keep it open in a pane
 
 Status reads the selected group's current revision. It shows each platoon's reporting parent, effective and requested mode, pickup gaps and current seat assignments. A pending replacement appears alongside the incumbent's presence. Open requests appear as missed follow-ups one hour after the last holder or state change. Unavailable mail, requests or watch data stay visible as gaps. Use `--after-revision <n>` to page the group changes in JSON, taking `next_after` as the next cursor. `--full` shows visible reasons and evidence references in the text view. Status reads leave history and presence untouched.
 
-**Which group a command uses.** Pass `--group <name>` before or after the subcommand to name it. Without that, a command uses `FORMATION_GROUP`, then the group this session has joined, then, from a terminal with no agent session, the only active group. With several active groups or none, the command refuses with `room_required` and lists them. Run `formation group list` to see every group and `formation group show <group>` to inspect one.
+**Which group a command uses.** Pass `--group <name>` before or after the subcommand to name it. Without that, a command uses `FORMATION_GROUP`, then the group this session has joined, then, from a terminal with no agent session, the only active group. With several active groups or none, the command refuses with `room_required` and lists them. A closed group from before `formation.sqlite3` can also be named by its directory path. Run `formation group list` to see every group and `formation group show <group>` to inspect one.
 
 Commands that act on no group, such as `init`, `update`, `completions`, `hook`, `rank`, `group list`, `group add`, `group check`, `house check`, `duty check` and the offline `duty list` and `duty show`, refuse `--group`. A repeated `--group` is refused too. Both happen before a command reads stdin or opens storage.
 
@@ -288,7 +288,7 @@ The joined owner files a report or duty handoff with `--evidence-file PATH` or a
 `formation roster` manages single seats and their live briefs: `add`, `list`, `show`, `update` and `retire`.
 
 - **`roster list`** lists the seats of the selected group. From a terminal with no group selected it lists the seats of every group, and `--all-groups` asks for that explicitly. Filter with `--rank`, `--unit` or `--active true|false`. Active and retired seats both appear, and an offline seat is still active.
-- **`roster show <seat>`** prints one seat's brief, with one `[<group>]` title prefix and live references to its grants, rules and pinned duties. It takes an exact seat ID; a rank name refuses with `ambiguous_rank_lookup`. Filed text is limited to 8 KiB.
+- **`roster show <seat>`** prints one seat's brief, with one `[<group>]` title prefix and live references to its grants, rules and pinned duties. It takes an exact seat ID; a rank name refuses with `ambiguous_rank_lookup`. `roster add` and `roster update` take its lines as `--brief-line '<label>: <text>'`, once per line, or all of them on stdin with `--brief-stdin`. An empty text in `roster update` removes the line. Input is limited to 64 KiB and the filed text to 8 KiB.
 - **`roster update <seat>`** changes only the assignment and brief fields you pass.
 - **`roster retire <seat> --confirm`** keeps the seat's history and reserves its ID (`seat_retired`). It refuses while the seat has obligations (`seat_obligations`).
 
@@ -386,7 +386,7 @@ formation grant list
 formation grant revoke 3
 ```
 
-Here `--to` accepts a rank (such as `colonel` or `lieutenant`) or a specific seat name from the applied roster. A grant or withhold `--workspace` must be `all` (exact case, the default when omitted) or a workspace some seat is assigned through `workspace` or `workspaces`; any other well-formed name, including the `ALL` case slip, is refused with `unknown_workspace` and stores nothing.
+Here `--to` accepts a rank (such as `colonel` or `lieutenant`) or a specific seat name from the applied roster. A grant or withhold `--workspace` must be `all` (exact case, the default when omitted) or a workspace some seat is assigned through `workspace` or `workspaces`; any other well-formed name, including the `ALL` case slip, is refused with `unknown_workspace` and stores nothing. `--source` says where the general gave the direction: a seat must pass it, and you may leave it out in a terminal.
 
 `grant add`, `withhold`, `revoke` and `check` print a readable result on a terminal or with `FORMATION_FORMAT=human`. Pass `--json` or set `FORMATION_FORMAT=json` for JSON; automatic output through a pipe also keeps the JSON object. The flag takes precedence over the environment.
 
@@ -421,7 +421,7 @@ To open a follow-up anyway, repeat `open` with `--after <request>`, naming the e
 
 ### Filtering and carrying requests
 
-`formation request list` puts `--blocking` requests (those holding up the asker's work) first, newest first within each group. Filter with `--waiting <seat|general>`, `--settled-by <seat>` and `--since <time>`. A name the group does not know refuses with `unknown_seat`, so an empty list means that nothing matched.
+`formation request list` puts `--blocking` requests (those holding up the asker's work) first, newest first within each group. Filter with `--waiting <seat|general>`, `--settled-by <seat>` and `--since <time>`, an RFC 3339 time. `--since` goes by a request's last activity, or by its ruling when you also pass `--settled-by`. A name the group does not know refuses with `unknown_seat`, so an empty list means that nothing matched.
 
 `formation request carry --from <source> --group <destination>` copies open requests from an earlier group into the new one, keeping each ID and history. Name both groups: an omitted destination refuses with `carry_endpoints_required` and the same group twice with `invalid_transfer`. The source can be a closed legacy group, which stays unchanged.
 

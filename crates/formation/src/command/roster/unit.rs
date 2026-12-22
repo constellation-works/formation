@@ -115,19 +115,19 @@ struct Add {
     /// Unique non-reserved unit identifier (never reuses a retired ID).
     #[arg(value_name = "ID")]
     id: String,
-    /// Parent unit ID (battalion or company for platoon; parent platoon for squad).
+    /// Parent unit: a squad's platoon, or a platoon's battalion or company.
     #[arg(long, value_name = "UNIT")]
     parent: Option<String>,
-    /// Repository owned by a platoon (defaults to ID; platoon only).
+    /// Repository a platoon owns [default: its ID].
     #[arg(long, value_name = "REPO")]
     repo: Option<String>,
-    /// Provider family (required for platoon; optional and must match parent platoon for squad).
+    /// Provider family; a platoon needs one, a squad keeps its platoon's.
     #[arg(long, value_name = "PROVIDER")]
     provider: Option<String>,
-    /// Execution mode for a platoon (platoon only).
+    /// A platoon's mode.
     #[arg(long, value_name = "MODE", value_enum)]
     mode: Option<ModeArg>,
-    /// Explicit commander seat ID override (defaults to <id>-lt or <platoon>-sgt-<n>).
+    /// Commander's seat ID [default: <id>-lt or <platoon>-sgt-<n>].
     #[arg(long, value_name = "SEAT")]
     seat: Option<String>,
     /// Optional external model policy name for the commander seat.
@@ -136,7 +136,7 @@ struct Add {
     /// Optional external effort policy string for the commander seat.
     #[arg(long, value_name = "EFFORT")]
     effort: Option<String>,
-    /// Disjoint write scope owned by a squad (repeatable; required for squad).
+    /// Write scope only this squad owns, repeatable; a squad needs one.
     #[arg(long = "scope", value_name = "SCOPE")]
     scopes: Vec<String>,
     /// Optional distinct worktree identifier owned by a squad.
@@ -145,16 +145,16 @@ struct Add {
     /// Reason for adding or reinforcing the unit (required for squad).
     #[arg(long, value_name = "TEXT")]
     reason: Option<String>,
-    /// Condition under which a squad completes and retires (required for squad).
+    /// When a squad is done and retires; a squad needs one.
     #[arg(long, value_name = "TEXT")]
     exit_condition: Option<String>,
-    /// Current superior seat consolidating the request (required when under a company).
+    /// Superior seat making the request; needed under a company.
     #[arg(long, value_name = "SEAT")]
     via: Option<String>,
     /// Optional idempotency key for replaying a reinforcement request.
     #[arg(long, value_name = "KEY")]
     request_id: Option<String>,
-    /// Temporary same-family private helper as ID or ID:PROVIDER (max 2; squad only).
+    /// Temporary helper of a squad, of its provider family; at most 2.
     #[arg(long = "private", value_name = "ID[:PROVIDER]")]
     privates: Vec<String>,
     /// Print a JSON document.
@@ -215,22 +215,22 @@ struct Retire {
     /// Deployed unit identifier to retire permanently.
     #[arg(value_name = "ID")]
     id: String,
-    /// Confirm permanent retirement and reserve the unit and seat ID(s) against reuse.
+    /// Retire for good; the unit and seat IDs are never reused.
     #[arg(long)]
     confirm: bool,
-    /// Pickup disposition of remaining task claims (required with --confirm).
+    /// What became of the remaining task claims; needed with --confirm.
     #[arg(long, value_name = "TEXT")]
     claims: Option<String>,
-    /// Evidence reference or ready artifact ID picked up before retirement (repeatable; required).
+    /// Evidence or ready artifact picked up first, repeatable; required.
     #[arg(long = "evidence", value_name = "REF")]
     evidence: Vec<String>,
-    /// Pickup disposition of the unit's worktree (required with --confirm).
+    /// What became of the worktree; needed with --confirm.
     #[arg(long, value_name = "TEXT")]
     worktree: Option<String>,
-    /// Pickup disposition of private helper results (required with --confirm).
+    /// What became of the helpers' results; needed with --confirm.
     #[arg(long, value_name = "TEXT")]
     helper_results: Option<String>,
-    /// Active seat accepting handoff pickup (defaults to the unit's direct superior).
+    /// Active seat that picks up the work [default: the unit's superior].
     #[arg(long, value_name = "SEAT")]
     pickup_by: Option<String>,
     /// Optional reason recorded in group history.

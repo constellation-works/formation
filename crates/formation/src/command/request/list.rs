@@ -10,13 +10,13 @@ use crate::output;
 /// List requests, blocking first, then newest first.
 #[derive(Args)]
 pub(super) struct List {
-    /// Show open requests held by a seat or by the general (default: any state).
+    /// Open requests this seat or the general holds [default: any state].
     #[arg(long, value_name = "SEAT|general")]
     waiting: Option<String>,
     /// Show only decisions made by this seat.
     #[arg(long, value_name = "SEAT")]
     settled_by: Option<String>,
-    /// Show activity at or after an RFC 3339 time, or settlements when using --settled-by.
+    /// From this RFC 3339 time, by activity, or by ruling with --settled-by.
     #[arg(long, value_name = "TIME")]
     since: Option<String>,
 }

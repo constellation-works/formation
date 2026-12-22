@@ -27,13 +27,13 @@ pub(super) struct Add {
     /// Stable seat ID unique within the group (for example `orbit-sgt-2`).
     #[arg(value_name = "SEAT")]
     seat: String,
-    /// Full platoon-command rank name (`colonel`, `major`, `captain`, `lieutenant`, `sergeant`).
+    /// Rank: colonel, major, captain, lieutenant or sergeant.
     #[arg(long, value_name = "RANK")]
     rank: String,
-    /// Deployed unit instance ID (reserved unit kinds such as `platoon` are refused).
+    /// Deployed unit ID, not a kind such as `platoon`.
     #[arg(long, value_name = "UNIT")]
     unit: Option<String>,
-    /// Assigned workspace or repository name (repeat for multiple workspaces).
+    /// Workspace or repository assigned, repeatable.
     #[arg(long = "workspace", value_name = "WORKSPACE")]
     workspaces: Vec<String>,
     /// Reporting parent seat ID (or `general` for a colonel).
@@ -57,7 +57,7 @@ pub(super) struct Add {
     /// Initial brief line in `<label>: <text>` form (repeatable).
     #[arg(long = "brief-line", value_name = "LABEL: TEXT")]
     brief_lines: Vec<String>,
-    /// Read initial `<label>: <text>` brief lines from stdin (maximum 64 KiB input, 8 KiB filed).
+    /// Read the first `<label>: <text>` brief lines from stdin.
     #[arg(long)]
     brief_stdin: bool,
     /// Print the result as JSON.

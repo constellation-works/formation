@@ -34,8 +34,8 @@ pub(super) struct List {
     /// Show effective authority for one seat in the applied roster.
     #[arg(long, value_name = "SEAT")]
     seat: Option<String>,
-    /// Group what each seat settles by this axis (default: class when a filter is given).
-    #[arg(long, value_enum, value_name = "AXIS")]
+    /// Axis: class (default with a filter), workspace, seat, rank or origin.
+    #[arg(long, value_enum, value_name = "AXIS", hide_possible_values = true)]
     by: Option<By>,
     /// Only this authority class.
     #[arg(long, value_name = "CLASS")]
@@ -46,10 +46,10 @@ pub(super) struct List {
     /// Only seats of this rank.
     #[arg(long, value_name = "RANK")]
     rank: Option<String>,
-    /// Only lines from this layer.
+    /// Only this layer.
     #[arg(long, value_enum, value_name = "ORIGIN")]
     origin: Option<Origin>,
-    /// Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json).
+    /// Print JSON, whatever $FORMATION_FORMAT says.
     #[arg(long)]
     pub(super) json: bool,
 }

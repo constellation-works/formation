@@ -3,15 +3,15 @@ Withhold an authority class from a rank or seat for the day
 Usage: formation grant withhold [OPTIONS] --to <RANK|SEAT> --class <CLASS>
 
 Options:
-      --as <SEAT>                  Seat name for this command (default: seat recorded for this session, or the general at a terminal)
+      --as <SEAT>                  Seat to act as [default: your session's; general in a terminal]
       --to <RANK|SEAT>             Rank (e.g. colonel, captain) or seat name in the applied roster
       --class <CLASS>              Authority class from the catalog
-      --workspace <WORKSPACE|all>  Workspace identifier, or `all` for every workspace in the group [default: all]
+      --workspace <WORKSPACE|all>  Workspace it covers [default: all]
       --limit <TEXT>               Optional condition in words explaining the withhold
-      --for <LIFETIME>             Lifetime of the withhold (`day`; standing rules come from a grants file) [default: day]
-      --source <TEXT>              Where the general gave this direction (required from a seat; optional from a terminal)
-      --json                       Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json)
-      --group <NAME|PATH>          Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --for <LIFETIME>             How long it holds; only `day` works here [default: day]
+      --source <TEXT>              Where the general gave this direction; a seat must say
+      --json                       Print JSON, whatever $FORMATION_FORMAT says
+      --group <NAME|PATH>          Group to use [default: $FORMATION_GROUP, else your session's]
   -h, --help                       Print help
 
 Withholding removes a catalog default or broader grant for the named scope.

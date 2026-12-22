@@ -8,7 +8,7 @@ Arguments:
 Options:
       --unit <UNIT>               Replace the seat's deployed unit ID
       --clear-unit                Clear the seat's deployed unit ID
-      --workspace <WORKSPACE>     Replace the seat's assigned workspaces (repeat for multiple workspaces)
+      --workspace <WORKSPACE>     Workspace that replaces the assigned ones, repeatable
       --clear-workspace           Clear all assigned workspaces
       --reports-to <SEAT>         Replace the seat's reporting parent seat ID
       --clear-reports-to          Clear the reporting parent (colonel only)
@@ -21,10 +21,10 @@ Options:
       --crew <CREW>               Replace the task crew label
       --clear-crew                Clear the task crew label
       --title <TEXT>              Replace the brief title (normalized to one `[<group>]` prefix)
-      --brief-line <LABEL: TEXT>  Set or remove one brief line in `<label>: <text>` form (empty value removes; repeatable)
-      --brief-stdin               Read `<label>: <text>` brief edits from stdin (maximum 64 KiB input, 8 KiB filed)
+      --brief-line <LABEL: TEXT>  Set one brief line, or remove it with no text; repeatable
+      --brief-stdin               Read `<label>: <text>` brief edits from stdin
       --json                      Print the result as JSON
-      --group <NAME|PATH>         Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>         Group to use [default: $FORMATION_GROUP, else your session's]
   -h, --help                      Print help
 
 Applies a partial update to one active seat in formation.sqlite3: omitted fields and brief lines

@@ -8,15 +8,15 @@ Arguments:
 
 Options:
       --revision <REVISION>    Expected group revision for dissolution
-      --confirm                Confirm permanent retirement and reserve the unit and seat ID(s) against reuse
-      --claims <TEXT>          Pickup disposition of remaining task claims (required with --confirm)
-      --evidence <REF>         Evidence reference or ready artifact ID picked up before retirement (repeatable; required)
-      --worktree <TEXT>        Pickup disposition of the unit's worktree (required with --confirm)
-      --helper-results <TEXT>  Pickup disposition of private helper results (required with --confirm)
-      --pickup-by <SEAT>       Active seat accepting handoff pickup (defaults to the unit's direct superior)
+      --confirm                Retire for good; the unit and seat IDs are never reused
+      --claims <TEXT>          What became of the remaining task claims; needed with --confirm
+      --evidence <REF>         Evidence or ready artifact picked up first, repeatable; required
+      --worktree <TEXT>        What became of the worktree; needed with --confirm
+      --helper-results <TEXT>  What became of the helpers' results; needed with --confirm
+      --pickup-by <SEAT>       Active seat that picks up the work [default: the unit's superior]
       --reason <TEXT>          Optional reason recorded in group history
       --json                   Print a JSON document
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>      Group to use [default: $FORMATION_GROUP, else your session's]
   -h, --help                   Print help
 
 Requires --confirm and the colonel or general. Permanently retires a platoon or

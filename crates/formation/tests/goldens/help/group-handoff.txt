@@ -9,14 +9,14 @@ Options:
       --unit <UNIT>                Select a platoon report
       --write                      File the report from standard input
       --revision <N>               Expected latest draft revision (zero to create)
-      --evidence <GROUP/ARTIFACT>  Required saved evidence reference (repeat for multiple artifacts)
-      --evidence-file <PATH>       Attach a local evidence file to the report (repeat for multiple files)
+      --evidence <GROUP/ARTIFACT>  Saved evidence the report needs, repeatable
+      --evidence-file <PATH>       Local evidence file to attach, repeatable
       --accept <GAP>               Accept one exact close gap from your joined seat
       --group-revision <N>         Suspended group revision covered by acceptance
-      --review <UNIT=REVISION>     Exact platoon revision reviewed for the summary (repeat for multiple platoons)
+      --review <UNIT=REVISION>     Platoon revision you reviewed, repeatable
       --markdown                   Export a portable Markdown document
       --json                       Print the result as JSON
-      --group <NAME|PATH>          Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --group <NAME|PATH>          Group to use [default: $FORMATION_GROUP, else your session's]
   -h, --help                       Print help
 
 Read the current report or closed archive. With --unit, select a platoon. The assigned

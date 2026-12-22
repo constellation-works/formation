@@ -84,6 +84,8 @@ Meanings that changed under the same name:
 
 ### Changed
 
+- Every option in a help page is one line of at most 100 columns, with its default in brackets.
+  `formation --help` ends with a link to the usage guide, which has the details.
 - The help pages of `group`, `mail`, `watch`, `duty` and `request` list their commands under short
   headings, as `formation --help` does, and wrap them to the terminal.
 - `make update-plugins` reports what Codex says about the trust of the Formation hooks after it

@@ -6,9 +6,9 @@ Arguments:
   <GRANT>  Grant identifier printed by `grant add`, `grant withhold` or `grant list`
 
 Options:
-      --as <SEAT>          Seat name for this command (default: seat recorded for this session, or the general at a terminal)
-      --json               Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json)
-      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+      --as <SEAT>          Seat to act as [default: your session's; general in a terminal]
+      --json               Print JSON, whatever $FORMATION_FORMAT says
+      --group <NAME|PATH>  Group to use [default: $FORMATION_GROUP, else your session's]
   -h, --help               Print help
 
 Every joined seat whose effective authority changes receives one mail envelope.
