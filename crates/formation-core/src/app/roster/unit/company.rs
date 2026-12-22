@@ -1,9 +1,10 @@
 //! Revision-fenced changes to the reporting tree.
 
 use super::{
-    AuditInput, BTreeSet, Ctx, Error, ExpandedPlan, Failure, GroupChangeKind, GroupTx, GroupUpdate,
-    HOME_GROUP, Instant, NewGroupUnit, PlanUnit, PlatoonPlan, Rank, RequestState, RetireGroupUnit,
-    RosterSeat, Serialize, UnitKind, authorize_structural, check_assignable, commit_plan_tx,
+    AssignableKind, AuditInput, BTreeSet, Ctx, Error, ExpandedPlan, Failure, GroupChangeKind,
+    GroupTx, GroupUpdate, HOME_GROUP, Instant, NewGroupUnit, PlanUnit, PlatoonPlan, Rank,
+    RequestState, RetireGroupUnit, RosterSeat, SEAT_ID_EXAMPLE, STRUCTURAL_RULE, Serialize,
+    UNIT_ID_RESERVED, UnitKind, authorize_structural, check_assignable, commit_plan_tx,
     composition, guard_start_in_flight, plan, record_audit, seed_units_from_plan_tx, unit_diff_ids,
     validate_required_text, validate_seat_id, validate_unit_id,
 };
@@ -100,8 +101,8 @@ fn reshape(plan: &mut PlatoonPlan, action: &CompanyAction) -> Result<Cutover, Er
             platoon,
             captain,
         } => {
-            validate_unit_id(company)?;
-            validate_seat_id(captain)?;
+            validate_unit_id(company, UNIT_ID_RESERVED)?;
+            validate_seat_id(captain, SEAT_ID_EXAMPLE)?;
             plan.units.push(PlanUnit {
                 id: company.clone(),
                 kind: UnitKind::Company,
@@ -193,10 +194,15 @@ pub(in crate::app::roster) fn change(
     let start = Instant::now();
     let (actor, revision, affected, recipients) = store.write(|tx| {
         let group = tx.group(&id)?;
-        check_assignable(group.record())?;
+        check_assignable(group.record(), AssignableKind::Unit)?;
         let roster = group.roster().seats()?;
-        let actor =
-            authorize_structural(Some(&session), |seat| tx.session_route(seat), &id, &roster)?;
+        let actor = authorize_structural(
+            Some(&session),
+            |seat| tx.session_route(seat),
+            &id,
+            &roster,
+            STRUCTURAL_RULE,
+        )?;
         if matches!(request.action, CompanyAction::Retry) {
             let entry = tx
                 .groups()

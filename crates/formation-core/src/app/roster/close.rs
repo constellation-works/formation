@@ -18,7 +18,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::{handoff, staffing, unit};
+use super::{authorize_structural, handoff, staffing, unit};
 use crate::app::artifact;
 use crate::app::{duty, redact};
 use crate::composition;
@@ -173,11 +173,12 @@ pub(super) fn save_evidence(
         .filter(|seat| seat.group_id == id)
         .ok_or_else(|| refusal("save close evidence from a joined seat in this group"))?;
     if matches!(&request.input, CloseEvidenceInput::Inventory(_)) {
-        unit::authorize_structural(
+        authorize_structural(
             Some(&session),
             |caller| snapshot.session_route(caller),
             &id,
             &group.roster().seats()?,
+            unit::STRUCTURAL_RULE,
         )?;
     }
     drop(snapshot);
@@ -254,11 +255,12 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
         );
     }
     require_suspended(&group, request.revision)?;
-    let actor = unit::authorize_structural(
+    let actor = authorize_structural(
         session.as_ref(),
         |caller| snapshot.session_route(caller),
         &id,
         &group.roster().seats()?,
+        unit::STRUCTURAL_RULE,
     )?;
     let bound = session
         .as_ref()

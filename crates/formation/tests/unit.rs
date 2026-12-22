@@ -175,6 +175,119 @@ fn company_plan() -> Vec<u8> {
     .unwrap()
 }
 
+// The guards are shared; the wording of these refusals belongs to each command surface.
+#[test]
+fn shared_guards_refuse_in_each_command_surface_wording() {
+    let home = Home::new();
+    home.open_plan("g-29", "att-open-29", &company_plan());
+    home.join("g-29", "0-colonel", "sess-colonel");
+    home.join("g-29", "scribe-lt", "sess-scribe-lt");
+
+    let seat_add = "roster add helper --rank sergeant --reports-to scribe-lt --group g-29 --json";
+    let unit_add = "unit add platoon orbit --provider codex --mode defend --group g-29 --json";
+    let refused = |session: &str, command: &str, code: &str, message: &str| {
+        let args: Vec<&str> = command.split(' ').collect();
+        let out = home.run(Some(session), &args, b"");
+        assert!(!out.status.success(), "{command}: {out:?}");
+        assert!(out.stdout.is_empty(), "{command}: {out:?}");
+        let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(error["code"], code, "{command}: {error}");
+        assert_eq!(error["error"], message, "{command}: {error}");
+    };
+
+    refused(
+        "sess-colonel",
+        &seat_add.replace("helper", "lieutenant"),
+        "reserved_id",
+        "seat ID `lieutenant` is reserved; use a stable instance ID such as `orbit-sgt-1`",
+    );
+    refused(
+        "sess-colonel",
+        &format!("{unit_add} --seat lieutenant"),
+        "reserved_id",
+        "seat ID `lieutenant` is reserved; use a stable instance ID such as `orbit-sgt-2`",
+    );
+    refused(
+        "sess-colonel",
+        &format!("{seat_add} --unit squad"),
+        "reserved_id",
+        "unit ID `squad` is reserved for a unit kind definition",
+    );
+    refused(
+        "sess-colonel",
+        &unit_add.replace("orbit", "squad"),
+        "reserved_id",
+        "unit ID `squad` is reserved and cannot be used for a deployed instance",
+    );
+    refused(
+        "sess-scribe-lt",
+        seat_add,
+        "colonel_required",
+        "this session holds seat `scribe-lt` in group `g-29`; only a seat with rank `colonel` or \
+         the general changes membership in group `g-29`",
+    );
+    refused(
+        "sess-scribe-lt",
+        unit_add,
+        "colonel_required",
+        "this session holds seat `scribe-lt` in group `g-29`; only the colonel or the general \
+         changes units in group `g-29`",
+    );
+
+    let shown = home.ok(None, &["group", "show", "--group", "g-29", "--json"], b"");
+    let revision = shown["revision"].as_u64().unwrap().to_string();
+    home.ok(
+        Some("sess-colonel"),
+        &[
+            "group",
+            "update",
+            "g-29",
+            "--revision",
+            &revision,
+            "--suspend",
+            "--reason",
+            "hold",
+            "--json",
+        ],
+        b"",
+    );
+    refused(
+        "sess-colonel",
+        seat_add,
+        "group_state",
+        "group `g-29` is suspended and takes no new assignments",
+    );
+    refused(
+        "sess-colonel",
+        unit_add,
+        "group_state",
+        "group `g-29` is suspended and takes no new unit assignments",
+    );
+
+    let shown = home.ok(None, &["group", "show", "--group", "g-29", "--json"], b"");
+    let revision = shown["revision"].as_u64().unwrap().to_string();
+    let apply = [
+        "group",
+        "apply",
+        "--group",
+        "g-29",
+        "--revision",
+        &revision,
+        "--json",
+    ];
+    let out = home.run(Some("sess-colonel"), &apply, &company_plan());
+    assert!(!out.status.success(), "{out:?}");
+    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(error["code"], "group_state", "{error}");
+    assert_eq!(
+        error["error"],
+        format!(
+            "group g-29 is suspended and takes no new assignments; resume it with \
+             `formation group update g-29 --resume --revision {revision}`"
+        )
+    );
+}
+
 #[test]
 fn attack_and_defend_platoon_creation_colonel_authority_and_replay() {
     let home = Home::new();
