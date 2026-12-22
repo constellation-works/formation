@@ -616,11 +616,19 @@ fn occupied_obligations(
 }
 
 fn retired_set_tx(group: &GroupTx<'_>) -> Result<BTreeSet<String>, cw_base::Error> {
-    let all = group.seats().all_names()?;
+    retired_among_tx(group, &group.seats().all_names()?)
+}
+
+/// [`retired_set_tx`] for a caller that already holds every seat name of the group.
+fn retired_among_tx<'a>(
+    group: &GroupTx<'_>,
+    all_names: impl IntoIterator<Item = &'a String>,
+) -> Result<BTreeSet<String>, cw_base::Error> {
     let active: HashSet<String> = group.seats().all_active_names()?.into_iter().collect();
-    Ok(all
+    Ok(all_names
         .into_iter()
-        .filter(|name| !active.contains(name))
+        .filter(|name| !active.contains(*name))
+        .cloned()
         .collect())
 }
 
