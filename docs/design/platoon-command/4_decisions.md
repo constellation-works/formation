@@ -2,7 +2,7 @@
 title: Formation — Platoon command decisions
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 status: Accepted
 feature: platoon-command
 doc_role: decisions
@@ -254,7 +254,7 @@ message or request is still use, because a group with a history deserves the ful
 - A seat joined without a session counts as held until its history says that it was left.
 
 A colonel's session cannot close this way. A joined seat makes the group used, so a colonel always
-closes with an inventory. Where a fence checker is installed, it decides and the full close applies.
+closes with an inventory. Where a valid fence checker is installed, it decides and the full close applies.
 
 ### Consequences
 
