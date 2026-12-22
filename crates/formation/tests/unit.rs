@@ -1770,6 +1770,118 @@ fn reinforce_and_retire_preserve_artifact_original_author_and_touch_no_seat_fold
 }
 
 #[test]
+fn human_unit_output_escapes_stored_text() {
+    let home = Home::new();
+    home.open_plan("g-42", "unit-text", PLAN);
+    let added = home.run_v2_human(
+        None,
+        &[
+            "unit",
+            "add",
+            "squad",
+            "docs",
+            "--parent",
+            "scribe",
+            "--scope",
+            "docs/a\u{2028}b\u{202e}",
+            "--reason",
+            "backlog",
+            "--exit-condition",
+            "merged",
+            "--group",
+            "g-42",
+        ],
+        b"",
+    );
+    assert!(
+        added.contains("scope         docs/a\\u{2028}b\\u{202e}\n"),
+        "{added}"
+    );
+
+    let update = [
+        "unit", "update", "scribe", "--mode", "attack", "--group", "g-42",
+    ];
+    let request = home.ok_v2(None, &[&update[..], &["--json"]].concat(), b"");
+    let revision = request["revision"].to_string();
+    let watch = "ready\u{2029}\u{9b}\u{2066}";
+    let receipt = json!({
+        "attention_owner": "resident",
+        "attention_watch": watch,
+        "ci_watch": "ready",
+        "receiver": "scribe-sgt-1",
+        "admission_fence": "fence",
+        "drain_idle": true,
+        "tasks": [],
+    });
+    let shown = home.run_v2_human(
+        None,
+        &[&update[..], &["--receipt", &revision]].concat(),
+        &serde_json::to_vec(&receipt).unwrap(),
+    );
+    assert!(shown.contains(r"ready\u2029\u009b\u2066"), "{shown}");
+    let state: Value = serde_json::from_str(&shown).unwrap();
+    assert_eq!(state["inventory"]["attention_watch"], watch);
+
+    home.ok_v2(
+        None,
+        &[
+            "unit",
+            "add",
+            "squad",
+            "extra",
+            "--parent",
+            "orbit",
+            "--scope",
+            "crates/extra",
+            "--reason",
+            "backlog",
+            "--exit-condition",
+            "merged",
+            "--group",
+            "g-42",
+            "--json",
+        ],
+        b"",
+    );
+    let retired = home.run_v2_human(
+        None,
+        &[
+            "unit",
+            "retire",
+            "squad",
+            "extra",
+            "--confirm",
+            "--claims",
+            "closed\u{2028}today",
+            "--evidence",
+            "review\u{202e} log",
+            "--evidence",
+            "second\u{2029}log",
+            "--worktree",
+            "cleaned\u{2066}",
+            "--helper-results",
+            "none",
+            "--reason",
+            "work\u{200f} merged",
+            "--group",
+            "g-42",
+        ],
+        b"",
+    );
+    for line in [
+        r"claims        closed\u{2028}today",
+        r"evidence      review\u{202e} log, second\u{2029}log",
+        r"worktree      cleaned\u{2066}",
+        r"reason        work\u{200f} merged",
+    ] {
+        assert!(
+            retired.lines().any(|shown| shown == line),
+            "{line}: {retired}"
+        );
+    }
+}
+
+#[test]
 fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
     let home = Home::new();
     home.open_plan("g-41", "mode-switch", PLAN);

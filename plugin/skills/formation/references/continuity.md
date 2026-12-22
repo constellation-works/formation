@@ -1,29 +1,35 @@
-# Refresh and replace a seat
+# Continuity
 
-The chief tracks items waiting on the admiral as Formation requests. After resumption, list
-them with `formation request list --waiting admiral`; the request records own their full
-options and recommendation ([chief procedure](role-chief.md)). Carry pending request IDs in
-the handoff instead of copying request details onto the assignment.
+A seat outlives the session that holds it. Use this when a session nears its context limit, restarts or is replaced.
 
-Preserve the chat that holds the admiral’s conversation through host compaction. A working
-captain or subordinate nearing 75% context, or likely to cross it before the next check,
-checkpoints early. Use the receiving provider’s documented mechanisms for context inspection
-and continuation.
+## Before the limit
 
-Scribe’s ancestry-based automatic restoration of a `continue` handoff is specified only for
-eligible interactive Claude Code starts; see the [Scribe continuation contract](https://github.com/constellation-works/scribe/blob/agent-main/docs/design/scribe/2_design.md#167-continuing-after-a-clear).
-Do not treat it as a provider-neutral restore route.
+- At about 75% of context, or if you will pass it before your next check, bring your record up to date: current orders and owners, verified state, the next action, open request IDs and any watch reader you run.
+- Keep the chat where the general talks to you. Let the host compact it.
+- If Scribe is configured, write a handoff in continue mode and put its ID on your record. If the write is refused, put the handoff on the task.
 
-For Codex, use the host-supported, user-authorized desktop chat operation in the [Codex
-provider guide](provider-codex.md). Other providers use only the routes their provider guide
-documents.
+## Coming back to the same seat
 
-A continuing handoff includes current orders and owners, verified state, next action starting with the watch, pending admiral decisions, group/room and seat (to print the card with `formation card show <seat>`), task and route IDs.
+1. `formation --cli-version 2 roster show <seat> --group <group>` should name this session as the one that holds the seat.
+2. Read your duty and rules again, then your record and handoff.
+3. Compare the handoff with live tasks, claims and pull requests before you act on it.
+4. Restart your watch reader if `watch list` shows none.
 
-Write a Scribe handoff in continue mode when available, without inventing a quote from the admiral. Send the handoff ID to the parent and record it on the assignment. If a write is refused, put the full handoff on the task and point to it. Stop the sentry watch before a refresh.
+Do not claim your record or join Scribe again.
 
-On resumption, print your card with `formation card show <seat>`, read the role file it names and the handoff by ID, reconcile orders against the live records, confirm the group seat and reporting routes, and re-arm the watch once. Preserve the existing captain and assignment. Verify attachment and capture from the host. If Scribe lost the seat or refused an admiral-only continuation, report the refusal and give the admiral the supported continuation action.
+## Handing a seat to a new session
 
-Replace a captain only when refresh fails or the admiral orders replacement. Get their agreement and quote it on the record. The incoming captain reads the assignment and latest seat handoff in observe-only mode. Move the Scribe seat with `scribe group join <group> --as <seat> --replace` under the approved takeover. The outgoing captain stops its watch, redirects its reports and records STOOD DOWN.
+Replace a session only when it cannot continue or the general or its superior decides to. The seat, its record and its history stay the same.
 
-The new one records TAKEOVER, verifies the routes and restarts the watch. The chief updates the roster and fallback check. Ensure attached workers survive the old session’s retirement. A captain replaces its own lieutenant.
+1. The old session stops writing, pushes its work, ends its reader and updates its record.
+2. The seat's own session, the colonel or the general runs:
+
+   ```sh
+   formation --cli-version 2 group start <group> --seat <seat> --replace --generation <n>
+   ```
+
+   `roster show --json` gives the generation. Read it just before you run this.
+3. If the outcome is a pending manual start, open the new chat with `formation seat <seat> <group>` as its first message.
+4. The new session takes its [first turn](seat.md#first-turn), reads the handoff and starts its own reader. The old session can no longer write or receive mail as that seat.
+
+`start_in_flight` means another run is starting this seat. Wait for it, read the generation again and check that a replacement is still needed.

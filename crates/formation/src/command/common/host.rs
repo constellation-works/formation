@@ -69,19 +69,27 @@ impl HostPort for Host {
 pub(crate) struct HostFence;
 
 impl FencePort for HostFence {
+    fn installed(&self) -> Result<bool, formation_core::Error> {
+        host_close_fence().map(|found| found.is_some())
+    }
+
     fn observe(
         &self,
         args: &[String],
         timeout: Duration,
     ) -> Result<(String, Vec<u8>), formation_core::Error> {
-        let (program, owner) = host_close_fence()?;
-        match Host::fence().run(&program, args, timeout) {
-            HostOutput::Success(bytes) => Ok((owner, bytes)),
-            HostOutput::Failed(_) => Err(formation_core::Error::new(
+        let failed = |message: &str| {
+            formation_core::Error::new(
                 formation_core::Kind::Refused,
                 "group_close_refused",
-                std::io::Error::other("external fence verifier failed"),
-            )),
+                std::io::Error::other(message.to_owned()),
+            )
+        };
+        let (program, owner) =
+            host_close_fence()?.ok_or_else(|| failed("external fence verifier was removed"))?;
+        match Host::fence().run(&program, args, timeout) {
+            HostOutput::Success(bytes) => Ok((owner, bytes)),
+            HostOutput::Failed(_) => Err(failed("external fence verifier failed")),
         }
     }
 }

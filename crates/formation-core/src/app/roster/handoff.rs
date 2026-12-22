@@ -7,8 +7,8 @@ use formation_store::contract::handoff::{
 use formation_store::contract::redaction::RedactedText;
 use formation_store::contract::roster::{Rank, UnitKind};
 use formation_store::contract::{
-    ArtifactAccess, ArtifactId, ArtifactRecord, ArtifactSource, ArtifactVisibility, GroupClosure,
-    GroupLifecycle, GroupSeatState, GroupUnitRecord, SeatHistoryEntry, bounded_identifier,
+    ArtifactAccess, ArtifactId, ArtifactRecord, ArtifactSource, GroupClosure, GroupLifecycle,
+    GroupSeatState, GroupUnitRecord, SeatHistoryEntry, bounded_identifier,
 };
 use formation_store::{GroupId, GroupSnapshot, HomeSnapshot, HomeStore, RosterSeat, SessionId};
 use serde::Serialize;
@@ -88,6 +88,21 @@ struct PreparedReport {
     evidence: Vec<HandoffEvidence>,
     reviewed: Vec<ReviewedPlatoon>,
     artifacts: Vec<ArtifactRecord>,
+    /// Stored but not yet ready; the report write publishes them.
+    staged: Vec<ArtifactRecord>,
+}
+
+impl PreparedReport {
+    fn attach(&mut self, record: ArtifactRecord) {
+        let citation = HandoffEvidence {
+            group: record.group_id.clone(),
+            artifact: record.artifact_id.clone(),
+        };
+        if !self.evidence.contains(&citation) {
+            self.evidence.push(citation);
+            self.staged.push(record);
+        }
+    }
 }
 
 enum Reader {
@@ -159,34 +174,25 @@ pub(super) fn run(ctx: &Ctx<'_>, request: HandoffRequest) -> Result<HandoffView,
                 return Err(refusal("the handoff draft revision changed"));
             }
         }
+        // Check everything cited before storing any attachment.
+        let files = std::mem::take(&mut submission.evidence_files);
+        let mut report = prepare(ctx, &store, &group, seat, submission)?;
         drop(snapshot);
-        for path in &submission.evidence_files {
+        for path in &files {
             let path = evidence::local_path(ctx, path)?;
-            let attachment = evidence::save(
+            let attachment = evidence::stage(
                 ctx,
                 &store,
                 seat,
                 group_revision,
-                ArtifactVisibility::Handoff,
                 ArtifactSource::File {
                     path: &path,
                     file_name: None,
                     max_bytes: None,
                 },
             )?;
-            submission
-                .evidence
-                .push(format!("{id}/{}", attachment.artifact_id));
+            report.attach(attachment);
         }
-        let snapshot = store.read_compat()?;
-        let group = snapshot.group(&id)?;
-        if group.record().revision != group_revision {
-            return Err(refusal(
-                "the group revision changed during report preparation",
-            ));
-        }
-        let report = prepare(ctx, &store, &group, seat, submission)?;
-        drop(snapshot);
         write(ctx, &store, seat, session, &target, report)?;
         let snapshot = store.read_compat()?;
         let reader = self::reader(ctx, &snapshot, &id, Some(session))?;
@@ -306,6 +312,7 @@ fn prepare(
         evidence,
         reviewed,
         artifacts,
+        staged: Vec::new(),
     })
 }
 
@@ -327,13 +334,18 @@ fn write(
                 return Err(refusal("report evidence changed during verification"));
             }
         }
+        let at = (ctx.clock)().unix_timestamp();
+        // A refusal below rolls these back to unpublished.
+        for record in &report.staged {
+            tx.publish_staged_artifact(record, evidence::author(seat), at)?;
+        }
         tx.group(&seat.group_id)?.write_handoff(&WriteHandoff {
             target,
             expected_revision: report.revision,
             expected_group_revision: report.expected_group_revision,
             session,
             generation: seat.generation,
-            at: (ctx.clock)().unix_timestamp(),
+            at,
             body: &report.body,
             evidence: &report.evidence,
             reviewed: &report.reviewed,

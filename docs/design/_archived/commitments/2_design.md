@@ -180,7 +180,7 @@ Commitments add no new way to wake a session. They use what each host has been s
 
 `show` and `--json` carry `wake_route`: `hold`, `queue` or `next_turn`. A chief can see before it relies on a check that nothing will wake it.
 
-**When a check stays stored.** Ten minutes after a check mail was stored and not delivered, one seat that reports to the holder is mailed once. It must be a Claude seat with a live hold, so that it can be woken itself and can message the chat: the delegate if it qualifies, otherwise the first in roster order. The line asks it to send the holder's chat the existing wake line ([wake an unheld Claude seat](../../../../plugin/skills/formation/references/mail.md#wake-an-unheld-claude-seat)). It is sent once per check, and only for a holder on Claude, because no seat can wake the other hosts that way.
+**When a check stays stored.** Ten minutes after a check mail was stored and not delivered, one seat that reports to the holder is mailed once. It must be a Claude seat with a live hold, so that it can be woken itself and can message the chat: the delegate if it qualifies, otherwise the first in roster order. The line asks it to send the holder's chat the existing wake line ([wake an unheld Claude seat](../../../../plugin/skills/formation/references/mail.md#wake-a-seat)). It is sent once per check, and only for a holder on Claude, because no seat can wake the other hosts that way.
 
 ## 4. Evidence
 

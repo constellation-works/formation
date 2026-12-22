@@ -158,7 +158,10 @@ request fails with `assignment_changed` and creates no binding.
 Reconcile a `starting` seat by its token, and a hand-joined seat by its
 session ID, before launching; an unrecognized hand-joined session reports
 `outcome: failed` (`reason: unverified_session`) and persists a `failed` start
-while the separate staffing view stays `joined`. A missing adapter on a
+while the separate staffing view stays `joined`. An interrupted hand-joined
+check leaves the seat `starting` without replacement intent: when the host
+reports no session for its token, check the joined session ID again and launch
+nothing. A missing adapter on a
 planned (non-`starting`) seat leaves a pending manual start, whereas a
 missing adapter while a `starting` request is pending leaves the seat
 `uncertain` (`reason: host_adapter_missing`) with its pending token intact
@@ -188,6 +191,70 @@ per occupant. See [records and readers](2_design.md#records-and-readers).
 - The adapter is part of the trust boundary: it receives an allowlisted
   environment and its reply is checked, but a dishonest adapter can still
   misreport the model it started.
+
+## Closing without a fence checker rests on the closer's statement
+
+**Recorded:** 2026-12-21
+
+**Principles:** CP-1 and CP-4 over CP-5. A statement is weaker than an observation, so the archive
+calls it one.
+
+### Context
+
+`group close` required a root-owned checker to prove that no outside writer, such as a drain, could
+still act for the group. Formation ships no checker, so on a host without one no version 2 group
+could close, and its successor could not pick up the handoff.
+
+### Decision
+
+The operator decided on 2026-12-21 to stop requiring the checker. Without one, the closing seat
+confirms in the inventory that no outside writer still works for the group at the suspended revision.
+Formation takes the author and the time from its own record of the saved file. The closure reason
+keeps them and says that this is a statement, not a verified observation.
+
+An installed checker still decides. Only a missing checker directory under protected parent
+directories counts as not installed. One that is incomplete, unprotected or fails refuses the close.
+Every other close check is unchanged.
+
+Shipping a checker was the alternative. It would have to know every tool that can write for a
+group, and an administrator would have to install it on each host.
+
+### Consequences
+
+- A group can close on any host, and `verified` covers what Formation can see: seats, starts,
+  leases, watches, requests, duties and reports.
+- Cost: nothing outside Formation proves that drains are quiet. A wrong statement is on record with its
+  author, but it does not stop a drain.
+
+## Legacy commands are removed at once, deviating from STD-01@7 §R35
+
+**Recorded:** 2026-12-21
+
+**Principles:** CP-3 over CP-2. One way to run a shift matters more than a softer change-over.
+
+### Context
+
+STD-01@7 §R35 keeps a removed command or flag accepted for one release, with a
+warning, before it becomes a usage error. The version 2 commands and their
+warnings are in no tagged release, and `card` and the old `roster` commands never
+warn. Every legacy group is closed, so the old writers have nothing left to
+write to.
+
+### Decision
+
+Remove the commands, arguments and settings in the
+[retirement list](references/retirement.md) in one release, with no warning
+release first. Each removed form is refused with exit 2, names its replacement
+and writes nothing. Closed legacy groups stay readable. The operator approved
+this on 2026-12-21.
+
+### Consequences
+
+- Cost: people who install from npm get no advance notice. The release notes
+  must carry a complete table from each removed form to its replacement.
+- A script that uses a removed form fails at once and says what to use.
+- `--cli-version 2` stays accepted with no effect, so running sessions keep
+  working.
 
 ## Task References
 

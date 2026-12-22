@@ -6,6 +6,7 @@ mod group;
 mod handoff;
 mod import;
 pub(crate) mod keeper;
+mod legacy;
 mod lifecycle;
 mod pickup;
 pub mod plan;
@@ -287,7 +288,7 @@ impl App for Roster {
 
     fn audit(cmd: &Command) -> Option<AuditAction> {
         match cmd {
-            Command::Close => Some(AuditAction::new("roster close", [])),
+            Command::Close => Some(AuditAction::new(runtime::ROSTER_CLOSE, [])),
             Command::Check(_)
             | Command::CheckPlan(_)
             | Command::ListRanks
@@ -491,7 +492,7 @@ fn roster_error(error: Error) -> cw_base::Error {
 
 fn show(ctx: &Ctx<'_>) -> Result<View, cw_base::Error> {
     let mail = ctx.mail()?;
-    let snapshot = mail.store.read()?;
+    let snapshot = mail.store.read_compat()?;
     view_snapshot(&snapshot, &mail.room, (ctx.clock)().unix_timestamp())
 }
 

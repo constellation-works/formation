@@ -87,6 +87,10 @@ impl<'a> App for Hook<'a> {
                 std::io::Error::other("hook session context unavailable"),
             ));
         };
+        // A closed room delivers nothing and takes no writes.
+        if mail.store.is_closed()? {
+            return Ok(None);
+        }
         if matches!(cmd.provider, Provider::Claude)
             && let Event::Stop(hold) = cmd.event
             && !hold.is_zero()
@@ -137,7 +141,9 @@ impl<'a> LeaseGuard<'a> {
     }
 
     fn release(&mut self) -> Result<(), Error> {
-        if let Some(lease) = self.lease.take() {
+        if let Some(lease) = self.lease.take()
+            && !self.store.is_closed()?
+        {
             self.store
                 .write(|tx| tx.hook_waiter().release(&lease.seat, lease.token))?;
         }
@@ -219,6 +225,9 @@ impl<'a> LeasedWait<'a> {
         let expiring = self.start.elapsed() >= self.hold;
         let snapshot = self.store.read()?;
         let now = (self.ctx.clock)().unix_timestamp();
+        if snapshot.closure()?.is_some() {
+            return Ok(None);
+        }
         if !snapshot
             .hook_waiter()
             .holds_lease(&self.seat, self.token, self.session, now)?
@@ -604,6 +613,9 @@ fn wait_unleased(
             return Ok(None);
         };
         let _ = seat;
+        if snapshot.closure()?.is_some() {
+            return Ok(None);
+        }
         drop(snapshot);
         if let Some(rendering) = deliver(ctx, store, session, provider, start)? {
             return Ok(Some(rendering));
@@ -1124,7 +1136,7 @@ fn push_quoted(text: &mut String, body: &str) {
 
 /// Control characters (C0, DEL, C1), line and paragraph separators, and bidirectional
 /// formatting marks.
-fn hidden(ch: char) -> bool {
+pub(crate) fn hidden(ch: char) -> bool {
     ch.is_control()
         || matches!(
             ch,

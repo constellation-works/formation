@@ -75,9 +75,9 @@ Version 2 added the first three fields without a third version before release; `
 
 A room is `active` until `formation roster close` records its end, and `closed` after. A refused close leaves it `active`.
 
-- **Close is a marker.** It removes nothing and leaves the room readable. Mail in a closed room is unchanged.
+- **Close is a marker.** It removes nothing and leaves the room readable.
 - **A close with watches is refused.** `watches_active` requires stopping the reader and removing every watch, including paused watches, before close. Reader and standby leases alone do not prevent close.
-- **A closed room is read-only.** `roster apply`, card writes, `grant add`, `grant withhold` and `grant revoke`, `house load`, `watch add`, `pause`, `resume`, `remove`, `stop`, `run` and `wait` and the request writes `request open`, `advise`, `settle`, `pass` and `reopen` refuse with `room_closed` and store or mail nothing, so an ended formation's roster, authority, watches and requests are not rewritten. `show`, `list` and `check` commands still read. A request still open at close stays open in the closed room's record, and `request carry` moves a copy into the next room. Day grants end at close: `grant check` no longer takes a day grant from a closed room, while catalog and house defaults and withholds are unchanged.
+- **A closed room is read-only.** `mail join`, `send` and `ack`, `roster apply`, card writes, `grant add`, `grant withhold` and `grant revoke`, `house load`, `watch add`, `pause`, `resume`, `remove`, `stop`, `run` and `wait` and the request writes `request open`, `advise`, `settle`, `pass` and `reopen` refuse with `room_closed` and store or mail nothing, so an ended formation's roster, mail, authority, watches and requests are not rewritten. A refusal leaves every file as it was. `show`, `list` and `check` commands still read, and so do `mail inbox`, `who`, `log` and `sent`, which record no delivery or presence there. Hooks deliver nothing from a closed room. A request still open at close stays open in the closed room's record, and `request carry` moves a copy into the next room. Day grants end at close: `grant check` no longer takes a day grant from a closed room, while catalog and house defaults and withholds are unchanged.
 - **Closing twice changes nothing** and reports the first close.
 - **Rooms that exist today have no marker** and list as `active`. The chief or the admiral closes each old one once.
 
@@ -85,7 +85,7 @@ A room is `active` until `formation roster close` records its end, and `closed` 
 
 | File | Change |
 | --- | --- |
-| [Roster checks](../../../plugin/skills/formation/references/roster.md) | Gains `list`, `show` and `close` |
+| [Roster checks](../../../plugin/skills/formation/references/start.md#4-write-and-check-the-plan) | Gains `list`, `show` and `close` |
 | [Startup](../../../plugin/skills/formation/references/start.md) | The chief writes one roster file, applies it, and names the room on its record. It no longer writes the roster as a comment. A seat or unit added later is an edit to the file and a second apply |
 | [Close-out](../../../plugin/skills/formation/references/close-out.md) | After `formation watch stop`, the opening chief removes every watch before closing the group and then running `formation roster close` |
 
@@ -109,7 +109,7 @@ A room is `active` until `formation roster close` records its end, and `closed` 
 The operator, 2026-11-27, approved the scope as drafted. The approval reached him as a design request through the chief and was given in the chief's chat. Two points were open questions in the draft and were approved with the recommendation:
 
 1. **No third status for an abandoned room.** Two statuses and the `LAST SEEN` column show it, and a threshold for "abandoned" would be a guess.
-2. **A closed room does not refuse mail.** A seat finishing its handoff after the close still needs its inbox. A closed room is otherwise read-only: roster apply, card writes, grant add/withhold/revoke, house load, watch add, pause, resume, remove, stop, run and wait and the request writes (open, advise, settle, pass, reopen) refuse `room_closed`, and day grants end at close. The operator settled this on 2026-12-17 (request req-g-20-c59bcea33fb03c2b18c3c5159e8791e6, option a), replacing the earlier scope in which only `roster apply` was refused.
+2. **A closed room refuses mail writes too.** Until 2026-12-21 it did not, so that a seat finishing its handoff could still use its inbox. The operator then approved closed groups as read-only ([retirement list](../platoon-command/references/retirement.md#fix-before-removing-anything)); the inbox stays readable. The rest is read-only as before: roster apply, card writes, grant add/withhold/revoke, house load, watch add, pause, resume, remove, stop, run and wait and the request writes (open, advise, settle, pass, reopen) refuse `room_closed`, and day grants end at close. The operator settled this on 2026-12-17 (request req-g-20-c59bcea33fb03c2b18c3c5159e8791e6, option a), replacing the earlier scope in which only `roster apply` was refused.
 
 ## Build
 
@@ -126,7 +126,7 @@ The operator, 2026-11-27, approved the scope as drafted. The approval reached hi
 | Live state matches mail | For each seat, `held` and the unread count in `roster show` equal those in `mail who` at the same moment |
 | A room with no roster still shows | `roster show` on a room with joined seats and no applied roster lists them and says no roster is applied |
 | Formations are listed | With one closed and one open room in the home, `roster list` shows both, `--status closed` shows one, and the home's files are unchanged afterwards |
-| The end is recorded | After `roster close`, the room lists as `closed` with the time, a second close changes nothing, and the room is read-only: `roster apply`, card writes, `grant add`, `grant withhold`, `grant revoke`, `house load`, `watch add`, `pause`, `resume`, `remove`, `stop`, `run` and `wait` and `request open`, `advise`, `settle`, `pass` and `reopen` are refused with `room_closed`, and day grants no longer authorize |
+| The end is recorded | After `roster close`, the room lists as `closed` with the time, a second close changes nothing, and the room is read-only: `mail join`, `send` and `ack`, `roster apply`, card writes, `grant add`, `grant withhold`, `grant revoke`, `house load`, `watch add`, `pause`, `resume`, `remove`, `stop`, `run` and `wait` and `request open`, `advise`, `settle`, `pass` and `reopen` are refused with `room_closed`, and day grants no longer authorize |
 | The roster is written once | On the first formation day after the skill change, the chief's record names the room and carries no roster comment |
 
 ## Concerns & Honest Limitations

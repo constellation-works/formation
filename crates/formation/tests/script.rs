@@ -940,8 +940,8 @@ if query.get("severity") == "critical":
             "kind": "review_waiting",
             "severity": "critical",
             "refs": {{"task_id": "TASK-7"}},
-            "reason": "critical review waiting",
-            "next": {{"command": "orbit task show TASK-7"}},
+            "reason": "critical\u202ereview\u001bwaiting",
+            "next": {{"command": "orbit task\u2066 show TASK-7"}},
         }},
     ]
 else:
@@ -1010,7 +1010,11 @@ print(json.dumps({{"items": items}}))
             parts[3]
         );
     }
-    assert!(lines[0].starts_with("fp_crit_1\treview_waiting | critical | TASK-7 | "));
+    assert_eq!(
+        lines[0],
+        "fp_crit_1\treview_waiting | critical | TASK-7 | critical review waiting \
+         | orbit task show TASK-7"
+    );
     assert!(lines[1].starts_with("fp_high_1\tci_red | high | 98765 | "));
     assert!(lines[2].starts_with("fp_med_1\tpilot_warning | medium | TASK-12 | "));
 

@@ -158,6 +158,13 @@ struct PreparedSource {
     max_bytes: u64,
 }
 
+/// Whether verified bytes are made ready at once or left for the caller to publish.
+#[derive(Clone, Copy)]
+enum Completion {
+    Publish,
+    Stage,
+}
+
 /// Result of publishing and verifying one intent: the ready record and whether this caller's
 /// own commit transaction made it ready, rather than a concurrent caller sharing the intent.
 struct Published {
@@ -272,7 +279,42 @@ pub(crate) fn save_with_revision(
         read_back: &default_read_back,
         after_publish_before_commit: &|_| Ok(()),
     };
-    save_checked(home_store, request, revision, &hooks)
+    save_checked(home_store, request, revision, Completion::Publish, &hooks)
+}
+
+/// Write and verify one artifact's bytes but leave its intent unpublished, so the caller can make
+/// it ready in the same transaction as the record that cites it. A repeat of an unpublished
+/// intent with the same content and author reuses it, whatever its operation id.
+pub(crate) fn stage(
+    home_store: &HomeStore,
+    request: &SaveArtifact<'_>,
+    revision: u64,
+) -> Result<ArtifactRecord, Error> {
+    let hooks = PublishHooks {
+        publish_file: &default_publish_file,
+        read_back: &default_read_back,
+        after_publish_before_commit: &|_| Ok(()),
+    };
+    let outcome = save_checked(
+        home_store,
+        request,
+        Some(revision),
+        Completion::Stage,
+        &hooks,
+    )?;
+    Ok(outcome.into_record())
+}
+
+/// Make a staged artifact ready inside the caller's transaction.
+pub(super) fn publish_staged(
+    tx: &HomeTx<'_>,
+    record: &ArtifactRecord,
+    attribution: ArtifactAuthorRequest<'_>,
+    published_at: i64,
+) -> Result<(), Error> {
+    verify_write_attribution_tx(tx, &record.group_id, attribution)?;
+    mark_ready(tx.conn, record, published_at)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -281,13 +323,14 @@ pub(super) fn save_with_hooks(
     request: &SaveArtifact<'_>,
     hooks: &PublishHooks<'_>,
 ) -> Result<SaveArtifactOutcome, Error> {
-    save_checked(home_store, request, None, hooks)
+    save_checked(home_store, request, None, Completion::Publish, hooks)
 }
 
 fn save_checked(
     home_store: &HomeStore,
     request: &SaveArtifact<'_>,
     revision: Option<u64>,
+    completion: Completion,
     hooks: &PublishHooks<'_>,
 ) -> Result<SaveArtifactOutcome, Error> {
     validate_save_request(request)?;
@@ -306,7 +349,7 @@ fn save_checked(
     // Short Tx 1: re-verify authorization under the write lock and record/reconcile pending intent.
     let plan = home_store.write(|tx| {
         require_evidence_revision(tx, request.group_id, revision)?;
-        record_or_reconcile_intent(tx, request, &prepared)
+        record_or_reconcile_intent(tx, request, &prepared, completion)
     })?;
 
     match plan {
@@ -315,9 +358,19 @@ fn save_checked(
             Ok(SaveArtifactOutcome::Reconciled(record))
         }
         IntentPlan::Publish { record, is_retry } => {
-            let published = publish_and_verify_intent(
-                home_store, &record, &prepared, is_retry, request, revision, hooks,
-            );
+            let published = publish_and_verify_bytes(
+                home_store, &record, &prepared, is_retry, hooks,
+            )
+            .and_then(|()| match completion {
+                Completion::Publish => {
+                    (hooks.after_publish_before_commit)(&record)?;
+                    commit_ready(home_store, &record, request, revision)
+                }
+                Completion::Stage => Ok(Published {
+                    record: record.clone(),
+                    committed_here: true,
+                }),
+            });
             match published {
                 Ok(Published {
                     record: ready_record,
@@ -1285,19 +1338,30 @@ fn record_or_reconcile_intent(
     tx: &HomeTx<'_>,
     request: &SaveArtifact<'_>,
     prepared: &PreparedSource,
+    completion: Completion,
 ) -> Result<IntentPlan, Error> {
     verify_write_attribution_tx(tx, request.group_id, request.attribution)?;
     let expected_attribution = to_owned_attribution(request.attribution);
+    let matches = |existing: &ArtifactRecord| {
+        intent_matches(existing, request, prepared, &expected_attribution)
+    };
 
-    if let Some(existing) =
-        load_artifact_by_operation(tx.conn, request.group_id, request.operation_id)?
-    {
-        if !intent_matches(&existing, request, prepared, &expected_attribution) {
-            return Err(Failure::ArtifactConflict(
-                "operation id is already bound to a different artifact intent",
-            )
-            .into());
-        }
+    let existing =
+        match load_artifact_by_operation(tx.conn, request.group_id, request.operation_id)? {
+            Some(existing) if !matches(&existing) => {
+                return Err(Failure::ArtifactConflict(
+                    "operation id is already bound to a different artifact intent",
+                )
+                .into());
+            }
+            None if matches!(completion, Completion::Stage) => {
+                load_group_artifacts(tx.conn, request.group_id, false)?
+                    .into_iter()
+                    .find(|row| row.status != ArtifactStatus::Ready && matches(row))
+            }
+            existing => existing,
+        };
+    if let Some(existing) = existing {
         return match existing.status {
             ArtifactStatus::Ready => Ok(IntentPlan::AlreadyReady(existing)),
             ArtifactStatus::Pending | ArtifactStatus::Failed => {
@@ -1409,15 +1473,13 @@ fn record_or_reconcile_intent(
     })
 }
 
-fn publish_and_verify_intent(
+fn publish_and_verify_bytes(
     home_store: &HomeStore,
     record: &ArtifactRecord,
     prepared: &PreparedSource,
     is_retry: bool,
-    request: &SaveArtifact<'_>,
-    revision: Option<u64>,
     hooks: &PublishHooks<'_>,
-) -> Result<Published, Error> {
+) -> Result<(), Error> {
     if record.visibility.stores_local_bytes() {
         let bytes = prepared.bytes.as_deref().ok_or_else(|| {
             Failure::HomeCorrupt("file-backed artifact missing staged bytes".to_owned())
@@ -1480,61 +1542,71 @@ fn publish_and_verify_intent(
             scaffold::chmod(&dest_path, 0o400)?;
         }
     }
+    Ok(())
+}
 
-    (hooks.after_publish_before_commit)(record)?;
-
-    // Short Tx 2: mark the intent ready only after bytes are published and verified. A peer that
-    // shares this intent may have failed it meanwhile; the verified bytes make it ready again, as
-    // a retry would. A peer that already made it ready is reconciled, not an error.
-    let published_at = request.at;
-    let committed = home_store.write(|tx| {
+/// Short Tx 2: mark the intent ready only after its bytes are published and verified.
+fn commit_ready(
+    home_store: &HomeStore,
+    record: &ArtifactRecord,
+    request: &SaveArtifact<'_>,
+    revision: Option<u64>,
+) -> Result<Published, Error> {
+    home_store.write(|tx| {
         require_evidence_revision(tx, &record.group_id, revision)?;
         if revision.is_some() {
             verify_write_attribution_tx(tx, &record.group_id, request.attribution)?;
         }
-        let updated = tx
-            .conn
-            .execute(
-                "UPDATE group_artifact
-                    SET status = 'ready', published_at = ?3, last_error = NULL
-                  WHERE group_id = ?1 AND artifact_id = ?2 AND status IN ('pending', 'failed')",
-                params![
-                    record.group_id.as_str(),
-                    record.artifact_id.as_str(),
-                    published_at,
-                ],
-            )
-            .map_err(error::sql)?;
-        if updated == 1 {
-            return Ok(Published {
-                record: ArtifactRecord {
-                    status: ArtifactStatus::Ready,
-                    published_at: Some(published_at),
-                    last_error: None,
-                    ..record.clone()
-                },
-                committed_here: true,
-            });
+        mark_ready(tx.conn, record, request.at)
+    })
+}
+
+/// A peer that shares this intent may have failed it meanwhile; the verified bytes make it ready
+/// again, as a retry would. A peer that already made it ready is reconciled, not an error.
+fn mark_ready(
+    conn: &Connection,
+    record: &ArtifactRecord,
+    published_at: i64,
+) -> Result<Published, Error> {
+    let updated = conn
+        .execute(
+            "UPDATE group_artifact
+                SET status = 'ready', published_at = ?3, last_error = NULL
+              WHERE group_id = ?1 AND artifact_id = ?2 AND status IN ('pending', 'failed')",
+            params![
+                record.group_id.as_str(),
+                record.artifact_id.as_str(),
+                published_at,
+            ],
+        )
+        .map_err(error::sql)?;
+    if updated == 1 {
+        return Ok(Published {
+            record: ArtifactRecord {
+                status: ArtifactStatus::Ready,
+                published_at: Some(published_at),
+                last_error: None,
+                ..record.clone()
+            },
+            committed_here: true,
+        });
+    }
+    match load_artifact(conn, &record.group_id, &record.artifact_id)? {
+        Some(current)
+            if current.status == ArtifactStatus::Ready
+                && current.operation_id == record.operation_id
+                && current.byte_size == record.byte_size
+                && current.sha256 == record.sha256 =>
+        {
+            Ok(Published {
+                record: current,
+                committed_here: false,
+            })
         }
-        match load_artifact(tx.conn, &record.group_id, &record.artifact_id)? {
-            Some(current)
-                if current.status == ArtifactStatus::Ready
-                    && current.operation_id == record.operation_id
-                    && current.byte_size == record.byte_size
-                    && current.sha256 == record.sha256 =>
-            {
-                Ok(Published {
-                    record: current,
-                    committed_here: false,
-                })
-            }
-            _ => Err(Failure::ArtifactConflict(
-                "artifact intent was no longer pending during commit",
-            )
-            .into()),
-        }
-    })?;
-    Ok(committed)
+        _ => Err(
+            Failure::ArtifactConflict("artifact intent was no longer pending during commit").into(),
+        ),
+    }
 }
 
 pub(super) fn default_publish_file(dest_path: &Path, bytes: &[u8]) -> Result<(), Error> {

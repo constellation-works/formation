@@ -12,7 +12,7 @@ scribe entry list --tag issue --status active
 
 <!-- Hazard: this procedure branches on Scribe tag list --json rows (source, aliases, orphan rows) and entry list --json (entries, warnings). Before editing a branch, read Scribe tag and entry-list code, enumerate every state (defined, alias, orphan, missing; empty, warned, refused), give each one outcome here and one case in evals/cases.md. -->
 
-A lesson captures what to do, learned while doing work, so the next session on the same kind of work can apply it. Record one Scribe entry under the `lesson` tag with the action, the incident that taught it, and the related record. The session that learned it writes the entry; when a subordinate reports a lesson, its captain writes it.
+A lesson captures what to do, learned while doing work, so the next session on the same kind of work can apply it. Record one Scribe entry under the `lesson` tag with the action, the incident that taught it, and the related record. The session that learned it writes the entry; when a sergeant reports a lesson, its lieutenant writes it.
 
 When Scribe is configured, first run `scribe tag list --json` and check for an effective definition: a row with `source` of `config` or `store` whose `name` is `lesson` or whose `aliases` contains `lesson`. A row named `lesson` with `source: null` is an orphan from old entries, not a definition; look for an effective alias in other rows too. Do not rely on `configured`, which is false for store-defined tags.
 
@@ -31,29 +31,29 @@ Judge the listing by its `warnings` array, not by whether `entries` is empty: ea
 - Partial: the command succeeds and at least one warning is not shown to concern a record outside the lesson search. An omitted record could be the active lesson, so the listing cannot establish that no duplicate exists, even when `entries` is empty.
 - Refused: the command fails or refuses the read. Nothing is established.
 
-After a partial or refused listing, keep the pending lesson on the captain's Orbit assignment, report the result to the captain's chief (the `reports_to` seat on its card and roster) and do not claim a Scribe entry was written. Record it once a complete listing establishes that no duplicate exists.
+After a partial or refused listing, keep the pending lesson on your Orbit record, report the result to your superior and do not claim a Scribe entry was written. Record it once a complete listing establishes that no duplicate exists.
 
-If no effective definition resolves `lesson`, including when only an orphan row has that name, or if the tag list fails, do not treat that as an empty lesson list or claim the lesson was recorded. Keep the action, incident and related record on the captain's Orbit assignment and report the missing prerequisite or refusal to the captain's roster `reports_to` chief.
+If no effective definition resolves `lesson`, including when only an orphan row has that name, or if the tag list fails, do not treat that as an empty lesson list or claim the lesson was recorded. Keep the action, incident and related record on your Orbit record and report the missing prerequisite or refusal to your superior.
 
 To enable it, propose the `lesson` tag and description to the human; after agreement, follow Scribe's tag maintenance procedure (`scribe tag add lesson --author <your model name> --description 'Learned practices for future work'`), verify the effective definition with `scribe tag list --json` as above, then search the active lessons as above and record the pending lesson only after a complete listing. Report any refusal and retain the pending record.
 
 A lesson records learned practice, not a decision or its rationale. A rule for all code belongs in a standard. Something still wrong belongs in an issue. A trap in a skill's own procedure is fixed in that skill. Where Scribe is not configured, skip lesson recording and reading.
 
-Inside a formation an open item is a request, opened with `formation request open`. It records the asker, the one-line ask, full options, the recommendation with its reason, the record it concerns and its holder. Give the admiral the request id.
+## Open items, decisions and issues
 
-When he answers in a seat’s chat, that seat records the answer with `formation request settle <request> --option <label> --admiral --source "<chat and time>"`, which mails each joined asker, bound workspace’s captain and bound division’s chief once each (unjoined seats are skipped; no hand relay). The settled request is the record.
+Inside a group an open item is a [request](authority.md#raise-a-decision). The settled request is its record.
 
-Outside a formation, an open item is a Scribe entry. It identifies the asker, blocking question, full options, recommendation with reason, where the answer must be entered, and affected record. Give the admiral the item ID. Append his exact answer, time and source using `scribe entry update`. Relay it to the owner. The owner retires the item with the result only after carrying the decision out. The aide can list and update items.
+Outside a group, an open item is a Scribe entry. It identifies the asker, blocking question, full options, recommendation with reason, where the answer must be entered, and affected record. Give the general the item ID. Append the exact answer, time and source using `scribe entry update`, and relay it to the owner. The owner retires the item with the result only after carrying the decision out.
 
-Record a durable design, policy or grant under the decision tag. Include who decided, options shown, recommendation, rationale and record. Quote the admiral and give their reason only if stated. A chief or captain records its own reasoning. Supersede a reversal with a new entry. A choice limited to one task stays on that task.
+Record a durable design, policy or grant under the decision tag. Include who decided, options shown, recommendation, rationale and record. Quote the general and give their reason only if stated. A seat records its own reasoning. Supersede a reversal with a new entry. A choice limited to one task stays on that task.
 
-An issue stores the exact recurring fingerprint, what is known, owner and evidence. Append to the matching issue. An accepted issue stays active with its justification, lift condition and the accepted topic (`scribe entry update <id> --add-topic accepted`). Apply and cite it until that condition changes. Notify the sentry of the bounded mute. For a fix, retire with the task or commit. For a decision, open an item pointing to the issue.
+An issue stores the exact recurring fingerprint, what is known, owner and evidence. Append to the matching issue. An accepted issue stays active with its justification, lift condition and the accepted topic (`scribe entry update <id> --add-topic accepted`). Apply and cite it until that condition changes, and do not raise it again. For a fix, retire with the task or commit. For a decision, open an item pointing to the issue.
 
-Reach for group history with `scribe search --group <id> --kind message` for admiral words and `scribe ask --group <id>` for sourced synthesis.
+Reach for group history with `scribe search --group <id> --kind message` for the general's words and `scribe ask --group <id>` for sourced synthesis.
 
 ## Held gates
 
-For each gate the chief or a captain still holds at close (a release go line, a freeze, or a hold that waits on an event), raise one Orbit decision request for the admiral.
+For each gate a seat still holds at close (a release go line, a freeze, or a hold that waits on an event), raise one Orbit decision request for the general.
 - Check each condition against the state at close. The question names each condition still unmet, what it waits on, and the act that follows once all are met: who sends the go line, lifts the freeze or ends the hold.
 - Raise it with `orbit.decision` action `raise` on a human-crew task. Confirm the crew with `orbit config show` (a human crew has provider `human`) and `orbit config get crews.<name>.kind`, which answers `human`.
 - When no human crew is configured, or more than one exists and none is named, record `capability failure: no human crew configured` or `capability failure: ambiguous human crew`, do not assign an agent crew, and keep the gate held.
@@ -72,9 +72,9 @@ For each gate the chief or a captain still holds at close (a release go line, a 
       - **exclusive serialization** across every seat that can open a gate or release the hold on the task (a shared hold lock, or standing down and confirming every other gate writer idle before one designated owner releases).
     - **With coordination:** append a `release intent` comment, read again (capturing the revision under fencing, or holding the lock), send no release if a gate or prior hold follows the relied-on entry, and otherwise issue the fenced or serialized release. If a fenced release is rejected, re-read the ledger and rewrite the hold for any open gate; `hold` and `no-drain` stay closed throughout.
     - **Fallback when the host cannot provide it:** where `expected_revision` does not guard `hold` and `no-drain` removal (Orbit's `expected_revision` covers comments, status and verdicts only) and no lock serializes concurrent gate writers, send no release while any other writer can still open a gate.
-      - Keep the existing hold and `no-drain` intact without inventing an unledgered hold label (which looks like a `prior hold`), append a `release withheld` ledger comment naming the cleared gates and why release waits, and either hand the release to the admiral/operator or wait until every other writer on the task stands down and confirms idle so one owner releases alone.
+      - Keep the existing hold and `no-drain` intact without inventing an unledgered hold label (which looks like a `prior hold`), append a `release withheld` ledger comment naming the cleared gates and why release waits, and either hand the release to the general/operator or wait until every other writer on the task stands down and confirms idle so one owner releases alone.
       - After any serialized or sole-owner release goes out, read once more and, if an unexpected gate is open, write the hold back at once (restoring `no-drain`); report the release only after that read shows a clear ledger.
   - **Why.** Releasing also removes the task's `no-drain` tag, so even a brief interval between an unfenced release and a subsequent reread lets automatic admission observe the task as eligible while a gate is open, and a started run cannot be put back merely by restoring the hold. The hold covers only automatic admission, so the ledger stays readable for anyone who starts the work by hand.
 - Do not list the human-crew task in `dependencies`. Orbit completes a decision request on any answer and makes its dependents eligible, so a keep-frozen answer, or a go-line answer given before CI and the freeze clear, would release the work.
 - Completing the decision task releases nothing. The seat that owns the act, named in the question, reads the answer, verifies each live gate condition, records the result in the ledger, and releases the hold only under the Release and Concurrent writers rules above. An answer to keep the gate held leaves the hold in place.
-- The request sits in the admiral’s queue from the close. The close does not wait for the answer, and no session needs to stay awake.
+- The request sits in the general's queue from the close. The close does not wait for the answer, and no session needs to stay awake.

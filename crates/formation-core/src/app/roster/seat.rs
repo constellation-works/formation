@@ -20,6 +20,7 @@ use std::time::Instant;
 
 use super::catalog;
 use super::group::GroupStatus;
+use super::legacy;
 use super::plan::{self, ExpandedPlan};
 use crate::app::card::rule::{self as card_rule, OwnedEdit};
 use crate::app::grant;
@@ -604,6 +605,11 @@ pub(super) fn add(ctx: &Ctx<'_>, request: AddSeatRequest) -> Result<SeatMutation
 
 /// List individual seats in one group or across all versioned groups in `formation.sqlite3`.
 pub(super) fn list(ctx: &Ctx<'_>, filter: SeatListFilter) -> Result<SeatListing, Error> {
+    if !filter.all_groups
+        && let Some(room) = legacy::find(ctx.env)?
+    {
+        return room.list(filter, (ctx.clock)().unix_timestamp());
+    }
     let rank_filter = filter
         .rank
         .as_deref()
@@ -695,6 +701,9 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: SeatListFilter) -> Result<SeatListing,
 
 /// Show one seat and its single live brief by exact seat ID.
 pub(super) fn show(ctx: &Ctx<'_>, seat_id: &str) -> Result<SeatDetail, Error> {
+    if let Some(room) = legacy::find(ctx.env)? {
+        return room.show(seat_id, (ctx.clock)().unix_timestamp());
+    }
     reject_non_seat_lookup(seat_id)?;
     let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
     let snapshot = store.read_compat()?;
@@ -2192,7 +2201,12 @@ fn format_settles(effective: &grant::EffectiveSeat) -> String {
         .join("; ")
 }
 
-fn render_brief_text(seat: &str, rank: &str, group: &str, lines: &[SeatBriefLine]) -> String {
+pub(super) fn render_brief_text(
+    seat: &str,
+    rank: &str,
+    group: &str,
+    lines: &[SeatBriefLine],
+) -> String {
     let mut text = format!("Seat `{seat}` ({rank}) in group `{group}`.\n\n");
     for line in lines {
         let label = format!("{}:", line.label);

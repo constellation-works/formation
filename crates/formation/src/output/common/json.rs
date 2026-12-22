@@ -18,19 +18,25 @@ impl Formatter for Escaping {
         writer: &mut W,
         fragment: &str,
     ) -> io::Result<()> {
-        let mut start = 0;
-        for (index, character) in fragment.char_indices() {
-            if character == '\u{7f}'
-                || ('\u{80}'..='\u{9f}').contains(&character)
-                || invisible(character)
-            {
-                writer.write_all(&fragment.as_bytes()[start..index])?;
-                write!(writer, "\\u{:04x}", u32::from(character))?;
-                start = index + character.len_utf8();
-            }
-        }
-        writer.write_all(&fragment.as_bytes()[start..])
+        write_escaped(writer, fragment)
     }
+}
+
+/// `text`, part of a JSON document, with DEL, C1 and the characters [`invisible`] names written
+/// as `\u` escapes. Valid JSON holds them only inside strings, so the document stays valid.
+fn write_escaped<W: ?Sized + Write>(writer: &mut W, text: &str) -> io::Result<()> {
+    let mut start = 0;
+    for (index, character) in text.char_indices() {
+        if character == '\u{7f}'
+            || ('\u{80}'..='\u{9f}').contains(&character)
+            || invisible(character)
+        {
+            writer.write_all(&text.as_bytes()[start..index])?;
+            write!(writer, "\\u{:04x}", u32::from(character))?;
+            start = index + character.len_utf8();
+        }
+    }
+    writer.write_all(&text.as_bytes()[start..])
 }
 
 pub(crate) fn write_json(value: &Value) -> ExitCode {
@@ -44,4 +50,12 @@ pub(crate) fn write_json(value: &Value) -> ExitCode {
 pub(crate) fn to_writer<W: Write, T: Serialize + ?Sized>(writer: W, value: &T) -> io::Result<()> {
     let mut serializer = Serializer::with_formatter(writer, Escaping);
     value.serialize(&mut serializer).map_err(io::Error::from)
+}
+
+/// `value` as indented JSON for a person to read, escaped as in [`to_writer`].
+pub(in crate::output) fn to_writer_pretty<W: Write, T: Serialize + ?Sized>(
+    writer: &mut W,
+    value: &T,
+) -> io::Result<()> {
+    write_escaped(writer, &serde_json::to_string_pretty(value)?)
 }

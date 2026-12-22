@@ -12,6 +12,9 @@ use time::OffsetDateTime;
 use super::Ctx;
 use crate::composition::Caller;
 
+/// The one command whose own event is written to the room it closed.
+pub(crate) const ROSTER_CLOSE: &str = "roster close";
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct AuditAction {
     command: &'static str,
@@ -109,6 +112,17 @@ impl Drop for AuditGuard<'_> {
         }
         self.event.duration_ms = duration_ms(self.start);
         let outcome = match self.sink {
+            // A closed room takes no writes, so its refusals leave no event either.
+            AuditSink::Room(_) if self.event.error_code.as_deref() == Some("room_closed") => {
+                return;
+            }
+            // Only the event of `roster close` itself follows the closure it records.
+            AuditSink::Room(store)
+                if self.event.status == AuditStatus::Success
+                    && self.event.command == ROSTER_CLOSE =>
+            {
+                store.write_closing(|tx| tx.audit().append(&self.event))
+            }
             AuditSink::Room(store) => store.write(|tx| tx.audit().append(&self.event)),
             AuditSink::Home { home, group } => home.write(|tx| {
                 let Ok(scoped) = tx.group(group) else {

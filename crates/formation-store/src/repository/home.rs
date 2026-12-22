@@ -201,6 +201,16 @@ impl HomeTx<'_> {
         super::artifact::load_artifact(self.conn, group_id, artifact_id)
     }
 
+    /// Make a staged artifact ready; a refused transaction leaves it unpublished.
+    pub fn publish_staged_artifact(
+        &self,
+        record: &crate::contract::ArtifactRecord,
+        attribution: crate::contract::ArtifactAuthorRequest<'_>,
+        at: i64,
+    ) -> Result<(), Error> {
+        super::artifact::publish_staged(self, record, attribution, at)
+    }
+
     /// Resolve which active, non-retired seat in a non-closed group currently holds `session`.
     pub fn session_route(&self, session: &SessionId) -> Result<Option<GroupSeatState>, Error> {
         seat::session_route(self.conn, session, true, true)

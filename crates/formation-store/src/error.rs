@@ -54,6 +54,10 @@ pub(crate) enum Failure {
     RequestTimestamp(#[source] std::num::TryFromIntError),
     #[error("group {0} uses a versioned format; legacy room writes are refused")]
     LegacyWriteFenced(String),
+    #[error(
+        "this group is closed and read-only; `group show`, `roster show` and `mail log` read it"
+    )]
+    RoomClosed,
     #[error("cannot initialize a versioned group inside an existing legacy room")]
     LegacyRoomConversionRefused,
     #[error("group format version {found} is not supported by this build (expected {supported})")]
@@ -165,6 +169,7 @@ impl From<Failure> for Error {
             Failure::Scaffold(source) => (source.kind(), "init_file"),
             Failure::ScaffoldRefused(..) => (Kind::Refused, "init_conflict"),
             Failure::LegacyWriteFenced(_) => (Kind::Refused, "legacy_write_fenced"),
+            Failure::RoomClosed => (Kind::Refused, "room_closed"),
             Failure::LegacyRoomConversionRefused => {
                 (Kind::Refused, "legacy_room_conversion_refused")
             }

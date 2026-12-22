@@ -280,9 +280,11 @@ fn audit_change(change: &Change) -> AuditAction {
 
 fn read_snapshot(ctx: &Ctx<'_>) -> Result<Snapshot, Error> {
     let room = ctx.mail()?;
-    let snapshot = room.store.read()?;
-    let roster = super::grant::require_roster_snapshot(&snapshot)?;
-    if let Caller::Explicit(name) = &room.caller {
+    let snapshot = room.store.read_compat()?;
+    let roster = super::grant::listed_roster_snapshot(&snapshot)?;
+    if let Caller::Explicit(name) = &room.caller
+        && !(roster.is_empty() && snapshot.seats().contains(name)?)
+    {
         super::grant::find_roster_seat(&roster, name)?;
     }
     Ok(snapshot)

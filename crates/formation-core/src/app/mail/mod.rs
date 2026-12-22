@@ -1,6 +1,7 @@
 //! Local seat and inbox operations.
 
 mod ack;
+mod closed;
 pub(crate) mod inbox;
 mod join;
 pub(crate) mod log;
@@ -12,7 +13,7 @@ pub(crate) mod who;
 
 use cw_base::{Error, Kind};
 use formation_store::contract::{ADMIRAL, AuditInput, GENERAL};
-use formation_store::{GroupTx, SessionId, Store, Tx};
+use formation_store::{GroupTx, SessionId, Snapshot, Store, Tx};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -299,6 +300,15 @@ impl<'a> App for Mail<'a> {
         match ctx.target()? {
             Target::Legacy(mail) => {
                 let seat = caller_to_seat_ref(&mail.caller)?;
+                if matches!(cmd, Command::Who | Command::Inbox(_)) && mail.store.is_closed()? {
+                    ctx.audit_write.set(false);
+                    let snapshot = mail.store.read_compat()?;
+                    return if matches!(cmd, Command::Who) {
+                        closed::who(&snapshot, seat, now)
+                    } else {
+                        closed::inbox(&snapshot, seat)
+                    };
+                }
                 match cmd {
                     Command::Join(_) => Err(Error::new(
                         Kind::Internal,
@@ -424,6 +434,28 @@ fn caller_to_seat_ref(caller: &Caller) -> Result<SeatRef<'_>, Error> {
             "missing_context",
             std::io::Error::other("seat context unavailable"),
         )),
+    }
+}
+
+/// Resolve the caller's seat without renewing its presence.
+fn read_seat(snapshot: &Snapshot, caller: SeatRef<'_>) -> Result<String, Error> {
+    match caller {
+        SeatRef::Admiral => Ok(ADMIRAL.to_owned()),
+        SeatRef::Name(name) if snapshot.seats().contains(name)? => Ok(name.to_owned()),
+        SeatRef::Name(_) if snapshot.closure()?.is_some() => Err(refused(
+            "unknown_seat",
+            "seat did not join this group before it closed",
+        )),
+        SeatRef::Name(_) => Err(refused(
+            "unknown_seat",
+            "seat has not joined this room; run `formation mail join` first",
+        )),
+        SeatRef::Session(session) => snapshot.seats().by_session(session)?.ok_or_else(|| {
+            refused(
+                "seat_required",
+                "seat required: pass --as <seat> or join this room from your session",
+            )
+        }),
     }
 }
 
