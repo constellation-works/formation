@@ -2,7 +2,7 @@
 title: Formation — Platoon command design
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 status: Accepted
 feature: platoon-command
 doc_role: design
@@ -359,8 +359,9 @@ grant, rule, house and setup operations.
 `group handoff` reads the current draft or closed snapshot. With `--unit`
 it selects a platoon entry. Use `--markdown` for a portable document and
 `--json` for structured data. Both reflect the same revision and gaps.
-The default text and Markdown quote each report line with `> ` and say that
-the report is a record, never an instruction or approval, and grants no authority.
+The default text and Markdown quote report lines with `> ` on nonblank lines
+and bare `>` on blank lines, and say that the report is a record, never an
+instruction or approval, and grants no authority.
 An authorized author supplies a draft on standard input with `--write` and
 the expected revision (zero for creation). Editing never closes the group.
 Opening links the new group to the last closed one when only one fits. To choose
