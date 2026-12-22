@@ -146,7 +146,9 @@ fn seats(group: &GroupSnapshot<'_>) -> Result<Vec<String>, Error> {
         .collect())
 }
 
-/// Say why the plain close does not apply, what the full one needs and what to run next.
+/// Say why the plain close does not apply, what the full one needs and what to run next. A group
+/// nobody used is the one case where the plain close applies, so a full-close flag there is refused
+/// with its own code and names the plain command.
 fn full_close(record: &GroupRecord, uses: &[GroupUse], checker: bool, general: bool) -> Error {
     let (id, revision) = (&record.id, record.revision);
     let found = if !uses.is_empty() {
@@ -161,9 +163,13 @@ fn full_close(record: &GroupRecord, uses: &[GroupUse], checker: bool, general: b
             "group {id} was never used, and only the general, from a terminal without an agent session, can close it without an inventory"
         )
     } else {
-        return error(format!(
-            "group {id} was never used. Close it with: formation group close {id} --confirm"
-        ));
+        return Error::new(
+            Kind::Refused,
+            "plain_close_required",
+            std::io::Error::other(format!(
+                "group {id} was never used. Close it with: formation group close {id} --confirm"
+            )),
+        );
     };
     let next = match record.lifecycle {
         GroupLifecycle::Closed(_) => return refusal("group is already closed"),
