@@ -19,9 +19,8 @@ version marks the breaking changes.
 ### Breaking
 
 A removed command, flag or argument fails like any unknown one: exit 2, and nothing is
-written. A removed name used as a value is an unknown name: `admiral` and `chief` are refused
-with exit 1 as a sender, recipient or grant holder, and `request list --waiting admiral` finds
-nothing. This table lists every removed form.
+written. A removed name used as a value, such as `--waiting admiral` or `--to chief`, is refused
+with exit 1 as a name the group does not know. This table lists every removed form.
 
 | Removed | Use instead |
 | --- | --- |
@@ -62,6 +61,8 @@ Meanings that changed under the same name:
   (was the workspace captain) and `sergeant`.
 - By default `ship` and `land` belong to the lieutenant, and a captain settles only under a grant.
 - A session holds a seat in one group at a time.
+- `request list --waiting` and `--settled-by` refuse a name the group does not know with
+  `unknown_seat`. They used to print an empty list.
 - `request carry` needs both groups named: `--from <source> --group <destination>`.
 - Writing to a closed group refuses with `group_state`, and to a room with `legacy_read_only`.
 - `formation init` no longer creates `rooms/` and `sessions/`, and nothing reads or writes

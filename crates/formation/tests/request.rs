@@ -1153,6 +1153,54 @@ fn general_answers_and_overturns_delegated_settlements() {
     );
 }
 
+/// An empty list means that nothing waits on a seat, so a name the group does not know refuses.
+#[test]
+fn list_filters_refuse_a_name_the_group_does_not_know() {
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
+    let open = group.json(Some(LIEUTENANT), OPEN);
+    let list = |filter: &str, name: &str| {
+        let mut command = group.command();
+        command.args([
+            "request", "list", "--group", "trial", "--json", filter, name,
+        ]);
+        let out = support::output_with_input(&mut command, group.0.path(), b"");
+        let text = if out.status.success() {
+            &out.stdout
+        } else {
+            &out.stderr
+        };
+        (
+            out.status.code(),
+            serde_json::from_slice::<Value>(text).unwrap(),
+        )
+    };
+
+    for filter in ["--waiting", "--settled-by"] {
+        for unknown in ["admiral", "liuetenant"] {
+            let (code, error) = list(filter, unknown);
+            assert_eq!(code, Some(1), "{filter} {unknown}: {error}");
+            assert_eq!(error["code"], "unknown_seat", "{filter} {unknown}");
+        }
+        assert_eq!(list(filter, LIEUTENANT), (Some(0), json!([])), "{filter}");
+        assert_eq!(list(filter, "general"), (Some(0), json!([])), "{filter}");
+    }
+    assert_eq!(list("--waiting", COLONEL), (Some(0), json!([open])));
+
+    // A retired seat stays a known name, and so does one that only a request still names.
+    staffed::write(&group.home(), "trial", |tx| {
+        tx.seats().retire(LIEUTENANT, 1, 1_700_000_000).map(|_| ())
+    });
+    assert_eq!(list("--waiting", LIEUTENANT), (Some(0), json!([])));
+    staffed::write(&group.home(), "trial", |tx| {
+        let mut carried = tx.requests().list()?.remove(0);
+        carried.id = "old-r1".to_owned();
+        carried.asker = "web-capt".to_owned();
+        tx.requests().insert(&carried)
+    });
+    assert_eq!(list("--settled-by", "web-capt"), (Some(0), json!([])));
+}
+
 #[test]
 fn general_changes_refuse_a_caller_without_a_joined_seat_and_change_nothing() {
     let group = Group::new(&[COLONEL, LIEUTENANT]);

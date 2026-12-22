@@ -420,7 +420,7 @@ To open a follow-up anyway, repeat `open` with `--after <request>`, naming the e
 
 ### Filtering and carrying requests
 
-`formation request list` puts `--blocking` requests (those holding up the asker's work) first, newest first within each group. Filter with `--waiting <seat|general>`, `--settled-by <seat>` and `--since <time>`.
+`formation request list` puts `--blocking` requests (those holding up the asker's work) first, newest first within each group. Filter with `--waiting <seat|general>`, `--settled-by <seat>` and `--since <time>`. A name the group does not know refuses with `unknown_seat`, so an empty list means that nothing matched.
 
 `formation request carry --from <source> --group <destination>` copies open requests from an earlier group into the new one, keeping each ID and history. Name both groups: an omitted destination refuses with `carry_endpoints_required` and the same group twice with `invalid_transfer`. The source can be a closed legacy group, which stays unchanged.
 

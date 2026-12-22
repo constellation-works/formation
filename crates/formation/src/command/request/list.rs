@@ -26,7 +26,6 @@ pub(super) fn run(env: &Env, args: List, format: output::RequestFormat) -> ExitC
         waiting: args.waiting,
         settled_by: args.settled_by,
         since: args.since,
-        chief: None,
     });
     request::exec(env, cmd, |result| output::request(result, format))
 }

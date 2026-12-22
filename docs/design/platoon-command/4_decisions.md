@@ -244,8 +244,8 @@ write to.
 
 Remove the commands, arguments and settings in the
 [retirement list](references/retirement.md) in one release, with no warning
-release first. A removed command, argument or value fails as an unknown one, with
-exit 2 and nothing written. Two old settings, `FORMATION_ROOM` and
+release first. A removed command or flag fails as an unknown one, with exit 2 and
+nothing written. A removed name used as a value is refused with exit 1. Two old settings, `FORMATION_ROOM` and
 `holder = "admiral"`, still get a message, because an ignored setting gives none.
 Closed legacy groups stay readable. The operator approved this on 2026-12-21.
 

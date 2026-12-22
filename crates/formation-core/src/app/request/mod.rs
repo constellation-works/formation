@@ -42,16 +42,14 @@ pub struct Open {
     pub after: Option<String>,
 }
 
-/// Filters applied to room requests.
+/// Filters applied to a group's requests. A name the group does not know is refused.
 pub struct Filter {
-    /// Current holder of an open request, using `admiral` for the operator.
+    /// Current holder of an open request, or the operator's name in this group.
     pub waiting: Option<String>,
     /// Seat whose settlements to show.
     pub settled_by: Option<String>,
     /// Inclusive lower bound on activity time, in RFC 3339.
     pub since: Option<String>,
-    /// Chief whose division's requests to show: the asker's chief, from the roster.
-    pub chief: Option<String>,
 }
 
 /// One write to the room's request records.

@@ -14,7 +14,7 @@ mod support;
 
 use cw_testkit::TempRoot;
 use formation_store::Store;
-use formation_store::contract::CardLine;
+use formation_store::contract::{CardLine, Request, RequestOption, RequestState};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
@@ -75,7 +75,8 @@ impl Home {
             store
                 .write(|tx| {
                     tx.cards().stamp("demo-capt", 1_699_999_200, "0-chief")?;
-                    tx.cards().set("demo-capt", &line)
+                    tx.cards().set("demo-capt", &line)?;
+                    tx.requests().insert(&waiting_request())
                 })
                 .unwrap();
         }
@@ -109,6 +110,34 @@ impl Home {
     /// Read closed group `old`.
     fn read(&self, args: &[&str]) -> Value {
         self.ok(&[args, &["--group", "old"]].concat(), b"")
+    }
+}
+
+/// A request the chief passed up, open and held by `admiral`.
+fn waiting_request() -> Request {
+    let at = time::OffsetDateTime::UNIX_EPOCH;
+    let option = |label: &str| RequestOption {
+        label: label.to_owned(),
+        text: "text".to_owned(),
+    };
+    Request {
+        id: "old-r1".to_owned(),
+        asker: "0-chief".to_owned(),
+        class: "design".to_owned(),
+        workspace: "all".to_owned(),
+        binds: vec!["all".to_owned()],
+        record: "task".to_owned(),
+        ask: "Which?".to_owned(),
+        options: vec![option("a"), option("b")],
+        recommendation: "a".to_owned(),
+        blocking: false,
+        opened_at: at,
+        updated_at: at,
+        state: RequestState::Open {
+            holder: Some("admiral".to_owned()),
+        },
+        advice: Vec::new(),
+        overturned: Vec::new(),
     }
 }
 
@@ -216,6 +245,25 @@ fn a_closed_group_with_a_roster_reads_the_same_and_changes_no_file() {
         "{text}"
     );
     assert!(text.contains("crew:         opus\n"), "{text}");
+
+    // `admiral` is the operator's name here, and `general` nobody's.
+    for (name, code) in [("admiral", 0), ("demo-capt", 0), ("general", 1)] {
+        let args = ["request", "list", "--group", "old", "--waiting", name];
+        let out = home.run("json", &args, b"");
+        assert_eq!(out.status.code(), Some(code), "{name}: {out:?}");
+        let text = if code == 0 { &out.stdout } else { &out.stderr };
+        let answer: Value = serde_json::from_slice(text).unwrap();
+        if code == 0 {
+            let waiting = usize::from(name == "admiral");
+            assert_eq!(
+                answer.as_array().unwrap().len(),
+                waiting,
+                "{name}: {answer}"
+            );
+        } else {
+            assert_eq!(answer["code"], "unknown_seat", "{answer}");
+        }
+    }
 
     let inbox = ["mail", "inbox", "--as", "demo-capt", "--wait", "60"];
     assert_eq!(home.read(&inbox)["messages"][0]["body"], "note");
