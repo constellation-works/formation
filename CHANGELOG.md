@@ -82,6 +82,11 @@ Meanings that changed under the same name:
   `roster show <seat>` and the `mail`, `request`, `grant`, `rule` and `watch` readers, with their
   original seat and rank names.
 
+### Changed
+
+- The help pages of `group`, `mail`, `watch`, `duty` and `request` list their commands under short
+  headings, as `formation --help` does.
+
 ### Rollback
 
 Reinstall 0.6.0. It reads and writes rooms as before and does not read groups, so finish or

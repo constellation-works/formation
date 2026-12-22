@@ -4,6 +4,68 @@ use clap::{CommandFactory, Parser};
 
 use crate::command::Command;
 
+/// The headings of the root page.
+const ROOT: Sections = &[
+    ("Setup and help", &["init", "update", "completions", "help"]),
+    (
+        "Shift",
+        &["group", "status", "roster", "unit", "rank", "duty"],
+    ),
+    ("Communication", &["mail", "watch", "hook"]),
+    ("Authority", &["grant", "house", "rule", "request"]),
+];
+
+/// The commands whose own help page is long enough to need headings.
+const NOUNS: &[(&str, Sections)] = &[
+    (
+        "group",
+        &[
+            ("Inspect", &["list", "show"]),
+            ("Open", &["check", "add", "start"]),
+            ("Run", &["apply", "update", "handoff"]),
+            ("Finish", &["close"]),
+            ("Help", &["help"]),
+        ],
+    ),
+    (
+        "duty",
+        &[
+            ("Inspect", &["list", "show", "check"]),
+            ("Work", &["report", "block", "handoff"]),
+            ("Settle", &["verify", "waive"]),
+            ("Help", &["help"]),
+        ],
+    ),
+    (
+        "mail",
+        &[
+            ("Join", &["join", "who"]),
+            ("Send", &["send", "sent"]),
+            ("Read", &["inbox", "show", "log", "ack"]),
+            ("Help", &["help"]),
+        ],
+    ),
+    (
+        "watch",
+        &[
+            ("Inspect", &["list", "check"]),
+            ("Set up", &["add", "pause", "resume", "remove"]),
+            ("Read", &["run", "wait", "stop"]),
+            ("Help", &["help"]),
+        ],
+    ),
+    (
+        "request",
+        &[
+            ("Inspect", &["list", "show"]),
+            ("Ask", &["open", "advise", "pass"]),
+            ("Decide", &["settle", "reopen"]),
+            ("Between groups", &["carry"]),
+            ("Help", &["help"]),
+        ],
+    ),
+];
+
 /// Coordinate agent sessions, shifts and communication.
 #[derive(Parser)]
 #[command(version)]
@@ -16,30 +78,43 @@ pub(crate) struct Cli {
     pub(crate) command: Command,
 }
 
+/// The headings of one help page, each with its commands in working order.
+type Sections = &'static [(&'static str, &'static [&'static str])];
+
 /// The derived commands and kit completions.
 pub(crate) fn root() -> clap::Command {
     let command = Cli::command().subcommand(cw_cli::completion::command());
-    let mut help_command = command.clone();
-    help_command.build();
-    command.help_template(root_help_template(&help_command))
+    // Building adds each page's `help` command, which the lists name too.
+    let mut built = command.clone();
+    built.build();
+    let pages: Vec<(&str, String)> = NOUNS
+        .iter()
+        .map(|(noun, sections)| {
+            let page = built
+                .find_subcommand(noun)
+                .unwrap_or_else(|| panic!("help sections name unknown command {noun}"));
+            (*noun, help_template(page, sections))
+        })
+        .collect();
+    // Changing one command by name would move it to the end of the completions.
+    command
+        .mut_subcommands(|page| {
+            let template = pages.iter().find(|(noun, _)| *noun == page.get_name());
+            match template {
+                Some((_, template)) => page.help_template(template.clone()),
+                None => page,
+            }
+        })
+        .help_template(help_template(&built, ROOT))
 }
 
-/// Render grouped root help from clap's assembled command tree.
+/// Render the grouped help page of `command` from clap's assembled command tree.
 ///
 /// Each section lists command names; the description for a name is read from
-/// that subcommand's clap declaration (`get_about`), so the root list cannot
-/// drift from `Command` or attach a summary to the wrong command by position.
-fn root_help_template(command: &clap::Command) -> String {
-    const SECTIONS: [(&str, &[&str]); 4] = [
-        ("Setup and help", &["init", "update", "completions", "help"]),
-        (
-            "Shift",
-            &["group", "status", "roster", "unit", "rank", "duty"],
-        ),
-        ("Communication", &["mail", "watch", "hook"]),
-        ("Authority", &["grant", "house", "rule", "request"]),
-    ];
-
+/// that subcommand's clap declaration (`get_about`), so the list cannot
+/// drift from the declared commands or attach a summary to the wrong command by position.
+fn help_template(command: &clap::Command, sections: Sections) -> String {
+    let page = command.get_name();
     let visible_commands = || {
         command
             .get_subcommands()
@@ -50,26 +125,22 @@ fn root_help_template(command: &clap::Command) -> String {
         .max()
         .unwrap_or_default();
     let mut listed = 0;
-    let sections = SECTIONS
+    let lists = sections
         .iter()
         .map(|(heading, names)| {
             let mut section = format!("{heading}:");
             for name in *names {
                 let subcommand = command.find_subcommand(name).unwrap_or_else(|| {
-                    panic!("root help section {heading} names unknown command {name}")
+                    panic!("{page} help section {heading} names unknown command {name}")
                 });
                 if subcommand.is_hide_set() {
                     continue;
                 }
                 listed += 1;
                 let about = subcommand.get_about().map(|about| about.to_string());
-                let about = about.unwrap_or_else(|| {
-                    panic!("root help command {name} has no clap about description")
+                let about = about.filter(|about| !about.is_empty()).unwrap_or_else(|| {
+                    panic!("{page} help command {name} has no clap about description")
                 });
-                assert!(
-                    !about.is_empty(),
-                    "root help command {name} has no clap about description"
-                );
                 section.push_str(&format!(
                     "\n  {:<name_width$}  {about}",
                     subcommand.get_name()
@@ -81,17 +152,17 @@ fn root_help_template(command: &clap::Command) -> String {
     assert_eq!(listed, visible_commands().count());
     for subcommand in visible_commands() {
         assert!(
-            SECTIONS
+            sections
                 .iter()
                 .any(|(_, names)| names.contains(&subcommand.get_name())),
-            "root help sections must include visible command {}",
+            "{page} help sections must include visible command {}",
             subcommand.get_name()
         );
     }
 
     format!(
         "{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{}\n\nOptions:\n{{options}}\n",
-        sections.join("\n\n")
+        lists.join("\n\n")
     )
 }
 
