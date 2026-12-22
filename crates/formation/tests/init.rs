@@ -688,6 +688,67 @@ fn init_fails_naming_both_refused_targets_of_one_provider() {
     assert_eq!(std::fs::read_to_string(&skill).unwrap(), "skill\n");
 }
 
+/// Only an entry that is wholly a plugin ID is named with a removal command. Any other entry
+/// skips its provider with a message that points at the file, in JSON and in text.
+#[test]
+fn init_suggests_a_removal_command_only_for_a_valid_plugin_id() {
+    for (marketplace, valid) in [
+        ("Local_1.x-y", true),
+        ("", false),
+        ("two words", false),
+        ("local;true", false),
+        ("local$x", false),
+        ("local`x`", false),
+        ("local\u{202e}", false),
+        ("lokál", false),
+    ] {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let id = format!("formation@{marketplace}");
+        let claude = root.home().join("claude\u{202e}config");
+        make_dir(&claude, 0o755);
+        make_dir(&claude.join("plugins"), 0o755);
+        let registry = claude.join("plugins/installed_plugins.json");
+        let contents = serde_json::json!({"version": 2, "plugins": {(id.as_str()): []}});
+        std::fs::write(&registry, contents.to_string()).unwrap();
+        set_mode(&registry, 0o664);
+        let codex = root.home().join(".codex");
+        make_dir(&codex, 0o755);
+        let config = codex.join("config.toml");
+        std::fs::write(&config, format!("[plugins.\"{id}\"]\nenabled = true\n")).unwrap();
+        set_mode(&config, 0o664);
+
+        let run = |format: &str| {
+            let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+            command
+                .arg("init")
+                .env("CLAUDE_CONFIG_DIR", &claude)
+                .env("FORMATION_FORMAT", format);
+            let output = SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(10));
+            assert!(output.status.success(), "{id:?}: {output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let report: Value = serde_json::from_str(&run("json")).unwrap();
+        let text = run("human");
+        assert!(!text.contains('\u{202e}'), "{id:?}: {text}");
+        for (name, remove, file) in [
+            ("claude", "claude plugin uninstall", &registry),
+            ("codex", "codex plugin remove", &config),
+        ] {
+            let entry = provider(&report, name);
+            assert_eq!(entry["status"], "skipped", "{id:?}: {report}");
+            let reason = entry["reason"].as_str().unwrap();
+            let command = format!("`{remove} {id}`");
+            assert_eq!(reason.contains(&command), valid, "{id:?}: {reason}");
+            assert_eq!(text.contains(&command), valid, "{id:?}: {text}");
+            if !valid {
+                assert!(!reason.contains('`'), "{id:?}: {reason}");
+                assert!(!reason.contains(&id) || marketplace.is_empty(), "{reason}");
+                assert!(reason.contains(file.to_str().unwrap()), "{id:?}: {reason}");
+            }
+        }
+    }
+}
+
 /// A plugin-managed provider cannot mask a refusal or cause home creation.
 #[test]
 fn init_refuses_when_other_providers_are_plugin_managed() {

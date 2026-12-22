@@ -450,7 +450,7 @@ pub(super) fn plugin_installed(
                         .find(|key| key.starts_with(PLUGIN_PREFIX))
                         .cloned()
                 });
-            Ok(id.map(|id| plugin_reason(&id, "claude plugin uninstall")))
+            Ok(id.map(|id| plugin_reason(&id, "claude plugin uninstall", &path)))
         }
         HookProvider::Codex => {
             let path = roots.codex.join("config.toml");
@@ -463,7 +463,7 @@ pub(super) fn plugin_installed(
                 let id = rest.split('"').next()?;
                 id.starts_with(PLUGIN_PREFIX).then(|| id.to_owned())
             });
-            Ok(id.map(|id| plugin_reason(&id, "codex plugin remove")))
+            Ok(id.map(|id| plugin_reason(&id, "codex plugin remove", &path)))
         }
         HookProvider::Antigravity => {
             if owned || scaffold::peek(&antigravity_plugin(roots))? == Entry::Missing {
@@ -476,10 +476,31 @@ pub(super) fn plugin_installed(
     }
 }
 
-fn plugin_reason(id: &str, remove: &str) -> String {
+/// Why the plugin `id`, read from `registry`, makes `init` skip a provider.
+///
+/// Only an ID in the providers' own form is named, and only then with a removal command.
+fn plugin_reason(id: &str, remove: &str, registry: &Path) -> String {
+    if !valid_plugin_id(id) {
+        return format!(
+            "a formation plugin supplies the skill and hooks, but its entry in {} is not a valid \
+             plugin ID; correct or remove that entry to let formation init manage them",
+            registry.display()
+        );
+    }
     format!(
         "the {id} plugin supplies the skill and hooks; uninstall it (`{remove} {id}`) to let formation init manage them"
     )
+}
+
+/// Whether all of `id` is `formation@<marketplace>`, with the ASCII letters, digits, `.`, `_`
+/// and `-` that Claude Code and Codex accept in a marketplace name.
+fn valid_plugin_id(id: &str) -> bool {
+    id.strip_prefix(PLUGIN_PREFIX).is_some_and(|marketplace| {
+        !marketplace.is_empty()
+            && marketplace
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    })
 }
 
 fn antigravity_plugin(roots: &InitRoots) -> PathBuf {
