@@ -56,7 +56,7 @@ const SKILL: &[(&str, &[u8])] = skill_files![
     "Examples:\n  formation init\n  formation init --provider codex --json"
 ))]
 pub(crate) struct Init {
-    /// Host [default: all found].
+    /// Provider [default: found].
     #[arg(long, value_enum)]
     provider: Vec<Provider>,
     /// Print the result as JSON.
