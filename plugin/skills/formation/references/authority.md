@@ -48,7 +48,7 @@ formation request open --class <class> --record <task or pull request> \
 
 - Give two to four options and one recommendation.
 - `--record` names what the decision is about. If it has no task or pull request, use your own record, or your unit's name if you have none.
-- Add `--blocking` if your work has stopped, and `--binds <repo>` for each other repository it affects.
+- Add `--blocking` if your work has stopped. Once you pass `--binds`, list every repository the decision binds, the `--workspace` target included. `--binds` sets the whole list, so the target is bound only if you name it; repeat `--binds <repo>` for each one.
 - It goes to your superior. A sergeant's goes to its lieutenant, a lieutenant's to its captain or the colonel, and a captain's or major's to the colonel. The colonel's goes to the general.
 - Keep the affected work on hold and carry on with the rest.
 - `ruling_exists` means this record already has a decision. Read it. If your question still stands, open it again with `--after <request>`.
