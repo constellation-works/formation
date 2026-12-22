@@ -7806,6 +7806,135 @@ fn close_port_fixture_entry() {
 }
 
 #[test]
+fn human_status_counts_pickup_gaps_without_retired_seats() {
+    let retired_home = Home::new();
+    retired_home.open_staffed();
+    retired_home.join("orbit-lt", LIEUTENANT);
+    retired_home.ok(
+        &[
+            "roster",
+            "retire",
+            "orbit-sgt-1",
+            "--confirm",
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let retired_store = HomeStore::open(&retired_home.path()).unwrap();
+    let retired_id = GroupId::try_new("g-23").unwrap();
+    let now = time::OffsetDateTime::now_utc();
+    retired_store
+        .write_group(&retired_id, |tx| {
+            assert!(tx.seats().touch("orbit-lt", now.unix_timestamp())?);
+            Ok(())
+        })
+        .unwrap();
+
+    let retired_json = retired_home.ok_as(
+        Some(LIEUTENANT),
+        &["status", "--group", "g-23", "--json"],
+        b"",
+    );
+    let orbit = retired_json["platoons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|platoon| platoon["id"] == "orbit")
+        .unwrap();
+    let retired = orbit["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seat| seat["seat"] == "orbit-sgt-1")
+        .unwrap();
+    let incumbent = orbit["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seat| seat["seat"] == "orbit-lt")
+        .unwrap();
+    assert_eq!(incumbent["pickup"], "online");
+    assert_eq!(retired["pickup"], "retired");
+    let mut retired_command = retired_home.command(Some(LIEUTENANT));
+    retired_command.args(["--cli-version", "2", "status", "--group", "g-23"]);
+    let retired_human = support::on_terminal(retired_command);
+    assert!(retired_human.status.success(), "{}", retired_human.stderr);
+    assert!(
+        retired_human
+            .stdout
+            .lines()
+            .any(|line| line.starts_with("orbit ") && line.contains("0 pickup gaps")),
+        "{}",
+        retired_human.stdout
+    );
+
+    let pickup_home = Home::new();
+    pickup_home.open_staffed();
+    pickup_home.join("orbit-lt", LIEUTENANT);
+    let store = HomeStore::open(&pickup_home.path()).unwrap();
+    let id = GroupId::try_new("g-23").unwrap();
+    let generation = store
+        .read()
+        .unwrap()
+        .group(&id)
+        .unwrap()
+        .seats()
+        .get("orbit-lt")
+        .unwrap()
+        .unwrap()
+        .generation;
+    let now = time::OffsetDateTime::now_utc();
+    store
+        .write_group(&id, |tx| {
+            assert!(tx.seats().touch("orbit-lt", now.unix_timestamp())?);
+            tx.begin_start(&BeginSeatStart {
+                seat: "orbit-lt",
+                token: "status-replacement",
+                expected_generation: generation,
+                replace: true,
+                supersedes: None,
+                at: now.unix_timestamp(),
+            })?;
+            Ok(())
+        })
+        .unwrap();
+    let pickup_json = pickup_home.ok_as(
+        Some(LIEUTENANT),
+        &["status", "--group", "g-23", "--json"],
+        b"",
+    );
+    let orbit = pickup_json["platoons"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|platoon| platoon["id"] == "orbit")
+        .unwrap();
+    let seats = orbit["seats"].as_array().unwrap();
+    assert!(
+        seats
+            .iter()
+            .any(|seat| { seat["seat"] == "orbit-sgt-1" && seat["pickup"] == "pending" })
+    );
+    assert!(seats.iter().any(|seat| {
+        seat["seat"] == "orbit-lt" && seat["replacement_pending"].as_bool() == Some(true)
+    }));
+    let mut pickup_command = pickup_home.command(Some(LIEUTENANT));
+    pickup_command.args(["--cli-version", "2", "status", "--group", "g-23"]);
+    let pickup_human = support::on_terminal(pickup_command);
+    assert!(pickup_human.status.success(), "{}", pickup_human.stderr);
+    assert!(
+        pickup_human
+            .stdout
+            .lines()
+            .any(|line| line.starts_with("orbit ") && line.contains("2 pickup gaps")),
+        "{}",
+        pickup_human.stdout
+    );
+}
+
+#[test]
 fn v2_status_polls_are_read_only_and_page_real_changes() {
     let home = Home::new();
     home.open("status-fixture", PLAN);
