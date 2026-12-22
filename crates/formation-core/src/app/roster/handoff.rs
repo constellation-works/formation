@@ -15,7 +15,7 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use crate::app::artifact::evidence;
+use crate::app::artifact;
 use crate::composition;
 use crate::runtime::Ctx;
 
@@ -179,8 +179,8 @@ pub(super) fn run(ctx: &Ctx<'_>, request: HandoffRequest) -> Result<HandoffView,
         let mut report = prepare(ctx, &store, &group, seat, submission)?;
         drop(snapshot);
         for path in &files {
-            let path = evidence::local_path(ctx, path)?;
-            let attachment = evidence::stage(
+            let path = artifact::local_path(ctx, path)?;
+            let attachment = artifact::stage(
                 ctx,
                 &store,
                 seat,
@@ -337,7 +337,7 @@ fn write(
         let at = (ctx.clock)().unix_timestamp();
         // A refusal below rolls these back to unpublished.
         for record in &report.staged {
-            tx.publish_staged_artifact(record, evidence::author(seat), at)?;
+            tx.publish_staged_artifact(record, artifact::author(seat), at)?;
         }
         tx.group(&seat.group_id)?.write_handoff(&WriteHandoff {
             target,

@@ -435,9 +435,17 @@ pub(super) fn list(ctx: &Ctx<'_>, filter: Option<GroupStatus>) -> Result<GroupLi
         }
     }
     for entry in deduped_compat {
-        let summary = summarize_compat(&entry, now)?;
-        if filter.is_none_or(|status| summary.1.status == status) {
-            entries.push(summary);
+        match summarize_compat(&entry, now) {
+            Ok(summary) => {
+                if filter.is_none_or(|status| summary.1.status == status) {
+                    entries.push(summary);
+                }
+            }
+            // A room can open and still hold a row no summary can read; name it and list the rest.
+            Err(error) => unreadable.push(Unreadable {
+                room: entry.dir_name,
+                error,
+            }),
         }
     }
 

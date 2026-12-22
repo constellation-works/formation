@@ -2,7 +2,7 @@
 type: architecture
 summary: End-to-end data flow across Formation's crates and links to each component architecture page.
 created_date: 2026-12-08
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 ---
 
 # Formation architecture overview
@@ -52,9 +52,9 @@ The inbox flow releases each read snapshot before sleeping between polls. Presen
 
 Each repository in `formation-store` owns one record family's SQL queries and row mappings. The SQLite driver opens the room database through `cw-sqlite`, and its [schema](../../crates/formation-store/src/driver/sqlite/schema/mod.rs) lists append-only migration steps from fifteen modules: rooms, seats, messages, requests, grants, rules, seat cards, watches, audit events, the inert tables of the removed seat procedures, artifacts, duty events, handoffs, versioned groups and the per-home database.
 
-The session repository uses `cw-fs` to read and write private **session pointers** (files mapping a provider session id to its current room). A join from a provider session holds that session's advisory lock while replacing the pointer and restores the prior pointer if the join fails.
+A `mail join` from a provider session follows [the join flow](../../crates/formation-core/src/app/mail/join.rs) inside one home write transaction. That transaction binds the seat, its occupant generation and the indexed host session route, and appends seat history, then commits atomically; an absent group is refused until `group add` opens it. The join creates no session pointer file, lock file or per-seat folder. Later calls and hook delivery resolve the same binding from the home database's session route ([composition](../../crates/formation-core/src/composition.rs)), not from a file.
 
-That session advisory lock is always taken before the room database's write lock, and no path takes them in the reverse order (STD-03 §R3). Callers never receive a database connection. Existing room files keep their published `seats` and `messages` table names. This build reads them in place without migrating them, for compatibility with the original inbox format (STD-12 §R1).
+The store retains the older pointer helpers for compatibility: `Store::session_room` reads a private **session pointer** (a file mapping a provider session id to its room), and `Store::lock_session` takes that session's advisory lock so the pointer can be replaced and the prior pointer restored ([session repository](../../crates/formation-store/src/repository/session.rs)). No current CLI path calls them — a legacy pointer is ignored — but where a legacy holder is still used, its lock is taken before any room database write lock and never in reverse order (STD-03 §R3). Callers never receive a database connection. Existing room files keep their published `seats` and `messages` table names. This build reads them in place without migrating them, for compatibility with the original inbox format (STD-12 §R1).
 
 ## Group and roster commands
 
