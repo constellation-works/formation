@@ -15,6 +15,8 @@ mod support;
 use cw_testkit::TempRoot;
 use serde_json::{Value, json};
 use std::io::Write;
+#[cfg(unix)]
+use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -56,6 +58,12 @@ impl Room {
             .env_remove("CODEX_THREAD_ID")
             .env_remove("ANTIGRAVITY_CONVERSATION_ID");
         cmd
+    }
+
+    /// The legacy room's database.
+    #[cfg(unix)]
+    fn db(&self) -> std::path::PathBuf {
+        self.0.path().join("rooms/trial/inbox.sqlite3")
     }
 
     fn mail(&self, session: &str, args: &[&str]) -> Value {
@@ -171,6 +179,30 @@ impl HookProcess {
         let pid = libc::pid_t::try_from(self.pid()).unwrap();
         // SAFETY: The fixture spawned this child and has not reaped it yet.
         assert_eq!(unsafe { libc::kill(pid, sig) }, 0);
+    }
+
+    /// Stop the waiter where nothing holds a lock on `db`; the caller sends `SIGCONT`.
+    /// Each poll opens its own connection, so a sleeping waiter holds none. One stopped
+    /// while it rebuilds the write-ahead index keeps SQLite's write lock, and every other
+    /// open of the database then fails with `locking protocol`.
+    fn freeze(&self, db: &Path) {
+        let pid = libc::pid_t::try_from(self.pid()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            self.signal(libc::SIGSTOP);
+            // `kill` returns before the stop takes effect, so wait for it.
+            let mut status = 0;
+            // SAFETY: `status` outlives the call, and the pid is this fixture's child.
+            let waited = unsafe { libc::waitpid(pid, &mut status, libc::WUNTRACED) };
+            assert_eq!(waited, pid);
+            assert!(libc::WIFSTOPPED(status), "hook exited: {status}");
+            if !is_locked(db) {
+                return;
+            }
+            self.signal(libc::SIGCONT);
+            assert!(Instant::now() < deadline, "the database stayed locked");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     fn is_alive(&mut self) -> bool {
@@ -1328,9 +1360,42 @@ fn body_lines_stay_quoted_and_controls_escaped_for_both_hooks() {
     }
 }
 
+/// Whether another process holds any lock on `db` or on its write-ahead index. The caller
+/// must have no connection to `db` open: closing these files drops this process's locks.
+#[cfg(unix)]
+fn is_locked(db: &Path) -> bool {
+    use std::os::fd::AsRawFd;
+
+    let mut index = db.as_os_str().to_owned();
+    index.push("-shm");
+    [db, Path::new(&index)].into_iter().any(|path| {
+        let file = match std::fs::File::open(path) {
+            Ok(file) => file,
+            // A Python helper that closes the last connection removes the index.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+            Err(error) => panic!("open {}: {error}", path.display()),
+        };
+        // SAFETY: `flock` holds only integers, so all zeroes is a valid value.
+        let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+        // A zero start and length cover the file, and a write lock conflicts with any lock.
+        lock.l_type = flock_field(libc::F_WRLCK);
+        lock.l_whence = flock_field(libc::SEEK_SET);
+        // SAFETY: `file` is open and `lock` outlives the call.
+        let queried = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut lock) };
+        assert_eq!(queried, 0, "{}", std::io::Error::last_os_error());
+        lock.l_type != flock_field(libc::F_UNLCK)
+    })
+}
+
+/// Narrow a `libc` constant to its `flock` field: its declared type differs by platform.
+#[cfg(unix)]
+fn flock_field(value: impl TryInto<libc::c_short, Error: std::fmt::Debug>) -> libc::c_short {
+    value.try_into().unwrap()
+}
+
 #[cfg(unix)]
 fn run_room_sql(room: &Room, sql: &str) {
-    let db = room.0.path().join("rooms/trial/inbox.sqlite3");
+    let db = room.db();
     let out = room
         .0
         .command("python3")
@@ -1347,7 +1412,7 @@ fn run_room_sql(room: &Room, sql: &str) {
 
 #[cfg(unix)]
 fn waiter_row(room: &Room, seat: &str) -> Option<(i64, Option<String>, Option<u32>)> {
-    let db = room.0.path().join("rooms/trial/inbox.sqlite3");
+    let db = room.db();
     let query = "SELECT token, session_id, pid FROM hook_waiter WHERE seat = ?";
     let script = "import json, sqlite3, sys; \
                   conn = sqlite3.connect(sys.argv[1]); \
@@ -1493,7 +1558,7 @@ fn claude_stop_keeps_one_live_waiter_across_repeated_turn_ends_and_independent_s
     assert!(captain_waiter.is_alive());
 
     // UserPromptSubmit remains immediate and reads pending mail without displacing the Stop waiter.
-    captain_waiter.signal(libc::SIGSTOP);
+    captain_waiter.freeze(&room.db());
     room.send("prompt-read", "Prompt hook takes this first.");
     let prompt_out = room.hook("claude", "user-prompt", &captain_prompt);
     assert_eq!(
@@ -1779,7 +1844,7 @@ fn stale_claude_waiter_cannot_displace_successor_or_consume_mail_after_expiry_or
                 .then_some(())
         },
     );
-    stale.signal(libc::SIGSTOP);
+    stale.freeze(&room.db());
     run_room_sql(
         &room,
         "UPDATE hook_waiter SET expires_at = 1 WHERE seat = 'captain';",
@@ -1796,7 +1861,7 @@ fn stale_claude_waiter_cannot_displace_successor_or_consume_mail_after_expiry_or
             .then_some(())
         },
     );
-    successor.signal(libc::SIGSTOP);
+    successor.freeze(&room.db());
     room.send("takeover-mail", "Only the live successor may deliver.");
 
     // Resumed stale waiter must exit silently without consuming mail or releasing token 2.
@@ -1838,7 +1903,7 @@ fn stale_claude_waiter_cannot_displace_successor_or_consume_mail_after_expiry_or
                 .then_some(())
         },
     );
-    old_session_waiter.signal(libc::SIGSTOP);
+    old_session_waiter.freeze(&room.db());
 
     room.mail("replacement", &["join", "captain", "--room", "trial"]);
     let replacement_stop = fixture("stop", "replacement");
@@ -1852,7 +1917,7 @@ fn stale_claude_waiter_cannot_displace_successor_or_consume_mail_after_expiry_or
                 .then_some(())
         },
     );
-    new_session_waiter.signal(libc::SIGSTOP);
+    new_session_waiter.freeze(&room.db());
     room.send("rebind-mail", "Only the rebound session may deliver.");
 
     // Resumed old-session waiter must exit silently without consuming mail or displacing token 4.
@@ -2187,7 +2252,7 @@ fn v2_home_hooks_deliver_by_indexed_route_and_never_deliver_when_stale_or_ambigu
                 .then_some(())
         },
     );
-    stale_waiter.signal(libc::SIGSTOP);
+    stale_waiter.freeze(&home.join("formation.sqlite3"));
 
     // Rebind captain to v2-cap-2 (generation 2) and queue new mail.
     let rebound = run_cli(
