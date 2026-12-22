@@ -1,6 +1,6 @@
 | Error or symptom | What to do |
 | --- | --- |
-| `room_required` | No group is named, several groups are active, or none are active: pass `--group <name>` (see `formation group list`) |
+| `room_required` | With no `--group` or `FORMATION_GROUP`, the command refuses when this session has joined no group, when there is no session and no operator terminal, or when an operator terminal finds zero or several active groups: pass `--group <name>` (see `formation group list`) |
 | `seat_required` | The command needs a seat: run it from the seat's chat, or pass `--as <seat>` (for watch commands). From your terminal you get this for seat-only watch verbs and `watch remove` without `--to` |
 | `unknown_seat` from a grant command | If the seat named in the error is your explicit `--as` value, replace it with a joined seat from `formation roster list` and retry. For a bad `--to`, use a known rank or exact roster seat; for a bad `--seat`, use an exact roster seat. Check the applied roster with `formation roster list` and retry |
 | `unknown_recipient` | The recipient has not joined the group. Name the exact joined seat that the refusal lists, such as `0-colonel`, not `colonel` |
