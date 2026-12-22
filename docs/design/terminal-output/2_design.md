@@ -2,7 +2,7 @@
 title: Formation — Terminal output design
 owner: claude
 created_date: 2026-11-28
-updated_date: 2026-12-22
+updated_date: 2026-12-21
 status: Accepted
 feature: terminal-output
 doc_role: design
@@ -158,6 +158,8 @@ extra         -       -          -      -       -          never seen       1
 - **`watch list`:** short times in `LAST READ` and in the reader line (`reader formation-lt, pid 11065, last beat 03:31`). Nothing else changes: it is the one table that already follows the rules.
 - **`grant list`:** `LIMIT` becomes a prose column. The other columns are unchanged.
 - **`request list`:** `ASK` and `LIMIT` become prose columns. `OPTIONS`, `RECOMMEND`, `GRANT` and `LIMIT` are the optional columns, left out in that order when the terminal is narrow. `request show` prints all of them.
+
+`rule list` is not in this list. On a terminal it is a page of full sentences under their subjects ([rule catalog](../rule-catalog/4_decisions.md#rules-on-a-terminal-are-a-page-not-a-table)).
 
 ## 7. `request show`
 

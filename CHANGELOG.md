@@ -84,6 +84,8 @@ Meanings that changed under the same name:
 
 ### Changed
 
+- On a terminal, `rule list` shows each rule in full under its subject, wrapped to the width, and
+  says once what all rules share. The piped list and JSON are unchanged.
 - `make update-plugins` reports what Codex says about the trust of the Formation hooks after it
   refreshes the plugin, and `docs/usage.md` gives a smoke check for mail delivery. It only
   reports: approving hooks stays manual.

@@ -131,7 +131,9 @@ formation house check < catalog.json
 
 ## 4. Which rules bind a seat
 
-`formation rule list --seat <seat>` prints the rules in force for that seat, one line each: the id, the sentence, the subject, the workspaces when they are not `all`, and `day` or `house`.
+`formation rule list --seat <seat>` prints the rules in force for that seat. Through a pipe, which is how a seat reads them, each rule is one line: the id, the sentence, the subject, the workspaces when they are not `all`, and `day` or `house`.
+
+On a terminal the list is a page to read. Each rule stands once under its first subject, with its full text wrapped to the width. What every rule shares (audience, workspace, origin) is said once in the heading, and a rule that differs says so in a note under its text. The note also names its other subjects and the rules it replaces or stands beside. The heading and the closing hint go to stderr (STD-01 §R12). This page is not a table, so it is outside STD-01 §R14 and §R37: those keep one record on one line by cutting text, and a rule must not be cut, because seats and the operator act on its exact words. See [the decision](4_decisions.md#rules-on-a-terminal-are-a-page-not-a-table).
 
 A rule binds a seat in a workspace when its `to` names the seat, its rank or `all`, and its `workspace` holds that workspace or is `all`.
 
