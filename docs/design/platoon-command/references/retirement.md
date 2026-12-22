@@ -103,15 +103,18 @@ terminal for that. Neither changes the source.
 | `--room`, on every command that takes it, visible or hidden | Replace | `--group` |
 | A room name as the last argument, `[ROOM]` | Replace | `--group` |
 | `request settle --admiral`, `request reopen --admiral` | Replace | `--general` |
-| `request list --waiting admiral` | Replace | `--waiting general` |
+| `request list --waiting admiral` | Replace | `--waiting general` in a current group. A room from before this release keeps `--waiting admiral`, which lists the requests waiting on the admiral there; `general` is refused |
 | `request list --chief` | Remove | A group has one colonel, so it filters nothing |
 | `roster list --status` | Replace | `group list --status`, or `roster list --active` |
 | `--as admiral` | Remove | The operator's terminal needs no seat name |
 | `chief`, `advisor`, `aide`, `sentry` and `specialist` as a rank to grant to | Remove | `colonel`, `major`, `captain`, `lieutenant`, `sergeant`. Version 2 refuses the old names already |
 
 A removed command or flag fails as any unknown one does, with exit 2 and nothing
-written. A removed name used as a value, such as `--waiting admiral`, is refused with
-exit 1 as a name the group does not know. A removed form gets no error of its own, no alias and no hidden form. The "Use
+written. In a current group, a removed name used as a value, such as `--waiting admiral`, is
+refused with exit 1 as a name the group does not know. A room from before this release is the
+exception: it keeps its original names when read, so `--waiting admiral` answers there and
+`--waiting general` is refused with exit 1. That is the room's own vocabulary, not an alias.
+A removed form gets no error of its own, no alias and no hidden form. The "Use
 instead" columns here are the source for the table in the changelog, which must cover
 every removed form. Settings that would otherwise be ignored in silence are different:
 see [Settings and files](#settings-and-files). Legacy groups keep their original rank names when read.
