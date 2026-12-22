@@ -434,6 +434,8 @@ pub struct GroupUse {
     pub what: String,
     /// How many, or `None` when it could not be read.
     pub count: Option<u64>,
+    /// The first one in words, where a count alone would not say why it is use.
+    pub first: Option<String>,
 }
 
 /// The current staffing plan of a group and the plan digest its opening attempt was bound to.

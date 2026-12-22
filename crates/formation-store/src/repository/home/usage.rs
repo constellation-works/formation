@@ -30,18 +30,17 @@ const HARMLESS: &[&str] = &[
     "group_seat_history",
 ];
 
+/// A roster record that opening the group did not write. Opening records each seat's own unit
+/// there, or an advisor's planned subject.
+const NAMES_A_TASK: &str = "t.record IS NOT NULL AND t.record IS NOT t.unit AND NOT EXISTS (
+            SELECT 1 FROM group_plan AS p, json_each(p.plan, '$.advisors') AS advisor
+             WHERE p.group_id = t.group_id
+               AND json_extract(advisor.value, '$.subject') = t.record)";
+
 /// Tables whose rows count as use only when the condition holds, and what they then show. The
 /// condition reads the row as `t` and the current Unix time as `?2`.
 const CONDITIONAL: &[(&str, &str, &str)] = &[
-    // Opening a group records each seat's own unit there, or an advisor's planned subject.
-    (
-        "group_roster_seat",
-        "t.record IS NOT NULL AND t.record IS NOT t.unit AND NOT EXISTS (
-            SELECT 1 FROM group_plan AS p, json_each(p.plan, '$.advisors') AS advisor
-             WHERE p.group_id = t.group_id
-               AND json_extract(advisor.value, '$.subject') = t.record)",
-        "seat with a task record",
-    ),
+    ("group_roster_seat", NAMES_A_TASK, "seat with a task record"),
     // A seat joined without a session has no session ID, so its latest event decides.
     (
         "group_seat",
@@ -99,16 +98,31 @@ pub(super) fn find(conn: &Connection, group: &GroupId, now: i64) -> Result<Vec<G
             || table.trim_start_matches("group_").replace('_', " "),
             |(_, _, what)| (*what).to_owned(),
         );
-        match count {
-            Ok(0) => {}
-            Ok(count) => found.push(GroupUse {
-                what,
-                count: Some(count),
-            }),
-            Err(_) => found.push(GroupUse { what, count: None }),
-        }
+        let first = match count {
+            Ok(0) => continue,
+            Ok(_) if table == "group_roster_seat" => named_task(conn, group).ok(),
+            _ => None,
+        };
+        found.push(GroupUse {
+            what,
+            count: count.ok(),
+            first,
+        });
     }
     Ok(found)
+}
+
+/// The first seat whose record names a task, and that task.
+fn named_task(conn: &Connection, group: &GroupId) -> Result<String, Error> {
+    conn.query_row(
+        &format!(
+            "SELECT t.name || ' names task ' || t.record FROM group_roster_seat AS t
+              WHERE t.group_id = ?1 AND ({NAMES_A_TASK}) ORDER BY t.name LIMIT 1"
+        ),
+        [group.as_str()],
+        |row| row.get(0),
+    )
+    .map_err(error::sql)
 }
 
 fn tables(conn: &Connection) -> Result<Vec<String>, Error> {

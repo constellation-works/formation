@@ -126,10 +126,12 @@ fn uses(
         Ok(true) => uses.push(GroupUse {
             what: "saved file".to_owned(),
             count: Some(1),
+            first: None,
         }),
         Err(_) => uses.push(GroupUse {
             what: "group folder".to_owned(),
             count: None,
+            first: None,
         }),
     }
     Ok(uses)
@@ -183,9 +185,11 @@ fn full_close(record: &GroupRecord, uses: &[GroupUse], checker: bool, general: b
 }
 
 fn describe(entry: &GroupUse) -> String {
-    match entry.count {
-        Some(count) => format!("{}: {count}", entry.what),
-        None => format!("{}: cannot be read", entry.what),
+    match (entry.count, &entry.first) {
+        (Some(1), Some(first)) => first.clone(),
+        (Some(count), Some(first)) => format!("{first}, and {} more", count - 1),
+        (Some(count), None) => format!("{}: {count}", entry.what),
+        (None, _) => format!("{}: cannot be read", entry.what),
     }
 }
 

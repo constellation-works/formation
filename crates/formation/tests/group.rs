@@ -8141,7 +8141,9 @@ fn a_held_seat_a_task_record_a_live_waiter_and_a_begun_start_need_the_full_close
         "UPDATE group_seat_start SET {clean} WHERE group_id = '{seat}';
          UPDATE group_roster_seat SET record = 'task-1' WHERE name = 'orbit-lt';"
     ));
-    assert_full_close(&home, "seat with a task record: 1");
+    assert_full_close(&home, "was used (orbit-lt names task task-1), so");
+    home.sql("UPDATE group_roster_seat SET record = 'task-2' WHERE name = 'canon-lt';");
+    assert_full_close(&home, "canon-lt names task task-2, and 1 more");
     home.sql("UPDATE group_roster_seat SET record = unit;");
 
     // A seat joined without a session is held too. Once released, only its history is left.
