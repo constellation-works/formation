@@ -5,7 +5,7 @@ Usage: formation group list [OPTIONS]
 Options:
       --status <STATUS>    Only in state [default: all] [possible values: active, suspended, closed]
       --json               Print the result as JSON
-      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help               Print help
 
 Reads the shared Formation home index (formation.sqlite3) and closed legacy groups

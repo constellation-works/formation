@@ -6,5 +6,5 @@ Arguments:
   <shell>  [possible values: bash, zsh, fish]
 
 Options:
-      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help               Print help

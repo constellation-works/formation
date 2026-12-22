@@ -132,6 +132,6 @@ fn an_unnamed_terminal_join_says_which_group_to_name() {
         let _ = open_group(&home, group);
     }
     assert!(
-        refused().contains("multiple groups are active: g-one, g-two; pass --group <group-id>")
+        refused().contains("multiple groups are not closed: g-one, g-two; pass --group <group-id>")
     );
 }

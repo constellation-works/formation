@@ -7,7 +7,7 @@ Arguments:
 
 Options:
       --json               Print the result as JSON
-      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help               Print help
 
 Reads one seat and its live brief from formation.sqlite3 without joining or writing events. Rank

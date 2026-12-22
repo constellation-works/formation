@@ -2373,7 +2373,7 @@ fn home_group_targets_resolve_or_refuse_in_each_command_familys_words() {
     home.open_plan("g-24", "open-second", PLAN);
     let multiple = json!({
         "code": "room_required",
-        "error": "group required: multiple groups are active: g-23, g-24; pass --group <id>",
+        "error": "group required: multiple groups are not closed: g-23, g-24; pass --group <id>",
     });
     for (args, ..) in families {
         let out = on_terminal(args);

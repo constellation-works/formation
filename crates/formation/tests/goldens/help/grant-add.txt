@@ -11,7 +11,7 @@ Options:
       --for <LIFETIME>             How long it holds; only `day` works here [default: day]
       --source <TEXT>              Where the general gave this direction; a seat must say
       --json                       Print JSON, whatever $FORMATION_FORMAT says
-      --group <NAME|PATH>          Group [default: $FORMATION_GROUP, session's, or the only active]
+      --group <NAME|PATH>          Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help                       Print help
 
 Classes `grant` and `credentials` stay with the general and are never granted.
