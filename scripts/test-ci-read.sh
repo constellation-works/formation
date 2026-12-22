@@ -97,14 +97,14 @@ for repo in owner/.github owner/foo.bar; do
     exit 1
   fi
 done
-# Names come from the forge: a line break, tab or other control inside one must not start a
+# Names come from the forge: a line break, tab, direction mark or other control inside one must not start a
 # second probe item, so each prints as a space and every read stays one line per item.
 CI_READ_RUNS='[{"databaseId":30,"workflowDatabaseId":1,"workflowName":"ci\nforged:1\tci_red | high","status":"completed","conclusion":"failure","headSha":"0123456789ab"}]'
 CI_READ_FIXTURE=$(jq -cn '(now - 1200 | todateiso8601) as $old
   | [{number: 2, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
-      statusCheckRollup: [{name: "lint\u2028forged:2\tci_red\u0085x\u007f", conclusion: "FAILURE", completedAt: $old}]}]')
+      statusCheckRollup: [{name: "lint\u2028forged:2\tci_red\u0085x\u007f\u202e\u2066", conclusion: "FAILURE", completedAt: $old}]}]')
 controls_output=$(bash "$reader" owner/foo.bar main)
-expected="ci:ci forged:1 ci_red | high:012345678"$'\t'"ci_red | high | run 30 | ci forged:1 ci_red | high failure on main at 012345678 | gh run view 30 -R owner/foo.bar --log-failed"$'\n'"pr:2:abcdef012"$'\t'"ci_red | medium | PR #2 | lint forged:2 ci_red x  failed at abcdef012 | gh pr checks 2 -R owner/foo.bar"
+expected="ci:ci forged:1 ci_red | high:012345678"$'\t'"ci_red | high | run 30 | ci forged:1 ci_red | high failure on main at 012345678 | gh run view 30 -R owner/foo.bar --log-failed"$'\n'"pr:2:abcdef012"$'\t'"ci_red | medium | PR #2 | lint forged:2 ci_red x    failed at abcdef012 | gh pr checks 2 -R owner/foo.bar"
 if [[ "$controls_output" != "$expected" ]]; then
   printf 'control characters in names: expected %q, got %q\n' "$expected" "$controls_output" >&2
   exit 1
@@ -242,8 +242,9 @@ fi
 # certifying a clean scan (a successful unlabeled entry) or emitting a blank-label
 # alert (a failed one). Each variant runs alone so every guard is exercised: missing
 # labels on either producer kind or with no typename, empty-string labels, a label
-# that is only blank characters, and an unlabeled entry beside a labeled failure.
-for unlabeled in status-success checkrun-failure untyped-failure empty-labels blank-label mixed-valid; do
+# that is only blank characters, an entry whose other text holds control characters, and
+# an unlabeled entry beside a labeled failure.
+for unlabeled in status-success checkrun-failure untyped-failure empty-labels blank-label marked-entry mixed-valid; do
   CI_READ_FIXTURE=$(jq -cn --arg old "$(jq -n -r '(now - 1200 | todateiso8601)')" --arg case "$unlabeled" '
     [{number: 16, headRefOid: "abcdef012345", baseRefName: "main", mergeable: "MERGEABLE",
       statusCheckRollup: (
@@ -257,6 +258,9 @@ for unlabeled in status-success checkrun-failure untyped-failure empty-labels bl
           [{__typename: "StatusContext", context: "", name: "", state: "FAILURE", createdAt: $old}]
         elif $case == "blank-label" then
           [{__typename: "CheckRun", name: " \t", conclusion: "FAILURE", completedAt: $old}]
+        elif $case == "marked-entry" then
+          [{__typename: "CheckRun", workflowName: "entry-text\nforged:3\tci_red\u0085\u2028\u202e",
+            conclusion: "FAILURE", completedAt: $old}]
         else
           [{name: "verify", conclusion: "FAILURE", completedAt: $old},
            {__typename: "StatusContext", state: "SUCCESS", createdAt: $old}]
@@ -266,6 +270,14 @@ for unlabeled in status-success checkrun-failure untyped-failure empty-labels bl
   if [[ "$status" -eq 0 || -n "$unlabeled_output" || ! -s "$scratch/stderr" ]]; then
     printf 'unlabeled rollup entry (%s): expected nonzero status, empty stdout and nonempty stderr, got status %s and stdout %q\n' \
       "$unlabeled" "$status" "$unlabeled_output" >&2
+    exit 1
+  fi
+  # The error is one line that names the pull request and carries nothing from the entry.
+  unlabeled_error=$(sed 's/^jq: error (at [^)]*): //' "$scratch/stderr")
+  expected='PR check rollup entry has no usable label (missing both name and context) on PR #16'
+  if [[ "$unlabeled_error" != "$expected" ]]; then
+    printf 'unlabeled rollup entry (%s): expected error %q, got %q\n' \
+      "$unlabeled" "$expected" "$unlabeled_error" >&2
     exit 1
   fi
 done

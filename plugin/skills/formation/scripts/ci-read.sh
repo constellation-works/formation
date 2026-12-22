@@ -51,7 +51,7 @@ workflows=$(gh api "repos/$repo/actions/workflows?per_page=100")
 gh run list -R "$repo" --branch "$base" --limit 40 \
   --json databaseId,workflowDatabaseId,workflowName,status,conclusion,headSha |
   jq -r --arg base "$base" --arg repo "$repo" --argjson workflows "$workflows" '
-    def clean: gsub("[\u0000-\u001f\u007f-\u009f\u2028\u2029]"; " ");
+    def clean: gsub("[\u0000-\u001f\u007f-\u009f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"; " ");
     if $workflows.total_count > ($workflows.workflows | length)
     then error("more workflows than one page: \($workflows.total_count)") else . end
     | [$workflows.workflows[] | select(.state == "active") | .id] as $active
@@ -76,12 +76,13 @@ gh run list -R "$repo" --branch "$base" --limit 40 \
 # the fingerprint.
 # A conflict with the base is listed at once: nothing clears it by waiting. `mergeable`
 # is UNKNOWN while the forge is still computing it, and that is not a conflict. A rollup
-# entry with no usable name/context label fails the read; lines are collected before
-# printing so a failed read emits no partial output.
+# entry with no usable name/context label fails the read, and the error names only the pull
+# request, since the entry is forge text; lines are collected before printing so a failed
+# read emits no partial output.
 gh pr list -R "$repo" --state open --limit 100 \
   --json number,headRefOid,baseRefName,mergeable,statusCheckRollup |
   jq -r --arg repo "$repo" --argjson grace_seconds "$grace_seconds" '
-    def clean: gsub("[\u0000-\u001f\u007f-\u009f\u2028\u2029]"; " ");
+    def clean: gsub("[\u0000-\u001f\u007f-\u009f\u2028\u2029\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"; " ");
     def url_origin:
       if type == "string" and test("^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]+")
       then (match("^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]+").string | ascii_downcase)
@@ -94,12 +95,12 @@ gh pr list -R "$repo" --state open --limit 100 \
       if ($preferred | usable_label) then $preferred
       elif ($fallback | usable_label) then $fallback
       else "" end;
-    def check_identity:
+    def check_identity($pr):
       (.__typename // "" | if . == "" then null else . end) as $typename
       | (if $typename == "StatusContext" then first_label(.context; .name)
          else first_label(.name; .context) end) as $raw
       | if ($raw | usable_label | not) then
-          error("PR check rollup entry has no usable label (missing both name and context): \(.)")
+          error("PR check rollup entry has no usable label (missing both name and context) on PR #\($pr)")
         else
           (if $typename == "StatusContext" then "StatusContext"
            elif $typename == "CheckRun" then "CheckRun"
@@ -113,9 +114,10 @@ gh pr list -R "$repo" --state open --limit 100 \
               raw: $raw }
         end;
     [ .[]
-    | { n: .number, h: .headRefOid[0:9], b: (.baseRefName | clean), m: .mergeable,
+    | .number as $pr
+    | { n: $pr, h: .headRefOid[0:9], b: (.baseRefName | clean), m: .mergeable,
         f: ([ .statusCheckRollup[]?
-             | check_identity as $id
+             | check_identity($pr) as $id
              | { kind: $id.kind, workflow: $id.workflow, origin: $id.origin, raw: $id.raw,
                  check: ($id.raw | clean),
                  result: (.conclusion // .state),

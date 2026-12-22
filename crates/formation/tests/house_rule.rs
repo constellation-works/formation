@@ -911,7 +911,10 @@ fn named_seats_are_checked_against_the_roster_only_on_load() {
 #[test]
 fn rule_list_and_show_bind_filter_and_format_per_design() {
     let (root, room) = setup_room();
-    assert!(house_load(&root, &room, &catalog_v2()).status.success());
+    let mut catalog = catalog_v2();
+    assert_eq!(catalog["rules"][2]["id"], "compact-not-clear");
+    catalog["rules"][2]["rule"] = json!("Compact\u{202e} your\u{1b} \u{2066}session.");
+    assert!(house_load(&root, &room, &catalog).status.success());
 
     let seat_ids = |seat: &str, extra: &[&str]| -> Vec<String> {
         let mut args = vec!["rule", "list", "--room", &room, "--seat", seat, "--json"];
@@ -958,7 +961,10 @@ fn rule_list_and_show_bind_filter_and_format_per_design() {
         &["rule", "list", "--room", &room, "--seat", "0-chief"],
     );
     assert!(chief_text.contains("admiral-starts-drains"), "{chief_text}");
-    assert!(chief_text.contains("compact-not-clear"), "{chief_text}");
+    assert!(
+        chief_text.contains(r"compact-not-clear  Compact\u{202e} your\u{1b} \u{2066}session."),
+        "{chief_text}"
+    );
     assert!(
         chief_text.contains("\nsite:\nchief-site-deploy"),
         "{chief_text}"
