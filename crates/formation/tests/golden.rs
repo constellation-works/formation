@@ -656,6 +656,30 @@ fn root_help_aliases_and_usage_errors() {
     }
 }
 
+/// A grouped page reads the same however it is asked for, and wraps to the terminal.
+#[test]
+fn grouped_help_reads_the_same_in_each_form() {
+    for noun in ["duty", "group", "mail", "request", "watch"] {
+        let page = run_help(&[noun, "--help"]);
+        assert!(page.status.success(), "{noun}: {page:?}");
+        assert_eq!(run_help(&[noun, "-h"]).stdout, page.stdout, "{noun} -h");
+        assert_eq!(run_help(&["help", noun]).stdout, page.stdout, "help {noun}");
+        let bare = run_help(&[noun]);
+        assert_eq!(bare.status.code(), Some(2), "{noun}");
+        assert_eq!(bare.stderr, page.stdout, "{noun}");
+    }
+    let root = TempRoot::new("FORMATION").unwrap();
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.args(["request", "--help"]);
+    let page = support::on_terminal_sized(cmd, 80).stdout;
+    let commands = page.split("Options:").next().unwrap();
+    assert!(
+        commands.lines().all(|line| line.chars().count() <= 80),
+        "{page}"
+    );
+    assert!(commands.contains("\n          "), "{page}");
+}
+
 /// Root help names each visible command and repeats that subcommand's own
 /// `--help` description, so a positional mix-up or a diverged summary fails.
 ///

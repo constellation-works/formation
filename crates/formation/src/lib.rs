@@ -5,6 +5,8 @@
 mod cli;
 mod command;
 mod output;
+#[cfg(test)]
+mod tests;
 
 use clap::FromArgMatches;
 use std::ffi::OsString;
@@ -22,7 +24,7 @@ use command::common::contract::GlobalOptions;
 pub fn run(env: formation_core::Env) -> ExitCode {
     let argv: Vec<_> = std::env::args_os().collect();
     let hook_invocation = is_hook_invocation(&argv);
-    let matches = match cli::root().try_get_matches_from(&argv) {
+    let matches = match cli::root(output::help_width()).try_get_matches_from(&argv) {
         Ok(matches) => matches,
         Err(error) if error.use_stderr() && hook_invocation => {
             return output::hook_usage(&error);
