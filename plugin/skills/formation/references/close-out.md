@@ -58,6 +58,8 @@ The lieutenant works from the bottom up:
 
 ## Close the group
 
+A group that nobody used, for example one opened by mistake, needs none of the steps below. The general closes it from a terminal with `formation group close <group> --confirm`. You cannot: once a seat has joined, the full close applies.
+
 ```sh
 formation group update <group> --revision <n> --suspend --reason "<why>"
 formation group close <group> --revision <suspended revision> --inventory-file inventory.json --json

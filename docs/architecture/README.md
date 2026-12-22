@@ -2,7 +2,7 @@
 type: architecture
 summary: End-to-end data flow across Formation's crates and links to each component architecture page.
 created_date: 2026-12-08
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 ---
 
 # Formation architecture overview

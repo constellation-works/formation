@@ -31,7 +31,7 @@ pub use brief::MAX_INPUT_BYTES;
 pub use catalog::{RankDefinition, UnitDefinition};
 pub use close::{
     CloseEvidenceInput, CloseEvidenceKind, CloseEvidenceReceipt, CloseEvidenceRequest,
-    CloseRequest, ClosedGroup, FencePort, host_close_fence,
+    CloseRequest, ClosedGroup, FencePort, PlainCloseRequest, UnusedGroup, host_close_fence,
 };
 pub use formation_store::contract::handoff::HandoffTarget;
 pub use formation_store::contract::roster::PlatoonMode;
@@ -104,6 +104,8 @@ pub enum Command {
     SaveCloseEvidence(CloseEvidenceRequest),
     /// Verify and archive a suspended group.
     CloseGroup(CloseRequest),
+    /// Close an unused group, or say what closing this one needs.
+    CloseUnusedGroup(PlainCloseRequest),
     /// Read or file a group handoff report.
     GroupHandoff(HandoffRequest),
     /// Start, reconcile or replace planned seats through the host adapter.
@@ -158,6 +160,8 @@ pub enum Outcome {
     CloseEvidenceSaved(CloseEvidenceReceipt),
     /// The single final archive of a versioned group.
     GroupClosed(ClosedGroup),
+    /// An unused group that a confirmation closes.
+    GroupUnused(UnusedGroup),
     /// Scope-checked live or archived handoff document.
     GroupHandoff(Box<HandoffView>),
     /// Seats started, reconciled or replaced through the host adapter.
@@ -244,6 +248,7 @@ impl App for Roster {
             | Command::ApplyGroupPlan(_)
             | Command::SaveCloseEvidence(_)
             | Command::CloseGroup(_)
+            | Command::CloseUnusedGroup(_)
             | Command::GroupHandoff(_)
             | Command::UpdateGroup(_)
             | Command::StartSeats(_)
@@ -274,6 +279,7 @@ impl App for Roster {
             | Command::ApplyGroupPlan(_)
             | Command::SaveCloseEvidence(_)
             | Command::CloseGroup(_)
+            | Command::CloseUnusedGroup(_)
             | Command::GroupHandoff(_)
             | Command::UpdateGroup(_)
             | Command::StartSeats(_)
@@ -297,6 +303,7 @@ impl App for Roster {
                 close::save_evidence(ctx, request).map(Outcome::CloseEvidenceSaved)
             }
             Command::CloseGroup(request) => close::run(ctx, request).map(Outcome::GroupClosed),
+            Command::CloseUnusedGroup(request) => close::unused::run(ctx, &request),
             Command::GroupHandoff(request) => handoff::run(ctx, request)
                 .map(Box::new)
                 .map(Outcome::GroupHandoff),

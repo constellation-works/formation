@@ -2,7 +2,7 @@
 title: Formation — Platoon command design
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 status: Accepted
 feature: platoon-command
 doc_role: design
@@ -288,6 +288,20 @@ repeatable, so `roster show` takes a unique seat ID. List filters accept
 From a terminal without an agent session, `roster list` defaults to all groups
 when no group is selected. Use `--group <id>` to list seats in one shift.
 `group list` lists the shifts themselves, with `--status` filtering shift state.
+
+### Closing an unused group
+
+A group opened by mistake has nothing to hand over. The general, from a terminal without an agent
+session, closes it with `group close <group> --confirm`, active or suspended. Without `--confirm`
+the command says what it found and changes nothing. The archive records the general and the reason
+"unused". See
+[the decision](4_decisions.md#an-unused-group-closes-on-the-generals-word).
+
+Use is decided from the schema. Every table is read for rows of the group, on either side of a link.
+A short list names the tables and conditions that opening a group or changing its plan produces.
+Everything else is use: a unit added or
+retired by hand, a private, a filed brief, a mode checkpoint, a table the build does not know, a record it cannot read, and any file in
+the group's folder. The check runs again inside the transaction that archives the group.
 
 ### Preparing close evidence
 
@@ -589,6 +603,10 @@ singleton format. No release had either.
 
 ### Transition from room databases
 
+**History.** This was the plan for moving room databases into the shared one. `group import` was
+never released and is removed, together with the interim format. Closed legacy groups are read in
+place instead, so nothing in this section is a current requirement.
+
 The first group implementation stores one `group_record` per database.
 Introduce a separate home schema with its own version checks. Keep existing
 room migrations append-only. Compatibility readers must handle both legacy
@@ -637,10 +655,10 @@ rows as history only.
 | Revise a platoon entry after summary review | Clean close waits for fresh review. A late write after close fails |
 | Open after a merge and an expired grant | Brief reflects the merge. No old authority or action is replayed |
 | Interleave two groups with the same seat IDs | Receipts, grants, leases and wake delivery stay isolated. Only the current occupant can write |
-| Interrupt import after staging a closed room with committed WAL rows | Retry restores one complete history. Unconfirmed previews and damaged inputs leave the source intact |
+| Removed with `group import`: interrupt import after staging a closed room with committed WAL rows | Retry restores one complete history. Unconfirmed previews and damaged inputs leave the source intact |
 | Change global text during a shift and add a squad | The new squad sees the pinned text. The next group sees the edit |
 | Join and replace a seat before saving evidence | No group folder required. First save creates only the artifact tree. A replacement leaves prior attribution intact |
-| Import a closed room with a brief, a mute file and a selected review log | Only the log becomes an artifact. Original files remain intact. No seat directory or live mute is restored |
+| Removed with `group import`: import a closed room with a brief, a mute file and a selected review log | Only the log becomes an artifact. Original files remain intact. No seat directory or live mute is restored |
 | Remove scratch and the seat worktree, then open a successor | The original artifact verifies by ID. Corruption is reported and blocks reliance on the verdict |
 | Read an archived divided shift with both CLI generations | Historical labels, outputs and decisions survive. Legacy writes cannot change a new group |
 

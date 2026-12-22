@@ -160,6 +160,17 @@ Reading the handoff leaves live authority, claims, requests and drains with thei
 
 ### Closing a group
 
+**A group nobody used** closes on your word alone. In your terminal, name it to see what Formation found, then confirm:
+
+```sh
+formation group close g-26
+formation group close g-26 --confirm
+```
+
+It needs no suspension and no inventory. Unused means that no seat is held and nothing was recorded: no message, request, grant, rule, watch, begun seat start, named task, duty event, report, saved file, or link to another group. The plan, its units and its planned seats do not count, but a private, a filed brief, a mode change, and a unit that was added or retired by hand do. A record that Formation cannot read or does not know counts as use. Only you can close this way, from a terminal without an agent session, and only on a host without a fence checker (below). Formation checks again while it closes, so a seat that joins in between stops it.
+
+Any other group needs the full close, which the rest of this section describes. `group close` then refuses with `full_close_required`, says what it found and prints the next command.
+
 Finish duty reporting and verification before suspending the group. Reconcile seats from the
 leaves up, release reader and hook leases, and verify which claims, candidates and worktrees
 remain under external ownership. Suspension stops new assignments and retains existing claims.
@@ -777,7 +788,7 @@ Group names stay unique across both kinds. The [changelog](../CHANGELOG.md) list
 <!-- usage-refusals:begin -->
 | Error or symptom | What to do |
 | --- | --- |
-| `room_required` | Several groups are active, none are active, or one is unreadable: pass `--group <name>` (see `formation group list`) |
+| `room_required` | No group is named, several groups are active, or none are active: pass `--group <name>` (see `formation group list`) |
 | `seat_required` | The command needs a seat: run it from the seat's chat, or pass `--as <seat>` (for watch commands). From your terminal you get this for seat-only watch verbs and `watch remove` without `--to` |
 | `unknown_seat` from a grant command | If the seat named in the error is your explicit `--as` value, replace it with a joined seat from `formation roster list` and retry. For a bad `--to`, use a known rank or exact roster seat; for a bad `--seat`, use an exact roster seat. Check the applied roster with `formation roster list` and retry |
 | `unknown_recipient` | The recipient has not joined the group. Name the exact joined seat that the refusal lists, such as `0-colonel`, not `colonel` |

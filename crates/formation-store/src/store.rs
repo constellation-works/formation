@@ -448,6 +448,11 @@ impl HomeStore {
         artifact::read_bytes(self, group_id, artifact_id, access)
     }
 
+    /// Whether the group's folder holds anything but empty directories.
+    pub fn has_saved_files(&self, group_id: &GroupId) -> Result<bool, Error> {
+        crate::repository::scaffold::holds_files(&self.root.join("groups").join(group_id.as_str()))
+    }
+
     /// Compute the canonical private path of a file-backed artifact under
     /// `<home>/groups/<group_id>/artifacts/<artifact_id>/<file_name>`.
     #[must_use]

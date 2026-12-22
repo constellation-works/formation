@@ -526,6 +526,25 @@ pub fn remove(path: &Path) -> Result<(), Error> {
     }
 }
 
+/// Whether `path` is, or holds at any depth, anything but a directory. A missing path is empty.
+pub(crate) fn holds_files(path: &Path) -> Result<bool, Error> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => return Err(io_error("inspect", path, source)),
+    };
+    if !meta.is_dir() {
+        return Ok(true);
+    }
+    for entry in std::fs::read_dir(path).map_err(|source| io_error("list", path, source))? {
+        let entry = entry.map_err(|source| io_error("list", path, source))?;
+        if holds_files(&entry.path())? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Remove the directory at `path` when it is empty; otherwise leave it.
 ///
 /// # Errors

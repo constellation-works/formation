@@ -18,8 +18,8 @@ mod support;
 use cw_testkit::TempRoot;
 use formation_store::contract::{
     ArtifactAuthorRequest, ArtifactOperationId, ArtifactSource, ArtifactStatus, ArtifactVisibility,
-    BeginSeatStart, ConfirmSeatStart, GroupChangeKind, GroupPlanRecord, SaveArtifact, SeatStart,
-    SeatStartState,
+    BeginSeatStart, ConfirmSeatStart, GroupChangeKind, GroupLifecycle, GroupPlanRecord,
+    SaveArtifact, SeatStart, SeatStartState,
 };
 use formation_store::{GroupId, HomeStore, SessionId};
 use serde_json::{Value, json};
@@ -141,6 +141,84 @@ esac
 
 /// The opening chat's session, which takes the colonel seat by joining.
 const OPENING: &str = "claude-opening";
+
+/// Tables whose rows never show use, each with what writes it.
+const HARMLESS_TABLES: &[(&str, &str)] = &[
+    (
+        "group_audit",
+        "every command, beside the row that it changed",
+    ),
+    ("group_duty_snapshot", "opening"),
+    (
+        "group_history",
+        "every change of the revision, beside the row that it changed",
+    ),
+    ("group_plan", "opening, and each change of the plan"),
+    (
+        "group_record",
+        "opening, and each change of the group itself",
+    ),
+    (
+        "group_roster_application",
+        "opening, and each change of the roster",
+    ),
+    (
+        "group_roster_route",
+        "nothing now: older rosters named their routes",
+    ),
+    (
+        "group_roster_seat_workspace",
+        "opening, and each change of a seat's repositories",
+    ),
+    (
+        "group_roster_workspace",
+        "nothing now: older rosters described their repositories",
+    ),
+    (
+        "group_seat_history",
+        "joining and leaving, beside the row in group_seat that decides",
+    ),
+    ("home_store", "creating the database"),
+    ("opening_attempt", "opening"),
+];
+
+/// Tables whose rows count by what they hold, each covered case by case below.
+const CONDITIONAL_TABLES: &[&str] = &[
+    "group_hook_waiter",
+    "group_roster_seat",
+    "group_seat",
+    "group_seat_start",
+    "group_sequence",
+    "group_unit",
+];
+
+/// Tables where any row of the group means it was used.
+const USED_TABLES: &[&str] = &[
+    "group_artifact",
+    "group_duty_event",
+    "group_grant",
+    "group_handoff_archive",
+    "group_handoff_draft",
+    "group_house_catalog",
+    "group_house_subject",
+    "group_import",
+    "group_message",
+    "group_mode",
+    "group_predecessor",
+    "group_request",
+    "group_rule",
+    "group_seat_card",
+    "group_seat_card_line",
+    "group_session_route",
+    "group_transfer",
+    "group_unit_private",
+    "group_watch_failure",
+    "group_watch_handover",
+    "group_watch_notice",
+    "group_watch_participant",
+    "group_watch_reader",
+    "group_watch_set",
+];
 
 /// Seats in the four-repo order the opening order lists, colonel and major first.
 const ORDER: [&str; 8] = [
@@ -7835,6 +7913,559 @@ fn close_port_fixture_entry() {
         Err(error) => json!({"error": {"code": error.code(), "message": error.to_string()}}),
     });
     std::fs::write(fixture["result_path"].as_str().unwrap(), value.to_string()).unwrap();
+}
+
+fn plain_close(home: &Home, extra: &[&str]) -> support::OnTerminal {
+    let mut command = home.command(None);
+    command.args(["group", "close", "g-23"]).args(extra);
+    support::on_terminal(command)
+}
+
+/// The stored state and revision, which other rows cannot stop from being read.
+fn lifecycle(home: &Home) -> (GroupLifecycle, u64) {
+    let store = HomeStore::open(&home.path()).unwrap();
+    let snapshot = store.read().unwrap();
+    let group = snapshot.group(&GroupId::try_new("g-23").unwrap()).unwrap();
+    (group.record().lifecycle.clone(), group.record().revision)
+}
+
+/// The plain close refuses, names `found`, and leaves the group as it was.
+fn assert_full_close(home: &Home, found: &str) {
+    let before = lifecycle(home);
+    let refused = plain_close(home, &["--confirm", "--json"]);
+    assert_eq!(
+        refused.status.code(),
+        Some(1),
+        "{found}: {}",
+        refused.stdout
+    );
+    let error: Value = serde_json::from_str(&refused.stderr).unwrap();
+    assert_eq!(error["code"], "full_close_required", "{error}");
+    let message = error["error"].as_str().unwrap();
+    assert!(message.contains(found), "{found}: {message}");
+    assert!(message.contains("--inventory is the ID of"), "{message}");
+    assert_eq!(lifecycle(home), before, "{found}");
+}
+
+#[test]
+fn an_unused_group_closes_on_the_generals_plain_confirmation() {
+    let home = Home::new();
+    home.open("opening-1", PLAN);
+    let opened = home.show("g-23");
+
+    let preview = plain_close(&home, &[]);
+    assert!(preview.status.success(), "{}", preview.stderr);
+    assert!(
+        preview
+            .stdout
+            .starts_with("group g-23 was never used: opened ")
+    );
+    assert!(preview.stdout.contains("0-colonel"), "{}", preview.stdout);
+    assert_eq!(
+        preview.stderr,
+        "Nothing changed. Close it for good: formation group close g-23 --confirm\n"
+    );
+    let json: Value = serde_json::from_str(&plain_close(&home, &["--json"]).stdout).unwrap();
+    assert_eq!(
+        (&json["group"], &json["closed"]),
+        (&json!("g-23"), &json!(false))
+    );
+    assert_eq!(home.show("g-23"), opened);
+
+    // Only the general can, and only from a terminal.
+    for session in [None, Some(OPENING)] {
+        for args in [&["--json"][..], &["--confirm", "--json"]] {
+            let args = [&["group", "close", "g-23"], args].concat();
+            home.refused_as(session, &args, b"", "full_close_required");
+        }
+    }
+    let mut session = home.command(Some(OPENING));
+    session.args(["group", "close", "g-23", "--confirm"]);
+    let refused = support::on_terminal(session);
+    assert!(
+        refused.stderr.contains("only the general"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(home.show("g-23"), opened);
+
+    let closed = plain_close(&home, &["--confirm"]);
+    assert!(closed.status.success(), "{}", closed.stderr);
+    let archive = home.show("g-23");
+    assert_eq!(archive["status"], "closed");
+    assert_eq!(archive["closed_by"], "general");
+    assert_eq!(
+        archive["close_reason"],
+        "unused: no seat was held and no work was recorded"
+    );
+    let mut show = home.command(None);
+    show.args(["group", "show", "g-23"]);
+    let shown = support::on_terminal(show).stdout;
+    assert!(
+        shown.contains("by general (verified): unused: no seat was held"),
+        "{shown}"
+    );
+    home.assert_only_the_database();
+
+    let again = plain_close(&home, &["--confirm"]);
+    assert_eq!(again.stderr, "error: group is already closed\n");
+}
+
+#[test]
+fn a_seat_joined_or_a_message_sent_after_the_preview_stops_the_plain_close() {
+    let home = Home::new();
+    home.open("opening-1", PLAN);
+    assert!(plain_close(&home, &[]).status.success());
+    home.join("0-colonel", OPENING);
+    assert_full_close(&home, "joined seat: 1");
+
+    let mut send = home.command(None);
+    send.args([
+        "mail",
+        "send",
+        "0-colonel",
+        "--group",
+        "g-23",
+        "--id",
+        "one",
+        "--body",
+        "hi",
+    ]);
+    assert!(support::on_terminal(send).status.success());
+    assert_full_close(&home, "message: 1");
+}
+
+#[test]
+fn every_table_of_a_group_is_classified_and_any_work_needs_the_full_close() {
+    let home = Home::new();
+    home.open("opening-1", PLAN);
+    let database = home.path().join("formation.sqlite3");
+    let python = |script: &str| -> Value {
+        let mut command = home.root.command("python3");
+        command.args(["-c", script, database.to_str().unwrap()]);
+        let out = support::output_with_input(&mut command, home.root.path(), b"");
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let tables = python(
+        "import json, sqlite3, sys\n\
+         conn = sqlite3.connect(sys.argv[1])\n\
+         out = {}\n\
+         names = conn.execute(\"SELECT name FROM sqlite_master WHERE type = 'table' \"\n\
+         \x20   \"AND name NOT GLOB 'sqlite_*'\").fetchall()\n\
+         for (name,) in names:\n\
+         \x20   out[name] = [[r[1], r[2]] for r in conn.execute(f'PRAGMA table_info({name})')]\n\
+         print(json.dumps(out))",
+    );
+    let mut known = [CONDITIONAL_TABLES, USED_TABLES].concat();
+    known.extend(HARMLESS_TABLES.iter().map(|(table, _)| *table));
+    known.sort_unstable();
+    let found: Vec<&str> = tables
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        found, known,
+        "decide whether a new table's rows mean that a group was used"
+    );
+
+    let mut undo = String::new();
+    for table in USED_TABLES {
+        let columns: Vec<(&str, &str)> = tables[table]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|column| (column[0].as_str().unwrap(), column[1].as_str().unwrap()))
+            .collect();
+        // A row names the group in one column, or on either side of a link.
+        let owners = columns
+            .iter()
+            .filter(|(name, _)| name.ends_with("group_id"));
+        for (owner, _) in owners.clone() {
+            let names: Vec<&str> = columns.iter().map(|(name, _)| *name).collect();
+            let values: Vec<&str> = columns
+                .iter()
+                .map(|(name, kind)| match *kind {
+                    _ if name == owner => "'g-23'",
+                    "INTEGER" => "7",
+                    "BLOB" => "x'07'",
+                    _ => "'other'",
+                })
+                .collect();
+            home.sql(&format!(
+                "PRAGMA ignore_check_constraints = ON;
+                 {undo}
+                 INSERT INTO {table} ({}) VALUES ({});",
+                names.join(", "),
+                values.join(", ")
+            ));
+            let what = table.trim_start_matches("group_").replace('_', " ");
+            assert_full_close(&home, &format!("{what}: 1"));
+            undo = format!("DELETE FROM {table} WHERE {owner} = 'g-23';");
+        }
+    }
+
+    // A table from a newer build, and records that cannot be read, may hold anything.
+    home.sql(&format!("{undo} CREATE TABLE later (note TEXT);"));
+    assert_full_close(&home, "later: 1");
+    home.sql("DROP TABLE later; ALTER TABLE group_hook_waiter RENAME COLUMN expires_at TO gone;");
+    assert_full_close(&home, "live hook waiter: cannot be read");
+    home.sql("ALTER TABLE group_hook_waiter RENAME COLUMN gone TO expires_at;");
+
+    let folder = home.path().join("groups/g-23/artifacts");
+    std::fs::create_dir_all(&folder).unwrap();
+    for dir in ["groups", "groups/g-23", "groups/g-23/artifacts"] {
+        let private = std::fs::Permissions::from_mode(0o700);
+        std::fs::set_permissions(home.path().join(dir), private).unwrap();
+    }
+    std::fs::write(folder.join("notes.md"), b"kept").unwrap();
+    assert_full_close(&home, "saved file: 1");
+    std::fs::remove_file(folder.join("notes.md")).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert_full_close(&home, "group folder: cannot be read");
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    // Nothing is left of any case, so the group is unused again.
+    let closed = plain_close(&home, &["--confirm"]);
+    assert!(closed.status.success(), "{}", closed.stderr);
+}
+
+#[test]
+fn each_sign_of_work_in_a_planned_row_needs_the_full_close() {
+    let home = Home::new();
+    home.open("opening-1", PLAN);
+    let seat = "g-23' AND seat = 'orbit-lt";
+    let clean = "state = 'planned', token = NULL, expected_generation = NULL, session_id = NULL, \
+                 host_provider = NULL, host_model = NULL, host_effort = NULL, generation = NULL, \
+                 headless = 0, reason = NULL, title = NULL, title_state = NULL, replacing = 0, \
+                 expected_assignment_rev = NULL";
+    for (field, value) in [
+        ("state", "'starting'"),
+        ("state", "'online'"),
+        ("state", "'failed'"),
+        ("token", "'t'"),
+        ("expected_generation", "1"),
+        ("session_id", "'s'"),
+        ("host_provider", "'claude'"),
+        ("host_model", "'m'"),
+        ("host_effort", "'e'"),
+        ("generation", "1"),
+        ("headless", "1"),
+        ("reason", "'r'"),
+        ("title", "'t'"),
+        ("title_state", "'pending'"),
+        ("replacing", "1"),
+        ("expected_assignment_rev", "1"),
+    ] {
+        home.sql(&format!(
+            "PRAGMA ignore_check_constraints = ON;
+             UPDATE group_seat_start SET {clean} WHERE group_id = '{seat}';
+             UPDATE group_seat_start SET {field} = {value} WHERE group_id = '{seat}';"
+        ));
+        assert_full_close(&home, "seat start: 1");
+    }
+
+    home.sql(&format!(
+        "UPDATE group_seat_start SET {clean} WHERE group_id = '{seat}';
+         UPDATE group_roster_seat SET record = 'task-1' WHERE name = 'orbit-lt';"
+    ));
+    assert_full_close(&home, "was used (orbit-lt names task task-1), so");
+    home.sql("UPDATE group_roster_seat SET record = 'task-2' WHERE name = 'canon-lt';");
+    assert_full_close(&home, "canon-lt names task task-2, and 1 more");
+    home.sql("UPDATE group_roster_seat SET record = unit;");
+
+    // A seat joined without a session is held too. Once released, only its history is left.
+    let id = GroupId::try_new("g-23").unwrap();
+    let store = HomeStore::open(&home.path()).unwrap();
+    store
+        .write_group(&id, |tx| {
+            tx.seats().bind_at("orbit-lt", None, 1).map(|_| ())
+        })
+        .unwrap();
+    assert_full_close(&home, "joined seat: 1");
+    home.sql("UPDATE group_seat SET retired_at = 2, generation = 2;");
+    let waiter = |until: i64| {
+        home.sql(&format!(
+            "INSERT OR REPLACE INTO group_hook_waiter
+                 (group_id, seat, token, generation, session_id, pid, heartbeat, expires_at)
+             VALUES ('g-23', 'orbit-lt', 1, 1, 's', 1, 1, {until});"
+        ));
+    };
+    waiter(i64::from(u32::MAX));
+    assert_full_close(&home, "live hook waiter: 1");
+    waiter(1);
+    let closed = plain_close(&home, &["--confirm"]);
+    assert!(closed.status.success(), "{}", closed.stderr);
+}
+
+#[test]
+fn one_failed_start_attempt_needs_the_full_close() {
+    let home = Home::new();
+    home.install_fake_hosts();
+    home.open("opening-1", PLAN);
+    home.steer("orbit-lt.fail", "");
+    let mut start = home.command(None);
+    start.args(["group", "start", "g-23", "--seat", "orbit-lt"]);
+    support::on_terminal(start);
+    assert_eq!(home.requests("start", "orbit-lt").len(), 1);
+    assert_full_close(&home, "seat start: 1");
+}
+
+#[test]
+fn an_advisors_subject_is_a_task_on_any_other_seat() {
+    let home = Home::new();
+    home.open("opening-1", PLAN);
+    // The planned subject is no task on that advisor's own seat, and one on any other.
+    home.sql("UPDATE group_roster_seat SET record = 'architecture' WHERE name = 'orbit-lt';");
+    assert_full_close(&home, "orbit-lt names task architecture");
+    home.sql("UPDATE group_roster_seat SET record = COALESCE(unit, 'architecture');");
+    assert!(plain_close(&home, &["--confirm"]).status.success());
+}
+
+#[test]
+fn a_unit_with_anything_a_plan_does_not_write_needs_the_full_close() {
+    let home = Home::new();
+    home.open("opening-1", PLAN);
+    let clean = "temporary = 0, scopes = '[]', worktree = NULL, reason = NULL, \
+                 exit_condition = NULL, via_seat = NULL, request_id = NULL, retired_at = NULL, \
+                 retired_by = NULL, retire_reason = NULL, pickup_claims = NULL, \
+                 pickup_evidence = '[]', pickup_worktree = NULL, pickup_helper_results = NULL, \
+                 pickup_owner = NULL";
+    for (field, value) in [
+        ("temporary", "1"),
+        ("scopes", "'[\"docs\"]'"),
+        ("worktree", "'w'"),
+        ("reason", "'r'"),
+        ("exit_condition", "'e'"),
+        ("via_seat", "'v'"),
+        ("request_id", "'q'"),
+        ("retired_at", "1"),
+        ("retired_by", "'b'"),
+        ("retire_reason", "'r'"),
+        ("pickup_claims", "'c'"),
+        ("pickup_evidence", "'[\"e\"]'"),
+        ("pickup_worktree", "'w'"),
+        ("pickup_helper_results", "'h'"),
+        ("pickup_owner", "'o'"),
+    ] {
+        home.sql(&format!(
+            "UPDATE group_unit SET {clean};
+             UPDATE group_unit SET {field} = {value} WHERE unit_id = 'orbit';"
+        ));
+        assert_full_close(&home, "unit with work: 1");
+    }
+    home.sql(&format!("UPDATE group_unit SET {clean};"));
+    assert!(plain_close(&home, &["--confirm"]).status.success());
+}
+
+#[test]
+fn a_number_given_out_needs_the_full_close_after_its_row_is_gone() {
+    let home = Home::new();
+    home.open("opening-1", PLAN);
+    // A number that was given out shows a record whose row is gone.
+    for field in [
+        "last_receipt",
+        "last_grant_id",
+        "last_rule_seq",
+        "last_watch_participant_id",
+    ] {
+        home.sql(&format!(
+            "DELETE FROM group_sequence;
+             INSERT INTO group_sequence (group_id, {field}) VALUES ('g-23', 1);"
+        ));
+        assert_full_close(&home, "numbered record: 1");
+    }
+    home.sql("DELETE FROM group_sequence;");
+    assert!(plain_close(&home, &["--confirm"]).status.success());
+}
+
+#[test]
+fn a_seat_counts_as_held_until_its_history_says_it_was_left() {
+    let home = Home::new();
+    home.open("opening-1", PLAN);
+    let id = GroupId::try_new("g-23").unwrap();
+    let store = HomeStore::open(&home.path()).unwrap();
+    store
+        .write_group(&id, |tx| {
+            tx.seats().bind_at("orbit-lt", None, 1).map(|_| ())
+        })
+        .unwrap();
+    // The seat counts as held even where its history is missing.
+    home.sql("DELETE FROM group_seat_history;");
+    assert_full_close(&home, "joined seat: 1");
+    home.sql("UPDATE group_seat SET hook_busy = 1, session_id = NULL;");
+    assert_full_close(&home, "joined seat: 1");
+    home.sql(
+        "UPDATE group_seat SET hook_busy = NULL;
+         INSERT INTO group_seat_history (group_id, seat, generation, event, at)
+         VALUES ('g-23', 'orbit-lt', 1, 'unbind', 2);",
+    );
+    assert!(plain_close(&home, &["--confirm"]).status.success());
+}
+
+/// A host that cannot start a seat releases the start. Its trace outlives the seat.
+#[test]
+fn a_released_start_needs_the_full_close_after_its_seat_left_the_plan() {
+    let home = Home::new();
+    home.install_fake_hosts();
+    let host = home.root.bin().join("formation-host-codex");
+    std::fs::write(
+        &host,
+        "#!/bin/sh\ncat >/dev/null\necho '{\"unsupported\":true}'\n",
+    )
+    .unwrap();
+    home.open("opening-1", PLAN);
+    let mut start = home.command(None);
+    start.args(["group", "start", "g-23", "--seat", "orbit-lt", "--json"]);
+    let report = support::on_terminal(start).stdout;
+    assert!(report.contains("\"manual\""), "{report}");
+    assert_full_close(&home, "seat start: 1");
+
+    let smaller = edited(|plan| {
+        let units = plan["units"].as_array_mut().unwrap();
+        units.retain(|unit| unit["id"] != "orbit");
+    });
+    let revision = home.show("g-23")["revision"].to_string();
+    let args = [
+        "group",
+        "apply",
+        "g-23",
+        "--revision",
+        &revision,
+        "--confirm",
+        "--json",
+    ];
+    let applied = home.ok(&args, &smaller);
+    assert_eq!(applied["applied"], true);
+    assert_full_close(&home, "seat start: 1");
+}
+
+#[test]
+fn a_full_close_without_its_arguments_names_them_and_the_next_command() {
+    let home = Home::new();
+    home.open("opening-1", PLAN);
+    let partial = plain_close(&home, &["--revision", "1"]);
+    assert_eq!(
+        partial.stderr,
+        "error: group g-23 was never used. Close it with: formation group close g-23 --confirm\n"
+    );
+    home.join("0-colonel", OPENING);
+    let active = plain_close(&home, &[]).stderr;
+    assert!(
+        active.contains("formation group update g-23 --revision 1 --suspend\n"),
+        "{active}"
+    );
+    home.ok(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--revision",
+            "1",
+            "--suspend",
+            "--json",
+        ],
+        b"",
+    );
+    let suspended = plain_close(&home, &["--revision", "2"]).stderr;
+    assert!(
+        suspended.contains("--revision 2 --inventory-file inventory.json"),
+        "{suspended}"
+    );
+}
+
+/// The host's checker decides alone where there is one, and a change made between the first read
+/// and the archive is seen. The command runs through its host port in a fixture subprocess.
+#[test]
+fn an_installed_checker_or_a_late_join_stops_the_plain_close() {
+    for (host, code) in [
+        ("trusted", "full_close_required"),
+        ("untrusted", "group_close_refused"),
+        ("late", "full_close_required"),
+        ("absent", ""),
+    ] {
+        let home = Home::new();
+        home.open("opening-1", PLAN);
+        let result = home.root.path().join("result.json");
+        let mut command = home.command_for(&std::env::current_exe().unwrap(), None);
+        command
+            .env("FORMATION_PLAIN_CLOSE", host)
+            .env("FORMATION_PLAIN_CLOSE_HOME", home.path())
+            .env("FORMATION_PLAIN_CLOSE_RESULT", &result)
+            .args([
+                "--exact",
+                "plain_close_fixture_entry",
+                "--nocapture",
+                "--ignored",
+            ]);
+        let out = support::output_with_input(&mut command, home.root.path(), b"");
+        assert!(out.status.success(), "{out:?}");
+        let outcome = std::fs::read_to_string(result).unwrap();
+        assert!(
+            outcome.starts_with(code) && outcome.is_empty() == code.is_empty(),
+            "{host}: {outcome}"
+        );
+        let status = if code.is_empty() { "closed" } else { "active" };
+        assert_eq!(home.show("g-23")["status"], status, "{host}");
+    }
+}
+
+#[test]
+#[ignore = "fixture subprocess used by the plain close test"]
+fn plain_close_fixture_entry() {
+    use formation_core::app::roster::{self, Command, FencePort, PlainCloseRequest};
+
+    struct Port(String, PathBuf);
+
+    impl FencePort for Port {
+        fn installed(&self) -> Result<bool, formation_core::Error> {
+            match self.0.as_str() {
+                "trusted" => Ok(true),
+                "untrusted" => Err(formation_core::Error::new(
+                    formation_core::Kind::Refused,
+                    "group_close_refused",
+                    std::io::Error::other("untrusted checker"),
+                )),
+                "late" => {
+                    // The first read is over: this seat joins before the archive commits.
+                    HomeStore::open(&self.1)?
+                        .write_group(&GroupId::try_new("g-23").unwrap(), |tx| {
+                            tx.seats().bind_at("orbit-lt", None, 1).map(|_| ())
+                        })?;
+                    Ok(false)
+                }
+                _ => Ok(false),
+            }
+        }
+
+        fn observe(
+            &self,
+            _: &[String],
+            _: std::time::Duration,
+        ) -> Result<(String, Vec<u8>), formation_core::Error> {
+            panic!("a plain close never asks the checker")
+        }
+    }
+
+    let home = PathBuf::from(std::env::var_os("FORMATION_PLAIN_CLOSE_HOME").unwrap());
+    let command = Command::CloseUnusedGroup(PlainCloseRequest {
+        group: "g-23".into(),
+        confirm: true,
+        partial: false,
+        host: Box::new(Port(std::env::var("FORMATION_PLAIN_CLOSE").unwrap(), home)),
+    });
+    let env = formation_core::Env::from_process().with_terminal(true);
+    let code = roster::exec(&env, command, |result| match result {
+        Ok(_) => String::new(),
+        Err(error) => format!("{} {error}", error.code()),
+    });
+    std::fs::write(
+        std::env::var_os("FORMATION_PLAIN_CLOSE_RESULT").unwrap(),
+        code,
+    )
+    .unwrap();
 }
 
 #[test]

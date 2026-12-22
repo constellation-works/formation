@@ -226,6 +226,43 @@ group, and an administrator would have to install it on each host.
 - Cost: nothing outside Formation proves that drains are quiet. A wrong statement is on record with its
   author, but it does not stop a drain.
 
+## An unused group closes on the general's word
+
+**Recorded:** 2026-12-21
+
+**Principles:** CP-3 over CP-4. A group with nothing in it needs no evidence that it is finished.
+
+### Context
+
+The operator opened a group by mistake. Closing it asked for a suspended revision and an inventory,
+which a person at a terminal has no way to supply, for a group with no seat held and no work.
+
+### Decision
+
+The general may close an unused group with a plain confirmation. Unused is an allowlist: a group is
+unused only when each of its rows is one that opening it or changing its plan writes. A finished
+message or request is still use, because a group with a history deserves the full close.
+
+- A planned seat start is not use while no host or attempt has touched it, because opening a group
+  plans one for each seat.
+- A roster record is not use while it holds what opening wrote: the seat's own unit, or the planned
+  subject on that advisor's own seat. Any other value names a task.
+- A unit is not use while it holds only what a plan writes. A private is always use, as it is in the
+  full close.
+- A start that a host was asked for keeps its row after its seat is removed, because nothing else
+  would show it.
+- A seat joined without a session counts as held until its history says that it was left.
+
+A colonel's session cannot close this way. A joined seat makes the group used, so a colonel always
+closes with an inventory. Where a fence checker is installed, it decides and the full close applies.
+
+### Consequences
+
+- A new table counts as use until someone classifies it, and a test fails until they do.
+- Formation still cannot see outside writers. An unused group has no seat or task that would
+  give one a reason to exist.
+- Cost: an unused group that names a task in its roster still needs the full close.
+
 ## Legacy commands are removed at once, deviating from STD-01@7 §R35
 
 **Recorded:** 2026-12-21

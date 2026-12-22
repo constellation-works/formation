@@ -17,7 +17,7 @@ Run:
   handoff  Read or file a platoon report or colonel summary
 
 Finish:
-  close    Verify and archive a suspended group at a confirmed revision
+  close    Close an unused group, or verify and archive a suspended one
 
 Help:
   help     Print this message or the help of the given subcommand(s)

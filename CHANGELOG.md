@@ -91,6 +91,10 @@ Meanings that changed under the same name:
 
 - `group list` still lists every other group when one legacy group holds a time it cannot read. It
   names that group on stderr.
+- `group close <group> --confirm` closes a group that was never used, from the general's terminal,
+  without a suspension or an inventory. Any other group refuses with `full_close_required`, which
+  names the missing arguments and the next command. Leaving out `--revision` or `--inventory` used
+  to be a usage error.
 - On a terminal, `rule list` shows each rule in full under its subject, wrapped to the width, and
   says once what all rules share. The piped list and JSON are unchanged.
 - The help pages of `group`, `mail`, `watch`, `duty` and `request` list their commands under short

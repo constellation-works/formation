@@ -42,9 +42,9 @@ pub use group::{
 };
 pub use home::{
     BeginSeatStart, CloseGroupMaintenance, CloseGroupOutcome, ConfirmSeatStart, GroupPlanRecord,
-    GroupSeatState, GroupUnitPrivateRecord, GroupUnitRecord, HOME_DB_FILENAME, HOME_FORMAT_VERSION,
-    HomeStoreInfo, HomeWalFileBytes, NewGroupUnit, NewGroupUnitPrivate, NewSeatStart,
-    OpeningAttemptRecord, PinnedDuty, PrivateStatus, RetireGroupUnit, SeatBindResult,
+    GroupSeatState, GroupUnitPrivateRecord, GroupUnitRecord, GroupUse, HOME_DB_FILENAME,
+    HOME_FORMAT_VERSION, HomeStoreInfo, HomeWalFileBytes, NewGroupUnit, NewGroupUnitPrivate,
+    NewSeatStart, OpeningAttemptRecord, PinnedDuty, PrivateStatus, RetireGroupUnit, SeatBindResult,
     SeatHistoryEntry, SeatHistoryEvent, SeatStart, SeatStartState, SessionTransferOutcome,
     StageOpening, TitleState, TransferAuthorization, TransferKind, TransferRecord, TransferRequest,
     TransferSession, UpdateGroupUnit, UpdateGroupUnitPrivate, WalCheckpointFrames,
