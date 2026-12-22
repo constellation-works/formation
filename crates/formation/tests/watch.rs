@@ -2396,7 +2396,7 @@ fn reader_survives_transient_store_io_error_and_resumes_delivering() {
     // Confirm the reader actually hit a store I/O error and chose to retry instead of exiting.
     reader.until(Duration::from_secs(10), || {
         let log = std::fs::read_to_string(&err_log).ok()?;
-        log.contains("watch reader store I/O error; retrying within lease")
+        log.contains("watch reader store error; retrying within lease")
             .then_some(())
     });
 
@@ -2409,6 +2409,70 @@ fn reader_survives_transient_store_io_error_and_resumes_delivering() {
         (inbox["messages"].as_array().unwrap().len() == 1).then_some(inbox)
     });
     assert_eq!(inbox["messages"][0]["body"], "ci | after recovery");
+    assert_eq!(group.listing("captain")["reader"]["active"]["pid"], pid);
+
+    group.set_ok("captain", &["stop"]);
+    assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
+}
+
+#[cfg(unix)]
+#[test]
+fn reader_survives_a_lock_held_past_the_lock_wait_and_delivers_after_it() {
+    let group = Group::new();
+    group.join("sentry");
+    group.join("captain");
+    let locked = group.path().join("locked");
+    let release = group.path().join("release");
+    // The probe answers once the lock is held, so the reader's next write meets it.
+    let script = group.script(
+        "while-locked.sh",
+        &format!(
+            "#!/bin/sh\nwhile [ ! -f '{}' ]; do sleep 0.1; done\nprintf 'fp-1\\twhile locked\\n'\n",
+            locked.display()
+        ),
+    );
+    group.set_ok(
+        "captain",
+        &["add", "ci", "--every", "10", "--", script.to_str().unwrap()],
+    );
+
+    let err_log = group.path().join("reader.err");
+    let err_file = std::fs::File::create(&err_log).unwrap();
+    let mut reader =
+        SpawnedChild::spawn_with_stderr_file(group.watch_cmd("sentry").arg("run"), err_file);
+    let pid = reader.pid();
+    reader.until(Duration::from_secs(5), || {
+        (group.listing("captain")["reader"]["active"]["pid"] == pid).then_some(())
+    });
+
+    let mut lock = group.0.command("python3");
+    lock.args([
+        "-c",
+        "import sqlite3,sys,time,pathlib as p\n\
+         c=sqlite3.connect(sys.argv[1],timeout=5,isolation_level=None)\n\
+         c.execute('BEGIN IMMEDIATE')\n\
+         p.Path(sys.argv[2]).touch()\n\
+         end=time.monotonic()+30\n\
+         while not p.Path(sys.argv[3]).exists() and time.monotonic()<end: time.sleep(0.05)\n\
+         c.execute('ROLLBACK')",
+    ])
+    .arg(group.home().join("formation.sqlite3"))
+    .arg(&locked)
+    .arg(&release);
+    let holder = SpawnedChild::spawn(&mut lock);
+
+    reader.until(Duration::from_secs(20), || {
+        let log = std::fs::read_to_string(&err_log).ok()?;
+        (log.contains("retrying within lease") && log.contains("locked")).then_some(())
+    });
+    std::fs::write(&release, "").unwrap();
+    assert!(holder.wait_within(Duration::from_secs(5)).status.success());
+
+    let inbox = reader.until(Duration::from_secs(20), || {
+        let inbox = group.inbox("captain");
+        (inbox["messages"].as_array().unwrap().len() == 1).then_some(inbox)
+    });
+    assert_eq!(inbox["messages"][0]["body"], "ci | while locked");
     assert_eq!(group.listing("captain")["reader"]["active"]["pid"], pid);
 
     group.set_ok("captain", &["stop"]);

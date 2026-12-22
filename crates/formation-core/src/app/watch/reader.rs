@@ -115,7 +115,7 @@ impl Drop for Job {
 }
 
 enum StorePassError {
-    Io(Error),
+    Retry(Error),
     Fatal(Error),
 }
 
@@ -177,7 +177,7 @@ impl<'a> Reader<'a> {
                     self.io_backoff = IO_BACKOFF_INITIAL;
                     alive
                 }
-                Err(StorePassError::Io(error)) => {
+                Err(StorePassError::Retry(error)) => {
                     if !self.wait_after_io_error(error)? {
                         break;
                     }
@@ -243,7 +243,7 @@ impl<'a> Reader<'a> {
             code = error.code(),
             error = %cause,
             retry_in_ms = delay.as_millis(),
-            "watch reader store I/O error; retrying within lease"
+            "watch reader store error; retrying within lease"
         );
         self.io_backoff = self.io_backoff.saturating_mul(2).min(IO_BACKOFF_MAX);
         let deadline = now + delay;
@@ -307,7 +307,7 @@ impl<'a> Reader<'a> {
                 Ok(true) => {}
                 Ok(false) => return Ok(false),
                 Err(error) => {
-                    if matches!(error, StorePassError::Io(_)) {
+                    if matches!(error, StorePassError::Retry(_)) {
                         self.pending.push_front((watch, verdict));
                     }
                     return Err(error);
@@ -387,9 +387,10 @@ pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Outcome, 
     runtime::exec::<ReaderApp<'_>, R>(env, cmd, finish)
 }
 
+/// Retry an I/O error, or a lock another connection held past the store's lock wait.
 fn store_err(error: Error) -> StorePassError {
-    if error.kind() == Kind::Io {
-        StorePassError::Io(error)
+    if matches!(error.kind(), Kind::Io | Kind::Busy) {
+        StorePassError::Retry(error)
     } else {
         StorePassError::Fatal(error)
     }
