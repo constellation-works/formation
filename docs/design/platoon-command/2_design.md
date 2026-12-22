@@ -2,7 +2,7 @@
 title: Formation — Platoon command design
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-22
+updated_date: 2026-12-21
 status: Accepted
 feature: platoon-command
 doc_role: design
@@ -288,6 +288,19 @@ repeatable, so `roster show` takes a unique seat ID. List filters accept
 From a terminal without an agent session, `roster list` defaults to all groups
 when no group is selected. Use `--group <id>` to list seats in one shift.
 `group list` lists the shifts themselves, with `--status` filtering shift state.
+
+### Closing an unused group
+
+A group opened by mistake has nothing to hand over. The general, from a terminal without an agent
+session, closes it with `group close <group> --confirm`, active or suspended. Without `--confirm`
+the command says what it found and changes nothing. The archive records the general and the reason
+"unused". See
+[the decision](4_decisions.md#an-unused-group-closes-on-the-generals-word).
+
+Use is decided from the schema. Every table is read for rows of the group, on either side of a link.
+A short list names the tables and conditions that opening a group or changing its plan produces.
+Everything else is use: a table the build does not know, a record it cannot read, and any file in
+the group's folder. The check runs again inside the transaction that archives the group.
 
 ### Preparing close evidence
 

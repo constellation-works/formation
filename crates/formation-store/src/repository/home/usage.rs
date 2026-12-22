@@ -1,0 +1,167 @@
+//! Whether anything was ever done in a group, from every table that can say so.
+//!
+//! A group counts as unused only when each of its rows is on the list below. A table this module
+//! does not know counts as use, so a new one stays harmless only by being added here.
+
+use cw_base::Error;
+use cw_sqlite::rusqlite::{Connection, params};
+
+use crate::contract::{GroupId, GroupUse};
+use crate::error;
+
+/// Tables written by opening a group or by changing its plan, which are no work by themselves.
+const HARMLESS: &[&str] = &[
+    "group_record",
+    "group_history",
+    "group_audit",
+    "group_sequence",
+    "opening_attempt",
+    "group_plan",
+    "group_duty_snapshot",
+    "group_mode",
+    "group_unit",
+    "group_unit_private",
+    "group_roster_application",
+    "group_roster_route",
+    "group_roster_workspace",
+    "group_roster_seat_workspace",
+    "group_seat_card",
+    "group_seat_card_line",
+    "group_seat_history",
+];
+
+/// Tables whose rows count as use only when the condition holds, and what they then show. The
+/// condition reads the row as `t` and the current Unix time as `?2`.
+const CONDITIONAL: &[(&str, &str, &str)] = &[
+    // Opening a group records each seat's own unit there, or an advisor's planned subject.
+    (
+        "group_roster_seat",
+        "t.record IS NOT NULL AND t.record IS NOT t.unit AND NOT EXISTS (
+            SELECT 1 FROM group_plan AS p, json_each(p.plan, '$.advisors') AS advisor
+             WHERE p.group_id = t.group_id
+               AND json_extract(advisor.value, '$.subject') = t.record)",
+        "seat with a task record",
+    ),
+    // A seat joined without a session has no session ID, so its latest event decides.
+    (
+        "group_seat",
+        "t.session_id IS NOT NULL OR (t.retired_at IS NULL AND EXISTS (
+            SELECT 1 FROM group_seat_history AS h
+             WHERE h.group_id = t.group_id AND h.seat = t.name AND h.generation = t.generation
+               AND h.event IN ('join', 'rebind', 'transfer_in')))",
+        "joined seat",
+    ),
+    (
+        "group_hook_waiter",
+        "t.session_id IS NOT NULL AND t.expires_at > ?2",
+        "live hook waiter",
+    ),
+    // Opening a group plans one start per seat. Anything a host or an attempt added is use.
+    (
+        "group_seat_start",
+        "t.state <> 'planned' OR t.token IS NOT NULL OR t.expected_generation IS NOT NULL
+            OR t.session_id IS NOT NULL OR t.host_provider IS NOT NULL
+            OR t.host_model IS NOT NULL OR t.host_effort IS NOT NULL
+            OR t.generation IS NOT NULL OR t.headless <> 0 OR t.reason IS NOT NULL
+            OR t.title IS NOT NULL OR t.title_state IS NOT NULL OR t.replacing <> 0
+            OR t.expected_assignment_rev IS NOT NULL",
+        "seat start",
+    ),
+];
+
+/// Tables that hold no group's rows.
+const HOME_WIDE: &[&str] = &["home_store"];
+
+/// Everything that shows `group` was used at `now`. Nothing found means it never was.
+pub(super) fn find(conn: &Connection, group: &GroupId, now: i64) -> Result<Vec<GroupUse>, Error> {
+    let mut found = Vec::new();
+    for table in tables(conn)? {
+        if HARMLESS.contains(&table.as_str()) || HOME_WIDE.contains(&table.as_str()) {
+            continue;
+        }
+        let condition = CONDITIONAL.iter().find(|(name, _, _)| *name == table);
+        // A row that cannot be read may be anything, so it counts as use.
+        let count = match condition {
+            Some((_, condition, _)) => count(
+                conn,
+                &table,
+                &format!("t.group_id = ?1 AND ({condition})"),
+                group,
+                now,
+            ),
+            None => match owners(conn, &table) {
+                Ok(owner) if owner.is_empty() => Ok(1),
+                Ok(owner) => count(conn, &table, &owner, group, now),
+                Err(error) => Err(error),
+            },
+        };
+        let what = condition.map_or_else(
+            || table.trim_start_matches("group_").replace('_', " "),
+            |(_, _, what)| (*what).to_owned(),
+        );
+        match count {
+            Ok(0) => {}
+            Ok(count) => found.push(GroupUse {
+                what,
+                count: Some(count),
+            }),
+            Err(_) => found.push(GroupUse { what, count: None }),
+        }
+    }
+    Ok(found)
+}
+
+fn tables(conn: &Connection) -> Result<Vec<String>, Error> {
+    let mut statement = conn
+        .prepare(
+            "SELECT name FROM sqlite_master
+              WHERE type = 'table' AND name NOT GLOB 'sqlite_*' ORDER BY name",
+        )
+        .map_err(error::sql)?;
+    let rows = statement
+        .query_map([], |row| row.get(0))
+        .map_err(error::sql)?;
+    rows.collect::<Result<_, _>>().map_err(error::sql)
+}
+
+/// The condition that a row of `table` names the group, on either side of a link between two.
+fn owners(conn: &Connection, table: &str) -> Result<String, Error> {
+    let mut statement = conn
+        .prepare(
+            "SELECT name FROM pragma_table_info(?1)
+              WHERE name = 'group_id' OR name GLOB '*_group_id'",
+        )
+        .map_err(error::sql)?;
+    let columns = statement
+        .query_map([table], |row| row.get::<_, String>(0))
+        .map_err(error::sql)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(error::sql)?;
+    Ok(columns
+        .iter()
+        .map(|column| format!("t.{} = ?1", quoted(column)))
+        .collect::<Vec<_>>()
+        .join(" OR "))
+}
+
+fn count(
+    conn: &Connection,
+    table: &str,
+    condition: &str,
+    group: &GroupId,
+    now: i64,
+) -> Result<u64, Error> {
+    // Not every condition reads the time, and SQLite refuses a value that no parameter takes.
+    let sql = format!(
+        "SELECT count(*) FROM {} AS t WHERE ?2 IS NOT NULL AND ({condition})",
+        quoted(table)
+    );
+    let count: i64 = conn
+        .query_row(&sql, params![group.as_str(), now], |row| row.get(0))
+        .map_err(error::sql)?;
+    Ok(count.unsigned_abs())
+}
+
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}

@@ -86,6 +86,10 @@ Meanings that changed under the same name:
 
 ### Changed
 
+- `group close <group> --confirm` closes a group that was never used, from the general's terminal,
+  without a suspension or an inventory. Any other group refuses with `full_close_required`, which
+  names the missing arguments and the next command. Leaving out `--revision` or `--inventory` used
+  to be a usage error.
 - The help pages of `group`, `mail`, `watch`, `duty` and `request` list their commands under short
   headings, as `formation --help` does, and wrap them to the terminal.
 - `make update-plugins` reports what Codex says about the trust of the Formation hooks after it

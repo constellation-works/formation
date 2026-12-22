@@ -1,6 +1,7 @@
 //! Verify group close against a suspended roster, a pinned inventory and durable evidence.
 
 mod fence;
+pub(super) mod unused;
 
 use cw_base::{Error, Kind};
 use formation_store::contract::duty::Action;
@@ -26,6 +27,7 @@ use crate::runtime::Ctx;
 use fence::{Confirmation, Fence, Quiet};
 
 pub use fence::{FencePort, host_close_fence};
+pub use unused::{PlainCloseRequest, UnusedGroup};
 
 const MAX_INVENTORY_BYTES: u64 = 64 * 1024;
 
