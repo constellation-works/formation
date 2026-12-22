@@ -65,7 +65,7 @@ A session from another group, an unbound session and a replaced session are refu
 
 - **It runs what is due.** Each pass it reads the set, runs every `on` watch whose interval has passed, and mails new items to that watch's recipient. Probes run side by side with the 60-second limit they have today.
 - **It holds a lease.** The reader records its seat, process id and a beat every 15 seconds. A second `formation watch run` finds a live lease and waits as a standby.
-- **A standby takes over.** When the beat is older than 45 seconds, a standby takes the lease in one transaction and reads on. The remembered fingerprints are in the group, so the change of reader sends nothing twice.
+- **A standby takes over.** On a clean stop the reader releases its lease as it exits, and a standby takes it at its next one-second pass. When the beat is older than 45 seconds, a standby takes the lease in one transaction and reads on. The remembered fingerprints are in the group, so the change of reader sends nothing twice.
 - **It stops on purpose.** `formation watch stop` leaves a mark in the group. The reader and its standbys exit at their next beat, and `run` clears the mark.
 
 Each lieutenant starts `formation watch run` in the background at the start of a shift. The first one reads and the others stand by, so the set is read for as long as any one of them is alive.
