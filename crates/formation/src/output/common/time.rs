@@ -9,11 +9,12 @@ pub(in crate::output) fn today() -> Date {
 }
 
 /// An RFC 3339 stamp in UTC as `HH:MM` for `today`, `MM-DD HH:MM` for another day of its year and
-/// `YYYY-MM-DD` for another year, or `None` when there is no stamp or it does not parse.
+/// `YYYY-MM-DD` for another year, or `None` when there is no stamp, it does not parse or its UTC
+/// time is out of range.
 pub(in crate::output) fn short_time(stamp: Option<&str>, today: Date) -> Option<String> {
     let time = OffsetDateTime::parse(stamp?, &Rfc3339)
         .ok()?
-        .to_offset(UtcOffset::UTC);
+        .checked_to_offset(UtcOffset::UTC)?;
     let month = u8::from(time.month());
     let text = if time.date() == today {
         format!("{:02}:{:02}", time.hour(), time.minute())
