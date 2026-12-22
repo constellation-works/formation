@@ -17,13 +17,13 @@ Examples:
   formation grant withhold --to captain --class land --workspace site \\
     --for day --source \"advisor chat 12:30\"")]
 pub(super) struct Withhold {
-    /// Rank (e.g. chief, captain) or seat name in the applied roster.
+    /// Rank (e.g. colonel, captain) or seat name in the applied roster.
     #[arg(long, required = true, value_name = "RANK|SEAT")]
     to: String,
     /// Authority class from the catalog.
     #[arg(long, required = true, value_name = "CLASS")]
     class: String,
-    /// Workspace identifier, or `all` for every workspace in the room.
+    /// Workspace identifier, or `all` for every workspace in the group.
     #[arg(long, default_value = grant::ALL_WORKSPACES, value_name = "WORKSPACE|all")]
     workspace: String,
     /// Optional condition in words explaining the withhold.
@@ -32,15 +32,12 @@ pub(super) struct Withhold {
     /// Lifetime of the withhold (`day`; standing rules come from a grants file).
     #[arg(long = "for", default_value = "day", value_name = "LIFETIME")]
     lifetime: String,
-    /// Where the admiral gave this direction (required from a seat; optional from a terminal).
+    /// Where the general gave this direction (required from a seat; optional from a terminal).
     #[arg(long, value_name = "TEXT")]
     source: Option<String>,
     /// Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json).
     #[arg(long)]
     pub(super) json: bool,
-    /// Room name or directory path.
-    #[arg(value_name = "ROOM", conflicts_with = "room")]
-    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(env: &Env, args: Withhold, queue: &dyn Fn(&str) -> bool) -> ExitCode {

@@ -38,7 +38,7 @@ pub(super) fn unreserved_group(name: &str) -> Result<(), Error> {
     if catalog::is_reserved_id(name) {
         return Err(refused(
             "reserved_seat",
-            format!("`{name}` is reserved and cannot be joined as a seat in a versioned group"),
+            format!("`{name}` is reserved and cannot be joined as a seat in a group"),
         ));
     }
     Ok(())

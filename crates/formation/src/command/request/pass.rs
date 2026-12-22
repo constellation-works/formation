@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use crate::output;
 
-/// Pass a request you hold to your parent, or to the admiral if you have no parent.
+/// Pass a request you hold to your parent, or to the general if you have no parent.
 #[derive(Args)]
 pub(super) struct Pass {
     /// Request identifier.
@@ -19,9 +19,6 @@ pub(super) struct Pass {
     /// Explain the recommendation supplied with --recommend.
     #[arg(long, value_name = "TEXT")]
     note: Option<String>,
-    /// Room name or directory path.
-    #[arg(value_name = "ROOM", conflicts_with = "room")]
-    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(

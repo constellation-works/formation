@@ -31,7 +31,7 @@ formation init
 1. `formation init` installs the skill and hooks for each client whose configuration directory exists. It skips plugin-managed clients and can refuse unsafe paths or oversized plugin registries. It reports skips and refusals ([plugin package](docs/usage.md#plugin-package)).
 2. Open a new chat so the hooks load. In Codex, trust the hooks when asked.
 3. Say `formation <repository> defend`. Your chat becomes the colonel and starts a lieutenant.
-4. Run `formation --cli-version 2 status` in a terminal to see the sessions, your inbox and open requests.
+4. Run `formation status` in a terminal to see the sessions, your inbox and open requests.
 
 Later, `formation update` updates a supported installation and refreshes the skill and hooks. See [updating](docs/usage.md#plugin-package) for its limits.
 

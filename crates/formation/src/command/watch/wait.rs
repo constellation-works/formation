@@ -31,9 +31,6 @@ pub(super) struct Wait {
         value_name = "SECONDS"
     )]
     timeout: u64,
-    /// Room name or directory path.
-    #[arg(value_name = "ROOM", conflicts_with = "room")]
-    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(env: &Env, args: Wait) -> ExitCode {

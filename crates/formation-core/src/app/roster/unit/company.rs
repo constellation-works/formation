@@ -185,7 +185,7 @@ pub(in crate::app::roster) fn change(
     ctx: &Ctx<'_>,
     request: CompanyRequest,
 ) -> Result<CompanyChange, Error> {
-    let (store, id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
+    let (store, id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?
         .ok_or_else(|| refused("colonel_required", "use the bound colonel session"))?;
     let now = (ctx.clock)();

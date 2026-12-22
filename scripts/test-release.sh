@@ -119,7 +119,7 @@ ORDINARY_PR_FILES = [
     "Cargo.lock",
     "CHANGELOG.md",
     "crates/formation/src/main.rs",
-    "crates/formation-core/src/app/card/mod.rs",
+    "crates/formation-core/src/app/roster/mod.rs",
 ]
 
 

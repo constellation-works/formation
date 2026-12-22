@@ -182,7 +182,6 @@ fn commit_report(
     now: i64,
 ) -> Result<(Vec<Item>, Vec<Failure>, usize), Error> {
     room.write(|tx| {
-        tx.ensure_open(room)?;
         tx.ensure_current(occupant)?;
         let caller_seat = occupant.seat.as_str();
 

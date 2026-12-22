@@ -402,7 +402,7 @@ impl Run<'_> {
                     "invalid_seat_assignment",
                     format!(
                         "seat {} in group {} changed provider from `{}` to `{}` before launch; \
-                         rerun `formation --cli-version 2 group start {} --seat {}`",
+                         rerun `formation group start {} --seat {}`",
                         seat.name,
                         self.id,
                         provider_name(seat),
@@ -521,10 +521,7 @@ impl Run<'_> {
         }
         let mut report = self.report(seat, PickupOutcome::Uncertain, start.as_ref(), bound);
         report.reason = Some(START_IN_FLIGHT.to_owned());
-        let command = format!(
-            "formation --cli-version 2 group start {} --seat {}",
-            self.id, seat.name
-        );
+        let command = format!("formation group start {} --seat {}", self.id, seat.name);
         report.action = Some(if replacing {
             format!(
                 "{error}; once it finishes, recheck the occupant generation and retry the handoff with `{command} --replace --generation <n>` using that generation"
@@ -547,14 +544,11 @@ impl Run<'_> {
         let mut report = self.report(seat, PickupOutcome::Uncertain, Some(start), state);
         let rerun = match replace_generation {
             Some(generation) => format!(
-                "formation --cli-version 2 group start {} --seat {} --replace --generation \
+                "formation group start {} --seat {} --replace --generation \
                  {generation}",
                 self.id, seat.name
             ),
-            None => format!(
-                "formation --cli-version 2 group start {} --seat {}",
-                self.id, seat.name
-            ),
+            None => format!("formation group start {} --seat {}", self.id, seat.name),
         };
         let remedy = match seat.provider.as_deref() {
             Some(provider) => format!(
@@ -652,7 +646,7 @@ impl Run<'_> {
                     report.action = Some(format!(
                         "pending start for seat {} predates replacement-intent tracking \
                          (ambiguous legacy state) and the {} host reported no session for it; \
-                         the pending request was preserved; rerun `formation --cli-version 2 \
+                         the pending request was preserved; rerun `formation \
                          group start {} --seat {} --replace --generation {generation}` to \
                          supersede it with a replacement",
                         seat.name,
@@ -674,7 +668,7 @@ impl Run<'_> {
                         reason: "replacement_not_started".to_owned(),
                         action: format!(
                             "no replacement session was started for seat {}; rerun `formation \
-                             --cli-version 2 group start {} --seat {} --replace --generation \
+                             group start {} --seat {} --replace --generation \
                              {generation}` to start one",
                             seat.name, self.id, seat.name
                         ),
@@ -783,7 +777,7 @@ impl Run<'_> {
         let token = self.token(seat);
         let Some(program) = self.program(seat) else {
             let action = format!(
-                "join from the replacement session: formation --cli-version 2 mail join {} \
+                "join from the replacement session: formation mail join {} \
                  --group {}",
                 seat.name, self.id
             );
@@ -859,7 +853,7 @@ impl Run<'_> {
                     reason: "unverified_session".to_owned(),
                     action: format!(
                         "the {} host does not recognize session {} on seat {}; start the seat \
-                         through the host or replace it with `formation --cli-version 2 group \
+                         through the host or replace it with `formation group \
                          start {} --seat {} --replace --generation {}`",
                         provider_name(seat),
                         session.as_str(),
@@ -1055,7 +1049,7 @@ impl Run<'_> {
                             "pending start for seat {} predates replacement-intent tracking \
                              (ambiguous legacy state) and the {} host reported incumbent session \
                              {}; the pending request and incumbent at generation {generation} \
-                             were preserved; run `formation --cli-version 2 group start {} \
+                             were preserved; run `formation group start {} \
                              --seat {} --replace --generation {generation}` to reconcile it as a \
                              replacement (or clear the ambiguous pending request if rejected as \
                              `replacement_not_distinct`, after which plain `group start` can \
@@ -1094,7 +1088,7 @@ impl Run<'_> {
                         reason: "session_conflict".to_owned(),
                         action: format!(
                             "the {} host reported session {}, which already holds another \
-                             seat; rerun `formation --cli-version 2 group start {} --seat {}` once \
+                             seat; rerun `formation group start {} --seat {}` once \
                              the host reports this seat's own session",
                             provider_name(seat),
                             session.as_str(),
@@ -1350,7 +1344,7 @@ fn assignment_changed(id: &GroupId, seat: &ExpandedSeat, detail: &str) -> Reject
         reason: "assignment_changed".to_owned(),
         action: format!(
             "seat {}'s launch assignment changed while the host request was in flight ({detail}); \
-             the host reply was not bound; rerun `formation --cli-version 2 group start {id} \
+             the host reply was not bound; rerun `formation group start {id} \
              --seat {}`",
             seat.name, seat.name
         ),
@@ -1536,7 +1530,7 @@ fn overlay_roster(
             "invalid_seat_assignment",
             format!(
                 "seat {} in group {id} is missing from the roster; inspect it with \
-                 `formation --cli-version 2 roster show {} --group {id}`",
+                 `formation roster show {} --group {id}`",
                 planned.name, planned.name
             ),
         )
@@ -1571,7 +1565,7 @@ fn overlay_roster(
             "invalid_seat_assignment",
             format!(
                 "seat {} in group {id} has invalid roster workspace {workspace:?}; update it \
-                 with `formation --cli-version 2 roster update {} --group {id} --workspace <name>`",
+                 with `formation roster update {} --group {id} --workspace <name>`",
                 planned.name, planned.name
             ),
         )
@@ -1595,7 +1589,7 @@ fn validate_assignment_text(
             "invalid_seat_assignment",
             format!(
                 "seat {seat} in group {id} has invalid roster {field} {value:?}; update it with \
-                 `formation --cli-version 2 roster update {seat} --group {id} --{field} <value>` \
+                 `formation roster update {seat} --group {id} --{field} <value>` \
                  or clear it with `--clear-{field}`"
             ),
         )
@@ -1684,10 +1678,7 @@ fn stale_generation(seat: &str, expected: u64, actual: u64) -> Error {
 
 /// Check a reported identity against the planned seat; no model or provider is substituted.
 fn verify(id: &GroupId, seat: &ExpandedSeat, identity: &Identity) -> Result<SessionId, Rejection> {
-    let retry = format!(
-        "rerun `formation --cli-version 2 group start {id} --seat {}`",
-        seat.name
-    );
+    let retry = format!("rerun `formation group start {id} --seat {}`", seat.name);
     let session = SessionId::try_new(identity.session.clone()).map_err(|_| Rejection {
         reason: "unverified_session".to_owned(),
         action: format!(
@@ -1721,7 +1712,7 @@ fn verify(id: &GroupId, seat: &ExpandedSeat, identity: &Identity) -> Result<Sess
                 action: format!(
                     "seat {} needs {field} {wanted} but the host reported {}; Formation never \
                      substitutes a {field}; make {wanted} available and {retry}, or change the \
-                     seat with `formation --cli-version 2 roster update {} --group {id} --{field} \
+                     seat with `formation roster update {} --group {id} --{field} \
                      <value>` (or `--clear-{field}`) first",
                     seat.name,
                     actual.unwrap_or("none"),
@@ -1749,8 +1740,8 @@ fn refusal(id: &GroupId, seat: &ExpandedSeat, reason: &str, message: &str) -> Re
         reason: reason.to_owned(),
         action: format!(
             "the {} host refused seat {}{wanted}: {reason}{detail}; Formation never substitutes \
-             a model; resolve it and rerun `formation --cli-version 2 group start {id} --seat {}`, \
-             or first change the seat's model or effort with `formation --cli-version 2 roster \
+             a model; resolve it and rerun `formation group start {id} --seat {}`, \
+             or first change the seat's model or effort with `formation roster \
              update {} --group {id}`",
             provider_name(seat),
             seat.name,

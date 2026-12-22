@@ -49,9 +49,9 @@ formation watch remove release --to <seat>
 
 `add` with a name that exists replaces that watch and keeps its remembered fingerprints. `remove` forgets them. A change takes effect at the reader's next pass, at most ten seconds later, and nothing restarts. Adding or replacing a watch for `general` requires the colonel's rank in the applied roster, as the `to` row says; the general's terminal can still remove such a watch with an explicit `--to general`.
 
-### Version 2 groups
+### Groups
 
-The same commands work on a version 2 group, selected by the session's seat or `--group`. The set, the lease and the remembered fingerprints live in the group's records in `formation.sqlite3`, so nothing is shared between groups and no room directory appears. Three rules differ from a room:
+A watch command acts on one group, selected by the session's seat or `--group`. The set, the lease and the remembered fingerprints live in the group's records in `formation.sqlite3`, so nothing is shared between groups. Three rules follow from that:
 
 - **The operator is `general`.** Only the active seat holding the colonel's rank may add a watch for `general` (`no_roster`, `general_via_colonel`), and the check runs again at each delivery. `admiral` is refused with `reserved_seat`.
 - **A reader belongs to one occupant.** When its seat is handed to another session or retired, the reader, standby or wait ends with `unauthorized_session` and delivers nothing more. The new occupant starts its own.

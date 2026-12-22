@@ -10,6 +10,5 @@ Options:
       --generation <GENERATION>  Expected occupant generation from duty show --assigned
       --reason <REASON>          Explanation saved in the duty history
       --json                     Print a JSON document
-      --cli-version <VERSION>    CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
       --group <NAME|PATH>        Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
   -h, --help                     Print help

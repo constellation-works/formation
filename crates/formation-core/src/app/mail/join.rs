@@ -1,69 +1,14 @@
-mod claim;
-
 use formation_store::contract::{GroupSeatState, SeatStart, SeatStartState};
 use formation_store::{GroupId, GroupTx, HomeStore};
-use std::path::Path;
 
-use super::{Error, Outcome, SessionId, Store};
-use claim::Claim;
+use super::{Error, Outcome, SessionId};
 
-/// The session-to-room pointer a join from a provider session records.
-#[derive(Clone, Copy)]
-pub(super) struct Route<'a> {
-    pub(super) sessions_dir: &'a Path,
-    pub(super) room: &'a str,
-}
-
-/// Legacy room join all-or-nothing.
-///
-/// The seat folder comes first, so a refused folder leaves the room untouched. A join from a
-/// session then claims that session's route, and the binding and the pointer share one
-/// transaction: a pointer that cannot be written rolls the binding back, and a binding that
-/// cannot commit puts the previous pointer back.
-pub(super) fn run(
-    store: &Store,
-    session: Option<&SessionId>,
-    name: String,
-    route: Option<Route<'_>>,
-) -> Result<Outcome, Error> {
-    store.require_open()?;
-    let seat_dir = store.seat_dir(&name)?;
-    let mut claimed = match session.zip(route) {
-        Some((session, route)) => Some((Claim::take(route.sessions_dir, session)?, route.room)),
-        None => None,
-    };
-    let bound = store.write(|tx| {
-        let replaced = tx.seats().bind(&name, session)?;
-        if let Some((claim, room)) = &mut claimed {
-            claim.record(room)?;
-        }
-        Ok(replaced)
-    });
-    let replaced_session = match bound {
-        Ok(replaced) => replaced,
-        Err(error) => {
-            return Err(match claimed {
-                Some((claim, _)) => claim.abandon(error),
-                None => error,
-            });
-        }
-    };
-    if let Some((claim, _)) = claimed {
-        claim.keep();
-    }
-    Ok(Outcome::Joined {
-        seat: name,
-        replaced_session,
-        seat_dir,
-    })
-}
-
-/// V2 database-only join in `formation.sqlite3`.
+/// Join a seat in `formation.sqlite3`.
 ///
 /// Atomically binds the seat, occupant generation, indexed host session route and seat history
 /// inside one SQLite write transaction. An absent group is refused: only `group add` opens one,
 /// with its plan and pinned duties. Creates no per-seat folder, session pointer file or lock file.
-pub(super) fn run_home(
+pub(super) fn run(
     home: &HomeStore,
     group: &GroupId,
     session: Option<&SessionId>,
@@ -76,7 +21,7 @@ pub(super) fn run_home(
         guard_host_start(&scoped, &name, session)?;
         scoped.seats().bind_at(&name, session, now)
     })?;
-    Ok(Outcome::JoinedGroup {
+    Ok(Outcome::Joined {
         group: group.as_str().to_owned(),
         seat: name,
         generation: bound.seat.generation,
@@ -105,7 +50,7 @@ fn guard_host_start(
             "start_pending",
             format!(
                 "a host start is pending for seat {name}; Formation binds the session the host \
-                 verifies. Reconcile it with `formation --cli-version 2 group start {group} \
+                 verifies. Reconcile it with `formation group start {group} \
                  --seat {name}`"
             ),
         )),
@@ -128,7 +73,7 @@ fn guard_host_start(
                 "seat_occupied",
                 format!(
                     "seat {name} {status} a verified session; hand it off with \
-                     `formation --cli-version 2 group start {group} --seat {name} --replace \
+                     `formation group start {group} --seat {name} --replace \
                      --generation {generation}`"
                 ),
             ))
@@ -145,6 +90,3 @@ fn holds_verified(start: &SeatStart, current: Option<&GroupSeatState>) -> bool {
             && start.generation == Some(seat.generation)
     })
 }
-
-#[cfg(test)]
-mod tests;

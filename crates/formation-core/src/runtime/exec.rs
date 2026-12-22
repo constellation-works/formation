@@ -4,7 +4,7 @@ use cw_base::Error;
 
 use super::Ctx;
 use super::audit::{AuditAction, AuditGuard};
-use crate::composition::{Caller, HookContext, JoinContext, TargetContext};
+use crate::composition::{Caller, TargetContext};
 use crate::{Env, composition};
 
 /// Group/room target access required by an app command.
@@ -18,8 +18,6 @@ pub(crate) enum RoomAccess<'a> {
     Join(&'a str),
     /// An existing group/room whose caller must be resolved (or the terminal admiral).
     Member,
-    /// An existing group/room whose caller is optional and not treated as admiral.
-    OptionalSeat,
     /// An existing group/room whose caller is optional and may be the terminal admiral.
     OptionalMember,
     Hook(&'a str),
@@ -65,20 +63,13 @@ pub(crate) fn exec<A: App, R>(
     let mut home_hook = None;
     let resolved = match A::room_access(&cmd) {
         RoomAccess::None => Ok(()),
-        RoomAccess::Join(seat) => composition::compose_join(env, seat).map(|joined| match joined {
-            JoinContext::Legacy(context) => mail = Some(context),
-            JoinContext::Home(context) => home_join = Some(context),
-        }),
+        RoomAccess::Join(seat) => {
+            composition::compose_join(env, seat).map(|joined| home_join = Some(joined))
+        }
         RoomAccess::Member => composition::compose_existing(env, true).map(|target| match target {
             TargetContext::Legacy(context) => mail = Some(context),
             TargetContext::Home(context) => home_group = Some(context),
         }),
-        RoomAccess::OptionalSeat => {
-            composition::compose_optional_seat(env).map(|target| match target {
-                TargetContext::Legacy(context) => mail = Some(context),
-                TargetContext::Home(context) => home_group = Some(context),
-            })
-        }
         RoomAccess::OptionalMember => {
             composition::compose_optional_member(env).map(|target| match target {
                 TargetContext::Legacy(context) => mail = Some(context),
@@ -86,11 +77,7 @@ pub(crate) fn exec<A: App, R>(
             })
         }
         RoomAccess::Hook(session) => {
-            composition::compose_hook(env, session).map(|hook| match hook {
-                Some(HookContext::Legacy(context)) => mail = Some(context),
-                Some(HookContext::Home(context)) => home_hook = Some(context),
-                None => {}
-            })
+            composition::compose_hook(env, session).map(|hook| home_hook = hook)
         }
     };
     if let Err(error) = resolved {
@@ -105,34 +92,22 @@ pub(crate) fn exec<A: App, R>(
         actor: env.actor.as_deref(),
         cwd: env.cwd.as_deref(),
         clock: time::OffsetDateTime::now_utc,
-        audit_write: std::cell::Cell::new(true),
     };
-    let mut guard = if let Some(mail) = ctx.mail.as_ref() {
-        let action = if matches!(mail.caller, Caller::Admiral) {
-            A::admiral_audit(&cmd)
-        } else {
-            A::audit(&cmd)
-        };
-        action.map(|action| AuditGuard::new(&mail.store, action, &ctx))
-    } else if let Some(group) = ctx.home_group.as_ref() {
+    let mut guard = if let Some(group) = ctx.home_group.as_ref() {
         let action = if matches!(group.caller, Caller::Admiral) {
             A::admiral_audit(&cmd)
         } else {
             A::audit(&cmd)
         };
-        action.map(|action| AuditGuard::new_home(&group.home, &group.group, action, &ctx))
+        action.map(|action| AuditGuard::new(&group.home, &group.group, action, &ctx))
     } else if let Some(joined) = ctx.home_join.as_ref() {
-        A::audit(&cmd).map(|action| AuditGuard::new_home(&joined.home, &joined.group, action, &ctx))
+        A::audit(&cmd).map(|action| AuditGuard::new(&joined.home, &joined.group, action, &ctx))
     } else {
         None
     };
     let result = A::run(&ctx, cmd);
     if let Some(guard) = &mut guard {
-        if ctx.audit_write.get() {
-            guard.record(result.as_ref().map(A::target).map_err(Error::code));
-        } else {
-            guard.cancel();
-        }
+        guard.record(result.as_ref().map(A::target).map_err(Error::code));
     }
     finish(result)
 }

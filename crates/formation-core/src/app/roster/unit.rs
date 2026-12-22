@@ -30,14 +30,11 @@ use super::plan::{self, ExpandedPlan, ExpandedPrivate, ExpandedUnit};
 use super::seat::guard_start_in_flight;
 use super::staffing::DutyPin;
 use crate::app::duty;
-use crate::composition::{self, HomeGroupWording};
+use crate::composition;
 use crate::runtime::Ctx;
 
-/// How the v2 unit commands word a group target refusal.
-const HOME_GROUP: HomeGroupWording = HomeGroupWording {
-    commands: "v2 unit commands",
-    legacy_guidance: "it stays on its existing v1 writer until it closes",
-};
+/// How these commands name themselves when they refuse a group target.
+const HOME_GROUP: &str = "unit commands";
 
 // Marks a comma kept inside a coordinated list; no pickup word can equal it.
 const LIST_COMMA: &str = ",";
@@ -379,7 +376,7 @@ pub(super) fn retire(ctx: &Ctx<'_>, request: RetireUnitRequest) -> Result<UnitRe
     validate_unit_id(&request.id)?;
     validate_optional_text(request.reason.as_deref(), "reason")?;
 
-    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?;
     let now = (ctx.clock)();
     let at = now.unix_timestamp();
@@ -1323,7 +1320,7 @@ fn add_platoon(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, E
     }
     let scopes = normalize_scopes(&request.scopes)?;
 
-    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?;
     let now = (ctx.clock)();
     let at = now.unix_timestamp();
@@ -1762,7 +1759,7 @@ fn add_squad(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, Err
         validate_optional_text(helper.effort.as_deref(), "effort")?;
     }
 
-    let (store, group_id) = composition::resolve_home_group(ctx.env, &HOME_GROUP)?;
+    let (store, group_id) = composition::resolve_home_group(ctx.env, HOME_GROUP)?;
     let session = composition::known_session(ctx.env)?;
     let now = (ctx.clock)();
     let at = now.unix_timestamp();
@@ -2449,7 +2446,7 @@ fn resolve_platoon_parent<'a>(
                     "group_unstaffed",
                     format!(
                         "group `{group_id}` has no active battalion; open the group with \
-                         `formation --cli-version 2 group add` first"
+                         `formation group add` first"
                     ),
                 )
                 .into()
@@ -3778,9 +3775,7 @@ fn is_empty_helper_pickup(text: &str) -> bool {
 }
 
 fn start_action(group: &GroupId, seat: &str, provider: &str) -> String {
-    format!(
-        "join in a {provider} session: formation --cli-version 2 mail join {seat} --group {group}"
-    )
+    format!("join in a {provider} session: formation mail join {seat} --group {group}")
 }
 
 #[expect(

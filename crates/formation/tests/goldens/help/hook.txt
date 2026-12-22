@@ -3,12 +3,11 @@ Hand unread mail to a Claude Code, Codex or Antigravity session
 Usage: formation hook [OPTIONS] --provider <PROVIDER> --event <EVENT>
 
 Options:
-      --provider <PROVIDER>    Host that supplies the hook input [possible values: claude, codex, antigravity]
-      --event <EVENT>          Lifecycle event that invoked this command [possible values: user-prompt, stop]
-      --hold <SECONDS>         Seconds a Stop hook may wait for mail (nonnegative) [default: 0]
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --provider <PROVIDER>  Host that supplies the hook input [possible values: claude, codex, antigravity]
+      --event <EVENT>        Lifecycle event that invoked this command [possible values: user-prompt, stop]
+      --hold <SECONDS>       Seconds a Stop hook may wait for mail (nonnegative) [default: 0]
+      --group <NAME|PATH>    Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                 Print help
 
 Reads the host's JSON from stdin (maximum 1 MiB). A Claude Stop delivery exits 2 with the mail on stderr. Errors exit 1.
 

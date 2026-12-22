@@ -7,13 +7,12 @@ use std::process::ExitCode;
 
 use crate::output;
 
-/// List active room grants, what one seat settles now, or who settles each class.
+/// List active group grants, what one seat settles now, or who settles each class.
 #[derive(Args)]
 #[command(after_help = "\
-Without a view option, lists every active grant and withhold recorded in the room.
-With `--seat` alone, lists what that seat settles now and where each line came from. A room's
-only chief settles in `all`; with several chiefs, a chief's lines name each workspace staffed
-beneath it instead, its reach, and it settles nothing outside it.
+Without a view option, lists every active grant and withhold recorded in the group.
+With `--seat` alone, lists what that seat settles now and where each line came from. The
+colonel settles in `all`.
 With `--by` or a filter (`--class`, `--workspace`, `--rank`, `--origin`), lists what each seat
 in the applied roster settles or has withheld, grouped by the `--by` axis (default `class`).
 A line's WORKSPACE is the workspace its grant was entered for, so a grant for `all` reads `all`;
@@ -26,7 +25,7 @@ unless another filter narrows the view.
 
 Examples:
   formation grant list
-  formation grant list --seat chief --json
+  formation grant list --seat 0-colonel --json
   formation grant list --class land
   formation grant list --by class
   formation grant list --by workspace --origin room
@@ -53,9 +52,6 @@ pub(super) struct List {
     /// Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json).
     #[arg(long)]
     pub(super) json: bool,
-    /// Room name or directory path.
-    #[arg(value_name = "ROOM", conflicts_with = "room")]
-    pub(super) room_pos: Option<String>,
 }
 
 /// The axis a grouped view follows.
@@ -110,7 +106,7 @@ pub(super) fn run(env: &Env, args: List) -> ExitCode {
         origin: args.origin.map(GrantOrigin::from),
     };
     grant::exec(env, grant::Command::List { query }, |result| match result {
-        Ok(grant::Outcome::RoomList(grants)) => output::grant_room_list(&grants, mode),
+        Ok(grant::Outcome::RoomList(grants)) => output::grant_group_list(&grants, mode),
         Ok(grant::Outcome::SeatList(effective)) => output::grant_seat_list(&effective, mode),
         Ok(grant::Outcome::AuthorityList(list)) => output::grant_authority_list(&list, mode),
         Ok(out) => output::grant_write(&out, mode),

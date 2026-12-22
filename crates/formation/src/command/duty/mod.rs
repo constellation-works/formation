@@ -6,7 +6,7 @@ use formation_core::app::duty::{self, Command};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use crate::command::common::contract::{self, GlobalOptions, TargetInput};
+use crate::command::common::contract::{self, GlobalOptions};
 use crate::output;
 
 #[derive(Args)]
@@ -164,19 +164,7 @@ pub(crate) fn run(env: &Env, global: &GlobalOptions, args: Duty) -> ExitCode {
     };
     let mode = output::resolve_mode(json);
     if matches!(command, Command::Assigned(_) | Command::Record(_)) {
-        let target = match contract::resolve_target(
-            env,
-            global,
-            TargetInput {
-                room_flag: None,
-                room_pos: None,
-                require_explicit: false,
-                command_name: verb,
-                legacy_mail_conflict: false,
-                uses_env_default: true,
-                mode,
-            },
-        ) {
+        let target = match contract::resolve_target(env, global, mode) {
             Ok(target) => target,
             Err(code) => return code,
         };

@@ -16,8 +16,8 @@ Your first message was `formation seat <seat> <group>`.
 1. Take the seat, then check that it is yours:
 
    ```sh
-   formation --cli-version 2 mail join <seat> --group <group>
-   formation --cli-version 2 roster show <seat> --group <group>
+   formation mail join <seat> --group <group>
+   formation roster show <seat> --group <group>
    ```
 
    If a host adapter already bound you, the join changes nothing. `seat_occupied` means another session holds the seat: stop and tell your superior. Never take another name.
@@ -25,8 +25,8 @@ Your first message was `formation seat <seat> <group>`.
 3. Read what binds you:
 
    ```sh
-   formation --cli-version 2 duty show <seat> --assigned --group <group>
-   formation --cli-version 2 rule list --seat <seat> --group <group>
+   formation duty show <seat> --assigned --group <group>
+   formation rule list --seat <seat> --group <group>
    ```
 
    Then read the house file, if the checkout's instruction file names one.
@@ -81,6 +81,6 @@ When your superior says to stop:
 
 1. Finish or hand back your work. Push it, and write the next step on the task.
 2. Stop your watch readers and timers.
-3. Report your closing duty. The starting one takes the same form with `--phase starting`: `formation --cli-version 2 duty report <seat> --generation <n> --phase closing --evidence-file <path> --reason "<result>" --group <group>`. `roster show --json` gives the generation.
+3. Report your closing duty. The starting one takes the same form with `--phase starting`: `formation duty report <seat> --generation <n> --phase closing --evidence-file <path> --reason "<result>" --group <group>`. `roster show --json` gives the generation.
 4. Write your record's execution summary and move it to review.
 5. Mail your superior, and take no new work.

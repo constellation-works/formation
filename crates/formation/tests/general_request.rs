@@ -1,0 +1,739 @@
+//! General integration tests.
+#![cfg(unix)]
+#![allow(clippy::unwrap_used, reason = "fixture failures should panic")]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures run the built binary"
+)]
+
+#[allow(dead_code, reason = "this crate needs only the terminal helper")]
+mod support;
+
+use serde_json::{Value, json};
+
+use support::bare_group;
+use support::general::{
+    COLONEL, Home, LIEUTENANT, OPEN_REQUEST, code, json_of, refused, terminal_refused,
+};
+
+#[test]
+fn a_passed_request_lands_in_the_generals_mailbox_and_terminal_settlement_clears_both() {
+    let home = Home::new();
+    home.apply_roster("trial");
+
+    // Plain colonel mail stays unacknowledged when a passed request is settled.
+    home.ok(
+        COLONEL,
+        &[
+            "send",
+            "general",
+            "--id",
+            "plain-1",
+            "--body",
+            "Shift update.",
+        ],
+    );
+
+    let opened = home.request_ok(LIEUTENANT, OPEN_REQUEST);
+    let id = opened["id"].as_str().unwrap();
+    assert_eq!(opened["holder"], "colonel");
+
+    let passed = home.request_ok(COLONEL, &["pass", id, "--recommend", "a"]);
+    assert_eq!(passed["holder"], "general");
+    assert_eq!(passed["holder_kind"], "general");
+
+    let inbox = json_of(&home.terminal(None, &["inbox"]));
+    let messages = inbox["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    let req_mail: Vec<_> = messages
+        .iter()
+        .filter(|message| message["body"].as_str().unwrap().contains(id))
+        .collect();
+    assert_eq!(req_mail.len(), 1, "{messages:?}");
+    assert_eq!(req_mail[0]["sender"], "colonel");
+
+    let waiting = json_of(&home.terminal_cmd(
+        None,
+        &[
+            "request",
+            "--group",
+            "trial",
+            "--json",
+            "list",
+            "--waiting",
+            "general",
+        ],
+    ));
+    let waiting_rows = waiting.as_array().unwrap();
+    assert_eq!(waiting_rows.len(), 1);
+    assert_eq!(waiting_rows[0]["id"], id);
+
+    // Advising an general-held request from a non-colonel seat succeeds without mailing general.
+    home.request_ok(
+        LIEUTENANT,
+        &["advise", id, "--recommend", "b", "--note", "Extra context"],
+    );
+    assert_eq!(
+        json_of(&home.terminal(None, &["inbox"]))["messages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // Settling from the terminal needs no grant and no `--source`.
+    let settled = json_of(&home.terminal_cmd(
+        None,
+        &[
+            "request", "--group", "trial", "--json", "settle", id, "--option", "a",
+        ],
+    ));
+    assert_eq!(settled["state"], "settled");
+    assert_eq!(settled["settlement"]["seat"], "general");
+    assert_eq!(settled["settlement"]["option"], "a");
+    assert_eq!(settled["settlement"]["grant_id"], Value::Null);
+    assert_eq!(settled["settlement"]["terminal"], true);
+    assert!(settled["settlement"].get("source").is_none());
+    assert!(settled["settlement"].get("entered_by").is_none());
+
+    let shown_json =
+        json_of(&home.terminal_cmd(None, &["request", "--group", "trial", "--json", "show", id]));
+    assert_eq!(shown_json["settlement"]["seat"], "general");
+    assert_eq!(shown_json["settlement"]["terminal"], true);
+
+    let shown_text = home.terminal_cmd(None, &["request", "--group", "trial", "show", id]);
+    assert!(shown_text.status.success(), "{}", shown_text.stderr);
+    assert!(
+        shown_text
+            .stdout
+            .contains("settled   a, by general (from a terminal) at "),
+        "{}",
+        shown_text.stdout
+    );
+    assert!(
+        shown_text.stdout.contains("(grant general)"),
+        "{}",
+        shown_text.stdout
+    );
+
+    // The request's envelope is gone from the general's inbox; plain mail stays.
+    let inbox_after = json_of(&home.terminal(None, &["inbox"]));
+    let after_messages = inbox_after["messages"].as_array().unwrap();
+    assert_eq!(after_messages.len(), 1, "{after_messages:?}");
+    assert_eq!(after_messages[0]["id"], "plain-1");
+
+    let log = json_of(&home.terminal(None, &["log"]));
+    let messages = log["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 5);
+    assert!(
+        messages[..4]
+            .iter()
+            .all(|message| message["request_id"] == id)
+    );
+    assert_eq!(messages[4]["request_id"], Value::Null);
+    let threads = json_of(&home.terminal(None, &["log", "--threads"]));
+    assert_eq!(threads["total"], 2);
+    assert_eq!(threads["threads"][0]["count"], 4);
+    assert_eq!(threads["threads"][1]["count"], 1);
+
+    let waiting_after = json_of(&home.terminal_cmd(
+        None,
+        &[
+            "request",
+            "--group",
+            "trial",
+            "--json",
+            "list",
+            "--waiting",
+            "general",
+        ],
+    ));
+    assert_eq!(waiting_after, json!([]));
+
+    // The asker (and bound lieutenant) and the colonel each receive one terminal-marked
+    // envelope from the general.
+    for seat in [LIEUTENANT, COLONEL] {
+        let inbox = home.ok(seat, &["inbox"]);
+        let notices: Vec<_> = inbox["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|message| {
+                message["sender"] == "general" && message["body"].as_str().unwrap().contains(id)
+            })
+            .collect();
+        assert_eq!(notices.len(), 1, "{seat}: {inbox}");
+        assert_eq!(notices[0]["request_id"], id);
+        assert_eq!(notices[0]["terminal"], true);
+    }
+
+    let settle_event = home
+        .audit()
+        .into_iter()
+        .rev()
+        .find(|event| event["command"] == "request settle")
+        .unwrap();
+    assert_eq!(settle_event["caller"], "general");
+    assert_eq!(settle_event["terminal"], true);
+    assert_eq!(settle_event["target"], id);
+}
+
+#[test]
+fn request_and_grant_terminal_commands_use_the_only_active_group() {
+    let home = Home::new();
+    home.apply_roster("trial");
+
+    let opened = home.request_ok(LIEUTENANT, OPEN_REQUEST);
+    let id = opened["id"].as_str().unwrap();
+    home.request_ok(COLONEL, &["pass", id]);
+
+    let waiting = home.terminal_cmd(None, &["request", "--json", "list", "--waiting", "general"]);
+    assert!(waiting.status.success(), "{}", waiting.stderr);
+    let requests: Value = serde_json::from_str(&waiting.stdout).unwrap();
+    assert_eq!(requests.as_array().unwrap().len(), 1, "{requests}");
+    assert_eq!(requests[0]["id"], id);
+
+    let grant = home.terminal_cmd(
+        None,
+        &[
+            "grant",
+            "add",
+            "--to",
+            "colonel",
+            "--class",
+            "direction",
+            "--workspace",
+            "all",
+            "--json",
+        ],
+    );
+    assert!(grant.status.success(), "{}", grant.stderr);
+    let grant: Value = serde_json::from_str(&grant.stdout).unwrap();
+    assert_eq!(grant["source"], "general");
+}
+
+#[test]
+fn a_non_colonel_request_without_a_parent_is_refused_and_retries_once_a_parent_is_set() {
+    let home = Home::new();
+    let worker = home.piped(
+        Some("worker-session"),
+        &["join", "worker", "--group", "trial"],
+    );
+    assert!(worker.status.success(), "{worker:?}");
+    let roster = |worker: Value| {
+        json!({
+            "version": 2,
+            "seats": [
+                {"name": "colonel", "role": "colonel", "host": "claude-desktop"},
+                {"name": "lieutenant", "role": "lieutenant", "host": "claude-desktop",
+                 "workspace": "app", "reports_to": "colonel"},
+                worker
+            ],
+            "routes": []
+        })
+    };
+    home.apply_roster_value(
+        "trial",
+        &roster(json!({"name": "worker", "role": "sergeant", "host": "headless"})),
+    );
+
+    let out = home
+        .command(Some("worker-session"))
+        .args(["request", "--group", "trial", "--json"])
+        .args(OPEN_REQUEST)
+        .output()
+        .unwrap();
+    refused(&out, "request_parent_required");
+    let message = String::from_utf8_lossy(&out.stderr);
+    assert!(message.contains("reports_to"), "{message}");
+    assert_eq!(home.request_ok(COLONEL, &["list"]), json!([]));
+    assert_eq!(
+        json_of(&home.terminal(None, &["inbox"]))["messages"],
+        json!([])
+    );
+    assert_eq!(home.ok(LIEUTENANT, &["inbox"])["messages"], json!([]));
+
+    // A parentless worker with its own authority can still open and settle in one step.
+    // `--settle` is not routed, so it is not refused for want of a parent.
+    let settled = home
+        .command(Some("worker-session"))
+        .args(["request", "--group", "trial", "--json"])
+        .args(OPEN_REQUEST)
+        .args(["--settle", "a"])
+        .output()
+        .unwrap();
+    assert_ne!(
+        code(&settled.stderr),
+        "request_parent_required",
+        "{settled:?}"
+    );
+
+    home.apply_roster_value(
+        "trial",
+        &roster(json!({
+            "name": "worker", "role": "sergeant", "host": "headless", "reports_to": "lieutenant"
+        })),
+    );
+    let opened = home.request_ok("worker-session", OPEN_REQUEST);
+    assert_eq!(opened["state"], "open");
+    assert_eq!(opened["holder"], "lieutenant");
+    let inbox = home.ok(LIEUTENANT, &["inbox"]);
+    assert_eq!(inbox["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        json_of(&home.terminal(None, &["inbox"]))["messages"],
+        json!([])
+    );
+}
+
+#[test]
+fn terminal_settlement_refuses_chat_only_general_source_flags() {
+    let home = Home::new();
+    home.apply_roster("trial");
+
+    let opened = home.request_ok(LIEUTENANT, OPEN_REQUEST);
+    let id = opened["id"].as_str().unwrap();
+    home.request_ok(COLONEL, &["pass", id]);
+
+    terminal_refused(
+        &home.terminal_cmd(
+            None,
+            &[
+                "request",
+                "--group",
+                "trial",
+                "--json",
+                "settle",
+                id,
+                "--option",
+                "a",
+                "--general",
+                "--source",
+                "colonel chat 12:00",
+            ],
+        ),
+        "source_from_terminal",
+    );
+
+    let still_open = home.request_ok(COLONEL, &["show", id]);
+    assert_eq!(still_open["state"], "open");
+    assert_eq!(still_open["holder"], "general");
+    let inbox = json_of(&home.terminal(None, &["inbox"]));
+    assert_eq!(inbox["messages"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn chat_settlement_from_a_joined_seat_keeps_source_and_clears_the_generals_inbox() {
+    let home = Home::new();
+    home.apply_roster("trial");
+
+    let opened = home.request_ok(LIEUTENANT, OPEN_REQUEST);
+    let id = opened["id"].as_str().unwrap();
+    home.request_ok(COLONEL, &["pass", id]);
+    assert_eq!(
+        json_of(&home.terminal(None, &["inbox"]))["messages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let settled = home.request_ok(
+        COLONEL,
+        &[
+            "settle",
+            id,
+            "--option",
+            "b",
+            "--general",
+            "--source",
+            "colonel chat 14:00",
+        ],
+    );
+    assert_eq!(settled["settlement"]["seat"], "general");
+    assert_eq!(settled["settlement"]["source"], "colonel chat 14:00");
+    assert_eq!(settled["settlement"]["entered_by"], "colonel");
+    assert!(settled["settlement"].get("terminal").is_none());
+
+    let shown = home.terminal_cmd(None, &["request", "--group", "trial", "show", id]);
+    assert!(shown.status.success(), "{}", shown.stderr);
+    assert!(shown.stdout.contains("source    colonel chat 14:00"));
+    assert!(shown.stdout.contains("entered   colonel"));
+    assert!(!shown.stdout.contains("from a terminal"));
+
+    // Settling through chat also clears the general's inbox envelope and waiting queue.
+    assert_eq!(
+        json_of(&home.terminal(None, &["inbox"]))["messages"],
+        json!([])
+    );
+    assert_eq!(
+        home.request_ok(COLONEL, &["list", "--waiting", "general"]),
+        json!([])
+    );
+
+    let lieutenant_inbox = home.ok(LIEUTENANT, &["inbox"]);
+    let notice = &lieutenant_inbox["messages"][0];
+    assert_eq!(notice["sender"], "general");
+    assert!(notice.get("terminal").is_none());
+}
+
+#[test]
+fn terminal_reopen_overturns_a_seats_settlement_and_mails_both_seats() {
+    let home = Home::new();
+    home.apply_roster("trial");
+
+    // The reopen mail's next receipt would be 4, so this prior general delivery
+    // forces the collision-safe allocator to choose a later ID.
+    json_of(&home.terminal(
+        None,
+        &[
+            "send",
+            "lieutenant",
+            "--id",
+            "request-4",
+            "--body",
+            "Existing request ID.",
+        ],
+    ));
+
+    // Grant design to colonel from the terminal, then let colonel settle lieutenant's request.
+    json_of(&home.terminal_cmd(
+        None,
+        &[
+            "grant",
+            "add",
+            "--group",
+            "trial",
+            "--to",
+            "colonel",
+            "--class",
+            "design",
+            "--workspace",
+            "all",
+            "--json",
+        ],
+    ));
+    let opened = home.request_ok(LIEUTENANT, OPEN_REQUEST);
+    let id = opened["id"].as_str().unwrap();
+    home.request_ok(COLONEL, &["settle", id, "--option", "a"]);
+
+    let reopened = json_of(&home.terminal_cmd(
+        None,
+        &["request", "--group", "trial", "--json", "reopen", id],
+    ));
+    assert_eq!(reopened["state"], "open");
+    assert_eq!(reopened["holder"], "general");
+    assert_eq!(reopened["overturned"][0]["seat"], "colonel");
+    assert_eq!(reopened["overturned"][0]["option"], "a");
+
+    let waiting = json_of(&home.terminal_cmd(
+        None,
+        &[
+            "request",
+            "--group",
+            "trial",
+            "--json",
+            "list",
+            "--waiting",
+            "general",
+        ],
+    ));
+    assert_eq!(waiting.as_array().unwrap().len(), 1, "{waiting}");
+    assert_eq!(waiting[0]["id"], id);
+
+    let inbox = json_of(&home.terminal(None, &["inbox"]));
+    let request_mail: Vec<_> = inbox["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["request_id"] == id)
+        .collect();
+    assert_eq!(request_mail.len(), 1, "{inbox}");
+    assert_eq!(request_mail[0]["sender"], "general");
+    assert_eq!(request_mail[0]["terminal"], true);
+    assert_ne!(request_mail[0]["id"], "request-4");
+
+    for seat_session in [LIEUTENANT, COLONEL] {
+        let inbox = home.ok(seat_session, &["inbox"]);
+        let reopened_mail: Vec<_> = inbox["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|message| {
+                message["sender"] == "general"
+                    && message["body"].as_str().unwrap().contains("reopened")
+                    && message["body"].as_str().unwrap().contains(id)
+            })
+            .collect();
+        assert_eq!(reopened_mail.len(), 1, "{seat_session}: {inbox}");
+        assert_eq!(reopened_mail[0]["terminal"], true);
+    }
+
+    let settled_again = json_of(&home.terminal_cmd(
+        None,
+        &[
+            "request", "--group", "trial", "--json", "settle", id, "--option", "b",
+        ],
+    ));
+    assert_eq!(settled_again["state"], "settled");
+    assert_eq!(
+        json_of(&home.terminal(None, &["inbox"]))["messages"],
+        json!([])
+    );
+    let waiting_after = json_of(&home.terminal_cmd(
+        None,
+        &[
+            "request",
+            "--group",
+            "trial",
+            "--json",
+            "list",
+            "--waiting",
+            "general",
+        ],
+    ));
+    assert_eq!(waiting_after, json!([]));
+
+    let reopen_event = home
+        .audit()
+        .into_iter()
+        .rev()
+        .find(|event| event["command"] == "request reopen")
+        .unwrap();
+    assert_eq!(reopen_event["caller"], "general");
+    assert_eq!(reopen_event["terminal"], true);
+    assert_eq!(reopen_event["target"], id);
+}
+
+#[test]
+fn joined_seat_reopen_returns_the_request_to_the_general_inbox() {
+    let home = Home::new();
+    home.apply_roster("trial");
+
+    let opened = home.request_ok(LIEUTENANT, OPEN_REQUEST);
+    let id = opened["id"].as_str().unwrap();
+    let settled = home.request_ok(
+        COLONEL,
+        &[
+            "settle",
+            id,
+            "--option",
+            "a",
+            "--general",
+            "--source",
+            "colonel chat",
+        ],
+    );
+    assert_eq!(settled["settlement"]["source"], "colonel chat");
+
+    let reopened = home.request_ok(COLONEL, &["reopen", id, "--general"]);
+    assert_eq!(reopened["state"], "open");
+    assert_eq!(reopened["holder"], "general");
+    assert_eq!(reopened["overturned"].as_array().unwrap().len(), 1);
+    assert_eq!(reopened["overturned"][0]["source"], "colonel chat");
+    assert_eq!(reopened["overturned"][0]["entered_by"], "colonel");
+
+    let inbox = json_of(&home.terminal(None, &["inbox"]));
+    let request_mail: Vec<_> = inbox["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["request_id"] == id)
+        .collect();
+    assert_eq!(request_mail.len(), 1, "{inbox}");
+    assert_eq!(request_mail[0]["sender"], "general");
+    assert!(request_mail[0].get("terminal").is_none());
+
+    let waiting = home.request_ok(COLONEL, &["list", "--waiting", "general"]);
+    assert_eq!(waiting.as_array().unwrap().len(), 1, "{waiting}");
+    assert_eq!(waiting[0]["id"], id);
+
+    let asker_inbox = home.ok(LIEUTENANT, &["inbox"]);
+    let reopened_mail: Vec<_> = asker_inbox["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| {
+            message["sender"] == "general"
+                && message["body"].as_str().unwrap().contains("reopened")
+                && message["body"].as_str().unwrap().contains(id)
+        })
+        .collect();
+    assert_eq!(reopened_mail.len(), 1, "{asker_inbox}");
+    assert!(reopened_mail[0].get("terminal").is_none());
+
+    let settled_again = json_of(&home.terminal_cmd(
+        None,
+        &[
+            "request", "--group", "trial", "--json", "settle", id, "--option", "b",
+        ],
+    ));
+    assert_eq!(settled_again["state"], "settled");
+    assert_eq!(
+        json_of(&home.terminal(None, &["inbox"]))["messages"],
+        json!([])
+    );
+    assert_eq!(
+        home.request_ok(COLONEL, &["list", "--waiting", "general"]),
+        json!([])
+    );
+}
+
+#[test]
+fn the_general_settles_reopens_and_clears_general_mailbox() {
+    use cw_testkit::TempRoot;
+    use formation_store::{GroupId, HomeStore, RosterSeat};
+
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.path().join("formation-home");
+    let group = "g-op";
+
+    let cmd_base = |session: Option<&str>| {
+        let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+        cmd.env("FORMATION_HOME", &home)
+            .env_remove("FORMATION_GROUP")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("CODEX_THREAD_ID")
+            .env_remove("ANTIGRAVITY_CONVERSATION_ID");
+        if let Some(session) = session {
+            cmd.env("CODEX_THREAD_ID", session);
+        }
+        cmd
+    };
+
+    let seats = [
+        RosterSeat {
+            name: "0-colonel".to_owned(),
+            role: "colonel".to_owned(),
+            workspace: None,
+            workspaces: Vec::new(),
+            reports_to: Some("general".to_owned()),
+            model: None,
+            effort: None,
+            record: None,
+        },
+        RosterSeat {
+            name: "orbit-lt".to_owned(),
+            role: "lieutenant".to_owned(),
+            workspace: Some("orbit".to_owned()),
+            workspaces: Vec::new(),
+            reports_to: Some("0-colonel".to_owned()),
+            model: None,
+            effort: None,
+            record: None,
+        },
+    ];
+    let run_bounded = |cmd: &mut std::process::Command| {
+        support::SpawnedChild::spawn(cmd).wait_within(std::time::Duration::from_secs(30))
+    };
+
+    bare_group::open(&home, group);
+    for entry in &seats {
+        let mut cmd = cmd_base(Some(&format!("sess-{}", entry.name)));
+        cmd.args(["mail", "join", &entry.name, "--group", group]);
+        let out = run_bounded(&mut cmd);
+        assert!(out.status.success(), "{out:?}");
+    }
+    let gid = GroupId::try_new(group).unwrap();
+    HomeStore::open(&home)
+        .unwrap()
+        .write_group(&gid, |tx| {
+            tx.roster()
+                .apply_seats(&seats, 1, Some("0-colonel"), Some(2))
+        })
+        .unwrap();
+
+    // Lieutenant opens a request; colonel passes it to `general`.
+    let opened: Value = {
+        let mut cmd = cmd_base(Some("sess-orbit-lt"));
+        cmd.args(["request", "--group", group, "--json"])
+            .args(OPEN_REQUEST);
+        let out = run_bounded(&mut cmd);
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let id = opened["id"].as_str().unwrap().to_owned();
+    let passed: Value = {
+        let mut cmd = cmd_base(Some("sess-0-colonel"));
+        cmd.args([
+            "request",
+            "--group",
+            group,
+            "--json",
+            "pass",
+            &id,
+            "--recommend",
+            "a",
+        ]);
+        let out = run_bounded(&mut cmd);
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    assert_eq!(passed["holder"], "general");
+    assert_eq!(passed["holder_kind"], "general");
+
+    // Waiting list and general inbox both show the escalated request.
+    let waiting = json_of(&support::on_terminal({
+        let mut cmd = cmd_base(None);
+        cmd.args([
+            "request",
+            "--group",
+            group,
+            "--json",
+            "list",
+            "--waiting",
+            "general",
+        ]);
+        cmd
+    }));
+    assert_eq!(waiting.as_array().unwrap().len(), 1);
+    assert_eq!(waiting[0]["id"], id);
+
+    let inbox_before = json_of(&support::on_terminal({
+        let mut cmd = cmd_base(None);
+        cmd.args(["mail", "inbox", "--group", group, "--json"]);
+        cmd
+    }));
+    assert_eq!(inbox_before["messages"].as_array().unwrap().len(), 1);
+
+    // Colonel records an operator decision using `--general` alias, clearing general's inbox.
+    let settled: Value = {
+        let mut cmd = cmd_base(Some("sess-0-colonel"));
+        cmd.args([
+            "request",
+            "--group",
+            group,
+            "--json",
+            "settle",
+            &id,
+            "--option",
+            "a",
+            "--general",
+            "--source",
+            "operator chat",
+        ]);
+        let out = run_bounded(&mut cmd);
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    assert_eq!(settled["state"], "settled");
+    assert_eq!(settled["settlement"]["seat"], "general");
+    assert_eq!(settled["settlement"]["entered_by"], "0-colonel");
+    assert_eq!(settled["settlement"]["source"], "operator chat");
+
+    let inbox_after_settle = json_of(&support::on_terminal({
+        let mut cmd = cmd_base(None);
+        cmd.args(["mail", "inbox", "--group", group, "--json"]);
+        cmd
+    }));
+    assert_eq!(inbox_after_settle["messages"], json!([]));
+
+    // General reopens from a terminal, returning the request to `general`.
+    let reopened = json_of(&support::on_terminal({
+        let mut cmd = cmd_base(None);
+        cmd.args(["request", "--group", group, "--json", "reopen", &id]);
+        cmd
+    }));
+    assert_eq!(reopened["state"], "open");
+    assert_eq!(reopened["holder"], "general");
+    assert_eq!(reopened["holder_kind"], "general");
+}

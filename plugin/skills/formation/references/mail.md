@@ -20,7 +20,7 @@ Use your host's own messages between two seats on the same provider when that is
 | `mail sent` | Read what you sent |
 | `mail who` | See each seat's presence and unread counts |
 
-Give each with `formation --cli-version 2`. A joined session needs no `--group` or `--as`. Add `--json` if you read the output with a program.
+Give each after `formation`. A joined session needs no `--group` or `--as`. Add `--json` if you read the output with a program.
 
 ## How mail arrives
 

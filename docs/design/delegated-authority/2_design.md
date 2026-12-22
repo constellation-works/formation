@@ -48,7 +48,7 @@ The catalog names the rows of today's authority table so that a grant can point 
 
 ### Grants
 
-Commands in this document are version 2 and leave out `--cli-version 2`, which builds need until the flag is removed. A joined session needs no `--group`.
+A joined session needs no `--group`.
 
 ```sh
 formation grant add --to colonel --class direction --workspace all \
@@ -177,52 +177,30 @@ for the class allows a seat to decide.
 
 The `request_routing_golden` test in `crates/formation/tests/request.rs` opens and passes a request as each seat through the built CLI and writes the result to `crates/formation/tests/goldens/output/request-routing.txt`. `scripts/check-request-routing-docs.py` runs in `make docs-check` and fails when the table below differs from that golden. After an intended routing change, run `make goldens UPDATE=1`, then `python3 scripts/check-request-routing-docs.py --write`. Other documents link here and do not restate it.
 
-Rows marked `(v2)` apply to every group today, with the [version 2 rules](#version-2-rules) below. The others are for legacy rooms. They go when the code that serves those rooms does.
-
-Each row is one seat. `reports_to` is that seat's parent in the applied roster: `none` for no parent, `chief` for the sole chief, `upper-chief` for a second chief above a chief. `request open` is the holder after the seat opens a request. `request pass` is the holder after the seat passes a request it holds. `refused <code>` leaves the request and mail unchanged.
+Each row is one seat. `reports_to` is that seat's parent in the applied roster: `none` for no parent. `request open` is the holder after the seat opens a request. `request pass` is the holder after the seat passes a request it holds. `refused <code>` leaves the request and mail unchanged.
 
 <!-- request-routing:begin -->
 | Seat | `reports_to` | `request open` holder | `request pass` holder |
 | --- | --- | --- | --- |
-| chief | none | `admiral` | `admiral` |
-| chief | `upper-chief` | `upper-chief` | `upper-chief` |
-| captain | none | `chief` | refused `request_parent_required` |
-| captain | `chief` | `chief` | `chief` |
-| advisor | none | `chief` | refused `request_parent_required` |
-| advisor | `chief` | `chief` | `chief` |
-| aide | none | `chief` | refused `request_parent_required` |
-| aide | `chief` | `chief` | `chief` |
+| colonel | none | `general` | `general` |
+| colonel | `general` | `general` | `general` |
+| major | none | `colonel` | refused `request_parent_required` |
+| major | `colonel` | `colonel` | `colonel` |
+| captain | none | `colonel` | refused `request_parent_required` |
+| captain | `colonel` | `colonel` | `colonel` |
 | lieutenant | none | refused `request_parent_required` | refused `request_parent_required` |
-| lieutenant | `chief` | `chief` | `chief` |
-| worker | none | refused `request_parent_required` | refused `request_parent_required` |
-| worker | `chief` | `chief` | `chief` |
+| lieutenant | `captain` | `captain` | `captain` |
+| lieutenant | `colonel` | `colonel` | `colonel` |
 | sergeant | none | refused `request_parent_required` | refused `request_parent_required` |
-| sergeant | `chief` | `chief` | `chief` |
-| sentry | none | refused `request_parent_required` | refused `request_parent_required` |
-| sentry | `chief` | `chief` | `chief` |
-| specialist | none | refused `request_parent_required` | refused `request_parent_required` |
-| specialist | `chief` | `chief` | `chief` |
-| colonel (v2) | none | `general` | `general` |
-| colonel (v2) | `general` | `general` | `general` |
-| major (v2) | none | `colonel` | refused `request_parent_required` |
-| major (v2) | `colonel` | `colonel` | `colonel` |
-| captain (v2) | none | `colonel` | refused `request_parent_required` |
-| captain (v2) | `colonel` | `colonel` | `colonel` |
-| lieutenant (v2) | none | refused `request_parent_required` | refused `request_parent_required` |
-| lieutenant (v2) | `captain` | `captain` | `captain` |
-| lieutenant (v2) | `colonel` | `colonel` | `colonel` |
-| sergeant (v2) | none | refused `request_parent_required` | refused `request_parent_required` |
-| sergeant (v2) | `lieutenant` | `lieutenant` | `lieutenant` |
-| sergeant (v2) | `colonel` | refused `request_parent_invalid` | refused `request_parent_invalid` |
-| private (v2) | `sergeant` | refused `private_no_seat` | refused `private_no_seat` |
+| sergeant | `lieutenant` | `lieutenant` | `lieutenant` |
+| sergeant | `colonel` | refused `request_parent_invalid` | refused `request_parent_invalid` |
+| private | `sergeant` | refused `private_no_seat` | refused `private_no_seat` |
 <!-- request-routing:end -->
 
-**Legacy refusal codes.** `request_parent_required`: the seat has no `reports_to`. `chief_required`, `chief_ambiguous` and `request_parent_not_chief`: a request the table sends to the chief finds no chief, several chiefs with no explicit parent, or an explicit parent that is not a chief.
+#### Routing rules
 
-#### Version 2 rules
-
-- **Route.** `colonel_required`, `colonel_ambiguous`, `request_parent_not_colonel`, `request_parent_invalid`, `private_no_seat` and `unauthorized_session` enforce the `sergeant → lieutenant → optional captain → colonel → general` and `major → colonel` routes, active generation-bound sessions, and former-parent refusal (`not_authorized`) when a platoon moves out of a company.
-- **Holders.** The operator identity is `general` (accepted on `--general` as an alias of `--admiral`). Built-in defaults are `repair` for `sergeant` (or `lieutenant` where no sergeant is staffed), `ship` and `land` for `lieutenant`, and `staffing` for `colonel`; `captain` and `major` hold no catalog defaults and settle only under explicit grants rechecked against current reach, limits and withholds. A company `captain`'s reach is strictly the workspaces of platoons currently reporting to it, so moving a platoon immediately strips former-parent authority even for seat grants. `private` holds no seat, mailbox or grant (`private_no_seat`). Cross-group `request carry` requires explicit named source and destination endpoints (`carry_endpoints_required` / `invalid_transfer`), never carries grants, and reassigns former-parent holders to the destination colonel or `general`. Identical request, receipt, grant or rule IDs in different groups remain isolated per group.
+- **Route.** `request_parent_required`: the seat has no `reports_to`. `colonel_required`, `colonel_ambiguous`, `request_parent_not_colonel`, `request_parent_invalid`, `private_no_seat` and `unauthorized_session` enforce the `sergeant → lieutenant → optional captain → colonel → general` and `major → colonel` routes, active generation-bound sessions, and former-parent refusal (`not_authorized`) when a platoon moves out of a company.
+- **Holders.** The operator identity is `general`. Built-in defaults are `repair` for `sergeant` (or `lieutenant` where no sergeant is staffed), `ship` and `land` for `lieutenant`, and `staffing` for `colonel`; `captain` and `major` hold no catalog defaults and settle only under explicit grants rechecked against current reach, limits and withholds. A company `captain`'s reach is strictly the workspaces of platoons currently reporting to it, so moving a platoon immediately strips former-parent authority even for seat grants. `private` holds no seat, mailbox or grant (`private_no_seat`). Cross-group `request carry` requires explicit named source and destination endpoints (`carry_endpoints_required` / `invalid_transfer`), never carries grants, and reassigns former-parent holders to the destination colonel or `general`. Identical request, receipt, grant or rule IDs in different groups remain isolated per group.
 - **Recovery.** Correct the reporting line with `formation roster update <seat> --reports-to <parent>` as the colonel or the general. Retry the refused command after that.
 - **`--settle` is not routed.** An authorized `request open --settle <option>` settles the asker's own question under its effective authority and needs no parent.
 

@@ -1,4 +1,4 @@
 SEAT     HELD  SEEN   UNDELIVERED  UNACKNOWLEDGED
-admiral  -     -                0               0
 captain  no    -                1               1
 chief    yes   00:00            0               0
+general  -     -                0               0

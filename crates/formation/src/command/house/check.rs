@@ -13,7 +13,7 @@ const MAX_BYTES: u64 = 256 * 1024;
 /// Validate a version 1, 2 or 3 house catalog on stdin offline (maximum 256 KiB).
 #[derive(Args)]
 #[command(after_help = "\
-Reads TOML or JSON. Validates catalog structure offline without opening a room or roster.
+Reads TOML or JSON. Validates catalog structure offline without opening a group or roster.
 Loading also checks that named seats exist in the applied roster.
 
 Example:

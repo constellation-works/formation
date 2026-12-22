@@ -8,7 +8,7 @@ use formation_core::app::roster::{
 };
 use std::process::ExitCode;
 
-use crate::command::common::contract::{self, CliVersion, GlobalOptions, TargetInput};
+use crate::command::common::contract::{self, GlobalOptions};
 use crate::output;
 
 #[derive(Args)]
@@ -19,17 +19,17 @@ pub(crate) struct Unit {
 
 #[derive(Subcommand)]
 enum Action {
-    /// Add a company, platoon or feature squad (--cli-version 2).
+    /// Add a company, platoon or feature squad.
     Add(Box<Add>),
     /// Move a platoon or retry notices for a committed revision as colonel.
     Move(Move),
-    /// Request, inspect or accept a platoon mode handoff (--cli-version 2).
+    /// Request, inspect or accept a platoon mode handoff.
     Update(Update),
     /// List unit kind definitions, or deployed unit instances with --deployed.
     List(List),
-    /// Explain a unit kind definition, or show a deployed unit instance under --cli-version 2.
+    /// Explain a unit kind definition, or show a deployed unit instance.
     Show(Show),
-    /// Dissolve a company or retire a platoon or squad (--cli-version 2).
+    /// Dissolve a company or retire a platoon or squad.
     Retire(Retire),
 }
 
@@ -85,7 +85,7 @@ impl From<ModeArg> for PlatoonMode {
 
 #[derive(Args)]
 #[command(after_help = "\
-Requires --cli-version 2 and runs as the colonel or the general. Adding a platoon in attack mode
+Runs as the colonel or the general. Adding a platoon in attack mode
 creates its lieutenant and one initial sergeant; defend mode starts with the lieutenant alone and
 permits temporary squad help. Adding a squad requires --parent, --reason, disjoint --scope and
 --exit-condition (and --via <captain> when the platoon reports to a company). Up to two same-family
@@ -93,8 +93,8 @@ permits temporary squad help. Adding a squad requires --parent, --reason, disjoi
 identical active assignment returns its existing seat without adding another.
 
 Examples:
-  formation --cli-version 2 unit add platoon orbit --provider codex --mode attack --group g-23
-  formation --cli-version 2 unit add squad dashboard --parent orbit --reason \"UI backlog\" \\
+  formation unit add platoon orbit --provider codex --mode attack --group g-23
+  formation unit add squad dashboard --parent orbit --reason \"UI backlog\" \\
     --scope crates/ui --exit-condition \"dashboard PR merged\" --group g-23")]
 struct Add {
     /// Initial member of a new company.
@@ -165,12 +165,12 @@ struct Add {
 #[derive(Args)]
 #[command(after_help = "\
 Unit kind names (army-group, battalion, company, platoon, squad) are reserved for definitions.
-Pass --deployed under --cli-version 2 to list deployed unit instances in the selected group.
+Pass --deployed to list deployed unit instances in the selected group.
 
 Example:
   formation unit list --json")]
 struct List {
-    /// List deployed unit instances in the selected group (requires --cli-version 2).
+    /// List deployed unit instances in the selected group.
     #[arg(long)]
     deployed: bool,
     /// Print a JSON document.
@@ -181,12 +181,12 @@ struct List {
 #[derive(Args)]
 #[command(after_help = "\
 Use a reserved unit kind name (army-group, battalion, company, platoon, squad) to explain a
-definition, or a deployed unit ID (under --cli-version 2) to inspect an instance in a group.
+definition, or a deployed unit ID to inspect an instance in a group.
 
 Example:
   formation unit show platoon --json")]
 struct Show {
-    /// Reserved unit kind name, or deployed unit instance ID under --cli-version 2.
+    /// Reserved unit kind name, or deployed unit instance ID.
     #[arg(value_name = "UNIT")]
     unit: String,
     /// Print a JSON document.
@@ -196,13 +196,13 @@ struct Show {
 
 #[derive(Args)]
 #[command(after_help = "\
-Requires --cli-version 2, --confirm and the colonel or general. Permanently retires a platoon or
+Requires --confirm and the colonel or general. Permanently retires a platoon or
 squad without touching seat folders or altering any artifact author. Requires pickup details for
 remaining claims, verified evidence, worktree and private helper results, and refuses abandonment
 or removal of the last required attack squad. Retired IDs cannot be reactivated.
 
 Examples:
-  formation --cli-version 2 unit retire squad dashboard --confirm \\
+  formation unit retire squad dashboard --confirm \\
     --claims \"all claims closed\" --evidence \"PR #42 green\" \\
     --worktree \"removed after verify\" --helper-results \"none\" --group g-23")]
 struct Retire {
@@ -277,32 +277,13 @@ pub(crate) fn run(env: &Env, global: &GlobalOptions, args: Unit) -> ExitCode {
 
 fn run_add(env: &Env, global: &GlobalOptions, args: Add) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    if global.cli_version != CliVersion::V2 {
-        return output::contract_usage_error(
-            "unsupported_cli_version_action",
-            "unit add requires --cli-version 2",
-            mode,
-        );
-    }
     let privates = match parse_privates(&args.privates) {
         Ok(list) => list,
         Err(message) => {
             return output::contract_usage_error("invalid_private", &message, mode);
         }
     };
-    let target = match contract::resolve_target(
-        env,
-        global,
-        TargetInput {
-            room_flag: None,
-            room_pos: None,
-            require_explicit: false,
-            command_name: "unit add",
-            legacy_mail_conflict: false,
-            uses_env_default: true,
-            mode,
-        },
-    ) {
+    let target = match contract::resolve_target(env, global, mode) {
         Ok(target) => target,
         Err(code) => return code,
     };
@@ -393,26 +374,7 @@ fn run_add(env: &Env, global: &GlobalOptions, args: Add) -> ExitCode {
 
 fn run_retire(env: &Env, global: &GlobalOptions, args: Retire) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    if global.cli_version != CliVersion::V2 {
-        return output::contract_usage_error(
-            "unsupported_cli_version_action",
-            "unit retire requires --cli-version 2",
-            mode,
-        );
-    }
-    let target = match contract::resolve_target(
-        env,
-        global,
-        TargetInput {
-            room_flag: None,
-            room_pos: None,
-            require_explicit: false,
-            command_name: "unit retire",
-            legacy_mail_conflict: false,
-            uses_env_default: true,
-            mode,
-        },
-    ) {
+    let target = match contract::resolve_target(env, global, mode) {
         Ok(target) => target,
         Err(code) => return code,
     };
@@ -492,26 +454,7 @@ fn run_list(env: &Env, global: &GlobalOptions, args: List) -> ExitCode {
             output::roster_result(result, mode)
         });
     }
-    if global.cli_version != CliVersion::V2 {
-        return output::contract_usage_error(
-            "unsupported_cli_version_action",
-            "unit list --deployed requires --cli-version 2",
-            mode,
-        );
-    }
-    let target = match contract::resolve_target(
-        env,
-        global,
-        TargetInput {
-            room_flag: None,
-            room_pos: None,
-            require_explicit: false,
-            command_name: "unit list --deployed",
-            legacy_mail_conflict: false,
-            uses_env_default: true,
-            mode,
-        },
-    ) {
+    let target = match contract::resolve_target(env, global, mode) {
         Ok(target) => target,
         Err(code) => return code,
     };
@@ -523,7 +466,7 @@ fn run_list(env: &Env, global: &GlobalOptions, args: List) -> ExitCode {
 
 fn run_show(env: &Env, global: &GlobalOptions, args: Show) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    if global.cli_version != CliVersion::V2 || catalog::unit(&args.unit).is_some() {
+    if catalog::unit(&args.unit).is_some() {
         if global.group.is_some() {
             return contract::reject_group_for_command("unit show", mode);
         }
@@ -531,19 +474,7 @@ fn run_show(env: &Env, global: &GlobalOptions, args: Show) -> ExitCode {
             output::roster_result(result, mode)
         });
     }
-    let target = match contract::resolve_target(
-        env,
-        global,
-        TargetInput {
-            room_flag: None,
-            room_pos: None,
-            require_explicit: false,
-            command_name: "unit show",
-            legacy_mail_conflict: false,
-            uses_env_default: true,
-            mode,
-        },
-    ) {
+    let target = match contract::resolve_target(env, global, mode) {
         Ok(target) => target,
         Err(code) => return code,
     };
@@ -581,26 +512,7 @@ fn parse_privates(raw: &[String]) -> Result<Vec<PrivateHelperSpec>, String> {
 
 fn run_move(env: &Env, global: &GlobalOptions, args: Move) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    if global.cli_version != CliVersion::V2 {
-        return output::contract_usage_error(
-            "unsupported_cli_version_action",
-            "unit move requires --cli-version 2",
-            mode,
-        );
-    }
-    let target = match contract::resolve_target(
-        env,
-        global,
-        TargetInput {
-            room_flag: None,
-            room_pos: None,
-            require_explicit: false,
-            command_name: "unit move",
-            legacy_mail_conflict: false,
-            uses_env_default: true,
-            mode,
-        },
-    ) {
+    let target = match contract::resolve_target(env, global, mode) {
         Ok(target) => target,
         Err(code) => return code,
     };
@@ -624,26 +536,7 @@ fn run_move(env: &Env, global: &GlobalOptions, args: Move) -> ExitCode {
 
 fn run_update(env: &Env, global: &GlobalOptions, args: Update) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    if global.cli_version != CliVersion::V2 {
-        return output::contract_usage_error(
-            "unsupported_cli_version_action",
-            "unit update requires --cli-version 2",
-            mode,
-        );
-    }
-    let target = match contract::resolve_target(
-        env,
-        global,
-        TargetInput {
-            room_flag: None,
-            room_pos: None,
-            require_explicit: false,
-            command_name: "unit update",
-            legacy_mail_conflict: false,
-            uses_env_default: true,
-            mode,
-        },
-    ) {
+    let target = match contract::resolve_target(env, global, mode) {
         Ok(target) => target,
         Err(code) => return code,
     };

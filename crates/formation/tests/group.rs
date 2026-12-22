@@ -10,6 +10,8 @@
 
 #[path = "support/evidence.rs"]
 mod evidence;
+#[path = "support/legacy_room.rs"]
+mod legacy_room;
 #[allow(dead_code, reason = "this crate uses the stdin helper")]
 mod support;
 
@@ -191,7 +193,6 @@ impl Home {
         command
             .env_remove("FORMATION_HOME")
             .env_remove("FORMATION_GROUP")
-            .env_remove("FORMATION_ROOM")
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("CODEX_THREAD_ID")
             .env_remove("ANTIGRAVITY_CONVERSATION_ID");
@@ -203,7 +204,7 @@ impl Home {
 
     fn run_as(&self, session: Option<&str>, args: &[&str], input: &[u8]) -> Output {
         let mut command = self.command(session);
-        command.args(["--cli-version", "2"]).args(args);
+        command.args(args);
         support::output_with_input(&mut command, self.root.path(), input)
     }
 
@@ -1071,12 +1072,9 @@ fn open_suspend_and_resume_create_no_group_folder_until_the_first_save() {
 }
 
 #[test]
-fn a_legacy_room_stays_on_its_existing_writer() {
+fn a_legacy_room_takes_no_group_writes() {
     let home = Home::new();
-    let mut join = home.command(Some("chief-session"));
-    join.args(["mail", "join", "chief", "--room", "trial", "--json"]);
-    let joined = support::output_with_input(&mut join, home.root.path(), b"");
-    assert!(joined.status.success(), "{joined:?}");
+    legacy_room::create(&home.path().join("rooms/trial"), false);
 
     home.refused(
         &[
@@ -1089,7 +1087,7 @@ fn a_legacy_room_stays_on_its_existing_writer() {
             "--json",
         ],
         PLAN,
-        "legacy_writer",
+        "legacy_read_only",
     );
     home.refused(
         &[
@@ -1102,7 +1100,7 @@ fn a_legacy_room_stays_on_its_existing_writer() {
             "--json",
         ],
         b"",
-        "legacy_writer",
+        "legacy_read_only",
     );
     home.refused(
         &[
@@ -1158,11 +1156,11 @@ fn provider_only_apply_previews_commits_and_refreshes_still_planned_starts() {
     let before_starts = stored_starts(&home.path());
     assert_eq!(
         stored_start(&before_starts, "orbit-lt").action,
-        "join in a codex session: formation --cli-version 2 mail join orbit-lt --group g-23"
+        "join in a codex session: formation mail join orbit-lt --group g-23"
     );
     assert_eq!(
         stored_start(&before_starts, "orbit-sgt-1").action,
-        "join in a codex session: formation --cli-version 2 mail join orbit-sgt-1 --group g-23"
+        "join in a codex session: formation mail join orbit-sgt-1 --group g-23"
     );
 
     let reprovided = edited(|plan| {
@@ -1186,9 +1184,7 @@ fn provider_only_apply_previews_commits_and_refreshes_still_planned_starts() {
         assert_eq!(entry["provider"], "claude");
         assert_eq!(
             entry["action"],
-            format!(
-                "join in a claude session: formation --cli-version 2 mail join {seat} --group g-23"
-            )
+            format!("join in a claude session: formation mail join {seat} --group g-23")
         );
     }
 
@@ -1234,16 +1230,14 @@ fn provider_only_apply_previews_commits_and_refreshes_still_planned_starts() {
         assert_eq!(start.planned_revision, 2);
         assert_eq!(
             start.action,
-            format!(
-                "join in a claude session: formation --cli-version 2 mail join {seat} --group g-23"
-            )
+            format!("join in a claude session: formation mail join {seat} --group g-23")
         );
     }
     let untouched = stored_start(&after_starts, "scribe-lt");
     assert_eq!(untouched.planned_revision, 1);
     assert_eq!(
         untouched.action,
-        "join in a codex session: formation --cli-version 2 mail join scribe-lt --group g-23"
+        "join in a codex session: formation mail join scribe-lt --group g-23"
     );
 
     let shown = home.show("g-23");
@@ -1318,9 +1312,7 @@ fn combined_provider_change_updates_added_removed_and_still_planned_starts() {
         assert_eq!(entry["provider"], "claude");
         assert_eq!(
             entry["action"],
-            format!(
-                "join in a claude session: formation --cli-version 2 mail join {seat} --group g-23"
-            )
+            format!("join in a claude session: formation mail join {seat} --group g-23")
         );
     }
     let scribe_preview = seat_json(&preview, "scribe-lt");
@@ -1328,7 +1320,7 @@ fn combined_provider_change_updates_added_removed_and_still_planned_starts() {
     assert_eq!(scribe_preview["provider"], "gemini");
     assert_eq!(
         scribe_preview["action"],
-        "join in a codex session: formation --cli-version 2 mail join scribe-lt --group g-23"
+        "join in a codex session: formation mail join scribe-lt --group g-23"
     );
 
     let applied = home.ok(
@@ -1360,9 +1352,7 @@ fn combined_provider_change_updates_added_removed_and_still_planned_starts() {
         assert_eq!(start.planned_revision, 2);
         assert_eq!(
             start.action,
-            format!(
-                "join in a claude session: formation --cli-version 2 mail join {seat} --group g-23"
-            )
+            format!("join in a claude session: formation mail join {seat} --group g-23")
         );
     }
     let scribe_after_add = stored_start(&starts_after_add, "scribe-lt");
@@ -1370,7 +1360,7 @@ fn combined_provider_change_updates_added_removed_and_still_planned_starts() {
     assert_eq!(scribe_after_add.planned_revision, 1);
     assert_eq!(
         scribe_after_add.action,
-        "join in a codex session: formation --cli-version 2 mail join scribe-lt --group g-23"
+        "join in a codex session: formation mail join scribe-lt --group g-23"
     );
 
     // Combine removing the unjoined seat with another provider change.
@@ -1399,7 +1389,7 @@ fn combined_provider_change_updates_added_removed_and_still_planned_starts() {
     assert_eq!(removed["unchanged"], 6);
     assert_eq!(
         seat_json(&removed, "orbit-sgt-1")["action"],
-        "join in a gemini session: formation --cli-version 2 mail join orbit-sgt-1 --group g-23"
+        "join in a gemini session: formation mail join orbit-sgt-1 --group g-23"
     );
 
     let starts_after_remove = stored_starts(&home.path());
@@ -1414,9 +1404,7 @@ fn combined_provider_change_updates_added_removed_and_still_planned_starts() {
         assert_eq!(start.planned_revision, 3);
         assert_eq!(
             start.action,
-            format!(
-                "join in a gemini session: formation --cli-version 2 mail join {seat} --group g-23"
-            )
+            format!("join in a gemini session: formation mail join {seat} --group g-23")
         );
     }
 }
@@ -1618,7 +1606,7 @@ fn missing_adapter_keeps_uncertain_start_visible_while_planned_seat_stays_manual
     assert_eq!(manual["uncertain"], 0);
     let join_action = planned["action"].as_str().unwrap();
     assert!(
-        join_action.contains("formation --cli-version 2 mail join orbit-sgt-1 --group g-23"),
+        join_action.contains("formation mail join orbit-sgt-1 --group g-23"),
         "{join_action}"
     );
     let joined = home.ok_as(
@@ -1653,7 +1641,7 @@ fn missing_adapter_keeps_uncertain_start_visible_while_planned_seat_stays_manual
     let action = uncertain["action"].as_str().unwrap();
     assert!(action.contains("formation-host-codex"), "{action}");
     assert!(
-        action.contains("formation --cli-version 2 group start g-23 --seat scribe-lt"),
+        action.contains("formation group start g-23 --seat scribe-lt"),
         "{action}"
     );
     assert!(!action.contains("mail join"), "{action}");
@@ -1697,11 +1685,11 @@ fn missing_adapter_keeps_uncertain_start_visible_while_planned_seat_stays_manual
     for (extra, expected_cmd) in [
         (
             vec!["--seat", "orbit-lt"],
-            "formation --cli-version 2 group start g-23 --seat orbit-lt",
+            "formation group start g-23 --seat orbit-lt",
         ),
         (
             vec!["--seat", "orbit-lt", "--replace", "--generation", "1"],
-            "formation --cli-version 2 group start g-23 --seat orbit-lt --replace \
+            "formation group start g-23 --seat orbit-lt --replace \
              --generation 1",
         ),
     ] {
@@ -2133,7 +2121,7 @@ fn a_title_changed_during_its_rename_stays_pending_until_a_later_rename_acknowle
     // then acknowledges that request, which carried the previous title.
     let rename_hook = format!(
         "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 roster update orbit-lt --group g-23 \
+             '{bin}' roster update orbit-lt --group g-23 \
                --title '[g-23] orbit-lt: renamed' --json >/dev/null\n"
     );
     home.steer("orbit-lt.rename-hook", &rename_hook);
@@ -2296,7 +2284,7 @@ fn overlapping_runs_send_one_launch_per_seat_and_keep_the_in_flight_token() {
         }
         for (name, args) in requests {
             hook.push_str(&format!(
-                "'{bin}' --cli-version 2 group start g-23 {args} --json > '{}/{name}.json'\n",
+                "'{bin}' group start g-23 {args} --json > '{}/{name}.json'\n",
                 out.display()
             ));
         }
@@ -2434,7 +2422,7 @@ fn overlapping_assignment_changes_fence_host_confirmations_without_blocking_unre
         "orbit-lt",
         format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 group apply g-23 --revision 1 --confirm --json \
+             '{bin}' group apply g-23 --revision 1 --confirm --json \
                < '{}' >/dev/null\n",
             claude_plan.display()
         ),
@@ -2503,9 +2491,9 @@ fn overlapping_assignment_changes_fence_host_confirmations_without_blocking_unre
         "orbit-lt",
         format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 group apply g-23 --revision 1 --confirm --json \
+             '{bin}' group apply g-23 --revision 1 --confirm --json \
                < '{}' >/dev/null\n\
-             '{bin}' --cli-version 2 group apply g-23 --revision 2 --confirm --json \
+             '{bin}' group apply g-23 --revision 2 --confirm --json \
                < '{}' >/dev/null\n",
             plan_claude.display(),
             plan_codex.display()
@@ -2554,7 +2542,7 @@ fn overlapping_assignment_changes_fence_host_confirmations_without_blocking_unre
         "orbit-sgt-1",
         format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 group apply g-23 --revision 1 --confirm --json \
+             '{bin}' group apply g-23 --revision 1 --confirm --json \
                < '{}' >/dev/null\n",
             without_squad.display()
         ),
@@ -2612,11 +2600,11 @@ fn overlapping_assignment_changes_fence_host_confirmations_without_blocking_unre
         "orbit-lt",
         format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 group apply g-23 --revision 1 --confirm --json \
+             '{bin}' group apply g-23 --revision 1 --confirm --json \
                < '{}' >/dev/null\n\
-             '{bin}' --cli-version 2 group update g-23 --revision 2 --title 'renamed' --json \
+             '{bin}' group update g-23 --revision 2 --title 'renamed' --json \
                >/dev/null\n\
-             '{bin}' --cli-version 2 roster update orbit-lt --group g-23 \
+             '{bin}' roster update orbit-lt --group g-23 \
                --title '[g-23] orbit-lt: renamed' --json >/dev/null\n",
             unrelated_plan.display()
         ),
@@ -3571,7 +3559,7 @@ fn overlapping_roster_updates_fence_in_flight_host_confirmations() {
         "orbit-lt.hook",
         &format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 roster update orbit-lt --group g-23 \
+             '{bin}' roster update orbit-lt --group g-23 \
                --model terra --effort low --workspace dashboard --json >/dev/null\n"
         ),
     );
@@ -3595,9 +3583,9 @@ fn overlapping_roster_updates_fence_in_flight_host_confirmations() {
         "scribe-lt.hook",
         &format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 roster update scribe-lt --group g-23 \
+             '{bin}' roster update scribe-lt --group g-23 \
                --model terra --json >/dev/null\n\
-             '{bin}' --cli-version 2 roster update scribe-lt --group g-23 \
+             '{bin}' roster update scribe-lt --group g-23 \
                --model sol --json >/dev/null\n"
         ),
     );
@@ -3616,7 +3604,7 @@ fn overlapping_roster_updates_fence_in_flight_host_confirmations() {
         "formation-lt.hook",
         &format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 roster update formation-lt --group g-23 \
+             '{bin}' roster update formation-lt --group g-23 \
                --record rec-1 --crew blue --workspace formation --workspace canon \
                --json >/dev/null\n"
         ),
@@ -3640,7 +3628,7 @@ fn first_seat_roster_edit_refreshes_or_refuses_later_seat_before_launch() {
         "0-maj-architecture.hook",
         &format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 roster update orbit-lt --group g-23 \
+             '{bin}' roster update orbit-lt --group g-23 \
                --model terra --effort low --workspace dashboard --workspace canon \
                --json >/dev/null\n"
         ),
@@ -3717,7 +3705,7 @@ fn first_seat_roster_edit_refreshes_or_refuses_later_seat_before_launch() {
         "canon-lt.status-hook",
         &format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 roster update canon-lt --group g-23 \
+             '{bin}' roster update canon-lt --group g-23 \
                --model terra --effort low --workspace dashboard --json >/dev/null\n"
         ),
     );
@@ -3742,7 +3730,7 @@ fn first_seat_roster_edit_refreshes_or_refuses_later_seat_before_launch() {
         "orbit-sgt-1.hook",
         &format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 roster update formation-sgt-1 --group g-23 \
+             '{bin}' roster update formation-sgt-1 --group g-23 \
                --model terra --effort low --workspace dashboard --json >/dev/null\n"
         ),
     );
@@ -3750,7 +3738,7 @@ fn first_seat_roster_edit_refreshes_or_refuses_later_seat_before_launch() {
         "formation-sgt-1.hook",
         &format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 roster update formation-sgt-1 --group g-23 \
+             '{bin}' roster update formation-sgt-1 --group g-23 \
                --model nebula --json >/dev/null\n"
         ),
     );
@@ -3811,7 +3799,7 @@ fn seat_retired_during_earlier_adapter_call_is_refused_before_launch() {
         "scribe-lt.hook",
         &format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 roster retire canon-lt --group g-23 --confirm \
+             '{bin}' roster retire canon-lt --group g-23 --confirm \
                --json >/dev/null\n"
         ),
     );
@@ -3881,7 +3869,7 @@ fn seat_retired_during_earlier_adapter_call_is_refused_before_launch() {
         "formation-sgt-1.status-hook",
         &format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 roster retire formation-sgt-1 --group g-23 --confirm \
+             '{bin}' roster retire formation-sgt-1 --group g-23 --confirm \
                --json >/dev/null 2>'{}' || true\n",
             refusal.display()
         ),
@@ -3913,7 +3901,7 @@ fn a_seat_retired_mid_batch_is_skipped_and_later_seats_still_start() {
         "0-maj-architecture.hook",
         &format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 roster retire orbit-sgt-1 --group g-23 --confirm \
+             '{bin}' roster retire orbit-sgt-1 --group g-23 --confirm \
                --json >/dev/null\n"
         ),
     );
@@ -4014,7 +4002,7 @@ fn suspension_during_host_pickup_or_replacement_blocks_binding_and_recovers_on_r
         "orbit-lt.hook",
         &format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 group update g-23 --revision 1 --suspend --json >/dev/null\n"
+             '{bin}' group update g-23 --revision 1 --suspend --json >/dev/null\n"
         ),
     );
     home.refused(
@@ -4092,7 +4080,7 @@ fn suspension_during_host_pickup_or_replacement_blocks_binding_and_recovers_on_r
         "orbit-lt.hook",
         &format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 group update g-23 --revision 3 --suspend --json >/dev/null\n"
+             '{bin}' group update g-23 --revision 3 --suspend --json >/dev/null\n"
         ),
     );
     home.refused(
@@ -4154,7 +4142,7 @@ fn suspension_during_host_pickup_or_replacement_blocks_binding_and_recovers_on_r
         "0-maj-architecture.rename-hook",
         &format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 group update g-23 --revision 5 --suspend --json >/dev/null\n"
+             '{bin}' group update g-23 --revision 5 --suspend --json >/dev/null\n"
         ),
     );
     home.refused(
@@ -4197,7 +4185,7 @@ fn caller_authority_and_lifecycle_revalidate_across_multi_seat_runs_and_manual_r
         "0-maj-architecture.hook",
         &format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 group start g-23 --seat 0-colonel --replace \
+             '{bin}' group start g-23 --seat 0-colonel --replace \
                --generation 1 --json >/dev/null\n"
         ),
     );
@@ -4251,7 +4239,7 @@ fn caller_authority_and_lifecycle_revalidate_across_multi_seat_runs_and_manual_r
         "formation-lt.rename-hook",
         &format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
-             '{bin}' --cli-version 2 group start g-23 --seat 0-colonel --replace \
+             '{bin}' group start g-23 --seat 0-colonel --replace \
                --generation 2 --json >/dev/null\n"
         ),
     );
@@ -4298,7 +4286,7 @@ fn caller_authority_and_lifecycle_revalidate_across_multi_seat_runs_and_manual_r
         &format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
              rm -f '{}'\n\
-             '{bin}' --cli-version 2 group start g-23 --seat 0-colonel --replace \
+             '{bin}' group start g-23 --seat 0-colonel --replace \
                --generation 3 --json >/dev/null\n",
             codex_bin.display()
         ),
@@ -4338,7 +4326,7 @@ fn caller_authority_and_lifecycle_revalidate_across_multi_seat_runs_and_manual_r
         &format!(
             "unset CODEX_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID\n\
              rm -f '{}'\n\
-             '{bin}' --cli-version 2 group update g-23 --revision 1 --suspend --json >/dev/null\n",
+             '{bin}' group update g-23 --revision 1 --suspend --json >/dev/null\n",
             codex_bin.display()
         ),
     );
@@ -6706,10 +6694,7 @@ fn fresh_groups_close_with_cli_evidence_and_preserve_the_archive() {
         };
         let human_id = |session, args: &[&str]| {
             let mut command = home.command(Some(session));
-            command
-                .args(["--cli-version", "2"])
-                .args(args)
-                .env("FORMATION_FORMAT", "human");
+            command.args(args).env("FORMATION_FORMAT", "human");
             let output = support::output_with_input(&mut command, home.root.path(), b"");
             assert!(output.status.success(), "{output:?}");
             let stdout = String::from_utf8(output.stdout).unwrap();
@@ -6814,7 +6799,7 @@ fn fresh_groups_close_with_cli_evidence_and_preserve_the_archive() {
 
         let archive_args = ["group", "handoff", "g-23", "--unit", "orbit", "--json"];
         let mut archive = home.command(None);
-        archive.args(["--cli-version", "2"]).args(archive_args);
+        archive.args(archive_args);
         let output = support::on_terminal(archive);
         assert!(output.status.success(), "{}", output.stderr);
         let source_view: Value = serde_json::from_str(&output.stdout).unwrap();
@@ -6836,7 +6821,7 @@ fn fresh_groups_close_with_cli_evidence_and_preserve_the_archive() {
         ];
         let open_successor = || {
             let mut command = home.command(None);
-            command.args(["--cli-version", "2"]).args(opening_args);
+            command.args(opening_args);
             let output = support::on_terminal_with_input(command, home.root.path(), &plan);
             assert!(output.status.success(), "{}", output.stderr);
             serde_json::from_str::<Value>(&output.stdout).unwrap()
@@ -7116,7 +7101,7 @@ fn group_close_checks_authority_leases_and_durable_evidence_before_a_retryable_a
     std::fs::copy(env!("CARGO_BIN_EXE_formation"), &relocated).unwrap();
     std::fs::write(caller_bin.join("owner"), "external-owner\n").unwrap();
     let mut command = home.command_for(&relocated, Some(OPENING));
-    command.args(["--cli-version", "2"]).args(&close);
+    command.args(&close);
     refused_at_fence(support::output_with_input(
         &mut command,
         home.root.path(),
@@ -7154,7 +7139,7 @@ fn group_close_checks_authority_leases_and_durable_evidence_before_a_retryable_a
     assert_eq!(archive.revision, 3);
     assert_eq!(archive.drafts.len(), 5);
     let mut archive_view = home.command(None);
-    archive_view.args(["--cli-version", "2", "group", "handoff", "g-23", "--json"]);
+    archive_view.args(["group", "handoff", "g-23", "--json"]);
     let output = support::on_terminal(archive_view);
     assert!(output.status.success(), "{}", output.stderr);
     let view: Value = serde_json::from_str(&output.stdout).unwrap();
@@ -7458,7 +7443,7 @@ fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
             .contains("handoff/orbit")
     );
     let mut archive_view = home.command(None);
-    archive_view.args(["--cli-version", "2", "group", "handoff", "g-23", "--json"]);
+    archive_view.args(["group", "handoff", "g-23", "--json"]);
     let output = support::on_terminal(archive_view);
     assert!(output.status.success(), "{}", output.stderr);
     let view: Value = serde_json::from_str(&output.stdout).unwrap();
@@ -7474,14 +7459,7 @@ fn incomplete_group_close_requires_bound_acceptance_and_keeps_pinned_waivers() {
             .any(|entry| { entry["id"] == "handoff/orbit" && entry["successor"] == "orbit-lt" })
     );
     let mut markdown = home.command(None);
-    markdown.args([
-        "--cli-version",
-        "2",
-        "group",
-        "handoff",
-        "g-23",
-        "--markdown",
-    ]);
+    markdown.args(["group", "handoff", "g-23", "--markdown"]);
     let output = support::on_terminal(markdown);
     assert!(output.status.success(), "{}", output.stderr);
     assert!(output.stdout.contains("Closure incomplete"));
@@ -7699,8 +7677,13 @@ fn a_group_closes_on_the_closers_confirmation_and_hands_off_to_its_successor() {
     );
 
     let mut open = home.command(None);
-    open.args(["--cli-version", "2", "group", "add", "--attempt", "next"])
-        .args(["--scribe-id", "g-24", "--from", "g-23", "--json"]);
+    open.args(["group", "add", "--attempt", "next"]).args([
+        "--scribe-id",
+        "g-24",
+        "--from",
+        "g-23",
+        "--json",
+    ]);
     let opened = support::on_terminal_with_input(open, home.root.path(), &plan);
     assert!(opened.status.success(), "{}", opened.stderr);
     let opened: Value = serde_json::from_str(&opened.stdout).unwrap();
@@ -7840,7 +7823,7 @@ fn close_port_fixture_entry() {
             fixture["installed"].as_str().unwrap().into(),
         )),
     });
-    let env = formation_core::Env::from_process().with_cli_v2(true);
+    let env = formation_core::Env::from_process();
     let value = roster::exec(&env, command, |result| match result {
         Ok(Outcome::GroupClosed(archive)) => json!({"ok": archive}),
         Ok(_) => panic!("unexpected roster outcome"),
@@ -7902,7 +7885,7 @@ fn human_status_counts_pickup_gaps_without_retired_seats() {
     assert_eq!(incumbent["pickup"], "online");
     assert_eq!(retired["pickup"], "retired");
     let mut retired_command = retired_home.command(Some(LIEUTENANT));
-    retired_command.args(["--cli-version", "2", "status", "--group", "g-23"]);
+    retired_command.args(["status", "--group", "g-23"]);
     let retired_human = support::on_terminal(retired_command);
     assert!(retired_human.status.success(), "{}", retired_human.stderr);
     assert!(
@@ -7965,7 +7948,7 @@ fn human_status_counts_pickup_gaps_without_retired_seats() {
         seat["seat"] == "orbit-lt" && seat["replacement_pending"].as_bool() == Some(true)
     }));
     let mut pickup_command = pickup_home.command(Some(LIEUTENANT));
-    pickup_command.args(["--cli-version", "2", "status", "--group", "g-23"]);
+    pickup_command.args(["status", "--group", "g-23"]);
     let pickup_human = support::on_terminal(pickup_command);
     assert!(pickup_human.status.success(), "{}", pickup_human.stderr);
     assert!(
@@ -7979,7 +7962,7 @@ fn human_status_counts_pickup_gaps_without_retired_seats() {
 }
 
 #[test]
-fn v2_status_polls_are_read_only_and_page_real_changes() {
+fn status_polls_are_read_only_and_page_real_changes() {
     let home = Home::new();
     home.open("status-fixture", PLAN);
     home.join("0-colonel", OPENING);
@@ -8041,7 +8024,7 @@ fn v2_status_polls_are_read_only_and_page_real_changes() {
 }
 
 #[test]
-fn v2_status_reports_pending_replacements_overdue_requests_and_missing_evidence() {
+fn status_reports_pending_replacements_overdue_requests_and_missing_evidence() {
     use formation_store::contract::{GroupUpdate, Request, RequestState};
 
     let home = Home::new();
@@ -8095,7 +8078,7 @@ fn v2_status_reports_pending_replacements_overdue_requests_and_missing_evidence(
             return home.ok_as(caller, &args, b"");
         }
         let mut command = home.command(None);
-        command.args(["--cli-version", "2"]).args(args);
+        command.args(args);
         let view = support::on_terminal(command);
         assert!(view.status.success(), "{}", view.stderr);
         serde_json::from_str(&view.stdout).unwrap()
@@ -8277,8 +8260,6 @@ fn successor_opening_pins_source_and_exports_verified_evidence_within_scope() {
     let open_as_operator = |id: &str, attempt: &str, from: Option<&str>| {
         let mut command = home.command(None);
         command.args([
-            "--cli-version",
-            "2",
             "group",
             "add",
             "--attempt",
@@ -8436,8 +8417,6 @@ fn successor_opening_pins_source_and_exports_verified_evidence_within_scope() {
     );
     let mut human = home.command(None);
     human.args([
-        "--cli-version",
-        "2",
         "group",
         "add",
         "--attempt",
@@ -8483,30 +8462,7 @@ fn successor_opening_pins_source_and_exports_verified_evidence_within_scope() {
     assert!(text.contains("`duty/orbit-lt/closing` accepted at incomplete close by `orbit-lt`"));
     assert!(!text.contains("duty/scribe-lt/closing"));
 
-    let legacy_roster = br#"{
-        "version": 2,
-        "routes": [],
-        "seats": [{"name": "chief", "role": "chief", "host": "headless"}]
-    }"#;
-    for (args, input) in [
-        (
-            &["mail", "join", "chief", "--room", "legacy-prior", "--json"][..],
-            &b""[..],
-        ),
-        (
-            &["roster", "apply", "--room", "legacy-prior", "--json"][..],
-            &legacy_roster[..],
-        ),
-        (
-            &["roster", "close", "--room", "legacy-prior", "--json"][..],
-            &b""[..],
-        ),
-    ] {
-        let mut command = home.command(Some("legacy-prior-session"));
-        command.args(["--cli-version", "1"]).args(args);
-        let output = support::output_with_input(&mut command, home.root.path(), input);
-        assert!(output.status.success(), "{args:?}: {output:?}");
-    }
+    legacy_room::closed(&home.path().join("rooms/legacy-prior"), true);
     let legacy = open_as_operator("g-27", "from-legacy", Some("legacy-prior"));
     assert!(legacy.status.success(), "{}", legacy.stderr);
     let legacy: Value = serde_json::from_str(&legacy.stdout).unwrap();

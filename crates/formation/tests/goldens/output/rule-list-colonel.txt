@@ -1,0 +1,4 @@
+general-starts-drains  The general starts drains; say once that one is needed.  [drain]  house
+
+site:
+colonel-site-note  Compact before site release windows.  [refresh]  (site)  house

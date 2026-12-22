@@ -6,202 +6,22 @@ use formation_store::contract::{
     ADMIRAL, GENERAL, GroupLifecycle, Request, RequestAdvice, RequestSettlement, RequestState,
     WorkspaceAuthority,
 };
-use formation_store::{GroupTx, RosterSeat, SessionId, Tx};
+use formation_store::{GroupTx, RosterSeat, SessionId};
 use std::path::Path;
 use time::OffsetDateTime;
 
 use super::rule::{self, Failure};
 use super::{Action, Change, Open};
 use crate::app::grant;
-use crate::app::mail::{Outcome as MailOutcome, SeatRef, send};
+use crate::app::mail::{Outcome as MailOutcome, SeatRef, read_only, send};
 use crate::app::roster::catalog::GroupVersion;
 use crate::app::roster::{chain, keeper};
 use crate::app::wake;
-use crate::composition::{Caller, HomeGroupContext, MailContext};
+use crate::composition::{Caller, HomeGroupContext};
 use crate::runtime::{Ctx, Target};
 
 /// The command name room/group-authority refusals give for carry-over.
 const CARRY: &str = "request carry";
-
-struct Mutation<'a> {
-    tx: &'a Tx<'a>,
-    version: GroupVersion,
-    actor: &'a RosterSeat,
-    roster: &'a [RosterSeat],
-    now: OffsetDateTime,
-}
-
-impl Mutation<'_> {
-    fn update(&self, id: &str, action: Action) -> Result<(Request, Vec<String>), Error> {
-        let mut request = rule::require_request(id, self.tx.requests().get(id)?)?;
-        let operator = self.version.operator();
-        let (action, recipients) = match action {
-            Action::Advise { option, note } => {
-                advise_request(self.actor, &mut request, option, Some(note), self.now)?;
-                let recipient = advice_recipient(&request, operator);
-                ("received advice", recipient.into_iter().collect())
-            }
-            Action::Settle {
-                option,
-                note,
-                source: None,
-            } => {
-                if matches!(request.state, RequestState::Settled(_)) {
-                    return Err(Failure::Settled(request.id).into());
-                }
-                let grants =
-                    grant::authorizing(self.tx.grants().active()?, self.tx.closure()?.is_some());
-                let house = self.tx.grants().house_classes()?;
-                settle_request(
-                    self.version,
-                    self.actor,
-                    self.roster,
-                    &grants,
-                    &house,
-                    &mut request,
-                    option,
-                    note,
-                    self.now,
-                )?;
-                self.tx.messages().ack_request(operator, &request.id)?;
-                let recipients =
-                    joined_settlement_recipients(self.tx, self.version, &request, self.roster)?;
-                ("settled", recipients)
-            }
-            Action::Settle {
-                source: Some(_), ..
-            }
-            | Action::Reopen { .. } => unreachable!("handled before seat mutations"),
-            Action::Pass { option, note } => {
-                let recipient = pass_request(
-                    self.version,
-                    self.actor,
-                    self.roster,
-                    &mut request,
-                    option,
-                    note,
-                    self.now,
-                )?;
-                ("passed", recipient.into_iter().collect())
-            }
-        };
-
-        self.tx.requests().update(&request)?;
-        self.notify_all(&request, action, &recipients)?;
-        Ok((request, recipients))
-    }
-
-    fn open(&self, input: Open, room: &str) -> Result<(Request, Vec<String>), Error> {
-        let record = rule::text("record", &input.record)?.to_owned();
-        let ask = rule::text("ask", &input.ask)?.to_owned();
-        let options = rule::options(&input.options)?;
-        rule::require_option(&options, &input.recommendation)?;
-        // Before routing, so a refused open reaches nobody.
-        let rulings = self.tx.requests().standing_rulings(&record)?;
-        rule::follow_rulings(&record, &rulings, input.after.as_deref())?;
-
-        let workspace = rule::workspace(self.actor, self.roster, input.workspace)?;
-        let binds = rule::binds(self.roster, &workspace, input.binds)?;
-        let id = format!(
-            "req-{}-{}",
-            room_label(room),
-            self.tx.requests().new_suffix()?
-        );
-        let holder = if input.settle.is_some() {
-            None
-        } else {
-            resolve_open_holder(self.version, self.actor, self.roster)?
-        };
-        let mut request = Request {
-            id,
-            asker: self.actor.name.clone(),
-            class: input.class,
-            workspace,
-            binds,
-            record,
-            ask,
-            options,
-            recommendation: input.recommendation,
-            blocking: input.blocking,
-            opened_at: self.now,
-            updated_at: self.now,
-            state: RequestState::Open {
-                holder: holder.clone(),
-            },
-            advice: Vec::new(),
-            overturned: Vec::new(),
-        };
-        let (action, recipients) = if let Some(option) = input.settle {
-            let grants =
-                grant::authorizing(self.tx.grants().active()?, self.tx.closure()?.is_some());
-            let house = self.tx.grants().house_classes()?;
-            settle_request(
-                self.version,
-                self.actor,
-                self.roster,
-                &grants,
-                &house,
-                &mut request,
-                option,
-                None,
-                self.now,
-            )?;
-            ("opened and settled", vec![request.asker.clone()])
-        } else {
-            grant::validate_class(
-                &request.class,
-                &self.tx.grants().active()?,
-                &self.tx.grants().house_classes()?,
-            )?;
-            ("opened", holder.into_iter().collect())
-        };
-
-        self.tx.requests().insert(&request)?;
-        self.notify_all(&request, action, &recipients)?;
-        Ok((request, recipients))
-    }
-
-    fn notify_all(
-        &self,
-        request: &Request,
-        action: &str,
-        recipients: &[String],
-    ) -> Result<(), Error> {
-        for to in recipients {
-            self.notify(request, action, to)?;
-        }
-        Ok(())
-    }
-
-    fn notify(&self, request: &Request, action: &str, to: &str) -> Result<(), Error> {
-        let mut sequence = self.tx.messages().next_receipt()?;
-        let id = crate::runtime::reserve_envelope_id(
-            self.tx,
-            &self.actor.name,
-            &mut sequence,
-            "request",
-        )?;
-        let body = format!(
-            "Request {} {action}. Run `formation request show {}` for details.",
-            request.id, request.id,
-        );
-        let (outcome, _) = send::in_transaction(
-            self.tx,
-            SeatRef::Name(&self.actor.name),
-            self.now.unix_timestamp(),
-            send::Draft {
-                to,
-                id,
-                body: &body,
-                reply_to: None,
-            },
-        )?;
-        if let MailOutcome::Sent { receipt, .. } = outcome {
-            mark_request_message(self.tx, receipt, &request.id, false)?;
-        }
-        Ok(())
-    }
-}
 
 struct GroupMutation<'a> {
     tx: &'a GroupTx<'a>,
@@ -356,7 +176,7 @@ impl GroupMutation<'_> {
 
     fn notify(&self, request: &Request, action: &str, to: &str) -> Result<(), Error> {
         let mut sequence = self.tx.messages().next_receipt()?;
-        let id = crate::runtime::reserve_group_envelope_id(
+        let id = crate::runtime::reserve_envelope_id(
             self.tx,
             &self.actor.name,
             &mut sequence,
@@ -366,7 +186,7 @@ impl GroupMutation<'_> {
             "Request {} {action}. Run `formation request show {}` for details.",
             request.id, request.id,
         );
-        let (outcome, _) = send::in_group_transaction(
+        let (outcome, _) = send::in_transaction(
             self.tx,
             SeatRef::Name(&self.actor.name),
             self.now.unix_timestamp(),
@@ -542,7 +362,7 @@ pub(super) fn run(
     queue: &dyn Fn(&str) -> bool,
 ) -> Result<Request, Error> {
     match ctx.target()? {
-        Target::Legacy(room) => run_legacy(ctx, room, change, queue),
+        Target::Legacy(_) => Err(read_only()),
         Target::Home(home_group) => run_group(ctx, home_group, change, queue),
     }
 }
@@ -567,40 +387,6 @@ fn is_operator_change(caller: &Caller, change: &Change) -> bool {
             }
         )
     )
-}
-
-fn run_legacy(
-    ctx: &Ctx<'_>,
-    room: &MailContext,
-    change: Change,
-    queue: &dyn Fn(&str) -> bool,
-) -> Result<Request, Error> {
-    if is_operator_change(&room.caller, &change) {
-        return admiral_change(ctx, room, change, queue);
-    }
-    let (request, recipients) = room.store.write(|tx| {
-        grant::require_open_tx(tx)?;
-        let version = GroupVersion::from_record(tx.group().get()?.as_ref());
-        let roster = grant::require_roster_tx(tx)?;
-        let name = joined_caller(tx, &room.caller)?;
-        let actor = grant::find_roster_seat(&roster, &name)?;
-        let mutation = Mutation {
-            tx,
-            version,
-            actor,
-            roster: &roster,
-            now: (ctx.clock)(),
-        };
-        match change {
-            Change::Open(input) => mutation.open(input, &room.room),
-            Change::Existing { id, action } => mutation.update(&id, action),
-        }
-    })?;
-
-    for recipient in recipients {
-        wake::after_commit(ctx, &recipient, queue);
-    }
-    Ok(request)
 }
 
 fn run_group(
@@ -641,21 +427,6 @@ fn run_group(
     Ok(request)
 }
 
-fn joined_settlement_recipients(
-    tx: &Tx<'_>,
-    version: GroupVersion,
-    request: &Request,
-    roster: &[RosterSeat],
-) -> Result<Vec<String>, Error> {
-    let mut recipients = Vec::new();
-    for seat in rule::settlement_recipients_for(version, request, roster) {
-        if tx.seats().seen(&seat)?.is_some() {
-            recipients.push(seat);
-        }
-    }
-    Ok(recipients)
-}
-
 fn joined_group_settlement_recipients(
     tx: &GroupTx<'_>,
     version: GroupVersion,
@@ -669,22 +440,6 @@ fn joined_group_settlement_recipients(
         }
     }
     Ok(recipients)
-}
-
-fn joined_caller(tx: &Tx<'_>, caller: &Caller) -> Result<String, Error> {
-    match caller {
-        Caller::Session(session) => tx
-            .seats()
-            .by_session(session)?
-            .ok_or_else(|| Failure::SeatRequired.into()),
-        Caller::Explicit(name) => {
-            if tx.seats().seen(name)?.is_none() {
-                return Err(Failure::UnjoinedSeat(name.clone()).into());
-            }
-            Ok(name.clone())
-        }
-        Caller::None | Caller::Admiral | Caller::Join { .. } => Err(Failure::SeatRequired.into()),
-    }
 }
 
 fn joined_group_caller(tx: &GroupTx<'_>, caller: &Caller) -> Result<String, Error> {
@@ -705,7 +460,7 @@ fn joined_group_caller(tx: &GroupTx<'_>, caller: &Caller) -> Result<String, Erro
             }
             Ok(name.clone())
         }
-        Caller::None | Caller::Admiral | Caller::Join { .. } => Err(Failure::SeatRequired.into()),
+        Caller::None | Caller::Admiral => Err(Failure::SeatRequired.into()),
     }
 }
 
@@ -731,20 +486,6 @@ fn checked_note(note: Option<String>) -> Result<Option<String>, Error> {
         .transpose()
 }
 
-fn mark_request_message(
-    tx: &Tx<'_>,
-    receipt: i64,
-    request_id: &str,
-    terminal: bool,
-) -> Result<(), Error> {
-    let messages = tx.messages();
-    messages.mark_request(receipt, request_id)?;
-    if terminal {
-        messages.mark_terminal(receipt)?;
-    }
-    Ok(())
-}
-
 fn mark_group_request_message(
     tx: &GroupTx<'_>,
     receipt: i64,
@@ -759,8 +500,8 @@ fn mark_group_request_message(
     Ok(())
 }
 
-fn mail_admiral_request(
-    tx: &Tx<'_>,
+fn mail_group_operator_request(
+    tx: &GroupTx<'_>,
     operator: &str,
     request: &Request,
     recipient: &str,
@@ -776,124 +517,7 @@ fn mail_admiral_request(
     );
     let messages = tx.messages();
     let receipt = messages.insert(operator, recipient, &id, &body, now.unix_timestamp())?;
-    mark_request_message(tx, receipt, &request.id, terminal)
-}
-
-fn mail_group_operator_request(
-    tx: &GroupTx<'_>,
-    operator: &str,
-    request: &Request,
-    recipient: &str,
-    action: &str,
-    now: OffsetDateTime,
-    terminal: bool,
-) -> Result<(), Error> {
-    let mut sequence = tx.messages().next_receipt()?;
-    let id = crate::runtime::reserve_group_envelope_id(tx, operator, &mut sequence, "request")?;
-    let body = format!(
-        "Request {} {action}. Run `formation request show {}` for details.",
-        request.id, request.id
-    );
-    let messages = tx.messages();
-    let receipt = messages.insert(operator, recipient, &id, &body, now.unix_timestamp())?;
     mark_group_request_message(tx, receipt, &request.id, terminal)
-}
-
-fn admiral_change(
-    ctx: &Ctx<'_>,
-    room: &MailContext,
-    change: Change,
-    queue: &dyn Fn(&str) -> bool,
-) -> Result<Request, Error> {
-    let (request, recipients) = room.store.write(|tx| {
-        grant::require_open_tx(tx)?;
-        let version = GroupVersion::from_record(tx.group().get()?.as_ref());
-        let operator = version.operator();
-        let roster = grant::require_roster_tx(tx)?;
-        let (entered_by, terminal) = if matches!(room.caller, Caller::Admiral) {
-            (None, true)
-        } else {
-            let entered = joined_caller(tx, &room.caller)?;
-            grant::find_roster_seat(&roster, &entered)?;
-            (Some(entered), false)
-        };
-        let Change::Existing { id, action } = change else {
-            unreachable!()
-        };
-        let mut request = rule::require_request(&id, tx.requests().get(&id)?)?;
-        let now = (ctx.clock)();
-        let mut recipients = Vec::new();
-        let verb = match action {
-            Action::Settle {
-                option,
-                note,
-                source,
-            } => {
-                if terminal && source.is_some() {
-                    return Err(Failure::AdmiralSourceFromTerminal(operator).into());
-                }
-                if matches!(request.state, RequestState::Settled(_)) {
-                    return Err(Failure::Settled(id).into());
-                }
-                rule::require_option(&request.options, &option)?;
-                let source = source
-                    .as_deref()
-                    .map(|value| rule::text("source", value).map(str::to_owned))
-                    .transpose()?;
-                request.state = RequestState::Settled(RequestSettlement {
-                    option,
-                    seat: operator.to_owned(),
-                    grant_id: None,
-                    limit: None,
-                    workspaces: Vec::new(),
-                    note: checked_note(note)?,
-                    source,
-                    entered_by,
-                    terminal,
-                    at: now,
-                });
-                tx.messages().ack_request(operator, &request.id)?;
-                recipients = joined_settlement_recipients(tx, version, &request, &roster)?;
-                "settled"
-            }
-            Action::Reopen { admiral } => {
-                if !terminal && !admiral {
-                    return Err(Failure::AdmiralRequired.into());
-                }
-                let RequestState::Settled(settlement) = request.state else {
-                    return Err(Failure::NotSettled(id).into());
-                };
-                if request.asker != operator && tx.seats().seen(&request.asker)?.is_some() {
-                    recipients.push(request.asker.clone());
-                }
-                if settlement.seat != operator
-                    && settlement.seat != request.asker
-                    && tx.seats().seen(&settlement.seat)?.is_some()
-                {
-                    recipients.push(settlement.seat.clone());
-                }
-                request.overturned.push(settlement);
-                request.state = RequestState::Open {
-                    holder: Some(operator.to_owned()),
-                };
-                "reopened"
-            }
-            Action::Advise { .. } | Action::Pass { .. } => unreachable!(),
-        };
-        request.updated_at = now;
-        tx.requests().update(&request)?;
-        for recipient in &recipients {
-            mail_admiral_request(tx, operator, &request, recipient, verb, now, terminal)?;
-        }
-        if verb == "reopened" {
-            mail_admiral_request(tx, operator, &request, operator, verb, now, terminal)?;
-        }
-        Ok((request, recipients))
-    })?;
-    for recipient in recipients {
-        wake::after_commit(ctx, &recipient, queue);
-    }
-    Ok(request)
 }
 
 fn group_operator_change(
@@ -1002,91 +626,9 @@ pub(super) fn carry(ctx: &Ctx<'_>, from: &str) -> Result<Vec<Request>, Error> {
         return Err(Failure::CarryEndpointsRequired.into());
     }
     match ctx.target()? {
-        Target::Legacy(room) => carry_legacy(ctx, room, from),
+        Target::Legacy(_) => Err(read_only()),
         Target::Home(home_group) => carry_group(ctx, home_group, from),
     }
-}
-
-fn carry_legacy(ctx: &Ctx<'_>, room: &MailContext, from: &str) -> Result<Vec<Request>, Error> {
-    if ctx.env.is_cli_v2() {
-        if !ctx.env.has_explicit_target() {
-            return Err(Failure::CarryEndpointsRequired.into());
-        }
-        if from == room.room {
-            return Err(Failure::CarrySameEndpoint(from.to_owned()).into());
-        }
-    }
-    // A call from a known session is judged by that session's recorded binding in each room,
-    // whatever seat the call names: `--as` never lends a seat the session does not hold.
-    let session = crate::composition::known_session(ctx.env)?;
-    // Judge the destination before the source is opened, so a refusal reads nothing from it.
-    let snapshot = room.store.read()?;
-    grant::require_open_snapshot(&snapshot)?;
-    grant::require_roster_snapshot(&snapshot)?;
-    let seat = judged_seat(session.as_ref(), &room.caller, |id| {
-        snapshot.seats().by_session(id)
-    })?;
-    let claimant = keeper::Claimant::of(&room.caller, seat.as_deref());
-    keeper::require(&snapshot, claimant, CARRY, keeper::Disclose::Holder)?;
-    drop(snapshot);
-
-    let source_env = ctx
-        .env
-        .clone()
-        .with_mail_options(Some(from.to_owned()), None);
-    let source = crate::composition::compose_room(&source_env)?;
-    // Judge the source under its own records: a session holds there only the seat it is bound
-    // to there. The open requests come from the same snapshot the check passed on.
-    let snapshot = source.store.read()?;
-    let source_seat = judged_seat(session.as_ref(), &room.caller, |id| {
-        snapshot.seats().by_session(id)
-    })?;
-    let source_claimant = keeper::Claimant::of(&room.caller, source_seat.as_deref());
-    keeper::require(&snapshot, source_claimant, CARRY, keeper::Disclose::Nothing)?;
-    let open: Vec<_> = snapshot
-        .requests()
-        .list()?
-        .into_iter()
-        .filter(|request| matches!(request.state, RequestState::Open { .. }))
-        .collect();
-    drop(snapshot);
-    let now = (ctx.clock)();
-    room.store.write(|tx| {
-        grant::require_open_tx(tx)?;
-        let version = GroupVersion::from_record(tx.group().get()?.as_ref());
-        let operator = version.operator();
-        let roster = grant::require_roster_tx(tx)?;
-        let seat = judged_seat(session.as_ref(), &room.caller, |id| {
-            tx.seats().by_session(id)
-        })?;
-        let claimant = keeper::Claimant::of(&room.caller, seat.as_deref());
-        keeper::require(tx, claimant, CARRY, keeper::Disclose::Holder)?;
-        let mut carried = Vec::new();
-        for mut request in open {
-            if tx.requests().get(&request.id)?.is_some() {
-                continue;
-            }
-            if let RequestState::Open {
-                holder: Some(holder),
-            } = &mut request.state
-                && holder != ADMIRAL
-                && holder != GENERAL
-                && !roster.iter().any(|seat| seat.name == *holder)
-            {
-                *holder = carried_holder_legacy(&request.asker, &roster);
-            }
-            tx.requests().insert(&request)?;
-            let held_by_operator = matches!(
-                &request.state,
-                RequestState::Open { holder: Some(holder) } if holder == operator
-            );
-            if held_by_operator {
-                mail_admiral_request(tx, operator, &request, operator, "carried", now, false)?;
-            }
-            carried.push(request);
-        }
-        Ok(carried)
-    })
 }
 
 fn carry_group(
@@ -1158,12 +700,8 @@ fn carry_group(
             .filter(|request| matches!(request.state, RequestState::Open { .. }))
             .collect::<Vec<_>>()
     } else {
-        let source_env = ctx
-            .env
-            .clone()
-            .with_mail_options(Some(from.to_owned()), None);
-        let source = crate::composition::compose_room(&source_env)?;
-        let snapshot = source.store.read()?;
+        let source = crate::composition::compose_room(ctx.env, from)?;
+        let snapshot = source.store.read_compat()?;
         let source_seat = judged_seat(session.as_ref(), &home_group.caller, |id| {
             snapshot.seats().by_session(id)
         })?;
@@ -1230,16 +768,8 @@ fn judged_seat(
     Ok(match caller {
         Caller::Session(session) => bound(session)?,
         Caller::Explicit(name) => Some(name.clone()),
-        Caller::Admiral | Caller::None | Caller::Join { .. } => None,
+        Caller::Admiral | Caller::None => None,
     })
-}
-
-/// Choose who takes an orphaned request during legacy carry-over.
-fn carried_holder_legacy(asker: &str, roster: &[RosterSeat]) -> String {
-    if !roster.iter().any(|seat| seat.name == asker) {
-        return ADMIRAL.to_owned();
-    }
-    rule::commander_of(GroupVersion::Legacy, asker, roster).unwrap_or_else(|| ADMIRAL.to_owned())
 }
 
 /// Choose who holds a carried request inside a versioned platoon-command group.

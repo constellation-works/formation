@@ -1,26 +1,26 @@
-//! V2 `formation --cli-version 2 roster add` arguments and dispatch.
+//! `formation roster add` arguments and dispatch.
 
 use clap::Args;
 use formation_core::Env;
-use formation_core::app::card::MAX_INPUT_BYTES;
+use formation_core::app::roster::MAX_INPUT_BYTES;
 use formation_core::app::roster::{self, AddSeatRequest, Command};
 use std::process::ExitCode;
 
-use crate::command::common::contract::{self, CliVersion, GlobalOptions, TargetInput};
+use crate::command::common::contract::{self, GlobalOptions};
 use crate::command::common::stdin;
 use crate::output;
 
-/// Add one individual seat with a stable seat ID to a versioned group (requires --cli-version 2).
+/// Add one individual seat with a stable seat ID to a group.
 #[derive(Args)]
 #[command(after_help = "\
-Adds one seat to a versioned group in formation.sqlite3 without creating any per-seat directory,
-room database or session pointer file. Seat IDs are stable within a group; retired seat IDs cannot
-be reused. Titles are normalized to carry exactly one [<group>] prefix.
+Adds one seat to a group in formation.sqlite3 without creating a directory or file
+for it. Seat IDs are stable within a group; retired seat IDs cannot be reused. Titles are
+normalized to carry exactly one [<group>] prefix.
 
 Examples:
-  formation --cli-version 2 roster add orbit-sgt-2 --rank sergeant --unit dashboard \\
+  formation roster add orbit-sgt-2 --rank sergeant --unit dashboard \\
     --workspace orbit --reports-to orbit-lt --group g-23
-  printf 'order: implement dashboard\\n' | formation --cli-version 2 roster add orbit-sgt-2 \\
+  printf 'order: implement dashboard\\n' | formation roster add orbit-sgt-2 \\
     --rank sergeant --unit dashboard --workspace orbit --reports-to orbit-lt \\
     --title 'dashboard' --brief-stdin --group g-23 --json")]
 pub(super) struct Add {
@@ -60,36 +60,14 @@ pub(super) struct Add {
     /// Read initial `<label>: <text>` brief lines from stdin (maximum 64 KiB input, 8 KiB filed).
     #[arg(long)]
     brief_stdin: bool,
-    /// Legacy alias for --group.
-    #[arg(long = "room", value_name = "NAME|PATH", hide = true)]
-    room_flag: Option<String>,
     /// Print the result as JSON.
     #[arg(long)]
-    pub(super) json: bool,
+    json: bool,
 }
 
 pub(super) fn run(env: &Env, global: &GlobalOptions, args: Add) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    if global.cli_version != CliVersion::V2 {
-        return output::contract_usage_error(
-            "unsupported_cli_version_action",
-            "roster add requires --cli-version 2",
-            mode,
-        );
-    }
-    let target = match contract::resolve_target(
-        env,
-        global,
-        TargetInput {
-            room_flag: args.room_flag,
-            room_pos: None,
-            require_explicit: false,
-            command_name: "roster add",
-            legacy_mail_conflict: false,
-            uses_env_default: true,
-            mode,
-        },
-    ) {
+    let target = match contract::resolve_target(env, global, mode) {
         Ok(target) => target,
         Err(code) => return code,
     };

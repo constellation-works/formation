@@ -3,13 +3,12 @@ Validate a platoon plan on stdin offline; grants no routes
 Usage: formation group check [OPTIONS]
 
 Options:
-      --json                   Print the result as JSON
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --json               Print the result as JSON
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help
 
 Reads one JSON platoon plan on stdin (maximum 256 KiB) and expands its seats without opening the
 Formation home. A valid plan grants no routes or authority.
 
 Example:
-  formation --cli-version 2 group check --json < examples/plan.json
+  formation group check --json < examples/plan.json

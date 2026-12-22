@@ -553,7 +553,7 @@ fn roster() -> Vec<RosterSeat> {
 
 fn validated(document: &str) -> Result<house::HouseFile, &'static str> {
     house::decode(document.as_bytes())
-        .and_then(|decoded| decoded.validate(&roster()))
+        .and_then(|decoded| decoded.validate(Some(&roster())))
         .map_err(|error| error.code())
 }
 

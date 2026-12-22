@@ -4,25 +4,17 @@ mod catalog;
 mod group;
 mod seat;
 mod staffing;
-#[cfg(test)]
-mod tests;
 mod unit;
-mod view;
 
-use cw_cli::{Cell, Column, Sink, Table};
-use formation_core::Summary;
 use formation_core::app::roster::{
-    Close, CloseEvidenceKind, CloseEvidenceReceipt, ClosedGroup, HandoffTarget, HandoffView,
-    ImportOutcome, Listing, Outcome, Room, Status, View,
+    CloseEvidenceKind, CloseEvidenceReceipt, ClosedGroup, HandoffTarget, HandoffView, Outcome,
 };
 use std::fmt::Display;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
 use super::Mode;
-use super::common::terminal;
 use super::common::text::display_line;
-use super::common::time::{short_time, today};
 
 /// Says how both text forms of a group handoff mark stored text and what that text is worth.
 const REPORT_NOTICE: &str = "Report text is quoted with \"> \" (bare \">\" on blank lines). \
@@ -43,7 +35,6 @@ fn write_quoted(out: &mut impl Write, text: &str) -> io::Result<()> {
 
 pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode) -> ExitCode {
     match result {
-        Ok(Outcome::Summary(summary)) => summary_output(&summary, mode),
         Ok(Outcome::Plan(plan)) => catalog::plan_output(&plan, mode),
         Ok(Outcome::Ranks(ranks)) => catalog::ranks_output(ranks, mode),
         Ok(Outcome::Rank(rank)) => catalog::rank_output(rank, mode),
@@ -65,13 +56,9 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
         Ok(Outcome::SeatShown(detail)) => seat::seat_detail_output(&detail, mode),
         Ok(Outcome::SeatMutated(mutation)) => seat::seat_mutation_output(&mutation, mode),
         Ok(Outcome::SeatRetired(retirement)) => seat::seat_retirement_output(&retirement, mode),
-        Ok(Outcome::View(view)) => view_output(&view, mode),
-        Ok(Outcome::Listed(list)) => list_output(&list, mode),
         Ok(Outcome::CloseEvidenceSaved(receipt)) => close_evidence_output(&receipt, mode),
         Ok(Outcome::GroupClosed(close)) => group_close_output(&close, mode),
         Ok(Outcome::GroupHandoff(view)) => handoff_output(&view, mode),
-        Ok(Outcome::GroupImported(result)) => import_output(&result, mode),
-        Ok(Outcome::Closed(close)) => close_output(&close, mode),
         Err(error) if mode == Mode::Human => super::common::error::plain_error(&error),
         Err(error) => super::common::error::error(&error),
     }
@@ -198,28 +185,6 @@ pub(crate) fn input_failure(error: &dyn Display, mode: Mode) -> ExitCode {
     }))
 }
 
-fn summary_output(summary: &Summary, mode: Mode) -> ExitCode {
-    let mut out = io::stdout().lock();
-    let result = if mode == Mode::Json {
-        super::common::json::to_writer(&mut out, summary).and_then(|()| writeln!(out))
-    } else {
-        writeln!(
-            out,
-            "{} seats, {} directed routes",
-            summary.seats, summary.routes
-        )
-    };
-    super::common::stdout_result(result)
-}
-
-/// Render a room roster.
-fn view_output(view: &View, mode: Mode) -> ExitCode {
-    if mode == Mode::Json {
-        return super::common::json::write_json(&serde_json::json!(view));
-    }
-    view_human(view, mode)
-}
-
 fn close_evidence_output(receipt: &CloseEvidenceReceipt, mode: Mode) -> ExitCode {
     if mode == Mode::Json {
         return super::common::json::write_json(&serde_json::json!(receipt));
@@ -247,106 +212,4 @@ fn group_close_output(close: &ClosedGroup, mode: Mode) -> ExitCode {
         close.closure.kind.as_str(),
         super::common::text::display_line(close.closure.reason.as_deref().unwrap_or("no reason")),
     ))
-}
-
-fn import_output(result: &ImportOutcome, mode: Mode) -> ExitCode {
-    if mode == Mode::Json {
-        return super::common::json::write_json(&serde_json::json!(result));
-    }
-    let (action, source) = match result {
-        ImportOutcome::Preview(source) => ("previewed", source),
-        ImportOutcome::Imported(manifest) => ("imported", &manifest.source),
-    };
-    super::common::stdout_result(writeln!(
-        io::stdout().lock(),
-        "{action} {} as {}\nfingerprint {}",
-        source.room,
-        source.group,
-        source.fingerprint,
-    ))
-}
-
-fn close_output(close: &Close, mode: Mode) -> ExitCode {
-    if mode == Mode::Json {
-        return super::common::json::write_json(&serde_json::json!(close));
-    }
-    super::common::stdout_result(writeln!(
-        io::stdout().lock(),
-        "room {} closed {} by {}",
-        close.room,
-        close.closed_at,
-        close.closed_by
-    ))
-}
-
-fn list_output(list: &Listing, mode: Mode) -> ExitCode {
-    {
-        let mut stderr = io::stderr().lock();
-        for failure in &list.unreadable {
-            let room = failure.room.escape_debug();
-            let message = failure.error.to_string();
-            let message = message.lines().collect::<Vec<_>>().join(" ");
-            let _ = writeln!(stderr, "formation: could not read room {room}: {message}");
-        }
-        if list.rooms.is_empty() {
-            let status = list.filter.map_or("", |status| match status {
-                Status::Active => " active",
-                Status::Closed => " closed",
-            });
-            let _ = writeln!(stderr, "No{status} rooms found in the Formation home.");
-        }
-    }
-    if mode == Mode::Json {
-        return super::common::json::write_json(&serde_json::json!(list.rooms));
-    }
-    if list.rooms.is_empty() {
-        return ExitCode::SUCCESS;
-    }
-    let mut sink = Sink::stdio(terminal::decide(mode));
-    let written = sink.emit(&(), |_| list_table(&list.rooms));
-    terminal::finish(sink, written)
-}
-
-/// One row per room. A narrow terminal loses `CLOSED BY`, then `WORKSPACES`; `--json` carries both.
-fn list_table(rooms: &[Room]) -> Table {
-    let mut table = Table::new([
-        Column::new("ROOM"),
-        Column::new("STATUS"),
-        Column::new("OPENED"),
-        Column::new("CLOSED"),
-        Column::new("CLOSED BY").optional(1),
-        Column::new("SEATS"),
-        Column::new("WORKSPACES").optional(2),
-        Column::new("LAST SEEN"),
-    ]);
-    for room in rooms {
-        table.push(room_cells(room));
-    }
-    table
-}
-
-fn room_cells(room: &Room) -> [Cell; 8] {
-    let seats = match room.seats.planned {
-        Some(planned) => format!("{}/{planned} held", room.seats.held),
-        None => format!("{} joined (no roster)", room.seats.joined),
-    };
-    let workspaces = (!room.workspaces.is_empty())
-        .then(|| room.workspaces.join(", ").escape_debug().to_string());
-    let stamp = |value: Option<&str>| Cell::from(short_time(value, today()));
-    [
-        Cell::new(room.room.escape_debug().to_string()),
-        Cell::new(room.status.as_str()),
-        stamp(room.opened_at.as_deref()),
-        stamp(room.closed_at.as_deref()),
-        Cell::from(room.closed_by.clone()),
-        Cell::new(seats),
-        Cell::from(workspaces),
-        stamp(room.last_seen.as_deref()),
-    ]
-}
-
-fn view_human(view: &View, mode: Mode) -> ExitCode {
-    let mut sink = Sink::stdio(terminal::decide(mode));
-    let written = view::emit(&mut sink, view, today());
-    terminal::finish(sink, written)
 }

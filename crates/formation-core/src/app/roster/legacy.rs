@@ -1,4 +1,4 @@
-//! Seats and briefs of a legacy room, for the version 2 `roster list` and `roster show`.
+//! Seats and briefs of a legacy room, for `roster list` and `roster show`.
 //!
 //! Reads one snapshot and writes nothing. Ranks keep the names the room stored.
 
@@ -7,12 +7,12 @@ use formation_store::contract::{ADMIRAL, GroupId, StoreFormat};
 use formation_store::{RosterSeat, Snapshot};
 use std::collections::BTreeMap;
 
+use super::brief::{self, Source};
 use super::group::GroupStatus;
 use super::seat::{
     BriefSource, SeatBrief, SeatBriefLine, SeatDetail, SeatListEntry, SeatListFilter, SeatListing,
     render_brief_text,
 };
-use crate::app::card::{self, Source};
 use crate::app::mail::{SeatStatus, who};
 use crate::composition::{self, ReadTarget};
 
@@ -91,13 +91,13 @@ impl Room {
             filed_at: None,
             filed_by: None,
             filed_bytes: 0,
-            filed_limit_bytes: card::rule::MAX_CARD_BYTES,
+            filed_limit_bytes: brief::rule::MAX_CARD_BYTES,
             lines: Vec::new(),
             text: String::new(),
         };
         let mut crew = None;
         if seat.roster.is_some() {
-            let card = card::compose(&self.snapshot, &self.name, name)?;
+            let card = brief::compose(&self.snapshot, &self.name, name)?;
             detail.filed_at = card.filed_at;
             detail.filed_by = card.filed_by;
             for line in card.lines {
@@ -235,7 +235,7 @@ impl Room {
     }
 }
 
-/// The legacy room the invocation selects, or `None` when it selects a version 2 group.
+/// The legacy room the invocation selects, or `None` when it selects a current group.
 pub(super) fn find(env: &crate::Env) -> Result<Option<Room>, Error> {
     let ReadTarget::Named(name) = composition::resolve_read_target(env)? else {
         return Ok(None);

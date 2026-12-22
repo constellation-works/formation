@@ -329,7 +329,7 @@ fn duty_reads_need_no_group_or_database_and_text_stays_inert() {
         &["duty", "check", "--json"][..],
         &["duty", "list", "--json"][..],
         &["duty", "show", "colonel", "--json"][..],
-        &["--cli-version", "2", "duty", "show", "global", "--json"][..],
+        &["duty", "show", "global", "--json"][..],
     ] {
         let output = home.run_with(args, &[("FORMATION_GROUP", "g-404")]);
         assert!(output.status.success(), "{args:?}: {output:?}");
@@ -533,10 +533,7 @@ fn assigned_duties_follow_the_pinned_file_and_the_actual_occupant() {
     home.write(EXAMPLE);
     let invoke = |session: &str, args: &[&str], ok: bool| {
         let mut command = home.root.command(env!("CARGO_BIN_EXE_formation"));
-        command
-            .args(["--cli-version", "2"])
-            .args(args)
-            .arg("--json");
+        command.args(args).arg("--json");
         if !session.is_empty() {
             command.env("CODEX_THREAD_ID", session);
         }

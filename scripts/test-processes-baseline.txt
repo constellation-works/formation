@@ -6,21 +6,20 @@
 # accepted so the baseline can be ratcheted down. Raising a baseline needs an
 # edit here that records why the new call site is bounded. Files at zero are
 # omitted. `tests/support/mod.rs` is the owner and is not counted.
-# Existing admiral fixture calls moved with their tests; no new spawn sites.
-admiral.rs 2
-admiral_grant.rs 2
-admiral_mail.rs 3
-admiral_request.rs 2
-golden.rs 22
-grant.rs 4
+# Existing operator fixture calls, renamed with their test files; no new spawn sites.
+general_grant.rs 2
+general_mail.rs 3
+general_request.rs 2
+golden.rs 4
+grant.rs 2
 grant_load.rs 5
-hook.rs 32
+hook.rs 31
 init.rs 3
-mail.rs 26
-request.rs 18
+mail.rs 21
+request.rs 16
 script.rs 14
-# support/admiral.rs: the Home fixture's bare spawns, moved here from admiral.rs.
-support/admiral.rs 6
+# support/general.rs: the Home fixture's bare spawns.
+support/general.rs 4
 # support/process_guard.rs: the non-Linux `ps` probe that reads a PID's start time.
 support/process_guard.rs 1
 watch.rs 12

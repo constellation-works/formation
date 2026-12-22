@@ -6,13 +6,11 @@ Commands:
   add       Grant an authority class to a rank or seat for the day
   withhold  Withhold an authority class from a rank or seat for the day
   revoke    Revoke an active grant or withhold by identifier
-  list      List active room grants, what one seat settles now, or who settles each class
+  list      List active group grants, what one seat settles now, or who settles each class
   check     Check whether a seat may settle an authority class in a workspace
   help      Print this message or the help of the given subcommand(s)
 
 Options:
-      --room <NAME|PATH>       Room name or directory path (default: $FORMATION_ROOM or session file)
-      --as <SEAT>              Seat name for this command (default: seat recorded for this session, or admiral at a terminal)
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --as <SEAT>          Seat name for this command (default: seat recorded for this session, or the general at a terminal)
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help

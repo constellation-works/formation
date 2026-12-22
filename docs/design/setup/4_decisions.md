@@ -157,6 +157,6 @@ The shipped hook commands stay `formation hook --provider <client> --event <even
 
 ### Consequences
 
-One installed set of hooks serves both contracts, and a later default switch needs no hook refresh for routing. Tests pin the template commands and run them against both kinds of session. **Cost:** hook routing cannot be pinned per installation. A future hook option that does depend on the contract must be added to the templates as a new release, refreshed by `init`, and trusted again in Codex.
+One installed set of hooks serves both contracts, and a later default switch needs no hook refresh for routing. That switch came with the [removal of the legacy commands](../platoon-command/4_decisions.md#legacy-commands-are-removed-at-once-deviating-from-std-017-r35): the pointer route is gone, and the installed hooks did not change. Tests pin the template commands and run them against both kinds of session. **Cost:** hook routing cannot be pinned per installation. A future hook option that does depend on the contract must be added to the templates as a new release, refreshed by `init`, and trusted again in Codex.
 
 **Principles:** CP-3 and CP-1: one hook command per event and client, whichever contract the seat joined under, and a refusal instead of a guessed route when the database cannot be read.

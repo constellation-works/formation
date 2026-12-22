@@ -17,9 +17,9 @@ The lieutenant who owns attention does this once:
 :<repo>
 :<base>
 VALUES
-formation --cli-version 2 watch add attention -- "$formation_skill/scripts/attention-read.sh" "${selector#:}"
-formation --cli-version 2 watch add ci --every 300 -- "$formation_skill/scripts/ci-read.sh" "${repo#:}" "${base#:}"
-formation --cli-version 2 watch run
+formation watch add attention -- "$formation_skill/scripts/attention-read.sh" "${selector#:}"
+formation watch add ci --every 300 -- "$formation_skill/scripts/ci-read.sh" "${repo#:}" "${base#:}"
+formation watch run
 ```
 
 - Set `formation_skill` to the absolute path of the folder that holds `SKILL.md`. The selector is `hm_<owner>/ws_<name>`, the repo is `owner/name` and the base is the base branch.

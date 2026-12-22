@@ -1,31 +1,19 @@
 Register this seat, or rebind it to this session.
 
-A single positional is always the seat; use --room when omitting the seat.
+Without a seat, the seat and group come from this session's open Scribe group.
 
-Usage: formation mail join [OPTIONS] [NAME] [ROOM]
+Usage: formation mail join [OPTIONS] [NAME]
 
 Arguments:
   [NAME]
           Seat name to register or rebind
 
-  [ROOM]
-          Room name or directory path
-
 Options:
-      --room <NAME|PATH>
-          Room name or directory path (default: $FORMATION_ROOM or session file)
-
       --as <SEAT>
-          Seat name for this command (default: seat recorded for this session, or admiral at a terminal)
+          Seat name for this command (default: seat recorded for this session, or the general at a terminal)
 
       --json
           Print JSON, overriding $FORMATION_FORMAT (auto, human or json)
-
-      --cli-version <VERSION>
-          CLI contract version (independent of stored format)
-          
-          [default: 1]
-          [possible values: 1, 2]
 
       --group <NAME|PATH>
           Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)

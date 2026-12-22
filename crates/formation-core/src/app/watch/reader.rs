@@ -66,7 +66,6 @@ impl<'a> App for ReaderApp<'a> {
         let (room, caller) = room::resolve(ctx)?;
         let clock = ctx.clock;
         let (occupant, id, role) = room.write(|tx| {
-            tx.ensure_open(&room)?;
             let occupant = tx.occupant(caller)?;
             let now = clock().unix_timestamp();
             let (id, role) = tx.register(&occupant.seat, cmd.pid, now, now + LEASE_SECONDS)?;

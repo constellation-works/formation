@@ -1,17 +1,13 @@
 Open a request and send it to your parent
 
-Usage: formation request open [OPTIONS] --class <CLASS> --record <POINTER> --ask <TEXT> --option <LABEL: TEXT> --recommend <LABEL> [ROOM]
-
-Arguments:
-  [ROOM]  Room name or directory path
+Usage: formation request open [OPTIONS] --class <CLASS> --record <POINTER> --ask <TEXT> --option <LABEL: TEXT> --recommend <LABEL>
 
 Options:
+      --as <SEAT>              Joined seat to act as (default: session seat; a terminal acts as the general)
       --class <CLASS>          Authority class from the catalog
-      --room <NAME|PATH>       Room name or directory path (default: $FORMATION_ROOM or session file)
-      --as <SEAT>              Joined seat to act as (default: session seat; terminal settle and reopen use admiral)
+      --json                   Print machine-readable JSON
       --record <POINTER>       Pointer to the task, pull request or other record
       --ask <TEXT>             One-sentence ask
-      --json                   Print machine-readable JSON
       --option <LABEL: TEXT>   Choice as "label: text". Supply this flag two to four times
       --recommend <LABEL>      Label of the option you recommend
       --blocking               Mark the request as blocking the asker's work
@@ -19,6 +15,5 @@ Options:
       --binds <WORKSPACE>      Workspace this decision binds. Repeat for each bound workspace (default: target workspace)
       --settle <LABEL>         Open and settle with this option under your own authority
       --after <REQUEST>        Open anyway, as a follow-up, when the record already has a ruling: name the request the refusal prints
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
       --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
   -h, --help                   Print help

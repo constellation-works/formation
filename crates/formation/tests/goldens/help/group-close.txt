@@ -12,7 +12,6 @@ Options:
       --confirm                Confirm final closure
       --incomplete <REASON>    Record an incomplete closure with the specified reason
       --json                   Print the result as JSON
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
       --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
   -h, --help                   Print help
 
@@ -24,4 +23,4 @@ close records its gaps and accepting successors from the inventory. Live writers
 prevent either close.
 
 Example:
-  formation --cli-version 2 group close g-23 --revision 3 --inventory ARTIFACT --confirm
+  formation group close g-23 --revision 3 --inventory ARTIFACT --confirm

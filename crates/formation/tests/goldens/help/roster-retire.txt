@@ -1,4 +1,4 @@
-Permanently retire one active seat in a versioned group (requires --cli-version 2)
+Permanently retire one active seat in a group
 
 Usage: formation roster retire [OPTIONS] <SEAT>
 
@@ -6,12 +6,11 @@ Arguments:
   <SEAT>  Exact seat ID to retire
 
 Options:
-      --confirm                Confirm permanent retirement of this seat ID
-      --reason <TEXT>          Optional reason recorded in group history
-      --json                   Print the result as JSON
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --confirm            Confirm permanent retirement of this seat ID
+      --reason <TEXT>      Optional reason recorded in group history
+      --json               Print the result as JSON
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help
 
 Permanently retires one active seat in formation.sqlite3, releasing any bound host session route
 while keeping seat history, filed brief, messages and artifact attribution intact. Requires
@@ -19,4 +18,4 @@ while keeping seat history, filed brief, messages and artifact attribution intac
 remain on the seat. A retired seat ID cannot be reused within the same group.
 
 Example:
-  formation --cli-version 2 roster retire orbit-sgt-1 --confirm --group g-23 --json
+  formation roster retire orbit-sgt-1 --confirm --group g-23 --json

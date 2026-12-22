@@ -8,7 +8,7 @@
 use cw_base::{Error, Kind};
 use formation_store::contract::SeatHistoryEvent;
 use formation_store::contract::roster::Rank;
-use formation_store::{GroupSnapshot, GroupTx, Role, RosterSeat, SessionId, Snapshot, Tx};
+use formation_store::{GroupSnapshot, GroupTx, Role, RosterSeat, SessionId, Snapshot};
 
 use crate::app::roster::catalog::GroupVersion;
 use crate::composition::Caller;
@@ -62,24 +62,6 @@ pub(crate) trait RoomRecords {
 
     /// Whether `seat` is currently joined (and active) in the room or group.
     fn joined(&self, seat: &str) -> Result<bool, Error>;
-}
-
-impl RoomRecords for Tx<'_> {
-    fn group_version(&self) -> Result<GroupVersion, Error> {
-        Ok(GroupVersion::from_record(self.group().get()?.as_ref()))
-    }
-
-    fn roster_seats(&self) -> Result<Vec<RosterSeat>, Error> {
-        self.roster().seats()
-    }
-
-    fn applied_by(&self) -> Result<Option<String>, Error> {
-        Ok(self.roster().application()?.and_then(|(_, by)| by))
-    }
-
-    fn joined(&self, seat: &str) -> Result<bool, Error> {
-        Ok(self.seats().seen(seat)?.is_some())
-    }
 }
 
 impl RoomRecords for Snapshot {

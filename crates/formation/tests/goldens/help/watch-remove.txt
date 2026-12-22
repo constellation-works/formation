@@ -1,15 +1,12 @@
 Drop a watch and forget its remembered fingerprints
 
-Usage: formation watch remove [OPTIONS] <NAME> [ROOM]
+Usage: formation watch remove [OPTIONS] <NAME>
 
 Arguments:
   <NAME>  Watch name
-  [ROOM]  Room name or directory path
 
 Options:
-      --room <NAME|PATH>       Room name or directory path (default: $FORMATION_ROOM or session file)
-      --to <SEAT>              Seat the watch mails (default: the calling seat)
-      --as <SEAT>              Seat name for this command (default: seat recorded for this session)
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --as <SEAT>          Seat name for this command (default: seat recorded for this session)
+      --to <SEAT>          Seat the watch mails (default: the calling seat)
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help

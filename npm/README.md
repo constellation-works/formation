@@ -19,10 +19,10 @@ formation --version
 To try it without a global install, run one command with `npx`:
 
 ```sh
-npx -y @orbit-tools/formation roster check --json < roster.json
+npx -y @orbit-tools/formation group check --json < plan.json
 ```
 
-The [example roster](https://github.com/constellation-works/formation/blob/HEAD/examples/roster.json) is a file you can feed to that command.
+The [example plan](https://github.com/constellation-works/formation/blob/HEAD/examples/plan.json) is a file you can feed to that command.
 
 ## How the install works
 
@@ -71,7 +71,7 @@ macOS and Linux, on arm64 or x64. Any other platform fails with `unsupported pla
 | `FORMATION_BINARY` | Path to a local `formation` binary. Skips the download and trusts that path. |
 | `FORMATION_SKIP_DOWNLOAD=1` | Skips the postinstall download. The first run then downloads and verifies the binary. |
 
-Formation's own variables, such as `FORMATION_ROOM` and `FORMATION_HOME`, reach the binary unchanged.
+Formation's own variables, such as `FORMATION_GROUP` and `FORMATION_HOME`, reach the binary unchanged.
 
 ## License
 

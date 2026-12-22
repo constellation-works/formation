@@ -1,19 +1,16 @@
-//! Read the caller's room status.
+//! Read the caller's group status.
 
 use clap::Args;
 use formation_core::Env;
 use formation_core::app::status;
 use std::process::ExitCode;
 
-use super::common::contract::{self, GlobalOptions, TargetInput};
+use super::common::contract::{self, GlobalOptions};
 
-/// Show a read-only overview of the room.
+/// Show a read-only overview of the group.
 #[derive(Args)]
 pub(crate) struct Status {
-    /// Room name or directory path.
-    #[arg(long, value_name = "NAME|PATH")]
-    room: Option<String>,
-    /// Calling seat (defaults to the session seat or terminal admiral).
+    /// Calling seat (defaults to the session seat or the general at a terminal).
     #[arg(long = "as", value_name = "SEAT")]
     seat: Option<String>,
     /// Print full recent message bodies.
@@ -22,32 +19,17 @@ pub(crate) struct Status {
     /// Number of recent messages to show.
     #[arg(long, default_value_t = 5)]
     recent: usize,
-    /// For a v2 group, show changes after this revision.
+    /// Show changes after this group revision.
     #[arg(long, value_name = "N")]
     after_revision: Option<u64>,
     /// Print JSON, overriding $FORMATION_FORMAT.
     #[arg(long)]
     json: bool,
-    /// Room name or directory path.
-    #[arg(value_name = "ROOM", conflicts_with = "room")]
-    room_pos: Option<String>,
 }
 
 pub(crate) fn run(env: Env, global: &GlobalOptions, args: Status) -> ExitCode {
     let mode = crate::output::resolve_mode(args.json);
-    let target = match contract::resolve_target(
-        &env,
-        global,
-        TargetInput {
-            room_flag: args.room,
-            room_pos: args.room_pos,
-            require_explicit: false,
-            command_name: "status",
-            legacy_mail_conflict: false,
-            uses_env_default: true,
-            mode,
-        },
-    ) {
+    let target = match contract::resolve_target(&env, global, mode) {
         Ok(target) => target,
         Err(code) => return code,
     };

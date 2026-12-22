@@ -1,5 +1,0 @@
-room earlier, closed 2000-01-01 by chief, roster applied 2000-01-01 by chief
-SEAT        RANK     WORKSPACE  MODEL  EFFORT  RECORD  PRESENCE         UNREAD
-admiral     -        -          -      -       -       -                     -
-├─ captain  captain  app        -      -       -       not joined            -
-└─ chief    chief    -          -      -       -       seen 2000-01-01       0

@@ -17,8 +17,7 @@ related_artifacts: []
 # Formation — Platoon command design
 
 This covers staffing, reporting, work ownership and the public CLI. The
-[overview](1_overview.md) shows the starting tree. Commands below are version 2 and
-leave out `--cli-version 2`, which builds need until the flag is removed. [Usage](../../usage.md) is authoritative for exact
+[overview](1_overview.md) shows the starting tree. [Usage](../../usage.md) is authoritative for exact
 flags and refusals.
 
 ## Contents
@@ -559,10 +558,11 @@ Keep the new hierarchy distinct from the historical meaning of a rank.
 The [retirement list](references/retirement.md) marks every legacy command, flag,
 setting, hook route and design as remove, keep or replace.
 
-The steps below record how version 2 was introduced. The last of them, removing the
-old commands, skips the warning release under a
+The steps below record how these commands were introduced beside the old ones, behind a
+`--cli-version` flag. The last step, removing the old commands and the flag, is done. It
+skipped the warning release under a
 [recorded deviation](4_decisions.md#legacy-commands-are-removed-at-once-deviating-from-std-017-r35).
-`group import`, described under the transition, goes with them.
+`group import`, described under the transition, went with them.
 
 1. Introduce group reads, schema versioning and a compatibility reader first.
    Preserve historical IDs, original role labels, transcripts, grants, decisions

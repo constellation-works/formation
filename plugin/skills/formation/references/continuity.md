@@ -10,7 +10,7 @@ A seat outlives the session that holds it. Use this when a session nears its con
 
 ## Coming back to the same seat
 
-1. `formation --cli-version 2 roster show <seat> --group <group>` should name this session as the one that holds the seat.
+1. `formation roster show <seat> --group <group>` should name this session as the one that holds the seat.
 2. Read your duty and rules again, then your record and handoff.
 3. Compare the handoff with live tasks, claims and pull requests before you act on it.
 4. Restart your watch reader if `watch list` shows none.
@@ -25,7 +25,7 @@ Replace a session only when it cannot continue or the general or its superior de
 2. The seat's own session, the colonel or the general runs:
 
    ```sh
-   formation --cli-version 2 group start <group> --seat <seat> --replace --generation <n>
+   formation group start <group> --seat <seat> --replace --generation <n>
    ```
 
    `roster show --json` gives the generation. Read it just before you run this.

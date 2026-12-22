@@ -1,4 +1,4 @@
-//! Output rendering for v2 group views, historical shifts and deployed unit instances.
+//! Output rendering for group views, historical shifts and deployed unit instances.
 
 use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::app::roster::{
@@ -21,7 +21,10 @@ pub(super) fn groups_output(listing: &GroupListing, mode: Mode) -> ExitCode {
             let room = failure.room.escape_debug();
             let message = failure.error.to_string();
             let message = message.lines().collect::<Vec<_>>().join(" ");
-            let _ = writeln!(stderr, "formation: could not read room {room}: {message}");
+            let _ = writeln!(
+                stderr,
+                "formation: could not read legacy group {room}: {message}"
+            );
         }
         if listing.groups.is_empty() {
             let status = listing.filter.map_or("", |status| match status {
@@ -123,14 +126,9 @@ fn emit_group_view<O: Write, E: Write>(
 }
 
 fn group_title(view: &GroupView, date: Date) -> String {
-    let mut header = format!(
-        "group {} ({}, v{}",
-        view.id.escape_debug(),
-        view.source.label(),
-        view.format_version
-    );
+    let mut header = format!("group {} ({}", view.id.escape_debug(), view.source.label());
     if let Some(revision) = view.revision {
-        header.push_str(&format!(" rev {revision}"));
+        header.push_str(&format!(", rev {revision}"));
     }
     header.push_str(&format!("), {}", view.status.as_str()));
     if view.status == GroupStatus::Suspended {
