@@ -10,5 +10,5 @@ Options:
       --generation <GENERATION>  Expected occupant generation from duty show --assigned
       --reason <REASON>          Explanation saved in the duty history
       --json                     Print a JSON document
-      --group <NAME|PATH>        Group [default: $FORMATION_GROUP, session's, or sole not closed]
+      --group <NAME|PATH>        Group [default: $FORMATION_GROUP or session's]
   -h, --help                     Print help

@@ -4,5 +4,5 @@ Usage: formation watch run [OPTIONS]
 
 Options:
       --as <SEAT>          Seat to act as [default: your session's]
-      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP or session's]
   -h, --help               Print help

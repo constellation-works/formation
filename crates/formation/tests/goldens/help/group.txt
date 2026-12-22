@@ -23,5 +23,5 @@ Help:
   help     Print this message or the help of the given subcommand(s)
 
 Options:
-      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
+      --group <NAME|PATH>  Group; see each command's help for its default
   -h, --help               Print help
