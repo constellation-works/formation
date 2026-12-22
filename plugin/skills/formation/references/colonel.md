@@ -83,7 +83,7 @@ Dissolve it with `unit retire company <company> --confirm --revision <n> --reaso
 | Something new | The major with the fewest open asks |
 | A review | A major who did not write it, on another model family where the risk is high |
 
-Add a major with `roster add 0-maj-<subject> --rank major --reports-to <your seat>`. `roster add` does not add the seat to the plan, so `group start` will refuse it with `unknown_seat`; open it manually with `formation seat <seat> <group>` (or add the seat to the plan with `group apply --confirm` first, then `group start` can pick it up).
+Add a major with `roster add 0-maj-<subject> --rank major --reports-to <your seat>`. `roster add` does not add the seat to the plan, so `group start` will refuse it with `unknown_seat`; open it manually with `formation seat <seat> <group>`.
 
 A **round** gives one design to several majors who write alone. Only the general orders one. Give each the task, the word `round` and a letter, and nothing else. A later addition goes to all of them in the same words. When all have answered, read every draft, choose one, fold in the best of the others and open one `design` request for the general. Say in it if you run on the same model as a writer.
 
