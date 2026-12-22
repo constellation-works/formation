@@ -20,8 +20,8 @@ A line's WORKSPACE is the workspace its grant was entered for, so a grant for `a
 winner per seat and class, the line `grant check` selects for that workspace: seat before rank,
 then workspace before `all`, then room, house file, catalog. A seat's `all` grant still beats a
 rank withhold entered for the workspace, and keeps `all` as its WORKSPACE. `--origin` filters
-the winners. A filter without `--by` groups by class. Grouping by class also lists classes nobody settles, with their default holder,
-unless another filter narrows the view.
+the winners. A filter without `--by` groups by class. Grouping by class also lists classes nobody
+settles, with their default holder, unless another filter narrows the view.
 
 Examples:
   formation grant list
