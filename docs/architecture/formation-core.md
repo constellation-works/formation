@@ -56,7 +56,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 
 ### Shared runtime
 
-`runtime/` supplies the uniform execution boundary (`App` trait, `RoomAccess`, `Ctx` and `exec`), UTC clock, audit helpers (`AuditAction`, fail-open `AuditGuard` for both legacy rooms and home-database groups, transactional `record_delivery` and `record_group_transaction` with its `AuditCaller`), envelope id reservation (`reserve_envelope_id`) and the shared presence window (`held`).
+`runtime/` supplies the uniform execution boundary (`App` trait, `RoomAccess`, `Ctx` and `exec`), UTC clock, audit helpers (`AuditAction`, fail-open `AuditGuard` for home-database groups only, on the existing-group and join paths that carry a `HomeStore` and `GroupId` — legacy rooms are read-only and are never guarded — and transactional `record_delivery` and `record_group_transaction` with its `AuditCaller`, which append through the caller's home-database `GroupTx` and likewise never apply to legacy rooms), envelope id reservation (`reserve_envelope_id`) and the shared presence window (`held`).
 
 ## Dependencies
 
