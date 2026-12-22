@@ -2,7 +2,7 @@
 title: Formation — Platoon command design
 owner: codex
 created_date: 2026-12-19
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 status: Accepted
 feature: platoon-command
 doc_role: design
@@ -268,7 +268,7 @@ Use full rank names in commands and short forms in seat IDs. For example,
 
 | Resource | Verbs | Contract |
 | --- | --- | --- |
-| `group` | `add list show update check apply start import handoff close` | Open a session, inspect its tree, change metadata or suspend and resume an open group, start and replace seats through host adapters, import closed history and record closure |
+| `group` | `add list show update check apply start handoff close` | Open a session, inspect its tree, change metadata or suspend and resume an open group, start and replace seats through host adapters and record closure |
 | `status` | top-level command | Keep the operational overview, including mail, reader, watches, requests and degraded sources |
 | `roster` | `add list show update retire` | Manage individual seats, including the brief formerly on a card. Filter by group, rank, unit and active state |
 | `unit` | `add list show update move retire` | Inspect unit definitions or manage deployed units, modes and parents |
@@ -576,7 +576,8 @@ The steps below record how these commands were introduced beside the old ones, b
 `--cli-version` flag. The last step, removing the old commands and the flag, is done. It
 skipped the warning release under a
 [recorded deviation](4_decisions.md#legacy-commands-are-removed-at-once-deviating-from-std-017-r35).
-`group import`, described under the transition, went with them.
+`group import`, described under the transition, went with them, and so did the reader of the interim
+singleton format. No release had either.
 
 1. Introduce group reads, schema versioning and a compatibility reader first.
    Preserve historical IDs, original role labels, transcripts, grants, decisions
@@ -601,6 +602,10 @@ skipped the warning release under a
    with a compatible binary and preserve all history.
 
 ### Transition from room databases
+
+**History.** This was the plan for moving room databases into the shared one. `group import` was
+never released and is removed, together with the interim format. Closed legacy groups are read in
+place instead, so nothing in this section is a current requirement.
 
 The first group implementation stores one `group_record` per database.
 Introduce a separate home schema with its own version checks. Keep existing
@@ -650,10 +655,10 @@ rows as history only.
 | Revise a platoon entry after summary review | Clean close waits for fresh review. A late write after close fails |
 | Open after a merge and an expired grant | Brief reflects the merge. No old authority or action is replayed |
 | Interleave two groups with the same seat IDs | Receipts, grants, leases and wake delivery stay isolated. Only the current occupant can write |
-| Interrupt import after staging a closed room with committed WAL rows | Retry restores one complete history. Unconfirmed previews and damaged inputs leave the source intact |
+| Removed with `group import`: interrupt import after staging a closed room with committed WAL rows | Retry restores one complete history. Unconfirmed previews and damaged inputs leave the source intact |
 | Change global text during a shift and add a squad | The new squad sees the pinned text. The next group sees the edit |
 | Join and replace a seat before saving evidence | No group folder required. First save creates only the artifact tree. A replacement leaves prior attribution intact |
-| Import a closed room with a brief, a mute file and a selected review log | Only the log becomes an artifact. Original files remain intact. No seat directory or live mute is restored |
+| Removed with `group import`: import a closed room with a brief, a mute file and a selected review log | Only the log becomes an artifact. Original files remain intact. No seat directory or live mute is restored |
 | Remove scratch and the seat worktree, then open a successor | The original artifact verifies by ID. Corruption is reported and blocks reliance on the verdict |
 | Read an archived divided shift with both CLI generations | Historical labels, outputs and decisions survive. Legacy writes cannot change a new group |
 

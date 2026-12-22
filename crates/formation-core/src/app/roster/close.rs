@@ -668,10 +668,7 @@ fn statement(
         seat_id,
         occupant_generation,
         ..
-    } = &inventory.attribution
-    else {
-        return Err(refusal("the closer's confirmation has no verified author"));
-    };
+    } = &inventory.attribution;
     let own = match closer {
         Some(seat) => seat.name == *seat_id && seat.generation == *occupant_generation,
         None => colonels.contains(seat_id.as_str()),

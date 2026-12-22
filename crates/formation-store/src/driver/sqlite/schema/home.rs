@@ -631,7 +631,8 @@ pub(super) const MODE: cw_sqlite::Step = cw_sqlite::Step::sql(
     );",
 );
 
-/// Versioned source identity and complete inert database payload for each imported room.
+/// Rooms imported by unreleased builds. No code reads or writes this table any more; the step stays
+/// because migrations are append-only.
 pub(super) const IMPORT: cw_sqlite::Step = cw_sqlite::Step::sql(
     "CREATE TABLE group_import(
         group_id TEXT PRIMARY KEY REFERENCES group_record(group_id),

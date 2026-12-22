@@ -627,7 +627,7 @@ fn revoke_grant_group(
 
 fn list_grants(store: &Store, caller: &Caller, query: ListQuery) -> Result<Outcome, Error> {
     let snapshot = store.read_compat()?;
-    let version = GroupVersion::from_store_format(&snapshot.group().store_format()?);
+    let version = GroupVersion::Legacy;
     let roster = listed_roster_snapshot(&snapshot)?;
     validate_caller_snapshot(&snapshot, caller, &roster)?;
     let closed = snapshot.closure()?.is_some();
@@ -698,7 +698,7 @@ pub(super) fn effective_seat(
     seat: &RosterSeat,
     roster: &[RosterSeat],
 ) -> Result<EffectiveSeat, Error> {
-    let version = GroupVersion::from_store_format(&snapshot.group().store_format()?);
+    let version = GroupVersion::Legacy;
     let grants = authorizing(snapshot.grants().active()?, snapshot.closure()?.is_some());
     let house = snapshot.grants().house_classes()?;
     let classes = catalog::with_house(&house);
@@ -708,7 +708,7 @@ pub(super) fn effective_seat(
 }
 
 pub(super) fn active_rule_count(snapshot: &Snapshot, seat: &RosterSeat) -> Result<usize, Error> {
-    let version = GroupVersion::from_store_format(&snapshot.group().store_format()?);
+    let version = GroupVersion::Legacy;
     let records = snapshot.rules().active()?;
     Ok(
         binding::seat_rules_for(version, seat, &records, None, None, false)
@@ -753,7 +753,7 @@ fn check_grant(
     workspace: Option<&str>,
 ) -> Result<Outcome, Error> {
     let snapshot = store.read_compat()?;
-    let version = GroupVersion::from_store_format(&snapshot.group().store_format()?);
+    let version = GroupVersion::Legacy;
     let roster = require_roster_snapshot(&snapshot)?;
     validate_caller_snapshot(&snapshot, caller, &roster)?;
     let grants = authorizing(snapshot.grants().active()?, snapshot.closure()?.is_some());
@@ -821,7 +821,7 @@ fn list_rules(
     query: RuleQuery<'_>,
 ) -> Result<Outcome, Error> {
     let snapshot = store.read_compat()?;
-    let version = GroupVersion::from_store_format(&snapshot.group().store_format()?);
+    let version = GroupVersion::Legacy;
     let roster = listed_roster_snapshot(&snapshot)?;
     validate_caller_snapshot(&snapshot, caller, &roster)?;
     let workspace = query.workspace.map(rule::validate_workspace).transpose()?;

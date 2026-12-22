@@ -38,7 +38,7 @@ const BACKUP_MANIFEST_FILENAME: &str = "manifest.json";
 
 const ARTIFACT_COLUMNS: &str = "group_id, artifact_id, operation_id, status, file_name, \
     original_name, source_kind, author, seat_id, occupant_generation, session_id, \
-    import_source_room, import_source_path, import_source_seat, visibility, opaque_ref, \
+    visibility, opaque_ref, \
     byte_size, sha256, task_ref, group_revision, created_at, published_at, last_error";
 
 /// Group-scoped read-only view of persisted artifact metadata inside a [`crate::GroupSnapshot`].
@@ -206,9 +206,6 @@ struct RawArtifactRow {
     seat_id: Option<String>,
     occupant_generation: Option<i64>,
     session_id: Option<String>,
-    import_source_room: Option<String>,
-    import_source_path: Option<String>,
-    import_source_seat: Option<String>,
     visibility: String,
     opaque_ref: Option<String>,
     byte_size: Option<i64>,
@@ -219,17 +216,6 @@ struct RawArtifactRow {
     published_at: Option<i64>,
     last_error: Option<String>,
 }
-
-type AttributionColumns<'a> = (
-    &'static str,
-    Option<&'a str>,
-    Option<&'a str>,
-    Option<i64>,
-    Option<&'a str>,
-    Option<&'a str>,
-    Option<&'a str>,
-    Option<&'a str>,
-);
 
 /// Canonical filesystem path of a file-backed artifact inside `home_root`.
 #[must_use]
@@ -521,11 +507,7 @@ pub(crate) fn backup_home(
     let backup_snap = backup_store.read()?;
     let info = backup_snap.info()?;
     let ready_artifacts = backup_snap.artifacts().list_ready()?;
-    let imports = super::import::manifests(&backup_snap)?;
     drop(backup_snap);
-    for archive in &imports {
-        super::import::copy_recovery(home_store.root(), destination, archive)?;
-    }
 
     // Hash the backed-up SQLite file after closing all connections to it.
     let db_bytes =
@@ -610,7 +592,6 @@ pub(crate) fn backup_home(
             sha256: db_sha256,
         },
         artifacts: manifest_artifacts,
-        imports,
     };
     let manifest_bytes = serde_json::to_vec_pretty(&manifest).map_err(Failure::ArtifactEncode)?;
     let manifest_path = destination.join(BACKUP_MANIFEST_FILENAME);
@@ -685,15 +666,6 @@ pub(crate) fn restore_home(
     }
     let db_ready = backup_snap.artifacts().list_ready()?;
     let group_count = backup_snap.groups().list()?.len();
-    if super::import::manifests(&backup_snap)? != manifest.imports {
-        return Err(Failure::BackupCorrupt(
-            "imported histories in the database do not match the backup manifest".to_owned(),
-        )
-        .into());
-    }
-    for archive in &manifest.imports {
-        super::import::verify_backup(backup_dir, archive)?;
-    }
     drop(backup_snap);
 
     let verified_files = verify_manifest_against_backup_files(backup_dir, &manifest, &db_ready)?;
@@ -723,10 +695,6 @@ pub(crate) fn restore_home(
         } else {
             verified_restricted_references += 1;
         }
-    }
-
-    for archive in &manifest.imports {
-        super::import::copy_recovery(backup_dir, destination, archive)?;
     }
 
     // Run SQLite integrity check and verify every restored artifact via the public store path.
@@ -797,27 +765,6 @@ fn validate_save_request(request: &SaveArtifact<'_>) -> Result<(), Error> {
             if occupant_generation == 0 {
                 return Err(Failure::ArtifactInvalidInput(
                     "occupant generation must be at least 1",
-                )
-                .into());
-            }
-        }
-        ArtifactAuthorRequest::HistoricalImport {
-            source_room,
-            source_path,
-            source_seat,
-        } => {
-            if !bounded_identifier(source_room) {
-                return Err(Failure::ArtifactInvalidInput(
-                    "historical import source room must be a valid identifier",
-                )
-                .into());
-            }
-            validate_safe_relative_provenance_path(source_path)?;
-            if let Some(seat) = source_seat
-                && !bounded_identifier(seat)
-            {
-                return Err(Failure::ArtifactInvalidInput(
-                    "historical import source seat must be a valid identifier",
                 )
                 .into());
             }
@@ -918,29 +865,6 @@ fn validate_source_file_path(path: &Path) -> Result<(), Error> {
             "source path must not contain parent directory traversal",
         )
         .into());
-    }
-    Ok(())
-}
-
-fn validate_safe_relative_provenance_path(value: &str) -> Result<(), Error> {
-    if value.is_empty()
-        || value.len() > MAX_METADATA_TEXT_LEN
-        || value.starts_with('/')
-        || value.starts_with('\\')
-        || value.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
-    {
-        return Err(Failure::ArtifactInvalidInput(
-            "historical import source path must be a non-empty relative path",
-        )
-        .into());
-    }
-    for segment in value.split(['/', '\\']) {
-        if segment.is_empty() || segment == "." || segment == ".." {
-            return Err(Failure::ArtifactInvalidInput(
-                "historical import source path must not contain traversal or empty segments",
-            )
-            .into());
-        }
     }
     Ok(())
 }
@@ -1107,7 +1031,6 @@ fn verify_write_attribution_snapshot(
             occupant_generation,
             session_id,
         ),
-        ArtifactAuthorRequest::HistoricalImport { .. } => Ok(()),
     }
 }
 
@@ -1165,7 +1088,6 @@ fn verify_write_attribution_tx(
                 (None, None) => Ok(()),
             }
         }
-        ArtifactAuthorRequest::HistoricalImport { .. } => Ok(()),
     }
 }
 
@@ -1389,16 +1311,13 @@ fn record_or_reconcile_intent(
     }
 
     let artifact_id = allocate_unique_artifact_id(tx.conn, request.group_id)?;
-    let (
-        source_kind,
-        author,
+    let ArtifactAttribution::VerifiedSeat {
         seat_id,
         occupant_generation,
         session_id,
-        import_source_room,
-        import_source_path,
-        import_source_seat,
-    ) = attribution_to_columns(&expected_attribution)?;
+    } = &expected_attribution;
+    let occupant_generation = u64_to_sql_positive(*occupant_generation)?;
+    let session_id = session_id.as_ref().map(SessionId::as_str);
 
     let byte_size_sql = prepared
         .byte_size
@@ -1414,15 +1333,13 @@ fn record_or_reconcile_intent(
             "INSERT INTO group_artifact(
                 group_id, artifact_id, operation_id, status, file_name, original_name,
                 source_kind, author, seat_id, occupant_generation, session_id,
-                import_source_room, import_source_path, import_source_seat,
                 visibility, opaque_ref, byte_size, sha256, task_ref, group_revision,
                 created_at, published_at, last_error
              ) VALUES (
                 ?1, ?2, ?3, 'pending', ?4, ?5,
-                ?6, ?7, ?8, ?9, ?10,
-                ?11, ?12, ?13,
-                ?14, ?15, ?16, ?17, ?18, ?19,
-                ?20, NULL, NULL
+                'live_seat', ?6, ?6, ?7, ?8,
+                ?9, ?10, ?11, ?12, ?13, ?14,
+                ?15, NULL, NULL
              )",
             params![
                 request.group_id.as_str(),
@@ -1430,14 +1347,9 @@ fn record_or_reconcile_intent(
                 request.operation_id.as_str(),
                 prepared.file_name.as_str(),
                 prepared.original_name.as_str(),
-                source_kind,
-                author,
                 seat_id,
                 occupant_generation,
                 session_id,
-                import_source_room,
-                import_source_path,
-                import_source_seat,
                 request.visibility.as_str(),
                 prepared.opaque_ref.as_deref(),
                 byte_size_sql,
@@ -2017,50 +1929,6 @@ fn to_owned_attribution(request: ArtifactAuthorRequest<'_>) -> ArtifactAttributi
             occupant_generation,
             session_id: session_id.cloned(),
         },
-        ArtifactAuthorRequest::HistoricalImport {
-            source_room,
-            source_path,
-            source_seat,
-        } => ArtifactAttribution::HistoricalImport {
-            source_room: source_room.to_owned(),
-            source_path: source_path.to_owned(),
-            source_seat: source_seat.map(str::to_owned),
-        },
-    }
-}
-
-fn attribution_to_columns(
-    attribution: &ArtifactAttribution,
-) -> Result<AttributionColumns<'_>, Error> {
-    match attribution {
-        ArtifactAttribution::VerifiedSeat {
-            seat_id,
-            occupant_generation,
-            session_id,
-        } => Ok((
-            "live_seat",
-            Some(seat_id.as_str()),
-            Some(seat_id.as_str()),
-            Some(u64_to_sql_positive(*occupant_generation)?),
-            session_id.as_ref().map(SessionId::as_str),
-            None,
-            None,
-            None,
-        )),
-        ArtifactAttribution::HistoricalImport {
-            source_room,
-            source_path,
-            source_seat,
-        } => Ok((
-            "historical_import",
-            None,
-            None,
-            None,
-            None,
-            Some(source_room.as_str()),
-            Some(source_path.as_str()),
-            source_seat.as_deref(),
-        )),
     }
 }
 
@@ -2182,18 +2050,15 @@ fn decode_raw_artifact(row: &Row<'_>) -> cw_sqlite::rusqlite::Result<RawArtifact
         seat_id: row.get(8)?,
         occupant_generation: row.get(9)?,
         session_id: row.get(10)?,
-        import_source_room: row.get(11)?,
-        import_source_path: row.get(12)?,
-        import_source_seat: row.get(13)?,
-        visibility: row.get(14)?,
-        opaque_ref: row.get(15)?,
-        byte_size: row.get(16)?,
-        sha256: row.get(17)?,
-        task_ref: row.get(18)?,
-        group_revision: row.get(19)?,
-        created_at: row.get(20)?,
-        published_at: row.get(21)?,
-        last_error: row.get(22)?,
+        visibility: row.get(11)?,
+        opaque_ref: row.get(12)?,
+        byte_size: row.get(13)?,
+        sha256: row.get(14)?,
+        task_ref: row.get(15)?,
+        group_revision: row.get(16)?,
+        created_at: row.get(17)?,
+        published_at: row.get(18)?,
+        last_error: row.get(19)?,
     })
 }
 
@@ -2251,30 +2116,6 @@ fn validate_raw_artifact(raw: RawArtifactRow) -> Result<ArtifactRecord, Error> {
                 seat_id,
                 occupant_generation,
                 session_id,
-            }
-        }
-        "historical_import" => {
-            if raw.author.is_some()
-                || raw.seat_id.is_some()
-                || raw.occupant_generation.is_some()
-                || raw.session_id.is_some()
-            {
-                return Err(Failure::HomeCorrupt(
-                    "historical_import artifact must not record fabricated live identities"
-                        .to_owned(),
-                )
-                .into());
-            }
-            let source_room = raw.import_source_room.ok_or_else(|| {
-                Failure::HomeCorrupt("historical_import missing import_source_room".to_owned())
-            })?;
-            let source_path = raw.import_source_path.ok_or_else(|| {
-                Failure::HomeCorrupt("historical_import missing import_source_path".to_owned())
-            })?;
-            ArtifactAttribution::HistoricalImport {
-                source_room,
-                source_path,
-                source_seat: raw.import_source_seat,
             }
         }
         other => {
@@ -2348,121 +2189,4 @@ fn u64_to_sql_positive(value: u64) -> Result<i64, Error> {
     }
     i64::try_from(value)
         .map_err(|_| Failure::ArtifactInvalidInput("integer value exceeds storage range").into())
-}
-
-/// Publish bytes for a historical import with deterministic, retryable identity. The
-/// record stays invisible until the import transaction inserts it with its group.
-pub(super) fn prepare_import_file(
-    root: &Path,
-    group_id: &GroupId,
-    source_room: &str,
-    relative: &str,
-    seat: Option<&str>,
-    source: &Path,
-    at: i64,
-) -> Result<ArtifactRecord, Error> {
-    let attribution = ArtifactAuthorRequest::HistoricalImport {
-        source_room,
-        source_path: relative,
-        source_seat: seat,
-    };
-    let visibility = ArtifactVisibility::Handoff;
-    let source = ArtifactSource::File {
-        path: source,
-        file_name: None,
-        max_bytes: None,
-    };
-    let prepared = prepare_source(source, visibility)?;
-    let identity = sha256_hex(
-        format!(
-            "{source_room}/{relative}/{}",
-            prepared.sha256.as_deref().unwrap_or_default()
-        )
-        .as_bytes(),
-    );
-    let operation_id = ArtifactOperationId::try_new(format!("import-{identity}"))
-        .map_err(|_| Failure::ArtifactInvalidInput("invalid import operation identity"))?;
-    let request = SaveArtifact {
-        group_id,
-        operation_id: &operation_id,
-        source,
-        attribution,
-        visibility,
-        task_ref: None,
-        group_revision: None,
-        at,
-    };
-    validate_save_request(&request)?;
-    let artifact_id = ArtifactId::try_new(format!("art-{identity}"))
-        .map_err(|_| Failure::ArtifactInvalidInput("invalid historical artifact identity"))?;
-    let directory = ensure_private_artifact_dir(root, group_id, &artifact_id)?;
-    let destination = directory.join(prepared.file_name.as_str());
-    if !cw_fs::inspect_file(&destination).map_err(Failure::from)? {
-        default_publish_file(
-            &destination,
-            prepared
-                .bytes
-                .as_deref()
-                .ok_or(Failure::ArtifactInvalidInput(
-                    "historical artifact must have file bytes",
-                ))?,
-        )?;
-    }
-    let record = ArtifactRecord {
-        group_id: group_id.clone(),
-        artifact_id,
-        operation_id,
-        status: ArtifactStatus::Ready,
-        file_name: prepared.file_name,
-        original_name: prepared.original_name,
-        attribution: to_owned_attribution(attribution),
-        visibility,
-        opaque_ref: None,
-        byte_size: prepared.byte_size,
-        sha256: prepared.sha256,
-        task_ref: None,
-        group_revision: None,
-        created_at: at,
-        published_at: Some(at),
-        last_error: None,
-    };
-    verify_record_integrity(root, &record, prepared.max_bytes)?;
-    Ok(record)
-}
-
-pub(super) fn insert_imported_file(
-    conn: &Connection,
-    record: &ArtifactRecord,
-) -> Result<(), Error> {
-    let ArtifactAttribution::HistoricalImport {
-        source_room,
-        source_path,
-        source_seat,
-    } = &record.attribution
-    else {
-        return Err(Failure::ArtifactInvalidInput("historical provenance required").into());
-    };
-    conn.execute(
-        "INSERT INTO group_artifact(group_id, artifact_id, operation_id, status, file_name,
-            original_name, source_kind, import_source_room, import_source_path,
-            import_source_seat, visibility, byte_size, sha256, created_at, published_at)
-         VALUES (?1, ?2, ?3, 'ready', ?4, ?5, 'historical_import', ?6, ?7, ?8,
-                 ?9, ?10, ?11, ?12, ?12)",
-        params![
-            record.group_id.as_str(),
-            record.artifact_id.as_str(),
-            record.operation_id.as_str(),
-            record.file_name.as_str(),
-            &record.original_name,
-            source_room,
-            source_path,
-            source_seat,
-            record.visibility.as_str(),
-            record.byte_size.map(u64_to_sql_non_negative).transpose()?,
-            record.sha256.as_deref(),
-            record.created_at,
-        ],
-    )
-    .map_err(error::sql)?;
-    Ok(())
 }

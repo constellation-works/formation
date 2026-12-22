@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::group::{GroupId, GroupIdOrigin, GroupRecord, OpeningAttempt, StoreFormat};
+use super::group::{GroupId, GroupIdOrigin, GroupRecord, OpeningAttempt};
 use super::roster::{PlatoonMode, UnitKind};
 use super::{HookProvider, SessionId};
 
@@ -44,15 +44,6 @@ pub struct OpeningAttemptRecord {
     pub opened_at: i64,
     /// Actor that opened the group, if known.
     pub opened_by: Option<String>,
-}
-
-/// Compatibility classification of a legacy room or interim singleton group under `<home>/rooms/`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CompatRoomEntry {
-    /// Validated directory name under `<home>/rooms/`.
-    pub name: String,
-    /// Detected legacy room or interim singleton group format.
-    pub format: StoreFormat,
 }
 
 /// Current seat binding, lifecycle and monotonic occupant generation inside a versioned group.

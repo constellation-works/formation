@@ -10,14 +10,14 @@ use cw_base::Kind;
 use cw_sqlite::rusqlite::Connection;
 use formation_store::contract::roster::{Host, Route, Seat as RosterSeatDef, Workspace};
 use formation_store::contract::{
-    AuditEvent, AuditStatus, CardLine, CloseGroup, CompatRoomEntry, DeliveryState,
-    GROUP_FORMAT_VERSION, GrantEffect, GrantLifetime, GrantOrigin, GrantTargetKind,
-    GroupChangeKind, GroupCloseKind, GroupId, GroupIdOrigin, GroupIdentityRequest, GroupLifecycle,
-    GroupLifecycleState, GroupTransition, GroupUpdate, HOME_DB_FILENAME, HOME_FORMAT_VERSION,
-    HomeStoreInfo, HookProvider, HouseClass, HouseSubject, NewGrant, NewRule, NewWatch, OpenGroup,
+    AuditEvent, AuditStatus, CardLine, CloseGroup, DeliveryState, GROUP_FORMAT_VERSION,
+    GrantEffect, GrantLifetime, GrantOrigin, GrantTargetKind, GroupChangeKind, GroupCloseKind,
+    GroupId, GroupIdOrigin, GroupIdentityRequest, GroupLifecycle, GroupLifecycleState,
+    GroupTransition, GroupUpdate, HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo,
+    HookProvider, HouseClass, HouseSubject, NewGrant, NewRule, NewWatch, OpenGroup,
     OpenGroupOutcome, OpeningAttempt, Request, RequestOption, RequestSettlement, RequestState,
-    RevokeStatus, RuleLifetime, RuleOrigin, SeatHistoryEvent, StoreFormat, TransferAuthorization,
-    TransferKind, TransferRequest, TransferSession, WatchRole, WatchState,
+    RevokeStatus, RuleLifetime, RuleOrigin, SeatHistoryEvent, TransferAuthorization, TransferKind,
+    TransferRequest, TransferSession, WatchRole, WatchState,
 };
 use formation_store::{HomeStore, LogQuery, Role, Roster, SessionId, Store};
 use std::collections::BTreeMap;
@@ -56,7 +56,6 @@ fn open_two_groups_and_replay_crashed_open_against_one_private_home_db()
         .ok_or("home dir without formation.sqlite3 should fail HomeStore::open")?;
     assert_eq!(no_db_err.kind(), Kind::NotFound);
     assert_eq!(no_db_err.code(), "home_not_found");
-    assert!(home.compat_rooms()?.is_empty());
     assert!(!home_dir.join("rooms").exists());
 
     assert_eq!(home.root(), home_dir.as_path());
@@ -392,16 +391,6 @@ fn reject_conflicting_plans_identities_unsupported_versions_and_invalid_paths()
             .ok_or("conflicting opening plan should fail")?;
         assert_eq!(err.kind(), Kind::Refused);
         assert_eq!(err.code(), "group_plan_conflict");
-    }
-
-    // Invalid compat room names are rejected.
-    for bad_room in ["", "../escape", "a/b", "bad.room"] {
-        let err = home
-            .compat_room(bad_room)
-            .err()
-            .ok_or("invalid compat room name should fail")?;
-        assert_eq!(err.kind(), Kind::Usage);
-        assert_eq!(err.code(), "invalid_home_path");
     }
 
     // Loose permissions on formation.sqlite3 are refused.
@@ -858,12 +847,11 @@ fn isolate_identical_revisions_lifecycle_changes_and_opening_attempts_across_gro
 }
 
 #[test]
-fn legacy_rooms_and_interim_singleton_files_stay_readable_and_unmodified()
+fn legacy_rooms_stay_readable_and_unmodified_beside_new_groups()
 -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let home_dir = root.path().join("formation-home");
     let rooms_dir = home_dir.join("rooms");
-    let attempts_dir = home_dir.join("attempts");
     let sessions_dir = home_dir.join("sessions");
 
     // 1. Seed a legacy pre-group room at schema version 32 (no group_record/group_history).
@@ -889,60 +877,19 @@ fn legacy_rooms_and_interim_singleton_files_stay_readable_and_unmodified()
     let _ = Store::open(&legacy_root)?.read()?;
 
     // Record a legacy session pointer file.
-    let session_hold = Store::lock_session(&sessions_dir, &session)?;
-    session_hold.record("legacy-shift")?;
-    drop(session_hold);
+    std::fs::create_dir(&sessions_dir)?;
+    std::fs::write(sessions_dir.join("legacy-sess-1"), "legacy-shift\n")?;
 
-    // 2. Seed an interim singleton group_record store via Store::open_group.
-    let interim_id = GroupId::try_new("interim-g23")?;
-    let interim_attempt = OpeningAttempt::try_new("interim-attempt-1")?;
-    let (interim_store, interim_created) = Store::open_group(
-        &rooms_dir,
-        &attempts_dir,
-        &OpenGroup {
-            format_version: GROUP_FORMAT_VERSION,
-            opening_attempt: &interim_attempt,
-            identity: GroupIdentityRequest::Scribe(&interim_id),
-            title: Some("interim singleton group"),
-            actor: Some("0-colonel"),
-            reason: "shipped interim group",
-            at: 500,
-            affected_ids: &["orbit".to_owned()],
-            evidence_refs: &["interim-ev-1".to_owned()],
-        },
-    )?;
-    assert_eq!(interim_created.record().revision, 1);
-    let interim_rev2 = interim_store.write_group(|tx| {
-        tx.group().update(&GroupUpdate {
-            expected_revision: 1,
-            kind: GroupChangeKind::Update,
-            title: Some(Some("interim singleton rev 2")),
-            actor: Some("0-colonel"),
-            reason: "interim update",
-            at: 510,
-            affected_ids: &["interim-g23".to_owned()],
-            evidence_refs: &[],
-        })
-    })?;
-    drop(interim_store);
-
-    // Snapshot exact file bytes of all legacy and interim files before touching HomeStore.
-    let interim_db_path = rooms_dir.join("interim-g23").join("inbox.sqlite3");
-    let interim_attempt_path = attempts_dir.join("interim-attempt-1");
+    // Snapshot exact file bytes of all legacy files before touching HomeStore.
     let session_pointer_path = sessions_dir.join("legacy-sess-1");
 
     let legacy_db_before = std::fs::read(&legacy_db_path)?;
     let legacy_wal_before = std::fs::read(legacy_root.join("inbox.sqlite3-wal"))?;
-    let interim_db_before = std::fs::read(&interim_db_path)?;
-    let interim_wal_before =
-        std::fs::read(rooms_dir.join("interim-g23").join("inbox.sqlite3-wal"))?;
-    let attempt_ptr_before = std::fs::read(&interim_attempt_path)?;
     let session_ptr_before = std::fs::read(&session_pointer_path)?;
     let rooms_before = list_entries(&rooms_dir)?;
-    let attempts_before = list_entries(&attempts_dir)?;
     let sessions_before = list_entries(&sessions_dir)?;
 
-    // 3. Open the per-home store in the SAME Formation home directory and open two new groups.
+    // 2. Open the per-home store in the SAME Formation home directory and open two new groups.
     let home = HomeStore::create(&home_dir)?;
     let home_g1 = GroupId::try_new("home-g1")?;
     let home_attempt_1 = OpeningAttempt::try_new("home-attempt-1")?;
@@ -976,50 +923,20 @@ fn legacy_rooms_and_interim_singleton_files_stay_readable_and_unmodified()
         .into_record();
     assert_eq!(home.read_strict()?.groups().list()?, vec![g1, g2]);
 
-    // 4. Read both legacy and interim stores through HomeStore's compatibility readers.
-    let compat = home.compat_rooms()?;
-    assert_eq!(
-        compat,
-        vec![
-            CompatRoomEntry {
-                name: "interim-g23".to_owned(),
-                format: StoreFormat::VersionedGroup(Box::new(interim_rev2.clone())),
-            },
-            CompatRoomEntry {
-                name: "legacy-shift".to_owned(),
-                format: StoreFormat::LegacyRoom {
-                    schema_version: 32,
-                    closed: Some((450, "0-chief".to_owned())),
-                },
-            },
-        ]
-    );
-
-    let legacy_snap = home.compat_room_snapshot("legacy-shift")?;
+    // 3. Read the legacy room through the compatibility reader.
+    let legacy_snap = Store::open(&legacy_root)?.read_compat()?;
     assert_eq!(legacy_snap.messages().unread("admiral")?.len(), 1);
     assert_eq!(legacy_snap.closure()?, Some((450, "0-chief".to_owned())));
     drop(legacy_snap);
 
-    let interim_snap = home.compat_room_snapshot("interim-g23")?;
-    assert_eq!(interim_snap.group().record()?, Some(interim_rev2));
-    assert_eq!(interim_snap.group().history()?.len(), 2);
-    drop(interim_snap);
-
-    // 5. Verify every legacy and interim file and directory listing stayed completely unmodified.
+    // 4. Verify every legacy file and directory listing stayed completely unmodified.
     assert_eq!(std::fs::read(&legacy_db_path)?, legacy_db_before);
     assert_eq!(
         std::fs::read(legacy_root.join("inbox.sqlite3-wal"))?,
         legacy_wal_before
     );
-    assert_eq!(std::fs::read(&interim_db_path)?, interim_db_before);
-    assert_eq!(
-        std::fs::read(rooms_dir.join("interim-g23").join("inbox.sqlite3-wal"))?,
-        interim_wal_before
-    );
-    assert_eq!(std::fs::read(&interim_attempt_path)?, attempt_ptr_before);
     assert_eq!(std::fs::read(&session_pointer_path)?, session_ptr_before);
     assert_eq!(list_entries(&rooms_dir)?, rooms_before);
-    assert_eq!(list_entries(&attempts_dir)?, attempts_before);
     assert_eq!(list_entries(&sessions_dir)?, sessions_before);
 
     let verify_legacy = Connection::open(&legacy_db_path)?;
@@ -3868,8 +3785,8 @@ fn indexed_session_routing_history_races_and_mid_transfer_failure_rollback()
 }
 
 #[test]
-fn compat_room_refuses_absent_symlinked_and_loose_rooms_dir()
--> Result<(), Box<dyn std::error::Error>> {
+fn listing_rooms_refuses_a_symlinked_or_loose_directory() -> Result<(), Box<dyn std::error::Error>>
+{
     let root = cw_testkit::TempRoot::new("FORMATION")?;
     let seed_valid_room = |room_root: &Path| -> Result<(), Box<dyn std::error::Error>> {
         let store = Store::create(room_root)?;
@@ -3885,64 +3802,22 @@ fn compat_room_refuses_absent_symlinked_and_loose_rooms_dir()
         Ok(())
     };
 
-    // Absent <home>/rooms is room_not_found for both compatibility readers.
+    // Absent <home>/rooms holds no room.
     let home_dir = root.path().join("home");
-    let home = HomeStore::create(&home_dir)?;
-    assert!(!home_dir.join("rooms").exists());
-    let absent_room_err = home
-        .compat_room("legacy-shift")
-        .err()
-        .ok_or("absent rooms dir should fail compat_room")?;
-    assert_eq!(absent_room_err.kind(), Kind::NotFound);
-    assert_eq!(absent_room_err.code(), "room_not_found");
-    let absent_snap_err = home
-        .compat_room_snapshot("legacy-shift")
-        .err()
-        .ok_or("absent rooms dir should fail compat_room_snapshot")?;
-    assert_eq!(absent_snap_err.kind(), Kind::NotFound);
-    assert_eq!(absent_snap_err.code(), "room_not_found");
+    let rooms = home_dir.join("rooms");
+    let _ = HomeStore::create(&home_dir)?;
+    let listed = |rooms: &Path| Store::room_names(rooms).map_err(|error| error.kind());
+    assert_eq!(listed(&rooms), Ok(Vec::new()));
 
-    // A symlinked <home>/rooms refusing before opening a valid private room outside
-    // <home> proves the rooms link itself, not the target room, is refused.
+    // A symlinked <home>/rooms is refused although the room it leads to is private and valid.
     let outside_rooms = root.path().join("outside-rooms");
-    let outside_room = outside_rooms.join("legacy-shift");
-    seed_valid_room(&outside_room)?;
-    let _ = Store::open(&outside_room)?.read()?;
-    symlink(&outside_rooms, home_dir.join("rooms"))?;
-    let symlinked_room_err = home
-        .compat_room("legacy-shift")
-        .err()
-        .ok_or("symlinked rooms dir should fail compat_room")?;
-    assert_eq!(symlinked_room_err.kind(), Kind::Refused);
-    assert_eq!(
-        home.compat_room_snapshot("legacy-shift")
-            .err()
-            .ok_or("symlinked rooms dir should fail compat_room_snapshot")?
-            .kind(),
-        Kind::Refused
-    );
+    seed_valid_room(&outside_rooms.join("legacy-shift"))?;
+    symlink(&outside_rooms, &rooms)?;
+    assert_eq!(listed(&outside_rooms), Ok(vec!["legacy-shift".to_owned()]));
+    assert_eq!(listed(&rooms), Err(Kind::Refused));
 
-    // A 0755 <home>/rooms is refused even though the room inside is valid while the
-    // rooms directory stays private.
-    let loose_home_dir = root.path().join("loose-home");
-    let loose_home = HomeStore::create(&loose_home_dir)?;
-    let loose_rooms = loose_home_dir.join("rooms");
-    seed_valid_room(&loose_rooms.join("legacy-shift"))?;
-    assert!(loose_home.compat_room("legacy-shift").is_ok());
-    std::fs::set_permissions(&loose_rooms, std::fs::Permissions::from_mode(0o755))?;
-    let loose_room_err = loose_home
-        .compat_room("legacy-shift")
-        .err()
-        .ok_or("0755 rooms dir should fail compat_room")?;
-    assert_eq!(loose_room_err.kind(), Kind::Refused);
-    assert_eq!(
-        loose_home
-            .compat_room_snapshot("legacy-shift")
-            .err()
-            .ok_or("0755 rooms dir should fail compat_room_snapshot")?
-            .kind(),
-        Kind::Refused
-    );
-    std::fs::set_permissions(&loose_rooms, std::fs::Permissions::from_mode(0o700))?;
+    // So is a rooms directory that others can read.
+    std::fs::set_permissions(&outside_rooms, std::fs::Permissions::from_mode(0o755))?;
+    assert_eq!(listed(&outside_rooms), Err(Kind::Refused));
     Ok(())
 }

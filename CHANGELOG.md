@@ -89,6 +89,8 @@ Meanings that changed under the same name:
 
 ### Changed
 
+- `group list` still lists every other group when one legacy group holds a time it cannot read. It
+  names that group on stderr.
 - Every option in a help page is one line of at most 100 columns, with its default in brackets.
   `formation --help` ends with a link to the usage guide, which has the details.
 - `group close <group> --confirm` closes a group that was never used, from the general's terminal,

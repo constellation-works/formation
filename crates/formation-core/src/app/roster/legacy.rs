@@ -3,7 +3,7 @@
 //! Reads one snapshot and writes nothing. Ranks keep the names the room stored.
 
 use cw_base::{Error, Kind};
-use formation_store::contract::{ADMIRAL, GroupId, StoreFormat};
+use formation_store::contract::{ADMIRAL, GroupId};
 use formation_store::{RosterSeat, Snapshot};
 use std::collections::BTreeMap;
 
@@ -252,12 +252,10 @@ pub(super) fn find(env: &crate::Env) -> Result<Option<Room>, Error> {
         return Ok(None);
     };
     let snapshot = store.read_compat()?;
-    let status = match snapshot.group().store_format()? {
-        StoreFormat::LegacyRoom {
-            closed: Some(_), ..
-        } => GroupStatus::Closed,
-        StoreFormat::LegacyRoom { closed: None, .. } => GroupStatus::Active,
-        StoreFormat::VersionedGroup(_) => return Ok(None),
+    let status = if snapshot.closure()?.is_some() {
+        GroupStatus::Closed
+    } else {
+        GroupStatus::Active
     };
     Ok(Some(Room {
         name,

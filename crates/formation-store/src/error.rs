@@ -38,8 +38,6 @@ pub(crate) enum Failure {
         path.to_string_lossy().replace('\'', r"'\''")
     )]
     SeatDirMode { path: PathBuf, mode: u32 },
-    #[error("invalid session file: {}", .0.display())]
-    InvalidSessionFile(PathBuf),
     #[error("cannot encode audit event: {0}")]
     Encode(#[from] serde_json::Error),
     #[error("cannot encode request: {0}")]
@@ -54,14 +52,12 @@ pub(crate) enum Failure {
     ScaffoldRefused(PathBuf, &'static str),
     #[error("request timestamp is outside the supported storage range")]
     RequestTimestamp(#[source] std::num::TryFromIntError),
-    #[error("group {0} uses a versioned format; legacy room writes are refused")]
-    LegacyWriteFenced(String),
     #[error(
         "this group is closed and read-only; `group show`, `roster show` and `mail log` read it"
     )]
     RoomClosed,
-    #[error("cannot initialize a versioned group inside an existing legacy room")]
-    LegacyRoomConversionRefused,
+    #[error("this group was written by an unreleased Formation build, and no later one reads it")]
+    InterimGroup,
     #[error("group format version {found} is not supported by this build (expected {supported})")]
     UnsupportedGroupFormat { found: u32, supported: u32 },
     #[error("no versioned group is initialized in this store")]
@@ -163,7 +159,6 @@ impl From<Failure> for Error {
                 (Kind::Incompatible, "unsupported_home_format")
             }
             Failure::HomeCorrupt(_) => (Kind::Corrupt, "home_corrupt"),
-            Failure::InvalidSessionFile(_) => (Kind::Config, "invalid_session_file"),
             Failure::Encode(_) => (Kind::Internal, "audit_encode"),
             Failure::RequestEncode(_) => (Kind::Internal, "request_encode"),
             Failure::RuleEncode(_) => (Kind::Internal, "rule_encode"),
@@ -171,11 +166,8 @@ impl From<Failure> for Error {
             Failure::RequestTimestamp(_) => (Kind::Internal, "request_timestamp"),
             Failure::Scaffold(source) => (source.kind(), "init_file"),
             Failure::ScaffoldRefused(..) => (Kind::Refused, "init_conflict"),
-            Failure::LegacyWriteFenced(_) => (Kind::Refused, "legacy_write_fenced"),
             Failure::RoomClosed => (Kind::Refused, "room_closed"),
-            Failure::LegacyRoomConversionRefused => {
-                (Kind::Refused, "legacy_room_conversion_refused")
-            }
+            Failure::InterimGroup => (Kind::Incompatible, "interim_group"),
             Failure::UnsupportedGroupFormat { .. } => {
                 (Kind::Incompatible, "unsupported_group_format")
             }

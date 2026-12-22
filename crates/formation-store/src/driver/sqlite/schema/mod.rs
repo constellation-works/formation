@@ -82,8 +82,6 @@ pub(crate) const HOME_DUTY_SCHEMA_VERSION: u32 = 11;
 
 pub(crate) const HOME_MODE_SCHEMA_VERSION: u32 = 12;
 
-pub(crate) const HOME_IMPORT_SCHEMA_VERSION: u32 = 13;
-
 pub(crate) const HOME_HANDOFF_SCHEMA_VERSION: u32 = 14;
 
 pub(crate) const HOME_PREDECESSOR_SCHEMA_VERSION: u32 = 15;

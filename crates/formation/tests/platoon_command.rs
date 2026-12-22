@@ -1,5 +1,5 @@
-//! End-to-end matrix against archived and active legacy rooms, interim singleton
-//! stores, `duty.toml`, backups, session routing and artifact-only group layout.
+//! End-to-end matrix against archived and active legacy rooms, `duty.toml`, backups, session
+//! routing and artifact-only group layout.
 #![cfg(unix)]
 #![allow(
     clippy::unwrap_used,

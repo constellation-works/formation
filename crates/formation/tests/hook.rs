@@ -2575,10 +2575,9 @@ fn a_home_database_error_refuses_every_hook_send_and_wake() {
         Ok(())
     })
     .unwrap();
-    Store::lock_session(&group.0.path().join("sessions"), &session)
-        .unwrap()
-        .record("old")
-        .unwrap();
+    let sessions = group.0.path().join("sessions");
+    std::fs::create_dir_all(&sessions).unwrap();
+    std::fs::write(sessions.join(session.as_str()), "old").unwrap();
 
     let db = group.db();
     for suffix in ["-wal", "-shm", ""] {

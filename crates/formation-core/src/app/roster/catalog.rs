@@ -4,7 +4,7 @@
 //! Staffing model preferences remain external policy and are never hardcoded here.
 
 use formation_store::contract::roster::{AIDE, GENERAL, PlatoonMode, Rank, Role, UnitKind};
-use formation_store::contract::{ADMIRAL, GROUP_FORMAT_VERSION, StoreFormat};
+use formation_store::contract::{ADMIRAL, GROUP_FORMAT_VERSION};
 use serde::Serialize;
 
 /// Minimum member platoons in a company.
@@ -489,15 +489,6 @@ impl GroupVersion {
             Self::Platoon
         } else {
             Self::Legacy
-        }
-    }
-
-    /// Classify a store's detected format into legacy room vs platoon-command rules.
-    #[must_use]
-    pub(crate) fn from_store_format(format: &StoreFormat) -> Self {
-        match format {
-            StoreFormat::LegacyRoom { .. } => Self::Legacy,
-            StoreFormat::VersionedGroup(record) => Self::from_format(record.format_version),
         }
     }
 

@@ -84,7 +84,7 @@ pub enum Command {
     ListUnits,
     /// Show one platoon-command unit definition by reserved unit kind name.
     ShowUnit(String),
-    /// List groups in the Formation home and unimported compat rooms, optionally filtered.
+    /// List groups in the Formation home and legacy rooms, optionally filtered.
     ListGroups(Option<GroupStatus>),
     /// Show one group or historical room read-only without joining or writing events.
     ShowGroup,
@@ -140,7 +140,7 @@ pub enum Outcome {
     Units(&'static [UnitDefinition]),
     /// One unit kind definition.
     Unit(&'static UnitDefinition),
-    /// Groups across the Formation home and unimported compat rooms.
+    /// Groups across the Formation home and legacy rooms.
     Groups(GroupListing),
     /// Read-only view of one group or historical room.
     Group(Box<GroupView>),

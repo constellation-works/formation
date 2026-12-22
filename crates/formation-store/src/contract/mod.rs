@@ -8,7 +8,6 @@ mod grant;
 mod group;
 pub mod handoff;
 mod home;
-pub mod import;
 mod message;
 pub mod redaction;
 mod request;
@@ -39,17 +38,17 @@ pub use group::{
     GroupId, GroupIdOrigin, GroupIdentityRequest, GroupLifecycle, GroupLifecycleState, GroupRecord,
     GroupSuspension, GroupTransition, GroupUpdate, InvalidGroupId, InvalidOpeningAttempt,
     LEGACY_ROOM_FORMAT_VERSION, MAX_OPENING_ATTEMPT_LEN, OpenGroup, OpenGroupOutcome,
-    OpeningAttempt, StoreFormat, group_id, opening_attempt,
+    OpeningAttempt, group_id, opening_attempt,
 };
 pub use home::{
-    BeginSeatStart, CloseGroupMaintenance, CloseGroupOutcome, CompatRoomEntry, ConfirmSeatStart,
-    GroupPlanRecord, GroupSeatState, GroupUnitPrivateRecord, GroupUnitRecord, GroupUse,
-    HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo, HomeWalFileBytes, NewGroupUnit,
-    NewGroupUnitPrivate, NewSeatStart, OpeningAttemptRecord, PinnedDuty, PrivateStatus,
-    RetireGroupUnit, SeatBindResult, SeatHistoryEntry, SeatHistoryEvent, SeatStart, SeatStartState,
-    SessionTransferOutcome, StageOpening, TitleState, TransferAuthorization, TransferKind,
-    TransferRecord, TransferRequest, TransferSession, UpdateGroupUnit, UpdateGroupUnitPrivate,
-    WalCheckpointFrames, WalCheckpointMode, WalMaintenanceOutcome, WalMaintenanceReport,
+    BeginSeatStart, CloseGroupMaintenance, CloseGroupOutcome, ConfirmSeatStart, GroupPlanRecord,
+    GroupSeatState, GroupUnitPrivateRecord, GroupUnitRecord, GroupUse, HOME_DB_FILENAME,
+    HOME_FORMAT_VERSION, HomeStoreInfo, HomeWalFileBytes, NewGroupUnit, NewGroupUnitPrivate,
+    NewSeatStart, OpeningAttemptRecord, PinnedDuty, PrivateStatus, RetireGroupUnit, SeatBindResult,
+    SeatHistoryEntry, SeatHistoryEvent, SeatStart, SeatStartState, SessionTransferOutcome,
+    StageOpening, TitleState, TransferAuthorization, TransferKind, TransferRecord, TransferRequest,
+    TransferSession, UpdateGroupUnit, UpdateGroupUnitPrivate, WalCheckpointFrames,
+    WalCheckpointMode, WalMaintenanceOutcome, WalMaintenanceReport,
 };
 pub use message::{DeliveryState, LogMessage, Mailbox, Message, SentMessage, ThreadLink, rfc3339};
 pub use request::{
