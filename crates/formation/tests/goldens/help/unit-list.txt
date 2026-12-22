@@ -1,0 +1,15 @@
+List unit kind definitions, or deployed unit instances with --deployed
+
+Usage: formation unit list [OPTIONS]
+
+Options:
+      --deployed           List deployed unit instances in the selected group
+      --json               Print a JSON document
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
+  -h, --help               Print help
+
+Unit kind names (army-group, battalion, company, platoon, squad) are reserved for definitions.
+Pass --deployed to list deployed unit instances in the selected group.
+
+Example:
+  formation unit list --json

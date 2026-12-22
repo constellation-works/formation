@@ -13,15 +13,18 @@ use crate::output::{self, Mode};
 
 /// Register this seat, or rebind it to this session.
 #[derive(Args)]
+#[command(
+    after_help = "Without a seat, the seat and group come from this session's open Scribe group."
+)]
 pub(super) struct Join {
     /// Seat name to register or rebind.
-    name: Option<String>,
+    pub(super) name: Option<String>,
 }
 
-pub(super) fn run(mut env: Env, explicit_room: bool, args: Join, mode: Mode) -> ExitCode {
+pub(super) fn run(mut env: Env, explicit_group: bool, args: Join, mode: Mode) -> ExitCode {
     let name = match args.name {
         Some(name) => name,
-        None => match env.scribe_join(explicit_room, run_scribe) {
+        None => match env.scribe_join(explicit_group, run_scribe) {
             Ok((resolved, name)) => {
                 env = resolved;
                 name

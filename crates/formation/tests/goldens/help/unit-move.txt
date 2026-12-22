@@ -1,0 +1,17 @@
+Move a platoon or retry notices for a committed revision as colonel
+
+Usage: formation unit move [OPTIONS] --revision <REVISION> [PLATOON]
+
+Arguments:
+  [PLATOON]  Existing platoon. Omit for notice retries
+
+Options:
+      --parent <PARENT>          Receiving battalion or company
+      --retry                    Retry notice pickup for the specified committed revision
+      --revision <REVISION>      Current group revision or committed notice revision
+      --generation <GENERATION>  Verified receiving captain generation
+      --authorize-expansion      Authorize captain reach into the incoming repository
+      --reason <REASON>          Record why the platoon is moving
+      --json                     Print a JSON document
+      --group <NAME|PATH>        Group [default: $FORMATION_GROUP or session's]
+  -h, --help                     Print help

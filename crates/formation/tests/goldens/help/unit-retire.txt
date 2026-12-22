@@ -1,0 +1,30 @@
+Dissolve a company or retire a platoon or squad
+
+Usage: formation unit retire [OPTIONS] <KIND> <ID>
+
+Arguments:
+  <KIND>  Unit kind to retire [possible values: company, platoon, squad]
+  <ID>    Deployed unit identifier to retire permanently
+
+Options:
+      --revision <REVISION>    Expected group revision for dissolution
+      --confirm                Retire for good; the unit and seat IDs are never reused
+      --claims <TEXT>          What became of the remaining task claims; needed with --confirm
+      --evidence <REF>         Evidence or ready artifact picked up first, repeatable; required
+      --worktree <TEXT>        What became of the worktree; needed with --confirm
+      --helper-results <TEXT>  What became of the helpers' results; needed with --confirm
+      --pickup-by <SEAT>       Active seat that picks up the work [default: the unit's superior]
+      --reason <TEXT>          Optional reason recorded in group history
+      --json                   Print a JSON document
+      --group <NAME|PATH>      Group [default: $FORMATION_GROUP, session's, or sole not closed]
+  -h, --help                   Print help
+
+Requires --confirm and the colonel or general. Permanently retires a platoon or
+squad without touching seat folders or altering any artifact author. Requires pickup details for
+remaining claims, verified evidence, worktree and private helper results, and refuses abandonment
+or removal of the last required attack squad. Retired IDs cannot be reactivated.
+
+Examples:
+  formation unit retire squad dashboard --confirm \
+    --claims "all claims closed" --evidence "PR #42 green" \
+    --worktree "removed after verify" --helper-results "none" --group g-23

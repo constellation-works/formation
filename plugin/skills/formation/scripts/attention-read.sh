@@ -10,10 +10,10 @@
 # capability, so it covers the owner's agent-readable task kinds only. It never asks
 # for the Operator-only runtime and host kinds (run_failed, run_stuck, claim_stale,
 # host_unhealthy) or the Operator-only delivery kind (delivery_stale_base); those are read
-# on an authorized path (references/role-sentry.md#coverage).
+# on an authorized path (references/watches.md#what-the-probes-do-not-see).
+# A CI-only outage can prefix a nonempty result with a watch partial-read line.
 # Exit 0 with no output means nothing needs attention. A non-zero exit with one line
-# on stderr means the read failed, was truncated or degraded, the selector names no
-# owner (exit 2), or `orbit` is absent.
+# on stderr means the probe could not provide a trustworthy result.
 set -uo pipefail
 
 if [ "$#" -ne 1 ] || [ -z "${1:-}" ]; then
@@ -38,6 +38,7 @@ import json
 import re
 import subprocess
 import sys
+from typing import Optional
 
 # Orbit's maximum public page size (`per_workspace_item_cap` is 200).
 QUERY_LIMIT = 500
@@ -82,8 +83,15 @@ REF_KEYS = (
 )
 
 
+# Control characters, line separators and marks that change the direction of text.
+CONTROL = re.compile(
+    "[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029"
+    "\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]"
+)
+
+
 def one_line(text: str) -> str:
-    return " ".join(text.split())
+    return " ".join(CONTROL.sub(" ", text).split())
 
 
 def fail(message: str) -> None:
@@ -147,7 +155,9 @@ def truncation_error(counts: dict, item_count: int) -> str:
     return f"truncated attention read: response reported truncated after {item_count} items"
 
 
-def ensure_complete(payload: dict, items: list) -> None:
+def snapshot_warning(
+    payload: dict, items: list, allow_ci_outage: bool, require_counts: bool
+) -> Optional[str]:
     if payload.get("truncated") is True:
         fail("truncated attention read")
     if payload.get("incomplete") is True or payload.get("complete") is False:
@@ -160,25 +170,41 @@ def ensure_complete(payload: dict, items: list) -> None:
         if counts.get("truncated") is True:
             fail(truncation_error(counts, len(items)))
         returned = counts.get("returned")
-        if is_int(returned) and returned != len(items):
+        matching = counts.get("matching")
+        if not is_int(returned) or not is_int(matching) or counts.get("truncated") is not False:
+            fail("unexpected counts metadata from orbit.attention")
+        if returned != len(items):
             fail(
                 f"incomplete attention read: counts.returned={returned} "
                 f"does not match items={len(items)}"
             )
-        matching = counts.get("matching")
-        if is_int(matching) and matching > len(items):
-            fail(
-                f"truncated attention read: returned {len(items)} of {matching} matching items"
-            )
+        if matching > len(items):
+            fail(truncation_error(counts, len(items)))
+        if matching < len(items):
+            fail("incomplete attention read: counts.matching is below the returned item count")
     elif len(items) >= QUERY_LIMIT:
         fail(f"truncated attention read: reached limit {QUERY_LIMIT} without counts metadata")
+    elif require_counts:
+        fail("missing counts metadata for partial attention read")
 
     degraded = payload.get("degraded")
     if degraded is not None:
         if not isinstance(degraded, list):
             fail("unexpected degraded metadata from orbit.attention")
         if degraded:
+            if (
+                allow_ci_outage
+                and counts is not None
+                and all(
+                    isinstance(entry, dict)
+                    and entry.get("kind") == "ci_red"
+                    and entry.get("code") == "source_unavailable"
+                    for entry in degraded
+                )
+            ):
+                return "incomplete CI read: Orbit CI source unavailable"
             fail(degraded_error(degraded))
+    return None
 
 
 def owner_host(selector: str) -> str:
@@ -193,7 +219,13 @@ def owner_host(selector: str) -> str:
     return match.group(1)
 
 
-def read_attention(selector: str, query: dict) -> list:
+def read_attention(
+    selector: str,
+    query: dict,
+    *,
+    allow_ci_outage: bool = False,
+    require_counts: bool = False,
+) -> tuple[list, Optional[str]]:
     proc = subprocess.run(
         [
             "orbit",
@@ -220,8 +252,7 @@ def read_attention(selector: str, query: dict) -> list:
             fail(payload["error"])
         fail("unexpected response from orbit.attention")
     items = payload["items"]
-    ensure_complete(payload, items)
-    return items
+    return items, snapshot_warning(payload, items, allow_ci_outage, require_counts)
 
 
 def clean_field(value: str) -> str:
@@ -271,15 +302,16 @@ def next_command(item: dict) -> str:
 def main() -> None:
     selector = sys.argv[1]
     owner = owner_host(selector)
-    fast_items = read_attention(
+    fast_items, warning = read_attention(
         selector,
         {
             "limit": QUERY_LIMIT,
             "host": [owner],
             "exclude_kind": DIGEST_KINDS + OPERATOR_KINDS,
         },
+        allow_ci_outage=True,
     )
-    crit_items = read_attention(
+    crit_items, _ = read_attention(
         selector,
         {
             "kind": DIGEST_KINDS,
@@ -287,12 +319,15 @@ def main() -> None:
             "host": [owner],
             "limit": QUERY_LIMIT,
         },
+        require_counts=warning is not None,
     )
 
     seen: set[str] = set()
     merged: list[dict] = []
     for item in fast_items + crit_items:
         if not isinstance(item, dict):
+            continue
+        if warning and item.get("kind") == "ci_red":
             continue
         fp = one_line(str(item.get("fingerprint") or item.get("id") or ""))
         if not fp or fp in seen:
@@ -305,6 +340,11 @@ def main() -> None:
             str(item.get("severity") or "").strip().lower(), 99
         )
     )
+
+    if warning:
+        if not merged:
+            fail(warning)
+        print(f"!formation-watch-partial {warning}")
 
     for item in merged:
         fp = one_line(str(item.get("fingerprint") or item.get("id") or ""))

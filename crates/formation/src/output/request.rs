@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use super::common::text::display;
+use super::common::text::{display, display_line};
 use super::common::time::{short_time, today};
 use super::common::{Mode, terminal};
 
@@ -51,6 +51,9 @@ impl<'a> Payload<'a> {
         let (state, holder, holder_kind, settlement) = match &record.state {
             RequestState::Open { holder: Some(seat) } if seat == "admiral" => {
                 ("open", Some("admiral"), Some("admiral"), None)
+            }
+            RequestState::Open { holder: Some(seat) } if seat == "general" => {
+                ("open", Some("general"), Some("general"), None)
             }
             RequestState::Open { holder: Some(seat) } => {
                 ("open", Some(seat.as_str()), Some("seat"), None)
@@ -93,7 +96,7 @@ impl<'a> Payload<'a> {
         let options = self
             .options
             .iter()
-            .map(|option| format!("{}: {}", option.label, option.text))
+            .map(|option| format!("{}: {}", display(&option.label), display(&option.text)))
             .collect::<Vec<_>>()
             .join(" | ");
         let recommendation = self
@@ -116,7 +119,7 @@ impl<'a> Payload<'a> {
             Some(state.to_owned()),
             self.holder.map(str::to_owned),
             Some(self.class.to_owned()),
-            Some(self.ask.to_owned()),
+            Some(display(self.ask).into_owned()),
             Some(options),
             Some(recommendation.to_owned()),
             settlement.map(|settled| settled.seat.clone()),
@@ -170,7 +173,7 @@ pub(crate) fn write(result: Result<Outcome, Error>, format: Format) -> ExitCode 
 
 fn write_list(payloads: &[Payload<'_>], by_chief: bool, json: bool) -> ExitCode {
     if payloads.is_empty() {
-        let _ = writeln!(io::stderr().lock(), "No requests match in this room.");
+        let _ = writeln!(io::stderr().lock(), "No requests match in this group.");
     }
     if json {
         return write_json(&payloads);
@@ -258,9 +261,13 @@ fn write_settlement(
     label: &str,
     settlement: &RequestSettlement,
 ) -> io::Result<()> {
+    // Detail values start after a ten-column label field. A short label like
+    // `settled` pads out to that field with no extra separator, while a full
+    // ten-column label like `overturned` still needs one space after it.
+    let separator = if label.len() < 10 { "" } else { " " };
     writeln!(
         out,
-        "{label:<10}{}, by {}{} at {} (grant {})",
+        "{label:<10}{separator}{}, by {}{} at {} (grant {})",
         settlement.option,
         settlement.seat,
         if settlement.terminal {
@@ -272,7 +279,7 @@ fn write_settlement(
         grant(settlement)
     )?;
     if let Some(source) = &settlement.source {
-        writeln!(out, "source    {}", display(source))?;
+        writeln!(out, "source    {}", display_line(source))?;
         if let Some(entered_by) = &settlement.entered_by {
             writeln!(out, "entered   {entered_by}")?;
         } else if !settlement.terminal {
@@ -282,7 +289,7 @@ fn write_settlement(
     if let Some(limit) = &settlement.limit
         && settlement.workspaces.is_empty()
     {
-        writeln!(out, "limit     {}", display(limit))?;
+        writeln!(out, "limit     {}", display_line(limit))?;
     }
     for entry in &settlement.workspaces {
         writeln!(
@@ -295,7 +302,7 @@ fn write_settlement(
             entry
                 .limit
                 .as_deref()
-                .map(|limit| format!(", limit {}", display(limit)))
+                .map(|limit| format!(", limit {}", display_line(limit)))
                 .unwrap_or_default()
         )?;
     }
@@ -354,8 +361,11 @@ fn request_table(records: &[Payload<'_>], by_chief: bool) -> Table {
 }
 
 fn grant(settlement: &RequestSettlement) -> String {
-    if settlement.terminal || settlement.source.is_some() || settlement.seat == "admiral" {
-        return "admiral".to_owned();
+    if settlement.terminal
+        || settlement.source.is_some()
+        || matches!(settlement.seat.as_str(), "admiral" | "general")
+    {
+        return settlement.seat.clone();
     }
     if !settlement.workspaces.is_empty() {
         return settlement

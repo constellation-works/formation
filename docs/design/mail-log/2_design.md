@@ -2,11 +2,11 @@
 title: Formation — Mail log and status design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-11-29
+updated_date: 2026-12-21
 status: Accepted
 feature: mail-log
 doc_role: design
-summary: Room and seat mail views, reply links, thread grouping and the read-only room status screen.
+summary: Group and seat mail views, reply links, thread grouping and the read-only group status screen.
 ---
 
 # Formation — Mail log and status design
@@ -26,15 +26,15 @@ formation status [--json]
 
 ```
 TIME    FROM              TO             STATE      RE   ID                 FIRST LINE
-21:42Z  0-chief           0-advisor      delivered  124  req2-settled       REQ-2 settled by the admiral in the chief's chat…
-21:38Z  0-advisor         0-chief        delivered  —    req-admiral-seat   REQ design. Record: <task>, draft PR <…>
-21:33Z  orbit-0-capt      0-chief        acked      —    capt-ci-red        Outcome: base CI red on <…>
+21:42Z  0-colonel         0-maj-ops      delivered  124  req2-settled       REQ-2 settled by the general in the colonel's chat…
+21:38Z  0-maj-ops         0-colonel      delivered  —    req-general-seat   REQ design. Record: <task>, draft PR <…>
+21:33Z  orbit-lt          0-colonel      acked      —    capt-ci-red        Outcome: base CI red on <…>
 ```
 
-- **Every envelope in the room, newest first,** fifty by default. `--seat` keeps mail a seat sent or received, `--with` narrows that to one other seat, `--since` takes a time.
+- **Every envelope in the group, newest first,** fifty by default. `--seat` keeps mail a seat sent or received, `--with` narrows that to one other seat, `--since` takes a time.
 - **One line per envelope:** when it was stored, sender, recipient, how far it got (`stored`, `delivered`, `acked`), what it replies to, its id and its first line. `--full` prints whole bodies; `mail show <receipt>` prints the envelopes in its thread.
 - **It is read-only.** It marks nothing delivered or acknowledged and renews no presence.
-- **The admiral reads all of it. A seat reads its own.** Called by a seat, the log holds only envelopes that seat sent or received, and `mail show` refuses any other. A seat that pulled the whole room's mail into its context would pay for text it has no use for, and a message body is untrusted text from another session.
+- **The general reads all of it. A seat reads its own.** Called by a seat, the log holds only envelopes that seat sent or received, and `mail show` refuses any other. A seat that pulled the whole group's mail into its context would pay for text it has no use for, and a message body is untrusted text from another session.
 - **Watch mail is marked.** An envelope a watch produced shows the watch's name as its sender's source, and `--no-watch` leaves those out, because probe results outnumber seat mail.
 
 ### Threads
@@ -46,7 +46,7 @@ A thread is a set of envelopes that are linked. Nothing is guessed from ids or f
 | A reply | `mail send --re <receipt>` stores the receipt of the envelope it answers |
 | A request | Every envelope the request commands send carries its request ([delegated authority](../delegated-authority/2_design.md#requests)) |
 
-- **`--re` is optional** and takes a receipt the caller sent or received. An unknown receipt, or one the caller is no party to, is refused. The admiral may reply to any.
+- **`--re` is optional** and takes a receipt the caller sent or received. An unknown receipt, or one the caller is no party to, is refused. The general may reply to any.
 - **`mail log --threads` prints one line per thread on a terminal or with `FORMATION_FORMAT=human`:** the latest activity, the seats in it, the count, the first message's first line, and how far the last envelope got. An empty query writes `No matching mail threads in this room.` to stderr and exits 0; automatic piped and human output leave stdout empty. A nonempty automatic piped query gets the threads JSON document: `threads`, `total` and `truncated`, with each thread's `messages` in receipt order. Explicit JSON (`--json` or `FORMATION_FORMAT=json`) emits that document even when no thread matches. `FORMATION_FORMAT=human` through a pipe gets the table, uncut. An envelope with no link is a thread of one.
 - **`mail show <receipt>` prints the envelope and the rest of its thread** in order.
 - **The hook names the link.** Delivered mail that answers an earlier envelope says which, so the receiving seat need not find it in prose.
@@ -54,19 +54,19 @@ A thread is a set of envelopes that are linked. Nothing is guessed from ids or f
 ### `status`
 
 ```
-room g-12, active, roster applied 15:26Z
+group g-12, active, roster applied 15:26Z
 seats     6 of 8 held; not joined: orbit-1-sgt; not on the roster: <seat>
-inbox     2 waiting on you: 1 request (blocking), 1 from 0-chief
-requests  3 open: 2 with 0-chief, 1 with you
+inbox     2 waiting on you: 1 request (blocking), 1 from 0-colonel
+requests  3 open: 2 with 0-colonel, 1 with you
 watches   reader live, 7 on
-recent    21:42Z 0-chief → 0-advisor   REQ-2 settled by the admiral in the chief's chat…
-          21:38Z 0-advisor → 0-chief   REQ design. Record: <task>, draft PR <…>
-          21:33Z orbit-0-capt → 0-chief Outcome: base CI red on <…>
+recent    21:42Z 0-colonel → 0-maj-ops   REQ-2 settled by the general in the colonel's chat…
+          21:38Z 0-maj-ops → 0-colonel   REQ design. Record: <task>, draft PR <…>
+          21:33Z orbit-lt → 0-colonel    Outcome: base CI red on <…>
 ```
 
-- **One screen, read-only,** for the room the caller is in: the room and its status, the seats, the caller's inbox, the open requests, the watch reader and the last few envelopes.
+- **One screen, read-only,** for the group the caller is in: the group and its status, the seats, the caller's inbox, the open requests, the watch reader and the last few envelopes.
 - **Each line comes from a command that already exists or is already designed:** the roster view, `mail who`, `mail inbox`, `request list`, `watch list` and `mail log`. `status` adds no record.
-- **A part that is not there is left out.** A room with no applied roster shows its joined seats; a build with no requests shows no `requests` line.
+- **A part that is not there is left out.** A group with no applied roster shows its joined seats; a build with no requests shows no `requests` line.
 - **A seat may call it** and sees its own inbox and its own recent mail.
 
 ### A pane or a window, later

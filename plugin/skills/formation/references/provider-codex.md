@@ -1,40 +1,40 @@
-# Codex staffing and lifecycle
+# Codex
 
-Keep the chief, aide and captains in the existing user-owned desktop chats the admiral assigned. A headless captain or aide is possible when the admiral requests one. A collaboration subagent is a child of its spawning session. Record which type each seat actually is. Creating a new sidebar chat requires the admiral’s explicit request for a new chat. A missing desktop seat stays unstaffed until bound or explicitly created.
+## Example models
 
-Resolve each seat’s model and reasoning effort from the admiral’s order (keyed by role), then the house line-up, then the Codex example line-up below. Nothing refuses, renames or ranks a seat because of its model. If the host cannot give the named model or effort, or no model is resolved for the seat, report the gap before staffing the seat and substitute nothing.
+Used only when neither the order nor the house file names a model.
 
-### Codex example line-up
+| Rank | Model | Effort |
+| --- | --- | --- |
+| Colonel, captain, major | Sol or Astra | high |
+| Lieutenant | Sol | medium |
+| Sergeant | Terra | medium, or high for a hard repair |
 
-| Rank | Model | Reasoning effort |
-|---|---|---|
-| Chief | Sol or Astra | As configured in the chief’s chat |
-| Aide | Sol | High |
-| Captain | Sol | High |
-| Lieutenant | Sol | Medium |
-| Sergeant | Terra | Medium for routine work, high for a difficult repair |
+## Start a seat
 
-The aide row lets a plain first-shift order staff its aide with no house file. An order or house line-up that names the aide still takes precedence over it.
+1. Run `group start` for the seat first, so Formation expects it.
+2. If the start is manual, use a desktop chat. Create a new one only when the general asked for new chats, and otherwise use the one the general assigned. Its first message is `formation seat <seat> <group>`.
+3. A child made with `spawn_agent` belongs to its parent and has no chat of its own. Use one for a seat only if the general agreed to a headless seat. Pass the model and effort yourself, with `fork_turns="none"` if the host needs it.
+4. Check that the seat joined with `roster show <seat>`, and that it runs the right model.
 
-For authorized headless work, resolve the model named for the seat to an available model ID and pass the model and effort explicitly to `spawn_agent`. Use `fork_turns="none"` when the host requires a fresh fork for overrides. This applies when the chief spawns a reinforcement on a captain’s behalf as well. If the requested model or effort is unavailable, or no model is named in the order, house line-up or example line-up, report the gap before staffing the seat and substitute nothing.
+## Title
 
-- On its first turn, every Codex desktop seat retitles its own chat to the `title` on its seat card (`<seat>: <short role or scope>`) using the host's chat-title tool (such as the local `codex-app-tools` MCP server) when exposed. A subagent or headless session with no sidebar chat skips this; a desktop seat whose host exposes no rename tool leaves the title untouched and notes it once to its parent or the admiral.
-- Start with `spawn_agent`, giving each child a task name and the one-line seat message (`formation seat <seat> <room>`) as its first message (the seat prints its card with `formation card show <seat> --room <room>` to read its role, record, authority briefing, routes and reader). A fresh fork needs the seat line too.
-- Save each child's collaboration path and confirm actual staffing from tool results. A subordinate reports with `send_message`; a parent can use `wait_agent` while its turn is active, or `followup_task` to give an idle child another order.
-- Resolve desktop addresses from assigned chat IDs. Use an authorized same-host chat messaging tool if exposed, collaboration tools (`spawn_agent`, `send_message`, `wait_agent`, `followup_task`) inside a Codex tree, and Formation mail for cross-provider seats in the same local room.
-- `UserPromptSubmit` adds unread mail at the start of a Codex turn. `Stop` checks for waiting mail and lets the turn end immediately when the inbox is clear.
-- Formation can queue a wake for the current idle seat. The fixed line identifies itself as Formation input. Treat it as a signal to read the hook-delivered envelope and preserve the normal approval rules.
-- If a wake cannot be queued, the envelope remains available at the next normal hook. The admiral can type directly in the captain's chat.
-- A completed child or explicit child message has reached an idle Codex parent without starting another turn in the tested build. Require a new turn in that exact chat for a wake claim.
-- For shared watches, join the room (`formation mail join`); an attention-owning Codex captain registers `attention` and `ci` via `formation watch add` and starts `formation watch run` in a background shell, while other captains join as standbys. The reader persists watch mail before queueing a wake (`codex queue`), and `UserPromptSubmit`/`Stop` deliver it on the next turn.
-- Inspect reader/standby state and failures with `formation watch list [--json]` (`live`, `none`, `stopped`; `read failed` on probe error). If all readers end with the session or shell without `formation watch stop`, affected seats receive a one-time `watch: nothing has read...` hook notice; start `formation watch run` again. Use `formation watch check -- <command>` to dry-run a probe; a background `watch wait` does not wake an idle Codex parent on exit.
-- Preserve user conversation through host compaction. If context usage or self-clear is unavailable, checkpoint on the record and continue from it. Replace a worker only after the old writer has stood down. For a desktop handoff, use the host’s supported user-authorized chat operation. Keep its visible chat distinct from any replacement child.
-- At close, finish or hand back work, collect child evidence, run `formation watch stop` on a full shift close (or pause/remove only the closing unit’s watches on a single-unit close), and end any remaining wait. Interrupt only a worker whose stop is authorized and whose running work is accounted for. Report which chats remain open. Desktop archiving requires the applicable admiral instruction and host support. A completed subagent has no sidebar chat to archive.
+A desktop seat renames its chat with the host's title tool, using the title from `roster show`. Without that tool, leave the title and say so once. A child has no title.
 
-## Announce a blocking request
+## Mail and waking
 
-Announce a `--blocking` request that reaches the admiral once, with one line: `<request id> · <asker> · <the one-sentence ask>`. It carries no option text and no recommendation; those wait for the list. Do not announce a request that is not blocking, or one that waits on a seat.
+- Mail arrives with the next typed turn, and again when a turn ends if some is waiting.
+- Formation can queue a wake for an idle desktop chat. The line it queues only tells you to read your mail. It approves nothing.
+- A child that finishes, or messages an idle parent, does not start a turn for the parent. Do not count on it.
+- Between chats on this machine, use the host's own chat messages if they are allowed. Inside one tree, use `send_message`, `wait_agent` and `followup_task`.
+- `watch run` in a background shell mails its results and queues the wake. A background `watch wait` wakes nobody.
 
-Not available. No Codex host notification the chief may use has been exercised: the host tools in this reference are chat, collaboration and queue operations, and none notifies the admiral. The chief falls back to its next turn's list (`formation request list --waiting admiral`), where the request shows with its options and recommendation.
+## Refresh and end
 
-Write the mechanism here only after a chief's session sends the line once and the admiral confirms it reached him. Name the run that did it.
+- Let the general's chat compact. If you cannot see your context use, keep your record current and work from it.
+- Replace a worker only after the old one has stopped writing.
+- At close, collect each child's results and end any wait. Archiving a desktop chat needs the general's word.
+
+## Not available
+
+No way to notify the general on their desktop has been proven. Put a blocking request in your next message in the general's chat.

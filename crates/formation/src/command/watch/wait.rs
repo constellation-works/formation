@@ -45,6 +45,6 @@ pub(super) fn run(env: &Env, args: Wait) -> ExitCode {
 
     watch::exec(env, cmd, |result| match result {
         Ok(out) => output::watch_write(&output::watch_payload(out)),
-        Err(error) => output::error(&error),
+        Err(error) => output::mail_failure(&error, output::resolve_mode(false)),
     })
 }

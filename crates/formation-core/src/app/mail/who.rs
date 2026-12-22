@@ -1,12 +1,23 @@
-use formation_store::contract::rfc3339;
+use formation_store::contract::{GENERAL, rfc3339};
+use formation_store::{GroupId, HomeStore};
 
-use super::{ADMIRAL, Error, Outcome, SeatRef, SeatStatus, Store, touch};
+use super::{ADMIRAL, Error, Outcome, SeatRef, SeatStatus, touch_group};
 use crate::runtime;
 
-pub(super) fn run(store: &Store, caller: SeatRef<'_>, now: i64) -> Result<Outcome, Error> {
-    store.write(|tx| {
-        touch(tx, caller, now)?;
-        let seats = statuses(tx.seats().mailboxes()?, now);
+pub(super) fn run(
+    home: &HomeStore,
+    group: &GroupId,
+    caller: SeatRef<'_>,
+    now: i64,
+) -> Result<Outcome, Error> {
+    home.write_group(group, |tx| {
+        touch_group(tx, caller, now)?;
+        let mut mailboxes = tx.seats().mailboxes()?;
+        if !mailboxes.iter().any(|mailbox| mailbox.name == GENERAL) {
+            mailboxes.push(tx.messages().operator_mailbox(GENERAL)?);
+            mailboxes.sort_by(|left, right| left.name.cmp(&right.name));
+        }
+        let seats = statuses(mailboxes, now);
         Ok(Outcome::Seats(seats))
     })
 }
@@ -18,7 +29,8 @@ pub(crate) fn statuses(
     mailboxes
         .into_iter()
         .map(|mailbox| {
-            let held = (mailbox.name != ADMIRAL).then(|| runtime::held(mailbox.seen, now));
+            let held = (!matches!(mailbox.name.as_str(), ADMIRAL | GENERAL))
+                .then(|| runtime::held(mailbox.seen, now));
             SeatStatus {
                 name: mailbox.name,
                 undelivered: mailbox.undelivered,

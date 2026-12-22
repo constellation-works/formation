@@ -3,12 +3,12 @@
 pub mod check;
 mod poll;
 pub mod reader;
+mod room;
 mod rule;
 pub mod set;
 
 use cw_base::{Error, Kind};
 use formation_store::SessionId;
-use formation_store::Store;
 use std::path::Path;
 use std::time::Duration;
 
@@ -105,6 +105,7 @@ pub struct Outcome {
 
 #[derive(Clone, Copy)]
 pub(super) enum SeatRef<'a> {
+    Admiral,
     Name(&'a str),
     Session(&'a SessionId),
 }
@@ -127,7 +128,7 @@ impl<'a> App for Watch<'a> {
     }
 
     fn room_access<'cmd>(_: &'cmd Command<'a>) -> RoomAccess<'cmd> {
-        RoomAccess::Existing
+        RoomAccess::Member
     }
 
     fn audit(_: &Command<'a>) -> Option<AuditAction> {
@@ -135,8 +136,9 @@ impl<'a> App for Watch<'a> {
     }
 
     fn run(ctx: &Ctx<'_>, cmd: Command<'a>) -> Result<Outcome, Error> {
-        let mail = ctx.mail()?;
-        poll::run(ctx, &mail.store, caller_ref(&mail.caller)?, cmd)
+        let (room, caller) = room::resolve(ctx)?;
+        room.ensure_open()?;
+        poll::run(ctx, &room, caller, cmd)
     }
 }
 
@@ -144,7 +146,8 @@ fn caller_ref(caller: &Caller) -> Result<SeatRef<'_>, Error> {
     match caller {
         Caller::Explicit(name) => Ok(SeatRef::Name(name)),
         Caller::Session(session) => Ok(SeatRef::Session(session)),
-        Caller::Join { .. } | Caller::None | Caller::Admiral => Err(Error::new(
+        Caller::Admiral => Ok(SeatRef::Admiral),
+        Caller::None => Err(Error::new(
             Kind::Internal,
             "missing_context",
             std::io::Error::other("seat context unavailable"),

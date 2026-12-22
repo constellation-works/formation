@@ -1,6 +1,148 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 - 2026-12-22
+
+Formation has one command line. A shift runs as a **group** in one database per home, and
+the commands that wrote the older per-room databases are gone. Read "Before you upgrade"
+first: finish open rooms with 0.6.0, and upgrade between shifts. Pre-1.0, so the minor
+version marks the breaking changes.
+
+### Security
+
+- When a provider switches to another folder and the Formation home stays the same,
+  `formation init` keeps the Formation files and records of the previous folder. It removes
+  retired files only from the folder in use.
+- To install without npm, clone the official repository and run `sh install.sh v0.7.0` from
+  that checkout. Do not run a copy of the script downloaded from a release page.
+- `formation init` suggests a plugin removal command only when the provider lists a valid
+  plugin ID.
+- Rule lists, group output, handoff reports and the shipped probe scripts show control
+  characters, line separators and text-direction marks as visible escapes or spaces. Report
+  text is quoted and marked as a stored report that grants no authority.
+- In a group, only the colonel can add a watch that mails the general. This is checked again
+  at each delivery.
+
+### Before you upgrade
+
+- **Finish and close open rooms with the version you have.** After the upgrade every room is
+  read-only, closed or not, and only a closed one can be the source of a new group.
+- **Upgrade between shifts.** A session that still works from the previous skill text can type
+  `--cli-version 2` or a removed command. It gets an ordinary usage error (exit 2) and nothing
+  is written. Open a new chat, or have the session reload the skill.
+- Hooks need no reinstall. Closed rooms stay where they are and stay readable. Reading one
+  changes no row and no database file. A read can create or rewrite only a room's SQLite WAL
+  index (`-shm`), and only when the room has a `-wal` file but no usable `-shm`; see
+  [the usage guide](docs/usage.md).
+
+### Breaking
+
+A removed command, flag or argument fails like any unknown one: exit 2, and nothing is
+written. In a current group, a removed name used as a value, such as `--waiting admiral` or
+`--to chief`, is refused with exit 1 as a name the group does not know. A room from before this
+release keeps its original names when read, so `--waiting admiral` still answers there and
+`--waiting general` is refused with exit 1. This table lists every removed form in a current group.
+
+| Removed | Use instead |
+| --- | --- |
+| `--cli-version 1`, `--cli-version 2` | Leave it out |
+| `--room <room>`, on every command | `--group <group>` |
+| A room name as the last argument (`[ROOM]`), on every command | `--group <group>` |
+| `card set <seat>` | `roster update <seat>` |
+| `card show <seat>` | `roster show <seat>` |
+| `roster check` | `group check` |
+| `roster apply` | `group add` to open a group, `group apply` to change one |
+| `roster close` | `group close` |
+| `roster list`, listing rooms | `group list`. `roster list` now lists seats |
+| `roster list --status <status>` | `group list --status <status>`; for seats, `roster list --active <true\|false>` |
+| `roster show [ROOM]`, showing a room | `group show <group>`. `roster show <seat>` now shows one seat |
+| `mail join`, creating a room | `group add`, then `mail join <seat> --group <group>` |
+| `seat_dir` and `Seat folder:` in the output of `mail join` | None. A seat has no folder; evidence is saved with `duty report --evidence-file` or `group handoff --evidence-file` |
+| `grant load` | `house load`. It loads the same house file |
+| `procedure list`, `show`, `report`, `verify`, `waive`, `block`, `handoff` | `duty` with the same verb. Standing duties come from `duty.toml` in the Formation home; see `examples/duty.toml` |
+| `procedure_steps` and `procedures` in a house file | `duty.toml`. A house file that still has either section is refused with `invalid_grants_file` |
+| `group import` (unreleased) | None needed. `group show` and the other readers read a closed room in place |
+| `request settle --admiral`, `request reopen --admiral` | `--general` |
+| `request list --waiting admiral` | `request list --waiting general` in a current group. A room from before this release still takes `--waiting admiral` |
+| `request list --chief <seat>` | None. A group has one colonel |
+| `--as admiral` | Leave it out in your own terminal |
+| `mail send admiral`, `watch add --to admiral` | `mail send general`, `watch add --to general` |
+| `chief`, `advisor`, `aide`, `sentry`, `specialist` as a rank in `grant add --to`, `grant withhold --to` or a house file's `to` | `colonel`, `major`, `captain`, `lieutenant` or `sergeant`. An aide, sentry or specialist has no successor rank |
+| A roster file with `seats` (versions 1 to 3) | A plan file with `units`; see `examples/plan.json` |
+| `examples/roster.json` | `examples/plan.json` |
+
+Settings that would otherwise be ignored in silence say so:
+
+| Setting | What happens now |
+| --- | --- |
+| `FORMATION_ROOM` | Every command that uses a group refuses with `room_setting_removed` while it is set and no `--group` is given. Set `FORMATION_GROUP` |
+| `holder = "admiral"` in a house file | Loads as `general` and prints a warning. A later release refuses it, so change it now |
+
+Meanings that changed under the same name:
+
+- The operator is `general`, not `admiral`, in every current group, output and JSON value. The other
+  ranks are `colonel` (was `chief`), `major` (was `advisor`), `captain`, `lieutenant`
+  (was the workspace captain) and `sergeant`. A room from before this release keeps the names it
+  had when read, such as `admiral` and `chief`.
+- By default `ship` and `land` belong to the lieutenant, and a captain settles only under a grant.
+- A session holds a seat in one group at a time.
+- `request list --waiting` and `--settled-by` refuse a name the group does not know with
+  `unknown_seat`. They used to print an empty list.
+- `request carry` needs both groups named: `--from <source> --group <destination>`.
+- Writing to a closed group refuses with `group_state`, and to a room with `legacy_read_only`.
+- `formation init` no longer creates `rooms/` and `sessions/`, and nothing reads or writes
+  `sessions/`. You may delete that folder.
+
+### Added
+
+- Groups: `group add`, `apply`, `update`, `start`, `check`, `list`, `show`, `handoff` and
+  `close`, with companies, platoons and squads (`unit`), rank definitions (`rank`), seats and
+  their briefs (`roster add`, `list`, `show`, `update`, `retire`) and standing duties from
+  `duty.toml` (`duty`; see `examples/duty.toml`).
+- `formation completions <shell>` prints a completion script for your shell.
+- One database per home (`formation.sqlite3`) holds every group, so equal seat, request or
+  receipt IDs in two groups never mix. A group's folder holds only its saved evidence.
+- `group add --from <group>` and `request carry --from <group>` accept a closed room as their
+  source and leave it unchanged.
+- Closed rooms read through `group list`, `group show`, `status`, `roster list`,
+  `roster show <seat>` and the `mail`, `request`, `grant`, `rule` and `watch` readers, with their
+  original seat and rank names.
+
+### Changed
+
+- `watch run` keeps running through a temporary store I/O error or database lock that clears
+  within its 45-second lease. It used to end at the first one.
+- Every option in a help page is one line of at most 100 columns, with its default in brackets.
+  `formation --help` ends with a link to the usage guide, which has the details.
+- `group close <group> --confirm` closes a group that was never used, from the general's terminal,
+  without a suspension or an inventory, on a host without a close fence checker. Any other group,
+  and an unused one on a host with a valid fence checker, refuses with `full_close_required`, which
+  names the missing arguments and the next command. On a host whose fence checker is incomplete or
+  not protected, a close that reaches the checker refuses with `group_close_refused`, which asks an
+  administrator to repair or remove the checker. On a host without a fence checker, incomplete
+  full-close arguments — for example `--revision <n>` alone, `--inventory <artifact>` alone,
+  `--inventory-file <path>` alone or `--incomplete <reason>` alone — refuse with
+  `plain_close_required`, which names the plain command, only when the general closes a group
+  that was never used from a terminal without an agent session. A used group or any other caller
+  gets `full_close_required` for them. The complete pairs keep their full-close routes and never
+  get `plain_close_required`:
+  `--revision <n> --inventory-file <path>` goes to evidence intake, which saves the inventory at
+  the suspended revision and returns its artifact ID, and `--revision <n> --inventory <artifact>`
+  without `--confirm` refuses with `close_confirmation_required` before any group lookup; with
+  `--confirm` it takes the full close. Leaving out `--revision` or `--inventory` used to be a
+  usage error.
+- On a terminal, `rule list` shows each rule in full under its subject, wrapped to the width, and
+  says once what all rules share. The piped list and JSON are unchanged.
+- The help pages of `group`, `mail`, `watch`, `duty` and `request` list their commands under short
+  headings, as `formation --help` does, and wrap them to the terminal.
+- `formation --help` calls its first heading Setup, and `init` and `update` have new descriptions.
+- `make update-plugins` reports what Codex says about the trust of the Formation hooks after it
+  refreshes the plugin, and `docs/usage.md` gives a smoke check for mail delivery. It only
+  reports: approving hooks stays manual.
+
+### Rollback
+
+Reinstall 0.6.0. It reads and writes rooms as before and does not read groups, so finish or
+hand off open groups first. Keep `formation.sqlite3` and `groups/`; never delete them to go back.
 
 ## 0.6.0 - 2026-12-17
 

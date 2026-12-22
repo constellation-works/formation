@@ -1,0 +1,17 @@
+Show a group or closed legacy group without joining or writing events
+
+Usage: formation group show [OPTIONS] [GROUP]
+
+Arguments:
+  [GROUP]  Group ID, or the name or path of a closed legacy group
+
+Options:
+      --json               Print the result as JSON
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
+  -h, --help               Print help
+
+Reads a group or closed legacy group without joining, changing presence or writing events.
+Original legacy ranks, IDs and closure state are retained verbatim.
+
+Example:
+  formation group show g-23 --json

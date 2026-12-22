@@ -1,7 +1,7 @@
 //! Sender-scoped envelope identifier reservation.
 
 use cw_base::{Error, Kind};
-use formation_store::Tx;
+use formation_store::GroupTx;
 
 /// Reserve the first unoccupied `{prefix}-{n}` id for `sender`, starting at `sequence`.
 ///
@@ -10,7 +10,7 @@ use formation_store::Tx;
 /// therefore moves only when another id is needed; reserving the last free `i64::MAX` id is
 /// not an error by itself.
 pub(crate) fn reserve_envelope_id(
-    tx: &Tx<'_>,
+    tx: &GroupTx<'_>,
     sender: &str,
     sequence: &mut i64,
     prefix: &str,

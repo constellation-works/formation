@@ -9,9 +9,9 @@ use super::probe::ShellProbeRunner;
 use crate::command::common::probe::SignalGuard;
 use crate::output;
 
-/// Read the room's watches, or wait as a standby while another reader holds the lease.
+/// Read the group's watches, or wait as a standby while another reader holds the lease.
 #[derive(Args)]
-pub(super) struct Run;
+pub(super) struct Run {}
 
 pub(super) fn run(env: &Env, queue: &dyn Fn(&str) -> bool) -> ExitCode {
     let _signals = SignalGuard::install();
@@ -25,7 +25,7 @@ pub(super) fn run(env: &Env, queue: &dyn Fn(&str) -> bool) -> ExitCode {
         },
         |result| match result {
             Ok(out) => output::watch_exited(&out),
-            Err(error) => output::error(&error),
+            Err(error) => output::mail_failure(&error, output::resolve_mode(false)),
         },
     )
 }

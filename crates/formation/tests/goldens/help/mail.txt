@@ -1,20 +1,26 @@
-Exchange messages in a private local room
+Exchange messages in a private local group
 
 Usage: formation mail [OPTIONS] <COMMAND>
 
-Commands:
+Join:
   join   Register this seat, or rebind it to this session
   who    List every joined seat, not only those seen lately: undelivered, unacknowledged, held, seen
+
+Send:
   send   Send to a joined seat, present or not. Reuse the ID when retrying
-  inbox  Read unacknowledged messages or wait for up to 900 seconds
   sent   List this seat's most recent sends and their delivery state
-  log    List room mail, newest first
+
+Read:
+  inbox  Read unacknowledged messages or wait for up to 900 seconds
   show   Show an envelope and its thread in full
+  log    List group mail, newest first
   ack    Mark a receipt in this seat's inbox as handled
+
+Help:
   help   Print this message or the help of the given subcommand(s)
 
 Options:
-      --room <NAME|PATH>  Room name or directory path (default: $FORMATION_ROOM or session file)
-      --as <SEAT>         Seat name for this command (default: seat recorded for this session, or admiral at a terminal)
-      --json              Print JSON, overriding $FORMATION_FORMAT (auto, human or json)
-  -h, --help              Print help
+      --as <SEAT>          Seat to act as [default: your session's; general in a terminal]
+      --json               Print JSON, whatever $FORMATION_FORMAT says
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
+  -h, --help               Print help

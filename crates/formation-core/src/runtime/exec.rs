@@ -4,17 +4,21 @@ use cw_base::Error;
 
 use super::Ctx;
 use super::audit::{AuditAction, AuditGuard};
-use crate::composition::Caller;
+use crate::composition::{Caller, TargetContext};
 use crate::{Env, composition};
 
+/// Group/room target access required by an app command.
+///
+/// Contextual variants (`Join`, `Member`, `OptionalSeat`, `OptionalMember`) resolve the target
+/// centrally through `composition`: explicit CLI/env selector first, then a verified joined
+/// session, then a unique active group for a terminal without an agent session or non-admiral
+/// `--as`. Conflicting selectors and ambiguous targets refuse before any store is opened.
 pub(crate) enum RoomAccess<'a> {
     None,
     Join(&'a str),
-    Existing,
-    /// An existing room whose caller may also be the admiral.
+    /// An existing group/room whose caller must be resolved (or the terminal admiral).
     Member,
-    OptionalSeat,
-    /// An existing room whose caller is optional and may be the admiral.
+    /// An existing group/room whose caller is optional and may be the terminal admiral.
     OptionalMember,
     Hook(&'a str),
 }
@@ -53,56 +57,57 @@ pub(crate) fn exec<A: App, R>(
     if let Err(error) = A::preflight(&cmd) {
         return finish(Err(error));
     }
-    let mail = match A::room_access(&cmd) {
-        RoomAccess::None => None,
-        RoomAccess::Join(seat) => match composition::compose_join(env, seat) {
-            Ok(ctx) => Some(ctx),
-            Err(error) => return finish(Err(error)),
-        },
-        RoomAccess::Existing => match composition::compose_existing(env, false) {
-            Ok(ctx) => Some(ctx),
-            Err(error) => return finish(Err(error)),
-        },
-        RoomAccess::Member => match composition::compose_existing(env, true) {
-            Ok(ctx) => Some(ctx),
-            Err(error) => return finish(Err(error)),
-        },
-        RoomAccess::OptionalSeat => match composition::compose_optional_seat(env) {
-            Ok(ctx) => Some(ctx),
-            Err(error) => return finish(Err(error)),
-        },
-        RoomAccess::OptionalMember => match composition::compose_optional_member(env) {
-            Ok(ctx) => Some(ctx),
-            Err(error) => return finish(Err(error)),
-        },
-        RoomAccess::Hook(session) => match composition::compose_hook(env, session) {
-            Ok(ctx) => ctx,
-            Err(error) => return finish(Err(error)),
-        },
+    let mut mail = None;
+    let mut home_group = None;
+    let mut home_join = None;
+    let mut home_hook = None;
+    let resolved = match A::room_access(&cmd) {
+        RoomAccess::None => Ok(()),
+        RoomAccess::Join(seat) => {
+            composition::compose_join(env, seat).map(|joined| home_join = Some(joined))
+        }
+        RoomAccess::Member => composition::compose_existing(env, true).map(|target| match target {
+            TargetContext::Legacy(context) => mail = Some(context),
+            TargetContext::Home(context) => home_group = Some(context),
+        }),
+        RoomAccess::OptionalMember => {
+            composition::compose_optional_member(env).map(|target| match target {
+                TargetContext::Legacy(context) => mail = Some(context),
+                TargetContext::Home(context) => home_group = Some(context),
+            })
+        }
+        RoomAccess::Hook(session) => {
+            composition::compose_hook(env, session).map(|hook| home_hook = hook)
+        }
     };
+    if let Err(error) = resolved {
+        return finish(Err(error));
+    }
     let ctx = Ctx {
         env,
         mail,
+        home_group,
+        home_join,
+        home_hook,
         actor: env.actor.as_deref(),
         cwd: env.cwd.as_deref(),
         clock: time::OffsetDateTime::now_utc,
-        audit_write: std::cell::Cell::new(true),
     };
-    let mut guard = ctx.mail.as_ref().and_then(|mail| {
-        let action = if matches!(mail.caller, Caller::Admiral) {
+    let mut guard = if let Some(group) = ctx.home_group.as_ref() {
+        let action = if matches!(group.caller, Caller::Admiral) {
             A::admiral_audit(&cmd)
         } else {
             A::audit(&cmd)
         };
-        action.map(|action| AuditGuard::new(&mail.store, action, &ctx))
-    });
+        action.map(|action| AuditGuard::new(&group.home, &group.group, action, &ctx))
+    } else if let Some(joined) = ctx.home_join.as_ref() {
+        A::audit(&cmd).map(|action| AuditGuard::new(&joined.home, &joined.group, action, &ctx))
+    } else {
+        None
+    };
     let result = A::run(&ctx, cmd);
     if let Some(guard) = &mut guard {
-        if ctx.audit_write.get() {
-            guard.record(result.as_ref().map(A::target).map_err(Error::code));
-        } else {
-            guard.cancel();
-        }
+        guard.record(result.as_ref().map(A::target).map_err(Error::code));
     }
     finish(result)
 }

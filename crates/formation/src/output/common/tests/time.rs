@@ -29,5 +29,7 @@ fn no_stamp_and_a_bad_stamp_are_absent() -> Result<(), time::error::ComponentRan
     let today = Date::from_calendar_date(2026, Month::November, 28)?;
     assert_eq!(short_time(None, today), None);
     assert_eq!(short_time(Some("yesterday"), today), None);
+    // Parses, but its UTC time is in year 10000.
+    assert_eq!(short_time(Some("9999-12-31T23:59:59-01:00"), today), None);
     Ok(())
 }

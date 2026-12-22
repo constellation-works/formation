@@ -8,11 +8,11 @@ use std::process::ExitCode;
 
 use crate::output;
 
-/// Copy open requests from an earlier room.
+/// Copy open requests from an earlier group.
 #[derive(Args)]
 pub(super) struct Carry {
-    /// Source room name or path.
-    #[arg(long, value_name = "ROOM")]
+    /// Source group ID, or the name or path of a closed legacy group.
+    #[arg(long, value_name = "GROUP")]
     from: String,
 }
 

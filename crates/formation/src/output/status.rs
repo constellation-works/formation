@@ -1,23 +1,23 @@
 //! Status output in text and JSON.
 
-use formation_core::app::procedure::{Progress, Summary, obligation_item};
-use formation_core::app::status::View;
+use formation_core::app::status::{GroupView, Outcome, View};
 use std::io::{self, Write};
 use std::process::ExitCode;
 use unicode_width::UnicodeWidthStr;
 
 use super::Mode;
 use super::common::terminal;
-use super::common::text::{display, take_width, wrap};
+use super::common::text::{display, display_line, take_width, wrap};
 use super::common::time::{short_time, today};
 
 pub(crate) fn write(
-    result: Result<View, formation_core::Error>,
+    result: Result<Outcome, formation_core::Error>,
     mode: Mode,
     full: bool,
 ) -> ExitCode {
     let view = match result {
-        Ok(view) => view,
+        Ok(Outcome::Room(view)) => view,
+        Ok(Outcome::Group(view)) => return group(&view, mode, full),
         Err(error) => return super::mail_failure(&error, mode),
     };
     if mode == Mode::Json {
@@ -35,6 +35,126 @@ pub(crate) fn write(
     ))
 }
 
+fn group(view: &GroupView, mode: Mode, full: bool) -> ExitCode {
+    if mode == Mode::Json {
+        return super::common::json::write_json(&serde_json::json!(view));
+    }
+    let terminal = terminal::decide(mode);
+    super::common::stdout_result(render_group(
+        &mut io::stdout().lock(),
+        view,
+        terminal.width(),
+        full,
+    ))
+}
+
+fn render_group(
+    out: &mut impl Write,
+    view: &GroupView,
+    width: Option<usize>,
+    full: bool,
+) -> io::Result<()> {
+    let mut line = |value: &str| {
+        let display = display_line(value);
+        if let Some(width) = width {
+            writeln!(out, "{}", take_width(&display, width))
+        } else {
+            writeln!(out, "{display}")
+        }
+    };
+    line(&format!(
+        "group {} | {} | revision {}",
+        view.group,
+        view.lifecycle.as_str(),
+        view.revision
+    ))?;
+    for platoon in &view.platoons {
+        let current = platoon.mode.map_or("unknown", |mode| mode.as_str());
+        let requested = platoon
+            .requested_mode
+            .map_or(String::new(), |next| format!(" → {}", next.as_str()));
+        let pending = platoon
+            .seats
+            .iter()
+            .filter(|seat| {
+                (seat.pickup != "online" && seat.pickup != "retired") || seat.replacement_pending
+            })
+            .count();
+        let parent = platoon.reports_to.as_deref().unwrap_or("unassigned");
+        line(&format!(
+            "{}  {current}{requested}  {parent}  {pending} pickup gaps",
+            platoon.id
+        ))?;
+        for seat in platoon.seats.iter().filter(|seat| seat.replacement_pending) {
+            line(&format!(
+                "  {} replacement pending ({})",
+                seat.seat, seat.pickup
+            ))?;
+        }
+    }
+    let count = |total: Option<usize>| {
+        total.map_or_else(|| "unavailable".to_owned(), |value| value.to_string())
+    };
+    line(&format!(
+        "inbox {}  requests {}  watches {}",
+        count(view.inbox.as_ref().map(Vec::len)),
+        count(
+            view.requests
+                .as_ref()
+                .map(|counts| counts.values().map(|(total, _)| total).sum())
+        ),
+        count(view.watches_on),
+    ))?;
+    if let Some(follow_ups) = &view.missed_follow_ups {
+        for item in follow_ups {
+            line(&format!(
+                "follow up  {}  {}  {}s",
+                item.request, item.holder, item.idle_seconds
+            ))?;
+        }
+    }
+    if let Some(reader) = &view.reader {
+        let state = if reader.active.is_some() {
+            "live"
+        } else if reader.stopped {
+            "stopped"
+        } else {
+            "idle"
+        };
+        line(&format!("reader {state}"))?;
+    }
+    if let Some(messages) = &view.recent {
+        for message in messages {
+            let first = message.body.lines().next().unwrap_or("");
+            line(&format!(
+                "recent  #{}  {} → {}  {first}",
+                message.receipt, message.sender, message.recipient
+            ))?;
+            if full {
+                for continuation in message.body.lines().skip(1) {
+                    line(&format!("        {continuation}"))?;
+                }
+            }
+        }
+    }
+    for gap in &view.gaps {
+        line(&format!("gap  {gap}"))?;
+    }
+    if full {
+        for change in &view.changes {
+            let reason = change.reason.as_deref().unwrap_or("");
+            line(&format!(
+                "change {}  {}  {reason}",
+                change.revision, change.kind
+            ))?;
+            for evidence in &change.evidence_refs {
+                line(&format!("        evidence {evidence}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn render(
     out: &mut impl Write,
     view: &View,
@@ -43,7 +163,12 @@ fn render(
     color: bool,
 ) -> io::Result<()> {
     let roster = &view.roster;
-    write!(out, "room {}, {}", roster.room, roster.status.as_str())?;
+    write!(
+        out,
+        "group {} (legacy), {}",
+        display_line(&roster.room),
+        roster.status.as_str()
+    )?;
     if roster.roster_applied {
         write!(
             out,
@@ -94,7 +219,6 @@ fn render(
             joined.join(", ")
         )?;
     }
-    procedures(out, view)?;
     writeln!(
         out,
         "inbox     {} waiting on {}",
@@ -119,78 +243,6 @@ fn render(
     };
     writeln!(out, "watches   reader {}, {} on", state, view.watches_on)?;
     render_recent(out, view, width, full, color)?;
-    Ok(())
-}
-
-/// One line per rostered seat once a procedure catalog applies, then any durable handoff.
-fn procedures(out: &mut impl Write, view: &View) -> io::Result<()> {
-    let shown = view
-        .procedures
-        .iter()
-        .any(|seat| seat.start.revision.is_some() || seat.close.revision.is_some());
-    let phase = |progress: &Progress| {
-        format!(
-            "{} {}/{}",
-            progress.state.as_str(),
-            progress.satisfied,
-            progress.total
-        )
-    };
-    let width = |text: fn(&Summary) -> String| {
-        view.procedures
-            .iter()
-            .map(|seat| UnicodeWidthStr::width(text(seat).as_str()))
-            .max()
-            .unwrap_or(0)
-    };
-    let seat_width = width(|seat| seat.seat.clone());
-    let start_width = width(|seat| {
-        format!(
-            "{} {}/{}",
-            seat.start.state.as_str(),
-            seat.start.satisfied,
-            seat.start.total
-        )
-    });
-    for (index, seat) in view.procedures.iter().enumerate().filter(|_| shown) {
-        let label = if index == 0 {
-            "procedure "
-        } else {
-            "          "
-        };
-        let mut line = format!(
-            "{label}{}  {:<9}  start {}  close {}",
-            padded(&seat.seat, seat_width),
-            seat.readiness,
-            padded(&phase(&seat.start), start_width),
-            phase(&seat.close),
-        );
-        if !seat.workspaces.is_empty() {
-            line.push_str(&format!("  workspaces {}", seat.workspaces.join(", ")));
-        }
-        writeln!(out, "{}", cw_cli::escape(line.trim_end()))?;
-    }
-    if let Some(handoff) = &view.handoff {
-        let line = format!(
-            "handoff   incomplete close to {}: {} (recorded by {})",
-            handoff.owner, handoff.reason, handoff.recorded_by
-        );
-        writeln!(out, "{}", cw_cli::escape(&line))?;
-        for row in &handoff.unresolved_items {
-            let line = format!(
-                "          {} ({}), next: {}",
-                obligation_item(
-                    &row.seat,
-                    row.workspace.as_deref(),
-                    &row.step_id,
-                    row.missing_assignment
-                ),
-                row.status,
-                row.next_action
-            );
-            writeln!(out, "{}", cw_cli::escape(&line))?;
-        }
-    }
     Ok(())
 }
 

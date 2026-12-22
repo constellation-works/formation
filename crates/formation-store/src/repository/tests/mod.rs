@@ -1,3 +1,3 @@
-mod procedure;
+mod artifact;
 #[cfg(unix)]
 mod scaffold;

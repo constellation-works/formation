@@ -7,15 +7,15 @@ use std::process::ExitCode;
 
 use crate::output;
 
-/// Overturn a settlement and return it to the admiral.
+/// Overturn a settlement and return it to the general.
 #[derive(Args)]
 pub(super) struct Reopen {
     /// Request identifier.
     #[arg(value_name = "REQUEST")]
     id: String,
-    /// Record the admiral's action from a joined seat (not needed at a terminal).
+    /// Record the general's action from a joined seat (not needed at a terminal).
     #[arg(long)]
-    admiral: bool,
+    general: bool,
 }
 
 pub(super) fn run(
@@ -28,7 +28,7 @@ pub(super) fn run(
         change: Change::Existing {
             id: args.id,
             action: Action::Reopen {
-                admiral: args.admiral,
+                admiral: args.general,
             },
         },
         queue,

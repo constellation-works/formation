@@ -1,14 +1,14 @@
 //! Manage and list the room's watch set, and stop its reader.
 
+use formation_store::Snapshot;
 use formation_store::contract::{
     AuditInput, NewWatch, WatchEntry, WatchLeaseStatus, WatchParticipant, WatchState, rfc3339,
 };
-use formation_store::{Snapshot, Store, Tx};
 use std::time::Duration;
 
-use super::{Error, SeatRef, caller_ref, refused, rule};
+use super::room::{self, Room};
+use super::{Error, SeatRef, refused, rule};
 use crate::Env;
-use crate::app::mail::send::unknown_recipient;
 use crate::runtime;
 use crate::runtime::{App, AuditAction, Ctx, RoomAccess};
 
@@ -189,7 +189,7 @@ impl App for Set {
     }
 
     fn room_access(_: &Command) -> RoomAccess<'_> {
-        RoomAccess::Existing
+        RoomAccess::Member
     }
 
     fn audit(cmd: &Command) -> Option<AuditAction> {
@@ -212,9 +212,8 @@ impl App for Set {
     }
 
     fn run(ctx: &Ctx<'_>, cmd: Command) -> Result<Outcome, Error> {
-        let mail = ctx.mail()?;
-        let seat = caller_ref(&mail.caller)?;
-        let store = &mail.store;
+        let (room, seat) = room::resolve(ctx)?;
+        let room = &room;
         let now = (ctx.clock)().unix_timestamp();
         match cmd {
             Command::Add {
@@ -223,7 +222,7 @@ impl App for Set {
                 every,
                 command,
             } => add(
-                store,
+                room,
                 seat,
                 now,
                 Request {
@@ -234,15 +233,17 @@ impl App for Set {
                     cwd: rule::watch_cwd(ctx.cwd)?.to_owned(),
                 },
             ),
-            Command::Remove { name, to } => remove(store, seat, name, to),
-            Command::Pause { name, to } => set_state(store, seat, name, to, WatchState::Paused),
-            Command::Resume { name, to } => set_state(store, seat, name, to, WatchState::On),
-            Command::List => list(store, seat, now),
-            Command::Stop => store.write(|tx| {
-                caller_in(tx, seat)?;
-                tx.watch_reader().stop((ctx.clock)().unix_timestamp())?;
+            Command::Remove { name, to } => remove(room, seat, name, to),
+            Command::Pause { name, to } => set_state(room, seat, name, to, WatchState::Paused),
+            Command::Resume { name, to } => set_state(room, seat, name, to, WatchState::On),
+            Command::List => list(room, seat, now),
+            Command::Stop => room.write(|tx| {
+                if !matches!(seat, SeatRef::Admiral) {
+                    tx.occupant(seat)?;
+                }
+                tx.stop((ctx.clock)().unix_timestamp())?;
                 Ok(Outcome::Stopped {
-                    room: mail.room.clone(),
+                    room: room.name().to_owned(),
                 })
             }),
         }
@@ -272,14 +273,16 @@ fn audit_watch_target(command: &'static str, has_recipient: bool) -> AuditAction
     )
 }
 
-fn add(store: &Store, seat: SeatRef<'_>, now: i64, request: Request) -> Result<Outcome, Error> {
+fn add(room: &Room<'_>, seat: SeatRef<'_>, now: i64, request: Request) -> Result<Outcome, Error> {
     let every = request.every.as_secs();
     let stored_every =
         i64::try_from(every).map_err(|_| refused("invalid_interval", "--every is too large"))?;
-    store.write(|tx| {
-        let caller = caller_in(tx, seat)?;
-        let recipient = recipient_in(tx, &caller, request.to.clone())?;
-        let replaced = tx.watch().put(&NewWatch {
+    room.write(|tx| {
+        let caller = tx.occupant(seat)?.seat;
+        let recipient = tx.recipient(&caller, request.to.clone())?;
+        // Removing an operator's watch stays open to the operator's terminal.
+        tx.ensure_may_reach(&recipient, &caller)?;
+        let replaced = tx.put(&NewWatch {
             recipient: &recipient,
             name: &request.name,
             command: &request.command,
@@ -300,16 +303,17 @@ fn add(store: &Store, seat: SeatRef<'_>, now: i64, request: Request) -> Result<O
 }
 
 fn remove(
-    store: &Store,
+    room: &Room<'_>,
     seat: SeatRef<'_>,
     name: String,
     to: Option<String>,
 ) -> Result<Outcome, Error> {
-    store.write(|tx| {
-        let caller = caller_in(tx, seat)?;
-        let recipient = recipient_in(tx, &caller, to)?;
+    room.write(|tx| {
+        let recipient = match (seat, &to) {
+            (SeatRef::Admiral, Some(_)) => tx.recipient("", to)?,
+            _ => tx.recipient(&tx.occupant(seat)?.seat, to)?,
+        };
         let forgotten = tx
-            .watch()
             .remove(&recipient, &name)?
             .ok_or_else(|| unknown_watch(&recipient, &name))?;
         Ok(Outcome::Removed {
@@ -321,17 +325,16 @@ fn remove(
 }
 
 fn set_state(
-    store: &Store,
+    room: &Room<'_>,
     seat: SeatRef<'_>,
     name: String,
     to: Option<String>,
     state: WatchState,
 ) -> Result<Outcome, Error> {
-    store.write(|tx| {
-        let caller = caller_in(tx, seat)?;
-        let recipient = recipient_in(tx, &caller, to)?;
+    room.write(|tx| {
+        let caller = tx.occupant(seat)?.seat;
+        let recipient = tx.recipient(&caller, to)?;
         let changed = tx
-            .watch()
             .set_state(&recipient, &name, state)?
             .ok_or_else(|| unknown_watch(&recipient, &name))?;
         Ok(Outcome::State {
@@ -343,27 +346,19 @@ fn set_state(
     })
 }
 
-fn list(store: &Store, seat: SeatRef<'_>, now: i64) -> Result<Outcome, Error> {
-    let snapshot = store.read()?;
-    caller_in_snapshot(&snapshot, seat)?;
-    Ok(Outcome::Listed {
-        reader: reader_snapshot(&snapshot, now)?,
-        watches: snapshot.watch().list()?.into_iter().map(entry).collect(),
+fn list(room: &Room<'_>, seat: SeatRef<'_>, now: i64) -> Result<Outcome, Error> {
+    room.read(|view| {
+        if !matches!(seat, SeatRef::Admiral) {
+            view.occupant(seat)?;
+        }
+        Ok(Outcome::Listed {
+            reader: reader(view.readers(now)?, now),
+            watches: view.watches()?.into_iter().map(entry).collect(),
+        })
     })
 }
 
-pub(super) fn caller_in_snapshot(snapshot: &Snapshot, seat: SeatRef<'_>) -> Result<String, Error> {
-    match seat {
-        SeatRef::Name(name) if snapshot.seats().contains(name)? => Ok(name.to_owned()),
-        SeatRef::Name(_) => Err(unjoined(seat)),
-        SeatRef::Session(session) => snapshot
-            .seats()
-            .by_session(session)?
-            .ok_or_else(|| unjoined(seat)),
-    }
-}
-
-fn reader(readers: WatchLeaseStatus, now: i64) -> Reader {
+pub(crate) fn reader(readers: WatchLeaseStatus, now: i64) -> Reader {
     let mut since = readers.stopped_at.or(readers.released_at);
     let active = readers.reader.and_then(|reader| {
         if reader.expires_at > now {
@@ -402,42 +397,6 @@ fn entry(watch: WatchEntry) -> Entry {
         last_read: watch.last_read.and_then(rfc3339),
         last_result: watch.last_result,
         sent: watch.remembered,
-    }
-}
-
-pub(super) fn caller_in(tx: &Tx<'_>, seat: SeatRef<'_>) -> Result<String, Error> {
-    match seat {
-        SeatRef::Name(name) => match tx.seats().seen(name)? {
-            Some(_) => Ok(name.to_owned()),
-            None => Err(unjoined(seat)),
-        },
-        SeatRef::Session(session) => tx
-            .seats()
-            .by_session(session)?
-            .ok_or_else(|| unjoined(seat)),
-    }
-}
-
-fn recipient_in(tx: &Tx<'_>, caller: &str, to: Option<String>) -> Result<String, Error> {
-    let Some(to) = to else {
-        return Ok(caller.to_owned());
-    };
-    if tx.seats().seen(&to)?.is_none() {
-        return Err(unknown_recipient(tx, &to));
-    }
-    Ok(to)
-}
-
-fn unjoined(seat: SeatRef<'_>) -> Error {
-    match seat {
-        SeatRef::Name(_) => refused(
-            "unknown_seat",
-            "seat has not joined this room; run `formation mail join` first",
-        ),
-        SeatRef::Session(_) => refused(
-            "seat_required",
-            "seat required: pass --as <seat> or join this room from your session",
-        ),
     }
 }
 

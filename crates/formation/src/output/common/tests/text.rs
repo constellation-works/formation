@@ -33,11 +33,16 @@ fn display_writes_controls_as_visible_escapes() {
         display("a\u{1b}[31m\u{1b}]0;t\u{7}\rb\u{7f}\u{9b}2J\u{85}"),
         "a\\u{1b}[31m\\u{1b}]0;t\\u{7}\\rb\\u{7f}\\u{9b}2J\\u{85}"
     );
+    // Separators a terminal does not count as a line, and marks that reorder later text.
+    assert_eq!(
+        display("a\u{2028}b\u{2029}c\u{202e}d\u{2066}e\u{200f}f\u{61c}g"),
+        "a\\u{2028}b\\u{2029}c\\u{202e}d\\u{2066}e\\u{200f}f\\u{61c}g"
+    );
 }
 
 #[test]
 fn display_keeps_newlines_tabs_and_ordinary_text() {
-    let text = "one\ttwo\n\nthree 界 \u{2028}";
+    let text = "one\ttwo\n\nthree 界 \u{200d}";
     assert!(matches!(display(text), std::borrow::Cow::Borrowed(shown) if shown == text));
 }
 

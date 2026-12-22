@@ -1,8 +1,13 @@
 //! Append-only schema steps. The first two adopt pre-versioned Formation rooms.
 
+mod artifact;
 mod audit;
 mod card;
+mod duty;
 mod grant;
+mod group;
+mod handoff;
+mod home;
 mod message;
 mod procedure;
 mod request;
@@ -53,7 +58,54 @@ pub(crate) const REQUEST_BINDS_SCHEMA_VERSION: u32 = 28;
 
 pub(crate) const ROSTER_SEAT_WORKSPACE_SCHEMA_VERSION: u32 = 29;
 
-pub(crate) const PROCEDURE_SCHEMA_VERSION: u32 = 30;
+pub(crate) const GROUP_SCHEMA_VERSION: u32 = 33;
+
+pub(crate) const HOME_SCHEMA_VERSION: u32 = 1;
+
+pub(crate) const HOME_COORDINATION_SCHEMA_VERSION: u32 = 2;
+
+pub(crate) const HOME_SESSION_ROUTING_SCHEMA_VERSION: u32 = 3;
+
+pub(crate) const HOME_ARTIFACT_SCHEMA_VERSION: u32 = 4;
+
+pub(crate) const HOME_STAFFING_SCHEMA_VERSION: u32 = 5;
+
+pub(crate) const HOME_ROSTER_UNIT_SCHEMA_VERSION: u32 = 6;
+
+pub(crate) const HOME_PICKUP_SCHEMA_VERSION: u32 = 7;
+
+pub(crate) const HOME_UNIT_SCHEMA_VERSION: u32 = 8;
+
+pub(crate) const HOME_PICKUP_REPLACE_SCHEMA_VERSION: u32 = 10;
+
+pub(crate) const HOME_DUTY_SCHEMA_VERSION: u32 = 11;
+
+pub(crate) const HOME_MODE_SCHEMA_VERSION: u32 = 12;
+
+pub(crate) const HOME_HANDOFF_SCHEMA_VERSION: u32 = 14;
+
+pub(crate) const HOME_PREDECESSOR_SCHEMA_VERSION: u32 = 15;
+
+pub(crate) const HOME_PICKUP_INTENT_SCHEMA_VERSION: u32 = 16;
+
+pub(super) const HOME_MIGRATIONS: &[cw_sqlite::Step] = &[
+    home::CREATE,
+    home::COORDINATION,
+    home::SESSION_ROUTING,
+    artifact::CREATE,
+    home::STAFFING,
+    home::ROSTER_UNIT,
+    home::PICKUP,
+    home::UNIT,
+    home::PICKUP_ASSIGNMENT,
+    home::PICKUP_REPLACE,
+    duty::CREATE,
+    home::MODE,
+    home::IMPORT,
+    handoff::CREATE,
+    handoff::PREDECESSOR,
+    home::PICKUP_INTENT,
+];
 
 pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[
     seat::CREATE,
@@ -88,4 +140,5 @@ pub(super) const MIGRATIONS: &[cw_sqlite::Step] = &[
     procedure::CREATE,
     procedure::FAILED,
     grant::RETIRE_STANDING,
+    group::CREATE,
 ];

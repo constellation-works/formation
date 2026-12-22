@@ -1,7 +1,16 @@
-room show-room, active, roster applied 00:00 by chief
-SEAT               RANK    WORKSPACE  MODEL  EFFORT  RECORD     PRESENCE    UNREAD
-admiral            -       -          -      -       -          -                -
-└─ chief           chief   -          opus   high    record-id  held             0
-   └─ worker       worker  -          -      -       -          not joined       -
-not on the roster
-extra              -       -          -      -       -          never seen       1
+seat          orbit-sgt-1 (sergeant, active, planned)
+group         g-23 (active)
+title:        [g-23] orbit-sgt-1: scheduler [filed]
+unit:         orbit-squad-1
+workspace:    orbit
+repo:         orbit
+provider:     codex
+model:        sol, medium
+record:       orbit-squad-1
+reports to:   orbit-lt
+settles:      repair (orbit)
+rules:        `formation rule list --seat orbit-sgt-1` (0 rules)
+duties:       `formation duty show sergeant` (pinned sha256:fd2ff13e25a71703e3e7d30788aaf7572aec62522ce8747fb7c911c1ef99f8d7)
+order:        implement scheduler [filed]
+brief         48/8192 bytes filed by general at <timestamp>
+authority     grants no authority or routes

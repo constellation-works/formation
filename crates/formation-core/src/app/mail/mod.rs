@@ -3,6 +3,7 @@
 mod ack;
 pub(crate) mod inbox;
 mod join;
+mod legacy;
 pub(crate) mod log;
 mod rule;
 pub(super) mod send;
@@ -11,21 +12,14 @@ mod thread;
 pub(crate) mod who;
 
 use cw_base::{Error, Kind};
-use formation_store::SessionId;
-use formation_store::Store;
-use formation_store::Tx;
-use formation_store::contract::ADMIRAL;
-use formation_store::contract::AuditInput;
-use std::path::PathBuf;
+use formation_store::contract::{ADMIRAL, AuditInput, GENERAL};
+use formation_store::{GroupTx, SessionId, Snapshot};
 use std::time::Duration;
 
 use crate::Env;
 use crate::composition::Caller;
 use crate::runtime;
-use crate::runtime::App;
-use crate::runtime::AuditAction;
-use crate::runtime::Ctx;
-use crate::runtime::RoomAccess;
+use crate::runtime::{App, AuditAction, Ctx, RoomAccess, Target};
 
 pub use formation_store::contract::{LogMessage, Message, SentMessage};
 
@@ -92,14 +86,16 @@ pub struct Thread {
 
 /// Mail outcomes, independent of CLI presentation.
 pub enum Outcome {
-    /// Registered seat, with the replaced session id when taken over.
+    /// Registered seat.
     Joined {
-        /// Seat name that joined the room.
+        /// Group identifier that the seat joined.
+        group: String,
+        /// Seat name that joined the group.
         seat: String,
+        /// Committed occupant generation after joining or rebinding.
+        generation: u64,
         /// Previous session id when a different session took over the seat.
         replaced_session: Option<String>,
-        /// Absolute path of the seat's folder in the room directory.
-        seat_dir: PathBuf,
     },
     /// Every joined seat, ordered by name.
     Seats(Vec<SeatStatus>),
@@ -258,80 +254,81 @@ impl<'a> App for Mail<'a> {
     }
 
     fn run(ctx: &Ctx<'_>, cmd: Command<'a>) -> Result<Outcome, Error> {
-        let mail = ctx.mail()?;
         let now = (ctx.clock)().unix_timestamp();
 
         if let Command::Join(name) = cmd {
-            let Caller::Join {
-                session,
-                sessions_dir,
-                room_record,
-            } = &mail.caller
-            else {
-                return Err(Error::new(
-                    Kind::Internal,
-                    "missing_context",
-                    std::io::Error::other("join context unavailable"),
-                ));
-            };
-            let route = sessions_dir.as_deref().map(|sessions_dir| join::Route {
-                sessions_dir,
-                room: room_record,
-            });
-            let outcome = join::run(&mail.store, session.as_ref(), name, route)?;
-            return Ok(outcome);
+            if let Some(home_join) = &ctx.home_join {
+                return join::run(
+                    &home_join.home,
+                    &home_join.group,
+                    home_join.session.as_ref(),
+                    name,
+                    now,
+                );
+            }
+            return Err(missing_context());
         }
 
-        let seat = match &mail.caller {
-            Caller::Admiral => SeatRef::Admiral,
-            Caller::Explicit(name) => SeatRef::Name(name),
-            Caller::Session(session) => SeatRef::Session(session),
-            Caller::None => {
-                return Err(refused(
-                    "seat_required",
-                    "seat required: pass --as <seat> or join this room from your session",
-                ));
-            }
-            Caller::Join { .. } => {
-                return Err(Error::new(
-                    Kind::Internal,
-                    "missing_context",
-                    std::io::Error::other("seat context unavailable"),
-                ));
-            }
-        };
-
-        match cmd {
-            Command::Join(_) => Err(Error::new(
-                Kind::Internal,
-                "missing_context",
-                std::io::Error::other("join already handled"),
-            )),
-            Command::Who => who::run(&mail.store, seat, now),
-            Command::Send {
-                to,
-                id,
-                body,
-                reply_to,
-                queue,
-            } => {
-                let draft = send::Draft {
-                    to: &to,
-                    id,
-                    body: &body,
-                    reply_to,
-                };
-                let (outcome, inserted) = send::commit(&mail.store, seat, now, draft)?;
-                if inserted {
-                    super::wake::after_commit(ctx, &to, queue);
+        match ctx.target()? {
+            Target::Legacy(mail) => {
+                if matches!(cmd, Command::Send { .. } | Command::Ack(_)) {
+                    return Err(read_only());
                 }
-                Ok(outcome)
+                let seat = caller_to_seat_ref(&mail.caller)?;
+                let snapshot = mail.store.read_compat()?;
+                match cmd {
+                    Command::Join(_) | Command::Send { .. } | Command::Ack(_) => {
+                        Err(missing_context())
+                    }
+                    Command::Who => legacy::who(&snapshot, seat, now),
+                    Command::Inbox(_) => legacy::inbox(&snapshot, seat),
+                    Command::Sent(limit) => sent::run(&snapshot, seat, limit),
+                    Command::Log(options) => log::run(&snapshot, seat, options),
+                    Command::Show(receipt) => log::show(&snapshot, seat, receipt),
+                }
             }
-            Command::Inbox(wait) => inbox::run(ctx, &mail.store, seat, wait),
-            Command::Sent(limit) => sent::run(&mail.store, seat, limit),
-            Command::Log(options) => log::run(&mail.store, seat, options),
-            Command::Show(receipt) => log::show(&mail.store, seat, receipt),
-            Command::Ack(receipt) => ack::run(&mail.store, seat, now, receipt),
+            Target::Home(home_group) => {
+                let seat = caller_to_seat_ref(&home_group.caller)?;
+                match cmd {
+                    Command::Join(_) => Err(missing_context()),
+                    Command::Who => who::run(&home_group.home, &home_group.group, seat, now),
+                    Command::Send {
+                        to,
+                        id,
+                        body,
+                        reply_to,
+                        queue,
+                    } => {
+                        let draft = send::Draft {
+                            to: &to,
+                            id,
+                            body: &body,
+                            reply_to,
+                        };
+                        let (outcome, inserted) =
+                            send::commit(&home_group.home, &home_group.group, seat, now, draft)?;
+                        if inserted && to != GENERAL {
+                            super::wake::after_commit(ctx, &to, queue);
+                        }
+                        Ok(outcome)
+                    }
+                    Command::Inbox(wait) => {
+                        inbox::run(ctx, &home_group.home, &home_group.group, seat, wait)
+                    }
+                    Command::Sent(limit) => {
+                        sent::run_group(&home_group.home, &home_group.group, seat, limit)
+                    }
+                    Command::Log(options) => {
+                        log::run_group(&home_group.home, &home_group.group, seat, options)
+                    }
+                    Command::Show(receipt) => {
+                        log::show_group(&home_group.home, &home_group.group, seat, receipt)
+                    }
+                    Command::Ack(receipt) => {
+                        ack::run(&home_group.home, &home_group.group, seat, now, receipt)
+                    }
+                }
+            }
         }
     }
 
@@ -354,30 +351,100 @@ pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Outcome, 
     runtime::exec::<Mail<'_>, R>(env, cmd, finish)
 }
 
+/// A write to a legacy room, which is only read.
+pub(in crate::app) fn read_only() -> Error {
+    refused(
+        "legacy_read_only",
+        "this is a legacy group and read-only; `group show`, `roster show` and `mail log` read it",
+    )
+}
+
+fn missing_context() -> Error {
+    Error::new(
+        Kind::Internal,
+        "missing_context",
+        std::io::Error::other("mail context unavailable"),
+    )
+}
+
 fn refused(code: &'static str, message: impl Into<String>) -> Error {
     Error::new(Kind::Refused, code, Refusal(message.into()))
 }
 
-/// Resolve the caller's seat and renew its presence. The admiral's seat has no presence.
-fn touch(tx: &Tx<'_>, caller: SeatRef<'_>, now: i64) -> Result<String, Error> {
+fn caller_to_seat_ref(caller: &Caller) -> Result<SeatRef<'_>, Error> {
+    match caller {
+        Caller::Admiral => Ok(SeatRef::Admiral),
+        Caller::Explicit(name) => Ok(SeatRef::Name(name)),
+        Caller::Session(session) => Ok(SeatRef::Session(session)),
+        Caller::None => Err(refused(
+            "seat_required",
+            "seat required: pass --as <seat> or join this group from your session",
+        )),
+    }
+}
+
+/// Resolve the caller's seat without renewing its presence.
+fn read_seat(snapshot: &Snapshot, caller: SeatRef<'_>) -> Result<String, Error> {
     match caller {
         SeatRef::Admiral => Ok(ADMIRAL.to_owned()),
+        SeatRef::Name(name) if snapshot.seats().contains(name)? => Ok(name.to_owned()),
+        SeatRef::Name(_) => Err(refused("unknown_seat", "seat never joined this group")),
+        SeatRef::Session(session) => snapshot.seats().by_session(session)?.ok_or_else(|| {
+            refused(
+                "seat_required",
+                "seat required: pass --as <seat> or join this group from your session",
+            )
+        }),
+    }
+}
+
+/// Resolve the caller's active seat inside a versioned group transaction and renew its presence.
+fn touch_group(tx: &GroupTx<'_>, caller: SeatRef<'_>, now: i64) -> Result<String, Error> {
+    touch_group_with_generation(tx, caller, now).map(|(seat, _)| seat)
+}
+
+/// Resolve the caller's active seat and verified occupant generation inside a versioned group.
+fn touch_group_with_generation(
+    tx: &GroupTx<'_>,
+    caller: SeatRef<'_>,
+    now: i64,
+) -> Result<(String, Option<u64>), Error> {
+    match caller {
+        SeatRef::Admiral => Ok((GENERAL.to_owned(), None)),
         SeatRef::Name(name) => {
             if tx.seats().touch(name, now)? {
-                Ok(name.to_owned())
+                Ok((name.to_owned(), None))
             } else {
                 Err(refused(
                     "unknown_seat",
-                    "seat has not joined this room; run `formation mail join` first",
+                    "seat is not an active seat in this group; run `formation mail join` first",
                 ))
             }
         }
-        SeatRef::Session(session) => tx.seats().touch_session(session, now)?.ok_or_else(|| {
-            refused(
-                "seat_required",
-                "seat required: pass --as <seat> or join this room from your session",
-            )
-        }),
+        SeatRef::Session(session) => {
+            let Some(seat) = tx.seats().by_session(session)? else {
+                return Err(refused(
+                    "unauthorized_session",
+                    "session is not bound to an active seat in this group",
+                ));
+            };
+            let Some(state) = tx.seats().get(&seat)? else {
+                return Err(refused(
+                    "unauthorized_session",
+                    "session is not bound to an active seat in this group",
+                ));
+            };
+            if !tx
+                .seats()
+                .touch_session_for_generation(&seat, state.generation, session, now)?
+            {
+                return Err(refused(
+                    "unauthorized_session",
+                    "session is not bound to an active seat in this group",
+                ));
+            }
+            Ok((seat, Some(state.generation)))
+        }
     }
 }
 

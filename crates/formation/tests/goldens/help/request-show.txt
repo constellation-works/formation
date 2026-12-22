@@ -6,7 +6,7 @@ Arguments:
   <REQUEST>  Request identifier
 
 Options:
-      --room <NAME|PATH>  Room name or directory path (default: $FORMATION_ROOM or session file)
-      --as <SEAT>         Joined seat to act as (default: session seat; terminal settle and reopen use admiral)
-      --json              Print machine-readable JSON
-  -h, --help              Print help
+      --as <SEAT>          Seat to act as [default: your session's; general in a terminal]
+      --json               Print machine-readable JSON
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
+  -h, --help               Print help

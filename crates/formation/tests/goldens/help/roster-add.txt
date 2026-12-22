@@ -1,0 +1,33 @@
+Add one individual seat with a stable seat ID to a group
+
+Usage: formation roster add [OPTIONS] --rank <RANK> <SEAT>
+
+Arguments:
+  <SEAT>  Stable seat ID unique within the group (for example `orbit-sgt-2`)
+
+Options:
+      --rank <RANK>               Rank: colonel, major, captain, lieutenant or sergeant
+      --unit <UNIT>               Deployed unit ID, not a kind such as `platoon`
+      --workspace <WORKSPACE>     Workspace or repository assigned, repeatable
+      --reports-to <SEAT>         Reporting parent seat ID (or `general` for a colonel)
+      --model <MODEL>             Requested model preference
+      --effort <EFFORT>           Requested effort preference
+      --record <RECORD>           Assignment record
+      --crew <CREW>               Optional task crew label
+      --title <TEXT>              Initial brief title (normalized to one `[<group>]` prefix)
+      --brief-line <LABEL: TEXT>  Initial brief line in `<label>: <text>` form (repeatable)
+      --brief-stdin               Read the initial `<label>: <text>` brief lines from stdin
+      --json                      Print the result as JSON
+      --group <NAME|PATH>         Group [default: $FORMATION_GROUP, session's, or sole not closed]
+  -h, --help                      Print help
+
+Adds one seat to a group in formation.sqlite3 without creating a directory or file
+for it. Seat IDs are stable within a group; retired seat IDs cannot be reused. Titles are
+normalized to carry exactly one [<group>] prefix.
+
+Examples:
+  formation roster add orbit-sgt-2 --rank sergeant --unit dashboard \
+    --workspace orbit --reports-to orbit-lt --group g-23
+  printf 'order: implement dashboard\n' | formation roster add orbit-sgt-2 \
+    --rank sergeant --unit dashboard --workspace orbit --reports-to orbit-lt \
+    --title 'dashboard' --brief-stdin --group g-23 --json

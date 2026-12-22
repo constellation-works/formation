@@ -8,22 +8,34 @@ profile = ["cli", "rust", "service", "stateful"]
 standard = "STD-07"
 version = 20
 reason = "formation renders no screen, and no tracked file matches STD-07's binds globs"
-decision = "docs/design/0-formation/4_decisions.md#std-07-is-declined-formation-renders-no-screen"
+decision = "docs/design/_archived/0-formation/4_decisions.md#std-07-is-declined-formation-renders-no-screen"
 
 [[adopt.deviation]]
 rule = "STD-02@14 §R54"
-decision = "docs/design/0-formation/4_decisions.md#the-local-runtime-chokepoint-deviates-from-std-0214-r54-until-it-converges-on-the-shared-kit"
+decision = "docs/design/_archived/0-formation/4_decisions.md#the-local-runtime-chokepoint-deviates-from-std-0214-r54-until-it-converges-on-the-shared-kit"
 kind = "waiver"
 scope = "formation-core runtime::exec pending kit convergence"
 
 [[adopt.deviation]]
 rule = "STD-01@6 §R9"
-decision = "docs/design/0-formation/4_decisions.md#keep-json-as-the-piped-form-of-mail-output"
+decision = "docs/design/_archived/0-formation/4_decisions.md#keep-json-as-the-piped-form-of-mail-output"
 kind = "waiver"
 scope = "formation mail join, who, send, inbox and ack piped output (one JSON document)"
 
 [[adopt.deviation]]
 rule = "STD-09@6 §R15"
-decision = "docs/design/0-formation/4_decisions.md#the-changelog-carries-no-frontmatter"
+decision = "docs/design/_archived/0-formation/4_decisions.md#the-changelog-carries-no-frontmatter"
 kind = "waiver"
 scope = "CHANGELOG.md at the repository root, kept without frontmatter so STD-09 §R20 holds"
+
+[[adopt.deviation]]
+rule = "STD-01@7 §R35"
+decision = "docs/design/_archived/0-formation/4_decisions.md#seat-procedures-are-removed-at-once-deviating-from-std-017-r35"
+kind = "waiver"
+scope = "formation procedure, the roster close handoff flags, the version 3 procedure_steps and procedures catalog keys and their JSON fields, removed in one release with hard refusals"
+
+[[adopt.deviation]]
+rule = "STD-01@7 §R35"
+decision = "docs/design/platoon-command/4_decisions.md#legacy-commands-are-removed-at-once-deviating-from-std-017-r35"
+kind = "waiver"
+scope = "the legacy room commands, arguments and settings in docs/design/platoon-command/references/retirement.md, removed in one release with hard refusals"

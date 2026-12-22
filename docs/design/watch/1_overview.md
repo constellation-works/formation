@@ -2,18 +2,18 @@
 title: Formation — Watch set
 owner: claude
 created_date: 2026-11-26
-updated_date: 2026-11-29
+updated_date: 2026-12-21
 status: Accepted
 feature: watch
 doc_role: overview
-summary: A watch set kept in the room that seats change while it runs, one reader with standbys, and a command that lists what is being watched.
+summary: A watch set kept in the group that seats change while it runs, one reader with standbys, and a command that lists what is being watched.
 stage: building
-next: Verify each captain's watch set and count stopped-reader notices on a formation day.
+next: Verify each lieutenant's watch set and count stopped-reader notices on a formation day.
 ---
 
 # Formation — Watch set
 
-Daniel approved this shape on 2026-11-26 ([Decided](2_design.md#decided)). The room stores the watch set and runs it with a leased reader and standbys.
+The operator approved this shape on 2026-11-26 ([Decided](2_design.md#decided)). The group stores the watch set and runs it with a leased reader and standbys.
 
 [Design](2_design.md) · [Decisions](4_decisions.md)
 
@@ -27,7 +27,7 @@ The probes he asks for exist, and he could not tell. The formation of that day s
 
 | Observed on 2026-11-26 | Cause |
 | --- | --- |
-| Daniel took `watch` for a mailbox reader | No command shows what a room watches. The room stores what was sent and never which watches exist |
+| The operator took `watch` for a mailbox reader | No command shows what a room watches. The room stores what was sent and never which watches exist |
 | One watch process was running for three captains, started by a captain for itself | The plugin tells only a sentry to start one, and no sentry had joined the room. Nobody could see the gap |
 | The one running watch was started with `--timeout 3600` | When it ends, nothing restarts it and no seat is told |
 
@@ -41,9 +41,9 @@ Reading the code adds four limits. No incident has shown them yet.
 ## Goal
 
 - A seat adds, changes or drops a watch with one command while every other watch keeps running.
-- One command shows what the room watches, when each watch was last read, and whether anything is reading.
+- One command shows what the group watches, when each watch was last read, and whether anything is reading.
 - A reader that stops is noticed by the seats that depend on it within one of their turns.
 
-Out of scope: more than one machine, rules on who may add a watch (a room admits cooperating seats under one OS account), a model inside the watch, and new probes. A new thing to watch stays a new script.
+Out of scope: more than one machine, rules on who may add a watch (a group admits cooperating seats under one OS account), a model inside the watch, and new probes. A new thing to watch stays a new script.
 
 ## Task References

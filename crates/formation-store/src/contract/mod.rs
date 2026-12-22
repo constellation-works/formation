@@ -1,43 +1,67 @@
 //! Owns Formation record shapes and may import only std, serde, serde_json and time.
 
+mod artifact;
 mod audit;
 mod card;
+pub mod duty;
 mod grant;
+mod group;
+pub mod handoff;
+mod home;
 mod message;
-mod procedure;
+pub mod redaction;
 mod request;
 pub mod roster;
 mod rule;
-#[cfg(test)]
-mod tests;
 mod watch;
 
+use serde::{Deserialize, Deserializer, Serialize};
 use std::fmt;
 
+pub use artifact::{
+    ARTIFACT_BACKUP_MANIFEST_VERSION, ArtifactAccess, ArtifactAttribution, ArtifactAuthorRequest,
+    ArtifactFileName, ArtifactId, ArtifactOperationId, ArtifactRecord, ArtifactRef, ArtifactSource,
+    ArtifactStatus, ArtifactVerification, ArtifactVisibility, BackupArtifactEntry, BackupFileEntry,
+    DEFAULT_MAX_ARTIFACT_BYTES, HomeBackupManifest, HomeRestoreReport, InvalidArtifactFileName,
+    InvalidArtifactId, InvalidArtifactOperationId, MAX_ARTIFACT_FILE_NAME_LEN,
+    MAX_ARTIFACT_OPERATION_ID_LEN, SaveArtifact, SaveArtifactOutcome, artifact_file_name,
+    artifact_id, artifact_operation_id, is_valid_sha256_hex,
+};
 pub use audit::{AuditEvent, AuditInput, AuditStatus};
 pub use card::{CardLine, FiledCard};
 pub use grant::{
     GrantEffect, GrantLifetime, GrantOrigin, GrantRecord, GrantTargetKind, HouseClass, NewGrant,
     RevokeStatus,
 };
-pub use message::{DeliveryState, LogMessage, Mailbox, Message, SentMessage, ThreadLink, rfc3339};
-pub use procedure::{
-    CloseProcedurePhase, NewProcedureAttempt, NewProcedureHandoff, ProcedureAttemptRecord,
-    ProcedureAttemptStatus, ProcedureBindingInput, ProcedureBindingRecord,
-    ProcedureCatalogReplaceResult, ProcedureCatalogRevision, ProcedureCatalogUpdate,
-    ProcedureEvidenceMode, ProcedureHandoffItem, ProcedureHandoffRecord, ProcedurePhase,
-    ProcedurePhaseRun, ProcedurePhaseState, ProcedureScope, ProcedureStepDef, ProcedureStepInput,
-    ProcedureStepRecord, ProcedureStepRef, SeatIncarnation, catalog_content_hash, step_revision,
+pub use group::{
+    CloseGroup, GROUP_FORMAT_VERSION, GroupChange, GroupChangeKind, GroupCloseKind, GroupClosure,
+    GroupId, GroupIdOrigin, GroupIdentityRequest, GroupLifecycle, GroupLifecycleState, GroupRecord,
+    GroupSuspension, GroupTransition, GroupUpdate, InvalidGroupId, InvalidOpeningAttempt,
+    LEGACY_ROOM_FORMAT_VERSION, MAX_OPENING_ATTEMPT_LEN, OpenGroup, OpenGroupOutcome,
+    OpeningAttempt, group_id, opening_attempt,
 };
+pub use home::{
+    BeginSeatStart, CloseGroupMaintenance, CloseGroupOutcome, ConfirmSeatStart, GroupPlanRecord,
+    GroupSeatState, GroupUnitPrivateRecord, GroupUnitRecord, GroupUse, HOME_DB_FILENAME,
+    HOME_FORMAT_VERSION, HomeStoreInfo, HomeWalFileBytes, NewGroupUnit, NewGroupUnitPrivate,
+    NewSeatStart, OpeningAttemptRecord, PinnedDuty, PrivateStatus, RetireGroupUnit, SeatBindResult,
+    SeatHistoryEntry, SeatHistoryEvent, SeatStart, SeatStartState, SessionTransferOutcome,
+    StageOpening, TitleState, TransferAuthorization, TransferKind, TransferRecord, TransferRequest,
+    TransferSession, UpdateGroupUnit, UpdateGroupUnitPrivate, WalCheckpointFrames,
+    WalCheckpointMode, WalMaintenanceOutcome, WalMaintenanceReport,
+};
+pub use message::{DeliveryState, LogMessage, Mailbox, Message, SentMessage, ThreadLink, rfc3339};
 pub use request::{
     Request, RequestAdvice, RequestOption, RequestSettlement, RequestState, WorkspaceAuthority,
 };
+pub use roster::GENERAL;
 pub use rule::{HouseSubject, NewRule, RuleLifetime, RuleOrigin, RuleRecord};
 pub use watch::{
     NewWatch, WatchEntry, WatchHandover, WatchLeaseStatus, WatchParticipant, WatchRole, WatchState,
 };
 
-/// The reserved seat of the operator, present in every room and joined by no session.
+/// The reserved seat of the operator in legacy rooms, present in every room and joined by no
+/// session.
 pub const ADMIRAL: &str = "admiral";
 
 /// Longest identifier, in bytes, that [`bounded_identifier`] accepts.
@@ -68,7 +92,8 @@ impl fmt::Display for InvalidSessionId {
 impl std::error::Error for InvalidSessionId {}
 
 /// Validated caller session identifier safe to use as a filename.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
 pub struct SessionId(String);
 
 impl SessionId {
@@ -90,6 +115,16 @@ impl SessionId {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for SessionId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Self::try_new(raw).map_err(serde::de::Error::custom)
     }
 }
 

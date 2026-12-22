@@ -1,0 +1,10 @@
+Print shell completions
+
+Usage: formation completions [OPTIONS] <shell>
+
+Arguments:
+  <shell>  [possible values: bash, zsh, fish]
+
+Options:
+      --group <NAME|PATH>  Not accepted by this command
+  -h, --help               Print help

@@ -13,18 +13,15 @@ use clap::{Args, Subcommand};
 use formation_core::Env;
 use std::process::ExitCode;
 
+use crate::command::common::contract::{self, GlobalOptions};
 use crate::output;
 
 #[derive(Args)]
 pub(crate) struct Mail {
-    /// Room name or directory path (default: $FORMATION_ROOM or session file).
-    #[arg(long, global = true, value_name = "NAME|PATH")]
-    room: Option<String>,
-    /// Seat name for this command (default: seat recorded for this session, or admiral at a
-    /// terminal).
+    /// Seat to act as [default: your session's; general in a terminal].
     #[arg(long = "as", global = true, value_name = "SEAT")]
     seat: Option<String>,
-    /// Print JSON, overriding $FORMATION_FORMAT (auto, human or json).
+    /// Print JSON, whatever $FORMATION_FORMAT says.
     #[arg(long, global = true)]
     json: bool,
     #[command(subcommand)]
@@ -43,12 +40,21 @@ enum Action {
     Ack(ack::Ack),
 }
 
-pub(crate) fn run(env: Env, args: Mail, queue: &dyn Fn(&str) -> bool) -> ExitCode {
-    let explicit_room = args.room.is_some();
+pub(crate) fn run(
+    env: Env,
+    global: &GlobalOptions,
+    args: Mail,
+    queue: &dyn Fn(&str) -> bool,
+) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    let env = env.with_mail_options(args.room, args.seat);
+    let target = match contract::resolve_target(&env, global, mode) {
+        Ok(target) => target,
+        Err(code) => return code,
+    };
+    let explicit_group = target.is_some();
+    let env = env.with_mail_options(target, args.seat);
     match args.action {
-        Action::Join(args) => join::run(env, explicit_room, args, mode),
+        Action::Join(args) => join::run(env, explicit_group, args, mode),
         Action::Who(_) => who::run(&env, mode),
         Action::Send(args) => send::run(&env, args, queue, mode),
         Action::Inbox(args) => inbox::run(&env, args, mode),

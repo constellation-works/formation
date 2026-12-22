@@ -1,4 +1,7 @@
 //! Seat procedure catalog, incarnation, phase run, attempt and handoff table migration.
+//!
+//! Seat procedures were removed. These steps stay because migrations are append-only; the
+//! tables they create are no longer read or written.
 
 /// Append-only tables for house procedure definitions, incarnations, attempts and handoffs.
 pub(super) const CREATE: cw_sqlite::Step = cw_sqlite::Step::sql(

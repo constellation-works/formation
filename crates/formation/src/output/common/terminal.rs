@@ -24,6 +24,11 @@ pub(in crate::output) fn decide(mode: Mode) -> Terminal {
     Terminal::detect(&Env::capture(), APP, Some(format))
 }
 
+/// The width help text wraps to: the terminal's, or none through a pipe.
+pub(crate) fn help_width() -> Option<usize> {
+    decide(Mode::Human).width()
+}
+
 /// Flush `sink` and map how its writes went to the exit code. A closed reader is success.
 pub(in crate::output) fn finish(mut sink: Sink, written: cw_cli::Result<()>) -> ExitCode {
     match written.and_then(|()| sink.finish()) {

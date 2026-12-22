@@ -1,0 +1,26 @@
+Change a group's title, or suspend or resume it, at an expected revision
+
+Usage: formation group update [OPTIONS] --revision <N> <--title <TEXT>|--clear-title|--suspend|--resume> [GROUP]
+
+Arguments:
+  [GROUP]  Group ID
+
+Options:
+      --revision <N>       Revision the change was prepared against
+      --title <TEXT>       Replace the title
+      --clear-title        Remove the title
+      --suspend            Suspend an active group
+      --resume             Resume a suspended group
+      --reason <TEXT>      Reason recorded with --suspend or --resume
+      --json               Print the result as JSON
+      --group <NAME|PATH>  Group, as an alternative to GROUP [no default]
+  -h, --help               Print help
+
+Exactly one GROUP or --group is required. Each change commits one revision against --revision
+and is refused when the group has moved on. Suspension blocks new assignments and keeps every
+seat, session, claim and history entry; resume restores assignment. Membership comes from the
+roster: a group update never adds, removes or reassigns a seat.
+
+Examples:
+  formation group update g-23 --revision 2 --suspend --reason "host upgrade"
+  formation group update g-23 --revision 3 --resume

@@ -2,7 +2,7 @@
   <a href="https://github.com/constellation-works/formation"><img src="assets/logo.svg" alt="Formation" width="96" height="96"></a>
   <h1>Formation</h1>
   <p>Coordinate AI coding sessions across providers and workspaces.</p>
-  <a href="Cargo.toml"><img src="https://img.shields.io/badge/version-0.6.0-blue" alt="Current version"></a>
+  <a href="Cargo.toml"><img src="https://img.shields.io/badge/version-0.7.0-blue" alt="Current version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <a href="https://github.com/constellation-works/formation/actions/workflows/ci.yml"><img src="https://github.com/constellation-works/formation/actions/workflows/ci.yml/badge.svg?branch=agent-main" alt="CI"></a>
 </div>
@@ -13,11 +13,11 @@ Formation lets you run Claude Code, Codex and Antigravity sessions as one team o
 
 ## How it works
 
-You open a chat and say `formation solo orbit, solo scribe`. That chat becomes the **chief**, the lead session you talk to. Each workspace has a **captain**, a session that directs work there. Captains work through their backlogs and receive new CI and task-board results by mail.
+You open a chat and say `formation orbit attack, scribe defend`. That chat becomes the **colonel**, the lead session you talk to. Each repository has a **lieutenant**, a session that owns it. In attack mode, sergeants work the backlog by hand. In defend mode, Orbit's automation works it and the lieutenant handles what goes wrong. New CI and task-board results arrive by mail.
 
-For example, a Codex chief uses Formation mail to ask a Claude Code captain about Orbit. Codex sessions can use native messaging within a collaboration tree or an authorized same-host chat route. Claude Code sessions can also message each other directly when the host permits it. If native messaging is unavailable or lacks permission, use Formation mail.
+For example, a Codex colonel uses Formation mail to ask a Claude Code lieutenant about Orbit. Codex sessions can use native messaging within a collaboration tree or an authorized same-host chat route. Claude Code sessions can also message each other directly when the host permits it. If native messaging is unavailable or lacks permission, use Formation mail.
 
-The chief brings decisions to you, such as releases or design changes. You can answer in chat or use `formation request settle` in a terminal. When you say `formation-complete`, the captains clear their boards and leave handoffs for the next **shift**, a period of coordinated work.
+The colonel brings decisions to you, such as releases or design changes. You can answer in chat or use `formation request settle` in a terminal. When you say `formation-complete`, each lieutenant clears its board and leaves a handoff for the next **shift**, a period of coordinated work.
 
 ## Quick start
 
@@ -30,7 +30,7 @@ formation init
 
 1. `formation init` installs the skill and hooks for each client whose configuration directory exists. It skips plugin-managed clients and can refuse unsafe paths or oversized plugin registries. It reports skips and refusals ([plugin package](docs/usage.md#plugin-package)).
 2. Open a new chat so the hooks load. In Codex, trust the hooks when asked.
-3. Say `formation solo <workspace>`. Your chat becomes the chief and starts a captain.
+3. Say `formation <repository> defend`. Your chat becomes the colonel and starts a lieutenant.
 4. Run `formation status` in a terminal to see the sessions, your inbox and open requests.
 
 Later, `formation update` updates a supported installation and refreshes the skill and hooks. See [updating](docs/usage.md#plugin-package) for its limits.
@@ -38,14 +38,15 @@ Later, `formation update` updates a supported installation and refreshes the ski
 <details>
 <summary>Install without npm</summary>
 
-Download `install.sh` from a [GitHub release](https://github.com/constellation-works/formation/releases), then:
+Pick a tag from the [releases](https://github.com/constellation-works/formation/releases). With Git and `openssl`, clone the official repository over HTTPS and run the installer from that checkout:
 
 ```sh
-sh install.sh vX.Y.Z  # the release tag you chose
-formation init
+git clone https://github.com/constellation-works/formation.git &&
+cd formation && sh install.sh vX.Y.Z &&  # the release tag you chose
+"${FORMATION_INSTALL_DIR:-$HOME/.local/bin}/formation" init  # the binary this install wrote
 ```
 
-The installer uses `openssl` to verify the checksum manifest signature. It checks the binary against its signed SHA-256 before installing to `~/.local/bin` or `FORMATION_INSTALL_DIR`. [Installer source](install.sh)
+Use the checkout's `install.sh`, not a copy from a release page: the checkout supplies the release key. Before installing to `~/.local/bin` or `FORMATION_INSTALL_DIR`, the installer verifies the checksum manifest's signature, that the manifest names your tag, and the binary's signed SHA-256. Nothing from the release runs before these checks pass. [Installer source](install.sh)
 </details>
 
 <details>
@@ -62,21 +63,41 @@ make install && formation init
 `make update-plugins` installs the CLI and plugins for Codex and Claude Code together. Both must be on `PATH`; Antigravity's `agy` is optional. Rerun it after pulling.
 </details>
 
+<details>
+<summary>Shell completions</summary>
+
+`formation completions bash`, `formation completions zsh` and `formation completions fish` print a completion script for that shell. To load the zsh script, save it as `_formation` in a directory on `fpath`:
+
+```sh
+mkdir -p ~/.zfunc
+formation completions zsh > ~/.zfunc/_formation
+```
+
+Add these two lines to `~/.zshrc` before `compinit` runs, then start a new shell:
+
+```sh
+fpath=(~/.zfunc $fpath)
+autoload -Uz compinit && compinit
+```
+
+If `formation <Tab>` still does not complete, remove the cached `~/.zcompdump` and start a new shell. Bash and fish read their scripts from `~/.local/share/bash-completion/completions/formation` and `~/.config/fish/completions/formation.fish`.
+</details>
+
 ## Features
 
-- **One lead, many sessions.** A **unit** is a team in one workspace: solo has a captain alone; squad adds a lieutenant, sergeant and sentry.
-- **Cross-provider mail.** Each participant has a name, called a **seat**, in the shift’s shared **room**. Formation stores mail locally until a hook delivers it to the recipient’s chat.
+- **One lead, many sessions.** Each repository gets a **platoon**: a lieutenant, with sergeants when the work calls for them.
+- **Cross-provider mail.** Each participant has a name, called a **seat**, in the shift’s **group**. Formation stores mail locally until a hook delivers it to the recipient’s chat.
 - **Watches.** Timed CI and board probes mail only new results.
 - **Requests and authority.** Decisions have owners. Releases, designs and operator actions stay yours unless you grant authority for the day.
 - **Handoffs.** Close-out leaves each workspace with a counted board and a written handoff.
 
-Claude Code can wake on mail while its Stop hook holds, up to 55 minutes. Later mail waits for the next prompt or a [manual wake](plugin/skills/formation/references/mail.md#wake-an-unheld-claude-seat). Codex can queue a wake in the tested build; Antigravity has no idle wake. Claude staffing needs a Claude Desktop Code chat that exposes session tools. See the [provider guide](plugin/skills/formation/references/provider-claude.md).
+Claude Code can wake on mail while its Stop hook holds, up to 55 minutes. Later mail waits for the next prompt or a [manual wake](plugin/skills/formation/references/mail.md#wake-a-seat). Codex can queue a wake in the tested build; Antigravity has no idle wake. Claude staffing needs a Claude Desktop Code chat that exposes session tools. See the [provider guide](plugin/skills/formation/references/provider-claude.md).
 
 ## Learn more
 
 - [Documentation home](docs/README.md): find a page by subject.
 - [Usage](docs/usage.md): run a shift, use commands and resolve refusals.
-- [Formation skill](plugin/skills/formation/SKILL.md): how the chief staffs and runs a shift.
+- [Formation skill](plugin/skills/formation/SKILL.md): how the seats staff and run a shift.
 - [Your first shift](docs/first-shift.md): what a shift is, who the seats are and what to type. The [feature board](docs/design/FEATURES.md) lists design areas.
 - [Documentation index](docs/INDEX.md): the generated catalogue. [Architecture](ARCHITECTURE.md) covers crate boundaries.
 - [Changelog](CHANGELOG.md): release history.

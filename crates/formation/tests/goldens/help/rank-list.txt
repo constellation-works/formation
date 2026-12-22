@@ -1,0 +1,13 @@
+List platoon-command rank definitions
+
+Usage: formation rank list [OPTIONS]
+
+Options:
+      --json               Print a JSON document
+      --group <NAME|PATH>  Not accepted by this command
+  -h, --help               Print help
+
+Uses full rank names. Model policy stays external and rank definitions grant no routes.
+
+Example:
+  formation rank list --json

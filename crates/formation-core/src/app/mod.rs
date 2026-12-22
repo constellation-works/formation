@@ -2,12 +2,13 @@
 //! formation-store, cw-base, time, tracing, serde, serde_json, sha2,
 //! thiserror and toml.
 
-pub mod card;
+pub(crate) mod artifact;
+pub mod duty;
 pub mod grant;
 pub mod hook;
 pub mod init;
 pub mod mail;
-pub mod procedure;
+pub(crate) mod redact;
 pub mod request;
 pub mod roster;
 pub mod status;

@@ -2,7 +2,7 @@
 title: Formation — Watch decisions
 owner: claude
 created_date: 2026-11-26
-updated_date: 2026-12-06
+updated_date: 2026-12-20
 status: Draft
 feature: watch
 doc_role: decisions
@@ -59,9 +59,9 @@ Cost: a stored probe can access the reader's working environment and include sen
 
 **Code anchors:** `plugin/skills/formation/scripts/attention-read.sh::owner_host`, `plugin/skills/formation/scripts/attention-read.sh::main`, `crates/formation/tests/script.rs::attention_read_pins_the_owner_so_an_unrelated_follower_is_never_read`
 
-The attention probe ran with a workspace-only selector, so Orbit fanned each read out to every in-scope host. An unrelated offline host then degraded the read, and the probe failed closed on every snapshot. Its queries also requested the Operator-only kinds `run_failed`, `run_stuck`, `claim_stale` and `host_unhealthy`. The probe runs as a shell, which holds no Operator capability (see the [overview](../0-formation/1_overview.md#what-the-app-gives-and-limits)), so Orbit answers those kinds with a `capability` degradation, and the fail-closed read kept that as a permanent failure. The shell's credentials are the boundary, so the fix does not widen them.
+The attention probe ran with a workspace-only selector, so Orbit fanned each read out to every in-scope host. An unrelated offline host then degraded the read, and the probe failed closed on every snapshot. Its queries also requested the Operator-only kinds `run_failed`, `run_stuck`, `claim_stale` and `host_unhealthy`. The probe runs as a shell, which holds no Operator capability (see the [overview](../_archived/0-formation/1_overview.md#what-the-app-gives-and-limits)), so Orbit answers those kinds with a `capability` degradation, and the fail-closed read kept that as a permanent failure. The shell's credentials are the boundary, so the fix does not widen them.
 
-The probe accepts only a host-qualified selector and pins both reads to its owner with the `host` filter. The fast read excludes the digest kinds and the five Operator-only kinds. The critical read requests the digest kinds with `severity: critical` only. On 2026-11-29 `delivery_stale_base` joined the Operator-only set: Orbit answers an unprivileged read of it with a `capability` degradation, and that one degradation failed every read of the owner's findings until the fast read excluded it. Any other degraded entry, truncation or malformed counts still fails the read closed. The Operator-only kinds move to an authorized path: a live resident whose mandate covers the workspace, or an Operator session's own Orbit read. [The sentry reference](../../../plugin/skills/formation/references/role-sentry.md#coverage) states the boundary.
+The probe accepts only a host-qualified selector and pins both reads to its owner with the `host` filter. The fast read excludes the digest kinds and the five Operator-only kinds. The critical read requests the digest kinds with `severity: critical` only. On 2026-11-29 `delivery_stale_base` joined the Operator-only set: Orbit answers an unprivileged read of it with a `capability` degradation, and that one degradation failed every read of the owner's findings until the fast read excluded it. Truncation, malformed counts and any unrecognized degradation fail the read closed. The Operator-only kinds move to an authorized path: a live resident whose mandate covers the workspace, or an Operator session's own Orbit read. [The sentry reference](../../../plugin/skills/formation/references/watches.md#what-the-probes-do-not-see) states the boundary.
 
 The alternative was to give the probe the Operator capability. That widens an unprivileged process's credentials, which the change does not do. A workspace-only selector is not kept for compatibility: it names no owner to pin, so the probe refuses it.
 
@@ -72,3 +72,10 @@ The alternative was to give the probe the Operator capability. That widens an un
 - The owner-pinned reads do not see an unrelated offline host. A selected owner that is unreachable still fails the read, because the owner's degradation is in scope.
 
 ## Task References
+
+
+## Preserve usable attention items during a CI source outage
+
+Orbit can return usable task findings alongside a `ci_red` degradation with code `source_unavailable`. The registered attention probe reports a partial result only when its owner-pinned fast read has consistent counts, all degraded sources match that CI condition, and the critical read succeeds. It omits results from the degraded CI kind. With zero usable items it fails the probe and reports the same outage.
+
+The shared reader uses its existing failure notice and handover records. It delivers healthy new items and leaves unseen fingerprints in place until complete reads supply evidence of absence. A complete read clears the notice state. The independent CI subscription keeps its own source and fingerprints. This repair needs no new credentials and changes no watch registration.

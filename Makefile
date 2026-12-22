@@ -50,7 +50,7 @@ help:
 	@echo "  make feature-board    Regenerate the design feature board"
 	@echo "  make docs-index       Regenerate docs/INDEX.md from document summaries"
 	@echo "  make ci               Everything above; what CI runs"
-	@echo "  make update-plugins   Install Formation and refresh its Claude, Codex, and Antigravity plugins"
+	@echo "  make update-plugins   Install Formation and refresh its Claude, Codex, and Antigravity plugins; reports Codex hook trust"
 	@echo "  make cleanup-branches  List every worktree and local branch except the primary and invoking checkouts, main, agent-main and their checked-out branches; CONFIRM=1 force-removes them; do not run on a host where an Orbit drain is in progress (DESTRUCTIVE)"
 	@echo "  make build | fmt | install | clean"
 
@@ -72,8 +72,10 @@ fmt-check:
 # and the source style rustfmt cannot check (STD-12 R12, R13, R16, R19, R21, R22, R26, R27).
 structure:
 	python3 -I .github/test_ci_docs.py
+	python3 -I scripts/test-report-codex-hook-trust.py
 	bash scripts/test-cleanup-branches.sh
 	bash scripts/test-ci-read.sh
+	bash scripts/test-record-check.sh
 	bash scripts/test-nextest.sh
 	bash scripts/test-ci-docs-only.sh
 	bash scripts/test-verify-release-ci.sh
@@ -228,6 +230,7 @@ install:
 update-plugins: install
 	codex plugin marketplace add "$$PWD"
 	codex plugin add formation@formation-local
+	@python3 -I scripts/report-codex-hook-trust.py
 	@set -eu; \
 	plugin_id="formation@formation-local"; \
 	marketplace_name="formation-local"; \

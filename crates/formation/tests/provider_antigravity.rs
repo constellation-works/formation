@@ -95,7 +95,7 @@ fn assert_csrf_header_not_in_cli_args(doc: &str, snippet: &str) {
     let mut command_lines = Vec::new();
     for line in snippet.lines() {
         command_lines.push(line);
-        if line.contains("<<") {
+        if line.contains("<<EOF") {
             break;
         }
     }
@@ -163,7 +163,14 @@ fn antigravity_reference_keeps_csrf_header_off_command_line() {
 #[test]
 fn antigravity_retitling_snippet_passes_csrf_header_via_stdin() {
     let doc = std::fs::read_to_string(REFERENCE_PATH).unwrap();
-    let snippet = extract_session_title_snippet(&doc);
+    let placeholder = "[<group>] <seat>: <scope>";
+    assert!(
+        doc.contains(placeholder),
+        "the snippet's title placeholder moved"
+    );
+    // A title is the seat's own text: quotes and substitutions in it stay literal.
+    let title = r#"x-0-capt: it's "$(touch pwned)" `touch pwned` \ $HOME"#;
+    let snippet = extract_session_title_snippet(&doc).replace(placeholder, title);
 
     let root = TempRoot::new("FORMATION").unwrap();
     write_executable(&root.bin().join("curl"), STUB_CURL.as_bytes());
@@ -223,12 +230,16 @@ fn antigravity_retitling_snippet_passes_csrf_header_via_stdin() {
             .contains(&"http://127.0.0.1:42424/product.v1.ConversationService/UpdateConversation"),
         "expected UpdateConversation URL in curl argv:\n{argv_log}"
     );
-    assert!(
-        argv_lines
-            .iter()
-            .any(|arg| arg.contains("\"conversationId\": \"conv-test-123\"")),
-        "expected conversation id payload in curl argv:\n{argv_log}"
+    let payload = argv_lines
+        .windows(2)
+        .find_map(|pair| (pair[0] == "-d").then(|| pair[1]))
+        .unwrap_or_else(|| panic!("expected a -d payload in curl argv:\n{argv_log}"));
+    let payload: serde_json::Value = serde_json::from_str(payload).unwrap();
+    assert_eq!(
+        payload,
+        serde_json::json!({"conversationId": "conv-test-123", "annotations": {"title": title}})
     );
+    assert!(!root.path().join("pwned").exists());
 
     let expected_stdin = format!("x-antigravity-csrf-token: {DUMMY_CSRF_TOKEN}");
     assert_eq!(stdin_log, format!("{expected_stdin}\n"));

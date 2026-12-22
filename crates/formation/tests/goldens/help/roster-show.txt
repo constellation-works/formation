@@ -1,10 +1,17 @@
-Show a room's roster and seat presence
+Show one seat and its single live brief by exact seat ID
 
-Usage: formation roster show [OPTIONS] [ROOM]
+Usage: formation roster show [OPTIONS] <SEAT>
 
 Arguments:
-  [ROOM]  Room name or directory path; defaults to the joined session room
+  <SEAT>  Exact seat ID to inspect
 
 Options:
-      --json  Print the result as JSON
-  -h, --help  Print help
+      --json               Print the result as JSON
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
+  -h, --help               Print help
+
+Reads one seat and its live brief from formation.sqlite3 without joining or writing events. Rank
+names are repeatable and refused; pass an exact seat ID.
+
+Example:
+  formation roster show orbit-sgt-1 --group g-23 --json

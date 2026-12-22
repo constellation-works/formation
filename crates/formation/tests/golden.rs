@@ -5,10 +5,11 @@
 )]
 #![expect(
     clippy::disallowed_methods,
-    clippy::disallowed_types,
     reason = "a test sets up fixture files and runs the built binary; production code may not"
 )]
 
+#[path = "support/evidence.rs"]
+mod evidence;
 mod support;
 
 use cw_testkit::{Goldens, TempRoot, redact_timestamps};
@@ -18,8 +19,7 @@ use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
 
 use support::SpawnedChild;
-
-const EXAMPLE: &[u8] = include_bytes!("../../../examples/roster.json");
+use support::{bare_group, staffed};
 
 const HUMAN: [(&str, &str); 1] = [("FORMATION_FORMAT", "human")];
 
@@ -30,46 +30,37 @@ const LONG_BODY: &str = concat!(
 );
 
 /// The pseudo-terminal width for the narrow status snapshot.
-/// The session the card rooms' opening chief, `chief`, joins and applies rosters from.
-const CARD_CHIEF_SESSION: (&str, &str) = ("CLAUDE_CODE_SESSION_ID", "card-chief-session");
-
 const TERMINAL_COLUMNS: u16 = 60;
 
 fn run(args: &[&str], input: &[u8]) -> Output {
     let root = TempRoot::new("FORMATION").unwrap();
-    let mut child = root
-        .command(env!("CARGO_BIN_EXE_formation"))
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    if !args.iter().any(|arg| matches!(*arg, "-h" | "--help")) {
-        child.stdin.take().unwrap().write_all(input).unwrap();
-    }
-    child.wait_with_output().unwrap()
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command.args(args);
+    let input = if args.iter().any(|arg| matches!(*arg, "-h" | "--help")) {
+        &[]
+    } else {
+        input
+    };
+    support::output_with_input(&mut command, root.path(), input)
 }
 
-fn run_with_format(args: &[&str], input: &[u8], format: &str) -> Output {
+/// Run a help-only command without a stdin payload.
+///
+/// Help exits without reading stdin, so the child starts with stdin closed:
+/// an early exit cannot fail the collection with `BrokenPipe`. The child is
+/// owned through the panic-safe [`SpawnedChild`] guard with a wall-clock
+/// deadline (STD-03 §R18, §R22).
+fn run_help(args: &[&str]) -> Output {
     let root = TempRoot::new("FORMATION").unwrap();
-    let mut child = root
-        .command(env!("CARGO_BIN_EXE_formation"))
-        .args(args)
-        .env("FORMATION_FORMAT", format)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(input).unwrap();
-    child.wait_with_output().unwrap()
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.args(args);
+    SpawnedChild::spawn(&mut cmd).wait_within(support::CHILD_DEADLINE)
 }
 
 #[test]
-fn help_and_roster_output() {
+fn help_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
-    for (name, args) in [
+    let captures: Vec<(&str, String)> = [
         ("help/root.txt", vec!["--help"]),
         ("help/init.txt", vec!["init", "--help"]),
         ("help/update.txt", vec!["update", "--help"]),
@@ -84,15 +75,41 @@ fn help_and_roster_output() {
         ("help/mail-show.txt", vec!["mail", "show", "--help"]),
         ("help/mail-ack.txt", vec!["mail", "ack", "--help"]),
         ("help/hook.txt", vec!["hook", "--help"]),
-        ("help/card.txt", vec!["card", "--help"]),
-        ("help/card-set.txt", vec!["card", "set", "--help"]),
-        ("help/card-show.txt", vec!["card", "show", "--help"]),
+        ("help/group.txt", vec!["group", "--help"]),
+        ("help/group-add.txt", vec!["group", "add", "--help"]),
+        ("help/group-list.txt", vec!["group", "list", "--help"]),
+        ("help/group-show.txt", vec!["group", "show", "--help"]),
+        ("help/group-update.txt", vec!["group", "update", "--help"]),
+        ("help/group-check.txt", vec!["group", "check", "--help"]),
+        ("help/group-apply.txt", vec!["group", "apply", "--help"]),
+        ("help/group-start.txt", vec!["group", "start", "--help"]),
+        ("help/group-close.txt", vec!["group", "close", "--help"]),
+        ("help/group-handoff.txt", vec!["group", "handoff", "--help"]),
         ("help/roster.txt", vec!["roster", "--help"]),
-        ("help/roster-check.txt", vec!["roster", "check", "--help"]),
-        ("help/roster-apply.txt", vec!["roster", "apply", "--help"]),
+        ("help/roster-add.txt", vec!["roster", "add", "--help"]),
+        ("help/roster-update.txt", vec!["roster", "update", "--help"]),
+        ("help/roster-retire.txt", vec!["roster", "retire", "--help"]),
         ("help/roster-show.txt", vec!["roster", "show", "--help"]),
         ("help/roster-list.txt", vec!["roster", "list", "--help"]),
-        ("help/roster-close.txt", vec!["roster", "close", "--help"]),
+        ("help/unit.txt", vec!["unit", "--help"]),
+        ("help/unit-update.txt", vec!["unit", "update", "--help"]),
+        ("help/unit-add.txt", vec!["unit", "add", "--help"]),
+        ("help/unit-move.txt", vec!["unit", "move", "--help"]),
+        ("help/unit-list.txt", vec!["unit", "list", "--help"]),
+        ("help/unit-show.txt", vec!["unit", "show", "--help"]),
+        ("help/unit-retire.txt", vec!["unit", "retire", "--help"]),
+        ("help/rank.txt", vec!["rank", "--help"]),
+        ("help/rank-list.txt", vec!["rank", "list", "--help"]),
+        ("help/rank-show.txt", vec!["rank", "show", "--help"]),
+        ("help/duty-report.txt", vec!["duty", "report", "--help"]),
+        ("help/duty-verify.txt", vec!["duty", "verify", "--help"]),
+        ("help/duty-block.txt", vec!["duty", "block", "--help"]),
+        ("help/duty-waive.txt", vec!["duty", "waive", "--help"]),
+        ("help/duty-handoff.txt", vec!["duty", "handoff", "--help"]),
+        ("help/duty.txt", vec!["duty", "--help"]),
+        ("help/duty-check.txt", vec!["duty", "check", "--help"]),
+        ("help/duty-list.txt", vec!["duty", "list", "--help"]),
+        ("help/duty-show.txt", vec!["duty", "show", "--help"]),
         ("help/watch.txt", vec!["watch", "--help"]),
         ("help/watch-add.txt", vec!["watch", "add", "--help"]),
         ("help/watch-remove.txt", vec!["watch", "remove", "--help"]),
@@ -110,7 +127,6 @@ fn help_and_roster_output() {
             vec!["grant", "withhold", "--help"],
         ),
         ("help/grant-revoke.txt", vec!["grant", "revoke", "--help"]),
-        ("help/grant-load.txt", vec!["grant", "load", "--help"]),
         ("help/grant-list.txt", vec!["grant", "list", "--help"]),
         ("help/grant-check.txt", vec!["grant", "check", "--help"]),
         ("help/house.txt", vec!["house", "--help"]),
@@ -119,35 +135,6 @@ fn help_and_roster_output() {
         ("help/rule.txt", vec!["rule", "--help"]),
         ("help/rule-list.txt", vec!["rule", "list", "--help"]),
         ("help/rule-show.txt", vec!["rule", "show", "--help"]),
-        ("help/procedure.txt", vec!["procedure", "--help"]),
-        (
-            "help/procedure-list.txt",
-            vec!["procedure", "list", "--help"],
-        ),
-        (
-            "help/procedure-show.txt",
-            vec!["procedure", "show", "--help"],
-        ),
-        (
-            "help/procedure-report.txt",
-            vec!["procedure", "report", "--help"],
-        ),
-        (
-            "help/procedure-verify.txt",
-            vec!["procedure", "verify", "--help"],
-        ),
-        (
-            "help/procedure-block.txt",
-            vec!["procedure", "block", "--help"],
-        ),
-        (
-            "help/procedure-waive.txt",
-            vec!["procedure", "waive", "--help"],
-        ),
-        (
-            "help/procedure-handoff.txt",
-            vec!["procedure", "handoff", "--help"],
-        ),
         ("help/request.txt", vec!["request", "--help"]),
         ("help/request-open.txt", vec!["request", "open", "--help"]),
         (
@@ -166,16 +153,729 @@ fn help_and_roster_output() {
         ("help/request-pass.txt", vec!["request", "pass", "--help"]),
         ("help/request-list.txt", vec!["request", "list", "--help"]),
         ("help/request-show.txt", vec!["request", "show", "--help"]),
-        ("output/roster.txt", vec!["roster", "check"]),
-        ("output/roster.json", vec!["roster", "check", "--json"]),
-    ] {
-        let result = run(&args, EXAMPLE);
+        ("help/completions.txt", vec!["completions", "--help"]),
+        (
+            "output/rank-show.json",
+            vec!["rank", "show", "sergeant", "--json"],
+        ),
+        (
+            "output/unit-show.json",
+            vec!["unit", "show", "platoon", "--json"],
+        ),
+    ]
+    .into_iter()
+    .map(|(name, args)| {
+        let result = run(&args, b"");
         assert!(result.status.success(), "{:?}", result.stderr);
         assert!(result.stderr.is_empty());
-        goldens
-            .check(name, std::str::from_utf8(&result.stdout).unwrap())
-            .unwrap();
+        (name, String::from_utf8(result.stdout).unwrap())
+    })
+    .collect();
+    // Checked on these live captures, never on the stored help files: a regeneration run
+    // rewrites those one at a time, so a read here could pair a new root with an old command.
+    root_help_matches_subcommands(&captures);
+    options_stay_on_one_line(&captures);
+    for (name, text) in &captures {
+        goldens.check(name, text).unwrap();
     }
+}
+
+/// `duty show` over the shipped example `duty.toml`: global text, then the colonel's addition,
+/// by phase, with the pinning digest of the exact example bytes.
+#[test]
+fn duty_show_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        home.join("duty.toml"),
+        include_bytes!("../../../examples/duty.toml"),
+    )
+    .unwrap();
+    for (path, mode) in [(home.clone(), 0o700), (home.join("duty.toml"), 0o600)] {
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    }
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command.args(["duty", "show", "colonel", "--json"]);
+    let result = support::output_with_input(&mut command, root.path(), b"");
+    assert!(result.status.success(), "{:?}", result.stderr);
+    assert!(result.stderr.is_empty());
+    let text = String::from_utf8(result.stdout)
+        .unwrap()
+        .replace(root.home().to_str().unwrap(), "<home>");
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+        .check("output/duty-show.json", &text)
+        .unwrap();
+}
+
+/// `mail join` returns group and seat IDs with occupant generation and no `seat_dir`,
+/// creating only `formation.sqlite3` with no per-seat directory or session pointer files.
+#[test]
+fn group_join_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    bare_group::open(&home, "g-23");
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command
+        .env("CODEX_THREAD_ID", "golden-group-join-sess")
+        .args(["mail", "join", "chief", "--group", "g-23", "--json"]);
+    let result = support::output_with_input(&mut command, root.path(), b"");
+    assert!(result.status.success(), "{:?}", result.stderr);
+    assert!(result.stderr.is_empty(), "{:?}", result.stderr);
+    let text = String::from_utf8(result.stdout).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(parsed.get("seat_dir").is_none(), "{parsed}");
+    assert!(home.join("formation.sqlite3").is_file());
+    assert!(!home.join("rooms").exists());
+    assert!(!home.join("sessions").exists());
+    assert!(!home.join("groups").exists());
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+        .check("output/group-join.json", &text)
+        .unwrap();
+}
+
+/// `group apply --confirm` reinforcing the example opening with a second orbit squad: the
+/// committed seats, the pending start for the new sergeant and the duty snapshot pinned at opening.
+#[test]
+fn group_apply_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        home.join("duty.toml"),
+        include_bytes!("../../../examples/duty.toml"),
+    )
+    .unwrap();
+    for (path, mode) in [(home.clone(), 0o700), (home.join("duty.toml"), 0o600)] {
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    }
+    let plan = include_bytes!("../../../examples/plan.json");
+    let mut reinforced: serde_json::Value = serde_json::from_slice(plan).unwrap();
+    let units = reinforced["units"].as_array_mut().unwrap();
+    units.push(serde_json::json!({"id": "orbit-squad-1", "kind": "squad", "parent": "orbit"}));
+    units.push(serde_json::json!({"id": "dashboard", "kind": "squad", "parent": "orbit"}));
+    let reinforced = serde_json::to_vec(&reinforced).unwrap();
+    let steps: [(&[&str], &[u8]); 2] = [
+        (
+            &[
+                "group",
+                "add",
+                "--attempt",
+                "opening-1",
+                "--scribe-id",
+                "g-23",
+                "--json",
+            ],
+            plan,
+        ),
+        (
+            &[
+                "group",
+                "apply",
+                "g-23",
+                "--revision",
+                "1",
+                "--confirm",
+                "--json",
+            ],
+            &reinforced,
+        ),
+    ];
+    let mut text = String::new();
+    for (args, input) in steps {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.args(args);
+        let result = support::output_with_input(&mut command, root.path(), input);
+        assert!(result.status.success(), "{args:?}: {:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{args:?}: {:?}", result.stderr);
+        text = String::from_utf8(result.stdout).unwrap();
+    }
+    assert!(!home.join("groups").exists());
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command.args([
+        "duty",
+        "show",
+        "orbit-lt",
+        "--assigned",
+        "--group",
+        "g-23",
+        "--json",
+    ]);
+    let assigned = support::output_with_input(&mut command, root.path(), b"");
+    assert!(assigned.status.success(), "{assigned:?}");
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+        .check(
+            "output/duty-assigned.json",
+            &String::from_utf8(assigned.stdout).unwrap(),
+        )
+        .unwrap();
+    let text = redact_timestamps(&text.replace(root.home().to_str().unwrap(), "<home>"));
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+        .check("output/group-apply.json", &text)
+        .unwrap();
+}
+
+/// `unit add squad` reinforcing `orbit` with a disjoint feature squad and two same-family
+/// private helpers (zero extra seats for privates, no group or seat directories created).
+#[test]
+fn unit_add_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        home.join("duty.toml"),
+        include_bytes!("../../../examples/duty.toml"),
+    )
+    .unwrap();
+    for (path, mode) in [(home.clone(), 0o700), (home.join("duty.toml"), 0o600)] {
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    }
+    let plan = include_bytes!("../../../examples/plan.json");
+    let steps: [(&[&str], &[u8]); 2] = [
+        (
+            &[
+                "group",
+                "add",
+                "--attempt",
+                "opening-unit-add",
+                "--scribe-id",
+                "g-23",
+                "--json",
+            ],
+            plan,
+        ),
+        (
+            &[
+                "unit",
+                "add",
+                "squad",
+                "dashboard",
+                "--parent",
+                "orbit",
+                "--reason",
+                "clear dashboard UI backlog",
+                "--scope",
+                "crates/ui",
+                "--exit-condition",
+                "dashboard PR merged and verified",
+                "--private",
+                "ui-helper-1",
+                "--private",
+                "ui-helper-2:codex",
+                "--group",
+                "g-23",
+                "--json",
+            ],
+            b"",
+        ),
+    ];
+    let mut text = String::new();
+    for (args, input) in steps {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.args(args);
+        let result = support::output_with_input(&mut command, root.path(), input);
+        assert!(result.status.success(), "{args:?}: {:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{args:?}: {:?}", result.stderr);
+        text = String::from_utf8(result.stdout).unwrap();
+    }
+    assert!(!home.join("groups").exists());
+    assert!(!home.join("rooms").exists());
+    assert!(!home.join("sessions").exists());
+    let text = redact_timestamps(&text.replace(root.home().to_str().unwrap(), "<home>"));
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+        .check("output/unit-add.json", &text)
+        .unwrap();
+    for (seat, session) in [("0-colonel", "session-hq"), ("tools-capt", "session-tools")] {
+        let result = support::output_with_input(
+            root.command(env!("CARGO_BIN_EXE_formation"))
+                .env("CODEX_THREAD_ID", session)
+                .args(["mail", "join", seat, "--group", "g-23", "--json"]),
+            root.path(),
+            b"",
+        );
+        assert!(result.status.success(), "{result:?}");
+    }
+    for (revision, args) in [
+        ("2", vec!["add", "company", "tools", "--platoon", "canon"]),
+        ("3", vec!["move", "scribe", "--parent", "tools"]),
+    ] {
+        let result = support::output_with_input(
+            root.command(env!("CARGO_BIN_EXE_formation"))
+                .env("CODEX_THREAD_ID", "session-hq")
+                .args(["unit"])
+                .args(args)
+                .args([
+                    "--revision",
+                    revision,
+                    "--generation",
+                    "1",
+                    "--authorize-expansion",
+                    "--reason",
+                    "coordinate releases",
+                    "--group",
+                    "g-23",
+                    "--json",
+                ]),
+            root.path(),
+            b"",
+        );
+        assert!(result.status.success(), "{result:?}");
+        if revision == "3" {
+            Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+                .check(
+                    "output/unit-move.json",
+                    &String::from_utf8(result.stdout).unwrap(),
+                )
+                .unwrap();
+        }
+    }
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command.args([
+        "unit", "update", "orbit", "--mode", "defend", "--group", "g-23", "--json",
+    ]);
+    let result = support::output_with_input(&mut command, root.path(), b"");
+    assert!(result.status.success(), "{result:?}");
+    Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
+        .check(
+            "output/unit-update.json",
+            &String::from_utf8(result.stdout).unwrap(),
+        )
+        .unwrap();
+}
+
+/// `roster show` for an individual seat with a filed brief and normalized `[group]` title
+/// prefix: both JSON and human outputs derive from the same live database snapshot with no group
+/// or seat directories created.
+#[test]
+fn roster_show_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        home.join("duty.toml"),
+        include_bytes!("../../../examples/duty.toml"),
+    )
+    .unwrap();
+    for (path, mode) in [(home.clone(), 0o700), (home.join("duty.toml"), 0o600)] {
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    }
+    let plan = include_bytes!("../../../examples/plan.json");
+    let setup: [(&[&str], &[u8]); 2] = [
+        (
+            &[
+                "group",
+                "add",
+                "--attempt",
+                "opening-roster-v2",
+                "--scribe-id",
+                "g-23",
+                "--json",
+            ],
+            plan,
+        ),
+        (
+            &[
+                "roster",
+                "update",
+                "orbit-sgt-1",
+                "--model",
+                "sol",
+                "--effort",
+                "medium",
+                "--title",
+                "scheduler",
+                "--brief-line",
+                "order: implement scheduler",
+                "--group",
+                "g-23",
+                "--json",
+            ],
+            b"",
+        ),
+    ];
+    for (args, input) in setup {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.args(args);
+        let result = support::output_with_input(&mut command, root.path(), input);
+        assert!(result.status.success(), "{args:?}: {:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{args:?}: {:?}", result.stderr);
+    }
+
+    let mut json_cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    json_cmd.args(["roster", "show", "orbit-sgt-1", "--group", "g-23", "--json"]);
+    let json_out = support::output_with_input(&mut json_cmd, root.path(), b"");
+    assert!(json_out.status.success(), "{:?}", json_out.stderr);
+    assert!(json_out.stderr.is_empty(), "{:?}", json_out.stderr);
+
+    let mut human_cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    human_cmd.env("FORMATION_FORMAT", "human").args([
+        "roster",
+        "show",
+        "orbit-sgt-1",
+        "--group",
+        "g-23",
+    ]);
+    let human_out = support::output_with_input(&mut human_cmd, root.path(), b"");
+    assert!(human_out.status.success(), "{:?}", human_out.stderr);
+    assert!(human_out.stderr.is_empty(), "{:?}", human_out.stderr);
+
+    assert!(!home.join("groups").exists());
+    assert!(!home.join("rooms").exists());
+    assert!(!home.join("sessions").exists());
+    assert!(!home.join("seats").exists());
+
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    goldens
+        .check(
+            "output/roster-show.json",
+            &redact_timestamps(std::str::from_utf8(&json_out.stdout).unwrap()),
+        )
+        .unwrap();
+    goldens
+        .check(
+            "output/roster-show.txt",
+            &redact_timestamps(std::str::from_utf8(&human_out.stdout).unwrap()),
+        )
+        .unwrap();
+}
+
+/// Human `roster show` escapes direction marks and line separators in a filed brief line, as the
+/// removed `card show` was fixed to do; JSON keeps the stored value.
+#[test]
+fn roster_show_escapes_direction_marks_and_separators_in_a_brief_line() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        home.join("duty.toml"),
+        include_bytes!("../../../examples/duty.toml"),
+    )
+    .unwrap();
+    for (path, mode) in [(home.clone(), 0o700), (home.join("duty.toml"), 0o600)] {
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    }
+    let plan = include_bytes!("../../../examples/plan.json");
+    let brief_line = "order: stand\u{202e} by\u{2028}now";
+    let setup: [(&[&str], &[u8]); 2] = [
+        (
+            &[
+                "group",
+                "add",
+                "--attempt",
+                "opening-roster-v2",
+                "--scribe-id",
+                "g-23",
+                "--json",
+            ],
+            plan,
+        ),
+        (
+            &[
+                "roster",
+                "update",
+                "orbit-sgt-1",
+                "--model",
+                "sol",
+                "--effort",
+                "medium",
+                "--title",
+                "scheduler",
+                "--brief-line",
+                brief_line,
+                "--group",
+                "g-23",
+                "--json",
+            ],
+            b"",
+        ),
+    ];
+    for (args, input) in setup {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.args(args);
+        let result = support::output_with_input(&mut command, root.path(), input);
+        assert!(result.status.success(), "{args:?}: {:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{args:?}: {:?}", result.stderr);
+    }
+
+    let mut human_cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    human_cmd.env("FORMATION_FORMAT", "human").args([
+        "roster",
+        "show",
+        "orbit-sgt-1",
+        "--group",
+        "g-23",
+    ]);
+    let human_out = support::output_with_input(&mut human_cmd, root.path(), b"");
+    assert!(human_out.status.success(), "{:?}", human_out.stderr);
+    assert!(human_out.stderr.is_empty(), "{:?}", human_out.stderr);
+    let shown = String::from_utf8(human_out.stdout).unwrap();
+    assert!(shown.contains(r"stand\u{202e} by\u{2028}now"), "{shown}");
+    assert!(!shown.contains(['\u{202e}', '\u{2028}']), "{shown}");
+
+    let mut json_cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    json_cmd.args(["roster", "show", "orbit-sgt-1", "--group", "g-23", "--json"]);
+    let json_out = support::output_with_input(&mut json_cmd, root.path(), b"");
+    assert!(json_out.status.success(), "{:?}", json_out.stderr);
+    assert!(json_out.stderr.is_empty(), "{:?}", json_out.stderr);
+    let detail: serde_json::Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    let order = detail["brief"]["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|line| line["label"] == "order")
+        .unwrap_or_else(|| panic!("no order line: {detail}"));
+    assert_eq!(order["text"], "stand\u{202e} by\u{2028}now");
+}
+
+#[test]
+fn root_help_aliases_and_usage_errors() {
+    let expected = run_help(&["--help"]);
+    assert!(expected.status.success());
+    assert!(expected.stderr.is_empty());
+    for args in [["-h"], ["help"]] {
+        let result = run_help(&args);
+        assert!(result.status.success(), "{args:?}: {:?}", result.stderr);
+        assert_eq!(result.stdout, expected.stdout, "{args:?}");
+        assert_eq!(result.stderr, expected.stderr, "{args:?}");
+    }
+
+    let bare = run_help(&[]);
+    assert_eq!(bare.status.code(), Some(2));
+    assert!(bare.stdout.is_empty());
+    assert_eq!(bare.stderr, expected.stdout);
+
+    for command in ["not-a-command", "Shift", "artifact"] {
+        let result = run_help(&[command]);
+        assert_eq!(
+            result.status.code(),
+            Some(2),
+            "{command}: {:?}",
+            result.stderr
+        );
+        assert!(result.stdout.is_empty(), "{command}: {:?}", result.stdout);
+    }
+}
+
+/// A grouped page reads the same however it is asked for, and wraps to the terminal.
+#[test]
+fn grouped_help_reads_the_same_in_each_form() {
+    for noun in ["duty", "group", "mail", "request", "watch"] {
+        let page = run_help(&[noun, "--help"]);
+        assert!(page.status.success(), "{noun}: {page:?}");
+        assert_eq!(run_help(&[noun, "-h"]).stdout, page.stdout, "{noun} -h");
+        assert_eq!(run_help(&["help", noun]).stdout, page.stdout, "help {noun}");
+        let bare = run_help(&[noun]);
+        assert_eq!(bare.status.code(), Some(2), "{noun}");
+        assert_eq!(bare.stderr, page.stdout, "{noun}");
+    }
+    let root = TempRoot::new("FORMATION").unwrap();
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.args(["request", "--help"]);
+    let page = support::on_terminal_sized(cmd, 80).stdout;
+    let commands = page.split("Options:").next().unwrap();
+    assert!(
+        commands.lines().all(|line| line.chars().count() <= 80),
+        "{page}"
+    );
+    assert!(commands.contains("\n          "), "{page}");
+}
+
+/// Root help names each visible command and repeats that subcommand's own
+/// `--help` description, so a positional mix-up or a diverged summary fails.
+///
+/// It reads the live captures `help_output` pins, never the stored
+/// files, which a regeneration run rewrites one at a time. Only the distinct
+/// `help help` invocation runs here, through the input-free bounded guard; the
+/// overlapping `--help` outputs are not launched again (STD-04 §R31).
+fn root_help_matches_subcommands(captures: &[(&str, String)]) {
+    const COMMANDS: [&str; 17] = [
+        "init",
+        "update",
+        "completions",
+        "help",
+        "group",
+        "status",
+        "roster",
+        "unit",
+        "rank",
+        "duty",
+        "mail",
+        "watch",
+        "hook",
+        "grant",
+        "house",
+        "rule",
+        "request",
+    ];
+    let body = capture(captures, "help/root.txt")
+        .split("Options:")
+        .next()
+        .unwrap();
+    let mut entries = Vec::new();
+    for line in body.lines() {
+        let Some(rest) = line.strip_prefix("  ") else {
+            continue;
+        };
+        if rest.trim().is_empty() || rest.ends_with(':') || rest.starts_with('-') {
+            continue;
+        }
+        let mut parts = rest.splitn(2, char::is_whitespace);
+        let name = parts.next().unwrap_or("").to_owned();
+        let about = parts.next().unwrap_or("").trim().to_owned();
+        assert!(!name.is_empty() && !about.is_empty(), "{line:?}");
+        entries.push((name, about));
+    }
+    let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, COMMANDS);
+    for (name, about) in &entries {
+        let first = if name == "help" {
+            let help = run_help(&["help", "help"]);
+            assert!(help.status.success(), "{name}: {:?}", help.stderr);
+            assert!(help.stderr.is_empty(), "{name}: {:?}", help.stderr);
+            std::str::from_utf8(&help.stdout)
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_owned()
+        } else {
+            capture(captures, &format!("help/{name}.txt"))
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_owned()
+        };
+        assert_eq!(&first, about, "{name}");
+    }
+}
+
+/// Every page is captured, and each of its options is one line of at most 100 columns.
+fn options_stay_on_one_line(captures: &[(&str, String)]) {
+    let names: Vec<&str> = captures.iter().map(|(name, _)| *name).collect();
+    let pages = captures
+        .iter()
+        .filter(|(name, _)| name.starts_with("help/"));
+    for (page, text) in pages {
+        let (before, options) = text.split_once("\nOptions:\n").unwrap();
+        for line in options.split("\n\n").next().unwrap().lines() {
+            assert!(line.trim_start().starts_with('-'), "{page}: {line}");
+            assert!(line.chars().count() <= 100, "{page}: {line}");
+        }
+        if !before.lines().any(|line| line.ends_with(" <COMMAND>")) {
+            continue;
+        }
+        let parent = page.trim_end_matches(".txt");
+        for line in before.lines().filter(|line| line.starts_with("  ")) {
+            let command = line.split_whitespace().next().unwrap();
+            let child = match parent {
+                "help/root" => format!("help/{command}.txt"),
+                _ => format!("{parent}-{command}.txt"),
+            };
+            assert!(
+                command == "help" || names.contains(&child.as_str()),
+                "{child}"
+            );
+        }
+    }
+}
+
+/// The live capture `help_output` made under `name`.
+fn capture<'a>(captures: &'a [(&str, String)], name: &str) -> &'a str {
+    captures
+        .iter()
+        .find(|(captured, _)| *captured == name)
+        .map(|(_, text)| text.as_str())
+        .unwrap()
+}
+
+/// Each shell's script names every top-level command, in the form that shell uses for one.
+#[test]
+fn completions_name_every_command_for_each_shell() {
+    const COMMANDS: [&str; 15] = [
+        "init", "update", "group", "status", "roster", "unit", "rank", "duty", "mail", "hook",
+        "watch", "grant", "house", "rule", "request",
+    ];
+    for shell in ["bash", "zsh", "fish"] {
+        let result = run(&["completions", shell], &[]);
+        assert!(result.status.success(), "{shell}: {:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{shell}: {:?}", result.stderr);
+        let script = std::str::from_utf8(&result.stdout).unwrap();
+        assert!(
+            script.contains(if shell == "fish" {
+                "-l group"
+            } else {
+                "--group"
+            }),
+            "{shell}: missing group option"
+        );
+        for command in COMMANDS {
+            let form = match shell {
+                "bash" => format!("formation,{command})"),
+                "zsh" => format!("'{command}:"),
+                _ => format!("-a \"{command}\""),
+            };
+            assert!(script.contains(&form), "{shell}: no {command}");
+        }
+        for removed in ["--room", "-l room", "--cli-version", "-l cli-version"] {
+            assert!(!script.contains(removed), "{shell}: offers {removed}");
+        }
+        let zsh_roster = if shell == "zsh" {
+            script
+                .split("_formation__subcmd__roster_commands()")
+                .nth(1)
+                .and_then(|rest| rest.split("\n}").next())
+                .unwrap_or("")
+        } else {
+            ""
+        };
+        for verb in ["add", "list", "show", "update", "retire"] {
+            let (haystack, needle) = match shell {
+                "bash" => (
+                    script,
+                    format!("formation__subcmd__roster__subcmd__{verb})"),
+                ),
+                "zsh" => (zsh_roster, format!("'{verb}:")),
+                _ => (
+                    script,
+                    format!(
+                        "__fish_formation_using_subcommand roster; and not \
+                         __fish_seen_subcommand_from add list show update retire help\" -f -a \
+                         \"{verb}\""
+                    ),
+                ),
+            };
+            assert!(haystack.contains(&needle), "{shell}: missing roster {verb}");
+        }
+    }
+}
+
+/// Open the group `trial` in the default home under `root`.
+fn open_trial(root: &TempRoot) -> &'static str {
+    bare_group::open(&root.home().join(".formation"), "trial");
+    "trial"
+}
+
+/// A legacy room in the default home, holding `seats` and `mail` as `(from, to, id, body)`.
+fn seed_legacy_room(
+    root: &TempRoot,
+    room: &str,
+    seats: &[&str],
+    mail: &[(&str, &str, &str, &str)],
+) -> formation_store::Store {
+    let path = root.home().join(".formation/rooms").join(room);
+    let store = formation_store::Store::create(&path).unwrap();
+    store
+        .write(|tx| {
+            for seat in seats {
+                tx.seats().bind(seat, None)?;
+            }
+            for (from, to, id, body) in mail {
+                tx.messages().insert(from, to, id, body, 1_700_000_000)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    store
 }
 
 /// Run `formation <args>` against a shared room from a fixed working directory.
@@ -213,23 +913,23 @@ fn in_room_env(
 fn mail_who_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().to_str().unwrap().to_owned();
+    let room = open_trial(&root);
     let cwd = std::fs::canonicalize(root.home()).unwrap();
     for seat in ["captain", "chief"] {
-        in_room(&root, &cwd, &["mail", "join", seat, "--room", &room]);
+        in_room(&root, &cwd, &["mail", "join", seat, "--group", room]);
     }
     in_room(
         &root,
         &cwd,
         &[
-            "mail", "send", "captain", "--room", &room, "--as", "chief", "--id", "who-1", "--body",
+            "mail", "send", "captain", "--group", room, "--as", "chief", "--id", "who-1", "--body",
             "pending",
         ],
     );
     let who = in_room(
         &root,
         &cwd,
-        &["mail", "who", "--room", &room, "--as", "chief"],
+        &["mail", "who", "--group", room, "--as", "chief"],
     );
     goldens
         .check("output/mail-who.json", &redact_timestamps(&who))
@@ -238,7 +938,7 @@ fn mail_who_output() {
         &root,
         &cwd,
         &HUMAN,
-        &["mail", "who", "--room", &room, "--as", "chief"],
+        &["mail", "who", "--group", room, "--as", "chief"],
     );
     assert!(human.status.success());
     assert!(human.stderr.is_empty());
@@ -254,22 +954,22 @@ fn mail_who_output() {
 fn mail_inbox_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().to_str().unwrap().to_owned();
+    let room = open_trial(&root);
     let cwd = std::fs::canonicalize(root.home()).unwrap();
     for seat in ["captain", "chief"] {
-        in_room(&root, &cwd, &["mail", "join", seat, "--room", &room]);
+        in_room(&root, &cwd, &["mail", "join", seat, "--group", room]);
     }
     for (id, body) in [("in-1", "CI finished"), ("in-2", "first line\nsecond line")] {
         in_room(
             &root,
             &cwd,
             &[
-                "mail", "send", "captain", "--room", &room, "--as", "chief", "--id", id, "--body",
+                "mail", "send", "captain", "--group", room, "--as", "chief", "--id", id, "--body",
                 body,
             ],
         );
     }
-    let inbox = ["mail", "inbox", "--room", &room, "--as", "captain"];
+    let inbox = ["mail", "inbox", "--group", room, "--as", "captain"];
     let json = in_room(&root, &cwd, &inbox);
     goldens
         .check("output/mail-inbox.json", &redact_timestamps(&json))
@@ -290,22 +990,22 @@ fn mail_inbox_output() {
 fn mail_sent_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().to_str().unwrap().to_owned();
+    let room = open_trial(&root);
     let cwd = std::fs::canonicalize(root.home()).unwrap();
     for seat in ["captain", "chief"] {
-        in_room(&root, &cwd, &["mail", "join", seat, "--room", &room]);
+        in_room(&root, &cwd, &["mail", "join", seat, "--group", room]);
     }
     for (id, body) in [("sent-1", "CI finished"), ("sent-2", "second line")] {
         in_room(
             &root,
             &cwd,
             &[
-                "mail", "send", "captain", "--room", &room, "--as", "chief", "--id", id, "--body",
+                "mail", "send", "captain", "--group", room, "--as", "chief", "--id", id, "--body",
                 body,
             ],
         );
     }
-    let sent = ["mail", "sent", "--room", &room, "--as", "chief"];
+    let sent = ["mail", "sent", "--group", room, "--as", "chief"];
     // JSON and the piped tab-separated rows are the contract scripts read.
     let mut json = sent.to_vec();
     json.push("--json");
@@ -344,23 +1044,23 @@ fn mail_sent_output() {
 }
 
 #[test]
-fn mail_room_required_output() {
+fn mail_group_required_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     let root = TempRoot::new("FORMATION").unwrap();
     let cwd = std::fs::canonicalize(root.home()).unwrap();
     for (name, env, args) in [
         (
-            "output/mail-room-required.json",
+            "output/mail-group-required.json",
             &[][..],
             &["mail", "who"][..],
         ),
         (
-            "output/mail-room-required.txt",
+            "output/mail-group-required.txt",
             &HUMAN[..],
             &["mail", "who"][..],
         ),
         (
-            "output/mail-room-required.json",
+            "output/mail-group-required.json",
             &HUMAN[..],
             &["mail", "who", "--json"][..],
         ),
@@ -378,15 +1078,15 @@ fn mail_room_required_output() {
 fn watch_list_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().to_str().unwrap().to_owned();
+    let room = open_trial(&root);
     let cwd = std::fs::canonicalize(root.home()).unwrap();
     let run_in_room = |args: &[&str]| in_room(&root, &cwd, args);
 
     for seat in ["orbit-0-capt", "scribe-0-capt"] {
-        run_in_room(&["mail", "join", seat, "--room", &room]);
+        run_in_room(&["mail", "join", seat, "--group", room]);
     }
     let watch = |seat: &str, args: &[&str]| {
-        let mut full = vec!["watch", "--room", &room, "--as", seat];
+        let mut full = vec!["watch", "--group", room, "--as", seat];
         full.extend_from_slice(args);
         run_in_room(&full)
     };
@@ -452,7 +1152,7 @@ fn watch_list_output() {
         let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
         command
             .current_dir(&cwd)
-            .args(["watch", "--room", &room, "--as", "scribe-0-capt", "list"]);
+            .args(["watch", "--group", room, "--as", "scribe-0-capt", "list"]);
         command.env("NO_COLOR", "1").env_remove("COLUMNS");
         let output = support::on_terminal_sized(command, columns);
         assert!(output.status.success(), "{}", output.stderr);
@@ -469,7 +1169,7 @@ fn watch_list_output() {
         .unwrap();
     #[cfg(unix)]
     {
-        let list = ["watch", "--room", &room, "--as", "scribe-0-capt", "list"];
+        let list = ["watch", "--group", room, "--as", "scribe-0-capt", "list"];
         let every = [
             "NAME",
             "TO",
@@ -489,16 +1189,13 @@ fn watch_list_output() {
             ["NAME", "TO", "EVERY (s)", "STATE", "SENT", "ADDED BY"]
         );
         assert!(left_out(&unread.stderr).is_empty(), "{}", unread.stderr);
-        let store = formation_store::Store::open(root.path()).unwrap();
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
-        store
-            .write(|tx| {
-                for entry in tx.watch().list()? {
-                    tx.watch().record_read(&entry, now, "ok, 0 items")?;
-                }
-                Ok(())
-            })
-            .unwrap();
+        staffed::write(&root.home().join(".formation"), room, |tx| {
+            for entry in tx.watch().list()? {
+                tx.watch().record_read(&entry, now, "ok, 0 items")?;
+            }
+            Ok(())
+        });
         for (columns, gone) in [
             (100, &[][..]),
             (80, &["ADDED BY"][..]),
@@ -519,13 +1216,13 @@ fn watch_list_output() {
 fn watch_reader_list_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().to_str().unwrap();
+    let room = open_trial(&root);
     let cwd = std::fs::canonicalize(root.home()).unwrap();
     for seat in ["alpha", "beta"] {
-        in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
+        in_room(&root, &cwd, &["mail", "join", seat, "--group", room]);
     }
     let watch = |args: &[&str]| {
-        let mut full = vec!["watch", "--room", room, "--as", "alpha"];
+        let mut full = vec!["watch", "--group", room, "--as", "alpha"];
         full.extend_from_slice(args);
         in_room(&root, &cwd, &full)
     };
@@ -535,7 +1232,7 @@ fn watch_reader_list_output() {
         SpawnedChild::spawn(
             root.command(env!("CARGO_BIN_EXE_formation"))
                 .current_dir(&cwd)
-                .args(["watch", "run", "--room", room, "--as", seat]),
+                .args(["watch", "run", "--group", room, "--as", seat]),
         )
     };
     let mut reader = start("alpha");
@@ -590,362 +1287,40 @@ fn watch_reader_list_output() {
 }
 
 #[test]
-fn invalid_drafts_fail_before_reporting_success() {
-    let roster: serde_json::Value = serde_json::from_slice(EXAMPLE).unwrap();
-    for (pointer, replacement, diagnostic) in [
-        ("/version", serde_json::json!(4), "version"),
-        ("/seats/1/name", serde_json::json!("chief"), "unique"),
-        ("/seats/2/workspace", serde_json::Value::Null, "workspace"),
-        ("/routes/0/to", serde_json::json!("missing"), "unknown seat"),
-        ("/routes/0/to", serde_json::json!("chief"), "distinct"),
-        (
-            "/seats/0/role",
-            serde_json::json!("operator-command"),
-            "invalid roster JSON",
-        ),
-    ] {
-        let mut broken = roster.clone();
-        *broken.pointer_mut(pointer).unwrap() = replacement;
-        let result = run(&["roster", "check"], &serde_json::to_vec(&broken).unwrap());
-        assert_eq!(result.status.code(), Some(1));
-        assert!(result.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&result.stderr).contains(diagnostic));
-    }
-}
-
-#[test]
-fn duplicate_workspace_ownership_fails() {
-    let mut roster: serde_json::Value = serde_json::from_slice(EXAMPLE).unwrap();
-    roster["seats"][0]["role"] = serde_json::json!("captain");
-    roster["seats"][0]["workspace"] = serde_json::json!("orbit");
-    let result = run(&["roster", "check"], &serde_json::to_vec(&roster).unwrap());
-    assert_eq!(result.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&result.stderr).contains("more than one captain"));
-}
-
-#[test]
-fn roster_versions_and_parent_errors() {
-    let mut roster: serde_json::Value = serde_json::from_slice(EXAMPLE).unwrap();
-    assert!(run(&["roster", "check"], EXAMPLE).status.success());
-    roster["version"] = 2.into();
-    roster["seats"][1]["role"] = "advisor".into();
-    roster["seats"][1]["reports_to"] = "chief".into();
-    let encode = |roster: &serde_json::Value| serde_json::to_vec(roster).unwrap();
-    assert!(run(&["roster", "check"], &encode(&roster)).status.success());
-    roster["seats"][1]["reports_to"] = "missing".into();
-    let result = run(&["roster", "check"], &encode(&roster));
-    assert!(String::from_utf8_lossy(&result.stderr).contains("unknown_parent"));
-    roster["seats"][1]["reports_to"] = "chief".into();
-    roster["seats"][0]["reports_to"] = roster["seats"][1]["name"].clone();
-    let result = run(&["roster", "check"], &encode(&roster));
-    assert!(String::from_utf8_lossy(&result.stderr).contains("roster_cycle"));
-}
-
-#[test]
-fn roster_refusals_follow_output_mode() {
-    let invalid = b"not a roster";
-    let human = run_with_format(&["roster", "check"], invalid, "human");
-    assert_eq!(human.status.code(), Some(1));
-    assert!(human.stdout.is_empty());
-    let human_stderr = String::from_utf8(human.stderr).unwrap();
-    assert!(
-        human_stderr.starts_with("error: invalid roster JSON:"),
-        "{human_stderr}"
-    );
-
-    let machine = run(&["roster", "check", "--json"], invalid);
-    assert_eq!(machine.status.code(), Some(1));
-    assert!(machine.stdout.is_empty());
-    let machine_error: serde_json::Value = serde_json::from_slice(&machine.stderr).unwrap();
-    assert_eq!(machine_error["code"], "invalid_roster");
-    assert!(
-        machine_error["error"]
-            .as_str()
-            .unwrap()
-            .starts_with("invalid roster JSON:")
-    );
-
-    let oversized = vec![b' '; 256 * 1024 + 1];
-    let machine = run(&["roster", "check", "--json"], &oversized);
-    assert_eq!(machine.status.code(), Some(1));
-    assert!(machine.stdout.is_empty());
-    let machine_error: serde_json::Value = serde_json::from_slice(&machine.stderr).unwrap();
-    assert_eq!(machine_error["code"], "roster_input");
-    assert_eq!(machine_error["error"], "roster exceeds 256 KiB");
-}
-
-#[test]
-fn roster_show_missing_room_with_newline_stays_on_one_line() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    let parent = root.path().join("parent");
-    std::fs::create_dir(&parent).unwrap();
-    let room = parent.join("before\nafter");
-    let room_arg = room.to_str().unwrap().to_owned();
-
-    let human = in_room_env(&root, root.path(), &HUMAN, &["roster", "show", &room_arg]);
-    assert_eq!(human.status.code(), Some(1));
-    assert!(human.stdout.is_empty());
-    let stderr = String::from_utf8(human.stderr).unwrap();
-    let lines: Vec<&str> = stderr.lines().collect();
-    assert_eq!(lines.len(), 1, "expected one stderr line, got: {stderr:?}");
-    assert!(lines[0].starts_with("error:"), "{stderr:?}");
-    assert!(stderr.contains("room not found"), "{stderr:?}");
-    assert!(
-        stderr.contains("before") && stderr.contains("after"),
-        "{stderr:?}"
-    );
-    assert!(stderr.contains("mail join"), "{stderr:?}");
-
-    for env in [&[][..], &HUMAN[..]] {
-        let machine = in_room_env(
-            &root,
-            root.path(),
-            env,
-            &["roster", "show", &room_arg, "--json"],
-        );
-        assert_eq!(machine.status.code(), Some(1));
-        assert!(machine.stdout.is_empty());
-        let stderr = String::from_utf8(machine.stderr).unwrap();
-        assert_eq!(
-            stderr.lines().count(),
-            1,
-            "expected one stderr line, got: {stderr:?}"
-        );
-        let body: serde_json::Value = serde_json::from_str(stderr.trim()).unwrap();
-        assert_eq!(body["code"], "room_not_found");
-        assert!(
-            body["error"].as_str().unwrap().contains(&room_arg),
-            "expected decoded path in: {}",
-            body["error"]
-        );
-    }
-}
-
-#[test]
-fn roster_apply_replaces_without_changing_joined_seats() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().join("room");
-    let room_arg = room.to_str().unwrap();
-    // The chief joins from its session and applies from it, so it keeps the room.
-    let session = [("CLAUDE_CODE_SESSION_ID", "chief-session")];
-    let joined = in_room_env(
-        &root,
-        root.path(),
-        &session,
-        &["mail", "join", "chief", "--room", room_arg],
-    );
-    assert!(joined.status.success(), "{joined:?}");
-    let apply = |input: &[u8], json: bool| {
-        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
-        command
-            .env(session[0].0, session[0].1)
-            .args(["roster", "apply", "--room", room_arg]);
-        if json {
-            command.arg("--json");
-        }
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child.stdin.take().unwrap().write_all(input).unwrap();
-        child.wait_with_output().unwrap()
-    };
-    let refused = apply(EXAMPLE, false);
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("roster_version_required"));
-    let mut roster: serde_json::Value = serde_json::from_slice(EXAMPLE).unwrap();
-    roster["version"] = 2.into();
-    roster["seats"][1]["reports_to"] = "chief".into();
-    let result = apply(&serde_json::to_vec(&roster).unwrap(), true);
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()["seats"],
-        4
-    );
-    {
-        let store = formation_store::Store::open(&room).unwrap();
-        let seats = store.read().unwrap().roster().seats().unwrap();
-        let aide = seats
-            .iter()
-            .find(|seat| seat.name == roster["seats"][1]["name"])
-            .unwrap();
-        assert_eq!(aide.reports_to.as_deref(), Some("chief"));
-    }
-    roster["seats"] = serde_json::json!([{
-        "name": "new", "role": "advisor", "host": "headless", "workspace": "orbit"
-    }]);
-    roster["routes"] = serde_json::json!([]);
-    let result = apply(&serde_json::to_vec(&roster).unwrap(), false);
-    assert!(result.status.success());
-    assert!(String::from_utf8_lossy(&result.stdout).contains("1 seats"));
-    let store = formation_store::Store::open(&room).unwrap();
-    let snapshot = store.read().unwrap();
-    let seats = snapshot.roster().seats().unwrap();
-    assert_eq!(seats.len(), 1);
-    assert_eq!(
-        (
-            &*seats[0].name,
-            &*seats[0].role,
-            seats[0].workspace.as_deref()
-        ),
-        ("new", "advisor", Some("orbit"))
-    );
-    assert!(snapshot.seats().contains("chief").unwrap());
-}
-
-#[test]
-fn roster_accepts_antigravity_host_and_rejects_unknown_host() {
-    let roster = serde_json::json!({
-        "version": 2,
-        "seats": [
-            {"name": "chief", "role": "chief", "host": "claude-desktop"},
-            {"name": "captain", "role": "captain", "host": "codex-desktop", "workspace": "app"},
-            {"name": "sentry", "role": "sentry", "host": "headless", "reports_to": "chief"},
-            {"name": "antigravity", "role": "worker", "host": "antigravity", "reports_to": "chief"}
-        ],
-        "routes": []
-    });
-    let bytes = serde_json::to_vec(&roster).unwrap();
-    assert!(formation_store::decode(&bytes).is_ok());
-
-    let checked = run(&["roster", "check", "--json"], &bytes);
-    assert!(checked.status.success(), "{:?}", checked.stderr);
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&checked.stdout).unwrap()["seats"],
-        4
-    );
-
-    let mut version_one = roster.clone();
-    version_one["version"] = 1.into();
-    for seat in version_one["seats"].as_array_mut().unwrap() {
-        seat.as_object_mut().unwrap().remove("reports_to");
-    }
-    let version_one = run(
-        &["roster", "check", "--json"],
-        &serde_json::to_vec(&version_one).unwrap(),
-    );
-    assert!(version_one.status.success(), "{:?}", version_one.stderr);
-
-    let root = TempRoot::new("FORMATION").unwrap();
-    let room_path = root.path().join("room");
-    let room = room_path.to_str().unwrap();
-    in_room(
-        &root,
-        &root.home(),
-        &["mail", "join", "chief", "--room", room],
-    );
-    let mut apply = root
-        .command(env!("CARGO_BIN_EXE_formation"))
-        .args(["roster", "apply", "--room", room, "--json"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    apply.stdin.take().unwrap().write_all(&bytes).unwrap();
-    let applied = apply.wait_with_output().unwrap();
-    assert!(applied.status.success(), "{:?}", applied.stderr);
-    assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&applied.stdout).unwrap()["seats"],
-        4
-    );
-
-    let mut unknown = roster;
-    unknown["seats"][3]["host"] = "unknown-host".into();
-    let unknown_bytes = serde_json::to_vec(&unknown).unwrap();
-    assert!(formation_store::decode(&unknown_bytes).is_err());
-    assert!(!run(&["roster", "check"], &unknown_bytes).status.success());
-
-    let mut apply_unknown = root
-        .command(env!("CARGO_BIN_EXE_formation"))
-        .args(["roster", "apply", "--room", room])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    apply_unknown
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(&unknown_bytes)
-        .unwrap();
-    let rejected = apply_unknown.wait_with_output().unwrap();
-    assert_eq!(rejected.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&rejected.stderr).contains("invalid_roster"));
-}
-
-#[test]
-fn roster_check_creates_no_room() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().join("missing-room");
-    let mut child = root
-        .command(env!("CARGO_BIN_EXE_formation"))
-        .env("FORMATION_ROOM", &room)
-        .args(["roster", "check"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(EXAMPLE).unwrap();
-    assert!(child.wait_with_output().unwrap().status.success());
-    assert!(!room.exists());
-}
-
-#[test]
 fn grant_list_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().to_str().unwrap().to_owned();
+    let room = open_trial(&root);
     let cwd = std::fs::canonicalize(root.home()).unwrap();
-    for seat in ["0-chief", "orbit-capt", "site-capt"] {
-        in_room(&root, &cwd, &["mail", "join", seat, "--room", &room]);
+    for seat in ["0-colonel", "orbit-lt", "site-lt"] {
+        in_room(&root, &cwd, &["mail", "join", seat, "--group", room]);
     }
     let roster = serde_json::json!({
         "version": 2,
         "seats": [
             {
-                "name": "0-chief",
-                "role": "chief",
+                "name": "0-colonel",
+                "role": "colonel",
                 "host": "claude-desktop"
             },
             {
-                "name": "orbit-capt",
-                "role": "captain",
+                "name": "orbit-lt",
+                "role": "lieutenant",
                 "workspace": "orbit",
                 "host": "codex-desktop",
-                "reports_to": "0-chief"
+                "reports_to": "0-colonel"
             },
             {
-                "name": "site-capt",
-                "role": "captain",
+                "name": "site-lt",
+                "role": "lieutenant",
                 "workspace": "site",
                 "host": "codex-desktop",
-                "reports_to": "0-chief"
+                "reports_to": "0-colonel"
             }
         ],
         "routes": []
     });
-    let mut apply = root
-        .command(env!("CARGO_BIN_EXE_formation"))
-        .args(["roster", "apply", "--room", &room])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    apply
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(&serde_json::to_vec(&roster).unwrap())
-        .unwrap();
-    assert!(apply.wait_with_output().unwrap().status.success());
+    staffed::apply(&root.home().join(".formation"), room, &roster);
 
     in_room(
         &root,
@@ -953,12 +1328,12 @@ fn grant_list_output() {
         &[
             "grant",
             "add",
-            "--room",
-            &room,
+            "--group",
+            room,
             "--as",
-            "0-chief",
+            "0-colonel",
             "--to",
-            "chief",
+            "colonel",
             "--class",
             "direction",
             "--workspace",
@@ -977,12 +1352,12 @@ fn grant_list_output() {
         &[
             "grant",
             "add",
-            "--room",
-            &room,
+            "--group",
+            room,
             "--as",
-            "0-chief",
+            "0-colonel",
             "--to",
-            "captain",
+            "lieutenant",
             "--class",
             "operator",
             "--workspace",
@@ -1000,7 +1375,7 @@ fn grant_list_output() {
         "version": 1,
         "grants": [{
             "effect": "withhold",
-            "to": "captain",
+            "to": "lieutenant",
             "class": "land",
             "workspace": "site",
             "source": "house grants file"
@@ -1008,7 +1383,7 @@ fn grant_list_output() {
     });
     let mut load = root
         .command(env!("CARGO_BIN_EXE_formation"))
-        .args(["grant", "load", "--room", &room, "--as", "0-chief"])
+        .args(["house", "load", "--group", room, "--as", "0-colonel"])
         .current_dir(&cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1024,7 +1399,7 @@ fn grant_list_output() {
     assert!(loaded.status.success());
     goldens
         .check(
-            "output/grant-load.json",
+            "output/house-load-v1.json",
             &String::from_utf8(loaded.stdout).unwrap(),
         )
         .unwrap();
@@ -1034,7 +1409,7 @@ fn grant_list_output() {
         let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
         command
             .current_dir(&cwd)
-            .args(["grant", "list", "--room", &room])
+            .args(["grant", "list", "--group", room])
             .env("NO_COLOR", "1")
             .env_remove("COLUMNS");
         let output = support::on_terminal_sized(command, columns);
@@ -1047,7 +1422,7 @@ fn grant_list_output() {
     }
     #[cfg(unix)]
     {
-        let list = ["grant", "list", "--room", &room];
+        let list = ["grant", "list", "--group", room];
         for (columns, gone) in [
             (120, &[][..]),
             (105, &["FLAGS"][..]),
@@ -1057,7 +1432,13 @@ fn grant_list_output() {
             let output = on_columns(&root, &cwd, columns, &list);
             assert_eq!(left_out(&output.stderr), gone, "at {columns}");
             assert_eq!(output.stdout.lines().count(), 4, "{}", output.stdout);
-            for whole in ["withhold", "captain", "direction", "operator", "standing"] {
+            for whole in [
+                "withhold",
+                "lieutenant",
+                "direction",
+                "operator",
+                "standing",
+            ] {
                 assert!(output.stdout.contains(whole), "{}", output.stdout);
             }
         }
@@ -1079,7 +1460,7 @@ fn grant_list_output() {
             ],
         );
         // One seat's view: `FLAGS` is empty in every row, and `FROM` stays while it fits.
-        let seat = ["grant", "list", "--room", &room, "--seat", "site-capt"];
+        let seat = ["grant", "list", "--group", room, "--seat", "site-lt"];
         let output = on_columns(&root, &cwd, 80, &seat);
         assert!(left_out(&output.stderr).is_empty(), "{}", output.stderr);
         assert_eq!(
@@ -1101,17 +1482,17 @@ fn grant_list_output() {
     }
     goldens
         .check(
-            "output/grant-list-room.txt",
-            &in_room(&root, &cwd, &["grant", "list", "--room", &room]),
+            "output/grant-list-group.txt",
+            &in_room(&root, &cwd, &["grant", "list", "--group", room]),
         )
         .unwrap();
     goldens
         .check(
-            "output/grant-list-room.json",
+            "output/grant-list-group.json",
             &redact_timestamps(&in_room(
                 &root,
                 &cwd,
-                &["grant", "list", "--room", &room, "--json"],
+                &["grant", "list", "--group", room, "--json"],
             )),
         )
         .unwrap();
@@ -1121,7 +1502,7 @@ fn grant_list_output() {
             &in_room(
                 &root,
                 &cwd,
-                &["grant", "list", "--room", &room, "--seat", "site-capt"],
+                &["grant", "list", "--group", room, "--seat", "site-lt"],
             ),
         )
         .unwrap();
@@ -1131,7 +1512,7 @@ fn grant_list_output() {
             &in_room(
                 &root,
                 &cwd,
-                &["grant", "list", "--room", &room, "--class", "operator"],
+                &["grant", "list", "--group", room, "--class", "operator"],
             ),
         )
         .unwrap();
@@ -1144,8 +1525,8 @@ fn grant_list_output() {
                 &[
                     "grant",
                     "list",
-                    "--room",
-                    &room,
+                    "--group",
+                    room,
                     "--by",
                     "workspace",
                     "--class",
@@ -1162,132 +1543,124 @@ fn grant_list_output() {
                 &root,
                 &cwd,
                 &[
-                    "grant",
-                    "list",
-                    "--room",
-                    &room,
-                    "--seat",
-                    "site-capt",
-                    "--json",
+                    "grant", "list", "--group", room, "--seat", "site-lt", "--json",
                 ],
             ),
         )
         .unwrap();
 }
 
-/// A room with two chiefs: each chief's seat list names the workspaces staffed beneath it where a
-/// room's only chief reads `all`.
+/// A grant limit is free text under a byte cap, so it can hold U+2028, U+2029 and U+202E.
+/// Every human grant list view shows them as escapes on one row; JSON keeps the stored text.
 #[test]
-fn grant_list_divided_seat_output() {
-    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+fn grant_list_shows_line_separators_and_bidi_marks_as_escapes() {
     let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().to_str().unwrap().to_owned();
+    let room = open_trial(&root);
     let cwd = std::fs::canonicalize(root.home()).unwrap();
-    for seat in ["0-chief-core", "0-chief-web"] {
-        in_room(&root, &cwd, &["mail", "join", seat, "--room", &room]);
+    for seat in ["0-colonel", "orbit-lt"] {
+        in_room(&root, &cwd, &["mail", "join", seat, "--group", room]);
     }
     let roster = serde_json::json!({
         "version": 2,
         "seats": [
-            {"name": "0-chief-core", "role": "chief", "workspace": "hq", "host": "claude-desktop"},
-            {"name": "0-chief-web", "role": "chief", "workspace": "hq", "host": "claude-desktop"},
-            {"name": "orbit-capt", "role": "captain", "workspace": "orbit",
-             "host": "codex-desktop", "reports_to": "0-chief-core"},
-            {"name": "scribe-capt", "role": "captain", "workspace": "scribe",
-             "host": "codex-desktop", "reports_to": "0-chief-core"},
-            {"name": "site-capt", "role": "captain", "workspace": "site",
-             "host": "codex-desktop", "reports_to": "0-chief-web"}
+            {"name": "0-colonel", "role": "colonel", "host": "claude-desktop"},
+            {
+                "name": "orbit-lt",
+                "role": "lieutenant",
+                "workspace": "orbit",
+                "host": "codex-desktop",
+                "reports_to": "0-colonel"
+            }
         ],
         "routes": []
     });
-    let mut apply_cmd = root.command(env!("CARGO_BIN_EXE_formation"));
-    apply_cmd
-        .args(["roster", "apply", "--room", &room])
-        .current_dir(&cwd);
-    let applied = support::output_with_input(
-        &mut apply_cmd,
-        root.path(),
-        &serde_json::to_vec(&roster).unwrap(),
-    );
-    assert!(applied.status.success());
+    staffed::apply(&root.home().join(".formation"), room, &roster);
+
+    let limit = "only\u{2028}reversible\u{2029}settings\u{202e}";
+    let shown = r"only\u{2028}reversible\u{2029}settings\u{202e}";
     in_room(
         &root,
         &cwd,
         &[
             "grant",
             "add",
-            "--room",
-            &room,
+            "--group",
+            room,
             "--as",
-            "0-chief-web",
+            "0-colonel",
             "--to",
-            "chief",
+            "lieutenant",
             "--class",
             "operator",
             "--workspace",
-            "all",
+            "orbit",
+            "--limit",
+            limit,
             "--for",
             "day",
             "--source",
-            "admiral chat 09:00",
+            "advisor chat",
         ],
     );
-    let seat = ["grant", "list", "--room", &room, "--seat", "0-chief-core"];
-    goldens
-        .check(
-            "output/grant-list-seat-divided.txt",
-            &in_room(&root, &cwd, &seat),
-        )
-        .unwrap();
-    let json = [&seat[..], &["--json"]].concat();
-    goldens
-        .check(
-            "output/grant-list-seat-divided.json",
-            &in_room(&root, &cwd, &json),
-        )
-        .unwrap();
+    let raw = ['\u{2028}', '\u{2029}', '\u{202e}'];
+    // The room list, one seat's effective authority, and the grouped authority view.
+    for args in [
+        vec!["grant", "list", "--group", room],
+        vec!["grant", "list", "--group", room, "--seat", "orbit-lt"],
+        vec!["grant", "list", "--group", room, "--class", "operator"],
+    ] {
+        let shown_text = in_room(&root, &cwd, &args);
+        assert!(shown_text.contains(shown), "{args:?}: {shown_text:?}");
+        assert!(!shown_text.contains(raw), "{args:?}: {shown_text:?}");
+        assert_eq!(
+            shown_text
+                .lines()
+                .filter(|line| line.contains(shown))
+                .count(),
+            1,
+            "{args:?}: {shown_text:?}"
+        );
+    }
+    let json: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &["grant", "list", "--group", room, "--json"],
+    ))
+    .unwrap();
+    assert_eq!(json["grants"][0]["limit"], limit);
 }
 
 #[test]
 fn house_and_rule_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().join("trial").to_str().unwrap().to_owned();
+    let room = open_trial(&root);
     let cwd = std::fs::canonicalize(root.home()).unwrap();
-    for seat in ["0-chief", "orbit-capt", "site-capt"] {
-        in_room(&root, &cwd, &["mail", "join", seat, "--room", &room]);
+    for seat in ["0-colonel", "orbit-lt", "site-lt"] {
+        in_room(&root, &cwd, &["mail", "join", seat, "--group", room]);
     }
     let roster = serde_json::json!({
         "version": 2,
         "seats": [
-            {"name": "0-chief", "role": "chief", "host": "claude-desktop"},
+            {"name": "0-colonel", "role": "colonel", "host": "claude-desktop"},
             {
-                "name": "orbit-capt",
-                "role": "captain",
+                "name": "orbit-lt",
+                "role": "lieutenant",
                 "workspace": "orbit",
                 "host": "codex-desktop",
-                "reports_to": "0-chief"
+                "reports_to": "0-colonel"
             },
             {
-                "name": "site-capt",
-                "role": "captain",
+                "name": "site-lt",
+                "role": "lieutenant",
                 "workspace": "site",
                 "host": "codex-desktop",
-                "reports_to": "0-chief"
+                "reports_to": "0-colonel"
             }
         ],
         "routes": []
     });
-    let mut apply_cmd = root.command(env!("CARGO_BIN_EXE_formation"));
-    apply_cmd
-        .args(["roster", "apply", "--room", &room])
-        .current_dir(&cwd);
-    let applied = support::output_with_input(
-        &mut apply_cmd,
-        root.path(),
-        &serde_json::to_vec(&roster).unwrap(),
-    );
-    assert!(applied.status.success());
+    staffed::apply(&root.home().join(".formation"), room, &roster);
 
     let catalog = serde_json::json!({
         "version": 2,
@@ -1297,35 +1670,35 @@ fn house_and_rule_output() {
         ],
         "grants": [{
             "effect": "withhold",
-            "to": "captain",
+            "to": "lieutenant",
             "class": "operator",
             "workspace": "site",
             "source": "house catalog"
         }],
         "rules": [
             {
-                "id": "admiral-starts-drains",
-                "to": ["captain", "chief"],
+                "id": "general-starts-drains",
+                "to": ["lieutenant", "colonel"],
                 "about": ["drain"],
-                "rule": "The admiral starts drains; say once that one is needed.",
-                "source": "chief chat 2026-12-07"
+                "rule": "The general starts drains; say once that one is needed.",
+                "source": "colonel chat 2026-12-07"
             },
             {
-                "id": "captain-starts-drains",
-                "to": ["captain"],
+                "id": "lieutenant-starts-drains",
+                "to": ["lieutenant"],
                 "workspace": ["site"],
                 "about": ["drain"],
-                "rule": "Start your site drain yourself; tell the chief.",
-                "source": "chief chat 2026-12-07",
-                "instead_of": ["admiral-starts-drains"]
+                "rule": "Start your site drain yourself; tell the colonel.",
+                "source": "colonel chat 2026-12-07",
+                "instead_of": ["general-starts-drains"]
             },
             {
-                "id": "chief-site-note",
-                "to": ["chief"],
+                "id": "colonel-site-note",
+                "to": ["colonel"],
                 "workspace": ["site"],
                 "about": ["refresh"],
                 "rule": "Compact before site release windows.",
-                "source": "chief chat 2026-12-07"
+                "source": "colonel chat 2026-12-07"
             }
         ]
     });
@@ -1350,7 +1723,7 @@ fn house_and_rule_output() {
 
     let mut load_cmd = root.command(env!("CARGO_BIN_EXE_formation"));
     load_cmd
-        .args(["house", "load", "--room", &room, "--as", "0-chief"])
+        .args(["house", "load", "--group", room, "--as", "0-colonel"])
         .current_dir(&cwd);
     let loaded = support::output_with_input(&mut load_cmd, root.path(), &bytes);
     assert!(loaded.status.success());
@@ -1363,17 +1736,17 @@ fn house_and_rule_output() {
 
     goldens
         .check(
-            "output/rule-list-room.txt",
-            &in_room(&root, &cwd, &["rule", "list", "--room", &room]),
+            "output/rule-list-group.txt",
+            &in_room(&root, &cwd, &["rule", "list", "--group", room]),
         )
         .unwrap();
     goldens
         .check(
-            "output/rule-list-room.json",
+            "output/rule-list-group.json",
             &redact_timestamps(&in_room(
                 &root,
                 &cwd,
-                &["rule", "list", "--room", &room, "--json"],
+                &["rule", "list", "--group", room, "--json"],
             )),
         )
         .unwrap();
@@ -1383,7 +1756,7 @@ fn house_and_rule_output() {
             &in_room(
                 &root,
                 &cwd,
-                &["rule", "list", "--room", &room, "--seat", "site-capt"],
+                &["rule", "list", "--group", room, "--seat", "site-lt"],
             ),
         )
         .unwrap();
@@ -1394,35 +1767,35 @@ fn house_and_rule_output() {
                 &root,
                 &cwd,
                 &[
-                    "rule",
-                    "list",
-                    "--room",
-                    &room,
-                    "--seat",
-                    "site-capt",
-                    "--json",
+                    "rule", "list", "--group", room, "--seat", "site-lt", "--json",
                 ],
             )),
         )
         .unwrap();
     goldens
         .check(
-            "output/rule-list-chief.txt",
+            "output/rule-list-colonel.txt",
             &in_room(
                 &root,
                 &cwd,
-                &["rule", "list", "--room", &room, "--seat", "0-chief"],
+                &["rule", "list", "--group", room, "--seat", "0-colonel"],
             ),
         )
         .unwrap();
     goldens
         .check(
-            "output/rule-list-chief.json",
+            "output/rule-list-colonel.json",
             &redact_timestamps(&in_room(
                 &root,
                 &cwd,
                 &[
-                    "rule", "list", "--room", &room, "--seat", "0-chief", "--json",
+                    "rule",
+                    "list",
+                    "--group",
+                    room,
+                    "--seat",
+                    "0-colonel",
+                    "--json",
                 ],
             )),
         )
@@ -1433,7 +1806,7 @@ fn house_and_rule_output() {
             &redact_short_times(&in_room(
                 &root,
                 &cwd,
-                &["rule", "show", "captain-starts-drains", "--room", &room],
+                &["rule", "show", "lieutenant-starts-drains", "--group", room],
             )),
         )
         .unwrap();
@@ -1446,9 +1819,9 @@ fn house_and_rule_output() {
                 &[
                     "rule",
                     "show",
-                    "captain-starts-drains",
-                    "--room",
-                    &room,
+                    "lieutenant-starts-drains",
+                    "--group",
+                    room,
                     "--json",
                 ],
             )),
@@ -1460,27 +1833,33 @@ fn house_and_rule_output() {
 fn request_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().join("trial");
-    let room = room.to_str().unwrap();
-    for seat in ["chief", "app-captain"] {
-        let out = run(&["mail", "join", seat, "--room", room], b"");
-        assert!(out.status.success(), "{out:?}");
+    let room = open_trial(&root);
+    let run = |args: &[&str], input: &[u8]| {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.args(args);
+        support::output_with_input(&mut command, root.path(), input)
+    };
+    for seat in ["colonel", "app-lieutenant"] {
+        in_room(
+            &root,
+            &root.home(),
+            &["mail", "join", seat, "--group", room],
+        );
     }
-    let roster = br#"{"version":2,"routes":[],"seats":[
-        {"name":"chief","role":"chief","host":"headless"},
-        {"name":"app-captain","role":"captain","host":"headless",
-         "workspace":"app","reports_to":"chief"}
-    ]}"#;
-    let out = run(&["roster", "apply", "--room", room], roster);
-    assert!(out.status.success(), "{out:?}");
+    let roster = serde_json::json!({"seats": [
+        {"name": "colonel", "role": "colonel"},
+        {"name": "app-lieutenant", "role": "lieutenant", "workspace": "app",
+         "reports_to": "colonel"}
+    ]});
+    staffed::apply(&root.home().join(".formation"), room, &roster);
     let out = run(
         &[
             "request",
             "open",
-            "--room",
+            "--group",
             room,
             "--as",
-            "app-captain",
+            "app-lieutenant",
             "--json",
             "--class",
             "land",
@@ -1514,10 +1893,10 @@ fn request_output() {
         &[
             "request",
             "open",
-            "--room",
+            "--group",
             room,
             "--as",
-            "app-captain",
+            "app-lieutenant",
             "--json",
             "--class",
             "land",
@@ -1553,7 +1932,7 @@ fn request_output() {
             (120, &["OPTIONS", "RECOMMEND"][..]),
             (200, &[][..]),
         ] {
-            let list = ["request", "list", "--room", room];
+            let list = ["request", "list", "--group", room];
             let output = on_columns(&root, &root.home(), columns, &list);
             assert_eq!(left_out(&output.stderr), gone, "at {columns}");
             assert_eq!(output.stdout.lines().count(), 2, "{}", output.stdout);
@@ -1565,7 +1944,7 @@ fn request_output() {
         }
         let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
         command
-            .args(["request", "list", "--room", room])
+            .args(["request", "list", "--group", room])
             .env("NO_COLOR", "1");
         let output = support::on_terminal_sized(command, 120);
         assert!(output.status.success(), "{}", output.stderr);
@@ -1576,19 +1955,56 @@ fn request_output() {
             )
             .unwrap();
     }
-    let shown = run(&["request", "show", id, "--room", room], b"");
-    goldens
-        .check(
-            "output/request-show.txt",
-            &redact_short_times(&normalize(shown)),
-        )
-        .unwrap();
+    let shown = run(&["request", "show", id, "--group", room], b"");
+    let shown = redact_short_times(&normalize(shown));
+    assert!(
+        shown.contains("settled   a, by app-lieutenant at 00:00 (grant catalog)"),
+        "{shown}"
+    );
+    goldens.check("output/request-show.txt", &shown).unwrap();
     // With no width the list is its tab-separated rows, every field of them.
-    let piped = run(&["request", "list", "--room", room], b"");
+    let piped = run(&["request", "list", "--group", room], b"");
     let piped = String::from_utf8(piped.stdout).unwrap();
     assert_eq!(piped.lines().next().unwrap().split('\t').count(), 11);
     #[cfg(unix)]
     request_list_drops_optional_columns_in_order(&root, room);
+    // The settled request supplies the reopen check: the reopen runs at the end of
+    // this fixture, so the overturned text and JSON coverage needs no duplicate
+    // joins, roster apply or self-settlement (STD-04 §R31).
+    let reopened = run(
+        &[
+            "request",
+            "reopen",
+            id,
+            "--group",
+            room,
+            "--as",
+            "colonel",
+            "--general",
+            "--json",
+        ],
+        b"",
+    );
+    assert!(reopened.status.success(), "{reopened:?}");
+    let shown = run(&["request", "show", id, "--group", room], b"");
+    let shown = redact_short_times(&normalize(shown));
+    assert!(
+        shown.contains("overturned a, by app-lieutenant at 00:00 (grant catalog)"),
+        "{shown}"
+    );
+    goldens
+        .check("output/request-show-overturned.txt", &shown)
+        .unwrap();
+    let shown_json = run(&["request", "show", id, "--group", room, "--json"], b"");
+    let shown_json_redacted = normalize(shown_json);
+    goldens
+        .check("output/request-show-overturned.json", &shown_json_redacted)
+        .unwrap();
+    let shown_json: serde_json::Value = serde_json::from_str(&shown_json_redacted).unwrap();
+    assert_eq!(shown_json["state"], "open");
+    assert_eq!(shown_json["overturned"].as_array().unwrap().len(), 1);
+    assert_eq!(shown_json["overturned"][0]["option"], "a");
+    assert_eq!(shown_json["overturned"][0]["seat"], "app-lieutenant");
 }
 
 /// A second request, settled under a grant with a limit, gives every optional column a value. They
@@ -1603,12 +2019,12 @@ fn request_list_drops_optional_columns_in_order(root: &TempRoot, room: &str) {
         &[
             "grant",
             "add",
-            "--room",
+            "--group",
             room,
             "--as",
-            "chief",
+            "colonel",
             "--to",
-            "app-captain",
+            "app-lieutenant",
             "--class",
             "design",
             "--workspace",
@@ -1625,10 +2041,10 @@ fn request_list_drops_optional_columns_in_order(root: &TempRoot, room: &str) {
         &[
             "request",
             "open",
-            "--room",
+            "--group",
             room,
             "--as",
-            "app-captain",
+            "app-lieutenant",
             "--json",
             "--class",
             "design",
@@ -1647,7 +2063,7 @@ fn request_list_drops_optional_columns_in_order(root: &TempRoot, room: &str) {
         ],
     );
     let opened: serde_json::Value = serde_json::from_str(&opened).unwrap();
-    let list = ["request", "list", "--room", room];
+    let list = ["request", "list", "--group", room];
     for (columns, gone) in [
         (170, &[][..]),
         (155, &["OPTIONS"][..]),
@@ -1682,7 +2098,7 @@ fn request_list_drops_optional_columns_in_order(root: &TempRoot, room: &str) {
             "request",
             "show",
             opened["id"].as_str().unwrap(),
-            "--room",
+            "--group",
             room,
         ],
     );
@@ -1690,7 +2106,7 @@ fn request_list_drops_optional_columns_in_order(root: &TempRoot, room: &str) {
         "a  Land",
         "b  Wait",
         "asker recommends a",
-        "a, by app-captain at",
+        "a, by app-lieutenant at",
         "(grant 1)",
         LIMIT,
     ] {
@@ -1718,581 +2134,6 @@ fn request_list_drops_optional_columns_in_order(root: &TempRoot, room: &str) {
     assert!(left_out(&unsized_terminal.stderr).is_empty());
 }
 
-#[test]
-fn roster_show_compares_planned_and_joined_without_touching_presence() {
-    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
-    let root = TempRoot::new("FORMATION").unwrap();
-    let cwd = std::fs::canonicalize(root.home()).unwrap();
-    let room = "show-room";
-    let session = [("CLAUDE_CODE_SESSION_ID", "show-session")];
-    let joined = in_room_env(
-        &root,
-        &cwd,
-        &session,
-        &["mail", "join", "chief", "--room", room],
-    );
-    assert!(joined.status.success());
-    in_room(&root, &cwd, &["mail", "join", "extra", "--room", room]);
-    let no_roster = in_room(&root, &cwd, &["roster", "show", room, "--json"]);
-    assert!(no_roster.contains("\"roster_applied\":false"));
-    let roster = br#"{"version":2,"routes":[],"seats":[
-        {"name":"chief","role":"chief","host":"headless",
-         "model":"opus","effort":"high","record":"record-id"},
-        {"name":"worker","role":"worker","host":"headless","reports_to":"chief"}]}"#;
-    let mut child = root
-        .command(env!("CARGO_BIN_EXE_formation"))
-        .args(["roster", "apply", "--room", room])
-        .env("CLAUDE_CODE_SESSION_ID", "show-session")
-        .current_dir(&cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(roster).unwrap();
-    assert!(child.wait_with_output().unwrap().status.success());
-    let room_path = root.home().join(".formation/rooms").join(room);
-    let store = formation_store::Store::open(&room_path).unwrap();
-    in_room(
-        &root,
-        &cwd,
-        &[
-            "watch", "add", "check", "--room", room, "--as", "chief", "--", "true",
-        ],
-    );
-    in_room(
-        &root,
-        &cwd,
-        &[
-            "request",
-            "open",
-            "--room",
-            room,
-            "--as",
-            "chief",
-            "--json",
-            "--class",
-            "land",
-            "--record",
-            "change",
-            "--ask",
-            "Land?",
-            "--option",
-            "a: Yes",
-            "--option",
-            "b: No",
-            "--recommend",
-            "a",
-        ],
-    );
-
-    in_room(
-        &root,
-        &cwd,
-        &[
-            "mail", "send", "extra", "--room", room, "--as", "chief", "--id", "one", "--body",
-            "hello",
-        ],
-    );
-    let who: serde_json::Value = serde_json::from_str(&in_room(
-        &root,
-        &cwd,
-        &["mail", "who", "--room", room, "--as", "chief", "--json"],
-    ))
-    .unwrap();
-    #[cfg(unix)]
-    {
-        let terminal_json = |args: &[&str]| {
-            let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
-            command.args(args).current_dir(&cwd);
-            let output = support::on_terminal(command);
-            assert!(output.status.success(), "{}", output.stderr);
-            serde_json::from_str::<serde_json::Value>(&output.stdout).unwrap()
-        };
-        let status = terminal_json(&["status", "--room", room, "--json"]);
-        let log = terminal_json(&["mail", "log", "--room", room, "--json"]);
-        let requests = terminal_json(&["request", "list", "--room", room, "--json"]);
-        let watches: serde_json::Value = serde_json::from_str(&in_room(
-            &root,
-            &cwd,
-            &["watch", "list", "--room", room, "--as", "chief", "--json"],
-        ))
-        .unwrap();
-        assert_eq!(
-            status["requests"]["admiral"],
-            requests.as_array().unwrap().len()
-        );
-        assert_eq!(
-            status["watches_on"],
-            watches["watches"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|watch| watch["state"] == "on")
-                .count()
-        );
-        assert_eq!(status["reader"]["active"], watches["reader"]["active"]);
-        assert_eq!(status["recent"], log["messages"]);
-        assert_eq!(status["roster"]["seats"].as_array().unwrap().len(), 2);
-        assert_eq!(status["roster"]["not_on_roster"][0]["name"], "extra");
-        assert!(status["roster"]["seats"][1]["live"].is_null());
-    }
-    let before = store.read().unwrap().seats().mailboxes().unwrap();
-    let shown = in_room_env(&root, &cwd, &session, &["roster", "show", "--json"]);
-    assert!(
-        shown.status.success(),
-        "{}",
-        String::from_utf8_lossy(&shown.stderr)
-    );
-    let value: serde_json::Value = serde_json::from_slice(&shown.stdout).unwrap();
-    assert_eq!(value["applied_by"], "chief");
-    assert_eq!(value["seats"][0]["model"], "opus");
-    assert!(value["seats"][1]["live"].is_null());
-    assert_eq!(value["not_on_roster"][0]["name"], "extra");
-    // The admiral's seat heads `mail who` and is the tree's root, never "not on the roster".
-    assert_eq!(who["seats"][0]["name"], "admiral");
-    assert_eq!(value["not_on_roster"].as_array().unwrap().len(), 1);
-    assert_eq!(value["seats"][0]["live"], who["seats"][1]);
-    assert_eq!(value["not_on_roster"][0], who["seats"][2]);
-    let after = store.read().unwrap().seats().mailboxes().unwrap();
-    assert_eq!(
-        before.iter().map(|seat| seat.seen).collect::<Vec<_>>(),
-        after.iter().map(|seat| seat.seen).collect::<Vec<_>>()
-    );
-    let human = in_room(&root, &cwd, &["roster", "show", room]);
-    goldens
-        .check(
-            "output/roster-show.txt",
-            &redact_short_times(&redact_timestamps(&human)),
-        )
-        .unwrap();
-    goldens
-        .check(
-            "output/roster-show.json",
-            &redact_timestamps(std::str::from_utf8(&shown.stdout).unwrap()),
-        )
-        .unwrap();
-    let missing = run(&["roster", "show"], b"");
-    assert!(!missing.status.success());
-    assert!(String::from_utf8_lossy(&missing.stderr).contains("room_required"));
-    #[cfg(unix)]
-    {
-        let list = ["roster", "show", room];
-        // No seat of the golden room has a workspace, so the empty column goes without a notice
-        // and the rest fits 80 columns.
-        let output = on_columns(&root, &cwd, 80, &list);
-        assert!(left_out(&output.stderr).is_empty(), "{}", output.stderr);
-        assert_eq!(
-            headers(&output.stdout, "SEAT"),
-            [
-                "SEAT", "RANK", "MODEL", "EFFORT", "RECORD", "PRESENCE", "UNREAD"
-            ]
-        );
-        let output = on_columns(&root, &cwd, 60, &list);
-        assert_eq!(left_out(&output.stderr), ["RECORD"]);
-        assert_every_column(
-            &root,
-            &cwd,
-            &list,
-            &[
-                "SEAT",
-                "RANK",
-                "WORKSPACE",
-                "MODEL",
-                "EFFORT",
-                "RECORD",
-                "PRESENCE",
-                "UNREAD",
-            ],
-        );
-        roster_show_drops_optional_columns_in_order(&root, &cwd);
-    }
-}
-
-/// A room where every optional column of `roster show` has a value.
-#[cfg(unix)]
-fn roster_show_drops_optional_columns_in_order(root: &TempRoot, cwd: &std::path::Path) {
-    let room = "full-room";
-    in_room(root, cwd, &["mail", "join", "chief", "--room", room]);
-    let roster = br#"{"version":2,"routes":[],"seats":[
-        {"name":"chief","role":"chief","host":"headless"},
-        {"name":"captain","role":"captain","host":"headless","reports_to":"chief",
-         "workspace":"orbit","model":"opus","effort":"high",
-         "record":"reviewed-change-record"}]}"#;
-    let mut child = root
-        .command(env!("CARGO_BIN_EXE_formation"))
-        .args(["roster", "apply", "--room", room])
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(roster).unwrap();
-    assert!(child.wait_with_output().unwrap().status.success());
-    let show = ["roster", "show", room];
-    for (columns, gone) in [
-        (100, &[][..]),
-        (80, &["RECORD"][..]),
-        (65, &["EFFORT", "RECORD"][..]),
-        (55, &["MODEL", "EFFORT", "RECORD"][..]),
-        (45, &["WORKSPACE", "MODEL", "EFFORT", "RECORD"][..]),
-    ] {
-        let output = on_columns(root, cwd, columns, &show);
-        assert_eq!(left_out(&output.stderr), gone, "at {columns}");
-        assert!(!output.stdout.contains('…'), "{}", output.stdout);
-        for whole in ["└─ captain", "not joined"] {
-            assert!(output.stdout.contains(whole), "{}", output.stdout);
-        }
-    }
-    let json = in_room(root, cwd, &["roster", "show", room, "--json"]);
-    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
-    let captain = json["seats"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|seat| seat["name"] == "captain")
-        .unwrap();
-    for (field, value) in [
-        ("workspace", "orbit"),
-        ("model", "opus"),
-        ("effort", "high"),
-        ("record", "reviewed-change-record"),
-    ] {
-        assert_eq!(captain[field], value);
-    }
-}
-
-#[test]
-fn roster_close_and_list_preserve_the_first_close_and_mail() {
-    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
-    let root = TempRoot::new("FORMATION").unwrap();
-    let cwd = &root.home();
-    let rooms = cwd.join(".formation/rooms");
-    let session = [("CLAUDE_CODE_SESSION_ID", "chief-session")];
-    let joined = in_room_env(
-        &root,
-        cwd,
-        &session,
-        &["mail", "join", "chief", "--room", "earlier"],
-    );
-    assert!(joined.status.success(), "{joined:?}");
-    in_room(&root, cwd, &["mail", "join", "solo", "--room", "later"]);
-    let no_roster = in_room(&root, cwd, &["roster", "show", "later"]);
-    let lines: Vec<_> = no_roster.lines().collect();
-    assert_eq!(lines.len(), 3, "{no_roster}");
-    assert_eq!(
-        lines[1].split_whitespace().collect::<Vec<_>>(),
-        ["SEAT", "PRESENCE", "UNREAD"]
-    );
-    assert!(lines[2].starts_with("solo"), "{no_roster}");
-    let applied = apply_roster(&root, "earlier");
-    assert!(applied.status.success(), "{applied:?}");
-    let store = formation_store::Store::open(&rooms.join("earlier")).unwrap();
-    let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    store
-        .write(|tx| {
-            tx.roster().stamp(now - 600, Some("chief"))?;
-            tx.seats().touch("chief", now)?;
-            Ok(())
-        })
-        .unwrap();
-
-    let close = in_room_env(&root, cwd, &session, &["roster", "close"]);
-    assert!(close.status.success(), "{close:?}");
-    let close_text = String::from_utf8(close.stdout).unwrap();
-    goldens
-        .check("output/roster-close.txt", &redact_timestamps(&close_text))
-        .unwrap();
-    let after_close = room_files(&rooms.join("earlier"));
-    let repeat = in_room(&root, cwd, &["roster", "close", "--room", "earlier"]);
-    assert_eq!(repeat, close_text);
-    assert_eq!(after_close, room_files(&rooms.join("earlier")));
-    let close_json = in_room(
-        &root,
-        cwd,
-        &["roster", "close", "--room", "earlier", "--json"],
-    );
-    goldens
-        .check("output/roster-close.json", &redact_timestamps(&close_json))
-        .unwrap();
-    let closed: serde_json::Value = serde_json::from_str(&close_json).unwrap();
-    assert_eq!(closed["closed_by"], "chief");
-
-    let show = in_room(&root, cwd, &["roster", "show", "earlier"]);
-    assert!(
-        show.starts_with("room earlier, closed ") && show.contains(" by chief, roster applied "),
-        "{show}"
-    );
-    assert!(
-        show.contains("not joined") && show.contains("seen "),
-        "{show}"
-    );
-    let show = in_room(&root, cwd, &["roster", "show", "earlier", "--json"]);
-    let show: serde_json::Value = serde_json::from_str(&show).unwrap();
-    assert_eq!(show["status"], "closed");
-    assert_eq!(show["closed_at"], closed["closed_at"]);
-    let chief = show["seats"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|seat| seat["name"] == "chief")
-        .unwrap();
-    assert_eq!(chief["live"]["held"], false);
-    assert!(chief["live"]["seen"].is_string());
-
-    let refused = apply_roster(&root, "earlier");
-    assert!(!refused.status.success());
-    let error: serde_json::Value = serde_json::from_slice(&refused.stderr).unwrap();
-    assert_eq!(error["code"], "room_closed");
-    in_room(&root, cwd, &["mail", "join", "late", "--room", "earlier"]);
-    in_room(
-        &root,
-        cwd,
-        &[
-            "mail",
-            "send",
-            "late",
-            "--room",
-            "earlier",
-            "--as",
-            "chief",
-            "--id",
-            "one",
-            "--body",
-            "mail after close",
-        ],
-    );
-    let inbox = in_room(
-        &root,
-        cwd,
-        &["mail", "inbox", "--room", "earlier", "--as", "late"],
-    );
-    assert!(inbox.contains("mail after close"));
-    let latest = now + 60;
-    store.write(|tx| tx.seats().touch("late", latest)).unwrap();
-
-    let before = room_files(&cwd.join(".formation"));
-    let list = in_room(&root, cwd, &["roster", "list", "--json"]);
-    goldens
-        .check("output/roster-list.json", &redact_timestamps(&list))
-        .unwrap();
-    let list: Vec<serde_json::Value> = serde_json::from_str(&list).unwrap();
-    assert_eq!(list.len(), 2);
-    assert_eq!(list[0]["room"], "later");
-    assert_eq!(list[1]["room"], "earlier");
-    assert_eq!(list[1]["closed_at"], closed["closed_at"]);
-    assert_eq!(list[1]["closed_by"], "chief");
-    assert_eq!(
-        list[0]["seats"],
-        serde_json::json!({"held":0,"planned":null,"joined":1})
-    );
-    assert_eq!(
-        list[1]["seats"],
-        serde_json::json!({"held":1,"planned":2,"joined":2})
-    );
-    assert_eq!(
-        list[1]["last_seen"],
-        formation_store::contract::rfc3339(latest).unwrap(),
-    );
-    for (index, status) in ["active", "closed"].into_iter().enumerate() {
-        let filtered = in_room(
-            &root,
-            cwd,
-            &["roster", "list", "--status", status, "--json"],
-        );
-        let filtered: Vec<serde_json::Value> = serde_json::from_str(&filtered).unwrap();
-        assert_eq!(filtered, list[index..=index]);
-    }
-    assert_eq!(before, room_files(&cwd.join(".formation")));
-}
-
-#[test]
-fn roster_list_fits_the_terminal_with_historical_dates() {
-    use formation_store::Store;
-    use formation_store::contract::{AuditEvent, AuditStatus};
-
-    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
-    let root = TempRoot::new("FORMATION").unwrap();
-    let cwd = &root.home();
-    let rooms = cwd.join(".formation/rooms");
-    // Fixed dates in 2000 keep the table widths stable across midnight UTC.
-    let opened = time::OffsetDateTime::from_unix_timestamp(946_684_800).unwrap();
-    let stamp = opened.unix_timestamp();
-
-    in_room(&root, cwd, &["mail", "join", "chief", "--room", "earlier"]);
-    let applied = apply_roster(&root, "earlier");
-    assert!(applied.status.success(), "{applied:?}");
-    let earlier = Store::open(&rooms.join("earlier")).unwrap();
-    earlier
-        .write(|tx| {
-            tx.roster().stamp(stamp, Some("chief"))?;
-            tx.close_room(stamp + 60, "chief")?;
-            tx.seats().touch("chief", stamp + 120)?;
-            Ok(())
-        })
-        .unwrap();
-    let later = Store::create(&rooms.join("later")).unwrap();
-    later
-        .write(|tx| {
-            tx.seats().bind("solo", None)?;
-            tx.audit().append(&AuditEvent {
-                at: opened + time::Duration::minutes(3),
-                actor: None,
-                caller: None,
-                terminal: false,
-                command: "mail join".into(),
-                inputs: None,
-                status: AuditStatus::Success,
-                target: None,
-                error_code: None,
-                duration_ms: 0,
-            })?;
-            Ok(())
-        })
-        .unwrap();
-
-    let before = room_files(&cwd.join(".formation"));
-    #[cfg(unix)]
-    for columns in [120, 200] {
-        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
-        command
-            .current_dir(cwd)
-            .args(["roster", "list"])
-            .env("NO_COLOR", "1")
-            .env_remove("COLUMNS");
-        let output = support::on_terminal_sized(command, columns);
-        assert!(output.status.success(), "{}", output.stderr);
-        assert_table_width(&output.stdout, columns as usize, 3);
-    }
-    #[cfg(unix)]
-    {
-        let list = ["roster", "list"];
-        for (columns, gone) in [
-            (89, &["CLOSED BY"][..]),
-            (79, &["CLOSED BY", "WORKSPACES"][..]),
-        ] {
-            let output = on_columns(&root, cwd, columns, &list);
-            assert!(output.status.success(), "{}", output.stderr);
-            assert_table_width(&output.stdout, usize::from(columns), 3);
-            assert_eq!(left_out(&output.stderr), gone, "at {columns}");
-            assert!(!output.stdout.contains('…'), "{}", output.stdout);
-            for whole in ["earlier", "closed", "0/2 held", "1 joined (no roster)"] {
-                assert!(output.stdout.contains(whole), "{}", output.stdout);
-            }
-        }
-        assert_every_column(
-            &root,
-            cwd,
-            &list,
-            &[
-                "ROOM",
-                "STATUS",
-                "OPENED",
-                "CLOSED",
-                "CLOSED BY",
-                "SEATS",
-                "WORKSPACES",
-                "LAST SEEN",
-            ],
-        );
-    }
-    let list = in_room(&root, cwd, &["roster", "list"]);
-    goldens.check("output/roster-list.txt", &list).unwrap();
-    assert_eq!(before, room_files(&cwd.join(".formation")));
-    let show = in_room(&root, cwd, &["roster", "show", "earlier"]);
-    goldens
-        .check("output/roster-show-closed.txt", &show)
-        .unwrap();
-}
-
-#[test]
-fn roster_list_leaves_empty_and_unreadable_rooms_alone() {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-
-    let root = TempRoot::new("FORMATION").unwrap();
-    let cwd = &root.home();
-    let home = cwd.join(".formation");
-    let empty = in_room_env(&root, cwd, &[], &["roster", "list", "--json"]);
-    assert!(empty.status.success(), "{empty:?}");
-    assert_eq!(empty.stdout, b"[]\n");
-    assert!(!home.exists());
-    let external = cwd.join("outside");
-    let external = external.to_str().unwrap();
-    let session = [("CLAUDE_CODE_SESSION_ID", "external-session")];
-    let joined = in_room_env(
-        &root,
-        cwd,
-        &session,
-        &["mail", "join", "chief", "--room", external],
-    );
-    assert!(joined.status.success(), "{joined:?}");
-    // A room with no roster has no opening chief, so the admiral closes it from a terminal.
-    let mut close = root.command(env!("CARGO_BIN_EXE_formation"));
-    close
-        .args(["roster", "close", "--room", external])
-        .current_dir(cwd);
-    let closed = support::on_terminal(close);
-    assert!(closed.status.success(), "{}", closed.stderr);
-    let shown = in_room(&root, cwd, &["roster", "show", external]);
-    assert!(shown.contains("closed"));
-    let shown = in_room(&root, cwd, &["roster", "show", external, "--json"]);
-    let shown: serde_json::Value = serde_json::from_str(&shown).unwrap();
-    assert!(!shown["roster_applied"].as_bool().unwrap());
-    in_room(&root, cwd, &["mail", "join", "chief", "--room", "healthy"]);
-    let unjoined = in_room_env(&root, cwd, &[], &["roster", "close", "--room", "healthy"]);
-    assert!(!unjoined.status.success(), "{unjoined:?}");
-    assert!(String::from_utf8_lossy(&unjoined.stderr).contains("seat_required"));
-    in_room(
-        &root,
-        cwd,
-        &["mail", "join", "chief", "--room", "missing-wal"],
-    );
-    std::fs::remove_file(home.join("rooms/missing-wal/inbox.sqlite3-wal")).unwrap();
-    let broken = home.join("rooms/broken");
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&broken)
-        .unwrap();
-    let db = broken.join("inbox.sqlite3");
-    std::fs::write(&db, b"not a room database").unwrap();
-    std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o600)).unwrap();
-
-    let before = room_files(&home);
-    let output = in_room_env(&root, cwd, &[], &["roster", "list", "--json"]);
-    assert!(output.status.success(), "{output:?}");
-    let list: Vec<serde_json::Value> = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[0]["room"], "healthy");
-    assert_eq!(list[0]["status"], "active");
-    let diagnostics = String::from_utf8(output.stderr).unwrap();
-    let lines: Vec<_> = diagnostics.lines().collect();
-    assert_eq!(lines.len(), 2);
-    assert!(lines[0].contains("room broken:"));
-    assert!(lines[1].contains("room missing-wal:"));
-    assert_eq!(before, room_files(&home));
-}
-
-fn apply_roster(root: &TempRoot, room: &str) -> Output {
-    let mut child = root
-        .command(env!("CARGO_BIN_EXE_formation"))
-        .args(["roster", "apply", "--room", room])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(
-            br#"{"version":2,"routes":[],"seats":[
-        {"name":"chief","role":"chief","host":"headless"},
-        {"name":"captain","role":"captain","host":"headless","workspace":"app"}]}"#,
-        )
-        .unwrap();
-    child.wait_with_output().unwrap()
-}
-
 fn room_files(root: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
     let mut files = std::collections::BTreeMap::new();
     for entry in std::fs::read_dir(root).unwrap() {
@@ -2311,17 +2152,17 @@ fn room_files(root: &std::path::Path) -> std::collections::BTreeMap<std::path::P
 fn mail_log_and_show_output() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().to_str().unwrap();
+    let room = open_trial(&root);
     let cwd = std::fs::canonicalize(root.home()).unwrap();
     for seat in ["alpha", "beta", "gamma"] {
-        in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
+        in_room(&root, &cwd, &["mail", "join", seat, "--group", room]);
     }
     for (sender, recipient, id, body, reply) in [
         ("alpha", "beta", "one", "first\nsecond", &[][..]),
         ("beta", "gamma", "two", "other", &["--re", "1"][..]),
     ] {
         let mut args = vec![
-            "mail", "send", recipient, "--as", sender, "--room", room, "--id", id, "--body", body,
+            "mail", "send", recipient, "--as", sender, "--group", room, "--id", id, "--body", body,
         ];
         args.extend_from_slice(reply);
         in_room(&root, &cwd, &args);
@@ -2329,12 +2170,12 @@ fn mail_log_and_show_output() {
     for (name, args, env) in [
         (
             "output/mail-log.txt",
-            vec!["mail", "log", "--as", "admiral", "--room", room],
+            vec!["mail", "log", "--as", "general", "--group", room],
             &HUMAN[..],
         ),
         (
             "output/mail-log.json",
-            vec!["mail", "log", "--as", "admiral", "--room", room, "--json"],
+            vec!["mail", "log", "--as", "general", "--group", room, "--json"],
             &[][..],
         ),
         (
@@ -2343,8 +2184,8 @@ fn mail_log_and_show_output() {
                 "mail",
                 "log",
                 "--as",
-                "admiral",
-                "--room",
+                "general",
+                "--group",
                 room,
                 "--threads",
             ],
@@ -2356,8 +2197,8 @@ fn mail_log_and_show_output() {
                 "mail",
                 "log",
                 "--as",
-                "admiral",
-                "--room",
+                "general",
+                "--group",
                 room,
                 "--threads",
                 "--json",
@@ -2366,13 +2207,13 @@ fn mail_log_and_show_output() {
         ),
         (
             "output/mail-show.txt",
-            vec!["mail", "show", "1", "--as", "beta", "--room", room],
+            vec!["mail", "show", "1", "--as", "beta", "--group", room],
             &HUMAN[..],
         ),
         (
             "output/mail-show.json",
             vec![
-                "mail", "show", "2", "--as", "beta", "--room", room, "--json",
+                "mail", "show", "2", "--as", "beta", "--group", room, "--json",
             ],
             &[][..],
         ),
@@ -2397,8 +2238,8 @@ fn mail_log_and_show_output() {
         "mail",
         "log",
         "--as",
-        "admiral",
-        "--room",
+        "general",
+        "--group",
         room,
         "--threads",
     ]);
@@ -2411,14 +2252,14 @@ fn mail_log_and_show_output() {
         .to_owned();
     let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
     cmd.current_dir(&cwd).args([
-        "mail", "show", &receipt, "--as", "admiral", "--room", room, "--json",
+        "mail", "show", &receipt, "--as", "general", "--group", room, "--json",
     ]);
     let shown = support::on_terminal(cmd);
     assert!(shown.status.success(), "{}", shown.stderr);
     let shown: serde_json::Value = serde_json::from_str(&shown.stdout).unwrap();
     assert_eq!(shown["message"]["receipt"].to_string(), receipt);
     let read = |seat: &str, extra: &[&str]| {
-        let mut args = vec!["mail", "log", "--as", seat, "--room", room, "--json"];
+        let mut args = vec!["mail", "log", "--as", seat, "--group", room, "--json"];
         args.extend_from_slice(extra);
         let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
         cmd.current_dir(&cwd).args(&args);
@@ -2426,12 +2267,21 @@ fn mail_log_and_show_output() {
         assert!(result.status.success(), "{:?}", result.stderr);
         serde_json::from_str::<serde_json::Value>(&result.stdout).unwrap()
     };
-    let store = formation_store::Store::open(root.path()).unwrap();
-    let before_presence = store.read().unwrap().seats().presence().unwrap();
-    let before_messages = read("admiral", &[]);
+    let store = formation_store::HomeStore::open(&root.home().join(".formation")).unwrap();
+    let trial = formation_store::GroupId::try_new(room).unwrap();
+    let presence = || {
+        let snapshot = store.read().unwrap();
+        let mailboxes = snapshot.group(&trial).unwrap().seats().mailboxes().unwrap();
+        mailboxes
+            .into_iter()
+            .map(|seat| (seat.name, seat.seen))
+            .collect::<Vec<_>>()
+    };
+    let before_presence = presence();
+    let before_messages = read("general", &[]);
 
     assert_eq!(
-        read("admiral", &[])["messages"].as_array().unwrap().len(),
+        read("general", &[])["messages"].as_array().unwrap().len(),
         2
     );
     assert_eq!(
@@ -2442,18 +2292,18 @@ fn mail_log_and_show_output() {
         0
     );
     assert_eq!(
-        read("admiral", &["--with", "gamma"])["messages"]
+        read("general", &["--with", "gamma"])["messages"]
             .as_array()
             .unwrap()
             .len(),
         1
     );
     assert_eq!(
-        read("admiral", &["--limit", "1"])["messages"][0]["id"],
+        read("general", &["--limit", "1"])["messages"][0]["id"],
         "two"
     );
     assert_eq!(
-        read("admiral", &["--since", "2100-01-01T00:00:00Z"])["messages"]
+        read("general", &["--since", "2100-01-01T00:00:00Z"])["messages"]
             .as_array()
             .unwrap()
             .len(),
@@ -2463,7 +2313,7 @@ fn mail_log_and_show_output() {
         &root,
         &cwd,
         &[],
-        &["mail", "show", "2", "--as", "alpha", "--room", room],
+        &["mail", "show", "2", "--as", "alpha", "--group", room],
     );
     assert!(!denied.status.success());
     assert!(String::from_utf8_lossy(&denied.stderr).contains("mail_forbidden"));
@@ -2471,16 +2321,13 @@ fn mail_log_and_show_output() {
         &root,
         &cwd,
         &[],
-        &["mail", "show", "999", "--as", "alpha", "--room", room],
+        &["mail", "show", "999", "--as", "alpha", "--group", room],
     );
     assert!(String::from_utf8_lossy(&missing.stderr).contains("unknown_receipt"));
-    assert_eq!(
-        before_presence,
-        store.read().unwrap().seats().presence().unwrap()
-    );
-    assert_eq!(before_messages, read("admiral", &[]));
+    assert_eq!(before_presence, presence());
+    assert_eq!(before_messages, read("general", &[]));
     store
-        .write(|tx| {
+        .write_group(&trial, |tx| {
             let receipt = tx
                 .messages()
                 .insert("beta", "gamma", "watch", "probe\nfull", 100)?;
@@ -2493,10 +2340,10 @@ fn mail_log_and_show_output() {
         })
         .unwrap();
     assert_eq!(
-        read("admiral", &[])["messages"].as_array().unwrap().len(),
+        read("general", &[])["messages"].as_array().unwrap().len(),
         50
     );
-    let watches = read("admiral", &["--seat", "gamma", "--limit", "100"]);
+    let watches = read("general", &["--seat", "gamma", "--limit", "100"]);
     assert!(
         watches["messages"]
             .as_array()
@@ -2504,7 +2351,7 @@ fn mail_log_and_show_output() {
             .iter()
             .any(|message| message["watch_name"] == "probe-watch")
     );
-    let no_watch = read("admiral", &["--no-watch", "--limit", "100"]);
+    let no_watch = read("general", &["--no-watch", "--limit", "100"]);
     assert!(
         no_watch["messages"]
             .as_array()
@@ -2514,7 +2361,7 @@ fn mail_log_and_show_output() {
     );
     let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
     cmd.current_dir(&cwd)
-        .args(["mail", "log", "--room", room, "--full", "--limit", "100"]);
+        .args(["mail", "log", "--group", room, "--full", "--limit", "100"]);
     // Each line of a body keeps its indent under the header line.
     assert!(
         support::on_terminal(cmd)
@@ -2524,7 +2371,7 @@ fn mail_log_and_show_output() {
     // A watch's mail names the watch as its sender.
     let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
     cmd.current_dir(&cwd).args([
-        "mail", "log", "--room", room, "--seat", "gamma", "--limit", "100",
+        "mail", "log", "--group", room, "--seat", "gamma", "--limit", "100",
     ]);
     let text = support::on_terminal(cmd).stdout;
     let row = text.lines().find(|row| row.ends_with("probe")).unwrap();
@@ -2535,10 +2382,10 @@ fn mail_log_and_show_output() {
 #[test]
 fn mail_log_leaves_out_empty_and_optional_columns() {
     let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().to_str().unwrap();
+    let room = open_trial(&root);
     let cwd = std::fs::canonicalize(root.home()).unwrap();
     for seat in ["formation-capt", "formation-chief"] {
-        in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
+        in_room(&root, &cwd, &["mail", "join", seat, "--group", room]);
     }
     let send = |sender: &str, recipient: &str, id: &str, extra: &[&str]| {
         let mut args = vec![
@@ -2547,7 +2394,7 @@ fn mail_log_leaves_out_empty_and_optional_columns() {
             recipient,
             "--as",
             sender,
-            "--room",
+            "--group",
             room,
             "--id",
             id,
@@ -2558,14 +2405,14 @@ fn mail_log_leaves_out_empty_and_optional_columns() {
         in_room(&root, &cwd, &args);
     };
     send("formation-chief", "formation-capt", "ask", &[]);
-    let log = ["mail", "log", "--as", "formation-chief", "--room", room];
+    let log = ["mail", "log", "--as", "formation-chief", "--group", room];
     let threads = [
         "mail",
         "log",
         "--threads",
         "--as",
         "formation-chief",
-        "--room",
+        "--group",
         room,
     ];
     let flat_columns = ["RECEIPT", "TIME", "FROM", "TO", "STATE", "RE", "FIRST LINE"];
@@ -2623,7 +2470,7 @@ fn mail_log_leaves_out_empty_and_optional_columns() {
         "2",
         "--as",
         "formation-chief",
-        "--room",
+        "--group",
         room,
     ];
     let output = on_columns(&root, &cwd, 80, &show);
@@ -2638,10 +2485,10 @@ fn mail_log_leaves_out_empty_and_optional_columns() {
 #[test]
 fn mail_log_threads_keep_links_through_filtered_envelopes() {
     let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().to_str().unwrap();
+    let room = open_trial(&root);
     let cwd = std::fs::canonicalize(root.home()).unwrap();
     for seat in ["alpha", "beta", "gamma"] {
-        in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
+        in_room(&root, &cwd, &["mail", "join", seat, "--group", room]);
     }
     // Receipt 2 involves neither alpha nor the `--seat alpha` view, but it links 1 to 3.
     for (sender, recipient, id, body, reply) in [
@@ -2650,7 +2497,7 @@ fn mail_log_threads_keep_links_through_filtered_envelopes() {
         ("gamma", "alpha", "three", "last", Some("2")),
     ] {
         let mut args = vec![
-            "mail", "send", recipient, "--as", sender, "--room", room, "--id", id, "--body", body,
+            "mail", "send", recipient, "--as", sender, "--group", room, "--id", id, "--body", body,
         ];
         if let Some(reply) = reply {
             args.extend(["--re", reply]);
@@ -2663,7 +2510,7 @@ fn mail_log_threads_keep_links_through_filtered_envelopes() {
             "log",
             "--as",
             seat,
-            "--room",
+            "--group",
             room,
             "--threads",
             "--json",
@@ -2687,7 +2534,7 @@ fn mail_log_threads_keep_links_through_filtered_envelopes() {
 
     // Filtering by seat keeps receipts 1 and 3 in one thread: the omitted link still joins them.
     for shown in [
-        threads("admiral", &["--seat", "alpha"]),
+        threads("general", &["--seat", "alpha"]),
         // The caller's visibility omits receipt 2 the same way.
         threads("alpha", &[]),
     ] {
@@ -2712,7 +2559,7 @@ fn mail_log_threads_keep_links_through_filtered_envelopes() {
         .args([
             "mail",
             "log",
-            "--room",
+            "--group",
             room,
             "--threads",
             "--seat",
@@ -2731,7 +2578,7 @@ fn mail_log_threads_keep_links_through_filtered_envelopes() {
         &root,
         &cwd,
         &[
-            "mail", "show", "1", "--as", "alpha", "--room", room, "--json",
+            "mail", "show", "1", "--as", "alpha", "--group", room, "--json",
         ],
     );
     let shown: serde_json::Value = serde_json::from_str(&shown).unwrap();
@@ -2747,9 +2594,35 @@ fn mail_log_threads_keep_links_through_filtered_envelopes() {
     );
 }
 
-/// Each `HH:MM` in `text` replaced with `00:00`, which keeps a short time's width.
+/// Every short time in `text` replaced with `00:00`: `HH:MM` for today,
+/// `MM-DD HH:MM` for another day of its year, and `YYYY-MM-DD` for another
+/// year. The date forms only replace a short stamp: `MM-DD HH:MM` anywhere,
+/// and `YYYY-MM-DD` after ` at ` or on an `opened`/`updated` line, so a
+/// literal such as `chief chat 2026-12-07` stays. `HH:MM` keeps its width;
+/// the date forms collapse to `00:00` so the golden is stable across UTC
+/// midnight and New Year.
 fn redact_short_times(text: &str) -> String {
     let bytes = text.as_bytes();
+    let is_mmdd_hhmm = |at: usize| {
+        bytes.get(at..at + 11).is_some_and(|window| {
+            window[..2].iter().all(u8::is_ascii_digit)
+                && window[2] == b'-'
+                && window[3..5].iter().all(u8::is_ascii_digit)
+                && window[5] == b' '
+                && window[6..8].iter().all(u8::is_ascii_digit)
+                && window[8] == b':'
+                && window[9..].iter().all(u8::is_ascii_digit)
+        })
+    };
+    let is_ymd = |at: usize| {
+        bytes.get(at..at + 10).is_some_and(|window| {
+            window[..4].iter().all(u8::is_ascii_digit)
+                && window[4] == b'-'
+                && window[5..7].iter().all(u8::is_ascii_digit)
+                && window[7] == b'-'
+                && window[8..].iter().all(u8::is_ascii_digit)
+        })
+    };
     let is_time = |at: usize| {
         bytes.get(at..at + 5).is_some_and(|window| {
             window[..2].iter().all(u8::is_ascii_digit)
@@ -2757,10 +2630,28 @@ fn redact_short_times(text: &str) -> String {
                 && window[3..].iter().all(u8::is_ascii_digit)
         })
     };
+    let is_short_ymd = |at: usize| {
+        if !is_ymd(at) {
+            return false;
+        }
+        // `settled ... at YYYY-MM-DD` and `entered ... at YYYY-MM-DD`: the
+        // leading space keeps `chat YYYY-MM-DD` out.
+        if text[..at].ends_with(" at ") {
+            return true;
+        }
+        let line_start = text[..at].rfind('\n').map_or(0, |index| index + 1);
+        text[line_start..].starts_with("opened") || text[line_start..].starts_with("updated")
+    };
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     while let Some(character) = text[at..].chars().next() {
-        if is_time(at) {
+        if is_mmdd_hhmm(at) {
+            out.push_str("00:00");
+            at += 11;
+        } else if is_short_ymd(at) {
+            out.push_str("00:00");
+            at += 10;
+        } else if is_time(at) {
             out.push_str("00:00");
             at += 5;
         } else {
@@ -2771,15 +2662,61 @@ fn redact_short_times(text: &str) -> String {
     out
 }
 
+/// Short stamps stay `00:00` when settlement precedes the text view across
+/// UTC midnight (same year) or New Year: one table-driven guard for the
+/// three shapes `short_time` prints, which the `request_output` boundary
+/// cannot prove without controlling the clock (STD-04 §R23).
+#[test]
+fn short_time_redaction_survives_utc_rollover() {
+    for (before, after) in [
+        // Same-year rollover: `MM-DD HH:MM` for another day of its year.
+        (
+            "opened    12-16 23:59, updated 12-16 23:59",
+            "opened    00:00, updated 00:00",
+        ),
+        (
+            "overturned a, by app-captain at 12-16 23:59 (grant catalog)",
+            "overturned a, by app-captain at 00:00 (grant catalog)",
+        ),
+        (
+            "settled   a, by app-captain at 12-16 00:00 (grant catalog)",
+            "settled   a, by app-captain at 00:00 (grant catalog)",
+        ),
+        // Year-end rollover: `YYYY-MM-DD` for another year.
+        (
+            "opened    2026-12-31, updated 2026-12-31",
+            "opened    00:00, updated 00:00",
+        ),
+        (
+            "overturned a, by app-captain at 2026-12-31 (grant catalog)",
+            "overturned a, by app-captain at 00:00 (grant catalog)",
+        ),
+        (
+            "settled   a, by app-captain at 2025-12-31 (grant catalog)",
+            "settled   a, by app-captain at 00:00 (grant catalog)",
+        ),
+        // Today stays `HH:MM`, collapsed to the same placeholder.
+        (
+            "opened    23:59, updated 00:01",
+            "opened    00:00, updated 00:00",
+        ),
+    ] {
+        assert_eq!(redact_short_times(before), after, "{before}");
+    }
+    // A literal date outside a short stamp is not a clock effect and stays.
+    let literal = "source       chief chat 2026-12-07";
+    assert_eq!(redact_short_times(literal), literal, "{literal}");
+}
+
 #[cfg(unix)]
 #[test]
 fn mail_log_rows_fit_the_width() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().to_str().unwrap();
+    let room = open_trial(&root);
     let cwd = std::fs::canonicalize(root.home()).unwrap();
     for seat in ["chief", "worker"] {
-        in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
+        in_room(&root, &cwd, &["mail", "join", seat, "--group", room]);
     }
     let long =
         "Each envelope stays on one line, and its first line is cut at the width. ".repeat(4);
@@ -2795,13 +2732,13 @@ fn mail_log_rows_fit_the_width() {
         ),
     ] {
         let mut args = vec![
-            "mail", "send", recipient, "--as", sender, "--room", room, "--id", id, "--body", body,
+            "mail", "send", recipient, "--as", sender, "--group", room, "--id", id, "--body", body,
         ];
         args.extend_from_slice(reply);
         in_room(&root, &cwd, &args);
     }
     // Chief sent one envelope and received the other, and reads both through a pipe too.
-    let log = ["mail", "log", "--as", "chief", "--room", room];
+    let log = ["mail", "log", "--as", "chief", "--group", room];
     let on_terminal = |columns: u16, extra: &[&str]| {
         let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
         cmd.current_dir(&cwd).args(log).args(extra);
@@ -2892,13 +2829,13 @@ fn mail_log_rows_fit_the_width() {
 #[test]
 fn mail_log_threads_piped_output_is_json() {
     let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().to_str().unwrap();
+    let room = open_trial(&root);
     let cwd = std::fs::canonicalize(root.home()).unwrap();
     for seat in ["chief", "captain"] {
-        in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
+        in_room(&root, &cwd, &["mail", "join", seat, "--group", room]);
     }
-    let args = ["mail", "log", "--as", "chief", "--room", room, "--threads"];
-    let notice = b"No matching mail threads in this room.\n";
+    let args = ["mail", "log", "--as", "chief", "--group", room, "--threads"];
+    let notice = b"No matching mail threads in this group.\n";
     for (env, extra, expected) in [
         (&[][..], &[][..], &b""[..]),
         (&HUMAN[..], &[][..], &b""[..]),
@@ -2921,13 +2858,13 @@ fn mail_log_threads_piped_output_is_json() {
             &root,
             &cwd,
             &[
-                "mail", "send", "captain", "--id", id, "--body", id, "--room", room, "--as",
+                "mail", "send", "captain", "--id", id, "--body", id, "--group", room, "--as",
                 "chief",
             ],
         );
     }
     for (limit, threads, truncated) in [(&[][..], 2, false), (&["--limit", "1"][..], 1, true)] {
-        let mut args = vec!["mail", "log", "--as", "chief", "--room", room, "--threads"];
+        let mut args = vec!["mail", "log", "--as", "chief", "--group", room, "--threads"];
         args.extend_from_slice(limit);
         let piped = in_room(&root, &cwd, &args);
         let mut explicit = args.clone();
@@ -2957,35 +2894,27 @@ fn mail_log_threads_piped_output_is_json() {
 }
 
 #[test]
-fn status_output_is_read_only() {
+fn legacy_status_output_is_read_only() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     let root = TempRoot::new("FORMATION").unwrap();
     let cwd = std::fs::canonicalize(root.home()).unwrap();
     let room = "status-room";
-    for seat in ["chief", "worker", "other"] {
-        in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
-    }
-    for (to, id, body) in [
-        ("worker", "one", "hello\nsecond line"),
-        ("other", "two", "hello"),
-    ] {
-        in_room(
-            &root,
-            &cwd,
-            &[
-                "mail", "send", to, "--room", room, "--as", "chief", "--id", id, "--body", body,
-            ],
-        );
-    }
-    let store =
-        formation_store::Store::open(&root.home().join(".formation/rooms").join(room)).unwrap();
+    let store = seed_legacy_room(
+        &root,
+        room,
+        &["chief", "worker", "other"],
+        &[
+            ("chief", "worker", "one", "hello\nsecond line"),
+            ("chief", "other", "two", "hello"),
+        ],
+    );
     let before = store.read().unwrap().seats().mailboxes().unwrap();
-    let args = ["status", "--room", room, "--as", "worker"];
+    let args = ["status", "--group", room, "--as", "worker"];
     let text = in_room(&root, &cwd, &args);
     let json = in_room(
         &root,
         &cwd,
-        &["status", "--room", room, "--as", "worker", "--json"],
+        &["status", "--group", room, "--as", "worker", "--json"],
     );
     let value: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(value["inbox"].as_array().unwrap().len(), 1);
@@ -3024,17 +2953,17 @@ fn status_output_is_read_only() {
     let full = in_room(
         &root,
         &cwd,
-        &["status", "--room", room, "--as", "worker", "--full"],
+        &["status", "--group", room, "--as", "worker", "--full"],
     );
     let recent = in_room(
         &root,
         &cwd,
-        &["status", "--room", room, "--as", "chief", "--recent", "1"],
+        &["status", "--group", room, "--as", "chief", "--recent", "1"],
     );
     let hidden = in_room(
         &root,
         &cwd,
-        &["status", "--room", room, "--as", "worker", "--recent", "0"],
+        &["status", "--group", room, "--as", "worker", "--recent", "0"],
     );
     assert!(!hidden.contains("recent"));
     assert!(!text.contains('\x1b'));
@@ -3050,44 +2979,41 @@ fn status_output_is_read_only() {
         assert_eq!(output.stdout.contains("\x1b[2m"), !no_color);
     }
     goldens
-        .check("output/status-full.txt", &normalize_status(&full))
+        .check("output/status-legacy-full.txt", &normalize_status(&full))
         .unwrap();
     goldens
-        .check("output/status-recent.txt", &normalize_status(&recent))
+        .check(
+            "output/status-legacy-recent.txt",
+            &normalize_status(&recent),
+        )
         .unwrap();
     goldens
-        .check("output/status.txt", &normalize_status(&text))
+        .check("output/status-legacy.txt", &normalize_status(&text))
         .unwrap();
     goldens
-        .check("output/status.json", &redact_timestamps(&json))
+        .check("output/status-legacy.json", &redact_timestamps(&json))
         .unwrap();
 }
 
 #[test]
-fn status_recent_rows_fit_the_width() {
+fn legacy_status_recent_rows_fit_the_width() {
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     let root = TempRoot::new("FORMATION").unwrap();
     let cwd = std::fs::canonicalize(root.home()).unwrap();
     let room = "width-room";
-    for seat in ["chief", "worker"] {
-        in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
-    }
-    for (id, body) in [("short", "hello"), ("long", LONG_BODY)] {
-        in_room(
-            &root,
-            &cwd,
-            &[
-                "mail", "send", "worker", "--room", room, "--as", "chief", "--id", id, "--body",
-                body,
-            ],
-        );
-    }
-    let args = ["status", "--room", room, "--as", "worker"];
+    let long = ("chief", "worker", "long", LONG_BODY);
+    seed_legacy_room(
+        &root,
+        room,
+        &["chief", "worker"],
+        &[("chief", "worker", "short", "hello"), long],
+    );
+    let args = ["status", "--group", room, "--as", "worker"];
     let piped = in_room(&root, &cwd, &args);
     let json = in_room(
         &root,
         &cwd,
-        &["status", "--room", room, "--as", "worker", "--json"],
+        &["status", "--group", room, "--as", "worker", "--json"],
     );
     let value: serde_json::Value = serde_json::from_str(&json).unwrap();
     // Sent times differ by minute, so each one is replaced with a placeholder of the same width.
@@ -3103,7 +3029,10 @@ fn status_recent_rows_fit_the_width() {
     let long = recent_rows(&piped)[0];
     assert!(long.ends_with(&format!("{LONG_BODY}  #2")), "{long:?}");
     goldens
-        .check("output/status-width-pipe.txt", &normalize_width(&piped))
+        .check(
+            "output/status-legacy-width-pipe.txt",
+            &normalize_width(&piped),
+        )
         .unwrap();
     #[cfg(unix)]
     {
@@ -3115,7 +3044,7 @@ fn status_recent_rows_fit_the_width() {
         assert_rows_fit(&terminal.stdout, narrow);
         goldens
             .check(
-                "output/status-width-terminal.txt",
+                "output/status-legacy-width-terminal.txt",
                 &normalize_width(&terminal.stdout),
             )
             .unwrap();
@@ -3123,27 +3052,29 @@ fn status_recent_rows_fit_the_width() {
 }
 
 #[test]
-fn status_shows_control_characters_as_escapes_and_json_keeps_them() {
+fn legacy_status_shows_control_characters_as_escapes_and_json_keeps_them() {
     let root = TempRoot::new("FORMATION").unwrap();
     let cwd = std::fs::canonicalize(root.home()).unwrap();
     let room = "control-room";
-    for seat in ["chief", "worker"] {
-        in_room(&root, &cwd, &["mail", "join", seat, "--room", room]);
-    }
-    let body = "a\u{1b}[31mred\u{1b}]0;title\u{7}b\rc\u{7f}d\u{9b}2Je\nsecond line";
-    let shown = "a\\u{1b}[31mred\\u{1b}]0;title\\u{7}b\\rc\\u{7f}d\\u{9b}2Je";
-    for (id, body) in [("controls", body), ("plain", "ordinary\nmultiline")] {
-        in_room(
-            &root,
-            &cwd,
-            &[
-                "mail", "send", "worker", "--room", room, "--as", "chief", "--id", id, "--body",
-                body,
-            ],
-        );
-    }
+    let body = concat!(
+        "a\u{1b}[31mred\u{1b}]0;title\u{7}b\rc\u{7f}d\u{9b}2Je\u{2028}f\u{2029}g\u{202e}h\n",
+        "second line"
+    );
+    let shown = concat!(
+        "a\\u{1b}[31mred\\u{1b}]0;title\\u{7}b\\rc\\u{7f}d\\u{9b}2Je",
+        "\\u{2028}f\\u{2029}g\\u{202e}h"
+    );
+    seed_legacy_room(
+        &root,
+        room,
+        &["chief", "worker"],
+        &[
+            ("chief", "worker", "controls", body),
+            ("chief", "worker", "plain", "ordinary\nmultiline"),
+        ],
+    );
     let status = |extra: &[&str]| {
-        let mut args = vec!["status", "--room", room, "--as", "worker"];
+        let mut args = vec!["status", "--group", room, "--as", "worker"];
         args.extend_from_slice(extra);
         let out = in_room_env(&root, &cwd, &HUMAN, &args);
         assert!(out.status.success(), "{args:?}: {out:?}");
@@ -3156,16 +3087,20 @@ fn status_shows_control_characters_as_escapes_and_json_keeps_them() {
     assert!(rows[1].ends_with("multiline  #2"), "{full:?}");
     assert!(rows[2].ends_with(shown), "{full:?}");
     assert!(rows[3].ends_with("second line  #1"), "{full:?}");
-    assert!(!full.contains(['\u{1b}', '\u{7}', '\r', '\u{7f}', '\u{9b}']));
+    assert!(!full.contains([
+        '\u{1b}', '\u{7}', '\r', '\u{7f}', '\u{9b}', '\u{2028}', '\u{2029}', '\u{202e}'
+    ]));
     // Without `--full` the first line carries the escapes, and a marker says more follows.
     let brief = status(&[]);
     assert!(brief.contains(&format!("{shown}…")), "{brief:?}");
-    assert!(!brief.contains(['\u{1b}', '\u{7}', '\r', '\u{7f}', '\u{9b}']));
+    assert!(!brief.contains([
+        '\u{1b}', '\u{7}', '\r', '\u{7f}', '\u{9b}', '\u{2028}', '\u{2029}', '\u{202e}'
+    ]));
     // JSON output keeps the stored text.
     let json: serde_json::Value = serde_json::from_str(&in_room(
         &root,
         &cwd,
-        &["status", "--room", room, "--as", "worker", "--json"],
+        &["status", "--group", room, "--as", "worker", "--json"],
     ))
     .unwrap();
     let stored = json["recent"]
@@ -3175,6 +3110,28 @@ fn status_shows_control_characters_as_escapes_and_json_keeps_them() {
         .find(|message| message["id"] == "controls")
         .unwrap();
     assert_eq!(stored["body"], body);
+
+    // A room given by path is shown with its controls escaped too, on the header's one line.
+    let path = root.path().join("path\u{1b}[31m\u{202e}room\npart\tleaf");
+    let path = path.to_str().unwrap();
+    let store = formation_store::Store::create(std::path::Path::new(path)).unwrap();
+    store
+        .write(|tx| tx.seats().bind("chief", None).map(|_| ()))
+        .unwrap();
+    let out = in_room_env(
+        &root,
+        &cwd,
+        &HUMAN,
+        &["status", "--group", path, "--as", "chief"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    let shown = String::from_utf8(out.stdout).unwrap();
+    let header = shown.lines().next().unwrap();
+    assert!(
+        header.contains(r"path\u{1b}[31m\u{202e}room\npart\tleaf (legacy), "),
+        "{shown:?}"
+    );
+    assert!(!header.contains(['\u{1b}', '\u{202e}', '\t']), "{shown:?}");
 }
 
 /// The recent-mail rows, one per message: the lines after the watches line.
@@ -3229,7 +3186,7 @@ fn on_columns(
     let output = support::on_terminal_sized(command, columns);
     assert!(output.status.success(), "{args:?}: {}", output.stderr);
     if columns > 0 {
-        // The `roster show` summary is a sentence above its table, not a table line.
+        // The `status` summary is a sentence above its table, not a table line.
         let table = output
             .stdout
             .lines()
@@ -3290,1002 +3247,1306 @@ fn assert_table_width(text: &str, width: usize, lines: usize) {
     }
 }
 
-/// With two chiefs `request list` names each asker's chief and lists the blocking request first,
-/// though it was opened last.
-#[cfg(unix)]
 #[test]
-fn request_list_with_two_chiefs() {
-    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
-    let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().join("trial");
-    let room = room.to_str().unwrap();
-    let roster = br#"{"version":2,"routes":[],"seats":[
-        {"name":"0-chief-app","role":"chief","host":"headless"},
-        {"name":"0-chief-web","role":"chief","host":"headless"},
-        {"name":"app-captain","role":"captain","host":"headless",
-         "workspace":"app","reports_to":"0-chief-app"},
-        {"name":"web-captain","role":"captain","host":"headless",
-         "workspace":"web","reports_to":"0-chief-web"}
-    ]}"#;
-    for seat in ["0-chief-app", "0-chief-web", "app-captain", "web-captain"] {
-        let out = run(&["mail", "join", seat, "--room", room], b"");
-        assert!(out.status.success(), "{out:?}");
-    }
-    let out = run(&["roster", "apply", "--room", room], roster);
-    assert!(out.status.success(), "{out:?}");
-    let mut ids = Vec::new();
-    for (seat, ask, blocking) in [
-        ("app-captain", "Keep the shared client?", false),
-        ("web-captain", "Break the public route?", true),
+fn rank_and_unit_definitions_match_platoon_rules() {
+    let ranks_out = run(&["rank", "list", "--json"], b"");
+    assert!(ranks_out.status.success(), "{:?}", ranks_out.stderr);
+    assert!(ranks_out.stderr.is_empty());
+    let ranks_doc: serde_json::Value = serde_json::from_slice(&ranks_out.stdout).unwrap();
+    let ranks = ranks_doc["ranks"].as_array().unwrap();
+    let rank_names: Vec<_> = ranks
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        rank_names,
+        vec![
+            "general",
+            "colonel",
+            "major",
+            "captain",
+            "lieutenant",
+            "sergeant",
+            "private",
+        ]
+    );
+    assert!(!rank_names.contains(&"aide"));
+
+    // Verify human output for list and show.
+    for args in [
+        &["rank", "list"][..],
+        &["rank", "show", "sergeant"][..],
+        &["unit", "list"][..],
+        &["unit", "show", "platoon"][..],
+        &["rank", "list", "--json"][..],
+        &["unit", "list", "--json"][..],
     ] {
-        let mut args = vec![
-            "request",
-            "open",
-            "--room",
-            room,
-            "--as",
-            seat,
-            "--json",
-            "--class",
-            "design",
-            "--record",
-            "reviewed-change",
-            "--ask",
-            ask,
-            "--option",
-            "a: Yes",
-            "--option",
-            "b: No",
-            "--recommend",
-            "a",
-        ];
-        if blocking {
-            args.push("--blocking");
+        let out = run(args, b"");
+        assert!(out.status.success(), "{args:?}: {:?}", out.stderr);
+        assert!(out.stderr.is_empty(), "{args:?}: {:?}", out.stderr);
+        assert!(!out.stdout.is_empty(), "{args:?}");
+    }
+
+    // Reject aide, short forms, non-kind unit names, and `--group` on global definitions.
+    for (args, expected_code, expected_status) in [
+        (&["rank", "show", "aide", "--json"][..], "unknown_rank", 1),
+        (&["rank", "show", "sgt", "--json"][..], "unknown_rank", 1),
+        (&["unit", "show", "orbit", "--json"][..], "room_required", 1),
+        (
+            &["--group", "g-23", "rank", "list", "--json"][..],
+            "group_not_supported",
+            2,
+        ),
+        (
+            &["--group", "g-23", "rank", "show", "sergeant", "--json"][..],
+            "group_not_supported",
+            2,
+        ),
+        (
+            &["--group", "g-23", "unit", "list", "--json"][..],
+            "group_not_supported",
+            2,
+        ),
+        (
+            &["--group", "g-23", "unit", "show", "platoon", "--json"][..],
+            "group_not_supported",
+            2,
+        ),
+    ] {
+        let out = run(args, b"");
+        assert_eq!(out.status.code(), Some(expected_status), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let err: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(err["code"], expected_code, "{args:?}: {err}");
+    }
+
+    // Cross-check unit definitions from CLI output against the shared platoon validator.
+    let units_out = run(&["unit", "list", "--json"], b"");
+    assert!(units_out.status.success(), "{:?}", units_out.stderr);
+    let units_doc: serde_json::Value = serde_json::from_slice(&units_out.stdout).unwrap();
+    let units = units_doc["units"].as_array().unwrap();
+    let unit_names: Vec<_> = units
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        unit_names,
+        vec!["army-group", "battalion", "company", "platoon", "squad"]
+    );
+
+    let show_json = |args: &[&str]| -> serde_json::Value {
+        let out = run(args, b"");
+        assert!(out.status.success(), "{args:?}: {:?}", out.stderr);
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+
+    let general = show_json(&["rank", "show", "general", "--json"]);
+    let colonel = show_json(&["rank", "show", "colonel", "--json"]);
+    let major = show_json(&["rank", "show", "major", "--json"]);
+    let sergeant = show_json(&["rank", "show", "sergeant", "--json"]);
+    let private = show_json(&["rank", "show", "private", "--json"]);
+    assert_eq!(general["human_operator"], true);
+    assert_eq!(general["has_seat"], false);
+    assert_eq!(colonel["has_seat"], true);
+    assert_eq!(colonel["max_per_group"], 1);
+    assert_eq!(major["advisory"], true);
+    assert_eq!(major["reports_to"], serde_json::json!(["colonel"]));
+    assert_eq!(sergeant["max_privates"], 2);
+    assert_eq!(private["has_seat"], false);
+    assert_eq!(private["counts_toward_squad_limit"], true);
+    assert_eq!(private["inherits_platoon_provider"], true);
+
+    let battalion = show_json(&["unit", "show", "battalion", "--json"]);
+    let company = show_json(&["unit", "show", "company", "--json"]);
+    let platoon = show_json(&["unit", "show", "platoon", "--json"]);
+    let squad = show_json(&["unit", "show", "squad", "--json"]);
+    assert_eq!(battalion["max_per_group"], 1);
+    assert!(battalion["max_platoons"].is_null());
+    assert_eq!(company["min_platoons"], 1);
+    assert_eq!(company["max_platoons"], 5);
+    assert_eq!(company["may_mix_providers"], true);
+    assert_eq!(platoon["unique_repo"], true);
+    assert_eq!(platoon["may_mix_providers"], false);
+    assert_eq!(platoon["modes"], serde_json::json!(["attack", "defend"]));
+    assert_eq!(squad["max_members"], 3);
+    assert_eq!(squad["max_privates"], 2);
+    assert_eq!(squad["may_mix_providers"], false);
+
+    // Every published definition keeps model policy external and grants no routes.
+    for entry in ranks.iter().chain(units.iter()) {
+        assert_eq!(entry["model_policy"], "external");
+        assert_eq!(entry["grants_routes"], false);
+        let words: Vec<_> = entry
+            .to_string()
+            .to_ascii_lowercase()
+            .split(|ch: char| !ch.is_ascii_alphanumeric())
+            .map(ToOwned::to_owned)
+            .collect();
+        for model in ["sol", "opus", "neon", "luna", "terra", "haiku", "sonnet"] {
+            assert!(
+                !words.iter().any(|word| word == model),
+                "unexpected hardcoded model {model}"
+            );
         }
-        let out = run(&args, b"");
-        assert!(out.status.success(), "{out:?}");
-        let opened: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-        ids.push(opened["id"].as_str().unwrap().to_owned());
     }
-    let normalize = |text: &str| {
-        text.replace(&ids[0], "<app request>")
-            .replace(&ids[1], "<web request>")
-    };
-    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
-    command
-        .args(["request", "list", "--room", room])
-        .env("NO_COLOR", "1");
-    let output = support::on_terminal_sized(command, 140);
-    assert!(output.status.success(), "{}", output.stderr);
-    goldens
-        .check(
-            "output/request-list-divided.txt",
-            &normalize(&output.stdout),
-        )
-        .unwrap();
-    let chief = run(
-        &["request", "list", "--room", room, "--chief", "0-chief-app"],
-        b"",
-    );
-    assert!(chief.status.success(), "{chief:?}");
-    let rows = String::from_utf8(chief.stdout).unwrap();
-    assert_eq!(rows.lines().count(), 1, "{rows}");
-    assert!(rows.contains(&ids[0]), "{rows}");
 
-    let bound_open = run(
-        &[
-            "request",
-            "open",
-            "--room",
-            room,
-            "--as",
-            "app-captain",
-            "--json",
-            "--class",
-            "design",
-            "--record",
-            "shared-contract",
-            "--ask",
-            "Share the contract across app and web?",
-            "--option",
-            "a: Share it",
-            "--option",
-            "b: Keep copies",
-            "--recommend",
-            "a",
-            "--binds",
-            "app",
-            "--binds",
-            "web",
+    // Drive the core validator using the exact limits reported by the CLI JSON definitions.
+    let company_max = usize::try_from(company["max_platoons"].as_u64().unwrap()).unwrap();
+    let squad_max_privates = usize::try_from(squad["max_privates"].as_u64().unwrap()).unwrap();
+
+    let mut sixth_company = vec![
+        serde_json::json!({"id": "hq", "kind": "battalion"}),
+        serde_json::json!({"id": "alpha", "kind": "company", "parent": "hq"}),
+    ];
+    for idx in 1..=(company_max + 1) {
+        sixth_company.push(serde_json::json!({
+            "id": format!("repo-{idx}"),
+            "kind": "platoon",
+            "parent": "alpha",
+            "repo": format!("repo-{idx}"),
+            "provider": if idx % 2 == 0 { "claude" } else { "codex" },
+            "mode": "defend",
+        }));
+    }
+    let sixth_bytes = serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "units": sixth_company,
+    }))
+    .unwrap();
+    let sixth_plan = formation_core::app::roster::decode_plan(&sixth_bytes).unwrap();
+    assert!(formation_core::app::roster::validate_plan(&sixth_plan).is_err());
+
+    let mut too_many_privates = Vec::new();
+    for idx in 1..=(squad_max_privates + 1) {
+        too_many_privates.push(serde_json::json!({"id": format!("helper-{idx}")}));
+    }
+    let private_bytes = serde_json::to_vec(&serde_json::json!({
+        "version": 1,
+        "units": [
+            {"id": "hq", "kind": "battalion"},
+            {
+                "id": "orbit",
+                "kind": "platoon",
+                "parent": "hq",
+                "repo": "orbit",
+                "provider": "codex",
+                "mode": "attack"
+            },
+            {"id": "sched", "kind": "squad", "parent": "orbit", "privates": too_many_privates},
         ],
-        b"",
-    );
-    assert!(bound_open.status.success(), "{bound_open:?}");
-    let bound_doc: serde_json::Value = serde_json::from_slice(&bound_open.stdout).unwrap();
-    let bound_id = bound_doc["id"].as_str().unwrap();
-    let normalize_bound = |out: Output| {
-        assert!(out.status.success(), "{out:?}");
-        redact_timestamps(std::str::from_utf8(&out.stdout).unwrap())
-            .replace(bound_id, "<bound request>")
-    };
-    goldens
-        .check(
-            "output/request-show-binds.json",
-            &normalize_bound(bound_open),
-        )
+    }))
+    .unwrap();
+    let private_plan = formation_core::app::roster::decode_plan(&private_bytes).unwrap();
+    assert!(formation_core::app::roster::validate_plan(&private_plan).is_err());
+
+    // Every reserved unit kind advertised by `unit list` is rejected as a planned unit ID.
+    for reserved in unit_names {
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "units": [
+                {"id": "hq", "kind": "battalion"},
+                {
+                    "id": reserved,
+                    "kind": "platoon",
+                    "parent": "hq",
+                    "repo": "orbit",
+                    "provider": "codex",
+                    "mode": "defend"
+                },
+            ],
+        }))
         .unwrap();
-    let bound_shown = run(&["request", "show", bound_id, "--room", room], b"");
-    goldens
-        .check(
-            "output/request-show-binds.txt",
-            &redact_short_times(&normalize_bound(bound_shown)),
-        )
-        .unwrap();
+        let plan = formation_core::app::roster::decode_plan(&bytes).unwrap();
+        assert!(
+            formation_core::app::roster::validate_plan(&plan).is_err(),
+            "reserved unit kind {reserved} must be rejected"
+        );
+    }
 }
 
-fn card_roster(version: u32) -> serde_json::Value {
-    serde_json::json!({
-        "version": version,
+fn seed_divided_legacy_room(root: &TempRoot, room: &str, stamp: i64, close: bool) {
+    use formation_store::Store;
+
+    let room_dir = root.home().join(".formation").join("rooms").join(room);
+    let store = Store::create(&room_dir).unwrap();
+    let roster_bytes = serde_json::to_vec(&serde_json::json!({
+        "version": 3,
+        "workspaces": {
+            "orbit": {"selector": "ws:orbit", "repo": "orbit", "base": "agent-main"},
+            "web": {"selector": "ws:web", "repo": "web", "base": "main"},
+        },
         "seats": [
-            { "name": "chief", "role": "chief", "host": "headless" },
-            { "name": "orbit-capt", "role": "captain", "host": "headless",
-              "workspace": "orbit", "reports_to": "chief" },
-            { "name": "orbit-sgt", "role": "sergeant", "host": "headless",
-              "workspace": "orbit", "reports_to": "orbit-capt", "model": "first",
-              "effort": "high", "record": "assignment" },
-            { "name": "site-capt", "role": "captain", "host": "headless",
-              "workspace": "sites", "reports_to": "chief" }
+            {
+                "name": "0-chief-core",
+                "role": "chief",
+                "host": "codex-desktop",
+                "workspace": null,
+                "model": "sol",
+                "effort": "high",
+                "record": "core-rec",
+                "reports_to": null,
+            },
+            {
+                "name": "0-chief-web",
+                "role": "chief",
+                "host": "claude-desktop",
+                "workspace": null,
+                "model": "opus",
+                "effort": "high",
+                "record": "web-rec",
+                "reports_to": null,
+            },
+            {
+                "name": "0-aide",
+                "role": "aide",
+                "host": "claude-desktop",
+                "workspace": null,
+                "model": "sonnet",
+                "effort": "medium",
+                "record": null,
+                "reports_to": "0-chief-core",
+            },
+            {
+                "name": "0-advisor",
+                "role": "advisor",
+                "host": "codex-desktop",
+                "workspace": null,
+                "model": "sol",
+                "effort": "high",
+                "record": null,
+                "reports_to": "0-chief-core",
+            },
+            {
+                "name": "orbit-0-capt",
+                "role": "captain",
+                "host": "codex-desktop",
+                "workspace": "orbit",
+                "model": "sol",
+                "effort": "medium",
+                "record": null,
+                "reports_to": "0-chief-core",
+            },
+            {
+                "name": "orbit-sgt-1",
+                "role": "sergeant",
+                "host": "codex-desktop",
+                "workspace": "orbit",
+                "model": "sol",
+                "effort": "medium",
+                "record": null,
+                "reports_to": "orbit-0-capt",
+            },
+            {
+                "name": "web-0-capt",
+                "role": "captain",
+                "host": "claude-desktop",
+                "workspace": "web",
+                "model": "opus",
+                "effort": "medium",
+                "record": null,
+                "reports_to": "0-chief-web",
+            },
+            {
+                "name": "web-sentry",
+                "role": "sentry",
+                "host": "headless",
+                "workspace": "web",
+                "model": null,
+                "effort": null,
+                "record": null,
+                "reports_to": "web-0-capt",
+            },
         ],
-        "routes": [{ "from": "orbit-sgt", "to": "orbit-capt" }]
-    })
-}
-
-fn card_command(root: &TempRoot, args: &[&str], input: &[u8]) -> Output {
-    card_command_env(root, args, input, &[])
-}
-
-fn card_command_env(root: &TempRoot, args: &[&str], input: &[u8], env: &[(&str, &str)]) -> Output {
-    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
-    cmd.env("FORMATION_HOME", root.path()).args(args);
-    for (key, value) in env {
-        cmd.env(key, value);
-    }
-    support::output_with_input(&mut cmd, root.path(), input)
-}
-
-/// Join `chief` to room `shift` from its session, so it keeps the room once it applies a roster.
-fn join_card_chief(root: &TempRoot) {
-    card_ok(card_command_env(
-        root,
-        &["mail", "join", "chief", "--room", "shift"],
-        b"",
-        &[CARD_CHIEF_SESSION],
-    ));
-}
-
-/// Apply `roster` to room `shift` from the chief's session.
-fn apply_card_roster(root: &TempRoot, args: &[&str], roster: &[u8]) -> Output {
-    card_command_env(root, args, roster, &[CARD_CHIEF_SESSION])
-}
-
-fn card_ok(result: Output) -> String {
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    String::from_utf8(result.stdout).unwrap()
-}
-
-fn card_json(result: Output) -> serde_json::Value {
-    serde_json::from_str(&card_ok(result)).unwrap()
-}
-
-fn assert_card_refusal(result: Output, code: &str) {
-    assert_eq!(result.status.code(), Some(1), "{result:?}");
-    assert!(result.stdout.is_empty());
-    let error: serde_json::Value = serde_json::from_slice(&result.stderr).unwrap();
-    assert_eq!(error["code"], code, "{error}");
-}
-
-#[test]
-fn legacy_procedures_card_line_can_be_recovered_and_removed() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    let invoke = |args: &[&str], input: &[u8]| card_command(&root, args, input);
-    card_ok(invoke(&["mail", "join", "chief", "--room", "shift"], b""));
-    card_ok(invoke(
-        &["roster", "apply", "--room", "shift"],
-        &serde_json::to_vec(&card_roster(3)).unwrap(),
-    ));
-    // Seed the record through the store as an older binary could have filed it.
-    let store = formation_store::Store::open(&root.path().join("rooms/shift")).unwrap();
+        "routes": [
+            {"from": "orbit-0-capt", "to": "0-chief-core"},
+            {"from": "orbit-sgt-1", "to": "orbit-0-capt"},
+            {"from": "web-0-capt", "to": "0-chief-web"},
+        ],
+    }))
+    .unwrap();
+    let roster = formation_store::decode(&roster_bytes).unwrap();
     store
         .write(|tx| {
-            tx.cards().stamp("orbit-sgt", 1, "chief")?;
-            tx.cards().set(
-                "orbit-sgt",
-                &formation_store::contract::CardLine {
-                    position: 1,
-                    label: "procedures".into(),
-                    text: "old instructions".into(),
-                },
-            )
+            tx.roster().apply(&roster, stamp, Some("0-chief-core"))?;
+            tx.seats().bind("0-chief-core", None)?;
+            tx.seats().touch("0-chief-core", stamp + 10)?;
+            tx.seats().bind("0-chief-web", None)?;
+            tx.seats().touch("0-chief-web", stamp + 12)?;
+            tx.seats().bind("orbit-0-capt", None)?;
+            tx.seats().touch("orbit-0-capt", stamp + 15)?;
+            if close {
+                tx.close_room(stamp + 60, "0-chief-core")?;
+            }
+            Ok(())
         })
         .unwrap();
-    let catalog = serde_json::json!({"version": 3,
-        "procedure_steps": [{"id": "note", "instructions": "Write a note.",
-            "evidence": "self_report"}],
-        "procedures": [{"role": "sergeant", "phase": "start", "scope": "seat",
-            "steps": ["note"]}]});
-    card_ok(invoke(
-        &["house", "load", "--room", "shift", "--as", "chief"],
-        &serde_json::to_vec(&catalog).unwrap(),
-    ));
-    let show = ["card", "show", "orbit-sgt", "--room", "shift", "--json"];
-    let set = [
-        "card",
-        "set",
-        "orbit-sgt",
-        "--room",
-        "shift",
-        "--as",
-        "orbit-capt",
-        "--json",
-    ];
-    let card = card_json(invoke(&show, b""));
-    let lines = card["lines"].as_array().unwrap();
-    assert_eq!(
-        lines
-            .iter()
-            .filter(|line| line["label"] == "procedures")
-            .count(),
-        1
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|line| line["label"] == "procedures" && line["source"] == "room")
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|line| line["label"] == "procedures (legacy filed)"
-                && line["source"] == "filed"
-                && line["text"] == "old instructions")
-    );
-    assert!(
-        card["text"]
-            .as_str()
-            .unwrap()
-            .contains("procedures (legacy filed): old instructions")
-    );
-    assert_card_refusal(invoke(&set, b"procedures: forged\n"), "card_label_reserved");
-    assert_eq!(card_json(invoke(&show, b"")), card);
-    let result = card_json(invoke(&set, b"order: old instructions\nprocedures:\n"));
-    assert_eq!(result["removed"], serde_json::json!(["procedures"]));
-    let card = card_json(invoke(&show, b""));
-    let lines = card["lines"].as_array().unwrap();
-    assert!(
-        lines
-            .iter()
-            .any(|line| line["label"] == "order" && line["text"] == "old instructions")
-    );
-    assert!(
-        !lines
-            .iter()
-            .any(|line| line["label"] == "procedures (legacy filed)")
-    );
-    assert_card_refusal(invoke(&set, b"procedures: new\n"), "card_label_reserved");
+}
+
+fn seed_home_group(
+    root: &TempRoot,
+    id: &str,
+    attempt: &str,
+    stamp: i64,
+    seats_json: serde_json::Value,
+    workspaces_json: serde_json::Value,
+) -> formation_store::HomeStore {
+    use formation_store::contract::{
+        GROUP_FORMAT_VERSION, GroupIdentityRequest, OpenGroup, OpeningAttempt,
+    };
+    use formation_store::{GroupId, HomeStore};
+
+    let home = HomeStore::create(&root.home().join(".formation")).unwrap();
+    let group_id = GroupId::try_new(id).unwrap();
+    let opening_attempt = OpeningAttempt::try_new(attempt).unwrap();
+    home.open_group(&OpenGroup {
+        format_version: GROUP_FORMAT_VERSION,
+        opening_attempt: &opening_attempt,
+        identity: GroupIdentityRequest::Local(Some(&group_id)),
+        title: Some("Platoon shift"),
+        actor: Some("colonel"),
+        reason: "open group fixture",
+        at: stamp,
+        affected_ids: &[],
+        evidence_refs: &[],
+    })
+    .unwrap();
+    let roster_bytes = serde_json::to_vec(&serde_json::json!({
+        "version": 3,
+        "workspaces": workspaces_json,
+        "seats": seats_json,
+        "routes": [],
+    }))
+    .unwrap();
+    let roster = formation_store::decode(&roster_bytes).unwrap();
+    home.write_group(&group_id, |tx| {
+        tx.roster().apply(&roster, stamp + 5, Some("colonel"))?;
+        Ok(())
+    })
+    .unwrap();
+    home
+}
+
+fn default_home_seats(orbit_model: &str, orbit_effort: &str) -> serde_json::Value {
+    serde_json::json!([
+        {
+            "name": "colonel",
+            "role": "chief",
+            "host": "codex-desktop",
+            "workspace": null,
+            "model": "sol",
+            "effort": "high",
+            "record": "shift-rec",
+            "reports_to": null,
+        },
+        {
+            "name": "orbit-lt",
+            "role": "lieutenant",
+            "host": "codex-desktop",
+            "workspace": "orbit",
+            "model": orbit_model,
+            "effort": orbit_effort,
+            "record": null,
+            "reports_to": "colonel",
+        },
+        {
+            "name": "orbit-sgt-1",
+            "role": "sergeant",
+            "host": "codex-desktop",
+            "workspace": "orbit",
+            "model": "sol",
+            "effort": "medium",
+            "record": null,
+            "reports_to": "orbit-lt",
+        },
+        {
+            "name": "scribe-lt",
+            "role": "lieutenant",
+            "host": "codex-desktop",
+            "workspace": "scribe",
+            "model": "sol",
+            "effort": "high",
+            "record": null,
+            "reports_to": "colonel",
+        },
+    ])
 }
 
 #[test]
-fn card_output_and_partial_edits() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    let invoke = |args: &[&str], input: &[u8]| card_command(&root, args, input);
-    card_ok(invoke(
-        &["mail", "join", "orbit-capt", "--room", "shift"],
-        b"",
-    ));
-    join_card_chief(&root);
-    let mut roster = card_roster(3);
-    roster["skill"] = "/formations/skill".into();
-    roster["house_rules"] = "/formations/house.md".into();
-    roster["workspaces"] = serde_json::json!({
-        "orbit": { "repo": "example/orbit", "base": "agent-main", "selector": "host/orbit" }
-    });
-    roster["seats"][2]["crew"] = "astra".into();
-    let apply = |roster: &serde_json::Value| {
-        card_ok(apply_card_roster(
-            &root,
-            &["roster", "apply", "--room", "shift"],
-            &serde_json::to_vec(roster).unwrap(),
-        ))
-    };
-    apply(&roster);
-    let set = [
-        "card",
-        "set",
-        "orbit-sgt",
-        "--room",
-        "shift",
-        "--as",
-        "orbit-capt",
-        "--json",
-    ];
-    let show = ["card", "show", "orbit-sgt", "--room", "shift", "--json"];
-    let text = ["card", "show", "orbit-sgt", "--room", "shift"];
+fn group_reads_legacy_divided_and_new_groups_without_conversion() {
+    use formation_store::GroupId;
+    use formation_store::contract::{CloseGroup, GroupCloseKind, GroupTransition};
+
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
-    let written = card_ok(invoke(
-        &set,
-        concat!(
-            "sources: notebook\norder: stand by\nopen items: none\n",
-            "title: Orbit triage\nhandoff: clear\n",
-        )
-        .as_bytes(),
-    ));
-    goldens
-        .check("output/card-set.json", &redact_timestamps(&written))
-        .unwrap();
+    let root = TempRoot::new("FORMATION").unwrap();
+    let cwd = root.home();
+    let stamp = 946_684_800;
 
-    let db = root.path().join("rooms/shift/inbox.sqlite3");
-    let before = std::fs::read(&db).unwrap();
-    let shown = card_ok(invoke(&show, b""));
-    let rendered = card_ok(invoke(&text, b""));
-    assert_eq!(std::fs::read(&db).unwrap(), before);
-    let card: serde_json::Value = serde_json::from_str(&shown).unwrap();
-    assert_eq!(card["text"], rendered);
-    goldens
-        .check("output/card-show.json", &redact_timestamps(&shown))
-        .unwrap();
-    goldens.check("output/card-show.txt", &rendered).unwrap();
+    seed_divided_legacy_room(&root, "legacy-div", stamp, true);
+    let home = seed_home_group(
+        &root,
+        "g-23",
+        "att-g-23",
+        stamp + 120,
+        default_home_seats("sol", "high"),
+        serde_json::json!({
+            "orbit": {"selector": "ws:orbit", "repo": "orbit", "base": "agent-main"},
+            "scribe": {"selector": "ws:scribe", "repo": "scribe", "base": "main"},
+        }),
+    );
+    let g23 = GroupId::try_new("g-23").unwrap();
+    home.write_group(&g23, |tx| {
+        tx.seats().bind_at("orbit-lt", None, stamp + 130)?;
+        tx.seats().touch("orbit-lt", stamp + 130)?;
+        Ok(())
+    })
+    .unwrap();
 
-    let patched = card_json(invoke(&set, b"order: review the queue\nopen items:\n"));
-    assert_eq!(patched["set"], serde_json::json!(["order"]));
-    assert_eq!(patched["removed"], serde_json::json!(["open items"]));
-    assert_eq!(patched["unchanged"], serde_json::json!([]));
-    assert_eq!(patched["lines"], 4);
-    let patched_card = card_json(invoke(&show, b""));
-    let filed: Vec<_> = patched_card["lines"]
+    // Place a decoy directory under groups/; membership must never be scanned from disk.
+    let decoy = cwd.join(".formation/groups/decoy-folder/artifacts/a1");
+    std::fs::create_dir_all(&decoy).unwrap();
+    std::fs::write(decoy.join("note.txt"), b"not a group").unwrap();
+
+    // Golden JSON outputs (using deterministic fixed timestamps).
+    let list_json = in_room(&root, &cwd, &["group", "list", "--json"]);
+    goldens
+        .check("output/group-list.json", &redact_timestamps(&list_json))
+        .unwrap();
+    let list_doc: serde_json::Value = serde_json::from_str(&list_json).unwrap();
+    let ids: Vec<_> = list_doc["groups"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|line| line["source"] == "filed")
-        .map(|line| {
+        .map(|entry| entry["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec!["g-23", "legacy-div"]);
+    assert!(!ids.contains(&"decoy-folder"));
+
+    let show_json = in_room(&root, &cwd, &["group", "show", "g-23", "--json"]);
+    goldens
+        .check("output/group-show.json", &redact_timestamps(&show_json))
+        .unwrap();
+
+    let units_json = in_room(
+        &root,
+        &cwd,
+        &["unit", "list", "--deployed", "--group", "g-23", "--json"],
+    );
+    goldens
+        .check("output/unit-list.json", &redact_timestamps(&units_json))
+        .unwrap();
+
+    // Legacy divided fixture retains original ranks, IDs and closure in JSON and human views.
+    let legacy_json = in_room(&root, &cwd, &["group", "show", "legacy-div", "--json"]);
+    let legacy: serde_json::Value = serde_json::from_str(&legacy_json).unwrap();
+    assert_eq!(legacy["source"], "legacy_room");
+    assert_eq!(legacy["format_version"], 1);
+    assert_eq!(legacy["status"], "closed");
+    assert_eq!(legacy["closed_by"], "0-chief-core");
+    assert!(legacy["close_kind"].is_null());
+    let legacy_roles: Vec<_> = legacy["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|seat| {
             (
-                line["label"].as_str().unwrap(),
-                line["text"].as_str().unwrap(),
+                seat["name"].as_str().unwrap(),
+                seat["role"].as_str().unwrap(),
             )
         })
         .collect();
-    assert_eq!(
-        filed,
-        [
-            ("title", "Orbit triage"),
-            ("handoff", "clear"),
-            ("sources", "notebook"),
-            ("order", "review the queue"),
-        ]
-    );
+    assert!(legacy_roles.contains(&("0-chief-core", "chief")));
+    assert!(legacy_roles.contains(&("0-chief-web", "chief")));
+    assert!(legacy_roles.contains(&("0-aide", "aide")));
+    assert!(legacy_roles.contains(&("0-advisor", "advisor")));
+    assert!(legacy_roles.contains(&("orbit-0-capt", "captain")));
+    assert!(legacy_roles.contains(&("web-sentry", "sentry")));
 
-    let unchanged = card_json(invoke(&set, b"order: review the queue\nopen items:\n"));
-    assert_eq!(
-        unchanged["unchanged"],
-        serde_json::json!(["order", "open items"])
-    );
-    assert_eq!(unchanged["filed_at"], patched["filed_at"]);
-    assert_eq!(unchanged["filed_by"], patched["filed_by"]);
-    assert_eq!(unchanged["notified"], false);
-    assert_card_refusal(
-        invoke(&set, b"title: other\ncrew: forged\n"),
-        "card_label_reserved",
-    );
-    assert_card_refusal(
-        invoke(&set, b"order: one\norder: two\n"),
-        "card_label_repeated",
-    );
-    assert_card_refusal(invoke(&set, b"bad  label: text\n"), "card_line_malformed");
-    let oversize = format!("order: {}", "a".repeat(8193));
-    assert_card_refusal(invoke(&set, oversize.as_bytes()), "card_too_large");
-    assert_eq!(card_json(invoke(&show, b"")), patched_card);
-    let other_unit = [
-        "card",
-        "set",
-        "site-capt",
-        "--room",
-        "shift",
-        "--as",
-        "orbit-capt",
-        "--json",
-    ];
-    assert_card_refusal(
-        invoke(&other_unit, b"order: other\n"),
-        "card_writer_not_on_line",
-    );
-
-    roster["seats"][2]["model"] = "second".into();
-    roster["seats"][2]["crew"] = "sol".into();
-    roster["routes"][0]["to"] = "chief".into();
-    apply(&roster);
-    card_ok(invoke(&["mail", "join", "chief", "--room", "shift"], b""));
-    card_ok(invoke(
-        &[
-            "grant",
-            "add",
-            "--room",
-            "shift",
-            "--as",
-            "chief",
-            "--to",
-            "orbit-sgt",
-            "--class",
-            "direction",
-            "--workspace",
-            "orbit",
-            "--limit",
-            "workspace settings",
-            "--for",
-            "day",
-            "--source",
-            "operator in chat",
-        ],
-        b"",
-    ));
-    let rendered = card_ok(invoke(&text, b""));
-    for line in [
-        "model:        second, high",
-        "crew:         `sol`",
-        "may message:  chief",
-        "direction (orbit): workspace settings",
-        "order:        review the queue",
+    let legacy_human = in_room_env(&root, &cwd, &HUMAN, &["group", "show", "legacy-div"]);
+    assert!(legacy_human.status.success(), "{:?}", legacy_human.stderr);
+    let legacy_text = String::from_utf8(legacy_human.stdout).unwrap();
+    for expected in [
+        "legacy-div",
+        "(legacy), closed",
+        "closed",
+        "0-chief-core",
+        "0-chief-web",
+        "chief",
+        "aide",
+        "advisor",
+        "captain",
+        "sentry",
     ] {
-        assert!(rendered.contains(line), "{rendered}");
+        assert!(legacy_text.contains(expected), "{expected}: {legacy_text}");
     }
 
-    card_ok(invoke(
-        &["mail", "join", "orbit-sgt", "--room", "shift"],
-        b"",
-    ));
-    let before = card_ok(invoke(
-        &["mail", "inbox", "--room", "shift", "--as", "orbit-sgt"],
-        b"",
-    ));
-    assert!(!before.contains("Your seat card changed"), "{before}");
-    let change = card_json(invoke(&set, b"handoff:\norder: triage now\n"));
-    assert_eq!(change["notified"], true);
-    let inbox = card_ok(invoke(
-        &["mail", "inbox", "--room", "shift", "--as", "orbit-sgt"],
-        b"",
-    ));
-    assert_eq!(
-        inbox.matches("Your seat card changed").count(),
-        1,
-        "{inbox}"
-    );
-    assert!(inbox.contains("order, handoff"), "{inbox}");
-    assert!(inbox.contains("formation card show orbit-sgt"), "{inbox}");
-}
+    // Human views for group list and new group show, plus unit list --deployed.
+    let list_human = in_room_env(&root, &cwd, &HUMAN, &["group", "list"]);
+    assert!(list_human.status.success(), "{:?}", list_human.stderr);
+    let list_text = String::from_utf8(list_human.stdout).unwrap();
+    assert!(list_text.contains("g-23"), "{list_text}");
+    assert!(list_text.contains("legacy-div"), "{list_text}");
+    assert!(!list_text.contains("decoy-folder"), "{list_text}");
 
-#[test]
-fn card_warnings_follow_applied_roster_version() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    let invoke = |args: &[&str], input: &[u8]| card_command(&root, args, input);
-    card_ok(invoke(
-        &["mail", "join", "orbit-capt", "--room", "shift"],
-        b"",
-    ));
-    join_card_chief(&root);
-    let apply = ["roster", "apply", "--room", "shift"];
-    let show = ["card", "show", "orbit-sgt", "--room", "shift", "--json"];
-    assert_card_refusal(invoke(&show, b""), "no_roster");
-
-    let mut roster = card_roster(2);
-    card_ok(apply_card_roster(
-        &root,
-        &apply,
-        &serde_json::to_vec(&roster).unwrap(),
-    ));
-    card_ok(invoke(
-        &[
-            "card",
-            "set",
-            "orbit-sgt",
-            "--room",
-            "shift",
-            "--as",
-            "orbit-capt",
-        ],
-        b"title: Orbit triage\n",
-    ));
-    let old = invoke(&show, b"");
-    let warning = std::str::from_utf8(&old.stderr).unwrap();
-    assert_eq!(warning.lines().count(), 1, "{warning}");
-    assert!(
-        warning.contains("skill, house rules, crew, repo"),
-        "{warning}"
-    );
-    assert!(!warning.contains("may message"), "{warning}");
-    let old = card_json(old);
-    let text = old["text"].as_str().unwrap();
-    assert!(text.contains("may message:  orbit-capt"), "{text}");
-    for label in ["skill:", "house rules:", "crew:", "repo:"] {
-        assert!(!text.contains(label), "{text}");
+    let g23_human = in_room_env(&root, &cwd, &HUMAN, &["group", "show", "g-23"]);
+    assert!(g23_human.status.success(), "{:?}", g23_human.stderr);
+    let g23_text = String::from_utf8(g23_human.stdout).unwrap();
+    for expected in ["g-23", "home, rev 1", "active", "orbit-lt", "lieutenant"] {
+        assert!(g23_text.contains(expected), "{expected}: {g23_text}");
     }
 
-    roster["seats"][2]["crew"] = serde_json::Value::Null;
-    let refused = invoke(
-        &["roster", "check", "--json"],
-        &serde_json::to_vec(&roster).unwrap(),
-    );
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("unknown field `crew`"));
-    assert_card_refusal(refused, "invalid_roster");
-    let rejected = invoke(&["roster", "apply", "--room", "shift", "--json"], EXAMPLE);
-    assert_card_refusal(rejected, "roster_version_required");
-    card_ok(invoke(&["roster", "check"], EXAMPLE));
-
-    card_ok(apply_card_roster(
+    let units_human = in_room_env(
         &root,
-        &apply,
-        &serde_json::to_vec(&card_roster(3)).unwrap(),
-    ));
-    let new = invoke(&show, b"");
-    assert!(new.stderr.is_empty(), "{new:?}");
-    assert_eq!(card_json(new), old);
+        &cwd,
+        &HUMAN,
+        &["unit", "list", "--deployed", "--group", "g-23"],
+    );
+    assert!(units_human.status.success(), "{:?}", units_human.stderr);
+    let units_text = String::from_utf8(units_human.stdout).unwrap();
+    assert!(units_text.contains("orbit"), "{units_text}");
+    assert!(units_text.contains("scribe"), "{units_text}");
+    assert!(units_text.contains("orbit-lt"), "{units_text}");
 
-    let mut newcomer = root.command(env!("CARGO_BIN_EXE_formation"));
-    newcomer
-        .env("FORMATION_HOME", root.path())
-        .env("CODEX_THREAD_ID", "unbound");
-    newcomer.args(show);
-    let db = root.path().join("rooms/shift/inbox.sqlite3");
-    let before = std::fs::read(&db).unwrap();
+    // Suspended and incomplete-closed home groups retain full lifecycle metadata.
+    let _ = seed_home_group(
+        &root,
+        "g-susp",
+        "att-g-susp",
+        stamp + 200,
+        default_home_seats("sol", "high"),
+        serde_json::json!({}),
+    );
+    let g_susp = GroupId::try_new("g-susp").unwrap();
+    home.write(|tx| {
+        tx.groups().suspend(
+            &g_susp,
+            &GroupTransition {
+                expected_revision: 1,
+                actor: Some("colonel"),
+                reason: "operator hold",
+                at: stamp + 210,
+                affected_ids: &[],
+                evidence_refs: &[],
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let susp_json: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &["group", "show", "g-susp", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(susp_json["status"], "suspended");
+    assert_eq!(susp_json["suspended_reason"], "operator hold");
+    assert_eq!(susp_json["revision"], 2);
+
+    let successors = vec!["colonel-next".to_owned()];
+    home.write(|tx| {
+        tx.groups().close(
+            &g_susp,
+            &CloseGroup {
+                expected_revision: 2,
+                kind: GroupCloseKind::Incomplete,
+                actor: Some("colonel"),
+                reason: "handoff open",
+                successors: &successors,
+                at: stamp + 220,
+                affected_ids: &[],
+                evidence_refs: &[],
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let closed_json: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &["group", "show", "g-susp", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(closed_json["status"], "closed");
+    assert_eq!(closed_json["close_kind"], "incomplete");
     assert_eq!(
-        card_json(support::output_with_input(&mut newcomer, root.path(), b"")),
-        old
+        closed_json["close_successors"],
+        serde_json::json!(["colonel-next"])
     );
-    assert_eq!(std::fs::read(&db).unwrap(), before);
-}
+    let closed_human = in_room_env(&root, &cwd, &HUMAN, &["group", "show", "g-susp"]);
+    let closed_text = String::from_utf8(closed_human.stdout).unwrap();
+    assert!(closed_text.contains("incomplete"), "{closed_text}");
+    assert!(closed_text.contains("colonel-next"), "{closed_text}");
 
-#[test]
-fn chief_card_commands_follow_the_roster() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    let invoke = |args: &[&str], input: &[u8]| card_command(&root, args, input);
-    let apply = |roster: &serde_json::Value| {
-        card_ok(apply_card_roster(
-            &root,
-            &["roster", "apply", "--room", "shift"],
-            &serde_json::to_vec(roster).unwrap(),
-        ))
-    };
-    let show = |seat: &str| {
-        card_json(invoke(
-            &["card", "show", seat, "--room", "shift", "--json"],
-            b"",
-        ))
-    };
-    let commands = |seat: &str| {
-        show(seat)["lines"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|line| line["label"] == "commands")
-            .map(|line| {
-                (
-                    line["source"].clone(),
-                    line["text"].as_str().unwrap().to_owned(),
-                )
-            })
-    };
-    join_card_chief(&root);
-    let mut roster = card_roster(3);
-    roster["seats"]
-        .as_array_mut()
-        .unwrap()
-        .push(serde_json::json!({ "name": "second", "role": "chief", "host": "headless" }));
-    apply(&roster);
-    assert_eq!(
-        commands("chief"),
-        Some(("room".into(), "orbit, sites".to_owned()))
-    );
-    assert_eq!(commands("second"), None);
-    assert_eq!(commands("orbit-capt"), None);
-    assert_eq!(commands("orbit-sgt"), None);
-
-    roster["seats"][3]["reports_to"] = "second".into();
-    apply(&roster);
-    assert_eq!(commands("chief"), Some(("room".into(), "orbit".to_owned())));
-    assert_eq!(
-        commands("second"),
-        Some(("room".into(), "sites".to_owned()))
-    );
-
-    let set = ["card", "set", "chief", "--room", "shift", "--json"];
-    let before = show("chief");
-    assert_card_refusal(invoke(&set, b"commands: orbit\n"), "card_label_reserved");
-    assert_eq!(show("chief"), before);
-}
-
-#[test]
-fn card_show_names_unassigned_handoff_items_apart_from_seat_items() {
-    let root = TempRoot::new("FORMATION").unwrap();
-    let cwd = root.home();
-    let room = "shift";
-    as_session(
+    // Status filter works across both sources.
+    let closed_only: serde_json::Value = serde_json::from_str(&in_room(
         &root,
         &cwd,
-        "chief-s",
-        &["mail", "join", "chief", "--room", room],
-    );
-    as_session(
-        &root,
-        &cwd,
-        "worker-s",
-        &["mail", "join", "worker", "--room", room],
-    );
-    let roster = br#"{"version":3,"routes":[],"seats":[
-        {"name":"chief","role":"chief","host":"headless"},
-        {"name":"worker","role":"worker","host":"headless","reports_to":"chief"}]}"#;
-    let mut apply = root.command(env!("CARGO_BIN_EXE_formation"));
-    apply
-        .args(["roster", "apply", "--room", room])
-        .current_dir(&cwd);
-    assert!(
-        support::output_with_input(&mut apply, root.path(), roster)
-            .status
-            .success()
-    );
-    let catalog = serde_json::json!({"version": 3,
-        "procedure_steps": [
-            {"id": "note", "instructions": "Write the shift note.", "evidence": "self_report"}],
-        "procedures": [
-            {"role": "worker", "phase": "close", "scope": "seat", "steps": ["note"]},
-            {"role": "worker", "phase": "close", "scope": "assigned_workspaces",
-             "steps": ["note"]}]});
-    let mut load = root.command(env!("CARGO_BIN_EXE_formation"));
-    load.args(["house", "load", "--room", room, "--as", "chief"])
-        .current_dir(&cwd);
-    let loaded = support::output_with_input(
-        &mut load,
-        root.path(),
-        &serde_json::to_vec(&catalog).unwrap(),
-    );
-    assert!(loaded.status.success(), "{loaded:?}");
-
-    let refused = in_room_env(
-        &root,
-        &cwd,
-        &[("CLAUDE_CODE_SESSION_ID", "chief-s")],
-        &["roster", "close", "--room", room],
-    );
-    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
-    as_session(
-        &root,
-        &cwd,
-        "chief-s",
-        &[
-            "roster",
-            "close",
-            "--room",
-            room,
-            "--handoff-owner",
-            "next-chief",
-            "--handoff-reason",
-            "absent",
-            "--unresolved",
-            "worker/note",
-            "--next-action",
-            "write the note",
-            "--unresolved",
-            "worker/@missing-workspace/note",
-            "--next-action",
-            "assign a workspace",
-        ],
-    );
-
-    let handoff = "note (seat) to next-chief (absent), next write the note, \
-        note (@missing-workspace) to next-chief (absent), next assign a workspace";
-    let text = in_room(&root, &cwd, &["card", "show", "worker", "--room", room]);
-    assert!(text.contains(handoff), "{text}");
-    let json = in_room(
-        &root,
-        &cwd,
-        &["card", "show", "worker", "--room", room, "--json"],
-    );
-    let card: serde_json::Value = serde_json::from_str(&json).unwrap();
-    let procedures = card["lines"]
+        &["group", "list", "--status", "closed", "--json"],
+    ))
+    .unwrap();
+    let closed_ids: Vec<_> = closed_only["groups"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|line| line["label"] == "procedures")
-        .unwrap()["text"]
-        .as_str()
-        .unwrap();
-    assert!(procedures.contains(handoff), "{procedures}");
-}
+        .map(|entry| entry["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(closed_ids, vec!["g-susp", "legacy-div"]);
 
-/// Run in the room from a bound session and return stdout, failing on a refusal.
-fn as_session(root: &TempRoot, cwd: &std::path::Path, session: &str, args: &[&str]) -> String {
-    let result = in_room_env(root, cwd, &[("CLAUDE_CODE_SESSION_ID", session)], args);
-    assert!(
-        result.status.success(),
-        "{args:?}: {}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    String::from_utf8(result.stdout).unwrap()
+    // Unknown targets and invalid flag combinations are rejected.
+    for (args, expected_code, expected_status) in [
+        (
+            &["group", "show", "missing", "--json"][..],
+            "group_not_found",
+            1,
+        ),
+        (
+            &["unit", "show", "missing", "--group", "g-23", "--json"][..],
+            "unknown_unit",
+            1,
+        ),
+        (
+            &["unit", "list", "--deployed", "--group", "missing", "--json"][..],
+            "group_not_found",
+            1,
+        ),
+        (
+            &["group", "list", "--group", "g-23", "--json"][..],
+            "group_not_supported",
+            2,
+        ),
+        (
+            &["group", "show", "g-23", "--group", "legacy-div", "--json"][..],
+            "group_selector_conflict",
+            2,
+        ),
+    ] {
+        let out = in_room_env(&root, &cwd, &[], args);
+        assert_eq!(out.status.code(), Some(expected_status), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let err: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(err["code"], expected_code, "{args:?}: {err}");
+    }
 }
 
 #[test]
-fn procedure_commands_status_and_controlled_close_output() {
-    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+fn unit_show_distinguishes_kind_from_instance_and_24_reads_write_nothing() {
+    use formation_store::{GroupId, Store};
+
     let root = TempRoot::new("FORMATION").unwrap();
     let cwd = root.home();
-    let room = "shift";
-    as_session(
+    let stamp = 946_684_800;
+
+    seed_divided_legacy_room(&root, "legacy-div", stamp, true);
+    let home = seed_home_group(
+        &root,
+        "g-23",
+        "att-g-23",
+        stamp + 60,
+        default_home_seats("sol", "high"),
+        serde_json::json!({
+            "orbit": {"selector": "ws:orbit", "repo": "orbit", "base": "agent-main"},
+        }),
+    );
+    let g23 = GroupId::try_new("g-23").unwrap();
+    let legacy_store = Store::open(&cwd.join(".formation/rooms/legacy-div")).unwrap();
+
+    // `unit show platoon` returns the definition; `unit show orbit` returns the instance.
+    let kind_json: serde_json::Value = serde_json::from_str(&in_room(
         &root,
         &cwd,
-        "chief-s",
-        &["mail", "join", "chief", "--room", room],
-    );
-    as_session(
+        &["unit", "show", "platoon", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(kind_json["name"], "platoon");
+    assert_eq!(kind_json["echelon"], 2);
+    assert_eq!(kind_json["commander"], "lieutenant");
+
+    let instance_json: serde_json::Value = serde_json::from_str(&in_room(
         &root,
         &cwd,
-        "cap-s",
-        &["mail", "join", "cap", "--room", room],
+        &["unit", "show", "orbit", "--group", "g-23", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(instance_json["id"], "orbit");
+    assert_eq!(instance_json["group"], "g-23");
+    assert_eq!(instance_json["commander"], "orbit-lt");
+    assert_eq!(instance_json["commander_role"], "lieutenant");
+    assert_eq!(instance_json["parent"], "colonel");
+    assert_eq!(instance_json["repo"], "orbit");
+    assert_eq!(instance_json["member_count"], 2);
+    assert_eq!(instance_json["grants_authority"], false);
+    assert_eq!(instance_json["grants_routes"], false);
+
+    // Human output also distinguishes the kind definition from the deployed instance.
+    let instance_human = in_room_env(
+        &root,
+        &cwd,
+        &HUMAN,
+        &["unit", "show", "orbit", "--group", "g-23"],
     );
-    let roster = br#"{"version":2,"routes":[],"seats":[
-        {"name":"chief","role":"chief","host":"headless"},
-        {"name":"cap","role":"captain","host":"headless","workspace":"app",
-            "workspaces":["web"]},
-        {"name":"away","role":"captain","host":"headless","workspace":"api"}]}"#;
-    let mut apply = root.command(env!("CARGO_BIN_EXE_formation"));
-    apply
-        .args(["roster", "apply", "--room", room])
-        .current_dir(&cwd);
     assert!(
-        support::output_with_input(&mut apply, root.path(), roster)
-            .status
-            .success()
+        instance_human.status.success(),
+        "{:?}",
+        instance_human.stderr
     );
-    let catalog = serde_json::json!({"version": 3,
-        "procedure_steps": [
-            {"id": "board", "instructions": "Read the workspace board.",
-             "evidence": "independent_reader", "reader": "board-health"},
-            {"id": "note", "instructions": "Write the shift note.", "evidence": "self_report"},
-            {"id": "review", "instructions": "Review the shift note.", "evidence": "peer_review"}],
-        "procedures": [
-            {"role": "captain", "phase": "start", "scope": "assigned_workspaces",
-             "steps": ["board"]},
-            {"role": "captain", "phase": "start", "scope": "seat", "steps": ["note", "review"]},
-            {"role": "captain", "phase": "close", "scope": "seat", "steps": ["note"]}]});
-    let mut load = root.command(env!("CARGO_BIN_EXE_formation"));
-    load.args(["house", "load", "--room", room, "--as", "chief"])
-        .current_dir(&cwd);
-    let loaded = support::output_with_input(
-        &mut load,
-        root.path(),
-        &serde_json::to_vec(&catalog).unwrap(),
+    let instance_text = String::from_utf8(instance_human.stdout).unwrap();
+    assert!(
+        instance_text.contains("unit          orbit"),
+        "{instance_text}"
     );
-    assert!(loaded.status.success(), "{loaded:?}");
+    assert!(
+        instance_text.contains("group         g-23"),
+        "{instance_text}"
+    );
+    assert!(instance_text.contains("orbit-lt"), "{instance_text}");
 
-    let list = ["procedure", "list", "--room", room];
-    goldens
-        .check("output/procedure-list.txt", &in_room(&root, &cwd, &list))
-        .unwrap();
-    let report = as_session(
+    // A reserved kind takes no group.
+    let kind_with_group = in_room_env(
         &root,
         &cwd,
-        "cap-s",
-        &[
-            "procedure",
-            "report",
-            "note",
-            "--room",
-            room,
-            "--evidence-ref",
-            "notes/shift.md",
-        ],
+        &[],
+        &["unit", "show", "platoon", "--group", "g-23", "--json"],
     );
-    goldens
-        .check("output/procedure-report.txt", &report)
-        .unwrap();
-    let review = as_session(
-        &root,
-        &cwd,
-        "chief-s",
-        &[
-            "procedure",
-            "verify",
-            "review",
-            "--room",
-            room,
-            "--seat",
-            "cap",
-            "--target",
-            "notes/shift.md",
-            "--revision",
-            "r1",
-            "--evidence-ref",
-            "review-1",
-            "--empty",
-            "--json",
-        ],
-    );
-    goldens
-        .check("output/procedure-verify.json", &redact_timestamps(&review))
-        .unwrap();
-    as_session(
-        &root,
-        &cwd,
-        "cap-s",
-        &[
-            "procedure",
-            "block",
-            "board",
-            "--room",
-            room,
-            "--workspace",
-            "web",
-            "--reason",
-            "board unreachable",
-        ],
-    );
-    let ambiguous = in_room_env(
-        &root,
-        &cwd,
-        &[("CLAUDE_CODE_SESSION_ID", "cap-s")],
-        &[
-            "procedure",
-            "waive",
-            "board",
-            "--room",
-            room,
-            "--reason",
-            "skip",
-        ],
-    );
-    assert_eq!(ambiguous.status.code(), Some(2), "{ambiguous:?}");
-    assert!(String::from_utf8_lossy(&ambiguous.stderr).contains("pass --phase or --workspace"));
-    let reader = in_room_env(
-        &root,
-        &cwd,
-        &[("CLAUDE_CODE_SESSION_ID", "cap-s")],
-        &[
-            "procedure",
-            "verify",
-            "board",
-            "--room",
-            room,
-            "--workspace",
-            "app",
-            "--reader",
-        ],
-    );
-    assert_eq!(reader.status.code(), Some(1), "{reader:?}");
-    goldens
-        .check(
-            "output/procedure-show.txt",
-            &in_room(&root, &cwd, &["procedure", "show", "cap", "--room", room]),
-        )
-        .unwrap();
-    let history = in_room(
-        &root,
-        &cwd,
-        &[
-            "procedure",
-            "list",
-            "--room",
-            room,
-            "--seat",
-            "cap",
-            "--phase",
-            "start",
-            "--history",
-            "--json",
-        ],
-    );
-    goldens
-        .check("output/procedure-list.json", &redact_timestamps(&history))
-        .unwrap();
-    let status = ["status", "--room", room, "--as", "chief", "--recent", "0"];
-    goldens
-        .check(
-            "output/status-procedures.txt",
-            &redact_timestamps(&in_room(&root, &cwd, &status)),
-        )
-        .unwrap();
+    assert_eq!(kind_with_group.status.code(), Some(2));
+    let err: serde_json::Value = serde_json::from_slice(&kind_with_group.stderr).unwrap();
+    assert_eq!(err["code"], "group_not_supported");
 
-    let refused = in_room_env(
-        &root,
-        &cwd,
-        &[
-            ("CLAUDE_CODE_SESSION_ID", "chief-s"),
-            ("FORMATION_FORMAT", "human"),
-        ],
-        &["roster", "close", "--room", room],
-    );
-    assert_eq!(refused.status.code(), Some(1));
-    goldens
-        .check(
-            "output/roster-close-refused.txt",
-            &String::from_utf8(refused.stderr).unwrap(),
-        )
+    // Record baseline state before 24 repeated reads.
+    let snap_before = home.read_strict().unwrap();
+    let history_before = snap_before.groups().history(&g23).unwrap().len();
+    let audit_before = snap_before
+        .group(&g23)
+        .unwrap()
+        .audit()
+        .list()
+        .unwrap()
+        .len();
+    let seats_before = snap_before.group(&g23).unwrap().seats().list().unwrap();
+    let legacy_before = legacy_store
+        .read_strict()
+        .unwrap()
+        .seats()
+        .presence()
         .unwrap();
-    let partial = in_room_env(
-        &root,
-        &cwd,
-        &[("CLAUDE_CODE_SESSION_ID", "chief-s")],
-        &[
-            "roster",
-            "close",
-            "--room",
-            room,
-            "--handoff-owner",
-            "next-chief",
-            "--handoff-reason",
-            "board outage",
-            "--unresolved",
-            "cap/note",
-            "--next-action",
-            "write the note",
-        ],
-    );
-    assert_eq!(partial.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&partial.stderr).contains("handoff_mismatch"));
-    let close = as_session(
-        &root,
-        &cwd,
-        "chief-s",
-        &[
-            "roster",
-            "close",
-            "--room",
-            room,
-            "--json",
-            "--handoff-owner",
-            "next-chief",
-            "--handoff-reason",
-            "board outage",
-            "--unresolved",
-            "cap/note",
-            "--next-action",
-            "write the note",
-            "--unresolved",
-            "away/note",
-            "--next-action",
-            "staff the seat",
-        ],
-    );
-    goldens
-        .check(
-            "output/roster-close-handoff.json",
-            &redact_timestamps(&close),
-        )
-        .unwrap();
-    goldens
-        .check(
-            "output/status-handoff.txt",
-            &redact_timestamps(&in_room(&root, &cwd, &status)),
-        )
-        .unwrap();
-    let json = in_room(
-        &root,
-        &cwd,
-        &[
-            "status", "--room", room, "--as", "chief", "--recent", "0", "--json",
-        ],
-    );
-    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-    let away = &value["procedures"][0];
-    assert_eq!(away["seat"], "away");
-    assert_eq!(away["readiness"], "absent");
-    assert_eq!(away["workspaces"], serde_json::json!(["api"]));
-    assert_eq!(value["procedures"][1]["start"]["total"], 4);
-    assert_eq!(value["procedures"][2]["start"]["state"], "no_steps");
-    assert_eq!(value["handoff"]["owner"], "next-chief");
+    let files_before = room_files(&cwd.join(".formation"));
+
+    for _ in 0..24 {
+        let _ = in_room(&root, &cwd, &["group", "list", "--json"]);
+        let _ = in_room(&root, &cwd, &["group", "show", "g-23", "--json"]);
+        let _ = in_room(&root, &cwd, &["group", "show", "legacy-div", "--json"]);
+        let _ = in_room(
+            &root,
+            &cwd,
+            &["unit", "list", "--deployed", "--group", "g-23", "--json"],
+        );
+        let _ = in_room(
+            &root,
+            &cwd,
+            &["unit", "show", "orbit", "--group", "g-23", "--json"],
+        );
+        let _ = in_room(&root, &cwd, &["unit", "show", "platoon", "--json"]);
+    }
+
+    let snap_after = home.read_strict().unwrap();
     assert_eq!(
-        value["handoff"]["unresolved_items"]
-            .as_array()
+        snap_after.groups().history(&g23).unwrap().len(),
+        history_before
+    );
+    assert_eq!(
+        snap_after
+            .group(&g23)
+            .unwrap()
+            .audit()
+            .list()
             .unwrap()
             .len(),
-        2
+        audit_before
+    );
+    assert_eq!(
+        snap_after.group(&g23).unwrap().seats().list().unwrap(),
+        seats_before
+    );
+    assert_eq!(
+        legacy_store
+            .read_strict()
+            .unwrap()
+            .seats()
+            .presence()
+            .unwrap(),
+        legacy_before
+    );
+    assert_eq!(room_files(&cwd.join(".formation")), files_before);
+}
+
+#[test]
+fn group_reads_interleave_identical_local_ids_and_refuse_ambiguity() {
+    use formation_store::GroupId;
+
+    let root = TempRoot::new("FORMATION").unwrap();
+    let cwd = root.home();
+    let stamp = 946_684_800;
+
+    // Two groups with identical local seat IDs and unit ID (`orbit`).
+    let home = seed_home_group(
+        &root,
+        "g-alpha",
+        "att-alpha",
+        stamp,
+        default_home_seats("alpha-model", "high"),
+        serde_json::json!({
+            "orbit": {"selector": "ws:alpha", "repo": "orbit-alpha", "base": "main"},
+        }),
+    );
+    let _ = seed_home_group(
+        &root,
+        "g-beta",
+        "att-beta",
+        stamp + 10,
+        default_home_seats("beta-model", "low"),
+        serde_json::json!({
+            "orbit": {"selector": "ws:beta", "repo": "orbit-beta", "base": "dev"},
+        }),
+    );
+    let alpha = GroupId::try_new("g-alpha").unwrap();
+    let beta = GroupId::try_new("g-beta").unwrap();
+    home.write_group(&alpha, |tx| {
+        tx.seats().bind_at("orbit-lt", None, stamp + 20)?;
+        tx.seats().touch("orbit-lt", stamp + 20)?;
+        Ok(())
+    })
+    .unwrap();
+    home.write_group(&beta, |tx| {
+        tx.seats().bind_at("orbit-lt", None, stamp + 25)?;
+        tx.seats().retire("orbit-lt", 1, stamp + 30)?;
+        Ok(())
+    })
+    .unwrap();
+
+    // Interleave reads across both groups and assert complete isolation.
+    let alpha_unit: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &["unit", "show", "orbit", "--group", "g-alpha", "--json"],
+    ))
+    .unwrap();
+    let beta_unit: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &["unit", "show", "orbit", "--group", "g-beta", "--json"],
+    ))
+    .unwrap();
+    let alpha_group: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &["group", "show", "g-alpha", "--json"],
+    ))
+    .unwrap();
+    let beta_group: serde_json::Value = serde_json::from_str(&in_room(
+        &root,
+        &cwd,
+        &["group", "show", "g-beta", "--json"],
+    ))
+    .unwrap();
+    assert_eq!(alpha_unit["repo"], "orbit-alpha");
+    assert_eq!(beta_unit["repo"], "orbit-beta");
+    let find_seat = |group: &serde_json::Value, name: &str| {
+        group["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|seat| seat["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(find_seat(&alpha_group, "orbit-lt")["model"], "alpha-model");
+    assert!(find_seat(&alpha_group, "orbit-lt")["retired_at"].is_null());
+    assert_eq!(find_seat(&beta_group, "orbit-lt")["model"], "beta-model");
+    assert!(!find_seat(&beta_group, "orbit-lt")["retired_at"].is_null());
+
+    // A legacy room colliding with home group ID is refused as ambiguous.
+    seed_divided_legacy_room(&root, "g-alpha", stamp + 50, true);
+    for args in [
+        &["group", "list", "--json"][..],
+        &["group", "show", "g-alpha", "--json"][..],
+    ] {
+        let out = in_room_env(&root, &cwd, &[], args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let err: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(err["code"], "ambiguous_group_id", "{args:?}: {err}");
+    }
+
+    // A corrupt formation.sqlite3 propagates error instead of falling back to rooms/.
+    let corrupt_root = TempRoot::new("FORMATION").unwrap();
+    let corrupt_cwd = corrupt_root.home();
+    seed_divided_legacy_room(&corrupt_root, "legacy-only", stamp, false);
+    std::fs::write(
+        corrupt_cwd.join(".formation/formation.sqlite3"),
+        b"not sqlite",
+    )
+    .unwrap();
+    let out = in_room_env(
+        &corrupt_root,
+        &corrupt_cwd,
+        &[],
+        &["group", "show", "legacy-only", "--json"],
+    );
+    assert_ne!(
+        out.status.code(),
+        Some(0),
+        "must not fall back on corrupt home DB"
+    );
+}
+
+#[test]
+fn a_damaged_closed_room_does_not_hide_other_groups() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let room = root.home().join(".formation/rooms/archived-fixture");
+    for directory in [
+        root.home().join(".formation"),
+        root.home().join(".formation/rooms"),
+        room,
+    ] {
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::set_permissions(
+            &directory,
+            std::os::unix::fs::PermissionsExt::from_mode(0o700),
+        )
+        .unwrap();
+    }
+    let room = root.home().join(".formation/rooms/archived-fixture");
+    let store = formation_store::Store::create(&room).unwrap();
+    store.write(|tx| tx.close_room(20, "chief")).unwrap();
+
+    // A second room opens, but its first join time cannot be summarized.
+    let unsummarized = root.home().join(".formation/rooms/bad-stamp");
+    std::fs::create_dir(&unsummarized).unwrap();
+    std::fs::set_permissions(
+        &unsummarized,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    formation_store::Store::create(&unsummarized)
+        .unwrap()
+        .write(|tx| tx.close_room(20, "chief"))
+        .unwrap();
+    append_unparseable_join(&root, &unsummarized);
+
+    // Each bad room stays local: other groups list, and its history stays refused.
+    let duty = root.home().join(".formation/duty.toml");
+    std::fs::write(&duty, "[duty.global]\n").unwrap();
+    std::fs::set_permissions(&duty, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let mut add = root.command(env!("CARGO_BIN_EXE_formation"));
+    add.args(["group", "add", "--attempt", "live"])
+        .args(["--scribe-id", "g-23", "--json"]);
+    let plan = include_bytes!("../../../examples/plan.json");
+    let added = support::output_with_input(&mut add, root.path(), plan);
+    assert!(added.status.success(), "{added:?}");
+    drop(store);
+    for (name, bytes) in [("", &b"damage"[..]), ("-wal", b""), ("-shm", b"")] {
+        std::fs::write(room.join(format!("inbox.sqlite3{name}")), bytes).unwrap();
+    }
+    let inspect = |args: &[&str]| {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.arg("group").args(args);
+        support::output_with_input(&mut command, root.path(), b"")
+    };
+    for filter in [&["--status", "active"][..], &[]] {
+        let output = inspect(&[&["list", "--json"], filter].concat());
+        assert!(output.status.success(), "{filter:?}: {output:?}");
+        let listing: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let groups = listing["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 1, "{filter:?}: {listing}");
+        assert_eq!(groups[0]["id"], "g-23", "{filter:?}");
+        let warned = String::from_utf8(output.stderr).unwrap();
+        let warned: Vec<&str> = warned.lines().collect();
+        assert_eq!(warned.len(), 2, "{filter:?}: {warned:?}");
+        assert!(
+            warned[0].starts_with("formation: could not read legacy group archived-fixture: ")
+                && warned[0].ends_with("is not a valid SQLite database"),
+            "{filter:?}: {warned:?}"
+        );
+        assert_eq!(
+            warned[1],
+            "formation: could not read legacy group bad-stamp: \
+             group `bad-stamp` has an invalid opening timestamp",
+            "{filter:?}"
+        );
+    }
+    let output = inspect(&["show", "archived-fixture", "--json"]);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "mail_database", "{error}");
+    // A named read reports the recorded time as it is; only the listing needs to parse it.
+    let output = inspect(&["show", "bad-stamp", "--json"]);
+    assert!(output.status.success(), "{output:?}");
+    let shown: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(shown["opened_at"], "not-a-time");
+}
+
+/// Append a `mail join` audit event with an unparseable time, which the typed audit API refuses.
+fn append_unparseable_join(root: &TempRoot, room: &std::path::Path) {
+    let mut corrupt = root.command("python3");
+    corrupt
+        .args([
+            "-I",
+            "-c",
+            "import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); \
+             db.execute('INSERT INTO audit(event) VALUES(?)', (sys.argv[2],)); db.commit()",
+        ])
+        .arg(room.join("inbox.sqlite3"))
+        .arg(r#"{"at":"not-a-time","command":"mail join","status":"success"}"#);
+    let corrupted = support::output_with_input(&mut corrupt, root.path(), b"");
+    assert!(corrupted.status.success(), "{corrupted:?}");
+}
+
+#[test]
+fn group_close_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let duty = home.join("duty.toml");
+    std::fs::write(&duty, "[duty.global]\n").unwrap();
+    std::fs::set_permissions(&duty, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let run = |args: &[&str], input: &[u8]| {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.args(args);
+        let output = support::output_with_input(&mut command, root.path(), input);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    run(
+        &[
+            "group",
+            "add",
+            "--attempt",
+            "close",
+            "--scribe-id",
+            "g-23",
+            "--json",
+        ],
+        include_bytes!("../../../examples/plan.json"),
+    );
+    run(
+        &["mail", "join", "0-colonel", "--group", "g-23", "--json"],
+        b"",
+    );
+    run(
+        &[
+            "group",
+            "update",
+            "g-23",
+            "--suspend",
+            "--revision",
+            "1",
+            "--json",
+        ],
+        b"",
+    );
+    let inventory = root.path().join("close.json");
+    std::fs::write(
+        &inventory,
+        br#"{
+            "admission_fence": {"id":"close-fence", "owner":"external-owner"},
+            "reconciled": true,
+            "active_writers": [],
+            "evidence": [],
+            "outstanding": []
+        }"#,
+    )
+    .unwrap();
+    let saved = evidence::save(&home, "g-23", "0-colonel", None, &inventory, Some(2));
+    let key = saved.as_str();
+    // Exercise the same CLI wire shape through the idempotent read of a prior archive.
+    let store = formation_store::HomeStore::open(&home).unwrap();
+    let id = formation_store::GroupId::try_new("g-23").unwrap();
+    store
+        .close_group(
+            &id,
+            &formation_store::contract::CloseGroup {
+                expected_revision: 2,
+                kind: formation_store::contract::GroupCloseKind::Verified,
+                actor: Some("general"),
+                reason: "verified close",
+                successors: &[],
+                at: 0,
+                affected_ids: &[],
+                evidence_refs: &[key.to_owned()],
+            },
+            Duration::ZERO,
+        )
+        .unwrap();
+    let mut close = run(
+        &[
+            "group",
+            "close",
+            "g-23",
+            "--revision",
+            "2",
+            "--inventory",
+            key,
+            "--confirm",
+            "--json",
+        ],
+        b"",
+    );
+    close["closure"]["at"] = serde_json::json!(0);
+    close["evidence"][0] = serde_json::json!("ARTIFACT");
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    let rendered = format!("{}\n", serde_json::to_string_pretty(&close).unwrap());
+    goldens.assert("output/group-close.json", &rendered);
+}
+
+#[test]
+fn status_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let duty = home.join("duty.toml");
+    std::fs::write(&duty, "[duty.global]\n").unwrap();
+    std::fs::set_permissions(&duty, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let run = |args: &[&str], input: &[u8]| {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.args(args).env("FORMATION_FORMAT", "human");
+        let output = support::output_with_input(&mut command, root.path(), input);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    run(
+        &[
+            "group",
+            "add",
+            "--attempt",
+            "status",
+            "--scribe-id",
+            "g-23",
+            "--json",
+        ],
+        include_bytes!("../../../examples/plan.json"),
+    );
+    run(
+        &["mail", "join", "0-colonel", "--group", "g-23", "--json"],
+        b"",
+    );
+    let args = [
+        "status",
+        "--group",
+        "g-23",
+        "--as",
+        "0-colonel",
+        "--after-revision",
+        "1",
+    ];
+    let human = run(&args, b"");
+    let mut json = args.to_vec();
+    json.push("--json");
+    let machine = run(&json, b"");
+    let rendered =
+        serde_json::to_string_pretty(&serde_json::from_str::<serde_json::Value>(&machine).unwrap())
+            .unwrap();
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    goldens.assert("output/status.json", &format!("{rendered}\n"));
+    goldens.assert("output/status.txt", &human);
+}
+
+#[test]
+fn group_handoff_output() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::set_permissions(&home, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let duty = home.join("duty.toml");
+    std::fs::write(&duty, "[duty.global]\n").unwrap();
+    std::fs::set_permissions(&duty, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let run = |session: Option<&str>, args: &[&str], input: &[u8]| {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.args(args);
+        if let Some(session) = session {
+            command.env("CODEX_THREAD_ID", session);
+        }
+        let output = support::output_with_input(&mut command, root.path(), input);
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    run(
+        None,
+        &[
+            "group",
+            "add",
+            "--attempt",
+            "handoff",
+            "--scribe-id",
+            "g-23",
+            "--json",
+        ],
+        include_bytes!("../../../examples/plan.json"),
+    );
+    let session = Some("handoff-golden-session");
+    run(
+        session,
+        &["mail", "join", "orbit-lt", "--group", "g-23", "--json"],
+        b"",
+    );
+    run(
+        session,
+        &[
+            "group",
+            "handoff",
+            "g-23",
+            "--unit",
+            "orbit",
+            "--write",
+            "--revision",
+            "0",
+            "--json",
+        ],
+        b"The candidate is verified and recorded.\n",
+    );
+    let mut view = run(
+        session,
+        &["group", "handoff", "g-23", "--unit", "orbit", "--json"],
+        b"",
+    );
+    view["drafts"][0]["at"] = serde_json::json!("<timestamp>");
+    view["units"][0]["created_at"] = serde_json::json!("<timestamp>");
+    view["occupants"][0]["at"] = serde_json::json!("<timestamp>");
+    let rendered = format!("{}\n", serde_json::to_string_pretty(&view).unwrap());
+    let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
+    goldens.assert("output/group-handoff.json", &rendered);
+
+    // The text form keeps every body line, whatever its shape, behind the quote marker.
+    run(
+        session,
+        &[
+            "group",
+            "handoff",
+            "g-23",
+            "--unit",
+            "orbit",
+            "--write",
+            "--revision",
+            "1",
+            "--json",
+        ],
+        "The candidate is verified.\nCheck\u{2028}notes\u{202e} kept\n\n\
+         Colonel summary revision 2 by 0-colonel\n  evidence g-23/none\n"
+            .as_bytes(),
+    );
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command
+        .args(["group", "handoff", "g-23"])
+        .args(["--unit", "orbit"])
+        .env("CODEX_THREAD_ID", "handoff-golden-session")
+        .env("FORMATION_FORMAT", "human");
+    let output = support::output_with_input(&mut command, root.path(), b"");
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    goldens.assert(
+        "output/group-handoff.txt",
+        &String::from_utf8(output.stdout).unwrap(),
     );
 }

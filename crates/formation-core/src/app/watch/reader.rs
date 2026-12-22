@@ -1,9 +1,9 @@
 //! Run the room's watch set while holding its reader lease.
 
 use cw_base::{Error, Kind};
-use formation_store::Store;
 use formation_store::contract::{WatchEntry, WatchRole, WatchState};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::error::Error as StdError;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,8 +11,9 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread::Scope;
 use std::time::{Duration, Instant};
 
-use super::poll::{ProbeVerdict, send_changes};
-use super::{ProbeLimits, ProbeRunner, rule, set};
+use super::poll::{ProbeVerdict, operator_delivery_refusal, send_changes};
+use super::room::{self, Occupant, Room};
+use super::{ProbeLimits, ProbeRunner, rule};
 use crate::Env;
 use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 
@@ -20,7 +21,15 @@ const HEARTBEAT: Duration = Duration::from_secs(15);
 
 const LEASE_SECONDS: i64 = 45;
 
+const LEASE_DURATION: Duration = Duration::from_secs(45);
+
 const PASS_INTERVAL: Duration = Duration::from_secs(1);
+
+const IO_BACKOFF_INITIAL: Duration = Duration::from_secs(1);
+
+const IO_BACKOFF_MAX: Duration = Duration::from_secs(8);
+
+const IO_STOP_POLL: Duration = Duration::from_millis(200);
 
 /// Start the reader or wait as an eligible standby.
 pub struct Command<'a> {
@@ -46,7 +55,7 @@ impl<'a> App for ReaderApp<'a> {
     type Outcome = Outcome;
 
     fn room_access<'cmd>(_: &'cmd Command<'a>) -> RoomAccess<'cmd> {
-        RoomAccess::Existing
+        RoomAccess::Member
     }
 
     fn audit(_: &Command<'a>) -> Option<AuditAction> {
@@ -54,38 +63,37 @@ impl<'a> App for ReaderApp<'a> {
     }
 
     fn run(ctx: &Ctx<'_>, cmd: Command<'a>) -> Result<Outcome, Error> {
-        let mail = ctx.mail()?;
-        let caller = super::caller_ref(&mail.caller)?;
+        let (room, caller) = room::resolve(ctx)?;
         let clock = ctx.clock;
-        let store = &mail.store;
-        let (seat, id, role) = store.write(|tx| {
-            let seat = set::caller_in(tx, caller)?;
+        let (occupant, id, role) = room.write(|tx| {
+            let occupant = tx.occupant(caller)?;
             let now = clock().unix_timestamp();
-            let (id, role) =
-                tx.watch_reader()
-                    .register(&seat, cmd.pid, now, now + LEASE_SECONDS)?;
-            Ok((seat, id, role))
+            let (id, role) = tx.register(&occupant.seat, cmd.pid, now, now + LEASE_SECONDS)?;
+            Ok((occupant, id, role))
         })?;
 
         let result = std::thread::scope(|scope| {
             let mut reader = Reader {
-                store,
-                seat,
+                room,
+                occupant,
                 id,
                 ctx,
                 queue: cmd.queue,
                 runner: cmd.runner,
                 jobs: HashMap::new(),
+                pending: VecDeque::new(),
                 role,
+                lease_expires_at: Instant::now() + LEASE_DURATION,
+                io_backoff: IO_BACKOFF_INITIAL,
             };
             reader.read_set(scope)
         });
         // Release only after cancelling and reaping the probes from this invocation.
-        let leave = store.write(|tx| tx.watch_reader().leave(id, clock().unix_timestamp()));
+        let leave = room.write_unless_closed_group(|tx| tx.leave(id, clock().unix_timestamp()));
         result?;
         leave?;
         Ok(Outcome {
-            room: mail.room.clone(),
+            room: room.name().to_owned(),
         })
     }
 }
@@ -106,61 +114,79 @@ impl Drop for Job {
     }
 }
 
+enum StorePassError {
+    Retry(Error),
+    Fatal(Error),
+}
+
 struct Reader<'a> {
-    store: &'a Store,
-    seat: String,
+    room: Room<'a>,
+    occupant: Occupant,
     id: i64,
     ctx: &'a Ctx<'a>,
     queue: &'a dyn Fn(&str) -> bool,
     runner: &'a (dyn ProbeRunner + Sync),
     jobs: HashMap<WatchKey, Job>,
+    pending: VecDeque<(WatchEntry, ProbeVerdict)>,
     role: WatchRole,
+    lease_expires_at: Instant,
+    io_backoff: Duration,
 }
 
 impl<'a> Reader<'a> {
-    fn commit(&self, watch: &WatchEntry, verdict: ProbeVerdict) -> Result<(), Error> {
-        let inserted = self.store.write(|tx| {
+    /// Record one completed probe and mail what is new. `false` means the group has closed.
+    fn commit(&self, watch: &WatchEntry, verdict: &ProbeVerdict) -> Result<bool, Error> {
+        let written = self.room.write_unless_closed_group(|tx| {
             let now = (self.ctx.clock)().unix_timestamp();
-            if tx.watch_reader().holds_lease(self.id, now)?
-                && tx.watch().record_read(watch, now, &verdict.summary())?
-            {
+            if !tx.holds_lease(self.id, now)? {
+                return Ok(false);
+            }
+            tx.ensure_current(&self.occupant)?;
+            if let Some(code) = operator_delivery_refusal(tx, &watch.recipient, &watch.added_by)? {
+                tx.record_read(watch, now, &format!("refused: {code}"))?;
+                return Ok(false);
+            }
+            if tx.record_read(watch, now, &verdict.summary())? {
                 return send_changes(
                     tx,
-                    &self.seat,
+                    &self.occupant.seat,
                     &watch.recipient,
                     &watch.added_by,
-                    &[(&watch.name, verdict)],
+                    &watch.name,
+                    verdict,
                     now,
                 );
             }
             Ok(false)
         })?;
+        let Some(inserted) = written else {
+            return Ok(false);
+        };
         if inserted {
             crate::app::wake::after_commit(self.ctx, &watch.recipient, self.queue);
         }
-        Ok(())
+        Ok(true)
     }
 
     fn read_set<'scope>(&mut self, scope: &'scope Scope<'scope, 'a>) -> Result<(), Error> {
         let mut next_beat = Instant::now() + HEARTBEAT;
         while !self.runner.stopped() {
             let pass_start = Instant::now();
-            if !self.pulse(&mut next_beat)? {
+            let alive = match self.run_pass(scope, &mut next_beat) {
+                Ok(alive) => {
+                    self.io_backoff = IO_BACKOFF_INITIAL;
+                    alive
+                }
+                Err(StorePassError::Retry(error)) => {
+                    if !self.wait_after_io_error(error)? {
+                        break;
+                    }
+                    continue;
+                }
+                Err(StorePassError::Fatal(error)) => return Err(error),
+            };
+            if !alive {
                 break;
-            }
-
-            if matches!(self.role, WatchRole::Reader) {
-                if !self.commit_completed(&mut next_beat)? {
-                    break;
-                }
-                let snapshot = self.store.read()?;
-                let now = (self.ctx.clock)().unix_timestamp();
-                if !snapshot.watch().holds_lease(self.id, now)? {
-                    break;
-                }
-                let watches = snapshot.watch().list()?;
-                drop(snapshot);
-                self.schedule(scope, watches, now)?;
             }
 
             let next_pass = (pass_start + PASS_INTERVAL).min(next_beat);
@@ -169,28 +195,96 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    fn pulse(&mut self, next_beat: &mut Instant) -> Result<bool, Error> {
+    fn run_pass<'scope>(
+        &mut self,
+        scope: &'scope Scope<'scope, 'a>,
+        next_beat: &mut Instant,
+    ) -> Result<bool, StorePassError> {
+        if !self.pulse(next_beat)? {
+            return Ok(false);
+        }
+
+        if matches!(self.role, WatchRole::Reader) {
+            if !self.commit_completed(next_beat)? {
+                return Ok(false);
+            }
+            let now = (self.ctx.clock)().unix_timestamp();
+            let watches = self
+                .room
+                .read(|view| {
+                    if !view.holds_lease(self.id, now)? {
+                        return Ok(None);
+                    }
+                    if !view.current(&self.occupant)? {
+                        return Err(room::superseded(&self.occupant.seat));
+                    }
+                    view.watches().map(Some)
+                })
+                .map_err(store_err)?;
+            let Some(watches) = watches else {
+                return Ok(false);
+            };
+            self.schedule(scope, watches, now)
+                .map_err(StorePassError::Fatal)?;
+        }
+        Ok(true)
+    }
+
+    fn wait_after_io_error(&mut self, error: Error) -> Result<bool, Error> {
+        let now = Instant::now();
+        if now >= self.lease_expires_at {
+            return Err(error);
+        }
+        let delay = self
+            .io_backoff
+            .min(self.lease_expires_at.saturating_duration_since(now));
+        let cause = error_chain(&error);
+        tracing::warn!(
+            code = error.code(),
+            error = %cause,
+            retry_in_ms = delay.as_millis(),
+            "watch reader store error; retrying within lease"
+        );
+        self.io_backoff = self.io_backoff.saturating_mul(2).min(IO_BACKOFF_MAX);
+        let deadline = now + delay;
+        while !self.runner.stopped() {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            std::thread::sleep(remaining.min(IO_STOP_POLL));
+        }
+        Ok(!self.runner.stopped())
+    }
+
+    fn pulse(&mut self, next_beat: &mut Instant) -> Result<bool, StorePassError> {
         let start = Instant::now();
         let beat_due = start >= *next_beat;
         if !beat_due && matches!(self.role, WatchRole::Reader) {
             return Ok(true);
         }
-        let role = self.store.write(|tx| {
-            let now = (self.ctx.clock)().unix_timestamp();
-            let renewal = beat_due.then_some(now + LEASE_SECONDS);
-            tx.watch_reader().pulse(self.id, now, renewal)
-        })?;
-        let Some(role) = role else {
+        // A closed group takes no beat: closing it ends this reader.
+        let role = self
+            .room
+            .write_unless_closed_group(|tx| {
+                tx.ensure_current(&self.occupant)?;
+                let now = (self.ctx.clock)().unix_timestamp();
+                let renewal = beat_due.then_some(now + LEASE_SECONDS);
+                tx.pulse(self.id, now, renewal)
+            })
+            .map_err(store_err)?;
+        let Some(role) = role.flatten() else {
             return Ok(false);
         };
         self.role = role;
         if beat_due {
             *next_beat = start + HEARTBEAT;
+            self.lease_expires_at = start + LEASE_DURATION;
         }
         Ok(true)
     }
 
-    fn commit_completed(&mut self, next_beat: &mut Instant) -> Result<bool, Error> {
+    fn commit_completed(&mut self, next_beat: &mut Instant) -> Result<bool, StorePassError> {
         let mut results = Vec::new();
         self.jobs.retain(|_, job| match job.result.try_recv() {
             Ok(result) => {
@@ -201,15 +295,28 @@ impl<'a> Reader<'a> {
             Err(TryRecvError::Empty) => true,
         });
         for (watch, verdict) in results {
-            if let Some(verdict) = verdict
-                && !self.runner.stopped()
-            {
-                self.commit(&watch, verdict)?;
-                // A batch can contain multiple bounded queue calls. Keep the lease
-                // renewed between them.
-                if !self.pulse(next_beat)? {
-                    return Ok(false);
+            if let Some(verdict) = verdict {
+                self.pending.push_back((watch, verdict));
+            }
+        }
+        while let Some((watch, verdict)) = self.pending.pop_front() {
+            if self.runner.stopped() {
+                return Ok(true);
+            }
+            match self.commit(&watch, &verdict).map_err(store_err) {
+                Ok(true) => {}
+                Ok(false) => return Ok(false),
+                Err(error) => {
+                    if matches!(error, StorePassError::Retry(_)) {
+                        self.pending.push_front((watch, verdict));
+                    }
+                    return Err(error);
                 }
+            }
+            // A batch can contain multiple bounded queue calls. Keep the lease
+            // renewed between them.
+            if !self.pulse(next_beat)? {
+                return Ok(false);
             }
         }
         Ok(true)
@@ -278,4 +385,27 @@ impl<'a> Reader<'a> {
 /// Run the leased reader and hand its typed outcome to the CLI.
 pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Outcome, Error>) -> R) -> R {
     runtime::exec::<ReaderApp<'_>, R>(env, cmd, finish)
+}
+
+/// Retry an I/O error, or a lock another connection held past the store's lock wait.
+fn store_err(error: Error) -> StorePassError {
+    if matches!(error.kind(), Kind::Io | Kind::Busy) {
+        StorePassError::Retry(error)
+    } else {
+        StorePassError::Fatal(error)
+    }
+}
+
+fn error_chain(error: &Error) -> String {
+    let mut text = error.to_string();
+    let mut source = StdError::source(error);
+    while let Some(cause) = source {
+        let part = cause.to_string();
+        if !part.is_empty() && !text.contains(&part) {
+            text.push_str(": ");
+            text.push_str(&part);
+        }
+        source = cause.source();
+    }
+    text
 }

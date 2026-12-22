@@ -1,0 +1,27 @@
+Open, inspect and staff groups and read historical shifts
+
+Usage: formation group [OPTIONS] <COMMAND>
+
+Inspect:
+  list     List groups in the Formation home and closed legacy groups, newest first
+  show     Show a group or closed legacy group without joining or writing events
+
+Open:
+  check    Validate a platoon plan on stdin offline; grants no routes
+  add      Open a group from a platoon plan on stdin, or resume its opening attempt
+  start    Start planned seats through the host adapter, or hand one off to a replacement
+
+Run:
+  apply    Preview a full platoon plan against a group; --confirm applies it
+  update   Change a group's title, or suspend or resume it, at an expected revision
+  handoff  Read or file a platoon report or colonel summary
+
+Finish:
+  close    Close an unused group, or verify and archive a suspended one
+
+Help:
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --group <NAME|PATH>  Group; see each command's help for its default
+  -h, --help               Print help

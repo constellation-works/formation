@@ -1,0 +1,6 @@
+group status-room (legacy), active
+seats     3 joined: chief, other, worker
+inbox     1 waiting on worker
+watches   reader not live, 0 on
+recent    2023-11-14  chief  → worker  hello
+                                       second line  #1

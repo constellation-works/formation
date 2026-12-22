@@ -10,17 +10,17 @@ use crate::output;
 /// Print one rule's full record by identifier.
 #[derive(Args)]
 #[command(after_help = "\
-Prints the full record for one active or retired rule in the room.
+Prints the full record for one active or retired rule in the group.
 
 Example:
-  formation rule show admiral-starts-drains")]
+  formation rule show general-starts-drains")]
 pub(super) struct Show {
     /// Rule slug identifier.
     #[arg(value_name = "ID")]
     id: String,
     /// Print a JSON document.
     #[arg(long)]
-    json: bool,
+    pub(super) json: bool,
 }
 
 pub(super) fn run(env: &Env, args: Show) -> ExitCode {
@@ -30,7 +30,7 @@ pub(super) fn run(env: &Env, args: Show) -> ExitCode {
         grant::Command::ShowRule { id: args.id },
         |result| match result {
             Ok(grant::Outcome::RuleShown(rule)) => output::rule_show(&rule, mode),
-            Ok(out) => output::grant_write(&out),
+            Ok(out) => output::grant_write(&out, mode),
             Err(error) => output::grant_refusal(&error, mode),
         },
     )

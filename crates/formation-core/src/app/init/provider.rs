@@ -28,9 +28,37 @@ struct Layout<'r> {
     skill: PathBuf,
     /// Files written whole besides the skill: path and bytes.
     extra: Vec<(PathBuf, &'r [u8])>,
+    /// Directory managed as a whole when the payload is a plugin rather than a skill.
+    plugin_root: Option<PathBuf>,
     /// The provider directory holding the hook document, the document merged with Formation's
     /// groups, and those groups.
     hooks: Option<(&'r Path, PathBuf, Groups)>,
+}
+
+/// Retire only files in this installation. Resolve ancestor aliases without
+/// following a leaf symlink. An unavailable old profile stays on the receipt.
+fn active_file(layout: &Layout<'_>, path: &Path) -> bool {
+    let owned = layout.plugin_root.as_deref().unwrap_or(&layout.skill);
+    let Ok(root) = scaffold::canonical(owned) else {
+        return false;
+    };
+    let Some(mut parent) = path.parent() else {
+        return false;
+    };
+    // A retired directory may already be gone. Only walk through missing
+    // components, never through an inaccessible directory or a dangling link.
+    loop {
+        if let Ok(directory) = scaffold::canonical(parent) {
+            return directory.starts_with(&root);
+        }
+        if !matches!(scaffold::inspect(parent), Ok(Entry::Missing)) {
+            return false;
+        }
+        let Some(ancestor) = parent.parent() else {
+            return false;
+        };
+        parent = ancestor;
+    }
 }
 
 /// Whether any target `install` would inspect is refused, without writing anything.
@@ -79,7 +107,10 @@ pub(super) fn refusal(
         let shipped = targets
             .iter()
             .any(|target| target == path || same_path(path, target));
-        if !shipped && let Err(refusal) = scaffold::inspect(path) {
+        if !shipped
+            && active_file(&layout, path)
+            && let Err(refusal) = scaffold::inspect(path)
+        {
             push_refusal(&mut refusals, &mut seen, refusal);
         }
     }
@@ -249,6 +280,10 @@ fn reconcile(
         }
     }
     for (key, owned) in &previous.files {
+        if !active_file(layout, Path::new(key)) {
+            after.files.insert(key.clone(), owned.clone());
+            continue;
+        }
         if !shipped.contains(key)
             && !shipped
                 .iter()
@@ -256,6 +291,15 @@ fn reconcile(
             && let Some(item) = file::retire(Path::new(key), owned)?
         {
             items.push(item);
+        }
+    }
+    for (key, groups) in &previous.hooks {
+        if !layout
+            .hooks
+            .as_ref()
+            .is_some_and(|(_, path, _)| Path::new(key) == path || same_path(Path::new(key), path))
+        {
+            after.hooks.insert(key.clone(), groups.clone());
         }
     }
     if let Some((root, path, wanted)) = &layout.hooks {
@@ -328,6 +372,7 @@ fn layout<'r>(
             root: &roots.claude,
             skill: roots.claude.join("skills").join("formation"),
             extra: Vec::new(),
+            plugin_root: None,
             hooks: Some((
                 &roots.claude,
                 roots.claude.join("settings.json"),
@@ -338,6 +383,7 @@ fn layout<'r>(
             root: &roots.agents_skills,
             skill: roots.agents_skills.join("formation"),
             extra: Vec::new(),
+            plugin_root: None,
             hooks: Some((
                 &roots.codex,
                 roots.codex.join("hooks.json"),
@@ -353,6 +399,7 @@ fn layout<'r>(
                     (plugin.join("plugin.json"), payload.antigravity_manifest),
                     (plugin.join("hooks.json"), payload.antigravity_hooks),
                 ],
+                plugin_root: Some(plugin),
                 hooks: None,
             }
         }
@@ -450,7 +497,7 @@ pub(super) fn plugin_installed(
                         .find(|key| key.starts_with(PLUGIN_PREFIX))
                         .cloned()
                 });
-            Ok(id.map(|id| plugin_reason(&id, "claude plugin uninstall")))
+            Ok(id.map(|id| plugin_reason(&id, "claude plugin uninstall", &path)))
         }
         HookProvider::Codex => {
             let path = roots.codex.join("config.toml");
@@ -463,7 +510,7 @@ pub(super) fn plugin_installed(
                 let id = rest.split('"').next()?;
                 id.starts_with(PLUGIN_PREFIX).then(|| id.to_owned())
             });
-            Ok(id.map(|id| plugin_reason(&id, "codex plugin remove")))
+            Ok(id.map(|id| plugin_reason(&id, "codex plugin remove", &path)))
         }
         HookProvider::Antigravity => {
             if owned || scaffold::peek(&antigravity_plugin(roots))? == Entry::Missing {
@@ -476,10 +523,31 @@ pub(super) fn plugin_installed(
     }
 }
 
-fn plugin_reason(id: &str, remove: &str) -> String {
+/// Why the plugin `id`, read from `registry`, makes `init` skip a provider.
+///
+/// Only an ID in the providers' own form is named, and only then with a removal command.
+fn plugin_reason(id: &str, remove: &str, registry: &Path) -> String {
+    if !valid_plugin_id(id) {
+        return format!(
+            "a formation plugin supplies the skill and hooks, but its entry in {} is not a valid \
+             plugin ID; correct or remove that entry to let formation init manage them",
+            registry.display()
+        );
+    }
     format!(
         "the {id} plugin supplies the skill and hooks; uninstall it (`{remove} {id}`) to let formation init manage them"
     )
+}
+
+/// Whether all of `id` is `formation@<marketplace>`, with the ASCII letters, digits, `.`, `_`
+/// and `-` that Claude Code and Codex accept in a marketplace name.
+fn valid_plugin_id(id: &str) -> bool {
+    id.strip_prefix(PLUGIN_PREFIX).is_some_and(|marketplace| {
+        !marketplace.is_empty()
+            && marketplace
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    })
 }
 
 fn antigravity_plugin(roots: &InitRoots) -> PathBuf {

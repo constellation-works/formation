@@ -3,7 +3,7 @@
 use serde::Serialize;
 
 /// How long a rule remains in effect.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RuleLifetime {
     /// Ends with the room.
@@ -32,7 +32,7 @@ impl RuleLifetime {
 }
 
 /// Where a rule originated.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RuleOrigin {
     /// Standing rule loaded from the house catalog.

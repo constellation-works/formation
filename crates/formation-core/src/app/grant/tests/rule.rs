@@ -9,8 +9,8 @@ use formation_store::RosterSeat;
 use formation_store::contract::{RuleLifetime, RuleOrigin, RuleRecord};
 
 use crate::app::grant::binding::{
-    MAX_SEAT_BYTES, MAX_SEAT_RULES, SeatRuleList, format_rule_line, format_seat_list, seat_rules,
-    seat_size_warnings,
+    MAX_SEAT_BYTES, MAX_SEAT_RULES, RuleView, SeatRuleGroup, SeatRuleList, format_rule_line,
+    format_seat_list, seat_rules, seat_size_warnings,
 };
 use crate::app::grant::house::MAX_RULE_WORKSPACES;
 
@@ -357,4 +357,124 @@ fn warning_counts_match_human_rendering_at_both_sides_of_each_limit() {
     assert_eq!(rule_warnings.len(), 1);
     assert_eq!(rule_warnings[0].rules, MAX_SEAT_RULES + 1);
     assert_eq!(rule_warnings[0].bytes, render(&over_rules).len());
+}
+
+fn listed_view(id: &str, text: &str) -> RuleView {
+    RuleView {
+        id: id.to_owned(),
+        rule: text.to_owned(),
+        to: vec!["chief".to_owned()],
+        workspaces: vec!["all".to_owned()],
+        about: vec!["drain".to_owned()],
+        source: "chat 2026-12-07".to_owned(),
+        supersedes: Vec::new(),
+        instead_of: Vec::new(),
+        beside: Vec::new(),
+        enforced_by: None,
+        lifetime: RuleLifetime::Standing,
+        origin: RuleOrigin::House,
+        entered_by: Some("0-chief".to_owned()),
+        entered_at: Some("2026-12-07T00:00:00Z".to_owned()),
+        retired_by: Some("0-chief".to_owned()),
+        retired_at: Some("2026-12-08T00:00:00Z".to_owned()),
+    }
+}
+
+fn section_views(texts: &[&str]) -> Vec<RuleView> {
+    texts.iter().map(|text| listed_view(text, text)).collect()
+}
+
+fn seat_list_of(global: &[&str], sections: &[Vec<&str>]) -> SeatRuleList {
+    SeatRuleList {
+        seat: "0-colonel".to_owned(),
+        role: "colonel".to_owned(),
+        workspace: None,
+        filter_workspace: None,
+        about: None,
+        retired: true,
+        rules: section_views(global),
+        by_workspace: sections
+            .iter()
+            .enumerate()
+            .map(|(index, texts)| SeatRuleGroup {
+                workspace: format!("ws-{index}"),
+                rules: section_views(texts),
+                suppressed: Vec::new(),
+            })
+            .collect(),
+    }
+}
+
+/// The pairwise form of `SeatRuleList::all_rules`, kept as the oracle for the hashed listing.
+fn pairwise_listing(list: &SeatRuleList) -> Vec<&RuleView> {
+    let mut records: Vec<&RuleView> = Vec::new();
+    let sections =
+        std::iter::once(&list.rules).chain(list.by_workspace.iter().map(|group| &group.rules));
+    for rules in sections {
+        for (index, rule) in rules.iter().enumerate() {
+            let here = rules[..=index]
+                .iter()
+                .filter(|other| *other == rule)
+                .count();
+            if records.iter().filter(|other| **other == rule).count() < here {
+                records.push(rule);
+            }
+        }
+    }
+    records
+}
+
+#[test]
+fn seat_listing_counts_each_line_by_its_largest_count_in_one_section() {
+    // A line stands once per copy in the section that holds the most copies of it. Sections
+    // after the first add only the copies beyond that count, in display order.
+    // Seat-wide lines, workspace sections, and the expected display order.
+    type Case<'a> = (Vec<&'a str>, Vec<Vec<&'a str>>, Vec<&'a str>);
+    let cases: Vec<Case<'_>> = vec![
+        (
+            vec!["a", "a"],
+            vec![vec!["a", "a", "a"], vec!["a"]],
+            vec!["a", "a", "a"],
+        ),
+        (
+            vec!["x"],
+            vec![vec!["a", "b", "a"], vec!["b", "a"]],
+            vec!["x", "a", "b", "a"],
+        ),
+        (vec![], vec![vec!["a"], vec!["a"], vec!["a"]], vec!["a"]),
+    ];
+    for (global, sections, expected) in cases {
+        let list = seat_list_of(&global, &sections);
+        let texts: Vec<&str> = list
+            .all_rules()
+            .iter()
+            .map(|rule| rule.rule.as_str())
+            .collect();
+        assert_eq!(texts, expected, "{global:?} {sections:?}");
+        assert_eq!(list.all_rules(), pairwise_listing(&list));
+    }
+}
+
+#[test]
+fn seat_listing_matches_the_pairwise_form_on_every_small_shape() {
+    // Every section of up to three lines over two values, placed as the seat-wide list and as up
+    // to two workspace sections: 15 shapes, 15^3 lists.
+    let mut shapes: Vec<Vec<&str>> = vec![Vec::new()];
+    for len in 1..=3_u32 {
+        for bits in 0..(1_u32 << len) {
+            shapes.push(
+                (0..len)
+                    .map(|index| if ((bits >> index) & 1) == 0 { "a" } else { "b" })
+                    .collect(),
+            );
+        }
+    }
+    for global in &shapes {
+        for first in &shapes {
+            for second in &shapes {
+                let list = seat_list_of(global, &[first.clone(), second.clone()]);
+                assert_eq!(list.all_rules(), pairwise_listing(&list));
+            }
+        }
+    }
 }

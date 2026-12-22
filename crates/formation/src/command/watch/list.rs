@@ -7,12 +7,12 @@ use std::process::ExitCode;
 
 use crate::output;
 
-/// List every watch in the room and whether anything reads the set.
+/// List every watch in the group and whether anything reads the set.
 #[derive(Args)]
 pub(super) struct List {
     /// Print a JSON document.
     #[arg(long)]
-    json: bool,
+    pub(super) json: bool,
 }
 
 pub(super) fn run(env: &Env, args: List) -> ExitCode {

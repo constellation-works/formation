@@ -1,5 +1,7 @@
 //! House catalog and rule command output: wire shapes, one-line lists and detail views.
 
+mod page;
+
 use formation_core::app::grant::{
     ALL_WORKSPACES, CheckedHouse, Loaded, MAX_SEAT_BYTES, MAX_SEAT_RULES, RuleView, SeatRuleList,
     format_rule_line, format_seat_list,
@@ -10,7 +12,11 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use super::common::Mode;
+use super::common::text::display_line;
 use super::common::time::{short_time, today};
+use page::Page;
+
+pub(crate) use page::Filter;
 
 /// Render a house catalog input failure in the resolved output mode.
 pub(crate) fn house_input_failure(error: &dyn Display, mode: Mode) -> ExitCode {
@@ -25,38 +31,24 @@ pub(crate) fn house_input_failure(error: &dyn Display, mode: Mode) -> ExitCode {
 
 /// Render an offline `formation house check` summary.
 pub(crate) fn house_check(checked: &CheckedHouse, mode: Mode) -> ExitCode {
+    warn_renamed_holders(&checked.renamed_holders);
     if mode == Mode::Json {
         return super::common::json::write_json(&checked_house_payload(checked));
     }
-    let result = if checked.version >= 3 || checked.procedure_steps > 0 || checked.procedures > 0 {
-        writeln!(
-            io::stdout().lock(),
-            "version {}: {} classes, {} subjects, {} grants, {} rules, \
-             {} procedure steps, {} procedures",
-            checked.version,
-            checked.classes,
-            checked.subjects,
-            checked.grants,
-            checked.rules,
-            checked.procedure_steps,
-            checked.procedures
-        )
-    } else {
-        writeln!(
-            io::stdout().lock(),
-            "version {}: {} classes, {} subjects, {} grants, {} rules",
-            checked.version,
-            checked.classes,
-            checked.subjects,
-            checked.grants,
-            checked.rules
-        )
-    };
-    super::common::stdout_result(result)
+    super::common::stdout_result(writeln!(
+        io::stdout().lock(),
+        "version {}: {} classes, {} subjects, {} grants, {} rules",
+        checked.version,
+        checked.classes,
+        checked.subjects,
+        checked.grants,
+        checked.rules
+    ))
 }
 
-/// Render `formation house load` (and `grant load`) JSON output and any seat-list size warnings.
+/// Render `formation house load` JSON output and any seat-list size warnings.
 pub(crate) fn house_load(loaded: &Loaded) -> ExitCode {
+    warn_renamed_holders(&loaded.renamed_holders);
     if !loaded.warnings.is_empty() {
         let mut err = io::stderr().lock();
         for warning in &loaded.warnings {
@@ -73,17 +65,38 @@ pub(crate) fn house_load(loaded: &Loaded) -> ExitCode {
     super::common::json::write_json(&loaded_payload(loaded))
 }
 
+/// Say on stderr which classes still call the operator `admiral`.
+fn warn_renamed_holders(classes: &[String]) {
+    for class in classes {
+        let _ = writeln!(
+            io::stderr().lock(),
+            "warning: class {} names holder `admiral`, read as `general`; \
+             change it, as a later release refuses `admiral`",
+            cw_cli::escape(class)
+        );
+    }
+}
+
 /// Render `formation rule list` without `--seat`.
-pub(crate) fn room_list(rules: &[RuleView], retired: bool, mode: Mode) -> ExitCode {
+pub(crate) fn group_list(
+    group: &str,
+    rules: &[RuleView],
+    retired: bool,
+    filter: Filter<'_>,
+    mode: Mode,
+) -> ExitCode {
     if rules.is_empty() {
         let state = if retired { "retired" } else { "active" };
-        let _ = writeln!(io::stderr().lock(), "No {state} rules in this room.");
+        let _ = writeln!(io::stderr().lock(), "No {state} rules in this group.");
     }
     if mode == Mode::Json {
         return super::common::json::write_json(&room_list_payload(rules, retired));
     }
     if rules.is_empty() {
         return ExitCode::SUCCESS;
+    }
+    if is_page(mode) {
+        return Page::of_group(group, rules, retired, filter).print();
     }
     let mut out = io::stdout().lock();
     let result = rules
@@ -93,7 +106,7 @@ pub(crate) fn room_list(rules: &[RuleView], retired: bool, mode: Mode) -> ExitCo
 }
 
 /// Render `formation rule list --seat <seat>`.
-pub(crate) fn seat_list(list: &SeatRuleList, mode: Mode) -> ExitCode {
+pub(crate) fn seat_list(group: &str, list: &SeatRuleList, mode: Mode) -> ExitCode {
     if list.is_empty() {
         let state = if list.retired { "retired" } else { "active" };
         let _ = writeln!(io::stderr().lock(), "No {state} rules for {}.", list.seat);
@@ -103,6 +116,9 @@ pub(crate) fn seat_list(list: &SeatRuleList, mode: Mode) -> ExitCode {
     }
     if list.is_empty() {
         return ExitCode::SUCCESS;
+    }
+    if is_page(mode) {
+        return Page::of_seat(group, list).print();
     }
     let text = format_seat_list(list);
     super::common::stdout_result(io::stdout().lock().write_all(text.as_bytes()))
@@ -116,6 +132,12 @@ pub(crate) fn show(rule: &RuleView, mode: Mode) -> ExitCode {
     super::common::stdout_result(write_detail(&mut io::stdout().lock(), rule))
 }
 
+/// Whether a person reads this list on a terminal. A pipe gets one line per rule in every human
+/// mode.
+fn is_page(mode: Mode) -> bool {
+    mode == Mode::Human && super::common::stdout().1
+}
+
 pub(super) fn checked_house_payload(checked: &CheckedHouse) -> Value {
     let mut map = Map::new();
     map.insert("version".to_owned(), json!(checked.version));
@@ -123,10 +145,6 @@ pub(super) fn checked_house_payload(checked: &CheckedHouse) -> Value {
     map.insert("subjects".to_owned(), json!(checked.subjects));
     map.insert("grants".to_owned(), json!(checked.grants));
     map.insert("rules".to_owned(), json!(checked.rules));
-    if checked.version >= 3 || checked.procedure_steps > 0 || checked.procedures > 0 {
-        map.insert("procedure_steps".to_owned(), json!(checked.procedure_steps));
-        map.insert("procedures".to_owned(), json!(checked.procedures));
-    }
     Value::Object(map)
 }
 
@@ -151,23 +169,6 @@ pub(super) fn loaded_payload(loaded: &Loaded) -> Value {
     map.insert("rules".to_owned(), json!(loaded.rules));
     map.insert("replaced".to_owned(), json!(loaded.replaced));
     map.insert("rules_replaced".to_owned(), json!(loaded.rules_replaced));
-    if loaded.version >= 3
-        || loaded.procedure_steps > 0
-        || loaded.procedures > 0
-        || loaded.procedure_steps_replaced > 0
-        || loaded.procedures_replaced > 0
-    {
-        map.insert("procedure_steps".to_owned(), json!(loaded.procedure_steps));
-        map.insert("procedures".to_owned(), json!(loaded.procedures));
-        map.insert(
-            "procedure_steps_replaced".to_owned(),
-            json!(loaded.procedure_steps_replaced),
-        );
-        map.insert(
-            "procedures_replaced".to_owned(),
-            json!(loaded.procedures_replaced),
-        );
-    }
     map.insert("unchanged".to_owned(), json!(loaded.unchanged));
     map.insert("notified".to_owned(), json!(loaded.notified));
     map.insert(
@@ -268,8 +269,8 @@ fn write_detail(out: &mut impl Write, rule: &RuleView) -> io::Result<()> {
     };
     writeln!(out, "workspace    {ws}")?;
     writeln!(out, "about        {}", rule.about.join(", "))?;
-    writeln!(out, "text         {}", cw_cli::escape(&rule.rule))?;
-    writeln!(out, "source       {}", cw_cli::escape(&rule.source))?;
+    writeln!(out, "text         {}", display_line(&rule.rule))?;
+    writeln!(out, "source       {}", display_line(&rule.source))?;
     if !rule.supersedes.is_empty() {
         writeln!(out, "supersedes   {}", rule.supersedes.join(", "))?;
     }
@@ -280,7 +281,7 @@ fn write_detail(out: &mut impl Write, rule: &RuleView) -> io::Result<()> {
         writeln!(out, "beside       {}", rule.beside.join(", "))?;
     }
     if let Some(enforced_by) = &rule.enforced_by {
-        writeln!(out, "enforced_by  {}", cw_cli::escape(enforced_by))?;
+        writeln!(out, "enforced_by  {}", display_line(enforced_by))?;
     }
     let entered_by = rule.entered_by.as_deref().unwrap_or("none");
     let entered_at = short_time(rule.entered_at.as_deref(), day)

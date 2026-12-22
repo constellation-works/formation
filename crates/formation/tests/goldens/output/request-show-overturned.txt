@@ -1,0 +1,11 @@
+request   <request>, open
+holder    general
+asker     app-lieutenant
+class     land (app)
+record    reviewed-change
+opened    00:00, updated 00:00
+ask       Land the reviewed change?
+            a  Land
+            b  Wait
+advice    asker recommends a
+overturned a, by app-lieutenant at 00:00 (grant catalog)

@@ -7,13 +7,12 @@ use clap::{Args, Subcommand};
 use formation_core::Env;
 use std::process::ExitCode;
 
+use crate::command::common::contract::{self, GlobalOptions};
+use crate::output;
+
 #[derive(Args)]
 pub(crate) struct Rule {
-    /// Room name or directory path (default: $FORMATION_ROOM or session file).
-    #[arg(long, global = true, value_name = "NAME|PATH")]
-    room: Option<String>,
-    /// Seat name for this command (default: seat recorded for this session, or admiral at a
-    /// terminal).
+    /// Seat to act as [default: your session's; general in a terminal].
     #[arg(id = "as_seat", long = "as", global = true, value_name = "SEAT")]
     as_seat: Option<String>,
     #[command(subcommand)]
@@ -26,8 +25,17 @@ enum Action {
     Show(show::Show),
 }
 
-pub(crate) fn run(env: Env, args: Rule) -> ExitCode {
-    let env = env.with_mail_options(args.room, args.as_seat);
+pub(crate) fn run(env: Env, global: &GlobalOptions, args: Rule) -> ExitCode {
+    let json = match &args.action {
+        Action::List(value) => value.json,
+        Action::Show(value) => value.json,
+    };
+    let mode = output::resolve_mode(json);
+    let target = match contract::resolve_target(&env, global, mode) {
+        Ok(target) => target,
+        Err(code) => return code,
+    };
+    let env = env.with_mail_options(target, args.as_seat);
     match args.action {
         Action::List(args) => list::run(&env, args),
         Action::Show(args) => show::run(&env, args),

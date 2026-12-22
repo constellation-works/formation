@@ -9,15 +9,18 @@
 )]
 
 use cw_base::{Error, Kind};
-use formation_store::contract::ADMIRAL;
-use formation_store::{InvalidSessionId, SessionId, Store};
+use formation_store::contract::{ADMIRAL, GENERAL, GroupLifecycle};
+use formation_store::{GroupId, HomeStore, InvalidGroupId, InvalidSessionId, SessionId, Store};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// Overrides the base Formation directory (default: `~/.formation`).
 const ENV_FORMATION_HOME: &str = "FORMATION_HOME";
 
-/// Default room name or path (overridden by `--room`).
+/// Default group name or path (overridden by `--group`).
+const ENV_FORMATION_GROUP: &str = "FORMATION_GROUP";
+
+/// Named the default room before groups. No longer read, so a call that relies on it refuses.
 const ENV_FORMATION_ROOM: &str = "FORMATION_ROOM";
 
 /// Claude Code session identifier.
@@ -43,12 +46,17 @@ const ENV_CODEX_HOME: &str = "CODEX_HOME";
 /// The search path `formation update` resolves `curl` and `openssl` on.
 const ENV_PATH: &str = "PATH";
 
+/// The file name of the operator's duty catalog in the Formation home.
+pub(crate) const DUTY_FILE: &str = "duty.toml";
+
 /// Host inputs for one invocation.
 #[derive(Clone, Default)]
 pub struct Env {
     home: Option<OsString>,
     user_home: Option<PathBuf>,
-    room: Option<OsString>,
+    explicit_group: Option<OsString>,
+    env_group: Option<OsString>,
+    room_setting: bool,
     seat: Option<String>,
     claude_session: Option<OsString>,
     codex_session: Option<OsString>,
@@ -56,28 +64,37 @@ pub struct Env {
     claude_config_dir: Option<PathBuf>,
     codex_home: Option<PathBuf>,
     search_path: Option<OsString>,
+    pub(crate) redactions: Vec<String>,
     terminal: bool,
     pub(crate) actor: Option<String>,
     pub(crate) cwd: Option<PathBuf>,
 }
 
 impl Env {
-    #[cfg(test)]
-    pub(crate) fn test_session(home: &Path, session: &str) -> Self {
-        Self {
-            home: Some(home.into()),
-            room: Some("room".into()),
-            codex_session: Some(session.into()),
-            ..Self::default()
-        }
-    }
-
     /// Capture Formation's process inputs.
     pub fn from_process() -> Self {
+        let mut redactions: Vec<_> = std::env::vars_os()
+            .filter_map(|(name, value)| {
+                let name = name.to_str()?.to_ascii_uppercase();
+                let sensitive = name.split('_').any(|part| {
+                    matches!(
+                        part,
+                        "TOKEN" | "SECRET" | "PASSWORD" | "PASSWD" | "CREDENTIAL" | "KEY"
+                    )
+                });
+                let value = value.to_str()?;
+                (sensitive && value.len() >= 8 && value.chars().any(|ch| !ch.is_alphabetic()))
+                    .then(|| value.to_owned())
+            })
+            .collect();
+        redactions.sort_by_key(|value| std::cmp::Reverse(value.len()));
+        redactions.dedup();
         Self {
             home: std::env::var_os(ENV_FORMATION_HOME),
             user_home: std::env::var_os(ENV_HOME).map(PathBuf::from),
-            room: std::env::var_os(ENV_FORMATION_ROOM),
+            explicit_group: None,
+            env_group: std::env::var_os(ENV_FORMATION_GROUP),
+            room_setting: std::env::var_os(ENV_FORMATION_ROOM).is_some(),
             seat: None,
             claude_session: std::env::var_os(ENV_CLAUDE_SESSION),
             codex_session: std::env::var_os(ENV_CODEX_SESSION),
@@ -89,6 +106,7 @@ impl Env {
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),
             search_path: std::env::var_os(ENV_PATH),
+            redactions,
             terminal: false,
             actor: std::env::var("USER")
                 .or_else(|_| std::env::var("USERNAME"))
@@ -107,15 +125,41 @@ impl Env {
         self
     }
 
-    /// Apply explicit command-line mail options over the captured environment.
-    pub fn with_mail_options(mut self, room: Option<String>, seat: Option<String>) -> Self {
-        if let Some(room) = room {
-            self.room = Some(room.into());
+    /// Use `home` as the Formation home in place of the captured one.
+    pub fn with_home(mut self, home: PathBuf) -> Self {
+        self.home = Some(home.into_os_string());
+        self
+    }
+
+    /// Apply explicit command-line group and seat options over the captured environment.
+    pub fn with_mail_options(mut self, group: Option<String>, seat: Option<String>) -> Self {
+        if let Some(group) = group {
+            self.explicit_group = Some(group.into());
         }
         if let Some(seat) = seat {
             self.seat = Some(seat);
         }
         self
+    }
+
+    /// Whether the environment sets `FORMATION_ROOM`, which no longer selects anything.
+    pub fn sets_a_room(&self) -> bool {
+        self.room_setting
+    }
+
+    /// Whether a group selector was supplied on the command line or in the environment.
+    pub(crate) fn has_configured_target(&self) -> bool {
+        self.explicit_group.is_some() || self.env_group.is_some()
+    }
+
+    /// Whether stdin, stdout or stderr is attached to a terminal.
+    pub(crate) fn is_terminal(&self) -> bool {
+        self.terminal
+    }
+
+    /// Whether an unnamed target may default to the operator's: a terminal call for no other seat.
+    fn is_operator(&self) -> bool {
+        self.terminal && self.seat.as_deref().is_none_or(|seat| seat == GENERAL)
     }
 
     /// Resolve an unnamed join from the caller's open Scribe group.
@@ -124,13 +168,13 @@ impl Env {
     /// Refuses when the session or a unique Scribe seat cannot be resolved.
     pub fn scribe_join(
         mut self,
-        explicit_room: bool,
+        explicit_group: bool,
         run: impl FnOnce() -> Result<Vec<u8>, String>,
     ) -> Result<(Self, String), Error> {
         let session = resolve_session(&self)?.ok_or(ComposeError::SeatRequired)?;
         let (group, seat) = lookup_scribe_seat(session.as_str(), run)?;
-        if !explicit_room {
-            self.room = Some(group.into());
+        if !explicit_group {
+            self.explicit_group = Some(group.into());
         }
         Ok((self, seat))
     }
@@ -139,11 +183,6 @@ impl Env {
 pub(crate) enum Caller {
     /// The operator: a terminal call with no agent session and no seat named.
     Admiral,
-    Join {
-        session: Option<SessionId>,
-        sessions_dir: Option<PathBuf>,
-        room_record: String,
-    },
     Explicit(String),
     Session(SessionId),
     None,
@@ -155,9 +194,55 @@ pub(crate) struct MailContext {
     pub(crate) caller: Caller,
 }
 
+pub(crate) struct HomeJoinContext {
+    pub(crate) group: GroupId,
+    pub(crate) home: HomeStore,
+    pub(crate) session: Option<SessionId>,
+}
+
+pub(crate) struct HomeGroupContext {
+    pub(crate) group: GroupId,
+    pub(crate) home: HomeStore,
+    pub(crate) caller: Caller,
+    pub(crate) explicit_target: bool,
+}
+
+pub(crate) enum TargetContext {
+    /// A legacy room, which is only read.
+    Legacy(MailContext),
+    Home(HomeGroupContext),
+}
+
+#[cfg(test)]
+impl TargetContext {
+    pub(crate) fn target_name(&self) -> &str {
+        match self {
+            Self::Legacy(mail) => &mail.room,
+            Self::Home(group) => group.group.as_str(),
+        }
+    }
+}
+
+pub(crate) struct HomeHookContext {
+    pub(crate) home: HomeStore,
+    pub(crate) group: GroupId,
+    pub(crate) seat: String,
+    pub(crate) generation: u64,
+    pub(crate) session: SessionId,
+}
+
 struct ResolvedRoom {
     path: PathBuf,
     record: String,
+}
+
+enum ResolvedTargetStore {
+    Legacy(ResolvedRoom),
+    Home {
+        home: HomeStore,
+        group: GroupId,
+        explicit_target: bool,
+    },
 }
 
 /// The directories `formation init` writes under.
@@ -174,6 +259,12 @@ pub(crate) struct InitRoots {
     pub(crate) gemini: PathBuf,
 }
 
+pub(crate) enum ReadTarget {
+    Named(String),
+    Path(PathBuf),
+    SoleActive,
+}
+
 pub(crate) struct DiscoveredRoom {
     pub(crate) name: String,
     pub(crate) store: Result<Store, Error>,
@@ -181,20 +272,36 @@ pub(crate) struct DiscoveredRoom {
 
 #[derive(Debug, thiserror::Error)]
 enum ComposeError {
-    #[error("room required: pass --room or set FORMATION_ROOM")]
-    RoomRequired,
-    #[error("room required: {0}")]
-    ActiveRoomRequired(String),
-    #[error("seat required: pass --as <seat> or join this room from your session")]
+    #[error("group required: pass --group or set FORMATION_GROUP")]
+    GroupRequired,
+    #[error("group required: {0}")]
+    ActiveGroupRequired(String),
+    #[error("{0} require a group ID in formation.sqlite3, not a directory path")]
+    HomeGroupPath(&'static str),
+    #[error(transparent)]
+    HomeGroupId(#[from] InvalidGroupId),
+    #[error("group `{0}` not found")]
+    GroupNotFound(GroupId),
+    #[error("seat required: pass --as <seat> or join this group from your session")]
     SeatRequired,
     #[error("no scribe seat found; join the scribe group first or pass the seat")]
     NoScribeSeat,
     #[error("multiple scribe seats found: {0}")]
     AmbiguousScribeSeat(String),
-    #[error("scribe unavailable: {0}; use formation mail join <seat> --room <room>")]
+    #[error("scribe unavailable: {0}; use formation mail join <seat> --group <group>")]
     ScribeUnavailable(String),
-    #[error("invalid room name (use 1-96 letters, digits, hyphens or underscores, or a path)")]
+    #[error("invalid group name (use 1-96 letters, digits, hyphens or underscores, or a path)")]
     InvalidRoom,
+    #[error("invalid group id (use 1-96 ASCII letters, digits, hyphens or underscores)")]
+    InvalidGroup,
+    #[error("`{0}` is a legacy group and read-only")]
+    LegacyReadOnly(String),
+    #[error(
+        "group `{0}` does not exist and `mail join` does not create one; check the ID with \
+         `formation group list`, or open the group with \
+         `formation group add`"
+    )]
+    JoinGroupNotFound(String),
     #[error("unsupported tilde path; use ~/ or an explicit path")]
     UnsupportedTilde,
     #[error("cannot determine home directory; set FORMATION_HOME or HOME")]
@@ -205,8 +312,12 @@ enum ComposeError {
     InvalidSeat,
     #[error("--as does not match the seat name passed to join")]
     ConflictingSeat,
-    #[error("`admiral` is the operator's reserved seat; pass this session's own seat")]
-    ReservedSeat,
+    #[error("`{0}` is the operator's reserved seat; pass this session's own seat")]
+    ReservedSeat(String),
+    #[error("private subagents hold no Formation seat, mailbox, grant or independent assignment")]
+    PrivateNoSeat,
+    #[error("unauthorized session: {0}")]
+    UnauthorizedSession(String),
     #[error(transparent)]
     InvalidSession(#[from] InvalidSessionId),
     #[error("cannot resolve working directory: {0}")]
@@ -219,17 +330,26 @@ impl From<ComposeError> for Error {
             ComposeError::NoScribeSeat => (Kind::Refused, "no_scribe_seat"),
             ComposeError::AmbiguousScribeSeat(_) => (Kind::Refused, "ambiguous_scribe_seat"),
             ComposeError::ScribeUnavailable(_) => (Kind::Refused, "scribe_unavailable"),
-            ComposeError::RoomRequired | ComposeError::ActiveRoomRequired(_) => {
+            ComposeError::GroupRequired | ComposeError::ActiveGroupRequired(_) => {
                 (Kind::Refused, "room_required")
             }
             ComposeError::SeatRequired => (Kind::Refused, "seat_required"),
             ComposeError::InvalidRoom | ComposeError::UnsupportedTilde => {
                 (Kind::Refused, "invalid_room")
             }
+            ComposeError::InvalidGroup => (Kind::Refused, "invalid_group_id"),
+            ComposeError::HomeGroupPath(_) | ComposeError::HomeGroupId(_) => {
+                (Kind::Usage, "invalid_group_id")
+            }
+            ComposeError::GroupNotFound(_) => (Kind::NotFound, "group_not_found"),
+            ComposeError::LegacyReadOnly(_) => (Kind::Refused, "legacy_read_only"),
+            ComposeError::JoinGroupNotFound(_) => (Kind::NotFound, "group_not_found"),
             ComposeError::MissingHome | ComposeError::InvalidHome => (Kind::Config, "mail_home"),
             ComposeError::InvalidSeat => (Kind::Refused, "invalid_identifier"),
             ComposeError::ConflictingSeat => (Kind::Refused, "conflicting_seat"),
-            ComposeError::ReservedSeat => (Kind::Refused, "reserved_seat"),
+            ComposeError::ReservedSeat(_) => (Kind::Refused, "reserved_seat"),
+            ComposeError::PrivateNoSeat => (Kind::Refused, "private_no_seat"),
+            ComposeError::UnauthorizedSession(_) => (Kind::Refused, "unauthorized_session"),
             ComposeError::InvalidSession(_) => (Kind::Refused, "invalid_session_id"),
             ComposeError::CurrentDir(_) => (Kind::Io, "mail_room"),
         };
@@ -263,7 +383,12 @@ pub(crate) fn init_roots(env: &Env) -> Result<InitRoots, Error> {
     })
 }
 
-pub(crate) fn compose_join(env: &Env, seat: &str) -> Result<MailContext, Error> {
+/// The operator's duty catalog in the Formation home.
+pub(crate) fn duty_file(env: &Env) -> Result<PathBuf, Error> {
+    Ok(formation_home(env)?.join(DUTY_FILE))
+}
+
+pub(crate) fn compose_join(env: &Env, seat: &str) -> Result<HomeJoinContext, Error> {
     let session = resolve_session(env)?;
     if let Some(as_seat) = named_seat(env, session.as_ref())?
         && as_seat != seat
@@ -271,31 +396,242 @@ pub(crate) fn compose_join(env: &Env, seat: &str) -> Result<MailContext, Error> 
         return Err(ComposeError::ConflictingSeat.into());
     }
 
-    let room = resolve_room(env, session.as_ref())?;
-    let sessions_dir = match &session {
-        Some(_) => Some(formation_home(env)?.join("sessions")),
-        None => None,
-    };
-    let store = Store::create(&room.path)?;
-    Ok(MailContext {
-        room: room.record.clone(),
-        store,
-        caller: Caller::Join {
+    let home = formation_home(env)?;
+    let store = open_existing_home(&home)?;
+    let group = resolve_join_target(env, store.as_ref(), session.as_ref())?;
+    match store {
+        Some(store) if store.read()?.groups().get(&group)?.is_some() => Ok(HomeJoinContext {
+            group,
+            home: store,
             session,
-            sessions_dir,
-            room_record: room.record,
-        },
-    })
+        }),
+        _ if legacy_room(env, group.as_str())?.is_some() => {
+            Err(ComposeError::LegacyReadOnly(group.as_str().to_owned()).into())
+        }
+        _ => Err(ComposeError::JoinGroupNotFound(group.as_str().to_owned()).into()),
+    }
 }
 
-pub(crate) fn compose_room(env: &Env) -> Result<MailContext, Error> {
-    let room = resolve_room(env, None)?;
+fn resolve_join_target(
+    env: &Env,
+    home: Option<&HomeStore>,
+    session: Option<&SessionId>,
+) -> Result<GroupId, Error> {
+    if let Some(raw) = env.explicit_group.as_ref().or(env.env_group.as_ref()) {
+        let text = raw
+            .to_str()
+            .ok_or_else(|| Error::from(ComposeError::InvalidGroup))?;
+        return parse_group_id(text);
+    }
+    if let Some(session_id) = session {
+        return session_group(home, session_id)?.ok_or_else(|| ComposeError::GroupRequired.into());
+    }
+    if env.is_operator() {
+        return sole_active_group(home);
+    }
+    Err(ComposeError::GroupRequired.into())
+}
+
+/// The group `session` is joined to, if any.
+fn session_group(home: Option<&HomeStore>, session: &SessionId) -> Result<Option<GroupId>, Error> {
+    let Some(store) = home else {
+        return Ok(None);
+    };
+    Ok(store
+        .read_compat()?
+        .session_route(session)?
+        .map(|bound| bound.group_id))
+}
+
+fn parse_group_id(raw: &str) -> Result<GroupId, Error> {
+    if raw.is_empty()
+        || raw.starts_with('.')
+        || raw.starts_with('~')
+        || raw.chars().any(std::path::is_separator)
+    {
+        return Err(ComposeError::InvalidGroup.into());
+    }
+    GroupId::try_new(raw).map_err(|_| ComposeError::InvalidGroup.into())
+}
+
+/// The one group that is not closed. Legacy rooms are never picked: they must be named.
+pub(crate) fn sole_active_group(home: Option<&HomeStore>) -> Result<GroupId, Error> {
+    let mut active = Vec::new();
+    if let Some(store) = home {
+        for record in store.read_compat()?.groups().list()? {
+            if !matches!(record.lifecycle, GroupLifecycle::Closed(_)) {
+                active.push(record.id);
+            }
+        }
+    }
+    active.sort_by(|left, right| left.as_str().cmp(right.as_str()));
+    if active.len() == 1 {
+        return Ok(active.remove(0));
+    }
+    let message = if active.is_empty() {
+        "no group is active; open one with `formation group add`".to_owned()
+    } else {
+        let names: Vec<_> = active.iter().map(GroupId::as_str).collect();
+        format!(
+            "multiple groups are not closed: {}; pass --group <group-id>",
+            names.join(", ")
+        )
+    };
+    Err(ComposeError::ActiveGroupRequired(message).into())
+}
+
+/// Open the legacy room `raw` names or points at, for reading.
+pub(crate) fn compose_room(env: &Env, raw: &str) -> Result<MailContext, Error> {
+    let room = parse_room_spec(env, raw)?;
     let store = Store::open(&room.path)?;
     Ok(MailContext {
         room: room.record,
         store,
-        caller: Caller::Explicit(String::new()),
+        caller: Caller::None,
     })
+}
+
+pub(crate) fn open_existing_home_store(env: &Env) -> Result<Option<HomeStore>, Error> {
+    let home = formation_home(env)?;
+    open_existing_home(&home)
+}
+
+/// Open the Formation home store, creating the private home and its database when absent.
+pub(crate) fn create_home_store(env: &Env) -> Result<HomeStore, Error> {
+    HomeStore::create(&formation_home(env)?)
+}
+
+/// Whether `<home>/rooms/<name>` holds a legacy room.
+pub(crate) fn legacy_room_exists(env: &Env, name: &str) -> Result<bool, Error> {
+    Ok(legacy_room(env, name)?.is_some())
+}
+
+/// The store at `<home>/rooms/<name>`, if there is one.
+pub(crate) fn legacy_room(env: &Env, name: &str) -> Result<Option<Store>, Error> {
+    match Store::open(&formation_home(env)?.join("rooms").join(name)) {
+        Ok(store) => Ok(Some(store)),
+        Err(error) if error.kind() == Kind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Check the closure of a named compatibility room without opening it for writes.
+pub(crate) fn legacy_room_closed(env: &Env, id: &GroupId) -> Result<Option<bool>, Error> {
+    let path = formation_home(env)?.join("rooms").join(id.as_str());
+    let store = match Store::open(&path) {
+        Ok(store) => store,
+        Err(error) if error.kind() == Kind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    store.is_closed().map(Some)
+}
+
+pub(crate) fn resolve_read_target(env: &Env) -> Result<ReadTarget, Error> {
+    let session = resolve_session(env)?;
+    if let Some(raw) = env.explicit_group.as_ref().or(env.env_group.as_ref()) {
+        let text = raw
+            .to_str()
+            .ok_or_else(|| Error::from(ComposeError::InvalidGroup))?;
+        return parse_read_spec(env, text);
+    }
+    if let Some(session_id) = session.as_ref() {
+        let home = open_existing_home(&formation_home(env)?)?;
+        return session_group(home.as_ref(), session_id)?
+            .map(|group| ReadTarget::Named(group.as_str().to_owned()))
+            .ok_or_else(|| ComposeError::GroupRequired.into());
+    }
+    if env.is_operator() {
+        return Ok(ReadTarget::SoleActive);
+    }
+    Err(ComposeError::GroupRequired.into())
+}
+
+fn parse_read_spec(env: &Env, raw: &str) -> Result<ReadTarget, Error> {
+    if raw.is_empty() {
+        return Err(ComposeError::InvalidGroup.into());
+    }
+    let is_path =
+        raw.starts_with('.') || raw.starts_with('~') || raw.chars().any(std::path::is_separator);
+    if is_path {
+        return Ok(ReadTarget::Path(expand_path(env, raw)?));
+    }
+    validate_identifier(raw, ComposeError::InvalidGroup)?;
+    Ok(ReadTarget::Named(raw.to_owned()))
+}
+
+/// Resolve the read target to a group that `formation.sqlite3` holds. `commands` names the caller's
+/// command family in a refusal, such as `unit commands`.
+///
+/// With no target named from a terminal, the sole group that is not closed is it.
+pub(crate) fn resolve_home_group(
+    env: &Env,
+    commands: &'static str,
+) -> Result<(HomeStore, GroupId), Error> {
+    match resolve_read_target(env)? {
+        ReadTarget::Path(_) => Err(ComposeError::HomeGroupPath(commands).into()),
+        ReadTarget::Named(name) => {
+            let id = GroupId::try_new(name).map_err(ComposeError::from)?;
+            if let Some(store) = open_existing_home_store(env)?
+                && store.read_compat()?.groups().get(&id)?.is_some()
+            {
+                return Ok((store, id));
+            }
+            if legacy_room_exists(env, id.as_str())? {
+                return Err(ComposeError::LegacyReadOnly(id.to_string()).into());
+            }
+            Err(ComposeError::GroupNotFound(id).into())
+        }
+        ReadTarget::SoleActive => {
+            let none_active = || ComposeError::ActiveGroupRequired("no group is active".to_owned());
+            let Some(store) = open_existing_home_store(env)? else {
+                return Err(none_active().into());
+            };
+            let records = store.read_compat()?.groups().list()?;
+            let mut active: Vec<GroupId> = records
+                .into_iter()
+                .filter(|record| !matches!(record.lifecycle, GroupLifecycle::Closed(_)))
+                .map(|record| record.id)
+                .collect();
+            active.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
+            match active.len() {
+                0 => Err(none_active().into()),
+                1 => Ok((store, active.remove(0))),
+                _ => {
+                    let names: Vec<&str> = active.iter().map(GroupId::as_str).collect();
+                    Err(ComposeError::ActiveGroupRequired(format!(
+                        "multiple groups are not closed: {}; pass --group <id>",
+                        names.join(", ")
+                    ))
+                    .into())
+                }
+            }
+        }
+    }
+}
+
+/// Open a named group in `formation.sqlite3` if present, without falling back on database errors.
+pub(crate) fn compose_named_home_group(
+    env: &Env,
+    raw: &str,
+) -> Result<Option<(HomeStore, GroupId)>, Error> {
+    if raw.is_empty()
+        || raw.starts_with('.')
+        || raw.starts_with('~')
+        || raw.chars().any(std::path::is_separator)
+    {
+        return Ok(None);
+    }
+    let Ok(group_id) = GroupId::try_new(raw) else {
+        return Ok(None);
+    };
+    let home = formation_home(env)?;
+    let Some(home_store) = open_existing_home(&home)? else {
+        return Ok(None);
+    };
+    if home_store.read()?.groups().get(&group_id)?.is_some() {
+        return Ok(Some((home_store, group_id)));
+    }
+    Ok(None)
 }
 
 pub(crate) fn discover_rooms(env: &Env) -> Result<Vec<DiscoveredRoom>, Error> {
@@ -317,160 +653,218 @@ pub(crate) fn discover_rooms(env: &Env) -> Result<Vec<DiscoveredRoom>, Error> {
         .collect()
 }
 
-pub(crate) fn compose_optional_seat(env: &Env) -> Result<MailContext, Error> {
-    compose_optional_caller(env, false)
+pub(crate) fn compose_optional_member(env: &Env) -> Result<TargetContext, Error> {
+    compose_target(env, false, true)
 }
 
-pub(crate) fn compose_optional_member(env: &Env) -> Result<MailContext, Error> {
-    compose_optional_caller(env, true)
-}
-
-fn compose_optional_caller(env: &Env, admiral: bool) -> Result<MailContext, Error> {
-    let session = resolve_session(env)?;
-    let caller = if let Some(seat) = named_seat(env, session.as_ref())? {
-        validate_identifier(seat, ComposeError::InvalidSeat)?;
-        Caller::Explicit(seat.to_owned())
-    } else if let Some(session_id) = session.as_ref() {
-        Caller::Session(session_id.clone())
-    } else if admiral && env.terminal {
-        Caller::Admiral
-    } else {
-        Caller::None
-    };
-    let room = if matches!(caller, Caller::Admiral) && env.room.is_none() {
-        resolve_admiral_room(env)?
-    } else {
-        resolve_room(env, session.as_ref())?
-    };
-    let store = Store::open(&room.path)?;
-
-    Ok(MailContext {
-        room: room.record,
-        store,
-        caller,
-    })
-}
-
-/// Compose a call on an existing room by a seat that must be known.
+/// Compose a call on an existing group or legacy room by a seat that must be known.
 ///
 /// With `admiral`, a call with no agent session and no seat named, from a terminal, is the
-/// admiral's. That is a signal, not proof of the person: see the admiral-seat scope.
-pub(crate) fn compose_existing(env: &Env, admiral: bool) -> Result<MailContext, Error> {
+/// operator (`admiral` in legacy rooms, `general` in groups).
+pub(crate) fn compose_existing(env: &Env, admiral: bool) -> Result<TargetContext, Error> {
+    compose_target(env, true, admiral)
+}
+
+fn compose_target(
+    env: &Env,
+    require_caller: bool,
+    allow_operator: bool,
+) -> Result<TargetContext, Error> {
     let session = resolve_session(env)?;
-    let is_admiral = admiral
-        && env.terminal
-        && session.is_none()
-        && env.seat.as_deref().is_none_or(|seat| seat == ADMIRAL);
-    let room = if env.room.is_some() || session.is_some() {
-        resolve_room(env, session.as_ref())?
-    } else if is_admiral {
-        resolve_admiral_room(env)?
-    } else {
-        return Err(ComposeError::RoomRequired.into());
-    };
-    let store = Store::open(&room.path)?;
+    let target = resolve_target_store(env, session.as_ref())?;
+    match target {
+        ResolvedTargetStore::Home {
+            home,
+            group,
+            explicit_target,
+        } => {
+            let caller =
+                compose_home_caller(env, &home, &group, session, require_caller, allow_operator)?;
+            Ok(TargetContext::Home(HomeGroupContext {
+                group,
+                home,
+                caller,
+                explicit_target,
+            }))
+        }
+        ResolvedTargetStore::Legacy(room) => {
+            let store = Store::open(&room.path)?;
+            let caller = if let Some(seat) = named_seat(env, session.as_ref())? {
+                validate_identifier(seat, ComposeError::InvalidSeat)?;
+                Caller::Explicit(seat.to_owned())
+            } else if let Some(session_id) = session {
+                if require_caller
+                    && store
+                        .read_compat()?
+                        .seats()
+                        .by_session(&session_id)?
+                        .is_none()
+                {
+                    return Err(ComposeError::SeatRequired.into());
+                }
+                Caller::Session(session_id)
+            } else if allow_operator && env.terminal {
+                Caller::Admiral
+            } else if require_caller {
+                return Err(ComposeError::SeatRequired.into());
+            } else {
+                Caller::None
+            };
+            Ok(TargetContext::Legacy(MailContext {
+                room: room.record,
+                store,
+                caller,
+            }))
+        }
+    }
+}
 
-    let caller = if let Some(seat) = named_seat(env, session.as_ref())? {
+fn compose_home_caller(
+    env: &Env,
+    home: &HomeStore,
+    group: &GroupId,
+    session: Option<SessionId>,
+    require_caller: bool,
+    allow_operator: bool,
+) -> Result<Caller, Error> {
+    let as_seat = named_seat(env, session.as_ref())?;
+    if let Some(seat) = as_seat {
         validate_identifier(seat, ComposeError::InvalidSeat)?;
-        Caller::Explicit(seat.to_owned())
-    } else if let Some(session_id) = session {
-        let bound = store.read()?.seats().by_session(&session_id)?;
-        if bound.is_none() {
-            return Err(ComposeError::SeatRequired.into());
-        }
-        Caller::Session(session_id)
-    } else if admiral && env.terminal {
-        Caller::Admiral
-    } else {
-        return Err(ComposeError::SeatRequired.into());
-    };
-
-    Ok(MailContext {
-        room: room.record,
-        store,
-        caller,
-    })
-}
-
-fn resolve_admiral_room(env: &Env) -> Result<ResolvedRoom, Error> {
-    let mut active = Vec::new();
-    let mut unreadable = Vec::new();
-    for candidate in discover_rooms(env)? {
-        let name = candidate.name;
-        match candidate
-            .store
-            .and_then(|store| store.read_strict())
-            .and_then(|snapshot| snapshot.closure())
-        {
-            Ok(None) => active.push(name),
-            Ok(Some(_)) => {}
-            Err(_) => unreadable.push(name),
-        }
-    }
-    active.sort_unstable();
-    unreadable.sort_unstable();
-
-    if active.len() == 1 && unreadable.is_empty() {
-        return parse_room_spec(env, &active[0]);
     }
 
-    let message = match (active.is_empty(), active.len(), unreadable.is_empty()) {
-        (true, _, true) => "no room is active".to_owned(),
-        (true, _, false) => format!(
-            "cannot determine active rooms; unreadable rooms: {}",
-            unreadable.join(", ")
-        ),
-        (false, 1, false) => format!(
-            "cannot confirm there is exactly one active room; active room: {}; unreadable rooms: {}",
-            active[0],
-            unreadable.join(", ")
-        ),
-        (false, _, _) => {
-            let mut message = format!("multiple rooms are active: {}", active.join(", "));
-            if !unreadable.is_empty() {
-                message.push_str(&format!("; unreadable rooms: {}", unreadable.join(", ")));
+    if let Some(session_id) = session {
+        let bound = home.read()?.session_route(&session_id)?;
+        match bound {
+            Some(state) if state.group_id == *group => {
+                if let Some(explicit) = as_seat
+                    && explicit != state.name
+                {
+                    return Err(ComposeError::UnauthorizedSession(format!(
+                        "session is bound to seat `{}` in group `{group}`, not `{explicit}`",
+                        state.name
+                    ))
+                    .into());
+                }
+                return Ok(Caller::Session(session_id));
             }
-            message
+            Some(state) => {
+                if require_caller || as_seat.is_some() {
+                    return Err(ComposeError::UnauthorizedSession(format!(
+                        "session is bound to group `{}`, not `{group}`",
+                        state.group_id
+                    ))
+                    .into());
+                }
+                return Ok(Caller::Session(session_id));
+            }
+            None => {
+                if require_caller || as_seat.is_some() {
+                    return Err(ComposeError::UnauthorizedSession(format!(
+                        "session is not bound to an active seat in group `{group}`"
+                    ))
+                    .into());
+                }
+                return Ok(Caller::Session(session_id));
+            }
         }
-    };
-    Err(ComposeError::ActiveRoomRequired(message).into())
+    }
+
+    if let Some(seat) = as_seat {
+        return Ok(Caller::Explicit(seat.to_owned()));
+    }
+    if allow_operator && env.terminal {
+        return Ok(Caller::Admiral);
+    }
+    if require_caller {
+        return Err(ComposeError::SeatRequired.into());
+    }
+    Ok(Caller::None)
 }
 
-pub(crate) fn compose_hook(env: &Env, session: &str) -> Result<Option<MailContext>, Error> {
+/// The seat passed with `--as`. `--as general` outside an agent session is the same as leaving it
+/// out; the operator's names are refused everywhere else.
+fn named_seat<'a>(env: &'a Env, session: Option<&SessionId>) -> Result<Option<&'a str>, Error> {
+    match env.seat.as_deref() {
+        Some(GENERAL) if session.is_none() => Ok(None),
+        Some(seat @ (ADMIRAL | GENERAL)) => Err(ComposeError::ReservedSeat(seat.to_owned()).into()),
+        Some("private") => Err(ComposeError::PrivateNoSeat.into()),
+        seat => Ok(seat),
+    }
+}
+
+fn resolve_target_store(
+    env: &Env,
+    session: Option<&SessionId>,
+) -> Result<ResolvedTargetStore, Error> {
+    for (raw, explicit_target) in [(&env.explicit_group, true), (&env.env_group, false)] {
+        if let Some(raw) = raw {
+            let text = raw
+                .to_str()
+                .ok_or_else(|| Error::from(ComposeError::InvalidRoom))?;
+            return resolve_named_or_legacy(env, text, explicit_target);
+        }
+    }
+    let home = open_existing_home(&formation_home(env)?)?;
+    let group = if let Some(session_id) = session {
+        session_group(home.as_ref(), session_id)?
+    } else if env.is_operator() {
+        Some(sole_active_group(home.as_ref())?)
+    } else {
+        None
+    };
+    match (home, group) {
+        (Some(home), Some(group)) => Ok(ResolvedTargetStore::Home {
+            home,
+            group,
+            explicit_target: false,
+        }),
+        _ => Err(ComposeError::GroupRequired.into()),
+    }
+}
+
+fn resolve_named_or_legacy(
+    env: &Env,
+    raw: &str,
+    explicit_target: bool,
+) -> Result<ResolvedTargetStore, Error> {
+    let is_path =
+        raw.starts_with('.') || raw.starts_with('~') || raw.chars().any(std::path::is_separator);
+    if !is_path
+        && let Ok(group_id) = GroupId::try_new(raw)
+        && let Some(store) = open_existing_home(&formation_home(env)?)?
+        && let Some(record) = store.read()?.groups().get(&group_id)?
+    {
+        return Ok(ResolvedTargetStore::Home {
+            home: store,
+            group: record.id,
+            explicit_target,
+        });
+    }
+    parse_room_spec(env, raw).map(ResolvedTargetStore::Legacy)
+}
+
+pub(crate) fn compose_hook(env: &Env, session: &str) -> Result<Option<HomeHookContext>, Error> {
     let session = SessionId::try_new(session).map_err(ComposeError::from)?;
-    let sessions_dir = formation_home(env)?.join("sessions");
-    let Some(recorded) = Store::session_room(&sessions_dir, &session)? else {
+    let Some(home) = open_existing_home(&formation_home(env)?)? else {
         return Ok(None);
     };
-    let room = parse_room_spec(env, &recorded)?;
-    let store = Store::open(&room.path)?;
-    Ok(Some(MailContext {
-        room: room.record,
-        store,
-        caller: Caller::Session(session),
+    let Some(bound) = home.read()?.session_route(&session)? else {
+        return Ok(None);
+    };
+    Ok(Some(HomeHookContext {
+        home,
+        group: bound.group_id,
+        seat: bound.name,
+        generation: bound.generation,
+        session,
     }))
 }
 
-pub(crate) fn is_hook_room(env: &Env, room: &str, session: &SessionId) -> Result<bool, Error> {
-    let sessions_dir = formation_home(env)?.join("sessions");
-    let Some(recorded) = Store::session_room(&sessions_dir, session)? else {
-        return Ok(false);
-    };
-    if recorded == room {
-        return Ok(true);
-    }
-    let bound = parse_room_spec(env, &recorded)?.path.canonicalize();
-    let current = parse_room_spec(env, room)?.path.canonicalize();
-    Ok(matches!((bound, current), (Ok(bound), Ok(current)) if bound == current))
-}
-
-/// The seat passed with `--as`. `--as admiral` is refused inside an agent session and outside
-/// one is the same as leaving `--as` out.
-fn named_seat<'a>(env: &'a Env, session: Option<&SessionId>) -> Result<Option<&'a str>, Error> {
-    match env.seat.as_deref() {
-        Some(ADMIRAL) if session.is_some() => Err(ComposeError::ReservedSeat.into()),
-        Some(ADMIRAL) => Ok(None),
-        seat => Ok(seat),
+fn open_existing_home(home: &Path) -> Result<Option<HomeStore>, Error> {
+    match HomeStore::open(home) {
+        Ok(store) => Ok(Some(store)),
+        Err(error) if error.kind() == Kind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -493,24 +887,6 @@ fn resolve_session(env: &Env) -> Result<Option<SessionId>, Error> {
         .ok_or_else(|| Error::from(ComposeError::InvalidSession(InvalidSessionId)))?;
     let session = SessionId::try_new(text).map_err(ComposeError::from)?;
     Ok(Some(session))
-}
-
-fn resolve_room(env: &Env, session: Option<&SessionId>) -> Result<ResolvedRoom, Error> {
-    if let Some(raw) = env.room.as_ref() {
-        let text = raw
-            .to_str()
-            .ok_or_else(|| Error::from(ComposeError::InvalidRoom))?;
-        return parse_room_spec(env, text);
-    }
-
-    if let Some(session_id) = session {
-        let sessions_dir = formation_home(env)?.join("sessions");
-        if let Some(recorded) = Store::session_room(&sessions_dir, session_id)? {
-            return parse_room_spec(env, &recorded);
-        }
-    }
-
-    Err(ComposeError::RoomRequired.into())
 }
 
 fn parse_room_spec(env: &Env, raw: &str) -> Result<ResolvedRoom, Error> {
@@ -561,7 +937,7 @@ fn absolute_record(path: &Path) -> Result<String, Error> {
         .map_err(|_| ComposeError::InvalidRoom.into())
 }
 
-fn formation_home(env: &Env) -> Result<PathBuf, Error> {
+pub(crate) fn formation_home(env: &Env) -> Result<PathBuf, Error> {
     if let Some(home) = env.home.as_ref() {
         if home.is_empty() {
             return Err(ComposeError::InvalidHome.into());
@@ -642,15 +1018,48 @@ fn lookup_scribe_seat(
     }
 }
 
-/// Test seam: resolve the admiral room against an explicit Formation home.
-///
-/// Builds an [`Env`] with `home` and no other input, so a test needs no process-environment
-/// mutation, and returns the resolved room's record name.
+/// Open the bare active group `id` under `home`, for tests that need only a joined seat.
 #[cfg(test)]
-pub(crate) fn resolve_admiral_room_in(home: &Path) -> Result<String, Error> {
-    let env = Env {
-        home: Some(home.as_os_str().to_owned()),
-        ..Env::default()
+#[allow(clippy::unwrap_used, reason = "fixture failures should panic")]
+pub(crate) fn open_group(home: &Path, id: &str) -> GroupId {
+    use formation_store::contract::{
+        GROUP_FORMAT_VERSION, GroupIdentityRequest, OpenGroup, OpeningAttempt,
     };
-    resolve_admiral_room(&env).map(|room| room.record)
+
+    let group = GroupId::try_new(id).unwrap();
+    let attempt = OpeningAttempt::try_new(format!("att-{id}")).unwrap();
+    let _ = HomeStore::create(home)
+        .unwrap()
+        .open_group(&OpenGroup {
+            format_version: GROUP_FORMAT_VERSION,
+            opening_attempt: &attempt,
+            identity: GroupIdentityRequest::Local(Some(&group)),
+            title: None,
+            actor: Some("0-colonel"),
+            reason: "composition test",
+            at: 100,
+            affected_ids: &[],
+            evidence_refs: &[],
+        })
+        .unwrap();
+    group
+}
+
+/// Test seam: construct a hermetic [`Env`] without mutating process environment variables.
+#[cfg(test)]
+pub(crate) fn test_env(
+    home: &Path,
+    explicit_group: Option<&str>,
+    env_group: Option<&str>,
+    session: Option<&str>,
+    terminal: bool,
+) -> Env {
+    Env {
+        home: Some(home.as_os_str().to_owned()),
+        explicit_group: explicit_group.map(OsString::from),
+        env_group: env_group.map(OsString::from),
+        codex_session: session.map(OsString::from),
+        terminal,
+        ..Env::default()
+    }
 }

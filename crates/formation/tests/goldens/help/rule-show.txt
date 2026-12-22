@@ -6,12 +6,12 @@ Arguments:
   <ID>  Rule slug identifier
 
 Options:
-      --json              Print a JSON document
-      --room <NAME|PATH>  Room name or directory path (default: $FORMATION_ROOM or session file)
-      --as <SEAT>         Seat name for this command (default: seat recorded for this session, or admiral at a terminal)
-  -h, --help              Print help
+      --as <SEAT>          Seat to act as [default: your session's; general in a terminal]
+      --json               Print a JSON document
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
+  -h, --help               Print help
 
-Prints the full record for one active or retired rule in the room.
+Prints the full record for one active or retired rule in the group.
 
 Example:
-  formation rule show admiral-starts-drains
+  formation rule show general-starts-drains

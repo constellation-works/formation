@@ -4,7 +4,7 @@ use std::marker::PhantomData;
 use std::path::Path;
 use std::time::Duration;
 
-use super::{Error, ProbeLimits, ProbeOutput, ProbeRunner, refused, rule, set};
+use super::{Error, ProbeLimits, ProbeOutput, ProbeRunner, refused, room, rule};
 use crate::Env;
 use crate::runtime::{self, App, AuditAction, Ctx, RoomAccess};
 
@@ -28,6 +28,8 @@ pub struct Line {
 pub struct Outcome {
     /// Parsed items in the order the command printed them, with repeated fingerprints dropped.
     pub items: Vec<Line>,
+    /// Explanation when items came from a partial read.
+    pub warning: Option<String>,
 }
 
 struct Check<'a>(PhantomData<&'a ()>);
@@ -43,7 +45,7 @@ impl<'a> App for Check<'a> {
     }
 
     fn room_access<'cmd>(_: &'cmd Command<'a>) -> RoomAccess<'cmd> {
-        RoomAccess::Existing
+        RoomAccess::Member
     }
 
     fn audit(_: &Command<'a>) -> Option<AuditAction> {
@@ -53,8 +55,10 @@ impl<'a> App for Check<'a> {
     fn run(ctx: &Ctx<'_>, cmd: Command<'a>) -> Result<Outcome, Error> {
         let command = rule::watch_command(&cmd.words)?;
         let cwd = rule::watch_cwd(ctx.cwd)?;
-        let mail = ctx.mail()?;
-        set::caller_in_snapshot(&mail.store.read()?, super::caller_ref(&mail.caller)?)?;
+        let (room, caller) = room::resolve(ctx)?;
+        if !matches!(caller, super::SeatRef::Admiral) {
+            room.read(|view| view.occupant(caller))?;
+        }
         let limits = ProbeLimits {
             probe_timeout: Duration::from_secs(rule::PROBE_TIMEOUT_SECONDS),
             command_remaining: None,
@@ -64,20 +68,22 @@ impl<'a> App for Check<'a> {
             .run(&command, Some(Path::new(cwd)), limits, &|| false)
         {
             ProbeOutput::Success { stdout } => {
-                let lines = rule::parse_output(&stdout).map_err(|message| {
+                let read = rule::parse_output(&stdout).map_err(|message| {
                     refused(
                         "probe_contract",
                         format!("probe output breaks the contract: {message}"),
                     )
                 })?;
                 Ok(Outcome {
-                    items: lines
+                    items: read
+                        .items
                         .into_iter()
                         .map(|line| Line {
                             fingerprint: line.fingerprint,
                             text: line.text,
                         })
                         .collect(),
+                    warning: read.warning,
                 })
             }
             ProbeOutput::Failed(message) => {

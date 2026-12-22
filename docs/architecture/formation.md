@@ -4,7 +4,7 @@ summary: CLI argument parsing, command dispatch, host process ports and output r
 reader: a contributor adding or changing a CLI command, subprocess adapter or output renderer
 question: what does the formation binary crate own, how are its modules arranged, and where does execution enter?
 created_date: 2026-12-08
-updated_date: 2026-12-16
+updated_date: 2026-12-21
 ---
 
 # formation
@@ -15,7 +15,7 @@ updated_date: 2026-12-16
 
 `formation` owns CLI composition, dispatch and output and may import `formation-core`, `cw-app`, `cw-cli`, `clap`, `serde`, `serde_json`, `tempfile`, `time`, `tracing-subscriber`, `unicode-width` and (on Unix) `libc`.
 
-The crate defines the `clap` command grammar, adapts **host ports** (supervised subprocesses for watch probes, Codex wake queues, Scribe seat lookup and release updates), and owns stdout, stderr, terminal probing and human or JSON rendering. See the [Formation overview](../design/0-formation/1_overview.md), [terminal-output](../design/terminal-output/1_overview.md), [setup](../design/setup/1_overview.md) and [usage guide](../usage.md) for intent.
+The crate defines the `clap` command grammar, adapts **host ports** (supervised subprocesses for watch probes, Codex wake queues, Scribe seat lookup and release updates), and owns stdout, stderr, terminal probing and human or JSON rendering. See the [Formation overview](../design/platoon-command/1_overview.md), [terminal-output](../design/terminal-output/1_overview.md), [setup](../design/setup/1_overview.md) and [usage guide](../usage.md) for intent.
 
 ## Main modules
 
@@ -37,21 +37,23 @@ output/
 
 ### Command handlers and host adapters
 
-`command/` defines the `Command` enum, `dispatch` routing, thirteen subcommand modules and the shared host adapters under `command/common/`.
+`command/` defines the `Command` enum, `dispatch` routing, fifteen subcommand variants (`group`, `rank` and `unit` routed through `command/roster/`) and the shared host adapters under `command/common/`.
 
 | Subcommand | Role |
 | --- | --- |
-| `card` | File and read **seat cards** (structured per-seat summaries) |
+| `duty` | Validate and read the Formation home's duty file by scope and phase (`check`, `list`, `show`), inspect group assignments (`--assigned`) and record evidence (`report`, `verify`, `block`, `waive`, `handoff`) |
 | `grant` | Add, withhold, revoke, list and check **grants** (permissions delegated by the operator) |
+| `group` | Open, read, change and staff **groups** and read historical shifts |
 | `hook` | Deliver unread mail through client **hooks** (Claude Code, Codex or Antigravity callbacks) |
 | `house` | Validate and load the house catalog of grants, classes, subjects and rules |
 | `init` | Install the embedded Formation skill and provider hooks |
-| `mail` | Join a **room** (local mailbox), check presence, send, read, log and acknowledge mail |
-| `procedure` | List and show seats' startup and closing duties, record reports, reviews, blocks and waivers, and close incomplete with a handoff |
+| `mail` | Join a group's mailbox, check presence, send, read, log and acknowledge mail |
+| `rank` | List and inspect platoon-command **rank** definitions from the shared catalog |
 | `request` | Open, advise, pass, settle, reopen, carry and list decision requests |
-| `roster` | Validate, apply, show, list and close **rosters** (planned seat assignments) and rooms, including an incomplete close with handoff flags shared with `procedure` |
-| `rule` | List and inspect standing rules in a room |
-| `status` | Show a read-only overview of a room |
+| `roster` | Add, show, list, update and retire a group's seats |
+| `rule` | List and inspect standing rules in a group |
+| `status` | Show a read-only overview of a group |
+| `unit` | List and inspect platoon-command **unit** kind definitions from the shared catalog |
 | `update` | Install a published release and refresh the skill and hooks |
 | `watch` | Manage timed probes and wait for new probe results |
 
@@ -60,14 +62,15 @@ Shared host adapters in `command/common/`:
 | Adapter | Role |
 | --- | --- |
 | `codex_wake.rs` | Queues the fixed wake line for an idle Codex session using an allowlisted child environment |
-| `probe.rs` | Supervises every child process (watch probes, Codex wake, Scribe lookup, release updates) with timeouts, output caps and signal handling |
+| `host.rs` | Runs host adapter requests (planned seat starts and the close fence) through the supervised subprocess boundary with a cleared environment |
+| `probe.rs` | Supervises every child process (watch probes, Codex wake, Scribe lookup, host adapter requests, release updates) with timeouts, output caps and signal handling |
 | `stdin.rs` | Reads bounded standard input for commands that accept a document |
 
 ### Output rendering
 
 `output/` owns Formation command-result rendering: JSON payloads, human tables and application diagnostics. Helpers in `output/common/` resolve the output mode (`--json`, `FORMATION_FORMAT` or terminal attachment), configure `tracing-subscriber` on stderr, map core errors to diagnostics and exit codes, and read width and colour from `cw-cli` and `cw-app`. Clap handles help and parser errors through its parser exit path, except that `formation::run` routes hook parse errors to `output::hook_usage`. After parsing, Formation renders application usage diagnostics through the command's output module; for example, `formation update --version bogus --json` writes a structured `update_version` diagnostic to stderr and exits 2 through `output::update::write`.
 
-Per-command modules render tables and JSON payloads for each subject, including the seat card renderer in `card.rs` and the procedure duty table, seat detail and recorded-attempt line in `procedure.rs`. `status.rs` adds one procedure line per rostered seat and any incomplete-close handoff.
+Per-command modules render tables and JSON payloads for each subject.
 
 ## Dependencies
 
@@ -93,5 +96,5 @@ Per-command modules render tables and JSON payloads for each subject, including 
 | Entry point | File | Role |
 | --- | --- | --- |
 | `main` | `main.rs` | Captures `formation_core::Env::from_process()` and returns the `ExitCode` from `formation::run` |
-| `formation::run` | `lib.rs` | Parses `cli::Cli`, routes `hook` usage errors, starts logging for non-hook commands, attaches terminal status, snapshots wake/update child environments and `current_exe`, and calls `command::dispatch` |
+| `formation::run` | `lib.rs` | Parses `cli::Cli`, routes `hook` usage errors, starts logging for non-hook commands, attaches terminal status, snapshots wake, update and host adapter child environments and `current_exe`, and calls `command::dispatch` |
 | `command::dispatch` | `command/mod.rs` | Routes each `Command` variant to its `command::*` handler |

@@ -1,13 +1,14 @@
 use cw_base::Kind;
-use formation_store::Store;
+use formation_store::HomeStore;
 
+use crate::composition::open_group;
 use crate::runtime::envelope::reserve_envelope_id;
 
 #[test]
 fn reserves_after_collision_and_reports_exhaustion() -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    store.write(|tx| {
+    let group = open_group(root.path(), "g-1");
+    HomeStore::open(root.path())?.write_group(&group, |tx| {
         tx.messages()
             .insert("sender", "recipient", "x-5", "body", 0)?;
         tx.messages()
@@ -36,8 +37,8 @@ fn reserves_after_collision_and_reports_exhaustion() -> Result<(), Box<dyn std::
 #[test]
 fn reserves_unoccupied_maximum_then_exhausts_the_next() -> Result<(), Box<dyn std::error::Error>> {
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let store = Store::create(root.path())?;
-    store.write(|tx| {
+    let group = open_group(root.path(), "g-1");
+    HomeStore::open(root.path())?.write_group(&group, |tx| {
         let maximum = format!("x-{}", i64::MAX);
         let mut sequence = i64::MAX;
         assert_eq!(

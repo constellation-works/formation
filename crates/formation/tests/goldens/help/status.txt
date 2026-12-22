@@ -1,11 +1,12 @@
-Show a read-only overview of the room
+Show a read-only overview of the group
 
 Usage: formation status [OPTIONS]
 
 Options:
-      --room <NAME|PATH>  Room name or directory path
-      --as <SEAT>         Calling seat (defaults to the session seat or terminal admiral)
-      --full              Print full recent message bodies
-      --recent <RECENT>   Number of recent messages to show [default: 5]
-      --json              Print JSON, overriding $FORMATION_FORMAT
-  -h, --help              Print help
+      --as <SEAT>           Seat to act as [default: your session's; general in a terminal]
+      --full                Print full recent message bodies
+      --recent <RECENT>     Number of recent messages to show [default: 5]
+      --after-revision <N>  Show changes after this group revision
+      --json                Print JSON, overriding $FORMATION_FORMAT
+      --group <NAME|PATH>   Group [default: $FORMATION_GROUP, session's, or sole not closed]
+  -h, --help                Print help

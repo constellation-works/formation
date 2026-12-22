@@ -7,8 +7,8 @@ use std::process::ExitCode;
 
 use crate::output;
 
-/// Record a decision under your authority, or as the admiral from a terminal, and mail each
-/// joined seat it reaches once. Unjoined askers, captains and chiefs are skipped.
+/// Record a decision under your authority, or as the general from a terminal, and mail each
+/// joined seat it reaches once. Unjoined askers and superiors are skipped.
 #[derive(Args)]
 pub(super) struct Settle {
     /// Request identifier.
@@ -20,11 +20,11 @@ pub(super) struct Settle {
     /// Explain the decision.
     #[arg(long, value_name = "TEXT")]
     note: Option<String>,
-    /// Record the admiral's chat answer from a joined seat.
+    /// Record the general's chat answer from a joined seat.
     #[arg(long, requires = "source")]
-    admiral: bool,
-    /// Where the admiral gave the answer (required with --admiral).
-    #[arg(long, requires = "admiral", value_name = "TEXT")]
+    general: bool,
+    /// Where the general gave the answer (required with --general).
+    #[arg(long, requires = "general", value_name = "TEXT")]
     source: Option<String>,
 }
 

@@ -1,22 +1,21 @@
 #!/usr/bin/env bash
-# Compare each Formation shift record's crew, orchestrator, and required role tags
+# Compare each Formation shift record's crew, orchestrator, and required rank tags
 # against the roster. Read-only. Prints one line per differing record:
 #
 #   <fingerprint><TAB>record_mismatch | medium | <task id> | <details> | <next command>
 #
-# Usage: record-check.sh <workspace selector> <task id>=[<role>:]<crew> ...
+# Usage: record-check.sh <workspace selector> <task id>=[<rank>:]<crew> ...
 #
 # Every read is pinned to the selector's owner host (`hm_<owner>/ws_<name>`).
 # Each record argument accepts `<task id>=<crew>` (checks `crew` and `orchestrator`)
-# or `<task id>=<role>:<crew>` (also checks literal required tags for `<role>` in
-# `assets/units.yaml`, skipping `<...>` placeholders).
+# or `<task id>=<rank>:<crew>` (also checks the tags that rank's record carries).
 # Exit 0 with no output means every record matches. A non-zero exit with one line
 # on stderr and nothing on stdout means invalid arguments (exit 2), `orbit` or
 # `python3` is absent, or a read failed.
 set -uo pipefail
 
 if [ "$#" -lt 2 ] || [ -z "${1:-}" ]; then
-  echo "usage: record-check.sh <workspace selector> <task id>=[<role>:]<crew> ..." >&2
+  echo "usage: record-check.sh <workspace selector> <task id>=[<rank>:]<crew> ..." >&2
   exit 2
 fi
 
@@ -30,23 +29,35 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
-script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
-
-exec python3 - "$script_dir" "$@" <<'PY'
+exec python3 - "$@" <<'PY'
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
 import subprocess
 import sys
 
+# Tags each rank's shift record carries (references/start.md). A sergeant has no record.
+RANK_TAGS = {
+    "colonel": ["orchestration", "formation-day"],
+    "captain": ["orchestration"],
+    "lieutenant": ["orchestration"],
+    "major": ["advisor"],
+}
+
 # `hm_<owner>/ws_<name>`, as `orbit.workspace.list` reports a workspace.
 OWNER_SELECTOR = re.compile(r"(hm_[A-Za-z0-9_-]+)/ws_[A-Za-z0-9_-]+")
+# A task ID is a command argument and part of a printed command.
+TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# Control characters, line separators and marks that change the direction of text.
+CONTROL = re.compile(
+    "[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029"
+    "\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]"
+)
 
 
 def one_line(text: str) -> str:
-    return " ".join(text.split())
+    return " ".join(CONTROL.sub(" ", text).split())
 
 
 def clean_field(value: str) -> str:
@@ -69,130 +80,16 @@ def checked_selector(selector: str) -> str:
     return selector
 
 
-def strip_yaml_comment(line: str) -> str:
-    in_single = False
-    in_double = False
-    escaped = False
-    for idx, ch in enumerate(line):
-        if escaped:
-            escaped = False
-            continue
-        if ch == "\\" and in_double:
-            escaped = True
-            continue
-        if ch == "'" and not in_double:
-            in_single = not in_single
-        elif ch == '"' and not in_single:
-            in_double = not in_double
-        elif ch == "#" and not in_single and not in_double:
-            if idx == 0 or line[idx - 1].isspace():
-                return line[:idx].rstrip()
-    return line.rstrip()
-
-
-def unquote_scalar(value: str) -> str:
-    value = value.strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
-        return value[1:-1]
-    return value
-
-
-def parse_inline_list(value: str) -> list[str]:
-    inner = value.strip()[1:-1].strip()
-    if not inner:
-        return []
-    return [unquote_scalar(part) for part in inner.split(",") if part.strip()]
-
-
-def load_role_tags(units_path: Path) -> dict[str, list[str] | None]:
-    if not units_path.is_file():
-        fail(f"missing unit definitions at {units_path}")
-
-    roles: dict[str, list[str] | None] = {}
-    section: str | None = None
-    role: str | None = None
-    in_record = False
-    in_record_tags = False
-    record_indent = 6
-
-    for raw in units_path.read_text(encoding="utf-8").splitlines():
-        line = strip_yaml_comment(raw)
-        if not line.strip():
-            continue
-        indent = len(line) - len(line.lstrip(" "))
-        stripped = line.strip()
-
-        if indent == 0:
-            section = stripped[:-1].strip() if stripped.endswith(":") else None
-            role = None
-            in_record = False
-            in_record_tags = False
-            continue
-
-        if section not in {"once", "ranks"}:
-            continue
-
-        if indent == 2 and stripped.endswith(":"):
-            role = stripped[:-1].strip()
-            roles[role] = None
-            in_record = False
-            in_record_tags = False
-            continue
-
-        if role is None:
-            continue
-
-        if indent == 4 and ":" in stripped:
-            in_record = False
-            in_record_tags = False
-            key, val = stripped.split(":", 1)
-            key, val = key.strip(), val.strip()
-            if key == "record":
-                if val == "none":
-                    roles[role] = None
-                elif not val:
-                    roles[role] = []
-                    in_record = True
-            continue
-
-        if in_record and indent >= record_indent:
-            if in_record_tags and stripped.startswith("- "):
-                tag = unquote_scalar(stripped[2:])
-                if tag and not (tag.startswith("<") and tag.endswith(">")):
-                    current = roles[role]
-                    if current is not None:
-                        current.append(tag)
-                continue
-            if ":" in stripped:
-                in_record_tags = False
-                key, val = stripped.split(":", 1)
-                key, val = key.strip(), val.strip()
-                if key == "tags":
-                    if val.startswith("[") and val.endswith("]"):
-                        roles[role] = [
-                            tag
-                            for tag in parse_inline_list(val)
-                            if tag and not (tag.startswith("<") and tag.endswith(">"))
-                        ]
-                    elif val:
-                        roles[role] = []
-                    else:
-                        roles[role] = []
-                        in_record_tags = True
-
-    return roles
-
-
 def parse_spec(raw: str) -> tuple[str, str | None, str]:
     if "=" not in raw:
-        fail(f"invalid record argument {raw!r}; expected <task id>=[<role>:]<crew>", code=2)
+        fail(f"invalid record argument {raw!r}; expected <task id>=[<rank>:]<crew>", code=2)
     task_id, rhs = raw.split("=", 1)
-    if not task_id or not rhs or any(ch.isspace() for ch in task_id) or any(ch.isspace() for ch in rhs):
-        fail(f"invalid record argument {raw!r}; expected <task id>=[<role>:]<crew>", code=2)
+    if not TASK_ID.fullmatch(task_id) or not rhs or any(ch.isspace() for ch in rhs):
+        fail(f"invalid record argument {raw!r}; expected <task id>=[<rank>:]<crew>", code=2)
     if ":" in rhs:
         role, crew = rhs.split(":", 1)
         if not role or not crew:
-            fail(f"invalid record argument {raw!r}; expected <task id>=[<role>:]<crew>", code=2)
+            fail(f"invalid record argument {raw!r}; expected <task id>=[<rank>:]<crew>", code=2)
         return task_id, role, crew
     return task_id, None, rhs
 
@@ -287,24 +184,16 @@ def check_record(selector: str, task_id: str, expected_crew: str, required_tags:
 
 
 def main() -> None:
-    script_dir = Path(sys.argv[1])
-    selector = checked_selector(sys.argv[2])
-    specs = [parse_spec(raw) for raw in sys.argv[3:]]
+    selector = checked_selector(sys.argv[1])
+    specs = [parse_spec(raw) for raw in sys.argv[2:]]
 
-    role_tags: dict[str, list[str] | None] = {}
-    if any(role is not None for _, role, _ in specs):
-        role_tags = load_role_tags(script_dir.parent / "assets" / "units.yaml")
-        for _, role, _ in specs:
-            if role is None:
-                continue
-            if role not in role_tags:
-                fail(f"unknown role {role!r} in assets/units.yaml", code=2)
-            if role_tags[role] is None:
-                fail(f"role {role!r} has record: none in assets/units.yaml", code=2)
+    for _, rank, _ in specs:
+        if rank is not None and rank not in RANK_TAGS:
+            fail(f"unknown rank {rank!r}; expected one of {', '.join(RANK_TAGS)}", code=2)
 
     findings: list[str] = []
-    for task_id, role, expected_crew in specs:
-        required_tags = role_tags.get(role) if role is not None else None
+    for task_id, rank, expected_crew in specs:
+        required_tags = RANK_TAGS.get(rank) if rank is not None else None
         line = check_record(selector, task_id, expected_crew, required_tags)
         if line is not None:
             findings.append(line)

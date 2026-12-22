@@ -50,6 +50,13 @@ pub enum Entry {
     Other,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum OwnedFile {
+    Missing,
+    Private,
+    Readable,
+}
+
 /// An exclusive hold on `formation init` for one Formation home.
 pub struct ScaffoldLock {
     _lock: cw_fs::Lock,
@@ -120,6 +127,131 @@ fn inspect_entry(path: &Path, refuse_shared: bool) -> Result<Entry, Error> {
 pub fn read(path: &Path, cap: u64) -> Result<Vec<u8>, Error> {
     let (file, _) = open_regular(path)?;
     read_capped(path, &file, cap)
+}
+
+/// Read the regular file at `path` inside its Formation home directory, returning `Ok(None)`
+/// when the home directory or the file does not exist yet.
+///
+/// Validates both the parent directory and the file against symbolic links, unexpected entry
+/// types, foreign ownership (via `cw_fs`) and group/other write bits (`0o022`), while
+/// allowing operator-owned readable modes such as `0755` and `0644`.
+///
+/// # Errors
+/// Refused for a symlinked, non-directory, foreign-owned or group/other-writable parent
+/// directory; for a symlinked, non-regular, foreign-owned, group/other-writable or oversized
+/// file; or when the file changes while being opened or read. I/O when either cannot be
+/// inspected or read.
+pub fn read_owned(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, Error> {
+    if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty())
+        && !classify_owned_dir(parent, cw_fs::inspect_dir(parent))?
+    {
+        return Ok(None);
+    }
+    match classify_owned_file(path, cw_fs::inspect_file(path))? {
+        OwnedFile::Missing => Ok(None),
+        OwnedFile::Private => read_private(path, cap).map(Some),
+        OwnedFile::Readable => read_shared_mode_owned(path, cap).map(Some),
+    }
+}
+
+pub(super) fn classify_owned_dir(dir: &Path, result: cw_fs::Result<bool>) -> Result<bool, Error> {
+    match result {
+        Ok(exists) => Ok(exists),
+        Err(cw_fs::Error::Permissions { mode, .. }) if mode & 0o022 == 0 => Ok(true),
+        Err(cw_fs::Error::Permissions { .. }) => {
+            Err(refused(dir, "is writable by group or other users"))
+        }
+        Err(cw_fs::Error::Io { source, .. }) if source.kind() == io::ErrorKind::NotADirectory => {
+            Err(refused(dir, "is not a directory"))
+        }
+        Err(other) => Err(fs_error(other)),
+    }
+}
+
+pub(super) fn classify_owned_file(
+    path: &Path,
+    result: cw_fs::Result<bool>,
+) -> Result<OwnedFile, Error> {
+    match result {
+        Ok(true) => Ok(OwnedFile::Private),
+        Ok(false) => Ok(OwnedFile::Missing),
+        Err(cw_fs::Error::Permissions { mode, .. }) if mode & 0o022 == 0 => Ok(OwnedFile::Readable),
+        Err(cw_fs::Error::Permissions { .. }) => {
+            Err(refused(path, "is writable by group or other users"))
+        }
+        Err(other) => Err(fs_error(other)),
+    }
+}
+
+fn read_private(path: &Path, cap: u64) -> Result<Vec<u8>, Error> {
+    match cw_fs::read(path, cw_fs::Cap::bytes(cap)) {
+        Ok(bytes) => Ok(bytes),
+        Err(cw_fs::Error::Permissions { mode, .. }) if mode & 0o022 == 0 => {
+            read_shared_mode_owned(path, cap)
+        }
+        Err(cw_fs::Error::Permissions { .. }) => {
+            Err(refused(path, "is writable by group or other users"))
+        }
+        Err(other) => Err(fs_error(other)),
+    }
+}
+
+fn read_shared_mode_owned(path: &Path, cap: u64) -> Result<Vec<u8>, Error> {
+    let before =
+        std::fs::symlink_metadata(path).map_err(|source| io_error("inspect", path, source))?;
+    if before.file_type().is_symlink() {
+        return Err(fs_error(cw_fs::Error::Symlink {
+            path: path.to_path_buf(),
+        }));
+    }
+    if !before.is_file() {
+        return Err(refused(path, "is not a regular file"));
+    }
+    if mode_of(&before) & 0o022 != 0 {
+        return Err(refused(path, "is writable by group or other users"));
+    }
+    let file = File::open(path).map_err(|source| io_error("read", path, source))?;
+    let opened = file
+        .metadata()
+        .map_err(|source| io_error("inspect", path, source))?;
+    if !opened.is_file() {
+        return Err(refused(path, "is not a regular file"));
+    }
+    if !same_file_version(&before, &opened) {
+        return Err(refused(path, "changed while opening it"));
+    }
+    if mode_of(&opened) & 0o022 != 0 {
+        return Err(refused(path, "is writable by group or other users"));
+    }
+    if matches!(
+        classify_owned_file(path, cw_fs::inspect_file(path))?,
+        OwnedFile::Missing
+    ) {
+        return Err(refused(path, "changed while reading it"));
+    }
+    let checked =
+        std::fs::symlink_metadata(path).map_err(|source| io_error("inspect", path, source))?;
+    if !same_file_version(&before, &checked) {
+        return Err(refused(path, "changed while reading it"));
+    }
+    let mut bytes = Vec::new();
+    (&file)
+        .take(cap.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|source| io_error("read", path, source))?;
+    let after = file
+        .metadata()
+        .map_err(|source| io_error("inspect", path, source))?;
+    if !same_file_version(&before, &after) {
+        return Err(refused(path, "changed while reading it"));
+    }
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > cap {
+        return Err(fs_error(cw_fs::Error::TooLarge {
+            path: path.to_path_buf(),
+            cap,
+        }));
+    }
+    Ok(bytes)
 }
 
 /// Read the executable and retain the file version that supplied the bytes.
@@ -193,6 +325,27 @@ pub fn create_new(path: &Path) -> Result<bool, Error> {
         Ok(_) => Ok(true),
         Err(source) if source.kind() == io::ErrorKind::AlreadyExists => Ok(false),
         Err(source) => Err(io_error("create", path, source)),
+    }
+}
+
+/// Durably create `path` (`0600`) holding `bytes` where nothing of that name exists, never
+/// replacing anything, a link included. Returns `false`, writing nothing, when the name is taken:
+/// a name already taken is never staged beside, and one taken during the write is not replaced.
+///
+/// # Errors
+/// I/O when the path cannot be inspected, or the file cannot be staged, published or flushed.
+pub fn create_file(path: &Path, bytes: &[u8]) -> Result<bool, Error> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => return Ok(false),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {}
+        Err(source) => return Err(io_error("inspect", path, source)),
+    }
+    match cw_fs::create_new(path, bytes) {
+        Ok(()) => Ok(true),
+        Err(cw_fs::Error::Io { source, .. }) if source.kind() == io::ErrorKind::AlreadyExists => {
+            Ok(false)
+        }
+        Err(source) => Err(fs_error(source)),
     }
 }
 
@@ -325,6 +478,42 @@ pub fn canonical(path: &Path) -> Result<std::path::PathBuf, Error> {
     std::fs::canonicalize(path).map_err(|source| io_error("resolve", path, source))
 }
 
+/// Byte size of an existing private regular file via `lstat` alone, returning `Ok(None)` when
+/// absent. Never opens a file descriptor (so SQLite POSIX locks in this process stay intact) and
+/// refuses symlinks, non-regular entries, foreign owners and group/other permission bits.
+pub(crate) fn file_len(path: &Path) -> Result<Option<u64>, Error> {
+    if !cw_fs::inspect_file(path).map_err(Failure::from)? {
+        return Ok(None);
+    }
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(Failure::from(cw_fs::Error::Io {
+                action: "inspect",
+                path: path.to_path_buf(),
+                source,
+            })
+            .into());
+        }
+    };
+    if meta.file_type().is_symlink() {
+        return Err(Failure::from(cw_fs::Error::Symlink {
+            path: path.to_path_buf(),
+        })
+        .into());
+    }
+    if !meta.is_file() {
+        return Err(Failure::from(cw_fs::Error::Io {
+            action: "inspect",
+            path: path.to_path_buf(),
+            source: io::Error::other("expected a regular file"),
+        })
+        .into());
+    }
+    Ok(Some(meta.len()))
+}
+
 /// Remove the regular file at `path`; a missing file satisfies the call.
 ///
 /// # Errors
@@ -335,6 +524,25 @@ pub fn remove(path: &Path) -> Result<(), Error> {
         Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(source) => Err(io_error("remove", path, source)),
     }
+}
+
+/// Whether `path` is, or holds at any depth, anything but a directory. A missing path is empty.
+pub(crate) fn holds_files(path: &Path) -> Result<bool, Error> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => return Err(io_error("inspect", path, source)),
+    };
+    if !meta.is_dir() {
+        return Ok(true);
+    }
+    for entry in std::fs::read_dir(path).map_err(|source| io_error("list", path, source))? {
+        let entry = entry.map_err(|source| io_error("list", path, source))?;
+        if holds_files(&entry.path())? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Remove the directory at `path` when it is empty; otherwise leave it.
@@ -398,4 +606,75 @@ fn io_error(action: &'static str, path: &Path, source: io::Error) -> Error {
 
 fn refused(path: &Path, why: &'static str) -> Error {
     Failure::ScaffoldRefused(path.to_path_buf(), why).into()
+}
+
+/// Resolve the verifier and external owner from a root-controlled system directory, or `None`
+/// when the host has none installed.
+///
+/// Only a missing directory under protected parents counts as not installed. Anything else that
+/// is missing, unreadable or unprotected is an error, so a broken verifier is never skipped.
+#[cfg(unix)]
+pub fn close_fence_config() -> Result<Option<(std::path::PathBuf, String)>, Error> {
+    // /etc is a documented system alias on macOS. Resolve that alias alone, then
+    // inspect the untrusted suffix's components without following any other link.
+    let system = canonical(Path::new("/etc"))?;
+    let directory = system.join("formation").join("close-fence");
+    load_close_fence_config(&directory, Path::new("/"), 0)
+}
+
+/// Refuse verification when file ownership guarantees are unavailable.
+#[cfg(not(unix))]
+pub fn close_fence_config() -> Result<Option<(std::path::PathBuf, String)>, Error> {
+    Err(refused(
+        Path::new("/etc/formation/close-fence"),
+        "host verifier ownership is unavailable on this platform",
+    ))
+}
+
+/// Load the verifier in `directory`, trusting only entries that `owner` alone can write, from
+/// `anchor` down. Production passes `/` and root; tests pass a directory they control.
+#[cfg(unix)]
+pub(super) fn load_close_fence_config(
+    directory: &Path,
+    anchor: &Path,
+    owner: u32,
+) -> Result<Option<(std::path::PathBuf, String)>, Error> {
+    use std::os::unix::fs::MetadataExt;
+    // Only the anchor's own parents are skipped, so an unrelated anchor skips nothing.
+    let trusted = directory
+        .ancestors()
+        .filter(|path| *path == anchor || !anchor.starts_with(path));
+    for path in trusted.collect::<Vec<_>>().into_iter().rev() {
+        let meta = match std::fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(source) => return Err(io_error("inspect", path, source)),
+        };
+        if !meta.is_dir() || meta.uid() != owner || mode_of(&meta) & 0o022 != 0 {
+            return Err(refused(path, "is not a protected system directory"));
+        }
+    }
+    let path = directory.join("formation-close-fence");
+    let owner_file = directory.join("owner");
+    for file in [&path, &owner_file] {
+        let meta =
+            std::fs::symlink_metadata(file).map_err(|source| io_error("inspect", file, source))?;
+        if !meta.is_file() || meta.uid() != owner || mode_of(&meta) & 0o022 != 0 {
+            return Err(refused(
+                file,
+                "must be a protected file owned by the host administrator",
+            ));
+        }
+    }
+    if !is_executable(&path) {
+        return Err(refused(&path, "is not executable"));
+    }
+    let bytes = read(&owner_file, 128)?;
+    let external = std::str::from_utf8(&bytes)
+        .map_err(|_| refused(&owner_file, "is not UTF-8"))?
+        .trim();
+    if !crate::contract::bounded_identifier(external) {
+        return Err(refused(&owner_file, "does not name a valid owner"));
+    }
+    Ok(Some((path, external.to_owned())))
 }

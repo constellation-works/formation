@@ -9,7 +9,7 @@ use super::probe::ShellProbeRunner;
 use crate::command::common::probe::SignalGuard;
 use crate::output;
 
-/// Run a watch command once and print its items without changing the room.
+/// Run a watch command once and print its items without changing the group.
 #[derive(Args)]
 #[command(after_help = "\
 Runs the command once through `sh -c` from the current directory, under the reader's 60-second
@@ -36,7 +36,7 @@ pub(super) fn run(env: &Env, args: Check) -> ExitCode {
         },
         |result| match result {
             Ok(out) => output::watch_checked(&out),
-            Err(error) => output::error(&error),
+            Err(error) => output::mail_failure(&error, output::resolve_mode(false)),
         },
     )
 }

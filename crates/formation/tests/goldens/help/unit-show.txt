@@ -1,0 +1,17 @@
+Explain a unit kind definition, or show a deployed unit instance
+
+Usage: formation unit show [OPTIONS] <UNIT>
+
+Arguments:
+  <UNIT>  Reserved unit kind name, or deployed unit instance ID
+
+Options:
+      --json               Print a JSON document
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
+  -h, --help               Print help
+
+Use a reserved unit kind name (army-group, battalion, company, platoon, squad) to explain a
+definition, or a deployed unit ID to inspect an instance in a group.
+
+Example:
+  formation unit show platoon --json

@@ -1,0 +1,35 @@
+Start planned seats through the host adapter, or hand one off to a replacement
+
+Usage: formation group start [OPTIONS] [GROUP]
+
+Arguments:
+  [GROUP]  Group ID
+
+Options:
+      --seat <SEAT>        Start only this seat, repeatable [default: every active planned seat]
+      --replace            Replace the seat's current occupant; requires one --seat and --generation
+      --generation <N>     Occupant generation the replacement expects to find
+      --json               Print the result as JSON
+      --group <NAME|PATH>  Group, as an alternative to GROUP [no default]
+  -h, --help               Print help
+
+Exactly one GROUP or --group is required. For each selected planned seat, in hierarchy order,
+Formation records a fresh start token and the expected occupant generation before launching it
+(`start`) or checking a hand-joined seat (`status --session`) through `formation-host-<provider>`
+from PATH, outside any database lock. A `status` retry for a seat left `starting` by an
+interrupted run reuses its stored token and reconciles it before any new launch; `rename` sends
+the session and title with no pre-call start record. Only a reply naming a valid session with the
+planned provider, model and effort binds the seat; the binding, session route, occupant generation
+and verified identity commit together, and Formation never substitutes a provider or model. A seat
+with no adapter stays a pending manual start with its join command. Online seats get one chat
+title with a single [<group>] prefix; a host that cannot rename is reported once, and headless
+sessions need no title.
+
+--replace hands one seat to a new session at the occupant generation you read. Only the seat's
+own session, the colonel or the general may hand it off. The seat, its history and its workspace
+stay; the replaced session can no longer write, deliver hooks or join the seat again.
+
+Examples:
+  formation group start g-23 --json
+  formation group start g-23 --seat scribe-lt
+  formation group start g-23 --seat 0-colonel --replace --generation 1

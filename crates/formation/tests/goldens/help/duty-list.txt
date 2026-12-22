@@ -1,0 +1,14 @@
+List every duty instruction by source scope and phase
+
+Usage: formation duty list [OPTIONS]
+
+Options:
+      --assigned           Read pinned group assignments and occupant history
+      --json               Print a JSON document
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
+  -h, --help               Print help
+
+Shows each non-blank instruction with the table it came from. Needs no group or database.
+
+Example:
+  formation duty list --json

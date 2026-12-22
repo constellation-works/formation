@@ -7,7 +7,8 @@ use std::process::ExitCode;
 
 use crate::output;
 
-/// Pass a request you hold to your parent, or to the admiral if you have no parent.
+/// Pass a request you hold to your parent; a colonel with no parent passes it to the general,
+/// and other holders must have a parent.
 #[derive(Args)]
 pub(super) struct Pass {
     /// Request identifier.

@@ -1,0 +1,21 @@
+Permanently retire one active seat in a group
+
+Usage: formation roster retire [OPTIONS] <SEAT>
+
+Arguments:
+  <SEAT>  Exact seat ID to retire
+
+Options:
+      --confirm            Confirm permanent retirement of this seat ID
+      --reason <TEXT>      Optional reason recorded in group history
+      --json               Print the result as JSON
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
+  -h, --help               Print help
+
+Permanently retires one active seat in formation.sqlite3, releasing any bound host session route
+while keeping seat history, filed brief, messages and artifact attribution intact. Requires
+--confirm and refuses while active direct reports, open requests, watches or watch reader leases
+remain on the seat. A retired seat ID cannot be reused within the same group.
+
+Example:
+  formation roster retire orbit-sgt-1 --confirm --group g-23 --json

@@ -6,13 +6,17 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// `text` as a person's terminal may show it: every control character except a line break or a
 /// tab is written as a visible escape (`\r`, else `\u{1b}`), so seat-written text cannot move
-/// the cursor, recolour the screen or retitle the window.
+/// the cursor, recolour the screen, retitle the window, break a line the terminal does not
+/// count, or reorder what follows.
 ///
-/// Controls are C0 other than newline and tab, DEL and C1. Escape before measuring or wrapping,
-/// so a width counts the escape a reader sees. Borrows when there is nothing to escape. JSON
-/// output and stored records never pass through here.
+/// Escaped: C0 other than newline and tab, DEL, C1, the line and paragraph separators and the
+/// bidirectional marks ([`invisible`]). Escape before measuring or wrapping, so a width counts
+/// the escape a reader sees. Borrows when there is nothing to escape. Stored records never pass
+/// through here.
 pub(in crate::output) fn display(text: &str) -> Cow<'_, str> {
-    let needs = |character: char| character.is_control() && !matches!(character, '\n' | '\t');
+    let needs = |character: char| {
+        (character.is_control() && !matches!(character, '\n' | '\t')) || invisible(character)
+    };
     if !text.chars().any(needs) {
         return Cow::Borrowed(text);
     }
@@ -27,6 +31,29 @@ pub(in crate::output) fn display(text: &str) -> Cow<'_, str> {
         }
     }
     Cow::Owned(shown)
+}
+
+/// `text` through [`display`] for a one-line field: a line break and a tab are written as
+/// `\n` and `\t` too, so the text cannot start a row of its own.
+pub(in crate::output) fn display_line(text: &str) -> Cow<'_, str> {
+    if !text.contains(['\n', '\t']) {
+        return display(text);
+    }
+    Cow::Owned(display(text).replace('\t', "\\t").replace('\n', "\\n"))
+}
+
+/// A line or paragraph separator, or a mark that changes the direction of the text after it.
+pub(in crate::output) fn invisible(character: char) -> bool {
+    matches!(
+        character,
+        '\u{2028}'
+            | '\u{2029}'
+            | '\u{061c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}'
+    )
 }
 
 /// The longest start of `text` that fits `width` display columns.

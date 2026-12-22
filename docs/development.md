@@ -4,7 +4,7 @@ summary: The one command to run before handoff, and what to run after a change t
 reader: a contributor who is about to hand off a change to Formation
 question: what must I run before handoff, and what else does my kind of change need?
 created_date: 2026-11-24
-updated_date: 2026-12-16
+updated_date: 2026-12-19
 last_validated: 2026-12-12
 ---
 
@@ -73,6 +73,7 @@ See [What CI adds](#what-ci-adds) for hosted check selection.
 - The test-process guard counts bare child spawns in `crates/formation/tests/*.rs` and in the helpers under `crates/formation/tests/support/` (except the owner, `support/mod.rs`) against the per-file baseline in `scripts/test-processes-baseline.txt`.
 - The source-style checks cover what rustfmt cannot: line width, imports and singular module names.
 - No Orbit task ID, `ORB-` followed by digits, appears in a tracked file outside `docs/standards/`.
+- The self-tests of the CI and release helpers, such as `scripts/test-release.sh` and `scripts/test-nextest.sh`.
 
 ## After a change to help or output
 
@@ -98,7 +99,7 @@ Request routing decides which seat a request goes to. Its table in the [delegate
 
 ## After a change to docs
 
-Every Markdown file in `docs/` and at the repository root, apart from the README, the agent files, `CHANGELOG.md`, the generated `docs/design/FEATURES.md`, the feature folders and templates under `docs/design/`, and the vendored `docs/standards/`, opens with YAML frontmatter carrying `type` and a one-sentence `summary`. For each kind of edit, do what its row says:
+Every Markdown file in `docs/` and at the repository root, apart from the root `README.md`, the agent files, `CHANGELOG.md`, the generated `docs/design/FEATURES.md`, the feature folders and templates under `docs/design/`, and the vendored `docs/standards/`, opens with YAML frontmatter carrying `type` and a one-sentence `summary`. For each kind of edit, do what its row says:
 
 | Edit | What to do |
 | --- | --- |
@@ -165,5 +166,5 @@ Pushes to one branch share a native concurrency group, which holds one running m
 
 The [smoke npm install workflow](../.github/workflows/smoke-npm-install.yml) has two jobs. Neither starts on a closed pull request.
 
-- **Local candidate.** A pull request that touches `npm/`, the workflow file, `Cargo.toml`, `examples/roster.json` or `scripts/smoke-npm-install.sh` runs it on `ubuntu-22.04` only. A manual run with a blank `version` input runs it on `ubuntu-22.04`, `macos-15` and `macos-15-intel`. Each runner runs the fixture tests and `--local-package-check` from above, then `scripts/smoke-npm-install.sh --self-test`.
+- **Local candidate.** A pull request that touches `npm/`, the workflow file, `Cargo.toml`, `examples/plan.json` or `scripts/smoke-npm-install.sh` runs it on `ubuntu-22.04` only. A manual run with a blank `version` input runs it on `ubuntu-22.04`, `macos-15` and `macos-15-intel`. Each runner runs the fixture tests and `--local-package-check` from above, then `scripts/smoke-npm-install.sh --self-test`.
 - **Published.** A manual run with a `version` input (`MAJOR.MINOR.PATCH`) skips the local candidate and runs `scripts/smoke-npm-install.sh VERSION` on `macos-15`, `macos-15-intel`, `ubuntu-22.04` and `ubuntu-22.04-arm`. It installs that npm version and checks the GitHub Release binary it downloads. It runs neither the fixture tests nor the self-test. A tag push or a schedule never starts it, so it cannot race an npm publish.

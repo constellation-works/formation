@@ -1,9 +1,12 @@
 //! Shared error formatting and stderr output for Formation commands.
 
 use serde_json::Value;
+use std::error::Error as StdError;
 use std::fmt::Display;
 use std::io::{self, Write};
 use std::process::ExitCode;
+
+use super::Mode;
 
 pub(crate) fn error(error: &formation_core::Error) -> ExitCode {
     write_json_error(&error_payload(error))
@@ -20,24 +23,35 @@ pub(crate) fn failure(error: &dyn Display) -> ExitCode {
 
 pub(crate) fn write_json_error(value: &Value) -> ExitCode {
     let mut err = io::stderr().lock();
-    let _ = serde_json::to_writer(&mut err, value)
-        .map_err(io::Error::from)
-        .and_then(|()| writeln!(err));
+    let _ = super::json::to_writer(&mut err, value).and_then(|()| writeln!(err));
     ExitCode::FAILURE
 }
 
 pub(crate) fn write_usage_error(value: &Value) -> ExitCode {
     let mut err = io::stderr().lock();
-    let _ = serde_json::to_writer(&mut err, value)
-        .map_err(io::Error::from)
-        .and_then(|()| writeln!(err));
+    let _ = super::json::to_writer(&mut err, value).and_then(|()| writeln!(err));
     ExitCode::from(2)
+}
+
+/// Render an error's sentence followed by each distinct cause in its source chain.
+pub(crate) fn message(error: &formation_core::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = StdError::source(error);
+    while let Some(cause) = source {
+        let part = cause.to_string();
+        if !part.is_empty() && !text.contains(&part) {
+            text.push_str(": ");
+            text.push_str(&part);
+        }
+        source = cause.source();
+    }
+    text
 }
 
 fn error_payload(error: &formation_core::Error) -> Value {
     serde_json::json!({
         "code": error.code(),
-        "error": error.to_string(),
+        "error": message(error),
     })
 }
 
@@ -55,6 +69,18 @@ pub(crate) fn plain_usage_error(error: &dyn Display) -> ExitCode {
     let single = single_line(&error.to_string());
     let _ = writeln!(io::stderr().lock(), "error: {}", cw_cli::escape(&single));
     ExitCode::from(2)
+}
+
+/// Print a contract or selector usage error on stderr and exit 2.
+pub(crate) fn contract_usage_error(code: &str, message: &str, mode: Mode) -> ExitCode {
+    if mode == Mode::Human {
+        plain_usage_error(&message)
+    } else {
+        write_usage_error(&serde_json::json!({
+            "code": code,
+            "error": message,
+        }))
+    }
 }
 
 /// Collapse line separators to spaces so a human diagnostic stays on one stderr line.

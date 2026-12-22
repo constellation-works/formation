@@ -1,0 +1,38 @@
+Partially update one active seat's assignment metadata or brief
+
+Usage: formation roster update [OPTIONS] <--unit <UNIT>|--clear-unit|--workspace <WORKSPACE>|--clear-workspace|--reports-to <SEAT>|--clear-reports-to|--model <MODEL>|--clear-model|--effort <EFFORT>|--clear-effort|--record <RECORD>|--clear-record|--crew <CREW>|--clear-crew|--title <TEXT>|--brief-line <LABEL: TEXT>|--brief-stdin> <SEAT>
+
+Arguments:
+  <SEAT>  Exact seat ID to update
+
+Options:
+      --unit <UNIT>               Replace the seat's deployed unit ID
+      --clear-unit                Clear the seat's deployed unit ID
+      --workspace <WORKSPACE>     Workspace that replaces the assigned ones, repeatable
+      --clear-workspace           Clear all assigned workspaces
+      --reports-to <SEAT>         Replace the seat's reporting parent seat ID
+      --clear-reports-to          Clear the reporting parent (colonel only)
+      --model <MODEL>             Replace the requested model preference
+      --clear-model               Clear the requested model preference
+      --effort <EFFORT>           Replace the requested effort preference
+      --clear-effort              Clear the requested effort preference
+      --record <RECORD>           Replace the assignment record
+      --clear-record              Clear the assignment record
+      --crew <CREW>               Replace the task crew label
+      --clear-crew                Clear the task crew label
+      --title <TEXT>              Replace the brief title (normalized to one `[<group>]` prefix)
+      --brief-line <LABEL: TEXT>  Set one brief line, or remove it with no text; repeatable
+      --brief-stdin               Read `<label>: <text>` brief edits from stdin
+      --json                      Print the result as JSON
+      --group <NAME|PATH>         Group [default: $FORMATION_GROUP, session's, or sole not closed]
+  -h, --help                      Print help
+
+Applies a partial update to one active seat in formation.sqlite3: omitted fields and brief lines
+remain unchanged. Brief text is bounded to 8 KiB after applying the patch, and titles are
+normalized to carry exactly one [<group>] prefix. Retired seats cannot be updated.
+
+Examples:
+  formation roster update orbit-sgt-1 --title 'scheduler' \
+    --brief-line 'order: stabilize queue' --group g-23
+  printf 'handoff:\n' | formation roster update orbit-sgt-1 \
+    --brief-stdin --group g-23 --json

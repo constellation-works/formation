@@ -31,6 +31,8 @@ const MAX_FINGERPRINT_CHARS: usize = 200;
 
 const MAX_TEXT_CHARS: usize = 400;
 
+const PARTIAL_READ_PREFIX: &str = "!formation-watch-partial ";
+
 #[derive(Clone, Debug)]
 pub(super) struct ProbeSpec {
     pub(super) name: String,
@@ -41,6 +43,11 @@ pub(super) struct ProbeSpec {
 pub(super) struct ParsedLine {
     pub(super) fingerprint: String,
     pub(super) text: String,
+}
+
+pub(super) struct ProbeRead {
+    pub(super) items: Vec<ParsedLine>,
+    pub(super) warning: Option<String>,
 }
 
 pub(super) fn parse_probes(raw: &[String]) -> Result<Vec<ProbeSpec>, Error> {
@@ -196,13 +203,29 @@ pub(super) fn seat_name(name: &str) -> Result<(), Error> {
     }
 }
 
-pub(super) fn parse_output(stdout: &[u8]) -> Result<Vec<ParsedLine>, String> {
+pub(super) fn parse_output(stdout: &[u8]) -> Result<ProbeRead, String> {
     let text =
         std::str::from_utf8(stdout).map_err(|_| "probe stdout is not valid UTF-8".to_owned())?;
+    let mut lines = text.lines().enumerate().peekable();
+    let partial = lines
+        .peek()
+        .and_then(|(_, line)| line.strip_prefix(PARTIAL_READ_PREFIX))
+        .filter(|message| !message.contains('\t'));
+    let warning = if let Some(message) = partial {
+        let message = message.trim();
+        if message.is_empty() {
+            return Err("partial probe read needs a warning".to_owned());
+        }
+        let warning = Some(first_line(message));
+        lines.next();
+        warning
+    } else {
+        None
+    };
     let mut seen = HashSet::new();
     let mut items = Vec::new();
 
-    for (index, line) in text.lines().enumerate() {
+    for (index, line) in lines {
         let line_no = index + 1;
         let Some((fingerprint, raw_text)) = line.split_once('\t') else {
             return Err(format!("line {line_no}: expected <fingerprint><TAB><text>"));
@@ -221,7 +244,10 @@ pub(super) fn parse_output(stdout: &[u8]) -> Result<Vec<ParsedLine>, String> {
         }
     }
 
-    Ok(items)
+    if warning.is_some() && items.is_empty() {
+        return Err("partial probe read returned no items".to_owned());
+    }
+    Ok(ProbeRead { items, warning })
 }
 
 pub(super) fn first_line(text: &str) -> String {

@@ -1,47 +1,91 @@
 //! Owns record repositories over read and write transactions and may import contract,
-//! driver, error, cw-base, cw-fs, cw-sqlite, serde, serde_json and time.
+//! driver, error, cw-base, cw-fs, cw-sqlite, serde, serde_json, sha2 and time.
 
+pub(crate) mod artifact;
 mod audit;
 mod card;
+mod duty;
 mod grant;
+pub(crate) mod group;
+mod handoff;
+pub(crate) mod home;
 mod hook_waiter;
 mod message;
-mod procedure;
 mod request;
-mod room;
+pub(crate) mod room;
 mod roster;
 mod rule;
 pub mod scaffold;
 mod seat;
 pub(crate) mod seat_dir;
-pub(crate) mod session;
+pub(crate) mod start_hold;
 mod watch;
 mod watch_reader;
 
 use cw_sqlite::rusqlite::Connection;
+use std::ops::Deref;
 
 use crate::driver::sqlite;
 
+pub use artifact::{GroupArtifactRead, HomeArtifactRead};
 pub(crate) use audit::Audit;
 pub use grant::{GrantMut, GrantRead};
+pub use home::{
+    GroupAudit, GroupAuditRead, GroupCardMut, GroupCardRead, GroupGrantMut, GroupGrantRead,
+    GroupHookWaiter, GroupHookWaiterRead, GroupMessages, GroupMessagesMut, GroupRequestMut,
+    GroupRequestRead, GroupRosterRead, GroupRosterSeats, GroupRuleMut, GroupRuleRead, GroupSeats,
+    GroupSeatsRead, GroupSnapshot, GroupTx, GroupWatch, GroupWatchLease, GroupWatchRead,
+    HomeGroupMut, HomeGroupRead, HomeSnapshot, HomeTransferMut, HomeTransferRead, HomeTx,
+};
 pub use hook_waiter::{HookWaiter, HookWaiterRead};
 pub use message::{LogQuery, PriorDelivery};
 pub(crate) use message::{Messages, MessagesMut};
-pub use procedure::{ProcedureMut, ProcedureRead};
 pub use request::{RequestMut, RequestRead};
 pub use roster::{RosterRead, RosterSeat, RosterSeats};
 pub use rule::{RuleMut, RuleRead};
 pub use seat::{Seats, SeatsRead};
-pub use session::{SessionPointer, SessionRoute};
 pub use watch::{Watch, WatchRead};
 pub use watch_reader::WatchLease;
 
+pub(crate) enum SnapshotReader {
+    Room(cw_sqlite::Reader),
+    Archive { conn: Box<Connection>, version: u32 },
+}
+
+impl SnapshotReader {
+    pub(crate) fn version(&self) -> u32 {
+        match self {
+            Self::Room(reader) => reader.version(),
+            Self::Archive { version, .. } => *version,
+        }
+    }
+}
+
+impl Deref for SnapshotReader {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        match self {
+            Self::Room(reader) => reader,
+            Self::Archive { conn, .. } => conn,
+        }
+    }
+}
+
 /// One committed version of the room.
 pub struct Snapshot {
-    pub(crate) reader: cw_sqlite::Reader,
+    pub(crate) reader: SnapshotReader,
 }
 
 impl Snapshot {
+    /// Refuse a room that holds a group record, so that it never reads as an empty legacy room.
+    pub(crate) fn refuse_interim_group(&self) -> Result<(), cw_base::Error> {
+        if sqlite::has_group(self.reader.version()) {
+            room::refuse_interim_group(&self.reader)?;
+        }
+        Ok(())
+    }
+
     /// First successful join recorded by the room, if available.
     pub fn first_join(&self) -> Result<Option<String>, cw_base::Error> {
         if self.reader.version() < 3 {
@@ -91,14 +135,6 @@ impl Snapshot {
         RuleRead {
             conn: &self.reader,
             available: sqlite::has_rule(self.reader.version()),
-        }
-    }
-
-    /// Seat procedure definitions, incarnations, phase runs, attempts and handoffs.
-    pub fn procedures(&self) -> ProcedureRead<'_> {
-        ProcedureRead {
-            conn: &self.reader,
-            available: sqlite::has_procedure(self.reader.version()),
         }
     }
 
@@ -188,11 +224,6 @@ impl Tx<'_> {
     /// House subject and room rule records in this transaction.
     pub fn rules(&self) -> RuleMut<'_> {
         RuleMut { conn: self.conn }
-    }
-
-    /// Seat procedure catalog, incarnation, phase run, attempt and handoff records.
-    pub fn procedures(&self) -> ProcedureMut<'_> {
-        ProcedureMut { conn: self.conn }
     }
 
     /// Room request records in this transaction.

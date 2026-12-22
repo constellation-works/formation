@@ -940,8 +940,8 @@ if query.get("severity") == "critical":
             "kind": "review_waiting",
             "severity": "critical",
             "refs": {{"task_id": "TASK-7"}},
-            "reason": "critical review waiting",
-            "next": {{"command": "orbit task show TASK-7"}},
+            "reason": "critical\u202ereview\u001bwaiting",
+            "next": {{"command": "orbit task\u2066 show TASK-7"}},
         }},
     ]
 else:
@@ -1010,7 +1010,11 @@ print(json.dumps({{"items": items}}))
             parts[3]
         );
     }
-    assert!(lines[0].starts_with("fp_crit_1\treview_waiting | critical | TASK-7 | "));
+    assert_eq!(
+        lines[0],
+        "fp_crit_1\treview_waiting | critical | TASK-7 | critical review waiting \
+         | orbit task show TASK-7"
+    );
     assert!(lines[1].starts_with("fp_high_1\tci_red | high | 98765 | "));
     assert!(lines[2].starts_with("fp_med_1\tpilot_warning | medium | TASK-12 | "));
 
@@ -1239,6 +1243,33 @@ def make_items(count):
         for idx in range(1, count + 1)
     ]
 
+def ci_item(suffix):
+    return {{
+        "fingerprint": f"fp_ci_{{suffix}}",
+        "kind": "ci_red",
+        "severity": "high",
+        "reason": f"failed run {{suffix}}",
+    }}
+
+def snapshot(items, degraded=(), truncated=False):
+    print(json.dumps({{
+        "items": items,
+        "counts": {{
+            "matching": len(items),
+            "returned": len(items),
+            "truncated": truncated,
+        }},
+        "degraded": list(degraded),
+    }}))
+
+ci_outage = {{
+    "scope": "workspace:ws_demo",
+    "kind": "ci_red",
+    "code": "source_unavailable",
+    "message": "CI provider timed out",
+}}
+
+
 if is_crit:
     if mode == "degraded_crit":
         print(json.dumps({{
@@ -1251,6 +1282,14 @@ if is_crit:
                 "message": "host unreachable",
             }}],
         }}))
+    elif mode == "malformed_crit_partial":
+        print(json.dumps({{
+            "items": [],
+            "counts": {{"matching": "12", "returned": "0", "truncated": False}},
+            "degraded": [],
+        }}))
+    elif mode == "missing_crit_partial":
+        print(json.dumps({{"items": [], "degraded": []}}))
     elif mode == "truncated_crit":
         print(json.dumps({{
             "items": [],
@@ -1307,6 +1346,20 @@ elif mode == "returned_mismatch":
         "counts": {{"matching": 2, "returned": 3, "truncated": False}},
         "degraded": [],
     }}))
+elif mode == "complete_seed_ci":
+    snapshot([*make_items(25), ci_item("old")])
+elif mode == "recovered_ci":
+    snapshot([*make_items(26), ci_item("old"), ci_item("new")])
+elif mode in ("partial_ci", "malformed_crit_partial", "missing_crit_partial"):
+    snapshot([make_items(26)[-1], ci_item("old")], [ci_outage])
+elif mode == "ci_only_empty":
+    snapshot([], [ci_outage])
+elif mode == "ci_with_truncation":
+    snapshot(make_items(1), [ci_outage], truncated=True)
+elif mode == "ci_and_owner_degraded":
+    snapshot(make_items(1), [ci_outage, {{
+        "kind": "host_unhealthy", "code": "unreachable_destination",
+    }}])
 elif mode == "degraded_fast":
     print(json.dumps({{
         "items": [],
@@ -1339,6 +1392,11 @@ else:
         ("truncated_crit", "truncated"),
         ("owner_unreachable", "host_unhealthy"),
         ("malformed_counts", "unexpected counts"),
+        ("ci_only_empty", "incomplete CI"),
+        ("ci_with_truncation", "truncated"),
+        ("ci_and_owner_degraded", "host_unhealthy"),
+        ("malformed_crit_partial", "unexpected counts"),
+        ("missing_crit_partial", "missing counts"),
     ] {
         fs::write(&mode_file, mode).unwrap();
         let out = Command::new(&script)
@@ -1354,30 +1412,52 @@ else:
     }
 
     // End-to-end: truncated/degraded responses must not mark unlisted items cleared.
-    let join = temp
-        .command(env!("CARGO_BIN_EXE_formation"))
-        .args(["mail", "join", "sentry", "--room"])
-        .arg(temp.path())
+    support::bare_group::open(&temp.home().join(".formation"), "trial");
+    let formation = || {
+        let mut command = temp.command(env!("CARGO_BIN_EXE_formation"));
+        command
+            .env("PATH", &path_env)
+            .env("CLAUDE_CODE_SESSION_ID", "sess-sentry");
+        command
+    };
+    let join = formation()
+        .args(["mail", "join", "sentry", "--group", "trial"])
         .output()
         .unwrap();
     assert!(join.status.success());
 
+    fs::write(&mode_file, "partial_ci").unwrap();
+    let mut run_partial = Command::new(&script);
+    run_partial.arg("hm_host/ws_demo").env("PATH", &path_env);
+    let partial = support::output_with_input(&mut run_partial, temp.path(), b"");
+    assert!(partial.status.success(), "{partial:?}");
+    let stdout = String::from_utf8(partial.stdout).unwrap();
+    let mut lines = stdout.lines();
+    assert_eq!(
+        lines.next(),
+        Some("!formation-watch-partial incomplete CI read: Orbit CI source unavailable")
+    );
+    assert!(lines.next().unwrap().starts_with("fp_item_26\tblocked | "));
+    assert_eq!(lines.next(), None);
+
+    let mut check = formation();
+    check
+        .args(["watch", "check", "--"])
+        .arg(&script)
+        .arg("hm_host/ws_demo");
+    let checked = support::output_with_input(&mut check, temp.path(), b"");
+    assert!(checked.status.success(), "{checked:?}");
+    let checked: serde_json::Value = serde_json::from_slice(&checked.stdout).unwrap();
+    assert_eq!(checked["items"][0]["fingerprint"], "fp_item_26");
+    assert_eq!(
+        checked["warning"],
+        "incomplete CI read: Orbit CI source unavailable"
+    );
+
     let probe = format!("attention={} hm_host/ws_demo", script.display());
     let wait_once = || -> serde_json::Value {
-        let out = temp
-            .command(env!("CARGO_BIN_EXE_formation"))
-            .env("PATH", &path_env)
-            .args(["watch", "--room"])
-            .arg(temp.path())
-            .args([
-                "--as",
-                "sentry",
-                "wait",
-                "--probe",
-                &probe,
-                "--timeout",
-                "0",
-            ])
+        let out = formation()
+            .args(["watch", "wait", "--probe", &probe, "--timeout", "0"])
             .output()
             .unwrap();
         assert!(
@@ -1434,6 +1514,52 @@ else:
     let items = returned["items"].as_array().unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["fingerprint"], "fp_item_25");
+
+    fs::write(&mode_file, "complete_seed_ci").unwrap();
+    let seed = wait_once();
+    assert_eq!(seed["items"].as_array().unwrap().len(), 1);
+    assert_eq!(seed["items"][0]["fingerprint"], "fp_ci_old");
+
+    // Malformed critical counts must discard the fast rows before handing them over.
+    fs::write(&mode_file, "malformed_crit_partial").unwrap();
+    let malformed = wait_once();
+    assert_eq!(malformed["items"], serde_json::json!([]));
+    assert_eq!(malformed["failed"].as_array().unwrap().len(), 1);
+    assert!(
+        malformed["failed"][0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("unexpected counts")
+    );
+    fs::write(&mode_file, "complete_seed_ci").unwrap();
+    assert_eq!(wait_once()["expired"], true);
+
+    // A partial read delivers a healthy new item and an explicit notice once.
+    // Neither repeated partial polls nor the dry run age unseen fingerprints.
+    fs::write(&mode_file, "partial_ci").unwrap();
+    let partial = wait_once();
+    assert_eq!(partial["items"].as_array().unwrap().len(), 1);
+    assert_eq!(partial["items"][0]["fingerprint"], "fp_item_26");
+    assert_eq!(partial["failed"].as_array().unwrap().len(), 1);
+    assert_eq!(partial["failed"][0]["error"], checked["warning"]);
+    for _ in 0..2 {
+        let repeated = wait_once();
+        assert_eq!(repeated["expired"], true);
+        assert_eq!(repeated["items"], serde_json::json!([]));
+        assert_eq!(repeated["failed"], serde_json::json!([]));
+    }
+    fs::write(&mode_file, "recovered_ci").unwrap();
+    let recovered = wait_once();
+    assert_eq!(recovered["items"].as_array().unwrap().len(), 1);
+    assert_eq!(recovered["items"][0]["fingerprint"], "fp_ci_new");
+    assert_eq!(recovered["failed"], serde_json::json!([]));
+
+    // A complete read clears the outage episode, even if the next partial read
+    // only contains a healthy item the sentry has already handed over.
+    fs::write(&mode_file, "partial_ci").unwrap();
+    let failed_again = wait_once();
+    assert_eq!(failed_again["items"], serde_json::json!([]));
+    assert_eq!(failed_again["failed"][0]["error"], checked["warning"]);
 }
 
 fn read_queries(path: &Path) -> Vec<serde_json::Value> {

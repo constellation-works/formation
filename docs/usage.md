@@ -1,18 +1,18 @@
 ---
 type: guide
-summary: How an operator runs a shift in practice — what to say to the chief, the commands worth typing yourself, and what to do when something refuses.
+summary: How an operator runs a shift in practice — what to say to the colonel, the commands worth typing yourself, and what to do when something refuses.
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-16
-last_validated: 2026-12-16
+updated_date: 2026-12-22
+last_validated: 2026-12-20
 ---
 
 # Using Formation
 
-You run a shift by opening a chat with the chief, typing the workspaces you want staffed, answering the decisions it brings you, and ending with `formation-complete`.
+You run a shift by opening a chat with the colonel, typing the workspaces you want staffed, answering the decisions it brings you, and ending with `formation-complete`.
 
-A **shift** is a period of coordinated work across one or more **workspaces** (projects tracked by [Orbit](https://github.com/constellation-works/orbit)). You act as the **admiral** (the human operator), while the **chief** (`0-chief`, the chat you start in) staffs a **captain** (`<workspace>-0-capt`) per workspace.
+A **shift** is a period of coordinated work across one or more **workspaces** (projects tracked by [Orbit](https://github.com/constellation-works/orbit)). You act as the **general** (the human operator), while the **colonel** (`0-colonel`, the chat you start in) staffs a **lieutenant** (`<repo>-lt`) per repository. Shifts recorded before this release used rooms and other rank names; [older closed groups](#older-closed-groups) says how to read them.
 
 See [Your first shift](first-shift.md) for the full walk-through before your first run. Run `formation <command> --help` for every flag, or read the [Formation skill](../plugin/skills/formation/SKILL.md) for what the agents run.
 
@@ -21,61 +21,358 @@ For other Formation topics, see the [documentation map](https://github.com/const
 **On this page**
 
 - [Running a shift](#running-a-shift)
-- [Room status](#room-status)
+- [Group status](#group-status)
 - [Local inbox](#local-inbox)
 - [Requests and authority](#requests-and-authority)
-- [Seat procedures](#seat-procedures)
-- [Seat cards](#seat-cards)
+- [Verification artifacts](#verification-artifacts)
 - [Watching](#watching)
 - [Hooks](#hooks)
 - [Plugin package](#plugin-package)
+- [Older closed groups](#older-closed-groups)
 - [When something refuses](#when-something-refuses)
 - [Reference](#reference)
 
 ## Running a shift
 
-A **seat** is one named AI session in the shift. A **unit** is the line-up of seats for one workspace: `solo`, `duo`, `trio` or `squad`.
+A **seat** is one named AI session in the shift. A **platoon** is the team for one repository. In `attack` mode its sergeants work the backlog by hand. In `defend` mode Orbit's automation works it and the lieutenant handles exceptions.
 
 | You want | What to type | Where to type it |
 | --- | --- | --- |
-| Open a shift | `formation solo formation`, or `formation squad orbit, solo scribe` | A new chat (it becomes the chief) |
-| Take a seat manually | `formation seat 0-advisor-2 g-15` (`formation seat <seat> <room>`) | That seat's chat |
-| Check progress | `status` in chat, or `formation status` in a terminal | The chief's chat, or your terminal |
-| Add a workspace | `formation add duo canon` | The chief's chat |
-| Resize a unit | `formation trio scribe` | The chief's chat |
-| Watch CI or Orbit | `watch CI on agent-main` (captain adds the watch) | The chief's chat |
-| Grant day authority | `you can land release PRs on Linux green` | The chief's chat |
-| End the shift | `formation-complete` (closes the shift, or one unit in a captain's chat) | The chief's or captain's chat |
+| Open a shift | `formation orbit attack, scribe defend` | A new chat (it becomes the colonel) |
+| Take a seat by hand | `formation seat orbit-lt g-23` (`formation seat <seat> <group>`) | That seat's chat |
+| Check progress | `status` in chat, or `formation status` in a terminal | The colonel's chat, or your terminal |
+| Add a repository | `add canon in defend mode` | The colonel's chat |
+| Switch a mode | `switch scribe to attack` | The colonel's chat |
+| Get more help | `add a sergeant to orbit for the dashboard` | The colonel's or lieutenant's chat |
+| Grant day authority | `orbit's lieutenant can start drains today` | The colonel's chat |
+| End the shift | `formation-complete` (closes the group, or one platoon in a lieutenant's chat) | The colonel's or lieutenant's chat |
 
-In the opening order, each comma-separated pair names a unit and its workspace. When you type `formation seat <seat> <room>` into a session, it prints its briefing card from the **room**, the private local mailbox and shared **roster** (the JSON list of seats and reporting lines) on your machine.
+Your words in chat are what count. A message between seats is a request, never your approval. If a seat lacks authority for an action, the ask goes up its chain and the colonel brings it to you.
 
-Your words in chat are what count. A message between seats is a request, never your approval. If a captain lacks authority for an action, it brings the ask to you through the chief.
+## Group status
 
-## Room status
-
-A terminal with no agent session is you, the admiral. Run `formation status` to inspect seats, your inbox, open requests, the **watch reader** (the process running timed checks) and recent mail:
+A terminal with no agent session is you, the general. Run `formation status` to inspect seats, your inbox, open requests, the **watch reader** (the process running timed checks) and recent mail:
 
 ```sh
 formation status
 watch -n 5 formation status   # keep it open in a pane
 ```
 
-When exactly one active, readable room exists on your machine and no room is unreadable, terminal commands for status, mail, cards, requests and grants find it on their own. Otherwise pass `--room <name>` or set `FORMATION_ROOM`. Run `formation roster list` to list active and closed rooms.
+Status reads the selected group's current revision. It shows each platoon's reporting parent, effective and requested mode, pickup gaps and current seat assignments. A pending replacement appears alongside the incumbent's presence. Open requests appear as missed follow-ups one hour after the last holder or state change. Unavailable mail, requests or watch data stay visible as gaps. Use `--after-revision <n>` to page the group changes in JSON, taking `next_after` as the next cursor. `--full` shows visible reasons and evidence references in the text view. Status reads leave history and presence untouched.
+
+**Which group a command uses.** Pass `--group <name>` before or after the subcommand to name it. Without that, a command uses `FORMATION_GROUP`, then the group this session has joined, then, from a terminal with no agent session, the only group that is not closed: a suspended group counts, and a closed one does not. A group from an older release is never picked this way, so name it, or give its directory path, to read it. With several groups that are not closed, or none, the command refuses with `room_required` and lists them. Run `formation group list` to see every group and `formation group show <group>` to inspect one.
+
+Commands that act on no group, such as `init`, `update`, `completions`, `hook`, `rank`, `group list`, `group add`, `group check`, `house check`, `duty check` and the offline `duty list` and `duty show`, refuse `--group`. A repeated `--group` is refused too. Both happen before a command reads stdin or opens storage.
+
+**Definitions you can read offline.** `formation rank list` and `formation rank show <rank>` print each rank's duties, limits and commands (`general`, `colonel`, `major`, `captain`, `lieutenant`, `sergeant`, `private`; there is no `aide`). `formation unit list` and `formation unit show <kind>` explain the unit kinds (`army-group`, `battalion`, `company`, `platoon`, `squad`). Model line-ups stay external policy, and an offline check grants no routes.
+
+**What is deployed.** `formation unit list --deployed` lists a group's units, and `formation unit show <instance>` shows one. `formation group list [--status active|suspended|closed]` lists groups from `formation.sqlite3` and closed groups from before it, and changes neither.
+
+### Manage platoons and squads
+
+The colonel's session or the general manages units; others are refused with `colonel_required` or `unauthorized_session`.
+
+`formation unit add platoon <id> --provider <family> --mode <attack|defend> [--repo <repo>] [--parent <battalion|company>]` opens one repository platoon. `attack` creates its lieutenant and one sergeant. `defend` starts with the lieutenant alone and permits temporary squads. Each repository appears once per group, and a company holds up to five platoons.
+
+`formation unit add squad <id> --parent <platoon> --reason <text> --scope <path> --exit-condition <text> [--via <superior>] [--worktree <name>] [--request-id <key>] [--private <id[:provider]>]...` reinforces a platoon with a sergeant seat. Repeating an identical active reinforcement returns the existing seat. It refuses these cases:
+
+| Code | Cause |
+| --- | --- |
+| `superior_required`, `invalid_superior` | A platoon in a company is reinforced through its captain |
+| `overlapping_scope` | Another squad holds the write scope or worktree |
+| `mixed_platoon_provider` | The provider family differs from the platoon's |
+| `squad_member_limit` | More than two privates at once. Privates are temporary helpers and hold no seat |
+
+`formation unit retire <platoon|squad> <id> --confirm --claims <text> --evidence <ref>... --worktree <text> --helper-results <text> [--pickup-by <seat>]` retires a unit for good. It checks that cited `art-*` references are `ready`, reconciles active privates and keeps every artifact's author. It refuses abandoned work (`retirement_abandonment`), occupied obligations (`seat_obligations`) and the last required attack squad (`last_attack_squad`). Retired unit and seat IDs cannot be reused (`unit_retired`, `seat_retired`).
+
+### Change the reporting tree
+
+Six quiet platoons can report directly to the colonel. Group busy repositories
+under a prepared captain when shared work needs coordination. Each company
+takes one to five platoons. Have the captain join the intended seat first.
+Verify the occupant and generation, then run the structural commands from
+the bound colonel session. Use the current group revision for each change.
+
+```sh
+formation unit add company tools --platoon scribe --seat tools-capt --generation 1 --authorize-expansion --revision 1 --reason "Coordinate shared releases" --group g-23
+formation unit move canon --parent tools --generation 1 --authorize-expansion --revision 2 --reason "Share release review" --group g-23
+formation unit retire company tools --confirm --revision 3 --reason "Return coordination to HQ" --group g-23
+```
+
+`--authorize-expansion` explicitly extends captain reach to the incoming
+repository. To return one member to the battalion, use its ID as `--parent`
+and omit the captain options. Moving the final member retires the company.
+Active platoon sessions, claims and worktrees stay with their owners.
+Requests held by a former superior follow the new route when needed. Watches
+added by moving members follow them, and remaining watches of a retiring
+captain transfer at retirement. A name collision rolls back the change.
+
+A successful change can still list pending recipients. After those seats
+join, run `formation unit move --retry --revision 2 --group g-23`
+with the committed revision. The retry queues missing notices once. Check
+mail delivery and acknowledgement separately.
+
+Open a group from a platoon plan with `formation group add --attempt <key> [--scribe-id <id>] [--title <text>] < plan.json`; [examples/plan.json](../examples/plan.json) is the opening order with four platoons and an architecture major. Pass the group ID Scribe returned with `--scribe-id`; without it Formation allocates a unique local ID. Before anything is written, the plan must validate (one battalion, so one opening colonel) and `duty.toml` must pass one complete read; a missing or invalid file creates no group. One transaction then records the group, its opening attempt, the exact `duty.toml` text and digest, the planned seats and a pending host start for each, which names the `mail join` that completes it. Formation starts no host and creates no `groups/<id>/` directory; the artifact tree appears with the first saved artifact. Repeating the same `--attempt` returns the same group from the pinned snapshot, even after `duty.toml` changes or disappears, while a different plan, title or ID under that attempt (`group_plan_conflict`, `group_identity_conflict`) commits nothing. `formation group check < plan.json` validates the same plan offline and grants no routes.
+
+`formation group apply <group> --revision <n> < plan.json` previews the seats a full plan adds, changes and removes; add `--confirm` to commit them as one revision. New seats inherit the duty snapshot pinned at opening. Both preview and confirmation reject changes to an existing platoon’s mode or parent with `handoff_required`. Use `unit update --mode` or `unit move` to complete the handoff. A plan must keep the battalion and opening colonel and cannot remove or reassign a seat a session has held (`membership_lifecycle`); those changes belong to the roster lifecycle. Both preview and confirmation also refuse with `membership_lifecycle`, naming the seats involved, when removing a seat would strand an active direct report — including an offline seat or a seat managed outside the plan, and an in-plan seat whose reporting line was changed with `roster update` — or when the plan newly assigns an active seat to report to a retired seat. To retry, first reassign each active report to an active parent (a valid reporting change in the plan or `roster update <seat> --reports-to <parent>`) or retire it through the roster lifecycle (`roster retire <seat> --confirm`), choosing an active parent wherever the plan pointed at a retired seat; retired reports do not block removal. `formation group update <group> --revision <n>` takes exactly one of `--title <text>`, `--clear-title`, `--suspend` or `--resume` (`--reason <text>` records why). Suspension keeps every seat binding, claim and history entry and refuses `group apply` with `group_state`, with or without `--confirm`, until the group resumes; a closed group likewise refuses `group apply` with `group_state`. Both refuse a stale `--revision` with `stale_group_revision`, and a legacy group refuses both with `legacy_read_only`. Only the colonel's session, or a caller with no agent session (the general), changes a group (`colonel_required`). A session that holds no active seat (unbound, retired or superseded by a newer join) is not the general and refuses with `unauthorized_session`, checked again inside the write so a session retired or rebound mid-command commits nothing.
+
+### Filing group handoff reports
+
+Use `formation group handoff <id> --json` to read a group's current reports
+or its frozen archive. Use `--markdown` for a portable view and add `--unit <platoon>` to
+select one platoon. Closed legacy groups report unavailable handoff history. A joined lieutenant can
+file the report for the platoon they command. The joined colonel files the group summary.
+The local operator terminal can read the whole document, including an archive. A joined seat
+reads the reports in its command scope. The default text and Markdown quote report text with
+`> ` on nonblank lines and bare `>` on blank lines, and state that a report is a record that
+grants no authority.
+
+```sh
+formation group handoff g-23 --unit orbit --write --revision 0 --evidence-file checks.txt < orbit.md
+formation group handoff g-23 --write --revision 0 --review orbit=1 < summary.md
+```
+
+The report revision starts at zero before the first write. Use the latest displayed revision
+to edit a draft. Repeat `--evidence-file PATH` to attach local files or
+`--evidence GROUP/ARTIFACT` to cite an existing artifact. Formation saves attachments
+with handoff visibility and returns their qualified references in the report.
+An attachment becomes ready only when the report that cites it is filed. A refused write can
+leave an unpublished (`pending` or `failed`) artifact entry, which repeating the write with the
+same file at the same group revision reuses.
+Repeat `--review UNIT=REVISION` for each platoon covered by the summary. A changed report requires
+another review. The write does not close the group or settle duties, grants, claims or requests.
+
+### Picking up a prior handoff
+
+Open from the local operator terminal to pin a predecessor. Use `group add --from <closed-group>`
+to select explicitly. With the same battalion and repository set, Formation picks a unique
+latest group in an existing chain. If two independent closed groups fit, choose with `--from`.
+A first group has no predecessor. An opening attempt pins the source and closure revision once,
+so retries preserve both even when another group closes. Closed legacy groups can be selected
+explicitly and report handoff history as unavailable.
+
+From a joined successor seat, read that exact source with
+`formation group handoff <prior-group> --unit <platoon> --markdown`. Use `--json`
+for the same source, scope, and revision. The successor colonel can read the group document.
+Other seats see their repository scopes. The reader verifies handoff-visible artifacts in the
+originating group. An unavailable citation appears as a gap without the private path or bytes.
+Reading the handoff leaves live authority, claims, requests and drains with their current owners.
+
+### Closing a group
+
+**A group nobody used** closes on your word alone. In your terminal, name it to see what Formation found, then confirm:
+
+```sh
+formation group close g-26
+formation group close g-26 --confirm
+```
+
+It needs no suspension and no inventory. Unused means that no seat is held and nothing was recorded: no message, request, grant, rule, watch, begun seat start, named task, duty event, report, saved file, or link to another group. The plan, its units and its planned seats do not count, but a private, a filed brief, a mode change, and a unit that was added or retired by hand do. A record that Formation cannot read or does not know counts as use. Only you can close this way, from a terminal without an agent session, and only on a host without a fence checker (below). Formation checks again while it closes, so a seat that joins in between stops it. Passing `--revision <n>` alone, `--inventory <artifact>` alone, `--inventory-file <path>` alone or `--incomplete <reason>` alone refuses with `plain_close_required` and prints this command, because it needs none of them. That refusal applies only to a group nobody used, from a terminal without an agent session, on a host without a fence checker. A used group, any other caller or a host with a valid fence checker gets `full_close_required` for the same arguments. The complete pairs never get `plain_close_required`: `--revision <n> --inventory-file <path>` goes to evidence intake, which saves the inventory at the suspended revision and returns its artifact ID, and `--revision <n> --inventory <artifact>` without `--confirm` refuses with `close_confirmation_required` before any group lookup; with `--confirm` it takes the full close below.
+
+Any other group needs the full close, which the rest of this section describes. `group close` then refuses with `full_close_required`, says what it found and prints the next command. On a host whose close fence checker is incomplete or not protected, a plain close of any open group, used or not, with or without one of the single arguments above, refuses with `group_close_refused` instead of `full_close_required` or `plain_close_required`, and prints no next command: an administrator must repair or remove the checker.
+
+Finish duty reporting and verification before suspending the group. Reconcile seats from the
+leaves up, release reader and hook leases, and verify which claims, candidates and worktrees
+remain under external ownership. Suspension stops new assignments and retains existing claims.
+The closing general or verified colonel supplies a saved inventory artifact pinned to the
+suspended revision. No command in this sequence changes an external drain or deletes evidence.
+
+From the joined closing seat, save an owned JSON inventory file of at most 64 KiB.
+Use the suspended revision returned by `group update`. For verified closure the inventory
+has this shape:
+
+```json
+{
+  "closer_confirmation": {"revision": 2, "no_outside_writers": true},
+  "reconciled": true,
+  "active_writers": [],
+  "evidence": ["g-23/art-<id>"],
+  "outstanding": []
+}
+```
+
+`closer_confirmation` is the closer's own word that no drain or other outside writer still works
+for the group. Check first, then name the suspended revision. The archive keeps who confirmed, when
+and for which revision, from Formation's own record of the saved file, and says that it is a
+statement and not a verified observation. The file must be saved by the seat that closes. When the
+general closes from a terminal, the colonel saves it. Without the confirmation the close refuses
+and prints the line to add.
+
+A host can have a fence checker, which then decides instead. Formation ships none. Where one is
+installed, the inventory names its fence as
+`"admission_fence": {"id": "close-fence", "owner": "external-owner"}` and a confirmation is not
+enough. The external owner must already have established the fence. Formation calls the separately
+installed `formation-close-fence status --group <id> --revision <n> --fence <id>` adapter.
+The system administrator installs the adapter and its one-line `owner` declaration
+in the root-owned directory `/etc/formation/close-fence/`. Formation refuses links and
+directories or files writable by other users. The verifier runs from its absolute path
+with a fixed system PATH, and the inventory owner must match the declaration. The adapter reads the external owner's current
+lease and returns a JSON object containing `id`, `owner`, `group`, `revision`, `active`,
+`active_writers` and `valid_until` (Unix seconds). An active lease guarantees that the
+external owner keeps admission fenced until that time. An adapter that is incomplete, unprotected
+or fails, a mismatched owner, an expired lease or any live writer refuses both close outcomes.
+Formation never falls back to the confirmation then.
+
+Use immutable `GROUP/ARTIFACT` references for required evidence. A close refuses live writers,
+pending host starts, wake reservations and live leases. For a verified close, every required
+starting and closing duty must have current independently verified evidence, and enabled
+watches, requests, private helper results and pending mode handoffs must be reconciled.
+Paused watches need no reconciliation for that close: they add no gap. Every platoon,
+including a retired platoon, needs a report at its reviewed revision in the current colonel's
+summary. The close transaction freezes these reports and the seat history. A waiver remains in history and does
+not count as verification. Scratch can be removed after its evidence verifies in the artifact
+store.
+
+Save the file from the joined closing seat, then confirm with the returned `artifact_id`.
+A closing operator may also use an existing inventory ID for the same suspended revision.
+
+```sh
+formation group close g-23 --revision 2 --inventory-file inventory.json --json
+formation group close g-23 --revision 2 --inventory "$artifact_id" --confirm
+```
+
+For acknowledged gaps, the named successor records acceptance from their own joined seat in
+the suspended group. Use the exact gap ID printed by verified close.
+
+```sh
+formation group handoff g-23 --accept duty/orbit-lt/closing --group-revision 2 --json
+```
+
+For each outstanding item, supply `item`, `successor`, `next_action` and the returned
+`reference` as `acceptance` in the inventory. Formation binds the receipt to the
+group, revision, item and issuing seat. Save the completed inventory and add
+`--incomplete <reason>` to the confirmation. The archive preserves gaps and durable
+references. An identical confirmation returns the same archive.
+
+### Starting and replacing seats
+
+`formation group start <group> [--seat <seat>]...` defaults to all non-retired planned seats. After caller and group admission, explicitly selecting a retired planned seat returns `seat_retired` before any host work. When no seat is selected, a seat that retires while the run is under way is skipped with a line in `notices`, and the rest of the batch continues. Pickup follows hierarchy order, the colonel and majors first, then any company captains, and then the platoons in plan order. Before launching a seat (`start`) or checking a hand-joined seat (`status --session`), it records a fresh start token and the occupant generation it expects; a `status` retry for a `starting` seat reuses the stored token, and `rename` sends `--session` and `--title` with no start token. Every request runs the seat provider's host adapter, `formation-host-<provider>` from `PATH`, outside any database lock. The provider comes from the group's plan. The model, effort and workspace come from the seat's current roster entry (its first assigned workspace), which `roster update` can change or clear after opening; a cleared value sends no flag and is not checked. Only a reply that names a valid session ID with that provider, and with the model and effort the roster sets, binds the seat: the binding, indexed session route, occupant generation and the verified provider, model and effort commit in one transaction, and the seat shows `online`. A wrong provider, a different or unavailable model, an invalid session ID or a session that already holds another seat leaves the seat `failed` with the action that completes it; Formation never substitutes a provider or model. To accept a different model or effort, change the seat first with `roster update <seat> --model <value>` or `--effort <value>`, or clear it with `--clear-model` or `--clear-effort`; editing only the plan can leave a roster override in place. A seat that an interrupted run left `starting` is reconciled with the adapter by its token before anything is launched again, so a retry starts only the missing session; an adapter that cannot answer, or one missing from `PATH` while a start is `starting`, leaves it `uncertain` and keeps the pending token (when the adapter is missing, `reason: host_adapter_missing` and `action` names the reconciliation command instead of a `mail join`).
+
+One run at a time sends a seat's adapter requests. It holds the advisory lock `starts/<group>/<seat>.lock` in the Formation home until it records the last reply. In both names each capital letter becomes `~` followed by its lowercase form, so case-distinct IDs stay independent. The kernel releases the lock if the run dies. While a run holds the lock with a request pending, `roster retire`, `unit retire` and the company and mode changes that retire that seat refuse with `start_in_flight`, so no host session starts for a seat after it retires; retry once the run ends. An overlapping run sends nothing for that seat and leaves the token intact. Ordinary pickup of an already verified occupant reports `online` even during a rename, with no contention reason or action. Other overlaps, including every contended replacement, return `outcome: uncertain` and `reason: start_in_flight`. The `action` gives retry instructions and identifies the holder when available. For a handoff, recheck the occupant generation after the other run finishes and retry with `--replace --generation <n>` only if the handoff is still needed.
+
+A seat a session joined by hand is checked with the adapter by its session ID: an unrecognized session (or a different session ID) causes `group start` to return `outcome: failed` (`reason: unverified_session`) and persist a `failed` start, never `online`, while the separate staffing view (`group add` / `group apply`) still shows that bound seat as `joined`. If the adapter cannot answer the check, `group start` releases the start back to `planned` and returns `outcome: joined`. If a run is interrupted during the check, the next `group start` finds the seat `starting`; when the adapter reports no session for the stored token, it checks the joined session ID again and launches nothing, so only `--replace` changes the occupant. With no adapter for a provider on a planned (non-`starting`) seat, or an adapter that cannot start sessions, the seat stays a pending manual start that names its `mail join`. While a start is pending, `mail join` refuses another session with `start_pending`; an online seat refuses any other session with `seat_occupied`. The same `seat_occupied` refusal applies after a failed host replacement when the verified incumbent still holds the seat at the recorded generation: `mail join` refuses another session or an unbound caller, while the incumbent itself can rejoin without changing its generation. A failed initial pickup with no verified occupant leaves the seat joinable by `mail join`. Each online seat's chat is renamed to its live brief title with exactly one `[<group>]` prefix; a host that cannot rename is reported once per occupant in `notices`, and headless sessions need no title. Only the colonel's session or the general starts seats.
+
+Add `--replace --generation <n>` with one `--seat` to hand that seat to a new session. Only the seat's own session, the colonel or the general hands it off, against the occupant generation they read (`handoff_unauthorized`, `stale_seat_generation`). The adapter starts the successor in the seat's workspace, and the successor's binding replaces the old session at the next generation in one transaction: the seat, its roster entry and its history (both occupants) remain, while the replaced session can no longer write, deliver hooks or join the seat again.
+
+A rejected late reply creates no binding. The JSON batch still succeeds (exit 0) and returns a failed seat entry (`outcome: failed`) with the failure detail in `action`. Read its `reason` in this order.
+
+1. Identity checks come first. A wrong provider, model or effort, or an invalid session ID, yields `provider_mismatch`, `model_mismatch`, `effort_mismatch` or `unverified_session` respectively.
+2. For a verified reply, a missing start, superseded token or changed start state yields `stale_seat_start`.
+3. For a still-current token, a changed or removed launch assignment yields `assignment_changed`. Restoring the original values still advances the assignment revision.
+4. A stale occupant generation at binding yields `stale_seat_start`.
+
+Without an adapter (unless a `starting` request is still awaiting reconciliation, which stays `uncertain` with `reason: host_adapter_missing` and keeps its token) the handoff becomes a pending manual start for the replacement session's `mail join`. Pickup and replacement read identity and generation from `formation.sqlite3` only; the only file they add is each handled seat's start lock, which stays in place.
+
+An adapter takes one request per run and prints one JSON object on standard output, exiting 0; any other exit or output is treated as an unknown outcome. It receives only `PATH`, `HOME`, `TMPDIR`, `XDG_RUNTIME_DIR`, `FORMATION_HOME`, `CODEX_HOME` and `CLAUDE_CONFIG_DIR`.
+
+| Request | Arguments | Replies |
+| --- | --- | --- |
+| `start` | `--group`, `--seat`, `--rank`, `--provider`, `--token`, and when set `--model`, `--effort`, `--workspace`, `--title`, `--replaces-generation` | `{"session_id", "provider", "model", "effort", "headless"}` for the session it started; `{"refused": "<reason>", "message"}`; `{"unsupported": true}` |
+| `status` | `--group`, `--seat`, `--token`, and `--session` for a joined seat | the session's identity as for `start`, or `{"session_id": null}` when it started none |
+| `rename` | `--group`, `--seat`, `--session`, `--title` | `{"renamed": true}` or `{"unsupported": true}` |
+
+Duties live in one file you edit directly: `duty.toml` in the Formation home (`~/.formation`, or `$FORMATION_HOME`). `formation init` creates [the example duty file](../examples/duty.toml) there only when no file exists, and never replaces yours.
+
+`[duty.global]` is required; add a table for any full rank name. Each table may set `starting`, `during` and `closing` text. A rank receives the global text once, then its own addition. Blank or absent text adds nothing, and a blank rank field never cancels a global instruction.
+
+```sh
+formation duty check            # validate the whole file offline
+formation duty list             # every instruction with its source scope and phase
+formation duty show global      # shared text only
+formation duty show lieutenant  # global text, then the lieutenant's addition
+```
+
+These offline commands need no group, session or database, refuse `--group`, and change nothing. `duty check --json` returns the exact text and its `sha256:` digest, the form a new group pins. Unknown scopes (such as `lt` or `aide`), unknown phases (such as `ending`), non-string values and duplicate keys are refused with `invalid_duty`, naming the line and the expected spelling. Duty text is inert: Formation never runs it, and it grants no authority, waiver or permission to message.
+
+Use `--assigned` to read the group’s pinned instructions even after editing or deleting the file. Check the seat’s generation before recording a phase. A replacement starts with no verified phases. Earlier entries keep their original generation, digest and author.
+
+```sh
+formation duty list --assigned --group g-23
+formation duty show orbit-lt --assigned --group g-23
+formation duty report orbit-lt --group g-23 --generation 1 --phase during --evidence-file checks.txt --reason "Checks passed"
+formation duty verify orbit-lt --group g-23 --generation 1 --phase during --reason "Reviewed stored log"
+```
+
+The joined owner files a report or duty handoff with `--evidence-file PATH` or an existing `--artifact ID`. A different joined seat runs the verification command, which rechecks the latest report’s stored bytes. Use `block` to record a blocker or `handoff` with `--to <joined-seat>` to name a recipient. The direct commander can `waive` a phase. Each requires the seat, generation, phase and reason. Only a successful independent verification counts as verified. A later event on that phase supersedes the verdict.
+
+### Managing seats
+
+`formation roster` manages single seats and their live briefs: `add`, `list`, `show`, `update` and `retire`.
+
+- **`roster list`** lists the seats of the selected group. From a terminal with no group selected it lists the seats of every group, and `--all-groups` asks for that explicitly. Filter with `--rank`, `--unit` or `--active true|false`. Active and retired seats both appear, and an offline seat is still active.
+- **`roster show <seat>`** prints one seat's brief, with one `[<group>]` title prefix and live references to its grants, rules and pinned duties. It takes an exact seat ID; a rank name refuses with `ambiguous_rank_lookup`. `roster add` and `roster update` take its lines as `--brief-line '<label>: <text>'`, once per line, or all of them on stdin with `--brief-stdin`. An empty text in `roster update` removes the line. Input is limited to 64 KiB and the filed text to 8 KiB.
+- **`roster update <seat>`** changes only the assignment and brief fields you pass.
+- **`roster retire <seat> --confirm`** keeps the seat's history and reserves its ID (`seat_retired`). It refuses while the seat has obligations (`seat_obligations`).
+
+The same seat ID in two groups names two separate seats.
+
+`formation mail join [<seat>] --group <group>` binds this session to a seat of an existing group. It returns `group`, `seat`, `generation`, `rebound` and `replaced_session`. An unknown group refuses with `group_not_found`, because only `group add` opens one, and a directory path refuses with `invalid_group_id`. A session holds a seat in one group at a time.
+
+### Switching platoon modes
+
+The colonel or general requests a handoff with
+`formation unit update scribe --mode attack --group g-23 --json`.
+Repeat it to inspect the checkpoint. Keep the old owner in charge until acceptance.
+Coordinate with any standing resident. Have the external owner fence new pickups,
+verify the full task inventory and reserve the selected tasks against drain admission.
+Stage a disjoint receiving squad with `unit add squad` and bind its sergeant.
+The lieutenant stays bound and owns both attention and CI coverage.
+
+The colonel or general adds `--receipt <revision>` to the same command and supplies
+the verified inventory on stdin. For example, after a worker hands off a candidate:
+
+```json
+{
+  "attention_owner": "scribe-lt",
+  "attention_watch": "attention-read-42",
+  "ci_watch": "ci-read-42",
+  "receiver": "scribe-sgt-1",
+  "drain_idle": false,
+  "admission_fence": "transition-42",
+  "tasks": [{
+    "id": "docs",
+    "owner": "worker",
+    "worktree": "docs",
+    "running": false,
+    "handoff": "worker-finished-42",
+    "holds": ["operator", "docs-reservation"],
+    "reservation": "docs-reservation",
+    "candidate": {
+      "branch": "fix-docs", "head": "abc123", "checks": "CI pending",
+      "next_action": "verify CI and review the existing PR"
+    }
+  }]
+}
+```
+
+Use an empty task list only after verifying an empty scope. Omit `candidate`
+when absent. A running claim or missing handoff keeps the original owner.
+For `--mode defend`, use the lieutenant as receiver and reconcile squad obligations.
+Record `drain_idle` as you observe it. `true` adds a blocker and refuses acceptance,
+because nobody would be working the backlog. Have the drain's external operator
+resolve it, then send a new receipt. Never record `false` to clear the blocker. Include `helper_results` mapping each
+active private ID to its verified pickup summary. Refresh the receipt after a
+receiver or lieutenant replacement.
+Resubmit receipts at the current revision after resolving blockers.
+The receiving seat inspects the same command, then adds `--accept <revision>`
+for that inventory. Acceptance publishes the mode and retires outgoing squads
+on defense. Ask the external owner to release only the returned `release_holds`.
+Formation records owner attestations and never starts or resumes a drain.
 
 ## Local inbox
 
-Seats talk through a mailbox per room on your machine. **Hooks** (client steps that run between turns) deliver mail into each agent chat, so agents rarely read it by hand.
+Seats talk through a mailbox per group on your machine. **Hooks** (client steps that run between turns) deliver mail into each agent chat, so agents rarely read it by hand.
 
-You only receive mail the chief sends you, plus request notices queued for you. Other seats reach you through a request, which appears in your inbox and in `formation request list`.
+You only receive mail the colonel sends you, plus request notices queued for you. Other seats reach you through a request, which appears in your inbox and in `formation request list`.
 
 ```sh
 formation mail inbox
-formation mail send 0-chief --id hold-1 --body 'Hold the canon tag until I say so'
+formation mail send 0-colonel --id hold-1 --body 'Hold the canon tag until I say so'
 formation mail log --threads
 formation mail show 42
 ```
 
-In a shift split into **divisions** (multiple chiefs), address that division's chief, such as `0-chief-core`. `formation mail send` requires the exact joined seat name and has no `chief` alias.
+`formation mail send` requires the exact seat name; `colonel` alone is not an address.
 
 Each message is stored with a numeric **receipt** (such as `42` above). Use `--id` with a fresh identifier per new message, and reuse the same ID if you retry a send.
 
@@ -84,43 +381,45 @@ Each message is stored with a numeric **receipt** (such as `42` above). Use `--i
 A **request** is a decision a seat needs: a one-sentence ask, two to four options and a recommendation. List requests waiting on you, inspect one and record your answer:
 
 ```sh
-formation request list --waiting admiral
+formation request list --waiting general
 formation request show <request>
 formation request settle <request> --option b --note 'Keep them separate'
 ```
 
-You can also answer in chat. The chief then records your answer with where you gave it.
+You can also answer in chat. The colonel then records your answer with where you gave it.
 
-Each decision belongs to an **authority class** in the built-in catalog: captains ship and land (and repair where there is no sergeant), sergeants repair, and the chief staffs. Design, breaking changes, direction, releases and operator actions stay yours. `override` belongs to nobody until granted, and `credentials` and `grant` are never delegated.
+Each decision belongs to an **authority class** in the built-in catalog: lieutenants ship and land (and repair where there is no sergeant), sergeants repair, and the colonel staffs. A captain or major settles only under an explicit grant. Design, breaking changes, direction, releases and operator actions stay yours. `override` belongs to nobody until granted, and `credentials` and `grant` are never delegated.
 
 To widen authority for the day, add a **grant** (and list or revoke active grants by ID):
 
 ```sh
-formation grant add --to chief --class operator --workspace all
+formation grant add --to colonel --class operator --workspace all
 formation grant list
 formation grant revoke 3
 ```
 
-Here `--to` accepts a rank (such as `chief` or `captain`) or a specific seat name from the applied roster.
+Here `--to` accepts a rank (such as `colonel` or `lieutenant`) or a specific seat name from the applied roster. A grant or withhold `--workspace` must be `all` (exact case, the default when omitted) or a workspace some seat is assigned through `workspace` or `workspaces`; any other well-formed name, including the `ALL` case slip, is refused with `unknown_workspace` and stores nothing. `--source` says where the general gave the direction: a seat must pass it, and you may leave it out in a terminal.
 
-Any joined seat may record a grant or withhold you gave it, but only the room's **opening chief** (the chief that applied the roster, or the sole chief) or you from a terminal revoke one. The same holds for replacing the roster, loading the house catalog, closing the room and carrying requests over; anyone else is refused with `opening_chief_required`.
+`grant add`, `withhold`, `revoke` and `check` print a readable result on a terminal or with `FORMATION_FORMAT=human`. Pass `--json` or set `FORMATION_FORMAT=json` for JSON; automatic output through a pipe also keeps the JSON object. The flag takes precedence over the environment.
 
-### Multi-workspace and cross-division requests
+Any joined seat may record a grant or withhold you gave it, but only the group's colonel or you from a terminal revoke one. The same holds for loading the house catalog, closing the group and carrying requests over; anyone else is refused.
+
+### Multi-workspace requests
 
 A request's target workspace (`--workspace`) defaults to the asker's own workspace (its first assigned one when it has several), or `all` when the asker has none. Any workspace a seat is assigned, through `workspace` or `workspaces`, is a known workspace. On `formation request open`, repeat `--binds <workspace>` for each workspace the decision binds; without `--binds`, it binds the target workspace.
 
 A delegated settlement (a seat's `request settle`) requires a covering grant in every bound workspace, or it refuses with `not_authorized`.
 
-When a request binds workspaces across two divisions, no chief reaches both. It opens to the asker's holder: its chief for a captain, advisor or aide, or the seat it reports to otherwise, such as the captain a lieutenant reports to. Each holder passes it up its `reports_to` chain, and a chief with no parent passes it to you. Before that final pass, each other bound chief runs `formation request advise`, so every chief's recommendation is on the record when it reaches you.
+A request opens to the seat above its asker and moves up the chain when that seat cannot settle it: sergeant, lieutenant, the captain where there is one, colonel, then you. A major's request opens to the colonel. The [tested request routing table](design/delegated-authority/2_design.md#request-routing-table) gives every case. `request advise` adds a seat's view without changing the holder.
 
-Settling mails each joined seat among the asker, the captain of every bound workspace and the chief of every bound division, once each, with the request ID on the envelope. Unjoined seats are skipped, and no chief needs to relay a settlement by hand.
+Settling mails each joined seat among the asker and the leaders of the bound workspaces once, with the request ID on the envelope. Unjoined seats are skipped, and nobody needs to relay a settlement by hand.
 
 - **Reading bindings:** `request show` prints a `binds` line when more than one workspace is bound or when the sole bound workspace differs from the target workspace. `--json` always includes `binds`.
 - **Multi-workspace authority records:** When a delegated settlement covers several bound workspaces, `request show` prints an `authority <workspace>: grant <id>|catalog, limit …` line for each in workspace order.
-- **JSON authority fields:** A delegated settlement covering several bound workspaces carries `settlement.workspaces` as `[{workspace, grant_id, limit}]`, where `null` `grant_id` means a catalog default. The settlement's own `grant_id` is the lowest ID among them, and its `limit` joins distinct limits with `; `. Single-workspace, admiral and older settlements omit `workspaces`.
-- **Admiral settlements:** The admiral's decision is not delegated, so no grant is checked. A terminal `request settle` by the admiral, or `request settle --admiral --source <where>` from a joined seat's chat, records the admiral as the decider: `by admiral`, `(grant admiral)`, with `grant_id` and `limit` null.
-- **Admiral authority records:** Neither form prints `authority` lines or carries `settlement.workspaces`, even with several bound workspaces; `request show` still prints `binds`. A terminal settlement shows `(from a terminal)`. The chat form keeps its `--source` text and names the seat that entered it, which needs no grant.
-- **Room-wide binding (`all`):** A binding of `all` (explicit, defaulted or older) cannot be settled by a seat and refuses with `room_wide_binding`. Ask the admiral to settle it, or open a new request naming each concrete workspace. Existing requests stay readable for the admiral to settle.
+- **JSON authority fields:** A delegated settlement covering several bound workspaces carries `settlement.workspaces` as `[{workspace, grant_id, limit}]`, where `null` `grant_id` means a catalog default. The settlement's own `grant_id` is the lowest ID among them, and its `limit` joins distinct limits with `; `. Single-workspace, general and older settlements omit `workspaces`.
+- **Your settlements:** Your decision is not delegated, so no grant is checked. `request settle` from a terminal, or `request settle --general --source <where>` from a joined seat's chat, records the general as the decider: `by general`, `(grant general)`, with `grant_id` and `limit` null.
+- **Your authority records:** Neither form prints `authority` lines or carries `settlement.workspaces`, even with several bound workspaces; `request show` still prints `binds`. A terminal settlement shows `(from a terminal)`. The chat form keeps its `--source` text and names the seat that entered it, which needs no grant.
+- **Group-wide binding (`all`):** A binding of `all` (explicit, defaulted or older) cannot be settled by a seat and refuses with `room_wide_binding`. Settle it yourself, or have the seat open a new request naming each concrete workspace.
 
 ### Follow-up requests on a record
 
@@ -134,42 +433,29 @@ To open a follow-up anyway, repeat `open` with `--after <request>`, naming the e
 
 ### Filtering and carrying requests
 
-`formation request list` puts `--blocking` requests (those holding up the asker's work) first, newest first within each group. In a room with one chief, there is no `CHIEF` column and `--chief` names that chief.
+`formation request list` puts `--blocking` requests (those holding up the asker's work) first, newest first within each group. Filter with `--waiting <seat|general>`, `--settled-by <seat>` and `--since <time>`, an RFC 3339 time. `--since` goes by a request's last activity, or by its ruling when you also pass `--settled-by`. A name the group does not know refuses with `unknown_seat`, so an empty list means that nothing matched.
 
-When a room has more than one chief, `request list` adds a `CHIEF` column after `HOLDER` showing the chief of the asker's division from the roster. `--chief <seat>` filters to that chief's division and combines with `--waiting`, `--settled-by` and `--since`; an unplaced asker shows `-`.
+`formation request carry --from <source> --group <destination>` copies open requests from an earlier group into the new one, keeping each ID and history. Name both groups: an omitted destination refuses with `carry_endpoints_required` and the same group twice with `invalid_transfer`. The source can be a closed legacy group, which stays unchanged.
 
-```sh
-formation request list --waiting admiral --chief 0-chief-web
-```
+You run it from a terminal. A colonel can run it when their session is the recorded colonel of both groups. Each group judges the caller by its own records.
 
-`formation request carry --from <room>` copies open requests from an earlier room into the new room, keeping each ID and history. It runs as the admiral from a terminal, as the opening chief from one session holding each room's opening-chief seat by its local binding there (the seat names may differ), or from a no-session script with a nonreserved `--as <seat>` naming an opening chief joined to both rooms. Each room judges the caller by its own records, so the caller must hold room authority in both the room carried from and the room carried into: the admiral, or the opening chief joined to that room.
-
-For a no-session script without a terminal, pass the destination with `--room <destination-room>` or set `FORMATION_ROOM` to the destination. Its nonreserved `--as <seat>` value must name an opening chief joined to both rooms:
-
-```sh
-formation request carry --from <source-room> --room <destination-room> --as <seat>
-```
-
-A session is judged by its recorded binding in each room: a session with no seat in a room, or another seat there, is refused. Inside a session the recorded bindings decide and a valid nonreserved `--as` does not replace them — even naming the chief, it changes no binding — while an invalid seat name or `--as admiral` there is refused during argument validation before room authority is checked. With no session, a nonreserved explicit `--as <seat>` is judged in each room and must name the opening chief joined to both. On a terminal, `--as admiral` is equivalent to omitting `--as`, so the caller is the admiral.
-
-| Request in earlier room | What `request carry` does |
+| Request in earlier group | What `request carry` does |
 | --- | --- |
 | Settled | Skips it |
-| Held by `admiral`, or by a seat on the new roster | Keeps the holder |
-| Holder missing from new roster; asker still on it | Routes to the asker's division chief: the sole chief in a one-chief room, otherwise the asker itself when it is a chief, otherwise the chief above it |
-| Holder missing; asker gone, or not a chief and no chief above it | Routes to `admiral` and puts a notice in your inbox |
+| Held by you, by the colonel, or by a seat above the asker on the new roster | Keeps the holder |
+| Held by any other seat; asker on the new roster | Routes to the new roster's colonel |
+| Held by any other seat; asker not on it, or that colonel is missing | Routes to you and puts a notice in your inbox |
 
-### Multi-chief reach
+Grants are never carried. A closed group is read-only for requests: `request open`, `advise`, `settle`, `pass` and `reopen` refuse there with `group_state` and mail nothing. Closing a group settles none of its requests, so the open ones stay open in its record until you carry them. `request list` and `request show` still read a closed group.
 
-A room's sole chief settles its grants in every workspace. When a room has more than one chief, each chief settles only inside its **reach**: every workspace assigned (`workspace` or `workspaces`) to the seats whose `reports_to` chain leads to it.
+### Who holds what in a group
 
-This limit applies to grants to the `chief` rank (`all` or one workspace), grants to one chief's seat, and the `staffing` catalog default. No chief settles in a workspace where nobody is staffed beneath it; that decision stays yours.
+- **Mail to you:** Only the colonel starts mail to `general` or brings it an unresolved request. Another seat can answer a direct question you sent it, with `formation mail send general --re <receipt>`. Every other send to `general` refuses with `general_via_colonel`.
+- **Catalog defaults:** `repair` belongs to the sergeant (or the lieutenant where no sergeant is staffed), `ship` and `land` to the lieutenant, and `staffing` to the colonel. A captain or major has no defaults.
+- **A captain's reach:** A captain settles only in the workspaces of platoons that report to it now. Moving a platoon out ends that authority at once (`not_authorized`).
+- **Who is refused:** A `private` holds no seat, mailbox or grant (`private_no_seat`). An unbound, retired or replaced session, a session of another group and one whose `--as` names another seat refuse with `unauthorized_session`.
 
-`formation grant list --seat <chief>` lists the workspaces in that chief's reach (a sole chief shows `all`), and `formation grant check` refuses workspaces outside it. Captains and the seats beneath them are unchanged.
-
-```sh
-formation grant check --seat 0-chief-core --class staffing --workspace site   # refused: site belongs to another chief
-```
+Every record is keyed by its group, so equal seat, request, receipt, grant or rule IDs in two groups never share authority, delivery or history.
 
 ### Grant lists and precedence
 
@@ -177,12 +463,12 @@ Every `grant list` form uses the flags below to ask either what is entered or wh
 
 | Command | What it shows |
 | --- | --- |
-| `formation grant list` | Every active day grant or **withhold** (an explicit removal of authority) |
+| `formation grant list` | Every active day grant or **withhold** (an explicit removal of authority). A day grant ends when the group closes: a closed group still lists it, but it no longer authorizes |
 | `formation grant list --seat <seat>` | Briefing view of what one seat settles and what is withheld |
 | `formation grant list --class <class>` | Every seat that settles or is withheld `<class>`, and under which entry |
 | `formation grant list --by class` | Every authority class, with the seats that settle it |
 | `formation grant list --by workspace --workspace <ws>` | Winners for `<ws>`, grouped by entered workspace |
-| `formation grant list --by rank --origin room` | Room-only day winners, grouped by rank |
+| `formation grant list --by rank --origin room` | Winners from the group's own day grants, grouped by rank |
 | `formation grant list --by seat --seat <seat> --json` | One seat's winners grouped by seat, as JSON |
 
 Each row gives the seat, its rank, the workspace the grant was entered for, where it came from (`catalog`, `grant <id>` or `withhold <id>`), its origin and any limit. Grouped by class, classes nobody settles still show with their default holder unless `--seat`, `--rank`, `--workspace` or `--origin` narrows the view (`--class` keeps its group).
@@ -195,11 +481,11 @@ Precedence picks the winner in this order (highest priority first):
 | --- | --- |
 | 1 | A seat-specific entry beats a rank entry |
 | 2 | A named-workspace entry beats `all` |
-| 3 | Origin layer: room day entry beats house catalog, which beats catalog default |
+| 3 | Origin layer: a day entry in the group beats house catalog, which beats catalog default |
 | 4 | More recent entry beats an earlier entry |
 | 5 | Tie-breaker at the same timestamp: a withhold beats a grant |
 
-Because seat beats rank before workspace beats `all`, a seat-wide `all` grant to `site-0-capt` for `operator` beats a rank withhold for `captain` in `site`. `grant list --workspace site --seat site-0-capt --class operator` therefore shows only the `all` grant with workspace `all`.
+Because seat beats rank before workspace beats `all`, a seat-wide `all` grant to `site-lt` for `operator` beats a rank withhold for `lieutenant` in `site`. `grant list --workspace site --seat site-lt --class operator` therefore shows only the `all` grant with workspace `all`.
 
 ### Output modes for grants
 
@@ -228,14 +514,14 @@ A grant's **recorded** workspace is the one it was entered for (a catalog defaul
 
 ### Standing restrictions and house rules
 
-House files use TOML or JSON. Version 1 is the legacy grants format: it holds standing withholds and may add authority classes. Version 2 first accepts declared subjects and standing rules. Version 3 first accepts optional seat procedures: `procedure_steps` (shared human-readable step definitions with `self_report`, `independent_reader` or `peer_review` evidence; never executable commands) and `procedures` (role, `start`/`close` phase, `seat`/`assigned_workspaces` scope and ordered step IDs). Your [house file](first-shift.md#the-house-file) (your prose preferences document) may point to the catalog. You approve changes to it as a diff; the chief never adds standing entries by command. Rules and procedures describe how a seat works and grant no authority.
+House files use TOML or JSON. Version 1 is the legacy grants format: it holds standing withholds and may add authority classes. Version 2 first accepts declared subjects and standing rules. Version 3 has the same shape as version 2; its former `procedure_steps` and `procedures` sections are refused with `invalid_grants_file`. Your [house file](first-shift.md#the-house-file) (your prose preferences document) may point to the catalog. You approve changes to it as a diff; the colonel never adds standing entries by command. Rules describe how a seat works and grant no authority.
 
 All versions reject positive grants and rank holders on custom classes with
 `standing_grant_removed`. Remove positive entries, change custom holders to
-`admiral` or `nobody`, and keep withholds. Use `formation grant add` only for
-explicit day grants. Back up the room and upgrade all clients together. Existing
-standing grants stop authorizing actions immediately. The first write upgrades
-to schema 32 and retires those grants without deleting their history.
+`general` or `nobody`, and keep withholds. Use `formation grant add` only for
+explicit day grants. The former holder `admiral` still loads as `general` and
+prints a warning; a later release refuses it. Rank names are the current ones,
+and an entry for `chief`, `advisor` or another former rank is refused.
 
 A small version 2 TOML catalog looks like this:
 
@@ -244,7 +530,7 @@ version = 2
 
 [[grants]]
 effect = "withhold"
-to = "chief"
+to = "colonel"
 class = "release"
 source = "example direction"
 
@@ -255,99 +541,78 @@ covers = "Reviewing changes"
 [[rules]]
 id = "review-changes"
 rule = "Review changes before release."
-to = ["chief"]
+to = ["colonel"]
 workspace = ["site"]
 about = ["reviews"]
 source = "example direction"
 ```
 
-Check a house catalog offline or load it into a room from a terminal (or as the opening chief):
+Check a house catalog offline, or load it into a group from a terminal or as its colonel:
 
 ```sh
 formation house check < catalog.toml
-formation house load --room <room> < catalog.toml
-formation rule list --seat 0-chief
+formation house load --group <group> < catalog.toml
+formation rule list --seat 0-colonel
 ```
 
-## Seat procedures
+Loading into a closed group refuses with `group_state`.
+`formation house check` remains available because it only checks the catalog offline.
 
-A house catalog of version 3 can give each role **startup** and **closing duties** (procedure steps). A duty scoped to `assigned_workspaces` applies once per workspace on the roster seat, so a captain paired with two workspaces has two. Without procedures, nothing changes: each phase reads `no_steps`, which is distinct from `complete` and claims no evidence.
+## Verification artifacts
 
-`formation status` adds one `procedure` line per rostered seat once a catalog applies, including seats that never joined (`absent`): readiness, each phase's state and satisfied/total count, and the assigned workspaces. An unfinished startup makes a seat `not_ready`; mail, recovery and evidence still work. `--json` carries every duty under `procedures` and the latest incomplete-close handoff under `handoff`.
+Groups store shift evidence metadata in `formation.sqlite3` and private file copies under `<home>/groups/<group>/artifacts/<artifact-id>/<file-name>`, created lazily on the first file-backed save. Duty reporting, group handoff and close prepare the evidence they consume. Existing IDs
+remain usable through those workflows. Each workflow verifies the evidence it requires.
 
-| You want | What to type |
-| --- | --- |
-| See every duty, one row per duty | `formation procedure list` (filter with `--seat`, `--phase start\|close`, `--workspace`; add `--history` for attempts) |
-| See one seat | `formation procedure show <seat>` (`--history` lists every attempt across occupants) |
-| Report your own self-report duty | `formation procedure report <step> --evidence-ref <ref>` |
-| Review another seat's duty | `formation procedure verify <step> --seat <seat> --target <source> --revision <version> --evidence-ref <ref>` (add `--empty` when the complete scoped review found nothing) |
-| Mark your duty blocked or waived | `formation procedure block <step> --reason <text>`, or `waive` |
-| Close with duties unresolved | `formation roster close --handoff-owner <owner> --handoff-reason <text> --unresolved <item> --next-action <text>`, repeating the last pair for each unresolved duty; `formation procedure handoff` takes the same flags |
-
-Run the writes from the seat's own session. Add `--phase` or `--workspace` when a step names more than one open duty. Only the outcome a duty requires satisfies it: `reported` for `self_report`, `verified` for `independent_reader` or `peer_review`. A reviewer must be a different joined seat. Blocks, waivers and reader failures stay unsatisfied. `verify --reader` asks the step's registered reader; this build registers none, so it is refused.
-
-When closing duties apply, the first `roster close` from the opening chief's session opens them, and so does the admiral's terminal close when the room has no opening chief. A clean close needs every closing duty satisfied; otherwise `closing_duties_pending` lists each unresolved item as `SEAT/STEP` or `SEAT/WORKSPACE/STEP`; an assigned-workspace duty without an assignment is `SEAT/@missing-workspace/STEP`. To close anyway, name an owner, a reason and a next action for every listed item. The handoff and the `incomplete` close outcome are recorded together, and `formation status` keeps showing them.
-
-```sh
-formation procedure list --phase close
-formation roster close --handoff-owner next-chief --handoff-reason "board outage" \
-  --unresolved orbit-capt/app/board --next-action "rerun the board check"
-```
-
-## Seat cards
-
-With a procedure catalog, cards show the seat's startup and closing progress.
-
-A **seat card** prints a seat's current briefing from the room's applied roster, grants and rules, plus any lines filed for that seat. Read any seat's card before joining or returning to a session:
-
-```sh
-formation card show orbit-0-capt --room g-15
-formation card show orbit-0-capt --json
-```
-
-The room comes from `--room`, the joined session, or the sole active room for a terminal call. An older roster or an empty card prints a note on stderr.
-
-Apply a version 3 roster so cards include the skill and house rules paths, crews and repository details. A seat may also declare an optional non-empty `workspaces` list alongside `workspace` (the ordered, deduplicated union with `workspace` first) when one seat covers multiple workspaces; house rules, grant reach, rule lists and request routing all treat each of them as that seat's workspace. Routes are stored on apply for both versions 2 and 3; they describe intended recipients and grant no authority.
-
-### Filing lines on a card
-
-You can file lines for any seat below you on the roster's `reports_to` chain. A terminal admiral can file for any seat:
-
-```sh
-formation card set orbit-0-capt --room g-15 <<'EOF'
-title: orbit-0-capt: Orbit delivery
-handoff: the review queue is clear
-order: watch the next drain
-EOF
-printf 'handoff:\n' | formation card set orbit-0-capt --room g-15
-```
-
-- **Labels:** At most 24 characters, using lowercase ASCII letters and single spaces between words. Supply one `label: text` pair per line.
-- **Partial updates:** Supplying an empty value removes that line; omitted lines keep their values.
-- **Limits:** Each update is atomic, accepting up to 64 KiB on stdin and 8 KiB of filed text after the update.
-- **Reserved labels:** Room labels (`skill`, `house rules`, `group / room`, `record`, `crew`, `model`, `workspace`, `repo`, `reports to`, `may message`, `commands`, `settles`, `rules`, `procedures` and `home`) are read from the room and refused by `card set`.
-- **Older procedures text:** A previously filed `procedures` line appears as `procedures (legacy filed)`, distinct from the room summary. Copy its text to another filed label if needed, then remove it with `procedures:` in `card set`. A nonempty `procedures` value remains reserved.
-- **Change notice:** Updating a joined seat's card stores one mail notice naming the changed labels. Use `formation card set --json` to see which labels changed and whether a notice was stored.
+Back up `formation.sqlite3` and `groups/*/artifacts/` together with `HomeStore::backup_home`.
+Restore into an empty private directory with `HomeStore::restore_home`. Keep the original
+until the restored files have been verified. Verify restricted external references in their
+authorized store.
 
 ## Watching
 
-A **watch** is a small script that a **watch reader** runs on a timer. When the script reports something new, the reader mails it to a seat. Captains set up watches for CI and the Orbit board.
+A **watch** is a small script that a **watch reader** runs on a timer. When the script reports something new, the reader mails it to a seat. Lieutenants set up watches for CI and the Orbit board.
 
-`formation status` shows whether a reader is live and how many watches are on. Watch commands have no admiral default and do not find a single active room on their own, so pass `--room <name>` (or set `FORMATION_ROOM`) and `--as <seat>` from a terminal:
+`formation status` shows whether a reader is live and how many watches are on. From a terminal you can run `list` and `check`, and `stop` and `remove` with `--to <seat>`. The other watch commands need a joined seat and refuse with `seat_required`. For example:
 
 ```sh
-formation watch list --room <name> --as 0-chief
+formation watch list --group <group>
 ```
 
-`watch list` requires an exact joined seat name such as `0-chief`; there is no `chief` alias.
+The watch set, the reader lease and the remembered fingerprints live in the group's records, so nothing is shared between groups.
 
+- **A watch for you:** Only the seat holding the colonel's rank may add or replace a watch addressed to `general` (`formation watch add --to general`). Without an applied roster it refuses with `no_roster`; any other seat refuses with `general_via_colonel` and should open a request with `formation request open` instead. The check runs again at each delivery. From a terminal, you can remove such a watch with `--to general`.
+- **One occupant per reader:** A reader, standby or wait belongs to the session occupying its seat. When that seat is handed to another session or retired, it ends with `unauthorized_session` and delivers nothing more. The new occupant starts its own reader.
 - **Failed probes:** The `RESULT` column prints `read failed` when a probe breaks, and the seat the watch reports to gets one mail about it.
 - **Stopped reader:** If watches are on and no reader is running, the reporting seat and the seat that added the watch each get one notice. Ask a live seat to start `formation watch run` in a background shell.
-- **Shift close:** At close, the chief runs `formation watch stop`, which stops the reader and any standby readers waiting to take over without sending a notice; the watches stay in the set.
+- **Shift close:** Before close, capture `formation watch list --json`, run `formation watch stop`, then remove each enabled watch with `formation watch remove <name> --to <seat>` (pausing it is enough for the close itself). A verified close refuses while an enabled watch remains — the `watches` gap — or while a live reader, standby or hook-waiter lease remains. A paused watch adds no gap and does not block a verified close.
+- **Partial attention reads:** When just Orbit's CI source is unavailable, a read with usable items delivers them alongside an incomplete CI notice. `watch list` shows `partial` and `watch check` includes a JSON `warning`. Unseen fingerprints stay remembered until complete reads confirm absence. The separate CI watch keeps polling independently.
+- **Closed group:** Closing the group ends its reader and standbys normally, and the closed group takes no new watches. `watch list` and `watch check` remain available to a caller the group still accepts. Which refusal the other watch commands give depends on the caller. A session that held a seat before the close has no route into the group any more, so with `--group` naming it, its watch commands refuse with `unauthorized_session`, as for a handed-off occupant. A caller with no agent session that names its seat with `--as`, or the general from a terminal, passes that check and gets `group_state`.
 
 ## Hooks
 
-Hooks deliver mail into each chat on your next message and, where supported, while an agent is idle. `formation init` installs them, and they do nothing in a chat that has not joined a room.
+Hooks deliver mail into each chat on your next message and, where supported, while an agent is idle. `formation init` installs them, and they do nothing in a chat that has not joined a group. Hooks resolve indexed host-session routes from `formation.sqlite3`, verifying the seat binding, occupant generation and open group on each step. Stale or ambiguous routes never deliver.
+
+Each installed hook runs `formation hook --provider <client> --event <event>` and names no group. The session ID in the client's hook input is the only identity a hook uses, never a chat title, an environment variable or an earlier delivery. A group needs no directory: hooks read the seat, its mail and its watch notices from group records. A hook never binds a session or creates the Formation home. Binding is the work of a join (`mail join`) or a host pickup (`group start`). `formation init` creates the home with the example duty file when none exists, and records no session or seat. `group add` creates `formation.sqlite3`; a join or a host pickup binds into that database and never creates it.
+
+A Codex wake is claimed only for the recipient seat's current binding in the sender's group, after a hook from that Codex session marks it idle. Codex never wakes a same-named seat in another group or any Claude Code or Antigravity session. Replacement or retirement before the claim prevents a wake to the former occupant. Eligibility is checked at claim time against the current binding, including its Codex provider and idle state.
+
+A claim checks the seat's current generation and session route.
+
+If handoff or retirement commits after a wake claim but before queuing, Formation makes one best-effort queue attempt to the claimed session, which belongs to the former occupant. The attempt can fail to start, time out, or return an unsuccessful result, so the wake may not reach that session.
+
+When the queue attempt succeeds, the former occupant gets only the fixed generic wake notification, which carries no mail. Route verification on that session's next hook still prevents mail delivery for the seat. Either way, the mail stays stored; queue success or failure does not consume it, and eligibility for later hook delivery is independent of the attempt.
+
+When a hook or send must resolve a session route and `formation.sqlite3` exists but cannot be read, it fails closed with `mail_database`. Nothing is delivered or woken. Repair or restore the database.
+
+These cases fail before route lookup:
+
+| Pre-lookup condition | Result |
+| --- | --- |
+| Stdin is unreadable | Fails with `hook_stdin` before JSON decoding. |
+| Stdin exceeds 1 MiB | Fails with `hook_input_too_large` before JSON decoding. |
+| Malformed JSON, non-object payload, or missing required session field | Fails with `hook_input`. |
+
+A Claude Code or Codex subagent hook with `agent_id` resolves no route, so it is a successful no-op even when the database is unreadable. Antigravity ignores `agent_id`, requires a string `conversationId`, and routes through that conversation like any other host session.
 
 | Client | When mail is delivered | Idle behavior |
 | --- | --- | --- |
@@ -355,7 +620,9 @@ Hooks deliver mail into each chat on your next message and, where supported, whi
 | Codex | On prompt submit (`UserPromptSubmit`) and `Stop` | Queues a wake for an idle chat (qualified only on the tested desktop build) |
 | Antigravity | On prompt submit (`PreInvocation`) and `Stop` | No idle wake; mail waits for the next turn or stop |
 
-Each delivery opens with one line saying that a message is a request, never approval. Each message then starts with a header line that Formation writes: `From <seat>, sent <time>, receipt <n>, id <id>:`, or `From admiral, sent from a terminal at <time>, …` for the operator's terminal, or `Watch <name>, added by <seat>: probe output, not a seat's request (…)`. An `In reply to receipt <n>` or `Request <id>` line can follow it. Every line of the message text starts with `> `, so text a seat wrote never starts a header line, and control characters, line separators and bidirectional marks in it appear as escapes such as `\u{1b}`.
+If `formation` is absent from `PATH`, both installed hooks for Claude Code and Codex exit successfully without writing to stdout. This is an intentional no-op: [Claude Code treats blank output with exit 0 as success](https://code.claude.com/docs/en/hooks#exit-code-0), and [Codex treats exit 0 with no output as success and continues](https://developers.openai.com/codex/hooks). Codex's `Stop` event expects JSON when a hook returns output, but no output is a valid success; `{}` is not required.
+
+Each delivery opens with one line saying that a message is a request, never approval. Each message then starts with a header line that Formation writes: `From <seat>, sent <time>, receipt <n>, id <id>:`, or `From general, sent from a terminal at <time>, …` for your terminal, or `Watch <name>, added by <seat>: probe output, not a seat's request (…)`. An `In reply to receipt <n>` or `Request <id>` line can follow it. Every nonempty line of the message text starts with `> `, and an empty line is a bare `>`, so text a seat wrote never starts a header line, and control characters, line separators and bidirectional marks in it appear as escapes such as `\u{1b}`.
 
 Each delivery carries as many whole messages as fit the client's budget, oldest first. When mail stays pending, the delivery ends with a count such as `2 messages waiting.`; a delivery that carries everything pending has no count.
 
@@ -387,7 +654,7 @@ Without `--provider`, `init` inspects every client whose directory exists (omitt
 | Outcome | Meaning |
 | --- | --- |
 | Installed | The skill and hooks were written, or updated from an earlier `init` |
-| Skipped: plugin-managed | A Formation plugin is already installed (for example via `make update-plugins` or `agy plugin install`); the reason prints the uninstall command |
+| Skipped: plugin-managed | A Formation plugin is already installed (for example via `make update-plugins` or `agy plugin install`); the reason prints the uninstall command. If the registry entry is not a valid plugin ID, the reason names the file to correct and prints no command |
 | Skipped: refused | The directory or a target file is writable by group or other users, or a plugin registry is over 4 MiB; other clients still install, or `init` fails if none can |
 
 `init` reads Claude Code's `plugins/installed_plugins.json` and Codex's `config.toml` whatever their mode, because it never writes them. A group-writable registry that lists a Formation plugin still skips its provider; its mode alone never refuses it. The 4 MiB cap still applies, and a symbolic link or non-regular file is not read, so its provider stays installable. For example, a `0664` `installed_plugins.json` is read the same way; the mode Claude Code creates the file with is not established here.
@@ -396,12 +663,66 @@ The Antigravity plugin directory is read only as an existence marker, and only w
 
 Pass `--provider claude` (or `codex`, or `antigravity`) to target specific clients; the plugin skip still applies. With no `--provider` and no configuration directory found, `init` fails with `no_provider`.
 
-A rerun updates or retires unchanged files and hook groups that `init` wrote, and leaves your own edits alone. Matching files and hook groups already present before `init` remain yours: they are not adopted, duplicated, updated, or removed on a later rerun. After `init`:
+A rerun updates or retires unchanged files and hook groups that `init` wrote, and leaves your own edits alone. Matching files and hook groups already present before `init` remain yours: they are not adopted, duplicated, updated, or removed on a later rerun. A rerun or `formation update` refresh replaces an earlier release's Formation hook groups in place, so each event keeps one Formation hook and starts one `formation hook` process. A merged Claude or Codex hook file (`settings.json` or `hooks.json`) keeps its existing permissions when it is rewritten, and a newly created one is `0600`. A whole file that `init` owns and you have not edited — such as Antigravity's `hooks.json` — is rewritten at the mode `init` writes that file with (`0644` for Antigravity's hook file, `0755` for a script) when its contents change. An unchanged script that `init` owns is rewritten to `0755` and reported `updated` whenever its existing mode differs from `0755`, including when every execute bit is already present (such as `0555`); a matching script `init` does not own is left untouched, and other unchanged files keep their mode. `init` installs only the clients it reports as installed and never records a session or seat. After `init`:
 
 - **Codex:** Review and trust the hooks when prompted, and again whenever they change.
 - **Every client:** Open a new chat so the new hooks load; an open chat keeps the hooks it started with.
 - **Permission refusal:** If `init` refuses a directory writable by others, run `chmod go-w` on that directory and rerun.
-- **From a checkout:** Run `make update-plugins` instead of `init`, and rerun it after pulling changes.
+- **From a checkout:** Run `make update-plugins` instead of `init`, rerun it after pulling changes, then [check Codex mail](#check-codex-mail-after-a-refresh).
+
+### Check Codex mail after a refresh
+
+Codex skips a plugin hook until you trust it, and a successful install does not show that mail will arrive. After `make update-plugins` refreshes the Codex plugin, it prints what Codex's app server reports for the Formation hooks, `UserPromptSubmit` and `Stop`:
+
+| Report | What to do |
+| --- | --- |
+| `NEEDS REVIEW` | Open **Settings → Hooks** (desktop app) or run `/hooks` (CLI). Review, enable and trust the named hooks |
+| `trusted` | Do not approve again. Run the smoke check |
+| `UNVERIFIED` | Codex gave no usable status, so trust and delivery are unverified. Check both hooks in **Settings → Hooks** or `/hooks`, then run the smoke check |
+
+Only you approve hooks: Formation never writes Codex trust. With `codex-cli` 0.179.0, a change to any file in the installed plugin, including the skill alone, can turn a trusted hook into `modified`. The report describes the `codex` on your `PATH` and its `CODEX_HOME`, which can differ from what a desktop app uses. To print the report again, run `python3 -I scripts/report-codex-hook-trust.py` from the checkout.
+
+Run the smoke check after each plugin refresh or Codex upgrade, and again after you approve hooks. It opens a small test group with one seat, so run it between shifts: a second group that is not closed makes other terminal commands ask for `--group`. Use a new token each time, such as `smoke-20261222a`, in place of `<token>`:
+
+1. Note `codex --version` (and the desktop app's version), the `formation` version in `codex plugin list`, `git rev-parse HEAD` and the trust report.
+2. Open the test group from your terminal:
+
+   ```sh
+   echo '{"version":1,"units":[{"id":"hq","kind":"battalion"}]}' | formation group add --attempt <token> --scribe-id <token>
+   ```
+
+3. Restart Codex, open a new chat and send it: `Run formation mail join 0-colonel --group <token>, then stop. When Formation mail arrives, quote its header line. Do not run formation mail inbox or log.`
+4. When that turn ends, send one message from your terminal, not from an agent chat:
+
+   ```sh
+   formation mail send 0-colonel --group <token> --id <token> --body <token>
+   ```
+
+   Note the receipt it prints.
+5. Watch the test chat. If nothing arrives within a minute, send it `OK`.
+6. Read the delivery record from your terminal:
+
+   ```sh
+   formation mail log --group <token> --seat 0-colonel --json
+   ```
+
+7. Close the test group. Suspend it from your terminal:
+
+   ```sh
+   formation group update <token> --revision 1 --suspend
+   ```
+
+   Send the test chat: `Prepare the incomplete close of group <token> at revision 2. For each of handoff-summary, duty/0-colonel/starting and duty/0-colonel/closing, run formation group handoff <token> --accept <item> --group-revision 2 --json. List the three in the inventory's outstanding, each with successor 0-colonel, next_action "none" and the returned reference as acceptance. No outside writer works for this group. Save the inventory with formation group close <token> --revision 2 --inventory-file and tell me the artifact ID.` The inventory's shape is in [closing a group](#closing-a-group). Then confirm from your terminal with that ID:
+
+   ```sh
+   formation group close <token> --revision 2 --inventory <artifact-id> --confirm --incomplete "mail check only"
+   ```
+
+The check passes only when **both** are true for your receipt: the chat quotes `From general, sent from a terminal at …, receipt <n>, id <token>:`, and the log entry has a `delivered` time. None of these passes by itself: a `stored` message, a wake prompt, or a message read with `formation mail inbox`, which never sets `delivered`.
+
+When the report is `NEEDS REVIEW`, run the check once **before** you approve, so you have a baseline: expect `delivered` to be `null`. Then approve the hooks, print the report again, and repeat from step 1. Keep both results: version, trust report, receipt and `delivered`.
+
+To rehearse on a disposable profile, set `CODEX_HOME` to an empty directory, run `codex login`, `codex plugin marketplace add "$PWD"` and `codex plugin add formation@formation-local`, then use the `codex` CLI from that shell. That profile has its own trust, so a pass there says nothing about your everyday profile.
 
 ### Updating Formation
 
@@ -452,29 +773,41 @@ A successful update does not always finish the skill and hook work. Only provide
 
 After any of these, open a new chat so the refreshed hooks load.
 
+## Older closed groups
+
+Groups from before `formation.sqlite3` were called rooms and used other ranks. Every one is closed, and you can still read them. `group list` marks them, and `group show`, `status`, `roster list`, `roster show <seat>`, `mail log`, `sent`, `inbox` and `who`, and the `request`, `grant`, `rule` and `watch` lists read one with `--group <name>`. They keep their original seat and rank names: `admiral` is the general, `chief` the colonel, `advisor` a major and a workspace `captain` a lieutenant.
+
+`roster show` marks each line a seat filed itself with `[filed]`. A seat that joined without being on a roster is listed as `unlisted`. Handoff history from before group handoffs is reported as unavailable.
+
+No command changes a room's rows or its database file: every write refuses with `legacy_read_only`. A read can create or rewrite one file, the room's `-shm` WAL index, and only when the room has a `-wal` file but no usable `-shm`: SQLite then builds the index so the read sees the rows the log holds. A room with no `-wal` file is read from its database file alone, and nothing is created. If a group cannot be read, `group list` names it on stderr and lists the others. `group add --from` and `request carry --from` accept one as their source and leave it as it was.
+
+Group names stay unique across both kinds. The [changelog](../CHANGELOG.md) lists every command, flag and value that was removed with the old rooms, and what to use now.
+
 ## When something refuses
 
 <!-- usage-refusals:begin -->
 | Error or symptom | What to do |
 | --- | --- |
-| `room_required` | Several rooms are active, none are active, or one is unreadable: pass `--room <name>` (see `formation roster list`) |
-| `seat_required` | The command needs a seat: run it from the seat's chat, or pass `--as <seat>` (for watch commands) |
-| `unknown_seat` from a grant command, such as `grant list --seat` or `grant check` | The seat is not in the applied roster. Check the exact seat name in `formation roster show` and rerun with it |
-| `unknown_recipient` | The recipient has not joined the room. Name the exact joined seat that the refusal lists, such as `0-chief` or `0-chief-<division>`, not `chief` |
-| `unknown_seat` from a mail, watch or request command | The seat has not joined the room. Run `formation mail join` first, then retry |
-| `seat_dir_unavailable` | The seat folder is too open: run the `chmod -- 700` command printed in the error |
-| `admiral_via_chief` | Only a chief mails `admiral`. Other seats must open a request with `formation request open` |
-| `opening_chief_required` | Only the room's opening chief (the chief that applied its roster, or the sole chief) or the admiral from a terminal may replace the roster, load the house catalog, revoke a grant, close the room or carry requests over. Carrying needs room authority in both rooms, each judged by its own records: the admiral, or each room's opening chief joined to that room — from one session holding each room's opening-chief seat by its local binding there (the seat names may differ), or headless with `--as <seat>` and no session naming that room's opening chief. Inside a session the recorded bindings decide and a valid nonreserved `--as` does not replace them (an invalid seat name or `--as admiral` there is refused during argument validation before room authority is checked); a refusal from the earlier room names nothing from it. Ask the chief the refusal names, run the command yourself from a terminal, or retry headless with `formation request carry --from <source-room> --room <destination-room> --as <seat>` (or `FORMATION_ROOM=<destination-room> formation request carry --from <source-room> --as <seat>`); `<seat>` must be the opening chief joined to both rooms |
-| `no_roster` | No roster has been applied to the room yet: ask the chief to apply one |
-| `room_closed` | The room is already closed; open a new room or inspect read-only with `show`/`list` |
-| `closing_duties_pending` | Closing duties remain. Satisfy the items the refusal lists with `formation procedure report` or `verify`, or close incomplete with `--handoff-owner`, `--handoff-reason` and one `--unresolved <item> --next-action <text>` pair per item |
-| `handoff_mismatch` | The handoff must name every unresolved closing duty exactly once with a nonblank next action. Compare it with `formation procedure list --phase close` |
-| `ambiguous_duty` | The step names several open duties. Rerun with `--phase` or `--workspace` as the refusal lists |
+| `room_required` | With no `--group` or `FORMATION_GROUP`, the command refuses when this session has joined no group, when there is no session and no operator terminal, or when an operator terminal finds zero or several groups that are not closed, suspended ones included: pass `--group <name>` (see `formation group list`) |
+| `seat_required` | The command needs a seat: run it from the seat's chat, or pass `--as <seat>` (for watch commands). From your terminal you get this for seat-only watch verbs and `watch remove` without `--to` |
+| `unknown_seat` from a grant command | If the seat named in the error is your explicit `--as` value, replace it with a joined seat from `formation roster list` and retry. For a bad `--to`, use a known rank or exact roster seat; for a bad `--seat`, use an exact roster seat. Check the applied roster with `formation roster list` and retry |
+| `unknown_recipient` | The recipient has not joined the group. Name the exact joined seat that the refusal lists, such as `0-colonel`, not `colonel` |
+| `unknown_seat` from a mail, watch or request command | The seat has not joined the group. Run `formation mail join` first, then retry |
+| `general_via_colonel` | Only the colonel starts mail to `general` or adds or replaces a watch for it (`formation watch add --to general`). Other seats must open a request with `formation request open`; to answer a direct question from the general, use `formation mail send general --re <receipt>` |
+| `opening_colonel_required` | Only the group's colonel or you from a terminal may load the house catalog, revoke a grant or carry requests over. Carrying needs that authority in both groups, each judged by its own records. Ask the colonel the refusal names, or run the command yourself from a terminal |
+| `colonel_required` | Only the colonel's session or you from a terminal may change the group, its units or its seats |
+| `unauthorized_session` | This session holds no active seat in the group: it never joined, its seat was retired or handed to another session, or `--as` names another seat. Run `formation mail join <seat> --group <group>` from the seat's chat |
+| `no_roster` | The group has no roster, so it has no colonel to mail `general` or to add a watch for it. In a legacy group that closed without one, lists are empty and only a command that needs a roster gives this refusal |
+| `group_state` | The group is suspended or closed. A closed group is read-only: read it with `group show`, `mail log`, `request list`, `watch list` and the other lists, and open a new group for new work. Its open requests stay open and move on with `request carry --from`. Its day grants no longer authorize anything |
+| `legacy_read_only` | The group is from before `formation.sqlite3` and can only be read. Use another group |
+| `room_setting_removed` | `FORMATION_ROOM` is set and no longer read: unset it, and set `FORMATION_GROUP` or pass `--group` |
 | `not_authorized` | The seat lacks the authority class; settle it yourself or grant it with `formation grant add` |
-| `room_wide_binding` from `formation request settle <request>` | A seat cannot settle a binding of `all`. The existing request remains open and unchanged; ask the admiral to settle it |
-| `room_wide_binding` from `formation request open --settle` | A seat cannot settle a binding of `all`, so the one-step open stores no request. Retry `formation request open` without `--settle` to create an open request under normal holder rules (a captain's chief may hold it); the admiral can settle it. For delegated settlement, retry with `--binds <workspace>` for each concrete workspace in the intended scope |
+| `room_wide_binding` from `formation request settle <request>` | A seat cannot settle a binding of `all`. The existing request remains open and unchanged; settle it yourself from a terminal |
+| `room_wide_binding` from `formation request open --settle` | A seat cannot settle a binding of `all`, so the one-step open stores no request. Retry `formation request open` without `--settle` to create an open request under normal holder rules (a lieutenant's superior may hold it); the general can settle it. For delegated settlement, retry with `--binds <workspace>` for each concrete workspace in the intended scope |
+| `duty_missing` | There is no `duty.toml` in the Formation home: run `formation init` to create the example, or write the file yourself, then run `formation duty check` |
+| `invalid_duty` | Fix `duty.toml` where the error points: keep `[duty.global]`, full rank names, quoted `starting`, `during` or `closing` text and no duplicate keys. Make it a regular file, not a link, that only you can write. Then run `formation duty check` |
 | `ruling_exists` | Read the standing ruling printed, then pass `--after <request>` if opening a follow-up |
-| An `inbox.sqlite3` permission error in an old room | Run `chmod 600 <room>/inbox.sqlite3` |
+| An `inbox.sqlite3` permission error in a legacy group | Run `chmod 600 <group>/inbox.sqlite3` |
 | A new hook does nothing | Open a new chat; in Codex, trust the changed hooks |
 <!-- usage-refusals:end -->
 
@@ -482,7 +815,8 @@ When `unknown_seat` comes from a grant command, note that a seat can be in the r
 
 ## Reference
 
+- Text a seat wrote is shown so a terminal cannot act on it. Human output writes control characters, line and paragraph separators and bidirectional marks as escapes such as `\u{1b}`; a message body keeps its line breaks and tabs, and a one-line field such as a room path or a grant limit writes them as `\n` and `\t`. JSON output writes DEL, C1 and those marks as `\u` escapes, so a decoded value is unchanged.
 - `formation <command> --help` documents every subcommand, flag and output format.
-- [Mail](../plugin/skills/formation/references/mail.md) and [running the shift](../plugin/skills/formation/references/run.md) document the agents' side.
-- Design specs for exact behavior: [setup and update](design/setup/2_design.md), [admiral seat](design/admiral-seat/2_design.md), [mail log](design/mail-log/2_design.md), [watch](design/watch/2_design.md), [delegated authority](design/delegated-authority/2_design.md), [seat cards](design/seat-card/2_design.md), [rule catalog](design/rule-catalog/2_design.md) and [seat procedures](design/seat-procedures/2_design.md).
-- A minimal version 1 roster example is in [the example roster](../examples/roster.json); `formation roster check < roster.json` validates a draft offline (`formation roster apply` requires version 2 or 3).
+- [Mail](../plugin/skills/formation/references/mail.md) and [every seat](../plugin/skills/formation/references/seat.md) document the agents' side.
+- Design specs for exact behavior: [setup and update](design/setup/2_design.md), [platoon command](design/platoon-command/2_design.md), [mail log](design/mail-log/2_design.md), [watch](design/watch/2_design.md), [delegated authority](design/delegated-authority/2_design.md) and [rule catalog](design/rule-catalog/2_design.md).
+- [examples/plan.json](../examples/plan.json) is an example opening plan, and [examples/duty.toml](../examples/duty.toml) the minimal standing duty file. `formation group check < plan.json` validates a draft offline.

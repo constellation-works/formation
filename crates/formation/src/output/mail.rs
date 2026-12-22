@@ -14,7 +14,7 @@ use time::Date;
 
 use super::common::Mode;
 use super::common::terminal;
-use super::common::text::wrap;
+use super::common::text::{display, wrap};
 use super::common::time::{short_time, today};
 use envelope::Envelope;
 
@@ -54,7 +54,7 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
 /// Render a mail failure on stderr: one plain line for a person, one JSON object otherwise.
 pub(crate) fn failure(error: &formation_core::Error, mode: Mode) -> ExitCode {
     if mode == Mode::Human {
-        super::common::error::plain_error(error)
+        super::common::error::plain_error(&super::common::error::message(error))
     } else {
         super::common::error::error(error)
     }
@@ -63,14 +63,16 @@ pub(crate) fn failure(error: &formation_core::Error, mode: Mode) -> ExitCode {
 fn payload(out: &Outcome) -> Value {
     match out {
         Outcome::Joined {
+            group,
             seat,
+            generation,
             replaced_session,
-            seat_dir,
         } => json!({
+            "group": group,
             "seat": seat,
+            "generation": generation,
             "rebound": replaced_session.is_some(),
             "replaced_session": replaced_session,
-            "seat_dir": seat_dir,
         }),
         Outcome::Seats(seats) => json!({"seats": seats
             .iter()
@@ -104,16 +106,17 @@ fn human(out: &Outcome) -> ExitCode {
 fn write_human(out: &mut impl Write, outcome: &Outcome) -> io::Result<()> {
     match outcome {
         Outcome::Joined {
+            group,
             seat,
             replaced_session,
-            seat_dir,
-        } => {
-            match replaced_session {
-                Some(session) => writeln!(out, "Rebound seat {seat} (replaced session {session})")?,
-                None => writeln!(out, "Joined as {seat}")?,
-            }
-            writeln!(out, "Seat folder: {}", seat_dir.display())
-        }
+            ..
+        } => match replaced_session {
+            Some(session) => writeln!(
+                out,
+                "Rebound seat {seat} in group {group} (replaced session {session})"
+            ),
+            None => writeln!(out, "Joined group {group} as {seat}"),
+        },
         Outcome::Seats(_) => unreachable!("rendered with the seat table"),
         Outcome::Sent { id, receipt, held } => writeln!(
             out,
@@ -158,7 +161,7 @@ fn thread_history(threads: &[Thread], total: usize, full: bool, mode: Mode) -> E
     if views.is_empty() {
         let _ = writeln!(
             io::stderr().lock(),
-            "No matching mail threads in this room."
+            "No matching mail threads in this group."
         );
         if mode == Mode::Piped {
             return ExitCode::SUCCESS;
@@ -287,7 +290,7 @@ fn log_table(messages: &[LogMessage], today: Date) -> Table {
                     .map(|receipt| receipt.to_string())
                     .or_else(|| message.request_id.clone()),
             ),
-            Cell::new(first_line(message)),
+            Cell::new(display(first_line(message)).into_owned()),
         ]);
     }
     table
@@ -316,7 +319,7 @@ fn thread_table(threads: &[ThreadView<'_>], today: Date) -> Table {
             Cell::new(thread.seats.join(", ")),
             Cell::new(thread.count.to_string()),
             Cell::new(thread.state),
-            Cell::new(thread.first_line),
+            Cell::new(display(thread.first_line).into_owned()),
         ]);
     }
     table
@@ -326,18 +329,25 @@ fn first_line(message: &LogMessage) -> &str {
     message.body.lines().next().unwrap_or("")
 }
 
-/// Each whole body after the table, under its receipt, wrapped at word boundaries to the
-/// terminal's width and kept whole when no width is known.
+/// Each whole body after the table, under its receipt and indented like an envelope body, so
+/// no body line can pass for a receipt line. Wrapped at word boundaries to the terminal's width
+/// less the indent, and kept whole when no width is known. A blank line carries no indent.
 fn write_bodies<'a>(
     sink: &mut Sink,
     messages: impl Iterator<Item = &'a LogMessage>,
 ) -> cw_cli::Result<()> {
-    let width = sink.terminal().width();
+    let width = sink
+        .terminal()
+        .width()
+        .map(|width| width.saturating_sub(envelope::INDENT.len()));
     let mut text = String::new();
     for message in messages {
         text.push_str(&format!("\nReceipt {}:\n", message.receipt));
         for line in wrap(&message.body, width) {
-            text.push_str(&line);
+            if !line.is_empty() {
+                text.push_str(envelope::INDENT);
+                text.push_str(&line);
+            }
             text.push('\n');
         }
     }

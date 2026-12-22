@@ -194,7 +194,8 @@ impl GrantMut<'_> {
 fn house_classes(conn: &Connection) -> Result<Vec<HouseClass>, Error> {
     let mut stmt = conn
         .prepare(
-            "SELECT name, covers, CASE WHEN holder = 'admiral' THEN holder ELSE 'nobody' END,
+            "SELECT name, covers,
+                  CASE WHEN holder IN ('admiral', 'general') THEN holder ELSE 'nobody' END,
                   note FROM room_house_catalog ORDER BY name ASC",
         )
         .map_err(error::sql)?;

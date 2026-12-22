@@ -6,10 +6,10 @@ use formation_core::app::grant::{
     GrantOrigin, GrantView, GroupBy, Outcome,
 };
 use serde_json::{Value, json};
-use std::fmt::Display;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
+use super::common::text::display;
 use super::common::{Mode, terminal};
 
 /// A column of the authority table; the grouping axis leads and the rest keep this order.
@@ -80,7 +80,12 @@ impl Field {
             }),
             Self::Origin => Cell::new(origin_cell(entry.origin)),
             Self::Flags => Cell::from(flags_cell(entry.self_entered)),
-            Self::Limit => Cell::from(entry.limit.clone()),
+            Self::Limit => Cell::from(
+                entry
+                    .limit
+                    .as_deref()
+                    .map(|limit| display(limit).into_owned()),
+            ),
         }
     }
 
@@ -103,9 +108,50 @@ impl Field {
     }
 }
 
-pub(crate) fn write(out: &Outcome) -> ExitCode {
+pub(crate) fn write(out: &Outcome, mode: Mode) -> ExitCode {
     if let Outcome::Loaded(loaded) = out {
         return super::rule::house_load(loaded);
+    }
+    if mode == Mode::Human {
+        let text = match out {
+            Outcome::Recorded { grant, .. } => Some(format!(
+                "{} {}: {} to {} in {}{}",
+                grant.effect.as_str(),
+                grant.id,
+                grant.class,
+                grant.to,
+                grant.workspace,
+                grant.limit.as_ref().map_or(String::new(), |limit| {
+                    format!("; limit: {}", super::common::text::display_line(limit))
+                })
+            )),
+            Outcome::Revoked { id, .. } => Some(format!("Revoked grant {id}.")),
+            Outcome::Checked { seat, entry, .. } => Some(format!(
+                "{seat} may settle {} in {} ({}{}){}",
+                entry.class,
+                entry.workspace,
+                entry.from_kind(),
+                entry.grant_id.map_or(String::new(), |id| format!(" {id}")),
+                entry.limit.as_ref().map_or(String::new(), |limit| {
+                    format!("; limit: {}", super::common::text::display_line(limit))
+                })
+            )),
+            Outcome::Loaded(_)
+            | Outcome::CheckedHouse(_)
+            | Outcome::RoomList(_)
+            | Outcome::SeatList(_)
+            | Outcome::AuthorityList(_)
+            | Outcome::RuleRoomList { .. }
+            | Outcome::RuleSeatList { .. }
+            | Outcome::RuleShown(_) => None,
+        };
+        if let Some(text) = text {
+            let mut sink = Sink::stdio(terminal::decide(Mode::Human));
+            let written = sink.emit_text(&text, |text| {
+                super::common::text::display(text).into_owned()
+            });
+            return terminal::finish(sink, written);
+        }
     }
     super::common::json::write_json(&payload(out))
 }
@@ -118,20 +164,9 @@ pub(crate) fn refusal(refused: &formation_core::Error, mode: Mode) -> ExitCode {
     super::common::error::error(refused)
 }
 
-/// Render a grants file that could not be read, in the resolved output mode.
-pub(crate) fn input_failure(error: &dyn Display, mode: Mode) -> ExitCode {
-    if mode == Mode::Human {
-        return super::common::error::plain_error(error);
-    }
-    super::common::error::write_json_error(&json!({
-        "code": "grant_input",
-        "error": error.to_string(),
-    }))
-}
-
-pub(crate) fn room_list(grants: &[GrantView], mode: Mode) -> ExitCode {
+pub(crate) fn group_list(grants: &[GrantView], mode: Mode) -> ExitCode {
     if grants.is_empty() {
-        let _ = writeln!(io::stderr().lock(), "No active grants in this room.");
+        let _ = writeln!(io::stderr().lock(), "No active grants in this group.");
     }
     if mode == Mode::Json {
         return super::common::json::write_json(&room_list_payload(grants));
@@ -232,8 +267,10 @@ fn payload(out: &Outcome) -> Value {
             "limit": entry.limit,
             "self_entered": entry.self_entered,
         }),
-        Outcome::RuleRoomList { rules, retired } => super::rule::room_list_payload(rules, *retired),
-        Outcome::RuleSeatList(list) => super::rule::seat_list_payload(list),
+        Outcome::RuleRoomList { rules, retired, .. } => {
+            super::rule::room_list_payload(rules, *retired)
+        }
+        Outcome::RuleSeatList { list, .. } => super::rule::seat_list_payload(list),
         Outcome::RuleShown(rule) => super::rule::rule_payload(rule),
     }
 }
@@ -351,7 +388,12 @@ fn room_table(grants: &[GrantView]) -> Table {
             Cell::new(origin_cell(grant.origin)),
             Cell::from(grant.entered_by.clone()),
             Cell::from(flags_cell(grant.self_entered)),
-            Cell::from(grant.limit.clone()),
+            Cell::from(
+                grant
+                    .limit
+                    .as_deref()
+                    .map(|limit| display(limit).into_owned()),
+            ),
         ]);
     }
     table
@@ -397,7 +439,12 @@ fn effective_table(entries: &[EffectiveEntry]) -> Table {
             Cell::new(entry.workspace.as_str()),
             Cell::new(from),
             Cell::from(flags_cell(entry.self_entered)),
-            Cell::from(entry.limit.clone()),
+            Cell::from(
+                entry
+                    .limit
+                    .as_deref()
+                    .map(|limit| display(limit).into_owned()),
+            ),
         ]);
     }
     table

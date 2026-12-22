@@ -1,8 +1,19 @@
-List rooms in the Formation home, newest first
+List individual seats across groups or within one group
 
 Usage: formation roster list [OPTIONS]
 
 Options:
-      --status <STATUS>  Keep rooms of this status. Defaults to both statuses [possible values: active, closed]
-      --json             Print the result as JSON
-  -h, --help             Print help
+      --rank <RANK>        Filter seats by exact full rank name
+      --unit <UNIT>        Filter seats by deployed unit or workspace ID
+      --active <BOOL>      Active (true) or retired [default: all] [possible values: true, false]
+      --all-groups         List seats across every group from a terminal
+      --json               Print the result as JSON
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or all]
+  -h, --help               Print help
+
+Lists active and retired seats. Offline seats remain active. From a terminal without an agent
+session, the default is all groups unless a group is selected. Pass --group to choose one group.
+
+Examples:
+  formation roster list --rank lieutenant --active true --group g-23
+  formation roster list --active false --json

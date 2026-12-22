@@ -13,14 +13,12 @@ use clap::{Args, Subcommand};
 use formation_core::Env;
 use std::process::ExitCode;
 
+use crate::command::common::contract::{self, GlobalOptions};
 use crate::output::{self, RequestFormat};
 
 #[derive(Args)]
 pub(crate) struct Request {
-    /// Room name or directory path (default: $FORMATION_ROOM or session file).
-    #[arg(long, global = true, value_name = "NAME|PATH")]
-    room: Option<String>,
-    /// Joined seat to act as (default: session seat; terminal settle and reopen use admiral).
+    /// Seat to act as [default: your session's; general in a terminal].
     #[arg(id = "as_seat", long = "as", global = true, value_name = "SEAT")]
     as_seat: Option<String>,
     /// Print machine-readable JSON.
@@ -42,13 +40,22 @@ enum Verb {
     Show(show::Show),
 }
 
-pub(crate) fn run(env: Env, args: Request, queue: &dyn Fn(&str) -> bool) -> ExitCode {
+pub(crate) fn run(
+    env: Env,
+    global: &GlobalOptions,
+    args: Request,
+    queue: &dyn Fn(&str) -> bool,
+) -> ExitCode {
     let mode = output::resolve_mode(args.json);
     let format = match mode {
         output::Mode::Json => RequestFormat::Json,
         output::Mode::Human | output::Mode::Piped => RequestFormat::Human,
     };
-    let env = env.with_mail_options(args.room, args.as_seat);
+    let target = match contract::resolve_target(&env, global, mode) {
+        Ok(target) => target,
+        Err(code) => return code,
+    };
+    let env = env.with_mail_options(target, args.as_seat);
     match args.verb {
         Verb::Open(args) => open::run(&env, args, queue, format),
         Verb::Advise(args) => advise::run(&env, args, queue, format),

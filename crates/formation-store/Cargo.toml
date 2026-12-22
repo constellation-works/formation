@@ -14,9 +14,13 @@ time.workspace = true
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 cw-testkit.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true

@@ -25,6 +25,7 @@ fn init_at_home(root: &TempRoot, home: &Path, args: &[&str]) -> Value {
     let output: Output = root
         .command(env!("CARGO_BIN_EXE_formation"))
         .env("HOME", home)
+        .env("FORMATION_HOME", root.home().join(".formation"))
         .arg("init")
         .args(args)
         .arg("--json")
@@ -126,6 +127,64 @@ fn init_keeps_files_when_home_is_aliased() {
     }
 }
 
+/// A second provider profile shares the receipt but owns its own files.
+#[test]
+fn init_keeps_other_profiles_and_retires_only_active_files() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let first = root.home();
+    let second = root.path().join("second");
+    for home in [&first, &second] {
+        make_dir(&home.join(".gemini"), 0o755);
+        make_dir(&home.join(".claude"), 0o755);
+    }
+    let receipt = first.join(".formation/init.json");
+    let read = || -> Value { serde_json::from_slice(&std::fs::read(&receipt).unwrap()).unwrap() };
+    init(&root, &[]);
+    let before = read();
+    let skill = ".claude/skills/formation/SKILL.md";
+    let bytes = std::fs::read(first.join(skill)).unwrap();
+    init_at_home(&root, &second, &[]);
+    let mut after = read();
+    for group in ["files", "hooks"] {
+        for (key, value) in before["providers"]["claude"][group].as_object().unwrap() {
+            assert_eq!(&after["providers"]["claude"][group][key], value);
+        }
+    }
+    assert_eq!(std::fs::read(first.join(skill)).unwrap(), bytes);
+    assert_eq!(std::fs::read(second.join(skill)).unwrap(), bytes);
+    let obsolete = second.join(".claude/skills/formation/old.md");
+    std::fs::write(&obsolete, bytes).unwrap();
+    // Pin the modes init itself writes, so the host umask cannot make the fixture look edited.
+    set_mode(&obsolete, 0o644);
+    let entries = &mut after["providers"]["claude"]["files"];
+    entries[obsolete.to_str().unwrap()] = entries[second.join(skill).to_str().unwrap()].clone();
+    let gone = second.join(".claude/skills/formation/gone/file.md");
+    entries[gone.to_str().unwrap()] = entries[obsolete.to_str().unwrap()].clone();
+    let plugin = ".gemini/config/plugins/formation";
+    let extra = second.join(plugin).join("old.json");
+    let shipped = second.join(plugin).join("plugin.json");
+    std::fs::copy(&shipped, &extra).unwrap();
+    set_mode(&extra, 0o644);
+    let entries = &mut after["providers"]["antigravity"]["files"];
+    entries[extra.to_str().unwrap()] = entries[shipped.to_str().unwrap()].clone();
+    std::fs::write(&receipt, serde_json::to_vec(&after).unwrap()).unwrap();
+    init_at_home(&root, &second, &[]);
+    assert!(!obsolete.exists());
+    assert!(!extra.exists());
+    assert!(
+        read()["providers"]["claude"]["files"]
+            .get(gone.to_str().unwrap())
+            .is_none()
+    );
+    assert!(first.join(plugin).join("plugin.json").exists());
+    assert!(
+        read()["providers"]["antigravity"]["files"]
+            .get(extra.to_str().unwrap())
+            .is_none()
+    );
+    assert!(first.join(skill).exists());
+}
+
 /// The binary alone installs the plugin's skill and hooks for every provider found, a rerun
 /// changes nothing, and edits and unrelated settings survive a rerun.
 #[test]
@@ -188,7 +247,7 @@ fn init_scaffolds_each_provider_and_preserves_edits() {
     assert_eq!(second["changed"], json!(false));
     assert!(statuses(&second).iter().all(|status| status == "unchanged"));
 
-    let edited = home.join(".claude/skills/formation/references/run.md");
+    let edited = home.join(".claude/skills/formation/references/seat.md");
     std::fs::write(&edited, "my notes\n").unwrap();
     let mut codex: Value =
         serde_json::from_slice(&std::fs::read(home.join(".codex/hooks.json")).unwrap()).unwrap();
@@ -206,9 +265,201 @@ fn init_scaffolds_each_provider_and_preserves_edits() {
     assert_eq!(preserved.len(), 2, "{third}");
     assert_eq!(
         preserved[0]["path"],
-        "<home>/.claude/skills/formation/references/run.md"
+        "<home>/.claude/skills/formation/references/seat.md"
     );
     assert_eq!(preserved[1]["path"], "<home>/.codex/hooks.json");
+}
+
+/// Installed Claude Code and Codex hooks treat a missing Formation binary as a silent success.
+#[test]
+fn init_installs_silent_hooks_when_formation_is_missing() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    init(&root, &["--provider", "claude", "--provider", "codex"]);
+
+    let home = root.home();
+    let claude: Value =
+        serde_json::from_slice(&std::fs::read(home.join(".claude/settings.json")).unwrap())
+            .unwrap();
+    let codex: Value =
+        serde_json::from_slice(&std::fs::read(home.join(".codex/hooks.json")).unwrap()).unwrap();
+    let empty_path = root.path().join("empty-bin");
+    make_dir(&empty_path, 0o700);
+
+    for (provider, hooks) in [("Claude Code", &claude), ("Codex", &codex)] {
+        for event in ["UserPromptSubmit", "Stop"] {
+            let command = hooks["hooks"][event][0]["hooks"][0]["command"]
+                .as_str()
+                .unwrap();
+            let output = SpawnedChild::spawn(
+                std::process::Command::new("/bin/sh")
+                    .current_dir(root.path())
+                    .env("PATH", &empty_path)
+                    .args(["-c", command]),
+            )
+            .wait_within(Duration::from_secs(10));
+            assert!(output.status.success(), "{provider} {event}: {output:?}");
+            assert!(
+                output.stdout.is_empty(),
+                "{provider} {event} should be a silent success: {output:?}"
+            );
+            assert!(output.stderr.is_empty(), "{provider} {event}: {output:?}");
+        }
+    }
+}
+
+/// The receipt's digest of a file `init` wrote: 64-bit FNV-1a, as setup design §3 records it.
+fn receipt_digest(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("fnv1a64:{hash:016x}")
+}
+
+fn mode(path: &Path) -> u32 {
+    std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(path).unwrap().permissions()) & 0o777
+}
+
+fn read_json(path: &Path) -> Value {
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+/// Refreshing an earlier release's hooks replaces Formation's groups in place. After two
+/// refreshes each event runs exactly one contract-neutral `formation hook` (one start, one
+/// registration), the user's own group and every file mode stay as they were, and the
+/// Formation home records no session, room or database.
+#[test]
+fn init_refreshes_an_earlier_hook_template_twice_without_duplicates_or_mode_changes() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home();
+    for dir in [".claude", ".codex", ".gemini"] {
+        make_dir(&home.join(dir), 0o755);
+    }
+    let settings = home.join(".claude/settings.json");
+    std::fs::write(
+        &settings,
+        r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}]}]}}"#,
+    )
+    .unwrap();
+    set_mode(&settings, 0o644);
+    init(&root, &[]);
+
+    // Stand in for an earlier release: other Stop groups and Antigravity handlers, recorded in
+    // the receipt as Formation's own.
+    let codex = home.join(".codex/hooks.json");
+    let antigravity = home.join(".gemini/config/plugins/formation/hooks.json");
+    let receipt_path = home.join(".formation/init.json");
+    let mut receipt = read_json(&receipt_path);
+    for (provider, path) in [("claude", &settings), ("codex", &codex)] {
+        let older = json!({"hooks": [{
+            "type": "command",
+            "command": format!(
+                "command -v formation >/dev/null 2>&1 || exit 0; \
+                 exec formation hook --provider {provider} --event stop --hold 1800"
+            ),
+            "timeout": 1900,
+        }]});
+        let mut document = read_json(path);
+        let stop = document["hooks"]["Stop"].as_array_mut().unwrap();
+        let ours = stop
+            .iter()
+            .position(|group| group != &json!({"hooks": [{"type": "command", "command": "mine"}]}))
+            .unwrap();
+        stop[ours] = older.clone();
+        std::fs::write(path, document.to_string()).unwrap();
+        receipt["providers"][provider]["hooks"][path.to_str().unwrap()]["Stop"] = json!([older]);
+    }
+    let shipped_antigravity = std::fs::read(Path::new(PLUGIN).join("hooks.json")).unwrap();
+    let older_antigravity = String::from_utf8(shipped_antigravity.clone())
+        .unwrap()
+        .replace("\"timeout\": 60", "\"timeout\": 30");
+    assert_ne!(older_antigravity.as_bytes(), shipped_antigravity.as_slice());
+    std::fs::write(&antigravity, &older_antigravity).unwrap();
+    receipt["providers"]["antigravity"]["files"][antigravity.to_str().unwrap()] =
+        json!(receipt_digest(older_antigravity.as_bytes()));
+    std::fs::write(&receipt_path, receipt.to_string()).unwrap();
+    let modes: Vec<u32> = [&settings, &codex, &antigravity, &receipt_path]
+        .iter()
+        .map(|path| mode(path))
+        .collect();
+
+    let first = init(&root, &[]);
+    assert_eq!(first["changed"], json!(true));
+    for (name, path) in [
+        ("claude", &settings),
+        ("codex", &codex),
+        ("antigravity", &antigravity),
+    ] {
+        let item = provider(&first, name)["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| {
+                item["path"]
+                    == path
+                        .to_str()
+                        .unwrap()
+                        .replace(home.to_str().unwrap(), "<home>")
+            })
+            .unwrap();
+        assert_eq!(item["status"], "updated", "{first}");
+    }
+    let refreshed: Vec<Vec<u8>> = [&settings, &codex, &antigravity, &receipt_path]
+        .iter()
+        .map(|path| std::fs::read(path).unwrap())
+        .collect();
+
+    let second = init(&root, &[]);
+    assert_eq!(second["changed"], json!(false));
+    assert!(
+        statuses(&second).iter().all(|status| status == "unchanged"),
+        "{second}"
+    );
+    for (path, bytes) in [&settings, &codex, &antigravity, &receipt_path]
+        .iter()
+        .zip(&refreshed)
+    {
+        assert_eq!(&std::fs::read(path).unwrap(), bytes);
+    }
+    assert_eq!(
+        [&settings, &codex, &antigravity, &receipt_path]
+            .iter()
+            .map(|path| mode(path))
+            .collect::<Vec<_>>(),
+        modes
+    );
+
+    for (path, template) in [
+        (&settings, "hooks/claude.json"),
+        (&codex, "hooks/codex.json"),
+    ] {
+        let document = read_json(path);
+        let shipped = read_json(&Path::new(PLUGIN).join(template));
+        for (event, groups) in shipped["hooks"].as_object().unwrap() {
+            let ours: Vec<&Value> = document["hooks"][event]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|group| group.to_string().contains("formation hook"))
+                .collect();
+            assert_eq!(ours, [&groups[0]], "{path:?} {event}");
+        }
+        let text = document.to_string();
+        assert_eq!(text.matches("formation hook").count(), 2, "{text}");
+        assert!(!text.contains("--group"), "{text}");
+    }
+    assert_eq!(
+        read_json(&settings)["hooks"]["Stop"][0],
+        json!({"hooks": [{"type": "command", "command": "mine"}]})
+    );
+    assert_eq!(std::fs::read(&antigravity).unwrap(), shipped_antigravity);
+
+    let formation = home.join(".formation");
+    assert!(!formation.join("formation.sqlite3").exists());
+    for dir in ["rooms", "sessions"] {
+        assert!(!formation.join(dir).exists(), "{dir}");
+    }
 }
 
 /// A provider whose Formation plugin is installed is left to the plugin.
@@ -491,6 +742,67 @@ fn init_fails_naming_both_refused_targets_of_one_provider() {
     assert_eq!(files(&skill_dir), vec![PathBuf::from("SKILL.md")]);
     assert_eq!(std::fs::read_to_string(&hooks).unwrap(), "{}");
     assert_eq!(std::fs::read_to_string(&skill).unwrap(), "skill\n");
+}
+
+/// Only an entry that is wholly a plugin ID is named with a removal command. Any other entry
+/// skips its provider with a message that points at the file, in JSON and in text.
+#[test]
+fn init_suggests_a_removal_command_only_for_a_valid_plugin_id() {
+    for (marketplace, valid) in [
+        ("Local_1.x-y", true),
+        ("", false),
+        ("two words", false),
+        ("local;true", false),
+        ("local$x", false),
+        ("local`x`", false),
+        ("local\u{202e}", false),
+        ("lokál", false),
+    ] {
+        let root = TempRoot::new("FORMATION").unwrap();
+        let id = format!("formation@{marketplace}");
+        let claude = root.home().join("claude\u{202e}config");
+        make_dir(&claude, 0o755);
+        make_dir(&claude.join("plugins"), 0o755);
+        let registry = claude.join("plugins/installed_plugins.json");
+        let contents = serde_json::json!({"version": 2, "plugins": {(id.as_str()): []}});
+        std::fs::write(&registry, contents.to_string()).unwrap();
+        set_mode(&registry, 0o664);
+        let codex = root.home().join(".codex");
+        make_dir(&codex, 0o755);
+        let config = codex.join("config.toml");
+        std::fs::write(&config, format!("[plugins.\"{id}\"]\nenabled = true\n")).unwrap();
+        set_mode(&config, 0o664);
+
+        let run = |format: &str| {
+            let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+            command
+                .arg("init")
+                .env("CLAUDE_CONFIG_DIR", &claude)
+                .env("FORMATION_FORMAT", format);
+            let output = SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(10));
+            assert!(output.status.success(), "{id:?}: {output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let report: Value = serde_json::from_str(&run("json")).unwrap();
+        let text = run("human");
+        assert!(!text.contains('\u{202e}'), "{id:?}: {text}");
+        for (name, remove, file) in [
+            ("claude", "claude plugin uninstall", &registry),
+            ("codex", "codex plugin remove", &config),
+        ] {
+            let entry = provider(&report, name);
+            assert_eq!(entry["status"], "skipped", "{id:?}: {report}");
+            let reason = entry["reason"].as_str().unwrap();
+            let command = format!("`{remove} {id}`");
+            assert_eq!(reason.contains(&command), valid, "{id:?}: {reason}");
+            assert_eq!(text.contains(&command), valid, "{id:?}: {text}");
+            if !valid {
+                assert!(!reason.contains('`'), "{id:?}: {reason}");
+                assert!(!reason.contains(&id) || marketplace.is_empty(), "{reason}");
+                assert!(reason.contains(file.to_str().unwrap()), "{id:?}: {reason}");
+            }
+        }
+    }
 }
 
 /// A plugin-managed provider cannot mask a refusal or cause home creation.

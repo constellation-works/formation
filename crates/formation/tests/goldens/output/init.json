@@ -6,11 +6,7 @@
       "status": "unchanged"
     },
     {
-      "path": "<home>/.formation/rooms",
-      "status": "unchanged"
-    },
-    {
-      "path": "<home>/.formation/sessions",
+      "path": "<home>/.formation/duty.toml",
       "status": "created"
     },
     {
@@ -32,14 +28,6 @@
           "status": "created"
         },
         {
-          "path": "<home>/.claude/skills/formation/assets/seat-card.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.claude/skills/formation/assets/units.yaml",
-          "status": "created"
-        },
-        {
           "path": "<home>/.claude/skills/formation/evals/cases.md",
           "status": "created"
         },
@@ -48,7 +36,15 @@
           "status": "created"
         },
         {
+          "path": "<home>/.claude/skills/formation/references/captain.md",
+          "status": "created"
+        },
+        {
           "path": "<home>/.claude/skills/formation/references/close-out.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.claude/skills/formation/references/colonel.md",
           "status": "created"
         },
         {
@@ -56,15 +52,19 @@
           "status": "created"
         },
         {
+          "path": "<home>/.claude/skills/formation/references/lieutenant.md",
+          "status": "created"
+        },
+        {
           "path": "<home>/.claude/skills/formation/references/mail.md",
           "status": "created"
         },
         {
-          "path": "<home>/.claude/skills/formation/references/proactive.md",
+          "path": "<home>/.claude/skills/formation/references/major.md",
           "status": "created"
         },
         {
-          "path": "<home>/.claude/skills/formation/references/procedures.md",
+          "path": "<home>/.claude/skills/formation/references/proactive.md",
           "status": "created"
         },
         {
@@ -84,43 +84,11 @@
           "status": "created"
         },
         {
-          "path": "<home>/.claude/skills/formation/references/role-advisor.md",
+          "path": "<home>/.claude/skills/formation/references/seat.md",
           "status": "created"
         },
         {
-          "path": "<home>/.claude/skills/formation/references/role-aide.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.claude/skills/formation/references/role-captain.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.claude/skills/formation/references/role-chief.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.claude/skills/formation/references/role-lieutenant.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.claude/skills/formation/references/role-sentry.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.claude/skills/formation/references/role-sergeant.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.claude/skills/formation/references/role-specialist.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.claude/skills/formation/references/roster.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.claude/skills/formation/references/run.md",
+          "path": "<home>/.claude/skills/formation/references/sergeant.md",
           "status": "created"
         },
         {
@@ -128,7 +96,7 @@
           "status": "created"
         },
         {
-          "path": "<home>/.claude/skills/formation/references/units.md",
+          "path": "<home>/.claude/skills/formation/references/watches.md",
           "status": "created"
         },
         {
@@ -163,14 +131,6 @@
           "status": "created"
         },
         {
-          "path": "<home>/.agents/skills/formation/assets/seat-card.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.agents/skills/formation/assets/units.yaml",
-          "status": "created"
-        },
-        {
           "path": "<home>/.agents/skills/formation/evals/cases.md",
           "status": "created"
         },
@@ -179,7 +139,15 @@
           "status": "created"
         },
         {
+          "path": "<home>/.agents/skills/formation/references/captain.md",
+          "status": "created"
+        },
+        {
           "path": "<home>/.agents/skills/formation/references/close-out.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.agents/skills/formation/references/colonel.md",
           "status": "created"
         },
         {
@@ -187,15 +155,19 @@
           "status": "created"
         },
         {
+          "path": "<home>/.agents/skills/formation/references/lieutenant.md",
+          "status": "created"
+        },
+        {
           "path": "<home>/.agents/skills/formation/references/mail.md",
           "status": "created"
         },
         {
-          "path": "<home>/.agents/skills/formation/references/proactive.md",
+          "path": "<home>/.agents/skills/formation/references/major.md",
           "status": "created"
         },
         {
-          "path": "<home>/.agents/skills/formation/references/procedures.md",
+          "path": "<home>/.agents/skills/formation/references/proactive.md",
           "status": "created"
         },
         {
@@ -215,43 +187,11 @@
           "status": "created"
         },
         {
-          "path": "<home>/.agents/skills/formation/references/role-advisor.md",
+          "path": "<home>/.agents/skills/formation/references/seat.md",
           "status": "created"
         },
         {
-          "path": "<home>/.agents/skills/formation/references/role-aide.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.agents/skills/formation/references/role-captain.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.agents/skills/formation/references/role-chief.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.agents/skills/formation/references/role-lieutenant.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.agents/skills/formation/references/role-sentry.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.agents/skills/formation/references/role-sergeant.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.agents/skills/formation/references/role-specialist.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.agents/skills/formation/references/roster.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.agents/skills/formation/references/run.md",
+          "path": "<home>/.agents/skills/formation/references/sergeant.md",
           "status": "created"
         },
         {
@@ -259,7 +199,7 @@
           "status": "created"
         },
         {
-          "path": "<home>/.agents/skills/formation/references/units.md",
+          "path": "<home>/.agents/skills/formation/references/watches.md",
           "status": "created"
         },
         {
@@ -294,14 +234,6 @@
           "status": "created"
         },
         {
-          "path": "<home>/.gemini/config/plugins/formation/skills/formation/assets/seat-card.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.gemini/config/plugins/formation/skills/formation/assets/units.yaml",
-          "status": "created"
-        },
-        {
           "path": "<home>/.gemini/config/plugins/formation/skills/formation/evals/cases.md",
           "status": "created"
         },
@@ -310,7 +242,15 @@
           "status": "created"
         },
         {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/captain.md",
+          "status": "created"
+        },
+        {
           "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/close-out.md",
+          "status": "created"
+        },
+        {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/colonel.md",
           "status": "created"
         },
         {
@@ -318,15 +258,19 @@
           "status": "created"
         },
         {
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/lieutenant.md",
+          "status": "created"
+        },
+        {
           "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/mail.md",
           "status": "created"
         },
         {
-          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/proactive.md",
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/major.md",
           "status": "created"
         },
         {
-          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/procedures.md",
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/proactive.md",
           "status": "created"
         },
         {
@@ -346,43 +290,11 @@
           "status": "created"
         },
         {
-          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/role-advisor.md",
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/seat.md",
           "status": "created"
         },
         {
-          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/role-aide.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/role-captain.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/role-chief.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/role-lieutenant.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/role-sentry.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/role-sergeant.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/role-specialist.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/roster.md",
-          "status": "created"
-        },
-        {
-          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/run.md",
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/sergeant.md",
           "status": "created"
         },
         {
@@ -390,7 +302,7 @@
           "status": "created"
         },
         {
-          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/units.md",
+          "path": "<home>/.gemini/config/plugins/formation/skills/formation/references/watches.md",
           "status": "created"
         },
         {

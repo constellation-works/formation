@@ -1,0 +1,14 @@
+Validate a platoon plan on stdin offline; grants no routes
+
+Usage: formation group check [OPTIONS]
+
+Options:
+      --json               Print the result as JSON
+      --group <NAME|PATH>  Not accepted by this command
+  -h, --help               Print help
+
+Reads one JSON platoon plan on stdin (maximum 256 KiB) and expands its seats without opening the
+Formation home. A valid plan grants no routes or authority.
+
+Example:
+  formation group check --json < examples/plan.json

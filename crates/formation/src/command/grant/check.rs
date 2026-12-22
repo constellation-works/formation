@@ -10,10 +10,10 @@ use crate::output;
 /// Check whether a seat may settle an authority class in a workspace.
 #[derive(Args)]
 #[command(after_help = "\
-Exits 0 with the covering entry as JSON when authorized, or exits 1 with a refusal on stderr.
+Exits 0 with the covering entry when authorized, or exits 1 with a refusal on stderr.
 
 Examples:
-  formation grant check --seat chief --class direction
+  formation grant check --seat 0-colonel --class direction
   formation grant check --seat site-captain --class land --workspace site")]
 pub(super) struct Check {
     /// Seat name in the applied roster.
@@ -22,9 +22,12 @@ pub(super) struct Check {
     /// Authority class from the catalog.
     #[arg(long, required = true, value_name = "CLASS")]
     class: String,
-    /// Workspace to check (default: the seat's workspace, or `all`).
+    /// Workspace to check [default: the seat's, or `all`].
     #[arg(long, value_name = "WORKSPACE|all")]
     workspace: Option<String>,
+    /// Print JSON, whatever $FORMATION_FORMAT says.
+    #[arg(long)]
+    pub(super) json: bool,
 }
 
 pub(super) fn run(env: &Env, args: Check) -> ExitCode {
@@ -33,9 +36,9 @@ pub(super) fn run(env: &Env, args: Check) -> ExitCode {
         class: args.class,
         workspace: args.workspace,
     };
-    let mode = output::resolve_mode(false);
+    let mode = output::resolve_mode(args.json);
     grant::exec(env, cmd, |result| match result {
-        Ok(out) => output::grant_write(&out),
+        Ok(out) => output::grant_write(&out, mode),
         Err(error) => output::grant_refusal(&error, mode),
     })
 }

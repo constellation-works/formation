@@ -1,14 +1,15 @@
-Inspect a shift roster
+Manage individual seats and their live briefs within a group
 
-Usage: formation roster <COMMAND>
+Usage: formation roster [OPTIONS] <COMMAND>
 
 Commands:
-  check  Validate one version 1, 2 or 3 JSON roster on stdin (maximum 256 KiB)
-  show   Show a room's roster and seat presence
-  apply  Apply a version 2 or 3 JSON roster to an existing room
-  list   List rooms in the Formation home, newest first
-  close  Record the room's close as its opening chief, from its session, or the admiral at a terminal
-  help   Print this message or the help of the given subcommand(s)
+  add     Add one individual seat with a stable seat ID to a group
+  list    List individual seats across groups or within one group
+  show    Show one seat and its single live brief by exact seat ID
+  update  Partially update one active seat's assignment metadata or brief
+  retire  Permanently retire one active seat in a group
+  help    Print this message or the help of the given subcommand(s)
 
 Options:
-  -h, --help  Print help
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
+  -h, --help               Print help

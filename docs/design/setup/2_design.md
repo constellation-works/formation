@@ -2,7 +2,7 @@
 title: Formation — Setup design
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-15
+updated_date: 2026-12-21
 last_validated: 2026-12-13
 status: Draft
 feature: setup
@@ -42,14 +42,14 @@ Without `--provider`, `init` installs for each provider whose directory exists (
 | Codex | `~/.agents/skills/formation/` | groups merged into `$CODEX_HOME/hooks.json` |
 | Antigravity | `~/.gemini/config/plugins/formation/skills/formation/` | `hooks.json` and `plugin.json` written whole, the layout `agy plugin install` leaves |
 
-Scripts under `scripts/` are written `0755`, other skill files `0644`, a new hook configuration `0600`; a rewritten file keeps its mode. New directories are `0700`.
+Scripts under `scripts/` are written `0755`, other skill files and Antigravity's `hooks.json` and `plugin.json` `0644`, a new merged hook configuration `0600`. A rewritten merged hook configuration (Claude's `settings.json`, Codex's `hooks.json`) keeps its existing mode; an unedited receipt-owned whole file — a skill file or Antigravity's `hooks.json`/`plugin.json` — is rewritten at the mode above when its bytes change; and an unchanged receipt-owned script is rewritten to `0755` and reported `updated` whenever its existing mode differs from `0755`, including when all execute bits are already present. New directories are `0700`.
 
 ## 3. Ownership
 
 `init` takes `init.lock` in the Formation home, reads `init.json`, and for each file:
 
 - missing: written, `created`;
-- identical to the payload: `unchanged`; if the file is already owned and is a script missing its execute bits, it is re-moded and reported `updated`. A matching unowned file, including a script missing its execute bits, is left untouched and is not recorded in `init.json`;
+- identical to the payload: `unchanged`; if the file is receipt-owned, its bytes match, and it is a script whose existing mode differs from `0755`, it is rewritten to `0755` and reported `updated`, including when all execute bits are already present. A matching unowned file, including a script at any other mode, is left untouched and is not recorded in `init.json`;
 - matching the receipt digest: rewritten, `updated`;
 - anything else, a link or a non-file: `preserved`, with the reason.
 
@@ -57,7 +57,9 @@ A file in the receipt that the payload no longer ships is removed when unedited 
 
 Hook documents are merged as JSON. Per event, Formation's previous groups are replaced in place by the payload's; groups already present are left in place, and matching groups not already recorded in `init.json` remain unowned. If the user removed or changed a previous group, the event is preserved and the file reported `preserved` with the events named. Every other key, event and group is kept. No trust state is written: Codex asks for review and trust of new or changed hooks, and the report's `next` steps say so.
 
-The Formation home gets `rooms/` and `sessions/` when missing. Existing rooms and seats are not read or changed.
+A refresh from an earlier release's recorded groups therefore leaves one Formation group per event, so each event starts one `formation hook` process, and a rewritten merged hook file keeps its existing mode (§2) — a changed receipt-owned whole file instead takes its payload mode, and an unchanged receipt-owned script whose mode differs from `0755` is rewritten to `0755` and reported `updated` (§2); a second run reports everything `unchanged`. Every shipped hook command is `formation hook --provider <client> --event <event>` with no `--group`: the hook reads the session ID from the client's input and finds the session's own binding ([decision](4_decisions.md#hooks-name-no-cli-contract)). `init` records only files and hook groups; it never binds a session or seat, and it installs no provider in place of one it skipped.
+
+`init` creates the Formation home when it is missing. Existing groups and seats are not read or changed. Under `init.lock`, `init` also creates the example `duty.toml` from the binary (the shipped `examples/duty.toml`) only when nothing exists at that path, with a no-replace publish, and reports it `created`. An existing file, edited, invalid, a link or anything else, is never replaced or recorded in `init.json`: it is reported `unchanged` when it equals the example and `preserved` otherwise. `formation update` converges through `init`, so it follows the same rule.
 
 ## 4. Coexisting with the plugins
 
@@ -67,7 +69,7 @@ The Formation home gets `rooms/` and `sessions/` when missing. Existing rooms an
 - Codex when `config.toml` has a `[plugins."formation@…"]` table;
 - Antigravity when `~/.gemini/config/plugins/formation` exists and the receipt has no Antigravity entry (an `agy plugin install` copy).
 
-The skip names the uninstall command that hands the provider to `init`. `init` never writes the Claude and Codex registries, so `peek` reads them whatever their mode: a group- or other-writable one is read rather than refused. `peek` keeps the 4 MiB cap, so a larger regular file is refused. A link or non-regular entry is not read, and a registry that lists no `formation@…` plugin, or whose Claude JSON does not parse, leaves its provider installable.
+The skip names the uninstall command that hands the provider to `init` only when the registry's plugin ID is `formation@` followed by a marketplace of one or more ASCII letters, digits, `.`, `_` or `-`. For any other entry the skip names the registry file and asks for that entry to be corrected or removed, and prints no uninstall command. Antigravity's skip always names `agy plugin uninstall formation`. `init` never writes the Claude and Codex registries, so `peek` reads them whatever their mode: a group- or other-writable one is read rather than refused. `peek` keeps the 4 MiB cap, so a larger regular file is refused. A link or non-regular entry is not read, and a registry that lists no `formation@…` plugin, or whose Claude JSON does not parse, leaves its provider installable.
 
 The Antigravity plugin directory is read only as an existence marker: any entry at that path, a link included, skips Antigravity while the receipt has no Antigravity entry. Once `init` owns Antigravity, the same directory is the skill and hook write destination (§2), and a group- or other-writable one is refused.
 

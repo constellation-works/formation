@@ -51,20 +51,24 @@ pub(crate) fn checked(out: &check::Outcome) -> ExitCode {
             "No items: the command printed nothing."
         );
     }
-    write(&json!({
+    let mut value = json!({
         "items": out
             .items
             .iter()
             .map(|item| json!({"fingerprint": item.fingerprint, "text": item.text}))
             .collect::<Vec<_>>(),
-    }))
+    });
+    if let Some(warning) = &out.warning {
+        value["warning"] = json!(warning);
+    }
+    write(&value)
 }
 
 pub(crate) fn write(value: &Value) -> ExitCode {
     super::common::json::write_json(value)
 }
 
-/// Render a watch set result: a mutation's JSON line, the room list, or the JSON error.
+/// Render a watch set result: a mutation's JSON line, the room list, or a refusal.
 pub(crate) fn set_result(
     result: Result<SetOutcome, formation_core::Error>,
     format: SetListFormat,
@@ -72,7 +76,10 @@ pub(crate) fn set_result(
     match result {
         Ok(SetOutcome::Listed { reader, watches }) => list(&reader, &watches, format),
         Ok(out) => write(&set_payload(&out)),
-        Err(error) => super::common::error::error(&error),
+        Err(error) => super::mail::failure(
+            &error,
+            super::common::mode::resolve(matches!(format, SetListFormat::Json)),
+        ),
     }
 }
 
@@ -148,7 +155,7 @@ fn participant_payload(participant: &Participant) -> Value {
 
 fn list(reader: &Reader, watches: &[Entry], format: SetListFormat) -> ExitCode {
     if watches.is_empty() {
-        let _ = writeln!(io::stderr().lock(), "No watches in this room.");
+        let _ = writeln!(io::stderr().lock(), "No watches in this group.");
     }
     if matches!(format, SetListFormat::Json) {
         return super::common::json::write_json(&list_payload(reader, watches));

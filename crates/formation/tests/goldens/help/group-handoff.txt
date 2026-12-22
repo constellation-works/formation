@@ -1,0 +1,26 @@
+Read or file a platoon report or colonel summary
+
+Usage: formation group handoff [OPTIONS] [GROUP]
+
+Arguments:
+  [GROUP]  Group ID
+
+Options:
+      --unit <UNIT>                Select a platoon report
+      --write                      File the report from standard input
+      --revision <N>               Expected latest draft revision (zero to create)
+      --evidence <GROUP/ARTIFACT>  Saved evidence the report needs, repeatable
+      --evidence-file <PATH>       Local evidence file to attach, repeatable
+      --accept <GAP>               Accept one exact close gap from your joined seat
+      --group-revision <N>         Suspended group revision covered by acceptance
+      --review <UNIT=REVISION>     Platoon revision you reviewed, repeatable
+      --markdown                   Export a portable Markdown document
+      --json                       Print the result as JSON
+      --group <NAME|PATH>          Group, as an alternative to GROUP [no default]
+  -h, --help                       Print help
+
+Read the current report or closed archive. With --unit, select a platoon. The assigned
+lieutenant files that report and the colonel files the group summary from bounded UTF-8
+standard input. Use revision zero for a new report and supply UNIT=REVISION for each
+reviewed platoon when filing the summary. With --accept, the joined successor records
+acceptance of an exact gap at the suspended group revision.

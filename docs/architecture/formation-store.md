@@ -4,7 +4,7 @@ summary: Persistence contracts, SQLite driver and transactional repositories in 
 reader: a contributor adding a record type, SQLite migration, repository query or filesystem adapter
 question: what does formation-store own, how are records and storage separated, and how do callers reach stored state?
 created_date: 2026-12-08
-updated_date: 2026-12-14
+updated_date: 2026-12-21
 ---
 
 # formation-store
@@ -13,11 +13,22 @@ updated_date: 2026-12-14
 
 ## What it owns
 
-`formation-store` owns Formation record contracts and transactional storage and may import `cw-base`, `cw-fs`, `cw-sqlite`, `time`, `serde`, `serde_json` and `thiserror`.
+`formation-store` owns Formation record contracts and transactional storage and may import `cw-base`, `cw-fs`, `cw-sqlite`, `time`, `serde`, `serde_json`, `sha2` and `thiserror`.
 
-It persists private local **rooms** (SQLite-backed mailboxes and rosters), **session pointers** (files mapping a provider session id to its room), private per-**seat** (per-participant) folders and provider skill or hook scaffolds. Every storage handle stays behind `Store`, `Snapshot` and `Tx`.
+It persists one versioned per-home database (`formation.sqlite3` via `HomeStore`, `HomeSnapshot`, `HomeTx`, single-group scoped `GroupSnapshot` and `GroupTx`, and explicit cross-group `HomeTransferRead` / `HomeTransferMut`), immutable private verification artifacts under `groups/<id>/artifacts/` with manifest-backed home backup and restore, private local **rooms** of older releases (SQLite-backed mailboxes and rosters), private per-**seat** (per-participant) folders and provider skill or hook scaffolds. Every storage handle stays behind `HomeStore`, `HomeSnapshot`, `HomeTx`, `GroupSnapshot`, `GroupTx`, `Store`, `Snapshot` and `Tx`.
 
-See the [Formation overview](../design/0-formation/1_overview.md), [shift-messaging](../design/shift-messaging/2_design.md), [mail-log](../design/mail-log/2_design.md), [seat-folder](../design/seat-folder/2_design.md), [seat-card](../design/seat-card/2_design.md), [seat-procedures](../design/seat-procedures/2_design.md) and [setup](../design/setup/2_design.md) designs for intent.
+See the [Formation overview](../design/platoon-command/1_overview.md), [platoon-command](../design/platoon-command/2_design.md), [shift-messaging](../design/shift-messaging/2_design.md), [mail-log](../design/mail-log/2_design.md), [seat-folder](../design/_archived/seat-folder/2_design.md), [seat-card](../design/_archived/seat-card/2_design.md), [seat-procedures](../design/_archived/seat-procedures/2_design.md) (removed) and [setup](../design/setup/2_design.md) designs for intent.
+
+`Store::read_compat` is how the CLI reads a room. It refuses a room that holds a group record, which only unreleased builds wrote.
+Closed legacy groups are read in place and never written. `HomeStore::restore_home` restores the
+home database together with its artifact files, each checked against the backup manifest, into an
+empty private directory. A home backup does not cover the legacy rooms.
+
+Handoff storage appends one revision per platoon report or colonel summary. Each revision binds
+the author to an active seat generation and records the staffing revision, pinned duty digest
+and source-group artifact IDs. A group close freezes the latest drafts, roster, deployed units
+and historical occupants before releasing that group's bindings. Existing homes without a
+handoff document return no archive.
 
 ## Main modules
 
@@ -26,8 +37,8 @@ See the [Formation overview](../design/0-formation/1_overview.md), [shift-messag
 | `contract/` | Owns Formation record shapes and may import only `std`, `serde`, `serde_json` and `time`. |
 | `driver/` | Owns persistence mechanism setup and may import `contract`, `error`, `cw-base`, `cw-fs` and `cw-sqlite`. |
 | `error.rs` | Owns typed storage failures translated at the store boundary and may import `cw-base`, `cw-fs`, `cw-sqlite`, `thiserror` and `serde_json`. |
-| `repository/` | Owns record repositories over read and write transactions and may import `contract`, `driver`, `error`, `cw-base`, `cw-fs`, `cw-sqlite`, `serde`, `serde_json` and `time`. |
-| `store.rs` | Owns the room facade over snapshots, transactions and session pointers and may import `contract`, `driver`, `error`, `repository`, `cw-base`, `cw-fs` and `cw-sqlite`. |
+| `repository/` | Owns record repositories over read and write transactions and may import `contract`, `driver`, `error`, `cw-base`, `cw-fs`, `cw-sqlite`, `serde`, `serde_json`, `sha2` and `time`. |
+| `store.rs` | Owns the room facade over snapshots and transactions and may import `contract`, `driver`, `error`, `repository`, `cw-base`, `cw-fs` and `cw-sqlite`. |
 
 ```
 contract/
@@ -41,23 +52,23 @@ store.rs
 
 | Unit | Contents |
 | --- | --- |
-| `contract/` | Pure record shapes (`audit`, `card`, `grant`, `message`, `procedure`, `request`, `roster`, `rule`, `watch`), `HookProvider`, `ADMIRAL` and identifier validators (`SessionId`, `identifier`, `bounded_identifier`, `session_id`). `contract/roster.rs` holds the one primary-plus-list workspace traversal that the owned and borrowed roster views share |
-| `driver/` | SQLite opening (`driver/sqlite/mod.rs`) with a 5-second write lock wait, schema version checks and ordered migrations under `driver/sqlite/schema/` |
-| `error.rs` | `Failure` enum mapping file, SQLite, missing-room, seat-folder, session-file, JSON-encoding, procedure-state, request-timestamp and scaffold errors to `cw_base::Error` |
-| `repository/` | Per-record SQLite readers and writers behind `Snapshot` and `Tx`, session pointer locking, private `seat_dir` setup and `scaffold` file operations. `RosterSeat::assigned_workspace_names` borrows the primary-first workspace list that the owned `assigned_workspaces` deduplicates |
-| `store.rs` | The `Store` facade for opening, creating and discovering rooms, locking session pointers, ensuring seat folders and running `read`, `read_strict` and `write` closures |
+| `contract/` | Pure record shapes (`artifact`, `audit`, `card`, `duty`, `grant`, `group`, `handoff`, `home`, `message`, `redaction`, `request`, `roster`, `rule`, `watch`), `HookProvider`, `ADMIRAL`, home store constants and coordination/transfer/artifact/WAL-maintenance records (`HOME_DB_FILENAME`, `HOME_FORMAT_VERSION`, `HomeStoreInfo`, `HomeWalFileBytes`, `WalCheckpointMode`, `WalCheckpointFrames`, `WalMaintenanceOutcome`, `WalMaintenanceReport`, `CloseGroupMaintenance`, `CloseGroupOutcome`, `OpeningAttemptRecord`, `GroupSeatState`, `SeatBindResult`, `SeatHistoryEvent`, `SeatHistoryEntry`, `TransferKind`, `TransferAuthorization`, `TransferSession`, `SessionTransferOutcome`, `TransferRequest`, `TransferRecord`, `ArtifactRecord`, `ArtifactRef`, `ArtifactAttribution`, `ArtifactVisibility`, `ArtifactAccess`, `ArtifactVerification`, `HomeBackupManifest`, `HomeRestoreReport`) and identifier validators (`ArtifactId`, `ArtifactOperationId`, `ArtifactFileName`, `GroupId`, `OpeningAttempt`, `SessionId`, `identifier`, `bounded_identifier`, `artifact_id`, `artifact_operation_id`, `artifact_file_name`, `group_id`, `opening_attempt`, `session_id`, `is_valid_sha256_hex`). `contract/roster.rs` holds the one primary-plus-list workspace traversal that the owned and borrowed roster views share |
+| `driver/` | SQLite opening (`driver/sqlite/mod.rs`) with a bounded write lock wait (5 seconds by default, configurable on `HomeStore`) for both per-room `inbox.sqlite3` and per-home `formation.sqlite3`, schema version checks, ordered migrations under `driver/sqlite/schema/`, `PRAGMA synchronous=FULL` verification and WAL checkpoint helpers (`checkpoint_passive` via `cw_sqlite::Writer::connection()` and `checkpoint_truncate` via `cw_sqlite::Writer::checkpoint_truncate()`, documenting `cw-sqlite` 0.1.0 gaps: no passive checkpoint wrapper, no frame-count return from `checkpoint_truncate`, and no public `open_existing_writer`) |
+| `error.rs` | `Failure` enum mapping file, SQLite, missing-room/home, invalid-home-path, seat-folder, JSON-encoding, procedure-state (also used for roster position overflow), request-timestamp, scaffold, home/group fencing/format/plan/revision/lifecycle, seat-generation/retirement, cross-group conflict, transfer-authorization, artifact authorization/conflict/verification and backup/restore errors to `cw_base::Error` |
+| `repository/` | Per-record SQLite readers and writers behind `Snapshot`, `Tx`, `HomeSnapshot`, `HomeTx`, `GroupSnapshot` and `GroupTx`, legacy-room closure in `repository/room.rs`, group record and history rows in `repository/group.rs`, per-home multi-group persistence, single-group scoped coordination repositories, explicit cross-group transfers and bounded WAL maintenance (`wal_file_bytes`, `maintain_wal_passive`, `reclaim_idle_wal`) in `repository/home.rs` and `repository/home/`, durable verification artifact staging, private publication, integrity verification and manifest-backed home backup/restore in `repository/artifact.rs`, private `seat_dir` setup and `scaffold` file operations (including `lstat`-only `file_len`, bridging the `cw-fs` 0.1.0 gap where `inspect_file` returns no byte length). `RosterSeat::assigned_workspace_names` borrows the primary-first workspace list that the owned `assigned_workspaces` deduplicates |
+| `store.rs` | The `Store` facade for rooms (`open`, `create`, `read`, `read_strict`, `read_compat`, `is_closed`, `write`, `write_closing`, `room_names`, `seat_dir`) and the `HomeStore` facade for one versioned `formation.sqlite3` per home (`open`, `create`, `restore_home`, `with_lock_wait`, `root`, `db_path`, `preflight`, `check`, `wal_file_bytes`, `maintain_wal_passive`, `reclaim_idle_wal`, `open_group`, `close_group`, `read`, `read_strict`, `read_compat`, `write`, `write_group`, `save_artifact`, `verify_artifact`, `verify_group_artifacts`, `read_artifact_bytes`, `artifact_path`, `backup_home`) |
 
 ### Schema migrations
 
-`driver/sqlite/schema/mod.rs` holds the single append-only migration step list, drawing named steps from ten record-family modules: `room`, `seat`, `message`, `request`, `grant`, `rule`, `card`, `watch`, `audit` and `procedure`.
+`driver/sqlite/schema/mod.rs` holds the two append-only migration step lists: `MIGRATIONS` for per-room `inbox.sqlite3` databases (drawing named steps from eleven record-family modules: `room`, `seat`, `message`, `request`, `grant`, `group`, `rule`, `card`, `watch`, `audit` and inert `procedure`, kept immutable once shipped) and `HOME_MIGRATIONS` for per-home `formation.sqlite3` databases (`home::CREATE` for `home_store`, `group_record`, `opening_attempt` and `group_history`, `home::COORDINATION` for singular-named `(group_id, ...)`-keyed coordination tables: `group_sequence`, `group_seat`, `group_hook_waiter`, `group_message`, `group_audit`, `group_roster_seat`, `group_roster_seat_workspace`, `group_roster_application`, `group_roster_route`, `group_roster_workspace`, `group_seat_card`, `group_seat_card_line`, `group_grant`, `group_house_catalog`, `group_request`, `group_house_subject`, `group_rule`, `group_watch_set`, `group_watch_handover`, `group_watch_failure`, `group_watch_participant`, `group_watch_reader`, `group_watch_notice` and `group_transfer`, `home::SESSION_ROUTING` for indexed host-session routing in `group_session_route` and immutable occupant generation history in `group_seat_history`, `artifact::CREATE` for durable verification artifact metadata in `group_artifact`, `duty::CREATE` for group-scoped phase history in `group_duty_event`, `home::STAFFING` for `group_duty_snapshot`, `group_plan` and `group_seat_start`, `home::UNIT` for `group_unit` and `group_unit_private`, `home::MODE` for `group_mode`, `home::IMPORT` for `group_import`, which no code reads or writes any more, and `handoff::CREATE` / `handoff::PREDECESSOR` for `group_handoff_draft`, `group_handoff_archive` and `group_predecessor`; the roster-unit and pickup steps alter `group_roster_seat` and `group_seat_start`).
 
-One module can create several tables. For example, `seat` creates `seats`, `hook_waiter`, the original roster tables (`roster_seat`, `roster_application`) and `roster_seat_workspace`; the append-only `card` step adds roster metadata columns plus `roster_route`, `roster_workspace`, `seat_card` and `seat_card_line`; and `procedure` creates `procedure_catalog`, `procedure_step_def`, `procedure_step`, `procedure_binding`, `seat_incarnation`, `procedure_phase_run`, `procedure_attempt` and `procedure_handoff`.
+One module can create several tables. For example, `seat` creates `seats`, `hook_waiter`, the original roster tables (`roster_seat`, `roster_application`) and `roster_seat_workspace`; the append-only `card` step adds roster metadata columns plus `roster_route`, `roster_workspace`, `seat_card` and `seat_card_line`; `group` adds `group_record` and `group_history` (advancing `user_version` so pre-change writers reject new writable group stores); and `procedure` still creates `procedure_catalog`, `procedure_step_def`, `procedure_step`, `procedure_binding`, `seat_incarnation`, `procedure_phase_run`, `procedure_attempt` and `procedure_handoff`.
 
 ### Provider scaffolding
 
 `cw-fs` enforces private permissions for Formation's own data directory, whereas provider configuration directories are shared user configuration (commonly `0755` or `0644`).
 
-`repository/scaffold.rs` is therefore the sole module exempt from the file rules in `clippy.toml`. It never follows symbolic links, refuses entries writable by group or other users, and performs locked durable binary replacement for `formation update`.
+`repository/scaffold.rs` is therefore the sole module exempt from the file rules in `clippy.toml`. It never follows symbolic links, refuses entries writable by group or other users (a plugin registry read through `peek` is the one exception), and performs locked durable binary replacement for `formation update`.
 
 ## Dependencies
 
@@ -65,7 +76,7 @@ One module can create several tables. For example, `seat` creates `seats`, `hook
 | --- | --- |
 | Workspace | None (lowest layer in [ARCHITECTURE.md](../../ARCHITECTURE.md)) |
 | Shared kit | `cw-base`, `cw-fs`, `cw-sqlite` (`cw-testkit` in dev-dependencies only) |
-| External | `time`, `thiserror`, `serde`, `serde_json` |
+| External | `time`, `thiserror`, `serde`, `serde_json`, `sha2` |
 
 ### Internal boundaries
 
@@ -82,8 +93,12 @@ One module can create several tables. For example, `seat` creates `seats`, `hook
 
 | Entry point | Location | Purpose |
 | --- | --- | --- |
-| `Store` | `store.rs` (re-exported in `lib.rs`) | `open`, `create`, `read`, `read_strict`, `write`, `room_names`, `session_room`, `lock_session` and `seat_dir` |
-| `Snapshot` | `repository/mod.rs` (re-exported in `lib.rs`) | Read-only accessors for `closure`, `first_join`, `roster`, `cards`, `grants`, `rules`, `procedures`, `requests`, `seats`, `watch`, `hook_waiter` and `messages` |
-| `Tx` | `repository/mod.rs` (re-exported in `lib.rs`) | Transactional accessors for `closure`, `close_room`, `roster`, `cards`, `grants`, `rules`, `procedures`, `requests`, `seats`, `hook_waiter`, `messages`, `watch_reader`, `audit` and `watch` |
-| `contract` and roster/session exports | `contract/mod.rs` (re-exported in `lib.rs`) | Record shapes plus `DecodeError`, `Role`, `Roster`, `decode`, `InvalidSessionId` and `SessionId` |
+| `HomeStore` | `store.rs` (re-exported in `lib.rs`) | `open`, `create`, `restore_home`, `with_lock_wait`, `root`, `db_path`, `preflight`, `check`, `wal_file_bytes`, `maintain_wal_passive`, `reclaim_idle_wal`, `open_group`, `close_group`, `read`, `read_strict`, `read_compat`, `write`, `write_group`, `save_artifact`, `verify_artifact`, `verify_group_artifacts`, `read_artifact_bytes`, `artifact_path` and `backup_home` |
+| `HomeSnapshot` | `repository/mod.rs` (re-exported in `lib.rs`) | Read-only accessors for `info`, ID-keyed `groups` (`HomeGroupRead`), single-group scoped `group` (`GroupSnapshot`), indexed `session_route`, `verify_session_route`, `session_history`, `transfers` (`HomeTransferRead`) and `artifacts` (`HomeArtifactRead`) |
+| `HomeTx` | `repository/mod.rs` (re-exported in `lib.rs`) | Transactional accessors for ID-keyed `groups` (`HomeGroupMut`), single-group scoped `group` (`GroupTx`), indexed `session_route`, `verify_session_route` and explicit cross-group `transfer` (`HomeTransferMut`) |
+| `GroupSnapshot` and `GroupTx` | `repository/mod.rs` (re-exported in `lib.rs`) | Single-group scoped read/write accessors for `seats`, `roster`, `cards`, `grants`, `rules`, `requests`, `messages`, `watch`, `watch_reader`, `hook_waiter`, `audit` duty history (`duty_history`, `append_duty`) and snapshot `artifacts` (`GroupArtifactRead`) |
+| `Store` | `store.rs` (re-exported in `lib.rs`) | `open`, `create`, `read`, `read_strict`, `read_compat`, `is_closed`, `write`, `write_closing`, `room_names` and `seat_dir` |
+| `Snapshot` | `repository/mod.rs` (re-exported in `lib.rs`) | Read-only accessors for `closure`, `first_join`, `roster`, `cards`, `grants`, `rules`, `requests`, `seats`, `watch`, `hook_waiter` and `messages` |
+| `Tx` | `repository/mod.rs` (re-exported in `lib.rs`) | Transactional accessors for `closure`, `close_room`, `roster`, `cards`, `grants`, `rules`, `requests`, `seats`, `hook_waiter`, `messages`, `watch_reader`, `audit` and `watch` |
+| `contract` and roster/group/session/artifact exports | `contract/mod.rs` (re-exported in `lib.rs`) | Record shapes plus `DecodeError`, `Role`, `Roster`, `decode`, `ArtifactFileName`, `ArtifactId`, `ArtifactOperationId`, `InvalidArtifactFileName`, `InvalidArtifactId`, `InvalidArtifactOperationId`, `GroupId`, `InvalidGroupId`, `OpeningAttempt`, `InvalidOpeningAttempt`, `InvalidSessionId` and `SessionId` |
 | `scaffold` | `repository/scaffold.rs` (re-exported in `lib.rs`) | Safe provider-directory file ops, `init` lock and durable executable replacement for `formation init` and `formation update` |

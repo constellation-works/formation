@@ -48,8 +48,7 @@ pub(crate) fn hook_error(code: &str, message: impl Display) -> ExitCode {
 
 pub(crate) fn hook_json(value: &Value) -> ExitCode {
     let mut out = std::io::stdout().lock();
-    match serde_json::to_writer(&mut out, value)
-        .map_err(std::io::Error::from)
+    match super::common::json::to_writer(&mut out, value)
         .and_then(|()| writeln!(out))
         .and_then(|()| out.flush())
     {

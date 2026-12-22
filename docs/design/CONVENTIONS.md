@@ -2,7 +2,7 @@
 title: Design Doc Conventions
 owner: claude
 created_date: 2026-11-24
-updated_date: 2026-12-15
+updated_date: 2026-12-21
 status: Accepted
 type: design
 summary: How feature design docs under docs/design are laid out, named and tracked.
@@ -47,9 +47,8 @@ files above at the top level. Add `specs/` for mechanism contracts and
 
 ### The project design
 
-[`docs/design/0-formation/`](0-formation/1_overview.md) is the design for Formation as a whole. The `0-`
-prefix sorts it first, and its entry doc carries `id: DS-00`. It follows the scaffold
-above with these differences:
+[`docs/design/platoon-command/`](platoon-command/1_overview.md) is the design for Formation as a whole.
+Its entry doc carries `id: DS-00`. It follows the scaffold above with these differences:
 
 - `3_vision.md` is required. It gives the high-level picture Formation is striving towards,
   then open questions and references. It does not say how, for whom or by what measure;

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::output;
 
-/// Add a watch to the room's set, or replace the one with the same name and recipient.
+/// Add a watch to the group's set, or replace the one with the same name and recipient.
 #[derive(Args)]
 #[command(after_help = "\
 A replaced watch keeps its remembered fingerprints. One word after `--` is shell text, as
@@ -21,7 +21,7 @@ Examples:
 pub(super) struct Add {
     /// Watch name (1 to 32 lowercase ASCII letters, digits or hyphens).
     name: String,
-    /// Joined seat to mail new items to (default: the calling seat).
+    /// Joined seat to mail new items to [default: the calling seat].
     #[arg(long, value_name = "SEAT")]
     to: Option<String>,
     /// Seconds between reads (minimum 10).
