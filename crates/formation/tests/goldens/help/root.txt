@@ -32,4 +32,4 @@ Options:
   -h, --help               Print help
   -V, --version            Print version
 
-Guide: https://github.com/constellation-works/formation/blob/main/docs/usage.md
+Guide: https://github.com/constellation-works/formation/blob/agent-main/docs/usage.md

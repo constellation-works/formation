@@ -146,7 +146,10 @@ pub(crate) const NOUNS: &[(&str, &[Group<'_>])] = &[
 #[derive(Parser)]
 #[command(
     version,
-    after_help = "Guide: https://github.com/constellation-works/formation/blob/main/docs/usage.md"
+    after_help = concat!(
+        "Guide: https://github.com/constellation-works/formation/blob/agent-main/",
+        "docs/usage.md"
+    )
 )]
 pub(crate) struct Cli {
     /// Group [default: $FORMATION_GROUP, session's, or the only active].
