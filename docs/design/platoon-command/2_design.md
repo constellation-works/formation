@@ -292,9 +292,10 @@ when no group is selected. Use `--group <id>` to list seats in one shift.
 ### Closing an unused group
 
 A group opened by mistake has nothing to hand over. The general, from a terminal without an agent
-session, closes it with `group close <group> --confirm`, active or suspended. Without `--confirm`
-the command says what it found and changes nothing. The archive records the general and the reason
-"unused". See
+session, closes it with `group close <group> --confirm`, active or suspended, on a host without a
+close fence checker. Where a fence checker is installed, the checker decides and the full close
+applies. Without `--confirm` the command says what it found and changes nothing. The archive
+records the general and the reason "unused". See
 [the decision](4_decisions.md#an-unused-group-closes-on-the-generals-word).
 
 Use is decided from the schema. Every table is read for rows of the group, on either side of a link.
