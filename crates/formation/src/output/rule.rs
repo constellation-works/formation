@@ -16,6 +16,8 @@ use super::common::text::display_line;
 use super::common::time::{short_time, today};
 use page::Page;
 
+pub(crate) use page::Filter;
+
 /// Render a house catalog input failure in the resolved output mode.
 pub(crate) fn house_input_failure(error: &dyn Display, mode: Mode) -> ExitCode {
     if mode == Mode::Human {
@@ -76,7 +78,13 @@ fn warn_renamed_holders(classes: &[String]) {
 }
 
 /// Render `formation rule list` without `--seat`.
-pub(crate) fn group_list(group: &str, rules: &[RuleView], retired: bool, mode: Mode) -> ExitCode {
+pub(crate) fn group_list(
+    group: &str,
+    rules: &[RuleView],
+    retired: bool,
+    filter: Filter<'_>,
+    mode: Mode,
+) -> ExitCode {
     if rules.is_empty() {
         let state = if retired { "retired" } else { "active" };
         let _ = writeln!(io::stderr().lock(), "No {state} rules in this group.");
@@ -88,7 +96,7 @@ pub(crate) fn group_list(group: &str, rules: &[RuleView], retired: bool, mode: M
         return ExitCode::SUCCESS;
     }
     if is_page(mode) {
-        return Page::of_group(group, rules, retired).print();
+        return Page::of_group(group, rules, retired, filter).print();
     }
     let mut out = io::stdout().lock();
     let result = rules

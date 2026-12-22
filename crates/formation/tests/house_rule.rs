@@ -1655,9 +1655,14 @@ fn house_check_and_load_read_version_three_and_refuse_procedure_sections() {
 fn page_group(rules: &[PageRule]) -> TempRoot {
     let root = TempRoot::new("FORMATION").unwrap();
     staffed::apply(&home(&root), "shift", &roster());
+    add_page_rules(&root, rules);
+    root
+}
+
+fn add_page_rules(root: &TempRoot, rules: &[PageRule]) {
     let words =
         |text: &str| -> Vec<String> { text.split_whitespace().map(str::to_owned).collect() };
-    staffed::write(&home(&root), "shift", |tx| {
+    staffed::write(&home(root), "shift", |tx| {
         for rule in rules {
             tx.rules().insert(&NewRule {
                 id: rule.id,
@@ -1679,7 +1684,6 @@ fn page_group(rules: &[PageRule]) -> TempRoot {
         }
         Ok(())
     });
-    root
 }
 
 fn page(root: &TempRoot, args: &[&str], columns: u16) -> support::OnTerminal {
@@ -1756,7 +1760,7 @@ A rule's source and date: formation rule show <id>
 "
     );
 
-    // The seat's list says what the colonel's exception does, and leaves the audience out.
+    // One seat's list leaves the audience out, because every rule on it binds the seat.
     let seat = page(&root, &["--seat", "site-lt", "--about", "drain"], 200);
     assert_eq!(
         seat.stdout,
@@ -1764,8 +1768,9 @@ A rule's source and date: formation rule show <id>
          (instead of ask-first; also about wake)\n"
     );
     assert!(
-        seat.stderr
-            .starts_with("1 active rule for site-lt in shift, entered for the day, in site\n"),
+        seat.stderr.starts_with(
+            "1 active rule for site-lt in shift about drain, entered for the day, in site\n"
+        ),
         "{}",
         seat.stderr
     );
@@ -1792,7 +1797,6 @@ A rule's source and date: formation rule show <id>
     );
 }
 
-/// Seats read the list through a pipe, so the page never replaces it there.
 #[cfg(unix)]
 #[test]
 fn rule_list_heading_says_what_every_rule_shares() {
@@ -1816,6 +1820,7 @@ fn rule_list_heading_says_what_every_rule_shares() {
     let heading = "2 active rules in shift, from the house catalog, for every seat\n";
     assert!(shared.stderr.starts_with(heading), "{}", shared.stderr);
 
+    // Seats read the list through a pipe, so the page never replaces it there.
     for format in ["auto", "human"] {
         let args = ["rule", "list", "--group", "shift"];
         let piped = run_env(&root, &args, None, &[("FORMATION_FORMAT", format)]);
@@ -1823,4 +1828,139 @@ fn rule_list_heading_says_what_every_rule_shares() {
         assert_eq!(String::from_utf8(piped.stdout).unwrap(), lines, "{format}");
         assert!(piped.stderr.is_empty(), "{format}");
     }
+}
+
+/// The colonel works across workspaces, so its page says where each rule is in force.
+#[cfg(unix)]
+#[test]
+fn a_colonels_rule_page_shows_each_record_once_and_where_it_applies() {
+    let root = page_group(&[
+        PageRule {
+            id: "everywhere",
+            text: "Ask first.",
+            ..PAGE_RULE
+        },
+        PageRule {
+            id: "two-places",
+            text: "Report at noon.",
+            workspaces: "orbit docs",
+            about: "report",
+            ..PAGE_RULE
+        },
+        PageRule {
+            id: "both-kept",
+            text: "Keep notes.",
+            to: "colonel",
+            workspaces: "orbit docs",
+            about: "report",
+            ..PAGE_RULE
+        },
+        PageRule {
+            id: "orbit-own",
+            text: "Report at six.",
+            workspaces: "orbit",
+            about: "clock",
+            origin: RuleOrigin::Day,
+            instead_of: "everywhere two-places",
+            ..PAGE_RULE
+        },
+    ]);
+    let seat = |extra: &[&str]| page(&root, &[&["--seat", "0-colonel"], extra].concat(), 200);
+    let all = seat(&[]);
+    assert_eq!(
+        all.stdout,
+        "\
+clock
+  orbit-own
+      Report at six.
+      (entered for the day; in orbit; instead of everywhere, two-places)
+
+drain
+  everywhere
+      Ask first.
+      (replaced in orbit)
+
+report
+  two-places
+      Report at noon.
+      (in docs; replaced in orbit)
+  both-kept
+      Keep notes.
+      (in orbit, docs)
+"
+    );
+    let first = |page: &support::OnTerminal| page.stderr.lines().next().unwrap().to_owned();
+    assert_eq!(
+        first(&all),
+        "4 active rules for 0-colonel in shift, from the house catalog unless noted"
+    );
+
+    // The filter leaves out the section with the replacement, which still counts.
+    let about = seat(&["--about", "report"]);
+    assert!(
+        about.stdout.contains("(in docs; replaced in orbit)"),
+        "{}",
+        about.stdout
+    );
+    assert_eq!(
+        first(&about),
+        "2 active rules for 0-colonel in shift about report, from the house catalog"
+    );
+
+    let orbit = seat(&["--workspace", "orbit"]);
+    assert!(!orbit.stdout.contains("two-places\n"), "{}", orbit.stdout);
+    assert!(!orbit.stdout.contains("in orbit"), "{}", orbit.stdout);
+    assert_eq!(
+        first(&orbit),
+        "2 active rules for 0-colonel in shift, in orbit, from the house catalog unless noted"
+    );
+
+    let group = page(&root, &["--workspace", "docs"], 200);
+    assert_eq!(
+        first(&group),
+        "3 active rules in shift, in docs, from the house catalog, for every seat unless noted"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn retired_records_that_share_an_id_all_stand_on_a_seats_page() {
+    let root = page_group(&[]);
+    for (at, text, workspaces) in [
+        (1, "Old words.", "all"),
+        (2, "New words.", "all"),
+        (3, "Same words.", "orbit docs"),
+        (3, "Same words.", "orbit docs"),
+    ] {
+        let id = if at < 3 { "ctl" } else { "twin" };
+        add_page_rules(
+            &root,
+            &[PageRule {
+                id,
+                text,
+                workspaces,
+                ..PAGE_RULE
+            }],
+        );
+        staffed::write(&home(&root), "shift", |tx| {
+            tx.rules()
+                .replace_house_rules(&[], Some("general"), at)
+                .map(|_| ())
+        });
+    }
+    let shown = page(&root, &["--seat", "0-colonel", "--retired"], 80);
+    for (text, count) in [("Old words.", 1), ("New words.", 1), ("Same words.", 2)] {
+        assert_eq!(
+            shown.stdout.matches(text).count(),
+            count,
+            "{}",
+            shown.stdout
+        );
+    }
+    assert!(!shown.stdout.contains("replaced in"), "{}", shown.stdout);
+    assert!(
+        shown.stderr.starts_with("4 retired rules for 0-colonel"),
+        "{}",
+        shown.stderr
+    );
 }

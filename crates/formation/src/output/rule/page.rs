@@ -19,41 +19,72 @@ const NO_SUBJECT: &str = "no subject";
 
 const HOUSE: &str = "house";
 
+/// What the caller narrowed the list to, as named in its heading.
+#[derive(Clone, Copy)]
+pub(crate) struct Filter<'a> {
+    pub(crate) workspace: Option<&'a str>,
+    pub(crate) about: Option<&'a str>,
+}
+
+/// One listed rule, with the workspaces where it is in force and where another rule replaces it.
+struct Entry<'a> {
+    rule: &'a RuleView,
+    scope: Vec<&'a str>,
+    replaced_in: Vec<&'a str>,
+}
+
+impl<'a> Entry<'a> {
+    fn declared(rule: &'a RuleView) -> Self {
+        Self {
+            rule,
+            scope: rule.workspaces.iter().map(String::as_str).collect(),
+            replaced_in: Vec::new(),
+        }
+    }
+}
+
 /// The rules of one list and what a reader needs to place them.
 pub(super) struct Page<'a> {
     group: &'a str,
     seat: Option<&'a str>,
+    filter: Filter<'a>,
     retired: bool,
-    rules: Vec<&'a RuleView>,
-    /// The workspaces in which a narrower rule replaces the rule with this ID, for the listed seat.
-    replaced_in: BTreeMap<&'a str, Vec<&'a str>>,
+    entries: Vec<Entry<'a>>,
 }
 
 impl<'a> Page<'a> {
-    pub(super) fn of_group(group: &'a str, rules: &'a [RuleView], retired: bool) -> Self {
+    pub(super) fn of_group(
+        group: &'a str,
+        rules: &'a [RuleView],
+        retired: bool,
+        filter: Filter<'a>,
+    ) -> Self {
         Self {
             group,
             seat: None,
+            filter,
             retired,
-            rules: rules.iter().collect(),
-            replaced_in: BTreeMap::new(),
+            entries: rules.iter().map(Entry::declared).collect(),
         }
     }
 
     pub(super) fn of_seat(group: &'a str, list: &'a SeatRuleList) -> Self {
-        let mut replaced_in: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        for section in &list.by_workspace {
-            for id in &section.suppressed {
-                let workspaces = replaced_in.entry(id).or_default();
-                workspaces.push(&section.workspace);
+        let mut entries: Vec<Entry<'_>> = records(list).into_iter().map(Entry::declared).collect();
+        // A retired rule is in force nowhere, so nothing replaces it.
+        if !list.retired && !list.by_workspace.is_empty() {
+            for entry in &mut entries {
+                place(entry, list);
             }
         }
         Self {
             group,
             seat: Some(&list.seat),
+            filter: Filter {
+                workspace: list.filter_workspace.as_deref(),
+                about: list.about.as_deref(),
+            },
             retired: list.retired,
-            rules: list.all_rules(),
-            replaced_in,
+            entries,
         }
     }
 
@@ -80,7 +111,7 @@ impl<'a> Page<'a> {
     }
 
     fn heading(&self, traits: &Traits<'_>) -> String {
-        let count = self.rules.len();
+        let count = self.entries.len();
         let state = if self.retired { "retired" } else { "active" };
         let noun = if count == 1 { "rule" } else { "rules" };
         let seat = self
@@ -91,7 +122,14 @@ impl<'a> Page<'a> {
             "{count} {state} {noun}{seat} in {}",
             display_line(self.group)
         );
-        for part in traits.heading() {
+        if let Some(subject) = self.filter.about {
+            text.push_str(&format!(" about {}", display_line(subject)));
+        }
+        let workspace = self.filter.workspace.map(|workspace| match workspace {
+            ALL_WORKSPACES => "for every workspace".to_owned(),
+            workspace => format!("in {}", display_line(workspace)),
+        });
+        for part in workspace.into_iter().chain(traits.heading()) {
             text.push_str(", ");
             text.push_str(&part);
         }
@@ -104,26 +142,26 @@ impl<'a> Page<'a> {
         traits: &Traits<'_>,
         width: Option<usize>,
     ) -> io::Result<()> {
-        let mut subjects: BTreeMap<&str, Vec<&RuleView>> = BTreeMap::new();
+        let mut subjects: BTreeMap<&str, Vec<&Entry<'_>>> = BTreeMap::new();
         let mut unplaced = Vec::new();
-        for rule in &self.rules {
-            match rule.about.first() {
-                Some(subject) => subjects.entry(subject).or_default().push(rule),
-                None => unplaced.push(*rule),
+        for entry in &self.entries {
+            match entry.rule.about.first() {
+                Some(subject) => subjects.entry(subject).or_default().push(entry),
+                None => unplaced.push(entry),
             }
         }
         let sections = subjects
             .into_iter()
             .chain((!unplaced.is_empty()).then_some((NO_SUBJECT, unplaced)));
-        for (index, (subject, rules)) in sections.enumerate() {
+        for (index, (subject, entries)) in sections.enumerate() {
             if index > 0 {
                 writeln!(out)?;
             }
             write_block(out, subject, 0, width)?;
-            for rule in rules {
-                write_block(out, &rule.id, NAME_INDENT, width)?;
-                write_block(out, &rule.rule, TEXT_INDENT, width)?;
-                let notes = self.notes(rule, traits);
+            for entry in entries {
+                write_block(out, &entry.rule.id, NAME_INDENT, width)?;
+                write_block(out, &entry.rule.rule, TEXT_INDENT, width)?;
+                let notes = self.notes(entry, traits);
                 if !notes.is_empty() {
                     write_block(out, &format!("({})", notes.join("; ")), TEXT_INDENT, width)?;
                 }
@@ -133,10 +171,11 @@ impl<'a> Page<'a> {
     }
 
     /// What sets one rule apart from the heading, and how it relates to other rules.
-    fn notes(&self, rule: &RuleView, traits: &Traits<'_>) -> Vec<String> {
-        let mut notes = traits.notes(rule);
-        if let Some(workspaces) = self.replaced_in.get(rule.id.as_str()) {
-            notes.push(format!("replaced in {}", workspaces.join(", ")));
+    fn notes(&self, entry: &Entry<'_>, traits: &Traits<'_>) -> Vec<String> {
+        let rule = entry.rule;
+        let mut notes = traits.notes(entry);
+        if !entry.replaced_in.is_empty() {
+            notes.push(format!("replaced in {}", entry.replaced_in.join(", ")));
         }
         for (relation, ids) in [("instead of", &rule.instead_of), ("beside", &rule.beside)] {
             if !ids.is_empty() {
@@ -188,21 +227,26 @@ struct Traits<'a> {
     origin: Trait<&'a str>,
     /// Left out for one seat, whose rules all bind it.
     audience: Option<Trait<&'a [String]>>,
-    workspaces: Trait<&'a [String]>,
+    /// Left out when the heading names the one workspace that the list is for.
+    scope: Option<Trait<&'a [&'a str]>>,
 }
 
 impl<'a> Traits<'a> {
-    fn of(page: &Page<'a>) -> Self {
-        let rules = page.rules.iter().copied();
+    fn of(page: &'a Page<'a>) -> Self {
+        let entries = page.entries.iter();
+        let origins = entries.clone().map(|entry| entry.rule.origin.as_str());
+        let audiences = entries.clone().map(|entry| entry.rule.to.as_slice());
+        let scopes = entries.map(|entry| entry.scope.as_slice());
         Self {
-            origin: Trait::of(rules.clone().map(|rule| rule.origin.as_str()), |origin| {
-                origin == HOUSE
-            }),
-            audience: page
-                .seat
-                .is_none()
-                .then(|| Trait::of(rules.clone().map(|rule| rule.to.as_slice()), is_all)),
-            workspaces: Trait::of(rules.map(|rule| rule.workspaces.as_slice()), is_all),
+            origin: Trait::of(origins, |origin| origin == HOUSE),
+            audience: page.seat.is_none().then(|| Trait::of(audiences, is_all)),
+            scope: match (page.seat, page.filter.workspace) {
+                // The core resolved the rules for this workspace alone.
+                (Some(_), Some(_)) => None,
+                // The heading names the workspace asked for, so each rule says how far it reaches.
+                (None, Some(_)) => Some(Trait::Mixed),
+                (_, None) => Some(Trait::of(scopes, is_everywhere)),
+            },
         }
     }
 
@@ -219,15 +263,16 @@ impl<'a> Traits<'a> {
             Some(Trait::Mixed) | None => {}
         }
         // A rule that names no workspace applies in all of them.
-        if let Trait::Shared(workspaces) = self.workspaces
-            && !is_all(workspaces)
+        if let Some(Trait::Shared(scope)) = self.scope
+            && !is_everywhere(scope)
         {
-            parts.push(format!("in {}", workspaces.join(", ")));
+            parts.push(format!("in {}", scope.join(", ")));
         }
         parts
     }
 
-    fn notes(&self, rule: &RuleView) -> Vec<String> {
+    fn notes(&self, entry: &Entry<'_>) -> Vec<String> {
+        let rule = entry.rule;
         let mut notes = Vec::new();
         let origin = rule.origin.as_str();
         if self.origin.is_noted(origin == HOUSE) {
@@ -238,11 +283,64 @@ impl<'a> Traits<'a> {
         {
             notes.push(audience_text(&rule.to));
         }
-        if !matches!(self.workspaces, Trait::Shared(_)) && !is_all(&rule.workspaces) {
-            notes.push(format!("in {}", rule.workspaces.join(", ")));
+        if matches!(self.scope, Some(Trait::Usual | Trait::Mixed)) && !is_everywhere(&entry.scope) {
+            notes.push(format!("in {}", entry.scope.join(", ")));
         }
         notes
     }
+}
+
+/// Each record of a seat's list once, in display order.
+///
+/// A rule for several workspaces stands in several sections, and two retired records may share an
+/// ID and even every word. A section never repeats a record, so its second equal line is another.
+fn records(list: &SeatRuleList) -> Vec<&RuleView> {
+    let mut records: Vec<&RuleView> = Vec::new();
+    let sections =
+        std::iter::once(&list.rules).chain(list.by_workspace.iter().map(|section| &section.rules));
+    for rules in sections {
+        for (index, rule) in rules.iter().enumerate() {
+            let here = rules[..=index]
+                .iter()
+                .filter(|other| *other == rule)
+                .count();
+            if records.iter().filter(|other| **other == rule).count() < here {
+                records.push(rule);
+            }
+        }
+    }
+    records
+}
+
+/// Work out where `entry` is in force for a seat that works across workspaces.
+///
+/// A rule for every workspace is replaced where a section says so. A rule for named workspaces is
+/// replaced in each one whose section does not list it, or that has no section left to show.
+fn place<'a>(entry: &mut Entry<'a>, list: &'a SeatRuleList) {
+    let sections = &list.by_workspace;
+    let rule = entry.rule;
+    if is_everywhere(&entry.scope) {
+        entry.replaced_in = sections
+            .iter()
+            .filter(|section| section.suppressed.contains(&rule.id))
+            .map(|section| section.workspace.as_str())
+            .collect();
+        return;
+    }
+    // A rule that also names every workspace stands in the first list and is in force there.
+    if list.rules.contains(rule) {
+        return;
+    }
+    let listed = |workspace: &&str| {
+        sections
+            .iter()
+            .any(|section| section.workspace == *workspace && section.rules.contains(rule))
+    };
+    (entry.scope, entry.replaced_in) = entry.scope.iter().copied().partition(listed);
+}
+
+fn is_everywhere(scope: &[&str]) -> bool {
+    matches!(scope, [name] if *name == ALL_WORKSPACES)
 }
 
 fn is_all(names: &[String]) -> bool {

@@ -42,6 +42,11 @@ pub(super) struct List {
 
 pub(super) fn run(env: &Env, args: List) -> ExitCode {
     let mode = output::resolve_mode(args.json);
+    let (workspace, about) = (args.workspace.clone(), args.about.clone());
+    let filter = output::RuleFilter {
+        workspace: workspace.as_deref(),
+        about: about.as_deref(),
+    };
     grant::exec(
         env,
         grant::Command::ListRule {
@@ -55,7 +60,7 @@ pub(super) fn run(env: &Env, args: List) -> ExitCode {
                 group,
                 rules,
                 retired,
-            }) => output::rule_group_list(&group, &rules, retired, mode),
+            }) => output::rule_group_list(&group, &rules, retired, filter, mode),
             Ok(grant::Outcome::RuleSeatList { group, list }) => {
                 output::rule_seat_list(&group, &list, mode)
             }
