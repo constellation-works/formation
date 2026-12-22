@@ -2609,6 +2609,90 @@ fn a_group_watch_belongs_to_the_current_occupant_and_reaches_only_allowed_seats(
 
 #[cfg(unix)]
 #[test]
+fn a_retired_sole_colonel_cannot_deliver_a_watch_to_the_general() {
+    use formation_store::{GroupId, HomeStore, RosterSeat};
+
+    let home = Groups::new(&["g-1", "g-2"]);
+    home.join("colonel-1", "0-colonel", "g-1");
+    home.join("lt-1", "orbit-lt", "g-1");
+    home.join("g2-colonel", "0-colonel", "g-2");
+
+    // Without an applied roster, a watch for the general still refuses with `no_roster`.
+    home.refused(
+        "g2-colonel",
+        &["watch", "add", "ci", "--to", "general", "--", "true"],
+        "no_roster",
+    );
+
+    // The applied roster contains only the colonel seat.
+    let seats = [RosterSeat {
+        name: "0-colonel".to_owned(),
+        role: "colonel".to_owned(),
+        workspace: None,
+        workspaces: Vec::new(),
+        reports_to: Some("general".to_owned()),
+        model: None,
+        effort: None,
+        record: None,
+    }];
+    HomeStore::open(&home.dir())
+        .unwrap()
+        .write_group(&GroupId::try_new("g-1").unwrap(), |tx| {
+            tx.roster().apply_seats(&seats, 1, Some("general"), Some(2))
+        })
+        .unwrap();
+
+    home.ok(
+        "colonel-1",
+        &[
+            "watch",
+            "add",
+            "ci",
+            "--to",
+            "general",
+            "--",
+            "printf 'fp\\tfrom-colonel\\n'",
+        ],
+    );
+
+    // Retire the sole colonel. A reader under another seat must record the delivery
+    // refusal as `general_via_colonel`, because a roster is applied, not `no_roster`.
+    HomeStore::open(&home.dir())
+        .unwrap()
+        .write_group(&GroupId::try_new("g-1").unwrap(), |tx| {
+            tx.seats().retire("0-colonel", 1, 1_700_000_000)
+        })
+        .unwrap();
+
+    let mut reader = home.reader("lt-1");
+    let listed = reader.until(Duration::from_secs(30), || {
+        let listed = home.ok("lt-1", &["watch", "list", "--json"]);
+        listed["watches"][0]["last_result"]
+            .as_str()
+            .is_some_and(|result| result.starts_with("refused:"))
+            .then_some(listed)
+    });
+    home.ok("lt-1", &["watch", "stop"]);
+    let ended = reader.wait_within(Duration::from_secs(30));
+    assert!(ended.status.success(), "{ended:?}");
+    let watches = listed["watches"].as_array().unwrap();
+    assert_eq!(watches.len(), 1, "{listed}");
+    assert_eq!(watches[0]["to"], "general", "{listed}");
+    assert_eq!(
+        watches[0]["last_result"], "refused: general_via_colonel",
+        "{listed}"
+    );
+    assert_eq!(watches[0]["sent"], 0, "{listed}");
+
+    let store = HomeStore::open(&home.dir()).unwrap();
+    let snapshot = store.read().unwrap();
+    let group = snapshot.group(&GroupId::try_new("g-1").unwrap()).unwrap();
+    let mail = group.messages().unread("general").unwrap();
+    assert!(mail.is_empty(), "mail was delivered to the general");
+}
+
+#[cfg(unix)]
+#[test]
 fn closing_a_group_ends_its_reader_and_refuses_new_watches() {
     use formation_store::contract::{CloseGroup, GroupCloseKind};
     use formation_store::{GroupId, HomeStore};
