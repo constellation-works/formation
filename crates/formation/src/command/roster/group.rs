@@ -4,8 +4,8 @@ use clap::{ArgGroup, Args, Subcommand, ValueEnum};
 use formation_core::Env;
 use formation_core::app::roster::{
     self, ApplyRequest, CloseEvidenceInput, CloseEvidenceRequest, CloseRequest, Command,
-    GroupStatus, HandoffRequest, HandoffSubmission, OpenRequest, StartRequest, UpdateChange,
-    UpdateRequest,
+    GroupStatus, HandoffRequest, HandoffSubmission, OpenRequest, PlainCloseRequest, StartRequest,
+    UpdateChange, UpdateRequest,
 };
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -46,7 +46,7 @@ enum Action {
     Start(Start),
     /// Read or file a platoon report or colonel summary.
     Handoff(Handoff),
-    /// Verify and archive a suspended group at a confirmed revision.
+    /// Close an unused group, or verify and archive a suspended one.
     Close(Close),
 }
 
@@ -262,7 +262,11 @@ requires current evidence and the colonel's review of every platoon report. An i
 close records its gaps and accepting successors from the inventory. Live writers and leases
 prevent either close.
 
-Example:
+A group that nobody used needs none of this. From the general's terminal, name only the group to
+see what was found, then add --confirm. Every other group is told what is missing.
+
+Examples:
+  formation group close g-26 --confirm
   formation group close g-23 --revision 3 --inventory ARTIFACT --confirm")]
 struct Close {
     /// Group ID.
@@ -270,13 +274,9 @@ struct Close {
     group_pos: Option<String>,
     /// Suspended group revision covered by the inventory.
     #[arg(long, value_name = "N")]
-    revision: u64,
+    revision: Option<u64>,
     /// Saved close inventory artifact at this revision.
-    #[arg(
-        long,
-        value_name = "ARTIFACT",
-        required_unless_present = "inventory_file"
-    )]
+    #[arg(long, value_name = "ARTIFACT")]
     inventory: Option<String>,
     /// Save an inventory file at the suspended revision and return its ID.
     #[arg(long, value_name = "PATH", conflicts_with_all = ["inventory", "confirm", "incomplete"])]
@@ -417,35 +417,42 @@ pub(crate) fn run(
                 Ok(group) => group,
                 Err(code) => return code,
             };
-            if let Some(path) = args.inventory_file {
-                return exec(
-                    env,
+            let partial = args.revision.is_some()
+                || args.inventory.is_some()
+                || args.inventory_file.is_some()
+                || args.incomplete.is_some();
+            let command = match (args.revision, args.inventory_file, args.inventory) {
+                (Some(revision), Some(path), _) => {
                     Command::SaveCloseEvidence(CloseEvidenceRequest {
                         group,
-                        revision: args.revision,
+                        revision,
                         input: CloseEvidenceInput::Inventory(path),
-                    }),
-                    mode,
-                );
-            }
-            let Some(inventory) = args.inventory.filter(|_| args.confirm) else {
-                return output::contract_usage_error(
-                    "close_confirmation_required",
-                    "group close requires --confirm",
-                    mode,
-                );
-            };
-            exec(
-                env,
-                Command::CloseGroup(CloseRequest {
+                    })
+                }
+                (Some(revision), None, Some(inventory)) => {
+                    if !args.confirm {
+                        return output::contract_usage_error(
+                            "close_confirmation_required",
+                            "group close requires --confirm",
+                            mode,
+                        );
+                    }
+                    Command::CloseGroup(CloseRequest {
+                        group,
+                        revision,
+                        inventory,
+                        incomplete: args.incomplete,
+                        host: Box::new(HostFence),
+                    })
+                }
+                _ => Command::CloseUnusedGroup(PlainCloseRequest {
                     group,
-                    revision: args.revision,
-                    inventory,
-                    incomplete: args.incomplete,
+                    confirm: args.confirm,
+                    partial,
                     host: Box::new(HostFence),
                 }),
-                mode,
-            )
+            };
+            exec(env, command, mode)
         }
         Action::Check(args) => {
             let mode = output::resolve_mode(args.json);

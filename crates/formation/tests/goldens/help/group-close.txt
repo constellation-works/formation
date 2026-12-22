@@ -1,6 +1,6 @@
-Verify and archive a suspended group at a confirmed revision
+Close an unused group, or verify and archive a suspended one
 
-Usage: formation group close [OPTIONS] --revision <N> [GROUP]
+Usage: formation group close [OPTIONS] [GROUP]
 
 Arguments:
   [GROUP]  Group ID
@@ -22,5 +22,9 @@ requires current evidence and the colonel's review of every platoon report. An i
 close records its gaps and accepting successors from the inventory. Live writers and leases
 prevent either close.
 
-Example:
+A group that nobody used needs none of this. From the general's terminal, name only the group to
+see what was found, then add --confirm. Every other group is told what is missing.
+
+Examples:
+  formation group close g-26 --confirm
   formation group close g-23 --revision 3 --inventory ARTIFACT --confirm

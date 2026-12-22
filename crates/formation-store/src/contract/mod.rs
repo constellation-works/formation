@@ -43,13 +43,13 @@ pub use group::{
 };
 pub use home::{
     BeginSeatStart, CloseGroupMaintenance, CloseGroupOutcome, CompatRoomEntry, ConfirmSeatStart,
-    GroupPlanRecord, GroupSeatState, GroupUnitPrivateRecord, GroupUnitRecord, HOME_DB_FILENAME,
-    HOME_FORMAT_VERSION, HomeStoreInfo, HomeWalFileBytes, NewGroupUnit, NewGroupUnitPrivate,
-    NewSeatStart, OpeningAttemptRecord, PinnedDuty, PrivateStatus, RetireGroupUnit, SeatBindResult,
-    SeatHistoryEntry, SeatHistoryEvent, SeatStart, SeatStartState, SessionTransferOutcome,
-    StageOpening, TitleState, TransferAuthorization, TransferKind, TransferRecord, TransferRequest,
-    TransferSession, UpdateGroupUnit, UpdateGroupUnitPrivate, WalCheckpointFrames,
-    WalCheckpointMode, WalMaintenanceOutcome, WalMaintenanceReport,
+    GroupPlanRecord, GroupSeatState, GroupUnitPrivateRecord, GroupUnitRecord, GroupUse,
+    HOME_DB_FILENAME, HOME_FORMAT_VERSION, HomeStoreInfo, HomeWalFileBytes, NewGroupUnit,
+    NewGroupUnitPrivate, NewSeatStart, OpeningAttemptRecord, PinnedDuty, PrivateStatus,
+    RetireGroupUnit, SeatBindResult, SeatHistoryEntry, SeatHistoryEvent, SeatStart, SeatStartState,
+    SessionTransferOutcome, StageOpening, TitleState, TransferAuthorization, TransferKind,
+    TransferRecord, TransferRequest, TransferSession, UpdateGroupUnit, UpdateGroupUnitPrivate,
+    WalCheckpointFrames, WalCheckpointMode, WalMaintenanceOutcome, WalMaintenanceReport,
 };
 pub use message::{DeliveryState, LogMessage, Mailbox, Message, SentMessage, ThreadLink, rfc3339};
 pub use request::{

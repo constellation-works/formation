@@ -13,6 +13,7 @@ mod seat;
 mod staffing;
 mod transfer;
 mod unit;
+mod usage;
 mod watch;
 
 use cw_base::Error;
@@ -29,11 +30,11 @@ use crate::contract::{
     BeginSeatStart, CloseGroup, ConfirmSeatStart, GROUP_FORMAT_VERSION, GroupChange,
     GroupChangeKind, GroupCloseKind, GroupClosure, GroupId, GroupIdOrigin, GroupIdentityRequest,
     GroupLifecycle, GroupPlanRecord, GroupRecord, GroupSeatState, GroupSuspension, GroupTransition,
-    GroupUnitPrivateRecord, GroupUnitRecord, GroupUpdate, HOME_DB_FILENAME, HOME_FORMAT_VERSION,
-    HomeStoreInfo, HomeWalFileBytes, NewGroupUnit, NewGroupUnitPrivate, NewSeatStart, OpenGroup,
-    OpenGroupOutcome, OpeningAttempt, OpeningAttemptRecord, PinnedDuty, RetireGroupUnit,
-    SeatBindResult, SeatHistoryEntry, SeatStart, SessionId, StageOpening, TitleState,
-    UpdateGroupUnit, UpdateGroupUnitPrivate, WalCheckpointFrames, WalCheckpointMode,
+    GroupUnitPrivateRecord, GroupUnitRecord, GroupUpdate, GroupUse, HOME_DB_FILENAME,
+    HOME_FORMAT_VERSION, HomeStoreInfo, HomeWalFileBytes, NewGroupUnit, NewGroupUnitPrivate,
+    NewSeatStart, OpenGroup, OpenGroupOutcome, OpeningAttempt, OpeningAttemptRecord, PinnedDuty,
+    RetireGroupUnit, SeatBindResult, SeatHistoryEntry, SeatStart, SessionId, StageOpening,
+    TitleState, UpdateGroupUnit, UpdateGroupUnitPrivate, WalCheckpointFrames, WalCheckpointMode,
     WalMaintenanceOutcome, WalMaintenanceReport,
 };
 use crate::driver::sqlite;
@@ -298,6 +299,14 @@ impl<'a> GroupSnapshot<'a> {
     #[must_use]
     pub fn record(&self) -> &GroupRecord {
         &self.record
+    }
+
+    /// Everything that shows this group was used at `now`, the live leases included.
+    ///
+    /// Opening a group, changing its plan and joining a seat that was released again are not use.
+    /// A table this build does not know, or cannot read, is.
+    pub fn uses(&self, now: i64) -> Result<Vec<GroupUse>, Error> {
+        usage::find(self.conn, &self.record.id, now)
     }
 
     /// Latest filed drafts for this group. Older databases have no drafts.
@@ -779,7 +788,7 @@ impl GroupTx<'_> {
         staffing::plan_starts(self.conn, &self.record.id, starts, revision, at)
     }
 
-    /// Drop still-planned host starts for seats removed from the plan.
+    /// Drop still-planned host starts, except released ones, for seats removed from the plan.
     pub fn drop_planned_starts(&self, seats: &[String]) -> Result<(), Error> {
         staffing::drop_planned_starts(self.conn, &self.record.id, seats)
     }
