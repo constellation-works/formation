@@ -58,7 +58,9 @@ The lieutenant works from the bottom up:
 
 ## Close the group
 
-A group that nobody used, for example one opened by mistake, needs none of the steps below on a host without a close fence checker. The general closes it from a terminal with `formation group close <group> --confirm`. You cannot close it this way while a seat is held: the full close applies. A seat that joined and was later released or retired does not count. On a host with a fence checker, the checker decides, and the plain close does not apply even to a group nobody used.
+A group that nobody used, for example one opened by mistake, needs none of the steps below on a host without a close fence checker. The general closes it from a terminal with `formation group close <group> --confirm`. You cannot close it this way while a seat is held: the full close applies. A seat that joined and was later released or retired does not count. On a host with a valid fence checker, the checker decides, and the plain close does not apply even to a group nobody used.
+
+On a host whose fence checker is incomplete or not protected, the close refuses with `group_close_refused` until an administrator repairs or removes the checker.
 
 ```sh
 formation group update <group> --revision <n> --suspend --reason "<why>"

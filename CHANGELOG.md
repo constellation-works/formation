@@ -99,8 +99,10 @@ Meanings that changed under the same name:
   `formation --help` ends with a link to the usage guide, which has the details.
 - `group close <group> --confirm` closes a group that was never used, from the general's terminal,
   without a suspension or an inventory, on a host without a close fence checker. Any other group,
-  and an unused one on a host with a fence checker, refuses with `full_close_required`, which
-  names the missing arguments and the next command. On a host without a fence checker, incomplete
+  and an unused one on a host with a valid fence checker, refuses with `full_close_required`, which
+  names the missing arguments and the next command. On a host whose fence checker is incomplete or
+  not protected, a close that reaches the checker refuses with `group_close_refused`, which asks an
+  administrator to repair or remove the checker. On a host without a fence checker, incomplete
   full-close arguments routed through the general's plain-close branch — for example
   `--revision <n>` alone, `--inventory <artifact>` alone, `--inventory-file <path>` alone or
   `--incomplete <reason>` alone — refuse with `plain_close_required`, which names the plain
