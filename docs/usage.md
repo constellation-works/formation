@@ -767,7 +767,7 @@ Groups from before `formation.sqlite3` were called rooms and used other ranks. E
 
 `roster show` marks each line a seat filed itself with `[filed]`. A seat that joined without being on a roster is listed as `unlisted`. Handoff history from before group handoffs is reported as unavailable.
 
-No command changes a file in such a group: every write refuses with `legacy_read_only`. One file can appear: if the room has a `-wal` file but no `-shm` file, SQLite creates the `-shm` when it is read. If a group cannot be read, `group list` names it on stderr and lists the others. `group add --from` and `request carry --from` accept one as their source and leave it as it was.
+No command changes a room's rows or its database file: every write refuses with `legacy_read_only`. A read can create or rewrite one file, the room's `-shm` WAL index, and only when the room has a `-wal` file but no usable `-shm`: SQLite then builds the index so the read sees the rows the log holds. A room with no `-wal` file is read from its database file alone, and nothing is created. If a group cannot be read, `group list` names it on stderr and lists the others. `group add --from` and `request carry --from` accept one as their source and leave it as it was.
 
 Group names stay unique across both kinds. The [changelog](../CHANGELOG.md) lists every command, flag and value that was removed with the old rooms, and what to use now.
 

@@ -13,8 +13,10 @@ version marks the breaking changes.
 - **Upgrade between shifts.** A session that still works from the previous skill text can type
   `--cli-version 2` or a removed command. It gets an ordinary usage error (exit 2) and nothing
   is written. Open a new chat, or have the session reload the skill.
-- Hooks need no reinstall. Closed rooms stay where they are and stay readable. No file in
-  them is changed.
+- Hooks need no reinstall. Closed rooms stay where they are and stay readable. Reading one
+  changes no row and no database file. A read can create or rewrite only a room's SQLite WAL
+  index (`-shm`), and only when the room has a `-wal` file but no usable `-shm`; see
+  [the usage guide](docs/usage.md).
 
 ### Breaking
 
