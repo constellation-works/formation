@@ -98,6 +98,30 @@ fn only_the_colonel_mails_the_general_and_he_reads_and_acknowledges_it() {
 }
 
 #[test]
+fn a_terminal_watch_remove_to_a_seat_takes_the_sole_group_that_is_not_closed() {
+    let home = Home::new();
+    home.apply_roster("trial");
+    let mut add = home.command(Some(COLONEL));
+    add.args([
+        "watch", "add", "relay", "--group", "trial", "--to", "general",
+    ])
+    .args(["--", "true"]);
+    let added = support::SpawnedChild::spawn(&mut add).wait_within(Duration::from_secs(30));
+    assert!(added.status.success(), "{added:?}");
+
+    // No `--group`, `FORMATION_GROUP` or session: the terminal's group is the one not closed.
+    let removed = home.terminal_cmd(None, &["watch", "remove", "relay", "--to", "general"]);
+    assert!(removed.status.success(), "{}", removed.stderr);
+
+    let mut list = home.command(Some(LIEUTENANT));
+    list.args(["watch", "list", "--group", "trial", "--json"]);
+    let out = support::SpawnedChild::spawn(&mut list).wait_within(Duration::from_secs(30));
+    assert!(out.status.success(), "{out:?}");
+    let listing: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(listing["watches"], json!([]), "{listing}");
+}
+
+#[test]
 fn stored_general_watches_require_current_colonel_authority_on_delivery() {
     let home = Home::new();
     let cwd = home
