@@ -186,7 +186,6 @@ const GROUP_HELP: &[(&[&str], Option<&str>)] = &[
     (&["duty", "waive"], Some(SEATED)),
     (&["duty", "handoff"], Some(SEATED)),
     (&["watch", "add"], Some(SEATED)),
-    (&["watch", "remove"], Some(SEATED)),
     (&["watch", "pause"], Some(SEATED)),
     (&["watch", "resume"], Some(SEATED)),
     (&["watch", "run"], Some(SEATED)),
