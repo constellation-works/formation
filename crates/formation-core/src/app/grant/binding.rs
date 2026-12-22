@@ -3,7 +3,7 @@
 use formation_store::RosterSeat;
 use formation_store::contract::{RuleLifetime, RuleOrigin, RuleRecord, rfc3339};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use super::house::RuleEntry;
@@ -18,7 +18,7 @@ pub const MAX_SEAT_RULES: usize = 32;
 pub const MAX_SEAT_BYTES: usize = 8 * 1024;
 
 /// One rule record as listed or shown by `formation rule`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct RuleView {
     /// Short rule slug.
     pub id: String,
@@ -98,18 +98,22 @@ impl SeatRuleList {
     ///
     /// A rule for several workspaces stands in several sections, and two retired records may share
     /// an ID and even every word. A section never repeats a record, so its second equal line is
-    /// another record.
+    /// another record. Each distinct line therefore stands as many times as its largest count in
+    /// any one section, and a line first seen in a section stands only for the copies beyond the
+    /// ones already listed. Counting by hash keeps this linear in the rules listed.
     pub fn all_rules(&self) -> Vec<&RuleView> {
         let mut records: Vec<&RuleView> = Vec::new();
+        let mut listed: HashMap<&RuleView, usize> = HashMap::new();
         let sections =
             std::iter::once(&self.rules).chain(self.by_workspace.iter().map(|group| &group.rules));
         for rules in sections {
-            for (index, rule) in rules.iter().enumerate() {
-                let here = rules[..=index]
-                    .iter()
-                    .filter(|other| *other == rule)
-                    .count();
-                if records.iter().filter(|other| **other == rule).count() < here {
+            let mut in_section: HashMap<&RuleView, usize> = HashMap::new();
+            for rule in rules {
+                let seen = in_section.entry(rule).or_insert(0);
+                *seen += 1;
+                let count = listed.entry(rule).or_insert(0);
+                if *seen > *count {
+                    *count = *seen;
                     records.push(rule);
                 }
             }
