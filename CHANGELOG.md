@@ -103,10 +103,12 @@ Meanings that changed under the same name:
   names the missing arguments and the next command. On a host whose fence checker is incomplete or
   not protected, a close that reaches the checker refuses with `group_close_refused`, which asks an
   administrator to repair or remove the checker. On a host without a fence checker, incomplete
-  full-close arguments routed through the general's plain-close branch — for example
-  `--revision <n>` alone, `--inventory <artifact>` alone, `--inventory-file <path>` alone or
-  `--incomplete <reason>` alone — refuse with `plain_close_required`, which names the plain
-  command. The complete pairs keep their full-close routes and never take that branch:
+  full-close arguments — for example `--revision <n>` alone, `--inventory <artifact>` alone,
+  `--inventory-file <path>` alone or `--incomplete <reason>` alone — refuse with
+  `plain_close_required`, which names the plain command, only when the general closes a group
+  that was never used from a terminal without an agent session. A used group or any other caller
+  gets `full_close_required` for them. The complete pairs keep their full-close routes and never
+  get `plain_close_required`:
   `--revision <n> --inventory-file <path>` goes to evidence intake, which saves the inventory at
   the suspended revision and returns its artifact ID, and `--revision <n> --inventory <artifact>`
   without `--confirm` refuses with `close_confirmation_required` before any group lookup; with
