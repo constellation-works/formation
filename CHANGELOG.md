@@ -41,6 +41,9 @@ release keeps its original names when read, so `--waiting admiral` still answers
 | `roster show [ROOM]`, showing a room | `group show <group>`. `roster show <seat>` now shows one seat |
 | `mail join`, creating a room | `group add`, then `mail join <seat> --group <group>` |
 | `seat_dir` and `Seat folder:` in the output of `mail join` | None. A seat has no folder; evidence is saved with `duty report --evidence-file` or `group handoff --evidence-file` |
+| `grant load` | `house load`. It loads the same house file |
+| `procedure list`, `show`, `report`, `verify`, `waive`, `block`, `handoff` | `duty` with the same verb. Standing duties come from `duty.toml` in the Formation home; see `examples/duty.toml` |
+| `procedure_steps` and `procedures` in a house file | `duty.toml`. A house file that still has either section is refused with `invalid_grants_file` |
 | `group import` (unreleased) | None needed. `group show` and the other readers read a closed room in place |
 | `request settle --admiral`, `request reopen --admiral` | `--general` |
 | `request list --waiting admiral` | `request list --waiting general` in a current group. A room from before this release still takes `--waiting admiral` |
@@ -79,6 +82,7 @@ Meanings that changed under the same name:
   `close`, with companies, platoons and squads (`unit`), rank definitions (`rank`), seats and
   their briefs (`roster add`, `list`, `show`, `update`, `retire`) and standing duties from
   `duty.toml` (`duty`; see `examples/duty.toml`).
+- `formation completions <shell>` prints a completion script for your shell.
 - One database per home (`formation.sqlite3`) holds every group, so equal seat, request or
   receipt IDs in two groups never mix. A group's folder holds only its saved evidence.
 - `group add --from <group>` and `request carry --from <group>` accept a closed room as their
