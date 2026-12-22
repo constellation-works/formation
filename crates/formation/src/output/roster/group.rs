@@ -10,6 +10,7 @@ use std::process::ExitCode;
 use time::Date;
 
 use crate::output::Mode;
+use crate::output::common::text::display_line;
 use crate::output::common::time::{short_time, today};
 use crate::output::common::{json, stdout_result, terminal};
 
@@ -156,6 +157,9 @@ fn group_title(view: &GroupView, date: Date) -> String {
                 " successors: {}",
                 view.close_successors.join(", ")
             ));
+        }
+        if let Some(reason) = view.close_reason.as_deref() {
+            header.push_str(&format!(": {}", display_line(reason)));
         }
     }
     if view.roster_applied {

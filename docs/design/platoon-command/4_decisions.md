@@ -192,6 +192,40 @@ per occupant. See [records and readers](2_design.md#records-and-readers).
   environment and its reply is checked, but a dishonest adapter can still
   misreport the model it started.
 
+## Closing without a fence checker rests on the closer's statement
+
+**Recorded:** 2026-12-21
+
+**Principles:** CP-1 and CP-4 over CP-5. A statement is weaker than an observation, so the archive
+calls it one.
+
+### Context
+
+`group close` required a root-owned checker to prove that no outside writer, such as a drain, could
+still act for the group. Formation ships no checker, so on a host without one no version 2 group
+could close, and its successor could not pick up the handoff.
+
+### Decision
+
+The operator decided on 2026-12-21 to stop requiring the checker. Without one, the closing seat
+confirms in the inventory that no outside writer still works for the group at the suspended revision.
+Formation takes the author and the time from its own record of the saved file. The closure reason
+keeps them and says that this is a statement, not a verified observation.
+
+An installed checker still decides. Only a missing checker directory under protected parent
+directories counts as not installed. One that is incomplete, unprotected or fails refuses the close.
+Every other close check is unchanged.
+
+Shipping a checker was the alternative. It would have to know every tool that can write for a
+group, and an administrator would have to install it on each host.
+
+### Consequences
+
+- A group can close on any host, and `verified` covers what Formation can see: seats, starts,
+  leases, watches, requests, duties and reports.
+- Cost: nothing outside Formation proves that drains are quiet. A wrong statement is on record with its
+  author, but it does not stop a drain.
+
 ## Legacy commands are removed at once, deviating from STD-01@7 §R35
 
 **Recorded:** 2026-12-21

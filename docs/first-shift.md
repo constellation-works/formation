@@ -146,7 +146,7 @@ Only your own words count as approval. A message between seats never does. By de
 
 Say `formation-complete` in the colonel's chat. In a lieutenant's chat, the same words close only that repository's platoon.
 
-The sessions stop taking new work, stop their watches and write their handoffs. The colonel then closes the group. Closing for good needs a checker, installed by an administrator, that proves no new work can start. Without it the colonel leaves the group suspended and tells you. [Usage](usage.md#closing-a-version-2-group) explains the checker.
+The sessions stop taking new work, stop their watches and write their handoffs. The colonel then checks that no drain still works for the group, records that it checked, and closes it. [Usage](usage.md#closing-a-version-2-group) has the details.
 
 ## The house file
 

@@ -589,9 +589,13 @@ fn refused(path: &Path, why: &'static str) -> Error {
     Failure::ScaffoldRefused(path.to_path_buf(), why).into()
 }
 
-/// Resolve the verifier and external owner from a root-controlled system directory.
+/// Resolve the verifier and external owner from a root-controlled system directory, or `None`
+/// when the host has none installed.
+///
+/// Only a missing directory under protected parents counts as not installed. Anything else that
+/// is missing, unreadable or unprotected is an error, so a broken verifier is never skipped.
 #[cfg(unix)]
-pub fn close_fence_config() -> Result<(std::path::PathBuf, String), Error> {
+pub fn close_fence_config() -> Result<Option<(std::path::PathBuf, String)>, Error> {
     // /etc is a documented system alias on macOS. Resolve that alias alone, then
     // inspect the untrusted suffix's components without following any other link.
     let system = canonical(Path::new("/etc"))?;
@@ -601,7 +605,7 @@ pub fn close_fence_config() -> Result<(std::path::PathBuf, String), Error> {
 
 /// Refuse verification when file ownership guarantees are unavailable.
 #[cfg(not(unix))]
-pub fn close_fence_config() -> Result<(std::path::PathBuf, String), Error> {
+pub fn close_fence_config() -> Result<Option<(std::path::PathBuf, String)>, Error> {
     Err(refused(
         Path::new("/etc/formation/close-fence"),
         "host verifier ownership is unavailable on this platform",
@@ -609,11 +613,16 @@ pub fn close_fence_config() -> Result<(std::path::PathBuf, String), Error> {
 }
 
 #[cfg(unix)]
-fn load_close_fence_config(directory: &Path) -> Result<(std::path::PathBuf, String), Error> {
+pub(super) fn load_close_fence_config(
+    directory: &Path,
+) -> Result<Option<(std::path::PathBuf, String)>, Error> {
     use std::os::unix::fs::MetadataExt;
     for path in directory.ancestors().collect::<Vec<_>>().into_iter().rev() {
-        let meta =
-            std::fs::symlink_metadata(path).map_err(|source| io_error("inspect", path, source))?;
+        let meta = match std::fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(source) => return Err(io_error("inspect", path, source)),
+        };
         if !meta.is_dir() || meta.uid() != 0 || mode_of(&meta) & 0o022 != 0 {
             return Err(refused(path, "is not a protected system directory"));
         }
@@ -640,5 +649,5 @@ fn load_close_fence_config(directory: &Path) -> Result<(std::path::PathBuf, Stri
     if !crate::contract::bounded_identifier(owner) {
         return Err(refused(&owner_file, "does not name a valid owner"));
     }
-    Ok((path, owner.to_owned()))
+    Ok(Some((path, owner.to_owned())))
 }

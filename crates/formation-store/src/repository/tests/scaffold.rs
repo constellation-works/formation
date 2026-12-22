@@ -6,6 +6,8 @@ use crate::repository::scaffold::{
     OwnedFile, classify_owned_dir, classify_owned_file, durable_replace_with, read,
     read_for_replace, read_owned, write,
 };
+#[cfg(unix)]
+use crate::repository::scaffold::{canonical, load_close_fence_config};
 
 #[test]
 fn staged_flush_failure_preserves_the_original_and_reports_the_error()
@@ -250,5 +252,22 @@ fn read_owned_enforces_home_and_file_modes_and_caps() -> Result<(), Box<dyn std:
         }),
         "{writable_home:?}"
     );
+    Ok(())
+}
+
+/// The public path is under `/etc`, which a test cannot prepare, so the loader is judged here.
+#[cfg(unix)]
+#[test]
+fn a_close_fence_checker_counts_as_absent_only_under_protected_parents()
+-> Result<(), Box<dyn std::error::Error>> {
+    let system = canonical(Path::new("/etc"))?;
+    let missing = system.join("formation-test-absent/close-fence");
+    assert_eq!(load_close_fence_config(&missing)?, None);
+    // A directory that exists but holds no verifier is broken, not absent.
+    assert!(load_close_fence_config(&system).is_err());
+    // Nothing is taken as absent below a directory another user could have emptied.
+    let root = cw_testkit::TempRoot::new("FORMATION")?;
+    let unprotected = canonical(root.path())?.join("close-fence");
+    assert!(load_close_fence_config(&unprotected).is_err());
     Ok(())
 }

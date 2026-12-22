@@ -5,10 +5,12 @@ mod fence;
 use cw_base::{Error, Kind};
 use formation_store::contract::duty::Action;
 use formation_store::contract::handoff::{ArchivedHandoffGap, HandoffDraft};
+use formation_store::contract::roster::Rank;
 use formation_store::contract::{
-    ArtifactAccess, ArtifactFileName, ArtifactId, ArtifactRecord, ArtifactSource,
-    ArtifactVisibility, CloseGroup, GroupChangeKind, GroupCloseKind, GroupClosure, GroupLifecycle,
-    PrivateStatus, RequestState, SeatHistoryEvent, SeatStartState, WatchState, bounded_identifier,
+    ArtifactAccess, ArtifactAttribution, ArtifactFileName, ArtifactId, ArtifactRecord,
+    ArtifactSource, ArtifactVisibility, CloseGroup, GroupChangeKind, GroupCloseKind, GroupClosure,
+    GroupLifecycle, GroupSeatState, PrivateStatus, RequestState, SeatHistoryEvent, SeatStartState,
+    WatchState, bounded_identifier, rfc3339,
 };
 use formation_store::{GroupSnapshot, HomeStore, SessionId};
 use serde::{Deserialize, Serialize};
@@ -21,7 +23,7 @@ use crate::app::artifact::evidence;
 use crate::app::{duty, redact};
 use crate::composition;
 use crate::runtime::Ctx;
-use fence::Fence;
+use fence::{Confirmation, Fence, Quiet};
 
 pub use fence::{FencePort, host_close_fence};
 
@@ -99,8 +101,12 @@ pub struct ClosedGroup {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Inventory {
-    /// Fence named by the external work owner for this group.
-    admission_fence: Fence,
+    /// Fence named by the external work owner, for a host with a fence checker.
+    #[serde(default)]
+    admission_fence: Option<Fence>,
+    /// The closer's own word, for a host without one.
+    #[serde(default)]
+    closer_confirmation: Option<Confirmation>,
     /// True only after verifying the group's claim, worktree and candidate inventory.
     reconciled: bool,
     /// External owners still writing. A successor cannot waive an active writer.
@@ -182,7 +188,7 @@ pub(super) fn save_evidence(
                 .ok_or_else(|| refusal("close inventory file does not exist"))?;
             let inventory: Inventory = serde_json::from_slice(&bytes)
                 .map_err(|_| refusal("inventory file does not have the documented JSON fields"))?;
-            validate_inventory(&inventory)?;
+            validate_inventory(&inventory, request.revision)?;
             ("close-inventory.json", bytes, CloseEvidenceKind::Inventory)
         }
         CloseEvidenceInput::Acceptance(item) => {
@@ -268,6 +274,13 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
             session_id: session.as_ref(),
         },
     };
+    let colonels = group
+        .roster()
+        .seats()?
+        .into_iter()
+        .filter(|seat| seat.role == Rank::Colonel.as_str())
+        .map(|seat| seat.name)
+        .collect::<BTreeSet<_>>();
     let at = (ctx.clock)().unix_timestamp();
     let initial = local_review(&group, &actor, at)?;
     let inventory_record = group
@@ -287,7 +300,7 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
     }
     let inventory: Inventory = serde_json::from_slice(&bytes)
         .map_err(|_| refusal("inventory artifact does not have the documented JSON fields"))?;
-    let successors = validate_inventory(&inventory)?;
+    let successors = validate_inventory(&inventory, request.revision)?;
     let mut gaps = initial.gaps.clone();
     let checked = verify_evidence(
         &store,
@@ -302,18 +315,29 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
             gaps.push(Gap::new(&handoff.item, "external work remains"));
         }
     }
-    let reason = close_reason(
+    let mut reason = close_reason(
         ctx,
         request.incomplete.as_deref(),
         &gaps,
         &inventory.outstanding,
     )?;
-    let fence_until = inventory.admission_fence.verify(
+    let quiet = fence::quiet(
+        inventory.admission_fence.as_ref(),
+        inventory.closer_confirmation.as_ref(),
         request.host.as_ref(),
         id.as_str(),
         request.revision,
         (ctx.clock)().unix_timestamp(),
     )?;
+    if matches!(quiet, Quiet::Stated) {
+        let statement = statement(
+            &inventory_record,
+            bound.as_ref(),
+            &colonels,
+            request.revision,
+        )?;
+        reason = format!("{reason}. {statement}");
+    }
 
     let mut evidence = vec![request.inventory];
     evidence.extend(
@@ -348,7 +372,7 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
                 return Err(refusal("evidence changed during verification"));
             }
         }
-        if (ctx.clock)().unix_timestamp() >= fence_until {
+        if quiet.expired((ctx.clock)().unix_timestamp()) {
             return Err(refusal(
                 "external fence expired before the archive could commit",
             ));
@@ -375,7 +399,7 @@ pub(super) fn run(ctx: &Ctx<'_>, request: CloseRequest) -> Result<ClosedGroup, E
             },
             &accepted_gaps,
         )?;
-        if (ctx.clock)().unix_timestamp() >= fence_until {
+        if quiet.expired((ctx.clock)().unix_timestamp()) {
             return Err(refusal(
                 "external fence expired before the archive could commit",
             ));
@@ -627,10 +651,51 @@ fn duty_evidence(
     Ok(())
 }
 
-fn validate_inventory(inventory: &Inventory) -> Result<Vec<String>, Error> {
-    if !inventory.reconciled {
+/// Who confirmed that outside writers are quiet, when and for which revision, from the stored
+/// inventory's own record: its author must be the closing seat, or the colonel when the general
+/// closes from a terminal.
+fn statement(
+    inventory: &ArtifactRecord,
+    closer: Option<&GroupSeatState>,
+    colonels: &BTreeSet<String>,
+    revision: u64,
+) -> Result<String, Error> {
+    let ArtifactAttribution::VerifiedSeat {
+        seat_id,
+        occupant_generation,
+        ..
+    } = &inventory.attribution
+    else {
+        return Err(refusal("the closer's confirmation has no verified author"));
+    };
+    let own = match closer {
+        Some(seat) => seat.name == *seat_id && seat.generation == *occupant_generation,
+        None => colonels.contains(seat_id.as_str()),
+    };
+    if !own {
         return Err(refusal(
-            "inventory must name the admission fence and certify reconciliation",
+            "the closer's confirmation must be in an inventory saved by the closing seat",
+        ));
+    }
+    let at = rfc3339(inventory.created_at)
+        .ok_or_else(|| refusal("the closer's confirmation has no valid time"))?;
+    Ok(format!(
+        "Stated by {seat_id} at {at} for revision {revision}: no outside writer still works for \
+         this group. This is the closer's statement, not a verified observation"
+    ))
+}
+
+fn validate_inventory(inventory: &Inventory, revision: u64) -> Result<Vec<String>, Error> {
+    if !inventory.reconciled {
+        return Err(refusal("inventory must certify reconciliation"));
+    }
+    if inventory
+        .closer_confirmation
+        .as_ref()
+        .is_some_and(|confirmation| !confirmation.covers(revision))
+    {
+        return Err(refusal(
+            "closer_confirmation must say no_outside_writers: true for the suspended revision",
         ));
     }
     if !inventory.active_writers.is_empty() {

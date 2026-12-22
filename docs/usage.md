@@ -162,7 +162,7 @@ has this shape:
 
 ```json
 {
-  "admission_fence": {"id": "close-fence", "owner": "external-owner"},
+  "closer_confirmation": {"revision": 2, "no_outside_writers": true},
   "reconciled": true,
   "active_writers": [],
   "evidence": ["g-23/art-<id>"],
@@ -170,7 +170,17 @@ has this shape:
 }
 ```
 
-The external owner must already have established the fence. Formation calls a separately
+`closer_confirmation` is the closer's own word that no drain or other outside writer still works
+for the group. Check first, then name the suspended revision. The archive keeps who confirmed, when
+and for which revision, from Formation's own record of the saved file, and says that it is a
+statement and not a verified observation. The file must be saved by the seat that closes. When the
+general closes from a terminal, the colonel saves it. Without the confirmation the close refuses
+and prints the line to add.
+
+A host can have a fence checker, which then decides instead. Formation ships none. Where one is
+installed, the inventory names its fence as
+`"admission_fence": {"id": "close-fence", "owner": "external-owner"}` and a confirmation is not
+enough. The external owner must already have established the fence. Formation calls the separately
 installed `formation-close-fence status --group <id> --revision <n> --fence <id>` adapter.
 The system administrator installs the adapter and its one-line `owner` declaration
 in the root-owned directory `/etc/formation/close-fence/`. Formation refuses links and
@@ -178,8 +188,9 @@ directories or files writable by other users. The verifier runs from its absolut
 with a fixed system PATH, and the inventory owner must match the declaration. The adapter reads the external owner's current
 lease and returns a JSON object containing `id`, `owner`, `group`, `revision`, `active`,
 `active_writers` and `valid_until` (Unix seconds). An active lease guarantees that the
-external owner keeps admission fenced until that time. A missing adapter, mismatched
-owner, expired lease or any live writer refuses both close outcomes.
+external owner keeps admission fenced until that time. An adapter that is incomplete, unprotected
+or fails, a mismatched owner, an expired lease or any live writer refuses both close outcomes.
+Formation never falls back to the confirmation then.
 
 Use immutable `GROUP/ARTIFACT` references for required evidence. A close refuses live writers,
 pending host starts, wake reservations and live leases. For a verified close, every required
