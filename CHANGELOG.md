@@ -109,8 +109,8 @@ Meanings that changed under the same name:
 
 ### Changed
 
-- `watch run` keeps running through a database error or lock that clears within its 45-second
-  lease. It used to end at the first one.
+- `watch run` keeps running through a temporary store I/O error or database lock that clears
+  within its 45-second lease. It used to end at the first one.
 - Every option in a help page is one line of at most 100 columns, with its default in brackets.
   `formation --help` ends with a link to the usage guide, which has the details.
 - `group close <group> --confirm` closes a group that was never used, from the general's terminal,
