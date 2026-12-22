@@ -6,20 +6,31 @@
     reason = "a test sets up fixture files and runs the built binary; production code may not"
 )]
 
+#[cfg(unix)]
+#[path = "support/bare_group.rs"]
+mod bare_group;
 mod support;
 
 use cw_testkit::TempRoot;
 use serde_json::Value;
+#[cfg(unix)]
 use std::collections::HashSet;
 #[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Output};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
+#[cfg(unix)]
+use std::process::ExitStatus;
+use std::process::{Command, Output};
 #[cfg(unix)]
 use std::sync::Arc;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 use support::SpawnedChild;
 
 struct Room(TempRoot);
@@ -62,6 +73,7 @@ impl Room {
         );
     }
 
+    #[cfg(unix)]
     fn inbox(&self, seat: &str) -> Value {
         let out = self.mail_cmd(seat).args(["inbox"]).output().unwrap();
         assert!(
@@ -82,6 +94,7 @@ impl Room {
         serde_json::from_slice(&out.stdout).unwrap()
     }
 
+    #[cfg(unix)]
     fn start_reader(&self, seat: &str) -> SpawnedChild {
         SpawnedChild::spawn(self.watch_cmd(seat).arg("run"))
     }
@@ -125,6 +138,7 @@ impl Room {
 
     /// Make the room's next receipt `i64::MAX` by writing the row just below it, as the room's SQL
     /// fixtures do in the other CLI tests.
+    #[cfg(unix)]
     fn seed_last_receipt(&self) {
         let out = self.sql_fixture(
             "import sqlite3 as s,sys; s.connect(sys.argv[1]).executescript(sys.argv[2])",
@@ -147,6 +161,7 @@ impl Room {
             .unwrap()
     }
 
+    #[cfg(unix)]
     fn script(&self, name: &str, body: &str) -> PathBuf {
         let path = self.0.path().join(name);
         std::fs::write(&path, body).unwrap();
@@ -156,6 +171,75 @@ impl Room {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         path
+    }
+}
+
+#[cfg(unix)]
+/// Version 2 groups in one Formation home, each seat joined from its own session.
+struct Groups(TempRoot);
+
+#[cfg(unix)]
+impl Groups {
+    fn new(groups: &[&str]) -> Self {
+        let home = Self(TempRoot::new("FORMATION").unwrap());
+        for group in groups {
+            bare_group::open(&home.dir(), group);
+        }
+        home
+    }
+
+    fn dir(&self) -> PathBuf {
+        self.0.path().join("formation-home")
+    }
+
+    fn command(&self, session: &str, args: &[&str]) -> Command {
+        let mut cmd = self.0.command(env!("CARGO_BIN_EXE_formation"));
+        cmd.env("FORMATION_HOME", self.dir())
+            .env_remove("FORMATION_ROOM")
+            .env_remove("FORMATION_GROUP")
+            .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+            .env("CODEX_THREAD_ID", session)
+            .args(["--cli-version", "2"])
+            .args(args);
+        cmd
+    }
+
+    fn run(&self, session: &str, args: &[&str]) -> Output {
+        support::output_with_input(&mut self.command(session, args), self.0.path(), b"")
+    }
+
+    fn ok(&self, session: &str, args: &[&str]) -> Value {
+        let out = self.run(session, args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+
+    fn refused(&self, session: &str, args: &[&str], code: &str) {
+        let out = self.run(session, args);
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+        assert_eq!(refusal_code(&out), code, "{args:?}: {out:?}");
+    }
+
+    fn join(&self, session: &str, seat: &str, group: &str) {
+        self.ok(session, &["mail", "join", seat, "--group", group]);
+    }
+
+    /// Block until mail reaches the inbox of `session`, without acknowledging it.
+    fn await_mail(&self, session: &str) -> Vec<Value> {
+        let inbox = self.ok(session, &["mail", "inbox", "--wait", "20"]);
+        inbox["messages"].as_array().unwrap().clone()
+    }
+
+    fn reader(&self, session: &str) -> SpawnedChild {
+        let child = SpawnedChild::spawn(&mut self.command(session, &["watch", "run"]));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.ok(session, &["watch", "list", "--json"])["reader"]["active"].is_null() {
+            assert!(Instant::now() < deadline, "the reader never took the lease");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        child
     }
 }
 
@@ -1285,6 +1369,7 @@ fn standby_takes_over_after_kill_and_stop_exits_all_invocations() {
 }
 
 /// Run `check` on a command that must fail: exit 1, nothing on stdout, and the error document.
+#[cfg(unix)]
 fn check_error(room: &Room, seat: &str, command: &str) -> Value {
     let out = room.set_run(seat, &["check", "--", command]);
     assert_eq!(out.status.code(), Some(1), "{command}");
@@ -2160,9 +2245,10 @@ fn stop_around_second_pass_cancels_in_flight_probe_and_fences_late_commit() {
     }
 }
 
-/// The `sh` block in a role reference that registers the unit's watches, without its fence indent.
+/// The `sh` block in the skill's watch reference that registers a repository's watches, without its
+/// fence indent.
 #[cfg(unix)]
-fn role_watch_snippet(doc: &str) -> String {
+fn skill_watch_snippet(doc: &str) -> String {
     let mut lines = doc.lines();
     let fence = lines.by_ref().find(|line| line.trim() == "```sh").unwrap();
     let indent = fence.len() - fence.trim_start().len();
@@ -2171,33 +2257,25 @@ fn role_watch_snippet(doc: &str) -> String {
         .map(|line| line.get(indent..).unwrap_or(line.trim_start()))
         .collect();
     assert!(
-        block
-            .iter()
-            .any(|line| line.contains("formation watch add ci")),
+        block.iter().any(|line| line.contains("watch add ci")),
         "the first sh block no longer registers the watches"
     );
     block.join("\n") + "\n"
 }
 
-/// A role file's watch snippet reads the card's values as data: a value holding `$`, quotes or
+/// The skill's watch snippet reads repository values as data: a value holding `$`, quotes or
 /// backticks, equal to the block's end marker, or starting with a colon reaches the probe as the
 /// same argument after `watch add` stores it. The roster checks only that each is one line.
 #[cfg(unix)]
 #[test]
-fn role_watch_snippets_pass_card_values_to_the_probe_unchanged() {
+fn skill_watch_snippet_passes_values_to_the_probe_unchanged() {
     let cards = [
         ("hm_1/ws_app", "owner/app", r#"release/$HOME`id`'x"y"#),
-        ("CARD", "CARD", "CARD"),
-        ("CARD:", ":CARD", "::x"),
+        ("VALUES", "VALUES", "VALUES"),
+        ("VALUES:", ":VALUES", "::x"),
     ];
-    let docs = [
-        ("role-captain.md", "<watch_recipient>"),
-        ("role-sentry.md", "<reader>"),
-    ];
-    for ((doc, recipient), (selector, repo, branch)) in docs
-        .into_iter()
-        .flat_map(|doc| cards.into_iter().map(move |card| (doc, card)))
-    {
+    let doc = "watches.md";
+    for (selector, repo, branch) in cards {
         let room = Room::new();
         room.join("captain");
         std::fs::create_dir_all(room.path().join("skill/scripts")).unwrap();
@@ -2211,19 +2289,18 @@ fn role_watch_snippets_pass_card_values_to_the_probe_unchanged() {
         // The snippet's `formation`, as the captain in this room.
         let bin = room.script(
             "bin/formation",
-            "#!/bin/sh\nsub=$1 verb=$2\nshift 2\nexec \"$FORMATION_BIN\" \"$sub\" \"$verb\" --room \"$ROOM\" --as captain \"$@\"\n",
+            "#!/bin/sh\n[ \"$1 $2\" = '--cli-version 2' ] || exit 64\nshift 2\nsub=$1 verb=$2\nshift 2\nexec \"$FORMATION_BIN\" \"$sub\" \"$verb\" --room \"$ROOM\" --as captain \"$@\"\n",
         );
         let text = std::fs::read_to_string(format!(
             "{}/../../plugin/skills/formation/references/{doc}",
             env!("CARGO_MANIFEST_DIR")
         ))
         .unwrap();
-        let snippet = role_watch_snippet(&text)
-            .replace(recipient, "captain")
-            .replace("<ws_selector>", selector)
+        let snippet = skill_watch_snippet(&text)
+            .replace("<selector>", selector)
             .replace("<repo>", repo)
-            .replace("<base_branch>", branch)
-            .replace("formation watch run\n", "");
+            .replace("<base>", branch)
+            .replace("formation --cli-version 2 watch run\n", "");
 
         let mut shell = room.0.command("sh");
         shell
@@ -2388,4 +2465,238 @@ fn mail_database_diagnostic_names_the_sqlite_cause_in_json_and_human_modes() {
             && human_message.contains("FOREIGN KEY constraint failed"),
         "expected SQLite cause in human error, got: {human_message}"
     );
+}
+
+#[cfg(unix)]
+fn refusal_code(out: &Output) -> String {
+    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
+    error["code"].as_str().unwrap().to_owned()
+}
+
+#[cfg(unix)]
+#[test]
+fn group_watches_deliver_only_to_their_own_group_and_create_no_room() {
+    let home = Groups::new(&["g-1", "g-2"]);
+    for group in ["g-1", "g-2"] {
+        home.join(&format!("{group}-lt"), "orbit-lt", group);
+        home.join(&format!("{group}-sgt"), "orbit-sgt", group);
+    }
+    // The same watch name for the same seat ID, in two groups.
+    for group in ["g-1", "g-2"] {
+        let probe = format!("printf 'fp\\tfrom {group}\\n'");
+        let added = home.ok(
+            &format!("{group}-lt"),
+            &[
+                "watch",
+                "add",
+                "ci",
+                "--to",
+                "orbit-sgt",
+                "--every",
+                "10",
+                "--",
+                &probe,
+            ],
+        );
+        assert_eq!(added["to"], "orbit-sgt");
+    }
+    home.ok("g-1-lt", &["watch", "pause", "ci", "--to", "orbit-sgt"]);
+    let listed = home.ok("g-1-lt", &["watch", "list", "--json"]);
+    assert_eq!(listed["watches"][0]["state"], "paused", "{listed}");
+    assert_eq!(listed["watches"].as_array().unwrap().len(), 1, "{listed}");
+    home.ok("g-1-lt", &["watch", "resume", "ci", "--to", "orbit-sgt"]);
+
+    let reader = home.reader("g-1-lt");
+    let mail = home.await_mail("g-1-sgt");
+    assert_eq!(mail.len(), 1, "{mail:?}");
+    assert_eq!(mail[0]["sender"], "orbit-lt");
+    assert!(mail[0]["body"].as_str().unwrap().contains("from g-1"));
+    // g-2 has no reader, so nothing reads its watch or reaches its seats.
+    let other = home.ok("g-2-lt", &["watch", "list", "--json"]);
+    assert!(other["reader"]["active"].is_null(), "{other}");
+    assert!(other["watches"][0]["last_read"].is_null(), "{other}");
+    let silent = home.ok("g-2-sgt", &["mail", "inbox"]);
+    assert_eq!(silent["messages"], serde_json::json!([]));
+
+    home.ok("g-1-sgt", &["watch", "stop"]);
+    let out = reader.wait_within(Duration::from_secs(30));
+    assert!(out.status.success(), "{out:?}");
+    let removed = home.ok("g-1-lt", &["watch", "remove", "ci", "--to", "orbit-sgt"]);
+    assert_eq!(removed["forgotten"], 1, "{removed}");
+
+    // `check` and `wait` work from a group seat too.
+    let checked = home.ok("g-1-lt", &["watch", "check", "--", "printf 'a\\tone\\n'"]);
+    assert_eq!(checked["items"][0]["fingerprint"], "a", "{checked}");
+    let wait = [
+        "watch",
+        "wait",
+        "--probe",
+        "p=printf 'a\\tone\\n'",
+        "--timeout",
+        "0",
+    ];
+    assert_eq!(
+        home.ok("g-1-lt", &wait)["items"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        home.ok("g-1-lt", &wait)["items"].as_array().unwrap().len(),
+        0
+    );
+    for absent in ["rooms", "sessions", "groups"] {
+        assert!(!home.dir().join(absent).exists(), "{absent} was created");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_group_watch_belongs_to_the_current_occupant_and_reaches_only_allowed_seats() {
+    use formation_store::{GroupId, HomeStore, RosterSeat};
+
+    let home = Groups::new(&["g-1", "g-2"]);
+    home.join("colonel-1", "0-colonel", "g-1");
+    home.join("lt-1", "orbit-lt", "g-1");
+    home.join("outsider", "orbit-lt", "g-2");
+    let seat = |name: &str, role: &str, parent: &str| RosterSeat {
+        name: name.to_owned(),
+        role: role.to_owned(),
+        workspace: None,
+        workspaces: Vec::new(),
+        reports_to: Some(parent.to_owned()),
+        model: None,
+        effort: None,
+        record: None,
+    };
+    let seats = [
+        seat("0-colonel", "colonel", "general"),
+        seat("orbit-lt", "lieutenant", "0-colonel"),
+    ];
+    HomeStore::open(&home.dir())
+        .unwrap()
+        .write_group(&GroupId::try_new("g-1").unwrap(), |tx| {
+            tx.roster().apply_seats(&seats, 1, Some("general"), Some(2))
+        })
+        .unwrap();
+
+    // Another group's session, an unbound session and unknown or reserved recipients are refused.
+    let list = ["watch", "list", "--group", "g-1", "--json"];
+    for session in ["outsider", "nobody"] {
+        let out = home.run(session, &list);
+        assert!(!out.status.success(), "{session}: {out:?}");
+        assert!(out.stdout.is_empty(), "{session}: {out:?}");
+    }
+    let add = |to| ["watch", "add", "ci", "--to", to, "--", "true"];
+    home.refused("lt-1", &add("ghost"), "unknown_recipient");
+    home.refused("lt-1", &add("admiral"), "reserved_seat");
+    // Only the colonel may set a watch that mails the general.
+    home.refused("lt-1", &add("general"), "general_via_colonel");
+    assert_eq!(home.ok("colonel-1", &add("general"))["to"], "general");
+    home.ok("colonel-1", &["watch", "remove", "ci", "--to", "general"]);
+
+    // Handing the seat to a new session ends the old occupant's reader; the new one takes over.
+    let reader = home.reader("lt-1");
+    home.join("lt-2", "orbit-lt", "g-1");
+    let ended = reader.wait_within(Duration::from_secs(30));
+    assert!(!ended.status.success(), "{ended:?}");
+    assert_eq!(refusal_code(&ended), "unauthorized_session", "{ended:?}");
+    let stale = home.run("lt-1", &list);
+    assert!(!stale.status.success(), "{stale:?}");
+    let successor = home.reader("lt-2");
+    home.ok("lt-2", &["watch", "stop"]);
+    let stopped = successor.wait_within(Duration::from_secs(30));
+    assert!(stopped.status.success(), "{stopped:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_a_group_ends_its_reader_and_refuses_new_watches() {
+    use formation_store::contract::{CloseGroup, GroupCloseKind};
+    use formation_store::{GroupId, HomeStore};
+
+    let home = Groups::new(&["g-1"]);
+    home.join("lt-1", "orbit-lt", "g-1");
+    let reader = home.reader("lt-1");
+    let id = GroupId::try_new("g-1").unwrap();
+    HomeStore::open(&home.dir())
+        .unwrap()
+        .write(|tx| {
+            let revision = tx.groups().get(&id)?.unwrap().revision;
+            tx.groups().close(
+                &id,
+                &CloseGroup {
+                    expected_revision: revision,
+                    kind: GroupCloseKind::Verified,
+                    actor: Some("orbit-lt"),
+                    reason: "done",
+                    at: 1_700_000_000,
+                    affected_ids: &[],
+                    evidence_refs: &[],
+                    successors: &[],
+                },
+            )
+        })
+        .unwrap();
+    let ended = reader.wait_within(Duration::from_secs(30));
+    assert!(ended.status.success(), "{ended:?}");
+    let out = home.run(
+        "lt-1",
+        &["watch", "add", "ci", "--group", "g-1", "--", "true"],
+    );
+    assert!(!out.status.success(), "{out:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_a_group_while_a_probe_is_in_flight_ends_the_reader_cleanly() {
+    use formation_store::contract::{CloseGroup, GroupCloseKind};
+    use formation_store::{GroupId, HomeStore};
+
+    let home = Groups::new(&["g-1"]);
+    home.join("lt-1", "orbit-lt", "g-1");
+    let started = home.0.path().join("probe-started");
+    let release = home.0.path().join("probe-release");
+    // The probe reports its item only after the group has closed. The wait is bounded.
+    let probe = format!(
+        "touch '{}'; n=0; while [ ! -f '{}' ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done; \
+         printf 'fp\\tafter close\\n'",
+        started.display(),
+        release.display()
+    );
+    home.ok("lt-1", &["watch", "add", "ci", "--", &probe]);
+    let mut reader = home.reader("lt-1");
+    reader.until(Duration::from_secs(10), || started.exists().then_some(()));
+
+    let id = GroupId::try_new("g-1").unwrap();
+    let store = HomeStore::open(&home.dir()).unwrap();
+    store
+        .write(|tx| {
+            let revision = tx.groups().get(&id)?.unwrap().revision;
+            tx.groups().close(
+                &id,
+                &CloseGroup {
+                    expected_revision: revision,
+                    kind: GroupCloseKind::Verified,
+                    actor: Some("orbit-lt"),
+                    reason: "done",
+                    at: 1_700_000_000,
+                    affected_ids: &[],
+                    evidence_refs: &[],
+                    successors: &[],
+                },
+            )
+        })
+        .unwrap();
+    std::fs::write(&release, "").unwrap();
+
+    let ended = reader.wait_within(Duration::from_secs(30));
+    assert_eq!(ended.status.code(), Some(0), "{ended:?}");
+    let report: Value = serde_json::from_slice(&ended.stdout).unwrap();
+    assert_eq!(report["state"], "exited", "{report}");
+    // The completed probe neither recorded its read nor mailed the seat.
+    let snapshot = store.read().unwrap();
+    let group = snapshot.group(&id).unwrap();
+    let watches = group.watch().list().unwrap();
+    assert!(watches[0].last_read.is_none(), "a closed group was written");
+    let mail = group.messages().unread("orbit-lt").unwrap();
+    assert!(mail.is_empty(), "mail was delivered after the close");
 }

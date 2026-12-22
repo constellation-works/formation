@@ -2,7 +2,7 @@
 title: Formation — Watch set design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-20
+updated_date: 2026-12-21
 status: Accepted
 feature: watch
 doc_role: design
@@ -48,6 +48,16 @@ formation watch remove release --to <seat>
 ```
 
 `add` with a name that exists replaces that watch and keeps its remembered fingerprints. `remove` forgets them. A change takes effect at the reader's next pass, at most ten seconds later, and nothing restarts. Adding or replacing a watch for `admiral` requires the chief's rank in the applied roster, as the `to` row says; the admiral's terminal can still remove such a watch with an explicit `--to admiral`.
+
+### Version 2 groups
+
+The same commands work on a version 2 group, selected by the session's seat or `--group`. The set, the lease and the remembered fingerprints live in the group's records in `formation.sqlite3`, so nothing is shared between groups and no room directory appears. Three rules differ from a room:
+
+- **The operator is `general`.** Only the active seat holding the colonel's rank may add a watch for `general` (`no_roster`, `general_via_colonel`), and the check runs again at each delivery. `admiral` is refused with `reserved_seat`.
+- **A reader belongs to one occupant.** When its seat is handed to another session or retired, the reader, standby or wait ends with `unauthorized_session` and delivers nothing more. The new occupant starts its own.
+- **Closing the group ends its reader.** The reader and its standbys exit normally, and the closed group takes no new watches.
+
+A session from another group, an unbound session and a replaced session are refused before any command runs.
 
 ### The reader
 

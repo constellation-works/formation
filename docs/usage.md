@@ -12,7 +12,7 @@ last_validated: 2026-12-20
 
 You run a shift by opening a chat with the chief, typing the workspaces you want staffed, answering the decisions it brings you, and ending with `formation-complete`.
 
-A **shift** is a period of coordinated work across one or more **workspaces** (projects tracked by [Orbit](https://github.com/constellation-works/orbit)). You act as the **admiral** (the human operator), while the **chief** (`0-chief`, the chat you start in) staffs a **captain** (`<workspace>-0-capt`) per workspace.
+A **shift** is a period of coordinated work across one or more **workspaces** (projects tracked by [Orbit](https://github.com/constellation-works/orbit)). You act as the **general** (the human operator), while the **colonel** (`0-colonel`, the chat you start in) staffs a **lieutenant** (`<repo>-lt`) per repository. Some sections below still describe rooms from before version 2, where the same roles were called admiral, chief and captain.
 
 See [Your first shift](first-shift.md) for the full walk-through before your first run. Run `formation <command> --help` for every flag, or read the [Formation skill](../plugin/skills/formation/SKILL.md) for what the agents run.
 
@@ -35,22 +35,20 @@ For other Formation topics, see the [documentation map](https://github.com/const
 
 ## Running a shift
 
-A **seat** is one named AI session in the shift. A **unit** is the line-up of seats for one workspace: `solo`, `duo`, `trio` or `squad`.
+A **seat** is one named AI session in the shift. A **platoon** is the team for one repository. In `attack` mode its sergeants work the backlog by hand. In `defend` mode Orbit's automation works it and the lieutenant handles exceptions.
 
 | You want | What to type | Where to type it |
 | --- | --- | --- |
-| Open a shift | `formation solo formation`, or `formation squad orbit, solo scribe` | A new chat (it becomes the chief) |
-| Take a seat manually | `formation seat 0-advisor-2 g-15` (`formation seat <seat> <room>`) | That seat's chat |
-| Check progress | `status` in chat, or `formation status` in a terminal | The chief's chat, or your terminal |
-| Add a workspace | `formation add duo canon` | The chief's chat |
-| Resize a unit | `formation trio scribe` | The chief's chat |
-| Watch CI or Orbit | `watch CI on agent-main` (captain adds the watch) | The chief's chat |
-| Grant day authority | `you can land release PRs on Linux green` | The chief's chat |
-| End the shift | `formation-complete` (closes the shift, or one unit in a captain's chat) | The chief's or captain's chat |
+| Open a shift | `formation orbit attack, scribe defend` | A new chat (it becomes the colonel) |
+| Take a seat by hand | `formation seat orbit-lt g-23` (`formation seat <seat> <group>`) | That seat's chat |
+| Check progress | `status` in chat, or `formation --cli-version 2 status` in a terminal | The colonel's chat, or your terminal |
+| Add a repository | `add canon in defend mode` | The colonel's chat |
+| Switch a mode | `switch scribe to attack` | The colonel's chat |
+| Get more help | `add a sergeant to orbit for the dashboard` | The colonel's or lieutenant's chat |
+| Grant day authority | `orbit's lieutenant can start drains today` | The colonel's chat |
+| End the shift | `formation-complete` (closes the group, or one platoon in a lieutenant's chat) | The colonel's or lieutenant's chat |
 
-In the opening order, each comma-separated pair names a unit and its workspace. When you type `formation seat <seat> <room>` into a session, it prints its briefing card from the **room**, the private local mailbox and shared **roster** (the JSON list of seats and reporting lines) on your machine.
-
-Your words in chat are what count. A message between seats is a request, never your approval. If a captain lacks authority for an action, it brings the ask to you through the chief.
+Your words in chat are what count. A message between seats is a request, never your approval. If a seat lacks authority for an action, the ask goes up its chain and the colonel brings it to you.
 
 ## Room status
 
@@ -116,7 +114,8 @@ or its frozen archive. Use `--markdown` for a portable view and add `--unit <pla
 select one platoon. Closed legacy rooms report unavailable handoff history. A joined lieutenant can
 file the report for the platoon they command. The joined colonel files the group summary.
 The local operator terminal can read the whole document, including an archive. A joined seat
-reads the reports in its command scope.
+reads the reports in its command scope. The default text and Markdown put `> ` before every line of
+report text and state that a report is a record that grants no authority.
 
 ```sh
 formation --cli-version 2 group handoff g-23 --unit orbit --write --revision 0 --evidence-file checks.txt < orbit.md
@@ -163,7 +162,7 @@ has this shape:
 
 ```json
 {
-  "admission_fence": {"id": "close-fence", "owner": "external-owner"},
+  "closer_confirmation": {"revision": 2, "no_outside_writers": true},
   "reconciled": true,
   "active_writers": [],
   "evidence": ["g-23/art-<id>"],
@@ -171,7 +170,17 @@ has this shape:
 }
 ```
 
-The external owner must already have established the fence. Formation calls a separately
+`closer_confirmation` is the closer's own word that no drain or other outside writer still works
+for the group. Check first, then name the suspended revision. The archive keeps who confirmed, when
+and for which revision, from Formation's own record of the saved file, and says that it is a
+statement and not a verified observation. The file must be saved by the seat that closes. When the
+general closes from a terminal, the colonel saves it. Without the confirmation the close refuses
+and prints the line to add.
+
+A host can have a fence checker, which then decides instead. Formation ships none. Where one is
+installed, the inventory names its fence as
+`"admission_fence": {"id": "close-fence", "owner": "external-owner"}` and a confirmation is not
+enough. The external owner must already have established the fence. Formation calls the separately
 installed `formation-close-fence status --group <id> --revision <n> --fence <id>` adapter.
 The system administrator installs the adapter and its one-line `owner` declaration
 in the root-owned directory `/etc/formation/close-fence/`. Formation refuses links and
@@ -179,8 +188,9 @@ directories or files writable by other users. The verifier runs from its absolut
 with a fixed system PATH, and the inventory owner must match the declaration. The adapter reads the external owner's current
 lease and returns a JSON object containing `id`, `owner`, `group`, `revision`, `active`,
 `active_writers` and `valid_until` (Unix seconds). An active lease guarantees that the
-external owner keeps admission fenced until that time. A missing adapter, mismatched
-owner, expired lease or any live writer refuses both close outcomes.
+external owner keeps admission fenced until that time. An adapter that is incomplete, unprotected
+or fails, a mismatched owner, an expired lease or any live writer refuses both close outcomes.
+Formation never falls back to the confirmation then.
 
 Use immutable `GROUP/ARTIFACT` references for required evidence. A close refuses live writers,
 pending host starts, wake reservations and live leases. For a verified close, every required
@@ -231,6 +241,8 @@ The original room remains readable. Version 2 group readers show the imported hi
 Both the recorded room name and the original group ID select the pinned archived view.
 The room name stays reserved if the original directory is moved. Version 1 `mail join`
 refuses to reuse it, and version 2 group allocation skips it.
+If an archive is unavailable or fails its integrity check, `group list` omits that group,
+names its room on stderr and lists the others. `group show` on that history refuses.
 A normal home backup includes the archive and original private files.
 A retry of the same preview and evidence selection returns the original manifest.
 
@@ -239,7 +251,7 @@ A retry of the same preview and evidence selection returns the original manifest
 
 One run at a time sends a seat's adapter requests. It holds the advisory lock `starts/<group>/<seat>.lock` in the Formation home until it records the last reply. In both names each capital letter becomes `~` followed by its lowercase form, so case-distinct IDs stay independent. The kernel releases the lock if the run dies. While a run holds the lock with a request pending, `roster retire`, `unit retire` and the company and mode changes that retire that seat refuse with `start_in_flight`, so no host session starts for a seat after it retires; retry once the run ends. An overlapping run sends nothing for that seat and leaves the token intact. Ordinary pickup of an already verified occupant reports `online` even during a rename, with no contention reason or action. Other overlaps, including every contended replacement, return `outcome: uncertain` and `reason: start_in_flight`. The `action` gives retry instructions and identifies the holder when available. For a handoff, recheck the occupant generation after the other run finishes and retry with `--replace --generation <n>` only if the handoff is still needed.
 
-A seat a session joined by hand is checked with the adapter by its session ID: an unrecognized session (or a different session ID) causes `group start` to return `outcome: failed` (`reason: unverified_session`) and persist a `failed` start, never `online`, while the separate staffing view (`group add` / `group apply`) still shows that bound seat as `joined`. If the adapter cannot answer the check, `group start` releases the start back to `planned` and returns `outcome: joined`. With no adapter for a provider on a planned (non-`starting`) seat, or an adapter that cannot start sessions, the seat stays a pending manual start that names its `mail join`. While a start is pending, `mail join` refuses another session with `start_pending`; an online seat refuses any other session with `seat_occupied`. The same `seat_occupied` refusal applies after a failed host replacement when the verified incumbent still holds the seat at the recorded generation: `mail join` refuses another session or an unbound caller, while the incumbent itself can rejoin without changing its generation. A failed initial pickup with no verified occupant leaves the seat joinable by `mail join`. Each online seat's chat is renamed to its live brief title with exactly one `[<group>]` prefix; a host that cannot rename is reported once per occupant in `notices`, and headless sessions need no title. Only the colonel's session or the general starts seats.
+A seat a session joined by hand is checked with the adapter by its session ID: an unrecognized session (or a different session ID) causes `group start` to return `outcome: failed` (`reason: unverified_session`) and persist a `failed` start, never `online`, while the separate staffing view (`group add` / `group apply`) still shows that bound seat as `joined`. If the adapter cannot answer the check, `group start` releases the start back to `planned` and returns `outcome: joined`. If a run is interrupted during the check, the next `group start` finds the seat `starting`; when the adapter reports no session for the stored token, it checks the joined session ID again and launches nothing, so only `--replace` changes the occupant. With no adapter for a provider on a planned (non-`starting`) seat, or an adapter that cannot start sessions, the seat stays a pending manual start that names its `mail join`. While a start is pending, `mail join` refuses another session with `start_pending`; an online seat refuses any other session with `seat_occupied`. The same `seat_occupied` refusal applies after a failed host replacement when the verified incumbent still holds the seat at the recorded generation: `mail join` refuses another session or an unbound caller, while the incumbent itself can rejoin without changing its generation. A failed initial pickup with no verified occupant leaves the seat joinable by `mail join`. Each online seat's chat is renamed to its live brief title with exactly one `[<group>]` prefix; a host that cannot rename is reported once per occupant in `notices`, and headless sessions need no title. Only the colonel's session or the general starts seats.
 
 Add `--replace --generation <n>` with one `--seat` to hand that seat to a new session. Only the seat's own session, the colonel or the general hands it off, against the occupant generation they read (`handoff_unauthorized`, `stale_seat_generation`). The adapter starts the successor in the seat's workspace, and the successor's binding replaces the old session at the next generation in one transaction: the seat, its roster entry and its history (both occupants) remain, while the replaced session can no longer write, deliver hooks or join the seat again.
 
@@ -346,8 +358,10 @@ the verified inventory on stdin. For example, after a worker hands off a candida
 
 Use an empty task list only after verifying an empty scope. Omit `candidate`
 when absent. A running claim or missing handoff keeps the original owner.
-For `--mode defend`, use the lieutenant as receiver, reconcile squad obligations
-and report an idle drain to its operator. Include `helper_results` mapping each
+For `--mode defend`, use the lieutenant as receiver and reconcile squad obligations.
+Record `drain_idle` as you observe it. `true` adds a blocker and refuses acceptance,
+because nobody would be working the backlog. Have the drain's external operator
+resolve it, then send a new receipt. Never record `false` to clear the blocker. Include `helper_results` mapping each
 active private ID to its verified pickup summary. Refresh the receipt after a
 receiver or lieutenant replacement.
 Resubmit receipts at the current revision after resolving blockers.
@@ -640,6 +654,14 @@ When using `--as`, supply an exact joined seat name such as `0-chief`; there is 
 - **Partial attention reads:** When just Orbit's CI source is unavailable, a read with usable items delivers them alongside an incomplete CI notice. `watch list` shows `partial` and `watch check` includes a JSON `warning`. Unseen fingerprints stay remembered until complete reads confirm absence. The separate CI watch keeps polling independently.
 - **Closed room:** `formation watch add`, `pause`, `resume`, `remove`, `stop`, `run` and `wait` refuse with `room_closed`. `watch list` and `watch check` remain available.
 
+### Version 2 groups
+
+The same watch commands work on a version 2 group, selected by the joined session's seat or with `--group <name>` (for example `formation watch list --group <name>`). The watch set, the reader lease and the remembered fingerprints live in the group's records in `formation.sqlite3`, so nothing is shared between groups and no room directory appears. A session from another group, an unbound session and a replaced session are refused before any command runs.
+
+- **A watch for the general:** The operator is `general`, not `admiral`. Only the active seat holding the colonel's rank in the applied roster may add or replace a watch addressed to `general` (`formation watch add --to general`): without an applied roster it refuses with `no_roster`, and any other joined seat refuses with `general_via_colonel` and should open a request with `formation request open` instead. The check runs again at each delivery. `--to admiral` refuses with `reserved_seat`, because `admiral` is not a seat in a version 2 group.
+- **One occupant per reader:** A reader, standby or wait belongs to the one session occupying its seat. When that seat is handed to another session or retired, the reader, standby or wait ends with `unauthorized_session` and delivers nothing more; the new occupant starts its own reader.
+- **Closed group:** Closing the group ends its reader and standbys normally. The closed group takes no new watches, and its watch mutations refuse with `group_state`.
+
 ## Hooks
 
 Hooks deliver mail into each chat on your next message and, where supported, while an agent is idle. `formation init` installs them, and they do nothing in a chat that has not joined a room or group. Hooks resolve indexed host-session routes from `formation.sqlite3` (verifying the seat binding, occupant generation, and open group lifecycle on each step) and read legacy `sessions/<session>` pointer files only for verified pre-cutover legacy rooms; stale or ambiguous routes never deliver.
@@ -863,6 +885,6 @@ When `unknown_seat` comes from a grant command, note that a seat can be in the r
 
 - Text a seat wrote is shown so a terminal cannot act on it. Human output writes control characters, line and paragraph separators and bidirectional marks as escapes such as `\u{1b}`; a message body keeps its line breaks and tabs, and a one-line field such as a room path or a grant limit writes them as `\n` and `\t`. JSON output writes DEL, C1 and those marks as `\u` escapes, so a decoded value is unchanged.
 - `formation <command> --help` documents every subcommand, flag and output format.
-- [Mail](../plugin/skills/formation/references/mail.md) and [running the shift](../plugin/skills/formation/references/run.md) document the agents' side.
+- [Mail](../plugin/skills/formation/references/mail.md) and [every seat](../plugin/skills/formation/references/seat.md) document the agents' side.
 - Design specs for exact behavior: [setup and update](design/setup/2_design.md), [admiral seat](design/admiral-seat/2_design.md), [mail log](design/mail-log/2_design.md), [watch](design/watch/2_design.md), [delegated authority](design/delegated-authority/2_design.md), [seat cards](design/seat-card/2_design.md) and [rule catalog](design/rule-catalog/2_design.md).
 - A minimal version 1 roster example is in [the example roster](../examples/roster.json); `formation roster check < roster.json` validates a draft offline (`formation roster apply` requires version 2 or 3).

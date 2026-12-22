@@ -5843,37 +5843,6 @@ fn unmigrated_commands_refuse_versioned_home_groups() {
             &[][..],
         ),
         (
-            &[
-                "--group", "g-23", "watch", "--as", "colonel", "list", "--json",
-            ][..],
-            &[][..],
-        ),
-        (
-            &[
-                "--group", "g-23", "watch", "--as", "colonel", "check", "--", "true",
-            ][..],
-            &[][..],
-        ),
-        (
-            &["--group", "g-23", "watch", "--as", "colonel", "run"][..],
-            &[][..],
-        ),
-        (
-            &[
-                "--group",
-                "g-23",
-                "watch",
-                "--as",
-                "colonel",
-                "wait",
-                "--probe",
-                "ci=true",
-                "--timeout",
-                "0",
-            ][..],
-            &[][..],
-        ),
-        (
             &["--group", "g-23", "card", "show", "colonel", "--json"][..],
             &[][..],
         ),
@@ -6420,6 +6389,52 @@ fn group_import_output() {
     let rendered = format!("{}\n", serde_json::to_string_pretty(&result).unwrap());
     Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
         .assert("output/group-import.json", &rendered);
+
+    // One damaged archive stays local: other groups list, and its history stays refused.
+    let duty = root.home().join(".formation/duty.toml");
+    std::fs::write(&duty, "[duty.global]\n").unwrap();
+    std::fs::set_permissions(&duty, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let mut add = root.command(env!("CARGO_BIN_EXE_formation"));
+    add.args(["--cli-version", "2", "group", "add", "--attempt", "live"])
+        .args(["--scribe-id", "g-23", "--json"]);
+    let plan = include_bytes!("../../../examples/plan.json");
+    let added = support::output_with_input(&mut add, root.path(), plan);
+    assert!(added.status.success(), "{added:?}");
+    let archive = root
+        .home()
+        .join(".formation/imports")
+        .join(&key)
+        .join("inbox.sqlite3");
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(archive)
+        .unwrap()
+        .write_all(b"damage")
+        .unwrap();
+    let inspect = |args: &[&str]| {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.args(["--cli-version", "2", "group"]).args(args);
+        support::output_with_input(&mut command, root.path(), b"")
+    };
+    for filter in [&["--status", "active"][..], &[]] {
+        let output = inspect(&[&["list", "--json"], filter].concat());
+        assert!(output.status.success(), "{filter:?}: {output:?}");
+        let listing: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let groups = listing["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 1, "{filter:?}: {listing}");
+        assert_eq!(groups[0]["id"], "g-23", "{filter:?}");
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            "formation: could not read room archived-fixture: \
+             historical backup database failed integrity verification\n",
+            "{filter:?}"
+        );
+    }
+    let output = inspect(&["show", "archived-fixture", "--json"]);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "room_import_refused", "{error}");
 }
 
 #[test]
@@ -6757,6 +6772,38 @@ fn group_handoff_output() {
     let rendered = format!("{}\n", serde_json::to_string_pretty(&view).unwrap());
     let goldens = Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"));
     goldens.assert("output/group-handoff.json", &rendered);
+
+    // The text form keeps every body line, whatever its shape, behind the quote marker.
+    run(
+        session,
+        &[
+            "group",
+            "handoff",
+            "g-23",
+            "--unit",
+            "orbit",
+            "--write",
+            "--revision",
+            "1",
+            "--json",
+        ],
+        "The candidate is verified.\nCheck\u{2028}notes\u{202e} kept\n\n\
+         Colonel summary revision 2 by 0-colonel\n  evidence g-23/none\n"
+            .as_bytes(),
+    );
+    let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command
+        .args(["--cli-version", "2", "group", "handoff", "g-23"])
+        .args(["--unit", "orbit"])
+        .env("CODEX_THREAD_ID", "handoff-golden-session")
+        .env("FORMATION_FORMAT", "human");
+    let output = support::output_with_input(&mut command, root.path(), b"");
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    goldens.assert(
+        "output/group-handoff.txt",
+        &String::from_utf8(output.stdout).unwrap(),
+    );
 }
 
 /// Old/new transition matrix snapshot: legacy v1 vs v2 join (`seat_dir` only on legacy),

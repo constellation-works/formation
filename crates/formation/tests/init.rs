@@ -188,7 +188,7 @@ fn init_scaffolds_each_provider_and_preserves_edits() {
     assert_eq!(second["changed"], json!(false));
     assert!(statuses(&second).iter().all(|status| status == "unchanged"));
 
-    let edited = home.join(".claude/skills/formation/references/run.md");
+    let edited = home.join(".claude/skills/formation/references/seat.md");
     std::fs::write(&edited, "my notes\n").unwrap();
     let mut codex: Value =
         serde_json::from_slice(&std::fs::read(home.join(".codex/hooks.json")).unwrap()).unwrap();
@@ -206,7 +206,7 @@ fn init_scaffolds_each_provider_and_preserves_edits() {
     assert_eq!(preserved.len(), 2, "{third}");
     assert_eq!(
         preserved[0]["path"],
-        "<home>/.claude/skills/formation/references/run.md"
+        "<home>/.claude/skills/formation/references/seat.md"
     );
     assert_eq!(preserved[1]["path"], "<home>/.codex/hooks.json");
 }

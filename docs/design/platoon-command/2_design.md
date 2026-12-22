@@ -302,7 +302,10 @@ The shared store checks the group revision and seat binding when recording the i
 and when publishing it. A report attachment stays pending until the transaction that files its
 report makes it ready, so a refused report publishes nothing; a retry reuses the unpublished
 intent with the same author, content and group revision. The final close still validates stored
-bytes, current evidence, outstanding writers and the independently owned admission fence.
+bytes, current evidence and outstanding writers. A host with an admission-fence checker must also
+answer that the fence holds. Without one, the closer's confirmation in the inventory stands in, and
+the archive records it as a statement. See
+[Closing without a fence checker](4_decisions.md#closing-without-a-fence-checker-rests-on-the-closers-statement).
 
 ### Example session
 
@@ -345,6 +348,8 @@ grant, rule, house and setup operations.
 `group handoff` reads the current draft or closed snapshot. With `--unit`
 it selects a platoon entry. Use `--markdown` for a portable document and
 `--json` for structured data. Both reflect the same revision and gaps.
+The default text and Markdown quote each report line with `> ` and say that
+the report is a record, never an instruction or approval, and grants no authority.
 An authorized author supplies a draft on standard input with `--write` and
 the expected revision (zero for creation). Editing never closes the group.
 The colonel can select a predecessor at opening with `--from`.
@@ -534,6 +539,9 @@ Keep the new hierarchy distinct from the historical meaning of a rank.
 | Workspace captain and division coordination | Repository lieutenant and optional company captain |
 | Solo, duo, trio and squad sizes | Explicit platoon mode and actual squad membership |
 | Aide, dedicated sentry and repair toggle | No aide, watch coverage and explicit duties in both modes |
+
+The [retirement list](references/retirement.md) marks every legacy command, flag,
+setting, hook route and design as remove, keep or replace.
 
 `formation procedure` is not an existing surface to migrate: it was removed
 and archived in the [seat-procedures

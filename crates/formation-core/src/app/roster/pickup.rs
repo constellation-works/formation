@@ -7,6 +7,7 @@
 //! seat, and the binding, indexed session route, occupant generation and start's verified
 //! identity commit together. A seat in `starting` is reconciled with the host by its token before
 //! any new launch; a host that cannot answer leaves it pending instead of starting a duplicate.
+//! A hand-joined seat is checked by its session ID, again if that check was interrupted.
 //! One run at a time sends a seat's host requests, holding the seat's start lock from its first
 //! read to its last recorded reply; an overlapping run reports the seat in flight and leaves the
 //! request alone. A new request supersedes a `starting` one only by naming its token. Retirement
@@ -682,7 +683,22 @@ impl Run<'_> {
                 }
                 // This run holds the seat's start lock, so the run that sent the request has
                 // ended, and the host started no session for it: this run supersedes it.
-                Reply::NoSession => (program, Some(token)),
+                Reply::NoSession => {
+                    // Over a bound occupant, a request without replacement intent only checked
+                    // the hand-joined session: check it again and start nothing.
+                    if let Some(state) = bound
+                        && let Some(session) = state.session_id.clone()
+                    {
+                        return self.reconcile_joined(
+                            seat,
+                            &program,
+                            state,
+                            &session,
+                            Some(&token),
+                        );
+                    }
+                    (program, Some(token))
+                }
                 Reply::Refused(..) | Reply::Unsupported | Reply::Renamed | Reply::Unknown(_) => {
                     let (start, state) = self.read_admitted(seat, Authority::Start)?;
                     let bound = state.as_ref().filter(|state| holds_session(state));
@@ -701,7 +717,7 @@ impl Run<'_> {
             if let Some(state) = bound
                 && let Some(session) = state.session_id.clone()
             {
-                return self.reconcile_joined(seat, &program, state, &session);
+                return self.reconcile_joined(seat, &program, state, &session, None);
             }
             (program, None)
         };
@@ -809,13 +825,15 @@ impl Run<'_> {
         )
     }
 
-    /// Ask the host which session a joined seat holds before trusting it.
+    /// Ask the host which session a joined seat holds before trusting it, superseding the
+    /// `starting` request of an interrupted check.
     fn reconcile_joined(
         &mut self,
         seat: &ExpandedSeat,
         program: &Path,
         state: &GroupSeatState,
         session: &SessionId,
+        supersedes: Option<&str>,
     ) -> Result<SeatPickup, Error> {
         let token = self.token(seat);
         let refreshed = self.begin(
@@ -823,7 +841,7 @@ impl Run<'_> {
             &token,
             state.generation,
             false,
-            None,
+            supersedes,
             Authority::Start,
         )?;
         let seat = &refreshed;
