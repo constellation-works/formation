@@ -10,9 +10,9 @@ ROOT = Path(__file__).resolve().parent.parent
 README = ROOT / "README.md"
 # The installer carries the release key, so it runs from a clone of the official repository.
 INSTALL_SUMMARY = "<summary>Install without npm</summary>"
-INSTALL_STEPS = """git clone https://github.com/constellation-works/formation.git
-cd formation && sh install.sh vX.Y.Z  # the release tag you chose
-formation init
+INSTALL_STEPS = """git clone https://github.com/constellation-works/formation.git &&
+cd formation && sh install.sh vX.Y.Z &&  # the release tag you chose
+"${FORMATION_INSTALL_DIR:-$HOME/.local/bin}/formation" init  # the binary this install wrote
 """
 
 

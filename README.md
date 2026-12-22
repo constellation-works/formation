@@ -41,9 +41,9 @@ Later, `formation update` updates a supported installation and refreshes the ski
 Pick a tag from the [releases](https://github.com/constellation-works/formation/releases). With Git and `openssl`, clone the official repository over HTTPS and run the installer from that checkout:
 
 ```sh
-git clone https://github.com/constellation-works/formation.git
-cd formation && sh install.sh vX.Y.Z  # the release tag you chose
-formation init
+git clone https://github.com/constellation-works/formation.git &&
+cd formation && sh install.sh vX.Y.Z &&  # the release tag you chose
+"${FORMATION_INSTALL_DIR:-$HOME/.local/bin}/formation" init  # the binary this install wrote
 ```
 
 Use the checkout's `install.sh`, not a copy from a release page: the checkout supplies the release key. Before installing to `~/.local/bin` or `FORMATION_INSTALL_DIR`, the installer verifies the checksum manifest's signature, that the manifest names your tag, and the binary's signed SHA-256. Nothing from the release runs before these checks pass. [Installer source](install.sh)
