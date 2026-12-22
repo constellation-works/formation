@@ -21,8 +21,10 @@ version marks the breaking changes.
 ### Breaking
 
 A removed command, flag or argument fails like any unknown one: exit 2, and nothing is
-written. A removed name used as a value, such as `--waiting admiral` or `--to chief`, is refused
-with exit 1 as a name the group does not know. This table lists every removed form.
+written. In a current group, a removed name used as a value, such as `--waiting admiral` or
+`--to chief`, is refused with exit 1 as a name the group does not know. A room from before this
+release keeps its original names when read, so `--waiting admiral` still answers there and
+`--waiting general` is refused with exit 1. This table lists every removed form in a current group.
 
 | Removed | Use instead |
 | --- | --- |
@@ -41,7 +43,7 @@ with exit 1 as a name the group does not know. This table lists every removed fo
 | `seat_dir` and `Seat folder:` in the output of `mail join` | None. A seat has no folder; evidence is saved with `duty report --evidence-file` or `group handoff --evidence-file` |
 | `group import` (unreleased) | None needed. `group show` and the other readers read a closed room in place |
 | `request settle --admiral`, `request reopen --admiral` | `--general` |
-| `request list --waiting admiral` | `request list --waiting general` |
+| `request list --waiting admiral` | `request list --waiting general` in a current group. A room from before this release still takes `--waiting admiral` |
 | `request list --chief <seat>` | None. A group has one colonel |
 | `--as admiral` | Leave it out in your own terminal |
 | `mail send admiral`, `watch add --to admiral` | `mail send general`, `watch add --to general` |
@@ -58,9 +60,10 @@ Settings that would otherwise be ignored in silence say so:
 
 Meanings that changed under the same name:
 
-- The operator is `general`, not `admiral`, in every group, output and JSON value. The other
+- The operator is `general`, not `admiral`, in every current group, output and JSON value. The other
   ranks are `colonel` (was `chief`), `major` (was `advisor`), `captain`, `lieutenant`
-  (was the workspace captain) and `sergeant`.
+  (was the workspace captain) and `sergeant`. A room from before this release keeps the names it
+  had when read, such as `admiral` and `chief`.
 - By default `ship` and `land` belong to the lieutenant, and a captain settles only under a grant.
 - A session holds a seat in one group at a time.
 - `request list --waiting` and `--settled-by` refuse a name the group does not know with
@@ -90,6 +93,8 @@ Meanings that changed under the same name:
   without a suspension or an inventory. Any other group refuses with `full_close_required`, which
   names the missing arguments and the next command. Leaving out `--revision` or `--inventory` used
   to be a usage error.
+- On a terminal, `rule list` shows each rule in full under its subject, wrapped to the width, and
+  says once what all rules share. The piped list and JSON are unchanged.
 - The help pages of `group`, `mail`, `watch`, `duty` and `request` list their commands under short
   headings, as `formation --help` does, and wrap them to the terminal.
 - `make update-plugins` reports what Codex says about the trust of the Formation hooks after it

@@ -21,7 +21,7 @@ The lieutenant works from the bottom up:
 
 1. **Stop new work.** Tell the sergeants to finish or hand back, push their work and write the next step. Start no task, session, worktree or deployment. Leave running workers alone.
 2. **Clear the board.** Fix pilot warnings, resolve blocked tasks, and approve proposals that are ready. List what waits for the general. Then count backlog, in-progress, review and blocked tasks. If there are none, write "nothing pending".
-3. **Close the watches.** Pause or remove this repository's watches only.
+3. **Close the watches.** Pause or remove this repository's watches only. Pausing is enough for the verified group close; remove one only to forget what it reported.
 4. **Record gates you still hold**, such as a release or a freeze: [held gates](records.md#held-gates).
 5. **Write the handoff**, with evidence attached:
 
@@ -53,7 +53,7 @@ The lieutenant works from the bottom up:
 3. Settle or pass up every open request. List what stays open with its ID and holder.
 4. Run [record-check.sh](../scripts/record-check.sh) again and fix what differs.
 5. Record the shift's measures: requests that reached the general and how many could have been settled lower, how long they waited, tasks shipped, seats and reinforcements used, and reader gaps. Write "not measured" where you have no evidence.
-6. Run `formation watch stop`, then remove the remaining watches.
+6. Run `formation watch stop`, then remove the remaining watches, or pause any you leave behind. An enabled watch left on blocks a verified close; a paused one does not.
 7. Write your record's execution summary and move it to review.
 
 ## Close the group
@@ -108,4 +108,4 @@ formation group close <group> --revision <suspended revision> --inventory <artif
 2. Add each gap to the inventory with `item`, `successor`, `next_action` and the returned `reference` as `acceptance`.
 3. Save the inventory again, then close with `--incomplete "<reason>"`.
 
-Live writers, pending starts and live readers block both kinds of close. Never report a group closed until the command says so.
+Live writers, pending starts and live leases — a live reader, standby or hook waiter — block both kinds of close. An enabled (`on`) watch blocks only a verified close, as the `watches` gap; hand it off like any other gap for an incomplete close, or pause or remove it. A paused watch blocks neither kind of close and adds no gap. Never report a group closed until the command says so.

@@ -205,8 +205,8 @@ pub(super) fn record(ctx: &Ctx<'_>, change: Change) -> Result<Event, Error> {
         }
         Action::Report | Action::Handoff => match evidence_file.as_ref() {
             Some(path) => {
-                let path = artifact::evidence::local_path(ctx, path)?;
-                let record = artifact::evidence::save(
+                let path = artifact::local_path(ctx, path)?;
+                let record = artifact::save(
                     ctx,
                     &store,
                     &seat,

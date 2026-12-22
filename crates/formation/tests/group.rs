@@ -6949,6 +6949,10 @@ fn refused_handoff_reports_publish_no_attachment_and_a_retry_reuses_it() {
     let attachment = attachment.to_str().unwrap();
     let missing = home.root.path().join("absent.txt");
     let missing = missing.to_str().unwrap();
+    // Resolves to the valid attachment, so only the traversal rule can refuse it.
+    std::fs::create_dir(home.root.path().join("sub")).unwrap();
+    let traversal = home.root.path().join("sub/../results.txt");
+    let traversal = traversal.to_str().unwrap();
     let store = HomeStore::open(&home.path()).unwrap();
     let artifacts = || {
         let group = GroupId::try_new("g-23").unwrap();
@@ -6975,6 +6979,7 @@ fn refused_handoff_reports_publish_no_attachment_and_a_retry_reuses_it() {
         (["--review", "orbit"], "Results", 0),
         (["--evidence-file", attachment], "  \n", 1),
         (["--evidence-file", missing], "Results", 1),
+        (["--evidence-file", traversal], "Results", 1),
         (["--review", "orbit=1"], "Results", 1),
     ] {
         let mut args = report.to_vec();
