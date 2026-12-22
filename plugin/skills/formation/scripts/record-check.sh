@@ -47,10 +47,17 @@ RANK_TAGS = {
 
 # `hm_<owner>/ws_<name>`, as `orbit.workspace.list` reports a workspace.
 OWNER_SELECTOR = re.compile(r"(hm_[A-Za-z0-9_-]+)/ws_[A-Za-z0-9_-]+")
+# A task ID is a command argument and part of a printed command.
+TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+# Control characters, line separators and marks that change the direction of text.
+CONTROL = re.compile(
+    "[\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029"
+    "\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]"
+)
 
 
 def one_line(text: str) -> str:
-    return " ".join(text.split())
+    return " ".join(CONTROL.sub(" ", text).split())
 
 
 def clean_field(value: str) -> str:
@@ -77,7 +84,7 @@ def parse_spec(raw: str) -> tuple[str, str | None, str]:
     if "=" not in raw:
         fail(f"invalid record argument {raw!r}; expected <task id>=[<rank>:]<crew>", code=2)
     task_id, rhs = raw.split("=", 1)
-    if not task_id or not rhs or any(ch.isspace() for ch in task_id) or any(ch.isspace() for ch in rhs):
+    if not TASK_ID.fullmatch(task_id) or not rhs or any(ch.isspace() for ch in rhs):
         fail(f"invalid record argument {raw!r}; expected <task id>=[<rank>:]<crew>", code=2)
     if ":" in rhs:
         role, crew = rhs.split(":", 1)

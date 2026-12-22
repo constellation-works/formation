@@ -74,6 +74,7 @@ structure:
 	python3 -I .github/test_ci_docs.py
 	bash scripts/test-cleanup-branches.sh
 	bash scripts/test-ci-read.sh
+	bash scripts/test-record-check.sh
 	bash scripts/test-nextest.sh
 	bash scripts/test-ci-docs-only.sh
 	bash scripts/test-verify-release-ci.sh

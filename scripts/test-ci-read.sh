@@ -73,7 +73,7 @@ fi
 # A dot segment would climb out of the repos endpoint, and a malformed owner/name is never a
 # repository: both exit 2 before gh runs, so the call log stays empty.
 : > "$CI_READ_CALLS"
-for invalid in '../..' '../orgs' 'owner/..' './repo' 'owner/.' 'owner' 'a/b/c' '/repo' 'owner/'; do
+for invalid in '../..' '../orgs' 'owner/..' './repo' 'owner/.' 'owner' 'a/b/c' '/repo' 'owner/' '-owner/repo'; do
   status=0
   output=$(bash "$reader" --base-only "$invalid" main 2>"$scratch/stderr") || status=$?
   if [[ "$status" -ne 2 || -n "$output" || ! -s "$scratch/stderr" ]]; then
