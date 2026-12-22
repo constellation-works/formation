@@ -736,9 +736,14 @@ pub(crate) fn create_home_store(env: &Env) -> Result<HomeStore, Error> {
 
 /// Whether `<home>/rooms/<name>` holds a legacy room or interim singleton group.
 pub(crate) fn legacy_room_exists(env: &Env, name: &str) -> Result<bool, Error> {
+    Ok(legacy_room(env, name)?.is_some())
+}
+
+/// The store at `<home>/rooms/<name>`, a legacy room or interim singleton group, if there is one.
+pub(crate) fn legacy_room(env: &Env, name: &str) -> Result<Option<Store>, Error> {
     match Store::open(&formation_home(env)?.join("rooms").join(name)) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == Kind::NotFound => Ok(false),
+        Ok(store) => Ok(Some(store)),
+        Err(error) if error.kind() == Kind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
 }

@@ -862,6 +862,37 @@ fn failed_or_unavailable_queue_leaves_the_receipt_for_a_normal_prompt() {
     }
 }
 
+/// The wake runs between a send's commit and its audit event, so closing the room there leaves a
+/// command that succeeded with nowhere to record it.
+#[cfg(unix)]
+#[test]
+fn a_command_that_finishes_after_the_room_closes_records_nothing_in_it() {
+    const READ: &str = "import json, sqlite3, sys; rows = sqlite3.connect(sys.argv[1]).execute(\
+         'SELECT event FROM audit ORDER BY seq'); print(json.dumps([row[0] for row in rows]))";
+    let room = Room::new();
+    let database = room.0.path().join("rooms/trial/inbox.sqlite3");
+    stub_queue(
+        &room,
+        &format!(
+            "python3 -I -c \"import sqlite3; db = sqlite3.connect('{}'); \
+             db.execute(\\\"INSERT INTO room_close VALUES (1, 1, 'chief')\\\"); db.commit()\"",
+            database.display()
+        ),
+    );
+    silent(&room.hook("codex", "stop", &fixture("stop", "receiver")));
+    let events = || {
+        let mut read = room.0.command("python3");
+        read.args(["-I", "-c", READ]).arg(&database);
+        let out = support::output_with_input(&mut read, room.0.path(), b"");
+        serde_json::from_slice::<Vec<String>>(&out.stdout).unwrap()
+    };
+    let before = events();
+
+    room.send("last", "Committed before the close.");
+    assert_wake(&room, "receiver");
+    assert_eq!(events(), before, "an event was written to a closed room");
+}
+
 #[cfg(unix)]
 #[test]
 fn wake_requires_the_current_room_binding_and_a_top_level_codex_hook() {

@@ -52,7 +52,7 @@ impl Room<'_> {
         apply: impl FnOnce(&View<'_, '_>) -> Result<T, Error>,
     ) -> Result<T, Error> {
         match self {
-            Self::Legacy { store, .. } => apply(&View::Legacy(&store.read()?)),
+            Self::Legacy { store, .. } => apply(&View::Legacy(&store.read_compat()?)),
             Self::Group { home, id } => {
                 let snapshot = home.read()?;
                 let group = snapshot.group(id)?;
@@ -71,16 +71,20 @@ impl Room<'_> {
         }
     }
 
-    /// Write as [`Self::write`] does, except that a closed group yields `None` and is not written.
+    /// Write as [`Self::write`] does, except that a closed room or group yields `None` and is not
+    /// written.
     ///
     /// The lifecycle is read inside the write transaction, so a concurrent close cannot land
-    /// between the check and the write. A legacy room always takes `apply`.
+    /// between the check and the write. The store checks a legacy room the same way.
     pub(super) fn write_unless_closed_group<T>(
         &self,
         apply: impl FnOnce(&RoomTx<'_, '_>) -> Result<T, Error>,
     ) -> Result<Option<T>, Error> {
         match self {
-            Self::Legacy { .. } => self.write(apply).map(Some),
+            Self::Legacy { .. } => match self.write(apply) {
+                Err(error) if error.code() == "room_closed" => Ok(None),
+                written => written.map(Some),
+            },
             Self::Group { home, id } => home.write(|tx| {
                 let closed = tx
                     .groups()

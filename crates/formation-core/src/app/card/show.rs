@@ -1,8 +1,8 @@
 //! Compose a card from one read-only room snapshot.
 
 use cw_base::Error;
-use formation_store::RosterSeat;
 use formation_store::contract::{ADMIRAL, rfc3339};
+use formation_store::{RosterSeat, Snapshot};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -112,8 +112,13 @@ pub struct Shown {
 
 pub(super) fn show(ctx: &Ctx<'_>, name: &str) -> Result<Shown, Error> {
     let mail = ctx.mail()?;
-    let snapshot = mail.store.read()?;
-    let roster = grant::require_roster_snapshot(&snapshot)?;
+    let snapshot = mail.store.read_compat()?;
+    compose(&snapshot, &mail.room, name)
+}
+
+/// The card of `name` in `room`, from one snapshot.
+pub(in crate::app) fn compose(snapshot: &Snapshot, room: &str, name: &str) -> Result<Shown, Error> {
+    let roster = grant::require_roster_snapshot(snapshot)?;
     let seat = find(&roster, name)?;
     let details = snapshot.roster().card_context(seat)?;
     let mut warnings = Vec::new();
@@ -126,7 +131,7 @@ pub(super) fn show(ctx: &Ctx<'_>, name: &str) -> Result<Shown, Error> {
     let mut lines = Lines::default();
     lines.room("skill", details.skill);
     lines.room("house rules", details.house_rules);
-    lines.room("group / room", Some(mail.room.clone()));
+    lines.room("group / room", Some(room.to_owned()));
     lines.room("record", seat.record.clone());
     lines.room("crew", details.crew);
     let model = [seat.model.as_deref(), seat.effort.as_deref()]
@@ -167,9 +172,9 @@ pub(super) fn show(ctx: &Ctx<'_>, name: &str) -> Result<Shown, Error> {
         lines.room("may message", Some(recipients));
     }
     lines.room("commands", commands(&roster, seat));
-    let effective = grant::effective_seat(&snapshot, seat, &roster)?;
+    let effective = grant::effective_seat(snapshot, seat, &roster)?;
     lines.room("settles", Some(settles(&effective)));
-    let rule_count = grant::active_rule_count(&snapshot, seat)?;
+    let rule_count = grant::active_rule_count(snapshot, seat)?;
     let noun = if rule_count == 1 { "rule" } else { "rules" };
     lines.room(
         "rules",
@@ -194,7 +199,7 @@ pub(super) fn show(ctx: &Ctx<'_>, name: &str) -> Result<Shown, Error> {
         (None, None)
     };
     Ok(Shown {
-        room: mail.room.clone(),
+        room: room.to_owned(),
         seat: name.to_owned(),
         role: seat.role.clone(),
         workspace: workspace_text,

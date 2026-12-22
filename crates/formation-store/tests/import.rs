@@ -225,9 +225,9 @@ fn import_refuses_unexpired_leases_and_unsafe_sqlite_companions_before_fencing()
         at: 31,
     };
     let store = Store::open(&source)?;
-    let (id, _) = store.write(|tx| tx.watch_reader().register("old-sgt", 123, 30, 40))?;
+    let (id, _) = store.write_closing(|tx| tx.watch_reader().register("old-sgt", 123, 30, 40))?;
     assert!(HomeStore::preview_room_import(fixture.path(), "old-room", 32).is_err());
-    store.write(|tx| tx.watch_reader().leave(id, 31))?;
+    store.write_closing(|tx| tx.watch_reader().leave(id, 31))?;
     let preview = HomeStore::preview_room_import(fixture.path(), "old-room", 32)?;
     let request = ImportRoom {
         fingerprint: &preview.fingerprint,

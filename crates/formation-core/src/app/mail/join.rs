@@ -26,6 +26,7 @@ pub(super) fn run(
     name: String,
     route: Option<Route<'_>>,
 ) -> Result<Outcome, Error> {
+    store.require_open()?;
     let seat_dir = store.seat_dir(&name)?;
     let mut claimed = match session.zip(route) {
         Some((session, route)) => Some((Claim::take(route.sessions_dir, session)?, route.room)),

@@ -8,6 +8,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use crate::output::Mode;
+use crate::output::common::text::display_line;
 use crate::output::common::{json, stdout_result, terminal};
 
 pub(super) fn seat_list_output(listing: &SeatListing, mode: Mode) -> ExitCode {
@@ -155,15 +156,15 @@ fn write_seat_detail(out: &mut impl Write, detail: &SeatDetail) -> io::Result<()
     writeln!(
         out,
         "seat          {} ({}, {}, {})",
-        cw_cli::escape(&detail.seat),
-        cw_cli::escape(&detail.rank),
+        display_line(&detail.seat),
+        display_line(&detail.rank),
         active_word,
         detail.state,
     )?;
     writeln!(
         out,
         "group         {} ({})",
-        cw_cli::escape(&detail.group),
+        display_line(&detail.group),
         detail.group_status.as_str(),
     )?;
     for line in &detail.brief.lines {
@@ -171,7 +172,7 @@ fn write_seat_detail(out: &mut impl Write, detail: &SeatDetail) -> io::Result<()
             continue;
         }
         let label = format!("{}:", line.label);
-        let value = cw_cli::escape(&line.text);
+        let value = display_line(&line.text);
         let tag = match line.source {
             BriefSource::Group => "",
             BriefSource::Filed => " [filed]",
@@ -187,7 +188,7 @@ fn write_seat_detail(out: &mut impl Write, detail: &SeatDetail) -> io::Result<()
             "brief         {}/{} bytes filed by {} at {}",
             detail.brief.filed_bytes,
             detail.brief.filed_limit_bytes,
-            cw_cli::escape(by),
+            display_line(by),
             at,
         )?,
         _ => writeln!(
