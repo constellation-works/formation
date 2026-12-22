@@ -262,8 +262,9 @@ requires current evidence and the colonel's review of every platoon report. An i
 close records its gaps and accepting successors from the inventory. Live writers and leases
 prevent either close.
 
-A group that nobody used needs none of this. From the general's terminal, name only the group to
-see what was found, then add --confirm. Every other group is told what is missing.
+A group that nobody used needs none of this, on a host without a close fence checker. From the
+general's terminal, name only the group to see what was found, then add --confirm. Any other
+group, and any group on a host with a fence checker, is told what the full close needs.
 
 Examples:
   formation group close g-26 --confirm
