@@ -1748,6 +1748,13 @@ fn page(root: &TempRoot, args: &[&str], columns: u16) -> support::OnTerminal {
     page
 }
 
+/// `text` with every whitespace character removed, so a wrapped line break does not matter.
+fn unspaced(text: &str) -> String {
+    text.chars()
+        .filter(|character| !character.is_whitespace())
+        .collect()
+}
+
 #[cfg(unix)]
 #[test]
 fn rule_list_on_a_terminal_puts_full_text_under_each_subject() {
@@ -1827,7 +1834,7 @@ A rule's source and date: formation rule show <id>
         seat.stderr
     );
 
-    for columns in [60, 80, 200] {
+    for columns in [6, 60, 80, 200] {
         let shown = page(&root, &[], columns).stdout;
         assert!(
             shown
@@ -1835,9 +1842,11 @@ A rule's source and date: formation rule show <id>
                 .all(|line| line.chars().count() <= columns.into()),
             "{shown}"
         );
-        let words = shown.split_whitespace().collect::<Vec<_>>().join(" ");
+        // A narrow page breaks words across lines, so the rule is compared without its spaces.
         assert!(
-            words.contains("and say what it will do and when it will end."),
+            unspaced(&shown).contains(&unspaced(
+                "Ask before you start a drain, and say what it will do and when it will end."
+            )),
             "{shown}"
         );
     }
