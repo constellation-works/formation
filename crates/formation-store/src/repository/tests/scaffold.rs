@@ -255,19 +255,69 @@ fn read_owned_enforces_home_and_file_modes_and_caps() -> Result<(), Box<dyn std:
     Ok(())
 }
 
-/// The public path is under `/etc`, which a test cannot prepare, so the loader is judged here.
+/// The public path is under `/etc`, which a test cannot prepare, so the loader is judged here,
+/// with a temporary directory standing in for `/` and its owner for root.
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "unit test creates and removes fixture verifier files and modes"
+)]
 #[test]
 fn a_close_fence_checker_counts_as_absent_only_under_protected_parents()
 -> Result<(), Box<dyn std::error::Error>> {
-    let system = canonical(Path::new("/etc"))?;
-    let missing = system.join("formation-test-absent/close-fence");
-    assert_eq!(load_close_fence_config(&missing)?, None);
-    // A directory that exists but holds no verifier is broken, not absent.
-    assert!(load_close_fence_config(&system).is_err());
-    // Nothing is taken as absent below a directory another user could have emptied.
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    // Fixture modes are set outright, so they do not follow the umask.
+    let set_mode = |path: &Path, mode: u32| -> io::Result<()> {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+    };
+
     let root = cw_testkit::TempRoot::new("FORMATION")?;
-    let unprotected = canonical(root.path())?.join("close-fence");
-    assert!(load_close_fence_config(&unprotected).is_err());
+    let anchor = canonical(root.path())?;
+    let uid = std::fs::metadata(&anchor)?.uid();
+    let parent = anchor.join("formation");
+    let directory = parent.join("close-fence");
+    let checker = directory.join("formation-close-fence");
+    let owner = directory.join("owner");
+    let load = || load_close_fence_config(&directory, &anchor, uid);
+    assert_eq!(load()?, None);
+
+    // A directory that exists but holds no verifier is broken, not absent.
+    std::fs::create_dir_all(&directory)?;
+    set_mode(&parent, 0o755)?;
+    set_mode(&directory, 0o755)?;
+    assert!(load().is_err());
+
+    write(&checker, b"#!/bin/sh\n", 0o755)?;
+    write(&owner, b"external-owner\n", 0o644)?;
+    set_mode(&checker, 0o755)?;
+    set_mode(&owner, 0o644)?;
+    assert_eq!(
+        load()?,
+        Some((checker.clone(), "external-owner".to_owned()))
+    );
+    assert!(load_close_fence_config(&directory, &anchor, uid.wrapping_add(1)).is_err());
+    // The production trust root does not accept the same files.
+    assert!(load_close_fence_config(&directory, Path::new("/"), 0).is_err());
+
+    for (path, broken, sound) in [
+        (&checker, 0o644, 0o755),
+        (&checker, 0o775, 0o755),
+        (&owner, 0o664, 0o644),
+    ] {
+        set_mode(path, broken)?;
+        assert!(load().is_err(), "{path:?} {broken:o}");
+        set_mode(path, sound)?;
+    }
+    std::fs::remove_file(&owner)?;
+    assert!(load().is_err());
+
+    // Nothing is taken as absent below a directory another user could have emptied.
+    std::fs::remove_file(&checker)?;
+    std::fs::remove_dir(&directory)?;
+    assert_eq!(load()?, None);
+    set_mode(&parent, 0o775)?;
+    assert!(load().is_err());
     Ok(())
 }
