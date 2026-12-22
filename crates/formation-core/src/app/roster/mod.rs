@@ -288,7 +288,7 @@ impl App for Roster {
 
     fn audit(cmd: &Command) -> Option<AuditAction> {
         match cmd {
-            Command::Close => Some(AuditAction::new("roster close", [])),
+            Command::Close => Some(AuditAction::new(runtime::ROSTER_CLOSE, [])),
             Command::Check(_)
             | Command::CheckPlan(_)
             | Command::ListRanks
