@@ -85,7 +85,7 @@ Meanings that changed under the same name:
 ### Changed
 
 - The help pages of `group`, `mail`, `watch`, `duty` and `request` list their commands under short
-  headings, as `formation --help` does.
+  headings, as `formation --help` does, and wrap them to the terminal.
 
 ### Rollback
 

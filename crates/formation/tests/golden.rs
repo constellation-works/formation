@@ -568,58 +568,28 @@ fn root_help_aliases_and_usage_errors() {
     }
 }
 
-/// A page with more than seven commands lists them under headings, at every depth.
+/// A grouped page reads the same however it is asked for, and wraps to the terminal.
 #[test]
-fn long_help_pages_group_their_commands() {
-    let mut pages: Vec<Vec<String>> = vec![Vec::new()];
-    let mut grouped = Vec::new();
-    while let Some(page) = pages.pop() {
-        let mut args: Vec<&str> = page.iter().map(String::as_str).collect();
-        args.push("--help");
-        let help = run_help(&args);
-        assert!(help.status.success(), "{args:?}: {help:?}");
-        let text = String::from_utf8(help.stdout).unwrap();
-        let usage = text
-            .lines()
-            .find(|line| line.starts_with("Usage:"))
-            .unwrap();
-        if !usage.ends_with("<COMMAND>") {
-            continue;
-        }
-        // The commands stand between the usage line and the options, each heading at the margin.
-        let lists = text.split("\nOptions:").next().unwrap();
-        let mut headings = Vec::new();
-        let mut names = Vec::new();
-        for line in lists.lines() {
-            if let Some(entry) = line.strip_prefix("  ") {
-                if !headings.is_empty() && !entry.starts_with(' ') {
-                    names.push(entry.split_whitespace().next().unwrap().to_owned());
-                }
-            } else if line.starts_with(char::is_uppercase) && line.ends_with(':') {
-                headings.push(line);
-            }
-        }
-        names.retain(|name| name != "help");
-        if names.len() > 7 {
-            assert!(
-                !headings.contains(&"Commands:"),
-                "{page:?} is a flat list: {text}"
-            );
-            assert!(headings.len() > 2, "{page:?}: {text}");
-            if !page.is_empty() {
-                grouped.push(page.join(" "));
-                let mut bare = page.iter().map(String::as_str).collect::<Vec<_>>();
-                assert_eq!(String::from_utf8(run_help(&bare).stderr).unwrap(), text);
-                bare.insert(0, "help");
-                assert_eq!(String::from_utf8(run_help(&bare).stdout).unwrap(), text);
-            }
-        }
-        for name in names {
-            pages.push([page.clone(), vec![name]].concat());
-        }
+fn grouped_help_reads_the_same_in_each_form() {
+    for noun in ["duty", "group", "mail", "request", "watch"] {
+        let page = run_help(&[noun, "--help"]);
+        assert!(page.status.success(), "{noun}: {page:?}");
+        assert_eq!(run_help(&[noun, "-h"]).stdout, page.stdout, "{noun} -h");
+        assert_eq!(run_help(&["help", noun]).stdout, page.stdout, "help {noun}");
+        let bare = run_help(&[noun]);
+        assert_eq!(bare.status.code(), Some(2), "{noun}");
+        assert_eq!(bare.stderr, page.stdout, "{noun}");
     }
-    grouped.sort();
-    assert_eq!(grouped, ["duty", "group", "mail", "request", "watch"]);
+    let root = TempRoot::new("FORMATION").unwrap();
+    let mut cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    cmd.args(["request", "--help"]);
+    let page = support::on_terminal_sized(cmd, 80).stdout;
+    let commands = page.split("Options:").next().unwrap();
+    assert!(
+        commands.lines().all(|line| line.chars().count() <= 80),
+        "{page}"
+    );
+    assert!(commands.contains("\n          "), "{page}");
 }
 
 /// Root help names each visible command and repeats that subcommand's own

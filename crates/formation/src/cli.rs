@@ -1,67 +1,143 @@
 //! Owns the root command declaration and may import command, clap and cw-cli.
 
 use clap::{CommandFactory, Parser};
+use cw_cli::help::{self, Group};
 
 use crate::command::Command;
 
-/// The headings of the root page.
-const ROOT: Sections = &[
-    ("Setup and help", &["init", "update", "completions", "help"]),
-    (
-        "Shift",
-        &["group", "status", "roster", "unit", "rank", "duty"],
-    ),
-    ("Communication", &["mail", "watch", "hook"]),
-    ("Authority", &["grant", "house", "rule", "request"]),
+/// The headings of the root page, each with its commands in working order.
+pub(crate) const ROOT: &[Group<'_>] = &[
+    Group {
+        heading: "Setup",
+        commands: &["init", "update", "completions", "help"],
+    },
+    Group {
+        heading: "Shift",
+        commands: &["group", "status", "roster", "unit", "rank", "duty"],
+    },
+    Group {
+        heading: "Communication",
+        commands: &["mail", "watch", "hook"],
+    },
+    Group {
+        heading: "Authority",
+        commands: &["grant", "house", "rule", "request"],
+    },
 ];
 
-/// The commands whose own help page is long enough to need headings.
-const NOUNS: &[(&str, Sections)] = &[
+/// The headings of each command whose own help page is long enough to need them.
+pub(crate) const NOUNS: &[(&str, &[Group<'_>])] = &[
     (
         "group",
         &[
-            ("Inspect", &["list", "show"]),
-            ("Open", &["check", "add", "start"]),
-            ("Run", &["apply", "update", "handoff"]),
-            ("Finish", &["close"]),
-            ("Help", &["help"]),
+            Group {
+                heading: "Inspect",
+                commands: &["list", "show"],
+            },
+            Group {
+                heading: "Open",
+                commands: &["check", "add", "start"],
+            },
+            Group {
+                heading: "Run",
+                commands: &["apply", "update", "handoff"],
+            },
+            Group {
+                heading: "Finish",
+                commands: &["close"],
+            },
+            Group {
+                heading: "Help",
+                commands: &["help"],
+            },
         ],
     ),
     (
         "duty",
         &[
-            ("Inspect", &["list", "show", "check"]),
-            ("Work", &["report", "block", "handoff"]),
-            ("Settle", &["verify", "waive"]),
-            ("Help", &["help"]),
+            Group {
+                heading: "Inspect",
+                commands: &["list", "show", "check"],
+            },
+            Group {
+                heading: "Work",
+                commands: &["report", "block", "handoff"],
+            },
+            Group {
+                heading: "Settle",
+                commands: &["verify", "waive"],
+            },
+            Group {
+                heading: "Help",
+                commands: &["help"],
+            },
         ],
     ),
     (
         "mail",
         &[
-            ("Join", &["join", "who"]),
-            ("Send", &["send", "sent"]),
-            ("Read", &["inbox", "show", "log", "ack"]),
-            ("Help", &["help"]),
+            Group {
+                heading: "Join",
+                commands: &["join", "who"],
+            },
+            Group {
+                heading: "Send",
+                commands: &["send", "sent"],
+            },
+            Group {
+                heading: "Read",
+                commands: &["inbox", "show", "log", "ack"],
+            },
+            Group {
+                heading: "Help",
+                commands: &["help"],
+            },
         ],
     ),
     (
         "watch",
         &[
-            ("Inspect", &["list", "check"]),
-            ("Set up", &["add", "pause", "resume", "remove"]),
-            ("Read", &["run", "wait", "stop"]),
-            ("Help", &["help"]),
+            Group {
+                heading: "Inspect",
+                commands: &["list", "check"],
+            },
+            Group {
+                heading: "Set up",
+                commands: &["add", "pause", "resume", "remove"],
+            },
+            Group {
+                heading: "Read",
+                commands: &["run", "wait", "stop"],
+            },
+            Group {
+                heading: "Help",
+                commands: &["help"],
+            },
         ],
     ),
     (
         "request",
         &[
-            ("Inspect", &["list", "show"]),
-            ("Ask", &["open", "advise", "pass"]),
-            ("Decide", &["settle", "reopen"]),
-            ("Between groups", &["carry"]),
-            ("Help", &["help"]),
+            Group {
+                heading: "Inspect",
+                commands: &["list", "show"],
+            },
+            Group {
+                heading: "Ask",
+                commands: &["open", "advise", "pass"],
+            },
+            Group {
+                heading: "Decide",
+                commands: &["settle", "reopen"],
+            },
+            Group {
+                heading: "Between groups",
+                commands: &["carry"],
+            },
+            Group {
+                heading: "Help",
+                commands: &["help"],
+            },
         ],
     ),
 ];
@@ -78,97 +154,35 @@ pub(crate) struct Cli {
     pub(crate) command: Command,
 }
 
-/// The headings of one help page, each with its commands in working order.
-type Sections = &'static [(&'static str, &'static [&'static str])];
-
-/// The derived commands and kit completions.
-pub(crate) fn root() -> clap::Command {
-    let command = Cli::command().subcommand(cw_cli::completion::command());
-    // Building adds each page's `help` command, which the lists name too.
+/// The derived commands and kit completions, with the long help pages grouped by the kit and
+/// wrapped to `help_width`.
+pub(crate) fn root(help_width: Option<usize>) -> clap::Command {
+    let command = tree();
+    // A page needs its built form: the full command path, the global options and `help`.
     let mut built = command.clone();
     built.build();
-    let pages: Vec<(&str, String)> = NOUNS
-        .iter()
-        .map(|(noun, sections)| {
-            let page = built
-                .find_subcommand(noun)
-                .unwrap_or_else(|| panic!("help sections name unknown command {noun}"));
-            (*noun, help_template(page, sections))
-        })
-        .collect();
-    // Changing one command by name would move it to the end of the completions.
-    command
-        .mut_subcommands(|page| {
-            let template = pages.iter().find(|(noun, _)| *noun == page.get_name());
-            match template {
-                Some((_, template)) => page.help_template(template.clone()),
-                None => page,
+    let command = command.mut_subcommands(|page| {
+        let name = page.get_name();
+        let sections = NOUNS.iter().find(|(noun, _)| *noun == name);
+        match (sections, built.find_subcommand(name)) {
+            (Some((_, sections)), Some(built)) => {
+                let mut grouped = help::grouped(built.clone(), sections, help_width);
+                page.override_help(grouped.render_help())
             }
-        })
-        .help_template(help_template(&built, ROOT))
+            _ => page,
+        }
+    });
+    help::grouped(command, ROOT, help_width)
 }
 
-/// Render the grouped help page of `command` from clap's assembled command tree.
-///
-/// Each section lists command names; the description for a name is read from
-/// that subcommand's clap declaration (`get_about`), so the list cannot
-/// drift from the declared commands or attach a summary to the wrong command by position.
-fn help_template(command: &clap::Command, sections: Sections) -> String {
-    let page = command.get_name();
-    let visible_commands = || {
-        command
-            .get_subcommands()
-            .filter(|subcommand| !subcommand.is_hide_set())
-    };
-    let name_width = visible_commands()
-        .map(|subcommand| subcommand.get_name().len())
-        .max()
-        .unwrap_or_default();
-    let mut listed = 0;
-    let lists = sections
-        .iter()
-        .map(|(heading, names)| {
-            let mut section = format!("{heading}:");
-            for name in *names {
-                let subcommand = command.find_subcommand(name).unwrap_or_else(|| {
-                    panic!("{page} help section {heading} names unknown command {name}")
-                });
-                if subcommand.is_hide_set() {
-                    continue;
-                }
-                listed += 1;
-                let about = subcommand.get_about().map(|about| about.to_string());
-                let about = about.filter(|about| !about.is_empty()).unwrap_or_else(|| {
-                    panic!("{page} help command {name} has no clap about description")
-                });
-                section.push_str(&format!(
-                    "\n  {:<name_width$}  {about}",
-                    subcommand.get_name()
-                ));
-            }
-            section
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(listed, visible_commands().count());
-    for subcommand in visible_commands() {
-        assert!(
-            sections
-                .iter()
-                .any(|(_, names)| names.contains(&subcommand.get_name())),
-            "{page} help sections must include visible command {}",
-            subcommand.get_name()
-        );
-    }
-
-    format!(
-        "{{about-with-newline}}\n{{usage-heading}} {{usage}}\n\n{}\n\nOptions:\n{{options}}\n",
-        lists.join("\n\n")
-    )
+/// The commands as declared, before their help is grouped.
+pub(crate) fn tree() -> clap::Command {
+    Cli::command().subcommand(cw_cli::completion::command())
 }
 
 /// The root command without `--version`, used to generate completions. The kit
 /// copies the visible arguments onto a bare command, and clap's debug assertions reject a copied
 /// version action there, so the script leaves `-V` out.
 pub(crate) fn completion_root() -> clap::Command {
-    root().disable_version_flag(true)
+    root(None).disable_version_flag(true)
 }

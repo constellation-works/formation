@@ -1,4 +1,4 @@
-Install a Formation release, then refresh the skill and hooks
+Install a Formation release and bring its files up to date
 
 Usage: formation update [OPTIONS]
 

@@ -2,9 +2,9 @@ Coordinate agent sessions, shifts and communication
 
 Usage: formation [OPTIONS] <COMMAND>
 
-Setup and help:
-  init         Install the Formation skill and provider hooks from this binary
-  update       Install a Formation release, then refresh the skill and hooks
+Setup:
+  init         Set up Formation: install its skill and provider hooks
+  update       Install a Formation release and bring its files up to date
   completions  Print shell completions
   help         Print this message or the help of the given subcommand(s)
 
