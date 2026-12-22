@@ -1988,7 +1988,12 @@ fn returning_condition_reuses_persisted_absence_across_reader_takeover() {
     holder.terminate().unwrap();
     assert_reader_exited_cleanly(holder.wait_within(Duration::from_secs(5)));
     let standby_pid = standby.pid();
-    standby.until(Duration::from_secs(5), || {
+    // The standby polls once a second, but one pass can wait up to 5s for the store
+    // write lock and still succeed, and store I/O errors back off 1s, 2s, then 4s.
+    // 15s covers that path while staying below the holder's remaining lease (a 45s
+    // lease renewed every 15s leaves at least 30s), so passing still proves takeover
+    // from the clean stop, not lease expiry.
+    standby.until(Duration::from_secs(15), || {
         (group.listing("recipient")["reader"]["active"]["pid"] == standby_pid).then_some(())
     });
 
