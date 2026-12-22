@@ -8351,6 +8351,32 @@ fn a_full_close_without_its_arguments_names_them_and_the_next_command() {
         partial.stderr,
         "error: group g-23 was never used. Close it with: formation group close g-23 --confirm\n"
     );
+    // Every full-close flag on a group that needs no inventory gets the plain close's own code,
+    // and the JSON caller is told the same command as the human one.
+    let before = lifecycle(&home);
+    for flags in [
+        &["--revision", "1"][..],
+        &["--inventory", "ARTIFACT"],
+        &["--inventory-file", "inventory.json"],
+        &["--incomplete", "stopped early"],
+    ] {
+        let args = [flags, &["--json"]].concat();
+        let refused = plain_close(&home, &args);
+        assert_eq!(
+            refused.status.code(),
+            Some(1),
+            "{flags:?}: {}",
+            refused.stdout
+        );
+        let error: Value = serde_json::from_str(&refused.stderr).unwrap();
+        assert_eq!(error["code"], "plain_close_required", "{flags:?}: {error}");
+        assert_eq!(
+            error["error"],
+            "group g-23 was never used. Close it with: formation group close g-23 --confirm",
+            "{flags:?}"
+        );
+    }
+    assert_eq!(lifecycle(&home), before);
     home.join("0-colonel", OPENING);
     let active = plain_close(&home, &[]).stderr;
     assert!(
@@ -8374,17 +8400,24 @@ fn a_full_close_without_its_arguments_names_them_and_the_next_command() {
         suspended.contains("--revision 2 --inventory-file inventory.json"),
         "{suspended}"
     );
+    // A group that was used still needs the full close, so its code stays full_close_required.
+    let used = plain_close(&home, &["--revision", "2", "--json"]);
+    let error: Value = serde_json::from_str(&used.stderr).unwrap();
+    assert_eq!(error["code"], "full_close_required", "{error}");
 }
 
 /// The host's checker decides alone where there is one, and a change made between the first read
-/// and the archive is seen. The command runs through its host port in a fixture subprocess.
+/// and the archive is seen. The command runs through its host port in a fixture subprocess. A
+/// full-close flag (`partial`) on a group nobody used changes only the code of its refusal.
 #[test]
 fn an_installed_checker_or_a_late_join_stops_the_plain_close() {
-    for (host, code) in [
-        ("trusted", "full_close_required"),
-        ("untrusted", "group_close_refused"),
-        ("late", "full_close_required"),
-        ("absent", ""),
+    for (host, partial, code) in [
+        ("trusted", false, "full_close_required"),
+        ("untrusted", false, "group_close_refused"),
+        ("late", false, "full_close_required"),
+        ("absent", false, ""),
+        ("absent", true, "plain_close_required"),
+        ("trusted", true, "full_close_required"),
     ] {
         let home = Home::new();
         home.open("opening-1", PLAN);
@@ -8400,15 +8433,22 @@ fn an_installed_checker_or_a_late_join_stops_the_plain_close() {
                 "--nocapture",
                 "--ignored",
             ]);
+        if partial {
+            command.env("FORMATION_PLAIN_CLOSE_PARTIAL", "1");
+        }
         let out = support::output_with_input(&mut command, home.root.path(), b"");
         assert!(out.status.success(), "{out:?}");
         let outcome = std::fs::read_to_string(result).unwrap();
         assert!(
             outcome.starts_with(code) && outcome.is_empty() == code.is_empty(),
-            "{host}: {outcome}"
+            "{host} partial={partial}: {outcome}"
         );
         let status = if code.is_empty() { "closed" } else { "active" };
-        assert_eq!(home.show("g-23")["status"], status, "{host}");
+        assert_eq!(
+            home.show("g-23")["status"],
+            status,
+            "{host} partial={partial}"
+        );
     }
 }
 
@@ -8453,7 +8493,7 @@ fn plain_close_fixture_entry() {
     let command = Command::CloseUnusedGroup(PlainCloseRequest {
         group: "g-23".into(),
         confirm: true,
-        partial: false,
+        partial: std::env::var_os("FORMATION_PLAIN_CLOSE_PARTIAL").is_some(),
         host: Box::new(Port(std::env::var("FORMATION_PLAIN_CLOSE").unwrap(), home)),
     });
     let env = formation_core::Env::from_process().with_terminal(true);
