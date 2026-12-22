@@ -745,7 +745,45 @@ A rerun updates or retires unchanged files and hook groups that `init` wrote, an
 - **Codex:** Review and trust the hooks when prompted, and again whenever they change.
 - **Every client:** Open a new chat so the new hooks load; an open chat keeps the hooks it started with.
 - **Permission refusal:** If `init` refuses a directory writable by others, run `chmod go-w` on that directory and rerun.
-- **From a checkout:** Run `make update-plugins` instead of `init`, and rerun it after pulling changes.
+- **From a checkout:** Run `make update-plugins` instead of `init`, rerun it after pulling changes, then [check Codex mail](#check-codex-mail-after-a-refresh).
+
+### Check Codex mail after a refresh
+
+Codex skips a plugin hook until you trust it, and a successful install does not show that mail will arrive. After `make update-plugins` refreshes the Codex plugin, it prints what Codex's app server reports for the Formation hooks, `UserPromptSubmit` and `Stop`:
+
+| Report | What to do |
+| --- | --- |
+| `NEEDS REVIEW` | Open **Settings → Hooks** (desktop app) or run `/hooks` (CLI). Review, enable and trust the named hooks |
+| `trusted` | Do not approve again. Run the smoke check |
+| `UNVERIFIED` | Codex gave no usable status, so trust and delivery are unverified. Check both hooks in **Settings → Hooks** or `/hooks`, then run the smoke check |
+
+Only you approve hooks: Formation never writes Codex trust. With `codex-cli` 0.179.0, a change to any file in the installed plugin, including the skill alone, can turn a trusted hook into `modified`. The report describes the `codex` on your `PATH` and its `CODEX_HOME`, which can differ from what a desktop app uses. To print the report again, run `python3 -I scripts/report-codex-hook-trust.py` from the checkout.
+
+Run the smoke check after each plugin refresh or Codex upgrade, and again after you approve hooks. Use a new test seat and a new token each time, such as `smoke-20261222a` in place of `<token>`:
+
+1. Note `codex --version` (and the desktop app's version), the `formation` version in `codex plugin list`, `git rev-parse HEAD` and the trust report.
+2. Restart Codex, open a new chat and send it: `Run formation mail join smoke-seat <token>, then stop. When Formation mail arrives, quote its header line. Do not run formation mail inbox or log.`
+3. When that turn ends, send one message from a terminal, not from an agent chat:
+
+   ```sh
+   formation mail send smoke-seat --room <token> --id <token> --body <token>
+   ```
+
+   Note the receipt it prints.
+4. Watch the test chat. If nothing arrives within a minute, send it `OK`.
+5. Read the delivery record from the terminal:
+
+   ```sh
+   formation mail log <token> --seat smoke-seat --json
+   ```
+
+6. Close the test room with `formation roster close <token>`.
+
+The check passes only when **both** are true for your receipt: the chat quotes `From admiral, sent from a terminal at …, receipt <n>, id <token>:`, and the log entry has a `delivered` time. None of these passes by itself: a `stored` message, a wake prompt, or a message read with `formation mail inbox`, which never sets `delivered`.
+
+When the report is `NEEDS REVIEW`, run the check once **before** you approve, so you have a baseline: expect `delivered` to be `null`. Then approve the hooks, print the report again, and repeat from step 1. Keep both results: version, trust report, receipt and `delivered`.
+
+To rehearse on a disposable profile, set `CODEX_HOME` to an empty directory, run `codex login`, `codex plugin marketplace add "$PWD"` and `codex plugin add formation@formation-local`, then use the `codex` CLI from that shell. That profile has its own trust, so a pass there says nothing about your everyday profile.
 
 ### Updating Formation
 

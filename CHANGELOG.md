@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed
+
+- `make update-plugins` now reports what Codex says about the Formation hooks' trust after it
+  refreshes the plugin, and `docs/usage.md` gives a smoke check for mail delivery. Approving hooks
+  stays manual.
+
 ### Added (opt-in `--cli-version 2`; defaults unchanged)
 
 - Opt-in `--cli-version 2` platoon-command transition surface (`group`, `unit`, `rank`, `duty`,
