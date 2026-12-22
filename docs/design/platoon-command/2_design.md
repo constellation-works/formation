@@ -657,7 +657,7 @@ These rules came from the first shifts and hold for every seat. The
 - **Codex.** Seats run in desktop chats. A child made with the collaboration tools has
   no chat of its own.
 - **Antigravity.** A conversation can hold a seat, and nothing outside can wake it.
-- **All of them.** Seat names use `[a-z0-9-]`, at most 24 characters. Local sessions
+- **All of them.** Seat names are 1 to 96 ASCII letters (either case), digits, hyphens or underscores. Local sessions
   stop when the machine sleeps or the app closes. Orbit residents do not. No host
   enforces who may message whom.
 

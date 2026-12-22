@@ -2,7 +2,7 @@
 title: Formation — Delegated authority design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 status: Accepted
 feature: delegated-authority
 doc_role: design
@@ -207,7 +207,7 @@ Each row is one seat. `reports_to` is that seat's parent in the applied roster: 
 - **The asker reads the state, not the mail.** A message from another session stays a request and never an approval. A request in state `settled` is the approval: it names either the general's answer and its source, or a seat and a grant that `grant check` confirms.
 - **A grant permits and never obliges.** A holder that is unsure passes the request up with what it found.
 - **`--blocking`** means the asker's work has stopped. Everything else waits for the next batch.
-- **A request's id names its group,** so one still open at close keeps its id when `formation request carry --from <group>` copies it into the next group. From a closed group only the general runs it, from a terminal. A holder that is on the new roster keeps the request. Otherwise it goes to the colonel, or to the general if the asker is gone too.
+- **A request's id names its group,** so one still open at close keeps its id when `formation request carry --from <group>` copies it into the next group. From a closed group only the general runs it, from a terminal, or that group's opening colonel runs it, from the session that closed the group or by naming the seat with `--as`. A general-held request stays with the general. A seat holder keeps the request when it is the new roster's colonel or an ancestor of the asker there. Otherwise it goes to the new roster's colonel, or to the general if the asker or that colonel is missing.
 
 ### Routing
 

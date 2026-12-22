@@ -2,7 +2,7 @@
 title: Formation — Terminal output design
 owner: claude
 created_date: 2026-11-28
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 status: Accepted
 feature: terminal-output
 doc_role: design
@@ -109,7 +109,7 @@ Now:
 ```
 SEAT              UNDELIVERED  UNACKNOWLEDGED  HELD  SEEN
 0-maj-ops         0            3               yes   2026-11-29T03:31:31Z
-0-maj-ops            1            1               no    2026-11-28T21:50:54Z
+0-maj-arc            1            1               no    2026-11-28T21:50:54Z
 general           0            0               -     -
 ```
 
@@ -118,7 +118,7 @@ Proposed:
 ```
 SEAT       HELD  SEEN         UNDELIVERED  UNACKNOWLEDGED
 0-maj-ops  yes   03:31                  0               3
-0-maj-ops     no    11-28 21:50            1               1
+0-maj-arc  no    11-28 21:50            1               1
 general    -     -                      0               0
 ```
 
