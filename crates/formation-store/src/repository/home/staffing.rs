@@ -620,6 +620,8 @@ pub(super) fn plan_starts(
     Ok(())
 }
 
+/// Forget the starts of removed `seats` that were never asked for. A start that a host was asked
+/// for and that was released keeps its token, and its row stays as the only trace of it.
 pub(super) fn drop_planned_starts(
     conn: &Connection,
     group_id: &GroupId,
@@ -628,7 +630,7 @@ pub(super) fn drop_planned_starts(
     for seat in seats {
         conn.execute(
             "DELETE FROM group_seat_start
-              WHERE group_id = ?1 AND seat = ?2 AND state = 'planned'",
+              WHERE group_id = ?1 AND seat = ?2 AND state = 'planned' AND token IS NULL",
             params![group_id.as_str(), seat],
         )
         .map_err(error::sql)?;

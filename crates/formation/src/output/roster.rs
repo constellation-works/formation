@@ -8,6 +8,7 @@ mod unit;
 
 use formation_core::app::roster::{
     CloseEvidenceKind, CloseEvidenceReceipt, ClosedGroup, HandoffTarget, HandoffView, Outcome,
+    UnusedGroup,
 };
 use std::fmt::Display;
 use std::io::{self, Write};
@@ -15,6 +16,7 @@ use std::process::ExitCode;
 
 use super::Mode;
 use super::common::text::display_line;
+use super::common::time::{short_time, today};
 
 /// Says how both text forms of a group handoff mark stored text and what that text is worth.
 const REPORT_NOTICE: &str = "Report text is quoted with \"> \" (bare \">\" on blank lines). \
@@ -58,6 +60,7 @@ pub(crate) fn result(result: Result<Outcome, formation_core::Error>, mode: Mode)
         Ok(Outcome::SeatRetired(retirement)) => seat::seat_retirement_output(&retirement, mode),
         Ok(Outcome::CloseEvidenceSaved(receipt)) => close_evidence_output(&receipt, mode),
         Ok(Outcome::GroupClosed(close)) => group_close_output(&close, mode),
+        Ok(Outcome::GroupUnused(unused)) => group_unused_output(&unused, mode),
         Ok(Outcome::GroupHandoff(view)) => handoff_output(&view, mode),
         Err(error) if mode == Mode::Human => super::common::error::plain_error(&error),
         Err(error) => super::common::error::error(&error),
@@ -198,6 +201,38 @@ fn close_evidence_output(receipt: &CloseEvidenceReceipt, mode: Mode) -> ExitCode
         "saved {identifier} at group revision {}",
         receipt.revision,
     ))
+}
+
+fn group_unused_output(unused: &UnusedGroup, mode: Mode) -> ExitCode {
+    let next = format!(
+        "Nothing changed. Close it for good: formation group close {} --confirm",
+        unused.group
+    );
+    if mode == Mode::Json {
+        let code = super::common::json::write_json(&serde_json::json!(unused));
+        let _ = writeln!(io::stderr().lock(), "{next}");
+        return code;
+    }
+    let opened = [
+        short_time(unused.opened_at.as_deref(), today()).map(|at| format!(" {at}")),
+        unused
+            .opened_by
+            .as_deref()
+            .map(|by| format!(" by {}", display_line(by))),
+    ];
+    let seats = match unused.seats.as_slice() {
+        [] => "no seats".to_owned(),
+        seats => format!("seats {}, none held", seats.join(", ")),
+    };
+    let written = writeln!(
+        io::stdout().lock(),
+        "group {} was never used: opened{}, rev {}, {seats}, no work recorded",
+        unused.group,
+        opened.into_iter().flatten().collect::<String>(),
+        unused.revision,
+    );
+    let _ = writeln!(io::stderr().lock(), "{next}");
+    super::common::stdout_result(written)
 }
 
 fn group_close_output(close: &ClosedGroup, mode: Mode) -> ExitCode {
