@@ -2,7 +2,7 @@
 title: Formation — Setup design
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-20
+updated_date: 2026-12-21
 last_validated: 2026-12-13
 status: Draft
 feature: setup
@@ -69,7 +69,7 @@ A refresh from an earlier release's recorded groups therefore leaves one Formati
 - Codex when `config.toml` has a `[plugins."formation@…"]` table;
 - Antigravity when `~/.gemini/config/plugins/formation` exists and the receipt has no Antigravity entry (an `agy plugin install` copy).
 
-The skip names the uninstall command that hands the provider to `init`. `init` never writes the Claude and Codex registries, so `peek` reads them whatever their mode: a group- or other-writable one is read rather than refused. `peek` keeps the 4 MiB cap, so a larger regular file is refused. A link or non-regular entry is not read, and a registry that lists no `formation@…` plugin, or whose Claude JSON does not parse, leaves its provider installable.
+The skip names the uninstall command that hands the provider to `init` only when the registry's plugin ID is `formation@` followed by a marketplace of one or more ASCII letters, digits, `.`, `_` or `-`. For any other entry the skip names the registry file and asks for that entry to be corrected or removed, and prints no uninstall command. Antigravity's skip always names `agy plugin uninstall formation`. `init` never writes the Claude and Codex registries, so `peek` reads them whatever their mode: a group- or other-writable one is read rather than refused. `peek` keeps the 4 MiB cap, so a larger regular file is refused. A link or non-regular entry is not read, and a registry that lists no `formation@…` plugin, or whose Claude JSON does not parse, leaves its provider installable.
 
 The Antigravity plugin directory is read only as an existence marker: any entry at that path, a link included, skips Antigravity while the receipt has no Antigravity entry. Once `init` owns Antigravity, the same directory is the skill and hook write destination (§2), and a group- or other-writable one is refused.
 
