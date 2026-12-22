@@ -22,7 +22,7 @@ See the [Formation overview](../design/platoon-command/1_overview.md), [platoon-
 `Store::read_compat` is how the CLI reads a room. It refuses a room that holds a group record, which only unreleased builds wrote.
 Closed legacy groups are read in place and never written. `HomeStore::restore_home` restores the
 home database together with its artifact files, each checked against the backup manifest, into an
-empty private directory. A home backup does not cover `rooms/`.
+empty private directory. A home backup does not cover the legacy rooms.
 
 Handoff storage appends one revision per platoon report or colonel summary. Each revision binds
 the author to an active seat generation and records the staffing revision, pinned duty digest
