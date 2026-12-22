@@ -10,6 +10,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use super::common::Mode;
+use super::common::text::display_line;
 use super::common::time::{short_time, today};
 
 /// Render a house catalog input failure in the resolved output mode.
@@ -245,8 +246,8 @@ fn write_detail(out: &mut impl Write, rule: &RuleView) -> io::Result<()> {
     };
     writeln!(out, "workspace    {ws}")?;
     writeln!(out, "about        {}", rule.about.join(", "))?;
-    writeln!(out, "text         {}", cw_cli::escape(&rule.rule))?;
-    writeln!(out, "source       {}", cw_cli::escape(&rule.source))?;
+    writeln!(out, "text         {}", display_line(&rule.rule))?;
+    writeln!(out, "source       {}", display_line(&rule.source))?;
     if !rule.supersedes.is_empty() {
         writeln!(out, "supersedes   {}", rule.supersedes.join(", "))?;
     }
@@ -257,7 +258,7 @@ fn write_detail(out: &mut impl Write, rule: &RuleView) -> io::Result<()> {
         writeln!(out, "beside       {}", rule.beside.join(", "))?;
     }
     if let Some(enforced_by) = &rule.enforced_by {
-        writeln!(out, "enforced_by  {}", cw_cli::escape(enforced_by))?;
+        writeln!(out, "enforced_by  {}", display_line(enforced_by))?;
     }
     let entered_by = rule.entered_by.as_deref().unwrap_or("none");
     let entered_at = short_time(rule.entered_at.as_deref(), day)
