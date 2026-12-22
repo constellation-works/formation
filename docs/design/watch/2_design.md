@@ -2,7 +2,7 @@
 title: Formation — Watch set design
 owner: claude
 created_date: 2026-11-29
-updated_date: 2026-12-21
+updated_date: 2026-12-22
 status: Accepted
 feature: watch
 doc_role: design
@@ -123,7 +123,7 @@ A watch's mail carries text from outside the formation: a check's name, an atten
 
 - **Start.** A lieutenant that owns its workspace's attention adds the unit's two watches and starts a reader. The colonel may add its own probes.
 - **Any seat, any time.** The skill says a seat may add a watch for something it waits on and removes it when it is done; a watch for the general follows the colonel-only rule above.
-- **Close.** Each lieutenant pauses or removes its own watches. The colonel then runs `formation watch stop` and removes the rest. A live reader or a watch that is left stops a verified close. After close, only `list` and `check` still work.
+- **Close.** Each lieutenant pauses or removes its own watches. The colonel then runs `formation watch stop` and removes the rest. A live reader, or a watch that is on, stops a verified close. A paused watch does not. After close, only `list` and `check` still work.
 
 ### Passed over
 
