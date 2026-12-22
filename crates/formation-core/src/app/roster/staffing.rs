@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::group::GroupStatus;
 use super::plan::{self, ExpandedPlan, ExpandedSeat};
 use super::predecessor::{self, PredecessorBrief};
-use super::{AssignableKind, check_assignable, retired_set_tx};
+use super::{AssignableKind, check_assignable, retired_among_tx};
 use crate::app::duty;
 use crate::composition;
 use crate::runtime::Ctx;
@@ -638,7 +638,8 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
         guard_handoff(&current, &checked)?;
         let existing_seats = roster_seat_map(group.roster().seats()?);
         guard_roster_collisions(&diff, |name| Ok(existing_seats.contains_key(name)))?;
-        let retired = retired_set_tx(&group)?;
+        let all_names: BTreeSet<String> = group.seats().all_names()?.into_iter().collect();
+        let retired = retired_among_tx(&group, &all_names)?;
         guard_active_reports(
             &current.expanded.seats,
             &checked.expanded.seats,
@@ -649,13 +650,12 @@ pub(super) fn apply(ctx: &Ctx<'_>, request: ApplyRequest) -> Result<PlanApplicat
         if diff.is_empty() {
             return Ok(diff);
         }
-        let all_set: BTreeSet<String> = group.seats().all_names()?.into_iter().collect();
         super::unit::guard_retained_commanders(
             &current.expanded,
             &checked.expanded,
             &group.units()?,
             &group.unit_privates(None)?,
-            |name| all_set.contains(name),
+            |name| all_names.contains(name),
         )?;
         let affected = diff.affected();
         let updated = tx.groups().update(
