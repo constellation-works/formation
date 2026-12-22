@@ -260,8 +260,8 @@ request or authorizes execution.
 ## 5. Command surface
 
 Use one global `--group <id>` for contextual operations. Resolve an explicit
-group first, then a verified joined session, then a unique group that is not
-closed for a terminal, suspended ones included. Refuse ambiguous targets and
+group first, then `FORMATION_GROUP`, then a verified joined session, then a
+unique group that is not closed for a terminal, suspended ones included. Refuse ambiguous targets and
 conflicting selectors before writes.
 Group history and global definitions remain readable without joining.
 Use full rank names in commands and short forms in seat IDs. For example,

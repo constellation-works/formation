@@ -50,6 +50,7 @@ formation request open --class <class> --record <task or pull request> \
 - `--record` names what the decision is about. If it has no task or pull request, use your own record, or your unit's name if you have none.
 - Add `--blocking` if your work has stopped.
 - Pass `--binds <repo>` when the decision binds any repository besides the `--workspace` target. Without it, the request binds only the target, and settlement checks authority for that repository alone. Once you pass `--binds`, list every repository the decision binds, the target included: `--binds` sets the whole list, so the target is bound only if you name it, and you repeat `--binds <repo>` for each one.
+- A request whose target is `all` binds `all` when you leave `--binds` out. Only the general can settle a request that binds `all`.
 - It goes to your superior. A sergeant's goes to its lieutenant, a lieutenant's to its captain or the colonel, and a captain's or major's to the colonel. The colonel's goes to the general.
 - Keep the affected work on hold and carry on with the rest.
 - `ruling_exists` means this record already has a decision. Read it. If your question still stands, open it again with `--after <request>`.
@@ -63,7 +64,7 @@ formation request settle <id> --option <label> --note "<grant and reason>" --gro
 formation request pass <id> --recommend <label> --note "<why>" --group <group>
 ```
 
-Settle it if a checked grant covers every repository it binds. Otherwise pass it up with what you found. Settling mails everyone it affects, so do not relay it.
+Settle it if it binds only named repositories and a checked grant covers every one of them. Otherwise pass it up with what you found. A request that binds `all` always goes up to the general, whatever grant you hold. Settling mails everyone it affects, so do not relay it.
 
 ## Record the general's answer
 

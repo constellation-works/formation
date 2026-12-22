@@ -1,10 +1,26 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 - 2026-12-22
 
 Formation has one command line. A shift runs as a **group** in one database per home, and
-the commands that wrote the older per-room databases are gone. Pre-1.0, so the next minor
+the commands that wrote the older per-room databases are gone. Read "Before you upgrade"
+first: finish open rooms with 0.6.0, and upgrade between shifts. Pre-1.0, so the minor
 version marks the breaking changes.
+
+### Security
+
+- When a provider switches to another folder and the Formation home stays the same,
+  `formation init` keeps the Formation files and records of the previous folder. It removes
+  retired files only from the folder in use.
+- To install without npm, clone the official repository and run `sh install.sh v0.7.0` from
+  that checkout. Do not run a copy of the script downloaded from a release page.
+- `formation init` suggests a plugin removal command only when the provider lists a valid
+  plugin ID.
+- Rule lists, group output, handoff reports and the shipped probe scripts show control
+  characters, line separators and text-direction marks as visible escapes or spaces. Report
+  text is quoted and marked as a stored report that grants no authority.
+- In a group, only the colonel can add a watch that mails the general. This is checked again
+  at each delivery.
 
 ### Before you upgrade
 
@@ -93,8 +109,8 @@ Meanings that changed under the same name:
 
 ### Changed
 
-- `group list` still lists every other group when one legacy group holds a time it cannot read. It
-  names that group on stderr.
+- `watch run` keeps running through a temporary store I/O error or database lock that clears
+  within its 45-second lease. It used to end at the first one.
 - Every option in a help page is one line of at most 100 columns, with its default in brackets.
   `formation --help` ends with a link to the usage guide, which has the details.
 - `group close <group> --confirm` closes a group that was never used, from the general's terminal,
