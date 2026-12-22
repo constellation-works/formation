@@ -8,7 +8,7 @@ Options:
       --active <BOOL>      Active seats, also offline [default: all] [possible values: true, false]
       --all-groups         List seats across every group from a terminal
       --json               Print the result as JSON
-      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help               Print help
 
 Lists active and retired seats. Offline seats remain active. From a terminal without an agent

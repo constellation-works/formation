@@ -76,7 +76,10 @@ fn ambiguous_and_missing_active_groups_are_named_in_group_required_refusals() {
     let ambiguous = home.terminal_default(None, &["inbox"]);
     terminal_refused(&ambiguous, "room_required");
     let message = &ambiguous.stderr;
-    assert!(message.contains("multiple groups are active"), "{message}");
+    assert!(
+        message.contains("multiple groups are not closed"),
+        "{message}"
+    );
     assert!(message.contains("pass --group"), "{message}");
     assert!(message.contains("trial"), "{message}");
     assert!(message.contains("second"), "{message}");
@@ -119,7 +122,7 @@ fn unnamed_group_show_and_status_pick_the_same_current_group_beside_legacy_rooms
         terminal_refused(&out, "room_required");
         assert!(
             out.stderr
-                .contains("multiple groups are active: second, trial; pass --group"),
+                .contains("multiple groups are not closed: second, trial; pass --group"),
             "{args:?}: {}",
             out.stderr
         );
@@ -422,7 +425,7 @@ fn general_watch_run_and_wait_resolve_the_default_group() {
         let out = terminal_watch(args);
         terminal_refused(&out, "room_required");
         assert!(
-            out.stderr.contains("multiple groups are active"),
+            out.stderr.contains("multiple groups are not closed"),
             "{}",
             out.stderr
         );

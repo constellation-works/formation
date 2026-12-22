@@ -473,7 +473,7 @@ pub(crate) fn sole_active_group(home: Option<&HomeStore>) -> Result<GroupId, Err
     } else {
         let names: Vec<_> = active.iter().map(GroupId::as_str).collect();
         format!(
-            "multiple groups are active: {}; pass --group <group-id>",
+            "multiple groups are not closed: {}; pass --group <group-id>",
             names.join(", ")
         )
     };
@@ -599,7 +599,7 @@ pub(crate) fn resolve_home_group(
                 _ => {
                     let names: Vec<&str> = active.iter().map(GroupId::as_str).collect();
                     Err(ComposeError::ActiveGroupRequired(format!(
-                        "multiple groups are active: {}; pass --group <id>",
+                        "multiple groups are not closed: {}; pass --group <id>",
                         names.join(", ")
                     ))
                     .into())

@@ -6,5 +6,5 @@ Options:
       --as <SEAT>          Seat to act as [default: your session's; general in a terminal]
       --wait <WAIT>        Seconds to wait for the first unacknowledged message [default: 0]
       --json               Print JSON, whatever $FORMATION_FORMAT says
-      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help               Print help

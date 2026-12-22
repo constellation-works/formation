@@ -15,5 +15,5 @@ Options:
       --binds <WORKSPACE>      Workspace binds, repeatable; default: effective target workspace
       --settle <LABEL>         Open and settle with this option under your own authority
       --after <REQUEST>        Follow up on the ruling the refusal names
-      --group <NAME|PATH>      Group [default: $FORMATION_GROUP, session's, or the only active]
+      --group <NAME|PATH>      Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help                   Print help

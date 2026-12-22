@@ -4,7 +4,7 @@ Usage: formation rank list [OPTIONS]
 
 Options:
       --json               Print a JSON document
-      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help               Print help
 
 Uses full rank names. Model policy stays external and rank definitions grant no routes.

@@ -12,5 +12,5 @@ Options:
       --note <TEXT>        Explain the decision
       --general            Record the general's chat answer from a joined seat
       --source <TEXT>      Where the general gave the answer (required with --general)
-      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help               Print help

@@ -12,5 +12,5 @@ Options:
       --json                     Print a JSON document
       --artifact <ARTIFACT>      Immutable evidence ID stored in this group
       --evidence-file <PATH>     Save a local file as evidence for this duty
-      --group <NAME|PATH>        Group [default: $FORMATION_GROUP, session's, or the only active]
+      --group <NAME|PATH>        Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help                     Print help

@@ -18,7 +18,7 @@ Options:
       --brief-line <LABEL: TEXT>  Initial brief line in `<label>: <text>` form (repeatable)
       --brief-stdin               Read the initial `<label>: <text>` brief lines from stdin
       --json                      Print the result as JSON
-      --group <NAME|PATH>         Group [default: $FORMATION_GROUP, session's, or the only active]
+      --group <NAME|PATH>         Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help                      Print help
 
 Adds one seat to a group in formation.sqlite3 without creating a directory or file

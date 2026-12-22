@@ -12,5 +12,5 @@ Options:
       --no-watch           Exclude envelopes produced by watches
       --full               Print whole bodies
       --threads            Group envelopes linked by a reply or a request
-      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help               Print help

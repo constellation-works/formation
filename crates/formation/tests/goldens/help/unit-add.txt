@@ -26,7 +26,7 @@ Options:
       --request-id <KEY>         Optional idempotency key for replaying a reinforcement request
       --private <ID[:PROVIDER]>  Temporary helper of a squad, of its provider family; at most 2
       --json                     Print a JSON document
-      --group <NAME|PATH>        Group [default: $FORMATION_GROUP, session's, or the only active]
+      --group <NAME|PATH>        Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help                     Print help
 
 Runs as the colonel or the general. Adding a platoon in attack mode

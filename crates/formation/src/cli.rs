@@ -152,7 +152,7 @@ pub(crate) const NOUNS: &[(&str, &[Group<'_>])] = &[
     )
 )]
 pub(crate) struct Cli {
-    /// Group [default: $FORMATION_GROUP, session's, or the only active].
+    /// Group [default: $FORMATION_GROUP, session's, or sole not closed].
     #[arg(long, global = true, value_name = "NAME|PATH", display_order = 901)]
     pub(crate) group: Option<String>,
     #[command(subcommand)]

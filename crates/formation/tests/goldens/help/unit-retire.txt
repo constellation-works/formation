@@ -16,7 +16,7 @@ Options:
       --pickup-by <SEAT>       Active seat that picks up the work [default: the unit's superior]
       --reason <TEXT>          Optional reason recorded in group history
       --json                   Print a JSON document
-      --group <NAME|PATH>      Group [default: $FORMATION_GROUP, session's, or the only active]
+      --group <NAME|PATH>      Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help                   Print help
 
 Requires --confirm and the colonel or general. Permanently retires a platoon or

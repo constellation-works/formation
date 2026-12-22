@@ -5,7 +5,7 @@ Usage: formation unit list [OPTIONS]
 Options:
       --deployed           List deployed unit instances in the selected group
       --json               Print a JSON document
-      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or sole not closed]
   -h, --help               Print help
 
 Unit kind names (army-group, battalion, company, platoon, squad) are reserved for definitions.
