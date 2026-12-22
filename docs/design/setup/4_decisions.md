@@ -2,7 +2,7 @@
 title: Formation — Setup decisions
 owner: claude
 created_date: 2026-12-05
-updated_date: 2026-12-20
+updated_date: 2026-12-21
 last_validated: 2026-12-05
 status: Draft
 feature: setup
@@ -47,7 +47,7 @@ The plugin and `init` install the same hooks. Both active means every prompt and
 
 ### Decision
 
-`init` detects the plugin and skips that provider, naming the uninstall command. `make update-plugins` is unchanged.
+`init` detects the plugin and skips that provider, naming the uninstall command when the plugin ID is valid. When the ID is not valid, the skip names the registry file to correct instead, with no command ([2_design §4](2_design.md#4-coexisting-with-the-plugins)). `make update-plugins` is unchanged.
 
 ### Consequences
 

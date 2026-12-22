@@ -1629,3 +1629,64 @@ fn group_apply_refuses_stranding_active_direct_reports() {
     assert_eq!(sgt9_after["active"], false);
     assert_eq!(sgt9_after["reports_to"], "orbit-lt");
 }
+
+/// Text a seat wrote cannot reorder or break a line of human output.
+#[test]
+fn lists_and_retirement_escape_direction_marks_and_separators() {
+    let home = Home::new();
+    home.open("g-23", "open-first");
+    let title = "dash\u{202e}board\u{2028}work";
+    let _ = home.ok(
+        None,
+        &[
+            "roster",
+            "update",
+            "orbit-sgt-1",
+            "--title",
+            title,
+            "--group",
+            "g-23",
+            "--json",
+        ],
+        b"",
+    );
+    let human = |args: &[&str]| {
+        let mut command = home.command(None);
+        command.args(args).env("FORMATION_FORMAT", "human");
+        let out = support::output_with_input(&mut command, home.root.path(), b"");
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(!text.contains(['\u{202e}', '\u{2028}']), "{args:?}: {text}");
+        text
+    };
+    let shown = r"dash\u{202e}board\u{2028}work";
+    for args in [
+        &["roster", "list", "--group", "g-23"][..],
+        &["roster", "show", "orbit-sgt-1", "--group", "g-23"],
+    ] {
+        let text = human(args);
+        assert!(text.contains(shown), "{args:?}: {text}");
+    }
+    // Only the operator's terminal lists the seats of every group.
+    let mut every = home.command(None);
+    every.args(["roster", "list", "--all-groups"]);
+    let every = support::on_terminal_sized(every, 200);
+    assert!(every.status.success(), "{}", every.stderr);
+    assert!(every.stdout.contains(shown), "{}", every.stdout);
+    assert!(
+        !every.stdout.contains(['\u{202e}', '\u{2028}']),
+        "{}",
+        every.stdout
+    );
+    let retired = human(&[
+        "roster",
+        "retire",
+        "orbit-sgt-1",
+        "--confirm",
+        "--reason",
+        title,
+        "--group",
+        "g-23",
+    ]);
+    assert!(retired.contains(shown), "{retired}");
+}

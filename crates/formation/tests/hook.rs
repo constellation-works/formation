@@ -173,28 +173,37 @@ impl HookProcess {
         assert_eq!(unsafe { libc::kill(pid, sig) }, 0);
     }
 
-    /// Stop the waiter where nothing holds a lock on `db`; the caller sends `SIGCONT`.
-    /// Each poll opens its own connection, so a sleeping waiter holds none. One stopped
-    /// while it rebuilds the write-ahead index keeps SQLite's write lock, and every other
-    /// open of the database then fails with `locking protocol`.
+    /// Stop the waiter holding no lock on `db`; the caller sends `SIGCONT`. One stopped
+    /// while it rebuilds the write-ahead index would keep SQLite's write lock, and every
+    /// other open of the database would fail with `locking protocol`.
     fn freeze(&self, db: &Path) {
-        let pid = libc::pid_t::try_from(self.pid()).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            self.signal(libc::SIGSTOP);
-            // `kill` returns before the stop takes effect, so wait for it.
-            let mut status = 0;
-            // SAFETY: `status` outlives the call, and the pid is this fixture's child.
-            let waited = unsafe { libc::waitpid(pid, &mut status, libc::WUNTRACED) };
-            assert_eq!(waited, pid);
-            assert!(libc::WIFSTOPPED(status), "hook exited: {status}");
-            if !is_locked(db) {
-                return;
-            }
-            self.signal(libc::SIGCONT);
-            assert!(Instant::now() < deadline, "the database stayed locked");
-            std::thread::sleep(Duration::from_millis(10));
+        self.freeze_after(db, || {});
+    }
+
+    /// [`Self::freeze`], calling `contended` first if a lock on `db` delays the stop.
+    ///
+    /// In WAL mode every SQLite connection holds a shared lock on the database file until
+    /// it closes. While this fixture holds the exclusive lock no process has a connection,
+    /// so one `SIGSTOP` lands where the waiter holds nothing. Another process's lock is
+    /// waited out with the waiter still running. The caller must have no connection to
+    /// `db` open: closing the file here drops this process's locks on it.
+    fn freeze_after(&self, db: &Path, contended: impl FnOnce()) {
+        let gate = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(db)
+            .unwrap();
+        if let Err(error) = whole_file_lock(&gate, libc::F_SETLK) {
+            assert!(
+                matches!(error.raw_os_error(), Some(libc::EACCES | libc::EAGAIN)),
+                "lock {}: {error}",
+                db.display()
+            );
+            contended();
+            whole_file_lock(&gate, libc::F_SETLKW).unwrap();
         }
+        self.signal(libc::SIGSTOP);
+        await_stop(self.pid());
     }
 
     fn is_alive(&mut self) -> bool {
@@ -253,6 +262,40 @@ impl Drop for HookProcess {
             }
             let _ = child.wait();
         }
+    }
+}
+
+/// Another process inside a read transaction, as a polling waiter is for an instant.
+#[cfg(unix)]
+struct Reader(SpawnedChild);
+
+#[cfg(unix)]
+impl Reader {
+    /// Return once the process holds its snapshot of `group`'s database.
+    fn hold(group: &Group) -> Self {
+        let script = "import os, signal, sqlite3, sys; \
+                      conn = sqlite3.connect(sys.argv[1], isolation_level=None); \
+                      conn.execute('BEGIN'); \
+                      conn.execute('SELECT count(*) FROM group_hook_waiter').fetchone(); \
+                      os.kill(os.getpid(), signal.SIGSTOP); \
+                      conn.close()";
+        let mut cmd = group.0.command("python3");
+        cmd.args(["-c", script]).arg(group.db());
+        let child = SpawnedChild::spawn(&mut cmd);
+        await_stop(child.pid());
+        Self(child)
+    }
+
+    fn pid(&self) -> libc::pid_t {
+        libc::pid_t::try_from(self.0.pid()).unwrap()
+    }
+
+    /// Let the process close its connection, and wait for it to exit.
+    fn release(self) {
+        // SAFETY: the fixture spawned this child and has not reaped it.
+        assert_eq!(unsafe { libc::kill(self.pid(), libc::SIGCONT) }, 0);
+        let out = self.0.wait_within(Duration::from_secs(10));
+        assert!(out.status.success(), "{out:?}");
     }
 }
 
@@ -1355,30 +1398,52 @@ fn body_lines_stay_quoted_and_controls_escaped_for_both_hooks() {
     }
 }
 
-/// Whether another process holds any lock on `db` or on its write-ahead index. The caller
-/// must have no connection to `db` open: closing these files drops this process's locks.
+/// Return once the unreaped child `pid` has stopped: `kill` returns before the stop takes
+/// effect.
 #[cfg(unix)]
-fn is_locked(db: &Path) -> bool {
+fn await_stop(pid: u32) {
+    let pid = libc::pid_t::try_from(pid).unwrap();
+    let mut status = 0;
+    // SAFETY: `status` outlives the call, and the pid is this fixture's child.
+    let waited = unsafe { libc::waitpid(pid, &mut status, libc::WUNTRACED) };
+    assert_eq!(waited, pid);
+    assert!(libc::WIFSTOPPED(status), "child exited: {status}");
+}
+
+/// Run `fcntl` `command` for a write lock over all of `file`, which conflicts with any
+/// lock another process holds, and return the `flock` the kernel leaves.
+#[cfg(unix)]
+fn whole_file_lock(file: &std::fs::File, command: libc::c_int) -> std::io::Result<libc::flock> {
     use std::os::fd::AsRawFd;
 
+    // SAFETY: `flock` holds only integers, so all zeroes is a valid value.
+    let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+    // A zero start and length cover the file.
+    lock.l_type = flock_field(libc::F_WRLCK);
+    lock.l_whence = flock_field(libc::SEEK_SET);
+    // SAFETY: `file` is open and `lock` outlives the call.
+    if unsafe { libc::fcntl(file.as_raw_fd(), command, &mut lock) } == 0 {
+        Ok(lock)
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// A process holding a lock on `db` or on its write-ahead index, if any does. The caller
+/// must have no connection to `db` open: closing these files drops this process's locks.
+#[cfg(unix)]
+fn lock_owner(db: &Path) -> Option<libc::pid_t> {
     let mut index = db.as_os_str().to_owned();
     index.push("-shm");
-    [db, Path::new(&index)].into_iter().any(|path| {
+    [db, Path::new(&index)].into_iter().find_map(|path| {
         let file = match std::fs::File::open(path) {
             Ok(file) => file,
-            // A Python helper that closes the last connection removes the index.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+            // A process that closes the last connection removes the index.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
             Err(error) => panic!("open {}: {error}", path.display()),
         };
-        // SAFETY: `flock` holds only integers, so all zeroes is a valid value.
-        let mut lock: libc::flock = unsafe { std::mem::zeroed() };
-        // A zero start and length cover the file, and a write lock conflicts with any lock.
-        lock.l_type = flock_field(libc::F_WRLCK);
-        lock.l_whence = flock_field(libc::SEEK_SET);
-        // SAFETY: `file` is open and `lock` outlives the call.
-        let queried = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETLK, &mut lock) };
-        assert_eq!(queried, 0, "{}", std::io::Error::last_os_error());
-        lock.l_type != flock_field(libc::F_UNLCK)
+        let lock = whole_file_lock(&file, libc::F_GETLK).unwrap();
+        (lock.l_type != flock_field(libc::F_UNLCK)).then_some(lock.l_pid)
     })
 }
 
@@ -1820,6 +1885,55 @@ fn claude_stop_releases_lease_on_ordinary_outcomes_and_recovers_after_process_lo
         1
     );
     assert_eq!(waiter_row(&group, "captain"), Some((5, None, None)));
+}
+
+#[cfg(unix)]
+#[test]
+fn freezing_a_waiter_does_not_count_an_independent_readers_lock_as_the_waiters() {
+    let group = Group::new();
+    let db = group.db();
+    let stop = fixture("stop", "receiver");
+    let mut waiter = HookProcess::spawn(&group, "claude", "stop", 30, &stop);
+    let pid = waiter.pid();
+    waiter.until("waiter claims the lease", Duration::from_secs(5), || {
+        (waiter_row(&group, "captain") == Some((1, Some("receiver".into()), Some(pid))))
+            .then_some(())
+    });
+
+    // A reader's lock delays the stop, and the waiter keeps running until it is gone.
+    let reader = Reader::hold(&group);
+    let mut contended = false;
+    waiter.freeze_after(&db, || {
+        let mut status = 0;
+        // SAFETY: `status` outlives the call, and the pid is this fixture's child.
+        let changed = unsafe {
+            libc::waitpid(
+                libc::pid_t::try_from(pid).unwrap(),
+                &mut status,
+                libc::WNOHANG | libc::WUNTRACED,
+            )
+        };
+        assert_eq!(changed, 0, "the waiter stopped or exited: {status}");
+        reader.release();
+        contended = true;
+    });
+    assert!(contended, "the reader's lock did not delay the stop");
+
+    // A reader that arrives later locks the database, and the stopped waiter does not.
+    let reader = Reader::hold(&group);
+    assert_eq!(lock_owner(&db), Some(reader.pid()));
+    reader.release();
+    assert_eq!(lock_owner(&db), None);
+
+    group.send("after-readers", "Delivered after the readers.");
+    waiter.signal(libc::SIGCONT);
+    let out = waiter.wait_within("waiter delivers after resume", Duration::from_secs(5));
+    assert_eq!(
+        rendered("claude", "stop", &out)
+            .matches("Delivered after the readers.")
+            .count(),
+        1
+    );
 }
 
 #[cfg(unix)]

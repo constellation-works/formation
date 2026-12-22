@@ -906,6 +906,8 @@ fn rule_list_and_show_bind_filter_and_format_per_design() {
     let mut catalog = catalog_v2();
     assert_eq!(catalog["rules"][2]["id"], "compact-not-clear");
     catalog["rules"][2]["rule"] = json!("Compact\u{202e} your\u{1b} \u{2066}session.");
+    catalog["rules"][2]["source"] = json!("chief chat\u{2028}\u{202e} 2026-12-07");
+    catalog["rules"][2]["enforced_by"] = json!("review\u{202e} log");
     assert!(house_load(&root, &group, &catalog).status.success());
 
     let seat_ids = |seat: &str, extra: &[&str]| -> Vec<String> {
@@ -1017,6 +1019,49 @@ fn rule_list_and_show_bind_filter_and_format_per_design() {
     assert_eq!(show_json["enforced_by"], "host sandbox");
     assert_eq!(show_json["for"], "standing");
     assert_eq!(show_json["origin"], "house");
+
+    // Human `rule show` escapes direction marks, separators and controls in the text, source and
+    // enforced_by, as `rule list` does for the text; JSON keeps the stored values.
+    let compact_text = ok_text(
+        &root,
+        &["rule", "show", "compact-not-clear", "--group", &group],
+    );
+    assert!(
+        compact_text.contains(r"text         Compact\u{202e} your\u{1b} \u{2066}session."),
+        "{compact_text}"
+    );
+    assert!(
+        compact_text.contains(r"source       chief chat\u{2028}\u{202e} 2026-12-07"),
+        "{compact_text}"
+    );
+    assert!(
+        compact_text.contains(r"enforced_by  review\u{202e} log"),
+        "{compact_text}"
+    );
+    assert!(
+        !compact_text.contains(['\u{1b}', '\u{202e}', '\u{2028}', '\u{2066}']),
+        "{compact_text}"
+    );
+    let compact_json = ok_json(
+        &root,
+        &[
+            "rule",
+            "show",
+            "compact-not-clear",
+            "--group",
+            &group,
+            "--json",
+        ],
+    );
+    assert_eq!(
+        compact_json["rule"],
+        "Compact\u{202e} your\u{1b} \u{2066}session."
+    );
+    assert_eq!(
+        compact_json["source"],
+        "chief chat\u{2028}\u{202e} 2026-12-07"
+    );
+    assert_eq!(compact_json["enforced_by"], "review\u{202e} log");
 
     assert_eq!(
         err_code(&root, &["rule", "show", "missing", "--group", &group], None),

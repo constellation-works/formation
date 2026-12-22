@@ -539,6 +539,94 @@ fn roster_show_output() {
         .unwrap();
 }
 
+/// Human `roster show` escapes direction marks and line separators in a filed brief line, as the
+/// removed `card show` was fixed to do; JSON keeps the stored value.
+#[test]
+fn roster_show_escapes_direction_marks_and_separators_in_a_brief_line() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let home = root.home().join(".formation");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::write(
+        home.join("duty.toml"),
+        include_bytes!("../../../examples/duty.toml"),
+    )
+    .unwrap();
+    for (path, mode) in [(home.clone(), 0o700), (home.join("duty.toml"), 0o600)] {
+        std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+    }
+    let plan = include_bytes!("../../../examples/plan.json");
+    let brief_line = "order: stand\u{202e} by\u{2028}now";
+    let setup: [(&[&str], &[u8]); 2] = [
+        (
+            &[
+                "group",
+                "add",
+                "--attempt",
+                "opening-roster-v2",
+                "--scribe-id",
+                "g-23",
+                "--json",
+            ],
+            plan,
+        ),
+        (
+            &[
+                "roster",
+                "update",
+                "orbit-sgt-1",
+                "--model",
+                "sol",
+                "--effort",
+                "medium",
+                "--title",
+                "scheduler",
+                "--brief-line",
+                brief_line,
+                "--group",
+                "g-23",
+                "--json",
+            ],
+            b"",
+        ),
+    ];
+    for (args, input) in setup {
+        let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+        command.args(args);
+        let result = support::output_with_input(&mut command, root.path(), input);
+        assert!(result.status.success(), "{args:?}: {:?}", result.stderr);
+        assert!(result.stderr.is_empty(), "{args:?}: {:?}", result.stderr);
+    }
+
+    let mut human_cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    human_cmd.env("FORMATION_FORMAT", "human").args([
+        "roster",
+        "show",
+        "orbit-sgt-1",
+        "--group",
+        "g-23",
+    ]);
+    let human_out = support::output_with_input(&mut human_cmd, root.path(), b"");
+    assert!(human_out.status.success(), "{:?}", human_out.stderr);
+    assert!(human_out.stderr.is_empty(), "{:?}", human_out.stderr);
+    let shown = String::from_utf8(human_out.stdout).unwrap();
+    assert!(shown.contains(r"stand\u{202e} by\u{2028}now"), "{shown}");
+    assert!(!shown.contains(['\u{202e}', '\u{2028}']), "{shown}");
+
+    let mut json_cmd = root.command(env!("CARGO_BIN_EXE_formation"));
+    json_cmd.args(["roster", "show", "orbit-sgt-1", "--group", "g-23", "--json"]);
+    let json_out = support::output_with_input(&mut json_cmd, root.path(), b"");
+    assert!(json_out.status.success(), "{:?}", json_out.stderr);
+    assert!(json_out.stderr.is_empty(), "{:?}", json_out.stderr);
+    let detail: serde_json::Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    let order = detail["brief"]["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|line| line["label"] == "order")
+        .unwrap_or_else(|| panic!("no order line: {detail}"));
+    assert_eq!(order["text"], "stand\u{202e} by\u{2028}now");
+}
+
 #[test]
 fn root_help_aliases_and_usage_errors() {
     let expected = run_help(&["--help"]);

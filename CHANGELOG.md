@@ -86,6 +86,9 @@ Meanings that changed under the same name:
 
 - The help pages of `group`, `mail`, `watch`, `duty` and `request` list their commands under short
   headings, as `formation --help` does, and wrap them to the terminal.
+- `make update-plugins` reports what Codex says about the trust of the Formation hooks after it
+  refreshes the plugin, and `docs/usage.md` gives a smoke check for mail delivery. It only
+  reports: approving hooks stays manual.
 
 ### Rollback
 
