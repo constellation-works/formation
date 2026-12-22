@@ -9,10 +9,10 @@ use super::{
     GroupUpdate, HOME_GROUP, HashSet, HomeStore, Instant, PlatoonMode, PrivateStatus,
     RetireGroupUnit, STRUCTURAL_RULE, UnitManageKind, UpdateGroupUnit, authorize_structural,
     check_assignable, check_unit_kind, commit_plan_tx, composition, find_unit,
-    guard_start_in_flight, occupied_obligations, plan, record_audit, retired_set_tx,
-    seed_units_from_plan_tx,
+    guard_start_in_flight, occupied_obligations, plan, retired_set_tx, seed_units_from_plan_tx,
 };
 use crate::app::redact::persisted;
+use crate::runtime;
 
 /// A structural request, an owner inventory or a receiver acknowledgement.
 pub struct ModeRequest {
@@ -450,14 +450,15 @@ pub(in crate::app::roster) fn update(
             &request.id,
             &serde_json::to_string(&state).map_err(|_| refuse("cannot encode checkpoint"))?,
         )?;
-        record_audit(
+        runtime::record_group_transaction(
+            ctx,
             &group,
-            ctx.actor,
-            "unit update",
-            &actor,
-            session.is_none(),
+            runtime::AuditAction::new("unit update", []),
+            runtime::AuditCaller {
+                seat: &actor,
+                terminal: session.is_none(),
+            },
             &request.id,
-            [],
             now,
             start,
         )?;

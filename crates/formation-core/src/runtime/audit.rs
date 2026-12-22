@@ -38,6 +38,12 @@ impl AuditAction {
     }
 }
 
+/// The seat that ran a group transaction and whether it ran from the general's terminal.
+pub(crate) struct AuditCaller<'a> {
+    pub(crate) seat: &'a str,
+    pub(crate) terminal: bool,
+}
+
 pub(super) struct AuditGuard<'a> {
     home: &'a HomeStore,
     group: &'a GroupId,
@@ -128,6 +134,39 @@ fn delivery_event(
     event.target = Some(receipt.to_string());
     event.duration_ms = duration_ms(start);
     event
+}
+
+/// Appends the success audit event for a command's group transaction. The event keeps the
+/// command's own `now` and measures its duration from the command's `start`.
+pub(crate) fn record_group_transaction(
+    ctx: &Ctx<'_>,
+    group: &GroupTx<'_>,
+    action: AuditAction,
+    caller: AuditCaller<'_>,
+    target: &str,
+    now: OffsetDateTime,
+    start: Instant,
+) -> Result<(), Error> {
+    let AuditAction {
+        command,
+        mut inputs,
+        on_success,
+    } = action;
+    inputs.extend(on_success);
+    let event = AuditEvent {
+        at: now,
+        actor: ctx.actor.map(str::to_owned),
+        caller: Some(caller.seat.to_owned()),
+        terminal: caller.terminal,
+        command: command.into(),
+        inputs: Some(inputs),
+        status: AuditStatus::Success,
+        target: Some(target.to_owned()),
+        error_code: None,
+        duration_ms: duration_ms(start),
+    };
+    let _ = group.audit().append(&event)?;
+    Ok(())
 }
 
 fn event(ctx: &Ctx<'_>, action: AuditAction, at: OffsetDateTime) -> AuditEvent {
