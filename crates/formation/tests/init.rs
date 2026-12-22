@@ -25,6 +25,7 @@ fn init_at_home(root: &TempRoot, home: &Path, args: &[&str]) -> Value {
     let output: Output = root
         .command(env!("CARGO_BIN_EXE_formation"))
         .env("HOME", home)
+        .env("FORMATION_HOME", root.home().join(".formation"))
         .arg("init")
         .args(args)
         .arg("--json")
@@ -124,6 +125,64 @@ fn init_keeps_files_when_home_is_aliased() {
             assert_eq!(&std::fs::read(path).unwrap(), bytes);
         }
     }
+}
+
+/// A second provider profile shares the receipt but owns its own files.
+#[test]
+fn init_keeps_other_profiles_and_retires_only_active_files() {
+    let root = TempRoot::new("FORMATION").unwrap();
+    let first = root.home();
+    let second = root.path().join("second");
+    for home in [&first, &second] {
+        make_dir(&home.join(".gemini"), 0o755);
+        make_dir(&home.join(".claude"), 0o755);
+    }
+    let receipt = first.join(".formation/init.json");
+    let read = || -> Value { serde_json::from_slice(&std::fs::read(&receipt).unwrap()).unwrap() };
+    init(&root, &[]);
+    let before = read();
+    let skill = ".claude/skills/formation/SKILL.md";
+    let bytes = std::fs::read(first.join(skill)).unwrap();
+    init_at_home(&root, &second, &[]);
+    let mut after = read();
+    for group in ["files", "hooks"] {
+        for (key, value) in before["providers"]["claude"][group].as_object().unwrap() {
+            assert_eq!(&after["providers"]["claude"][group][key], value);
+        }
+    }
+    assert_eq!(std::fs::read(first.join(skill)).unwrap(), bytes);
+    assert_eq!(std::fs::read(second.join(skill)).unwrap(), bytes);
+    let obsolete = second.join(".claude/skills/formation/old.md");
+    std::fs::write(&obsolete, bytes).unwrap();
+    // Pin the modes init itself writes, so the host umask cannot make the fixture look edited.
+    set_mode(&obsolete, 0o644);
+    let entries = &mut after["providers"]["claude"]["files"];
+    entries[obsolete.to_str().unwrap()] = entries[second.join(skill).to_str().unwrap()].clone();
+    let gone = second.join(".claude/skills/formation/gone/file.md");
+    entries[gone.to_str().unwrap()] = entries[obsolete.to_str().unwrap()].clone();
+    let plugin = ".gemini/config/plugins/formation";
+    let extra = second.join(plugin).join("old.json");
+    let shipped = second.join(plugin).join("plugin.json");
+    std::fs::copy(&shipped, &extra).unwrap();
+    set_mode(&extra, 0o644);
+    let entries = &mut after["providers"]["antigravity"]["files"];
+    entries[extra.to_str().unwrap()] = entries[shipped.to_str().unwrap()].clone();
+    std::fs::write(&receipt, serde_json::to_vec(&after).unwrap()).unwrap();
+    init_at_home(&root, &second, &[]);
+    assert!(!obsolete.exists());
+    assert!(!extra.exists());
+    assert!(
+        read()["providers"]["claude"]["files"]
+            .get(gone.to_str().unwrap())
+            .is_none()
+    );
+    assert!(first.join(plugin).join("plugin.json").exists());
+    assert!(
+        read()["providers"]["antigravity"]["files"]
+            .get(extra.to_str().unwrap())
+            .is_none()
+    );
+    assert!(first.join(skill).exists());
 }
 
 /// The binary alone installs the plugin's skill and hooks for every provider found, a rerun
