@@ -4,18 +4,16 @@ Usage: formation group [OPTIONS] <COMMAND>
 
 Commands:
   add      Open a group from a platoon plan on stdin, or resume its opening attempt
-  list     List groups in the Formation home and unimported legacy rooms, newest first
-  show     Show a group or historical room without joining or writing events
+  list     List groups in the Formation home and closed legacy groups, newest first
+  show     Show a group or closed legacy group without joining or writing events
   update   Change a group's title, or suspend or resume it, at an expected revision
   check    Validate a platoon plan on stdin offline; grants no routes
   apply    Preview a full platoon plan against a group; --confirm applies it
   start    Start planned seats through the host adapter, or hand one off to a replacement
   handoff  Read or file a platoon report or colonel summary
   close    Verify and archive a suspended group at a confirmed revision
-  import   Preview or explicitly import a closed legacy room
   help     Print this message or the help of the given subcommand(s)
 
 Options:
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help

@@ -1,16 +1,16 @@
-//! V2 `formation --cli-version 2 roster update` arguments and dispatch.
+//! `formation roster update` arguments and dispatch.
 
 use clap::{ArgGroup, Args};
 use formation_core::Env;
-use formation_core::app::card::MAX_INPUT_BYTES;
+use formation_core::app::roster::MAX_INPUT_BYTES;
 use formation_core::app::roster::{self, Command, FieldChange, UpdateSeatRequest};
 use std::process::ExitCode;
 
-use crate::command::common::contract::{self, CliVersion, GlobalOptions, TargetInput};
+use crate::command::common::contract::{self, GlobalOptions};
 use crate::command::common::stdin;
 use crate::output;
 
-/// Partially update one active seat's assignment metadata or brief (requires --cli-version 2).
+/// Partially update one active seat's assignment metadata or brief.
 #[derive(Args)]
 #[command(
     group(
@@ -43,9 +43,9 @@ remain unchanged. Brief text is bounded to 8 KiB after applying the patch, and t
 normalized to carry exactly one [<group>] prefix. Retired seats cannot be updated.
 
 Examples:
-  formation --cli-version 2 roster update orbit-sgt-1 --title 'scheduler' \\
+  formation roster update orbit-sgt-1 --title 'scheduler' \\
     --brief-line 'order: stabilize queue' --group g-23
-  printf 'handoff:\\n' | formation --cli-version 2 roster update orbit-sgt-1 \\
+  printf 'handoff:\\n' | formation roster update orbit-sgt-1 \\
     --brief-stdin --group g-23 --json"
 )]
 pub(super) struct Update {
@@ -107,36 +107,14 @@ pub(super) struct Update {
     /// Read `<label>: <text>` brief edits from stdin (maximum 64 KiB input, 8 KiB filed).
     #[arg(long)]
     brief_stdin: bool,
-    /// Legacy alias for --group.
-    #[arg(long = "room", value_name = "NAME|PATH", hide = true)]
-    room_flag: Option<String>,
     /// Print the result as JSON.
     #[arg(long)]
-    pub(super) json: bool,
+    json: bool,
 }
 
 pub(super) fn run(env: &Env, global: &GlobalOptions, args: Update) -> ExitCode {
     let mode = output::resolve_mode(args.json);
-    if global.cli_version != CliVersion::V2 {
-        return output::contract_usage_error(
-            "unsupported_cli_version_action",
-            "roster update requires --cli-version 2",
-            mode,
-        );
-    }
-    let target = match contract::resolve_target(
-        env,
-        global,
-        TargetInput {
-            room_flag: args.room_flag,
-            room_pos: None,
-            require_explicit: false,
-            command_name: "roster update",
-            legacy_mail_conflict: false,
-            uses_env_default: true,
-            mode,
-        },
-    ) {
+    let target = match contract::resolve_target(env, global, mode) {
         Ok(target) => target,
         Err(code) => return code,
     };

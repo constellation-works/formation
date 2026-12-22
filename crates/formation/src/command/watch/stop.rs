@@ -7,13 +7,9 @@ use std::process::ExitCode;
 
 use crate::output;
 
-/// Stop the room's reader and all its standbys.
+/// Stop the group's reader and all its standbys.
 #[derive(Args)]
-pub(super) struct Stop {
-    /// Room name or directory path.
-    #[arg(value_name = "ROOM", conflicts_with = "room")]
-    pub(super) room_pos: Option<String>,
-}
+pub(super) struct Stop {}
 
 pub(super) fn run(env: &Env) -> ExitCode {
     set::exec(env, set::Command::Stop, |result| {

@@ -1,18 +1,10 @@
 use formation_store::contract::{GENERAL, rfc3339};
 use formation_store::{GroupId, HomeStore};
 
-use super::{ADMIRAL, Error, Outcome, SeatRef, SeatStatus, Store, touch, touch_group};
+use super::{ADMIRAL, Error, Outcome, SeatRef, SeatStatus, touch_group};
 use crate::runtime;
 
-pub(super) fn run(store: &Store, caller: SeatRef<'_>, now: i64) -> Result<Outcome, Error> {
-    store.write(|tx| {
-        touch(tx, caller, now)?;
-        let seats = statuses(tx.seats().mailboxes()?, now);
-        Ok(Outcome::Seats(seats))
-    })
-}
-
-pub(super) fn run_group(
+pub(super) fn run(
     home: &HomeStore,
     group: &GroupId,
     caller: SeatRef<'_>,

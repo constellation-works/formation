@@ -119,7 +119,7 @@ The colonel reads the last shift's handoff, checks each repository, writes the p
 Ask the colonel for "status", or run this in a terminal:
 
 ```sh
-formation --cli-version 2 status
+formation status
 ```
 
 It shows the seats, open requests, mail and whether the shared watch reader is running.
@@ -129,7 +129,7 @@ It shows the seats, open requests, mail and whether the shared watch reader is r
 A seat that needs a decision opens a **request** with two to four options and a recommendation. It goes up through the lieutenant and the colonel, and reaches you only if neither may decide it. The colonel then brings it to you in chat. To see the list yourself:
 
 ```sh
-formation --cli-version 2 request list --waiting general
+formation request list --waiting general
 ```
 
 ### How to answer
@@ -137,7 +137,7 @@ formation --cli-version 2 request list --waiting general
 Answer in chat, and the colonel records your words. Or do it from a terminal:
 
 ```sh
-formation --cli-version 2 request settle <request> --option b --note 'Keep them separate'
+formation request settle <request> --option b --note 'Keep them separate'
 ```
 
 Only your own words count as approval. A message between seats never does. By default a lieutenant can ship and land work in its repository. Releases, designs and operator actions stay yours unless you grant them for the day. See [Usage](usage.md#requests-and-authority).
@@ -154,7 +154,7 @@ A **house file** is a document of your own choices, such as which model each ran
 
 The agent guide of the checkout you open the chat in, such as `AGENTS.md` or `CLAUDE.md`, names the file. Each seat reads it as it starts.
 
-A **house catalog** is a different file, which the house file may name. It holds your standing limits and rules as TOML or JSON. The colonel loads it with `formation --cli-version 2 house load`. It changes only through a diff you approve.
+A **house catalog** is a different file, which the house file may name. It holds your standing limits and rules as TOML or JSON. The colonel loads it with `formation house load`. It changes only through a diff you approve.
 
 ## Where to go next
 

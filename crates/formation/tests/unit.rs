@@ -1,4 +1,4 @@
-//! Public CLI integration tests for v2 `formation --cli-version 2 unit add|retire`.
+//! Public CLI integration tests for `formation unit add|retire`.
 #![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "fixture failures should panic")]
 #![expect(
@@ -52,7 +52,6 @@ impl Home {
         command
             .env_remove("FORMATION_HOME")
             .env_remove("FORMATION_GROUP")
-            .env_remove("FORMATION_ROOM")
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("CODEX_THREAD_ID")
             .env_remove("ANTIGRAVITY_CONVERSATION_ID");
@@ -62,39 +61,30 @@ impl Home {
         command
     }
 
-    fn run_raw(&self, session: Option<&str>, args: &[&str], input: &[u8]) -> Output {
+    fn run(&self, session: Option<&str>, args: &[&str], input: &[u8]) -> Output {
         let mut command = self.command(session);
         command.args(args);
         support::output_with_input(&mut command, self.root.path(), input)
     }
 
-    fn run_v2(&self, session: Option<&str>, args: &[&str], input: &[u8]) -> Output {
-        let mut command = self.command(session);
-        command.args(["--cli-version", "2"]).args(args);
-        support::output_with_input(&mut command, self.root.path(), input)
-    }
-
     fn run_v2_human(&self, session: Option<&str>, args: &[&str], input: &[u8]) -> String {
         let mut command = self.command(session);
-        command
-            .env("FORMATION_FORMAT", "human")
-            .args(["--cli-version", "2"])
-            .args(args);
+        command.env("FORMATION_FORMAT", "human").args(args);
         let out = support::output_with_input(&mut command, self.root.path(), input);
         assert!(out.status.success(), "{args:?}: {out:?}");
         assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
         String::from_utf8(out.stdout).unwrap()
     }
 
-    fn ok_v2(&self, session: Option<&str>, args: &[&str], input: &[u8]) -> Value {
-        let out = self.run_v2(session, args, input);
+    fn ok(&self, session: Option<&str>, args: &[&str], input: &[u8]) -> Value {
+        let out = self.run(session, args, input);
         assert!(out.status.success(), "{args:?}: {out:?}");
         assert!(out.stderr.is_empty(), "{args:?}: {out:?}");
         serde_json::from_slice(&out.stdout).unwrap()
     }
 
-    fn refused_v2(&self, session: Option<&str>, args: &[&str], input: &[u8], code: &str) -> i32 {
-        let out = self.run_v2(session, args, input);
+    fn refused(&self, session: Option<&str>, args: &[&str], input: &[u8], code: &str) -> i32 {
+        let out = self.run(session, args, input);
         assert!(!out.status.success(), "{args:?}: {out:?}");
         assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
         let error: Value = serde_json::from_slice(&out.stderr).unwrap();
@@ -103,7 +93,7 @@ impl Home {
     }
 
     fn open_plan(&self, group_id: &str, attempt: &str, plan: &[u8]) -> Value {
-        self.ok_v2(
+        self.ok(
             None,
             &[
                 "group",
@@ -119,7 +109,7 @@ impl Home {
     }
 
     fn join(&self, group_id: &str, seat: &str, session: &str) -> Value {
-        self.ok_v2(
+        self.ok(
             Some(session),
             &["mail", "join", seat, "--group", group_id, "--json"],
             b"",
@@ -191,30 +181,8 @@ fn attack_and_defend_platoon_creation_colonel_authority_and_replay() {
     home.open_plan("g-30", "att-open-30", &minimal_battalion_plan());
     home.join("g-30", "0-colonel", "sess-colonel");
 
-    // V1 must reject mutating unit verbs and preserve legacy v1 catalog reads.
-    let v1_add = home.run_raw(
-        Some("sess-colonel"),
-        &[
-            "unit",
-            "add",
-            "platoon",
-            "orbit",
-            "--provider",
-            "codex",
-            "--mode",
-            "attack",
-            "--group",
-            "g-30",
-            "--json",
-        ],
-        b"",
-    );
-    assert_eq!(v1_add.status.code(), Some(2));
-    let v1_err: Value = serde_json::from_slice(&v1_add.stderr).unwrap();
-    assert_eq!(v1_err["code"], "unsupported_cli_version_action");
-
     // Colonel adds an attack platoon: creates one LT and one initial sergeant.
-    let orbit = home.ok_v2(
+    let orbit = home.ok(
         Some("sess-colonel"),
         &[
             "unit",
@@ -253,7 +221,7 @@ fn attack_and_defend_platoon_creation_colonel_authority_and_replay() {
     assert_eq!(orbit["grants_routes"], false);
 
     // Replay of identical platoon add creates zero additional seats and keeps revision stable.
-    let replay = home.ok_v2(
+    let replay = home.ok(
         Some("sess-colonel"),
         &[
             "unit",
@@ -277,7 +245,7 @@ fn attack_and_defend_platoon_creation_colonel_authority_and_replay() {
     assert_eq!(replay["revision"], orbit["revision"]);
 
     // Colonel adds a defend platoon: starts with LT alone (0 squads, 0 sergeants).
-    let scribe = home.ok_v2(
+    let scribe = home.ok(
         Some("sess-colonel"),
         &[
             "unit",
@@ -302,7 +270,7 @@ fn attack_and_defend_platoon_creation_colonel_authority_and_replay() {
     assert_eq!(scribe["seats"].as_array().unwrap().len(), 1);
 
     // Duplicate repository across platoons is refused.
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -325,7 +293,7 @@ fn attack_and_defend_platoon_creation_colonel_authority_and_replay() {
 
     // Non-colonel seat and unbound session are refused as structural writers.
     home.join("g-30", "orbit-lt", "sess-orbit-lt");
-    home.refused_v2(
+    home.refused(
         Some("sess-orbit-lt"),
         &[
             "unit",
@@ -343,7 +311,7 @@ fn attack_and_defend_platoon_creation_colonel_authority_and_replay() {
         b"",
         "colonel_required",
     );
-    home.refused_v2(
+    home.refused(
         Some("sess-unbound"),
         &[
             "unit",
@@ -364,7 +332,7 @@ fn attack_and_defend_platoon_creation_colonel_authority_and_replay() {
 
     // Suspended group refuses new unit assignments.
     let current_rev = scribe["revision"].as_u64().unwrap().to_string();
-    home.ok_v2(
+    home.ok(
         Some("sess-colonel"),
         &[
             "group",
@@ -379,7 +347,7 @@ fn attack_and_defend_platoon_creation_colonel_authority_and_replay() {
         ],
         b"",
     );
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -408,7 +376,7 @@ fn reinforce_attack_and_defend_replay_and_reject_overlap_provider_and_excess_pri
     home.join("g-31", "0-colonel", "sess-colonel");
 
     // Defend platoon `scribe` starts with LT alone and accepts temporary exceptional help.
-    let defend_help = home.ok_v2(
+    let defend_help = home.ok(
         Some("sess-colonel"),
         &[
             "unit",
@@ -438,7 +406,7 @@ fn reinforce_attack_and_defend_replay_and_reject_overlap_provider_and_excess_pri
     assert_eq!(defend_help["via"], "0-colonel");
 
     // Replaying reinforcement returns the existing seat and creates zero additional seats.
-    let defend_replay = home.ok_v2(
+    let defend_replay = home.ok(
         Some("sess-colonel"),
         &[
             "unit",
@@ -466,7 +434,7 @@ fn reinforce_attack_and_defend_replay_and_reject_overlap_provider_and_excess_pri
     assert_eq!(defend_replay["seats_added"], 0);
     assert_eq!(defend_replay["revision"], defend_help["revision"]);
 
-    let scribe_sergeants = home.ok_v2(
+    let scribe_sergeants = home.ok(
         None,
         &[
             "roster", "list", "--rank", "sergeant", "--unit", "scribe", "--group", "g-31", "--json",
@@ -476,7 +444,7 @@ fn reinforce_attack_and_defend_replay_and_reject_overlap_provider_and_excess_pri
     assert_eq!(scribe_sergeants["seats"].as_array().unwrap().len(), 1);
 
     // Attack platoon `orbit` reinforces with a disjoint squad + two same-family privates.
-    let dashboard = home.ok_v2(
+    let dashboard = home.ok(
         Some("sess-colonel"),
         &[
             "unit",
@@ -515,7 +483,7 @@ fn reinforce_attack_and_defend_replay_and_reject_overlap_provider_and_excess_pri
     assert_eq!(dashboard["privates"][1]["has_seat"], false);
 
     // Confirm privates added ZERO Formation seats to the roster.
-    let roster_all = home.ok_v2(None, &["roster", "list", "--group", "g-31", "--json"], b"");
+    let roster_all = home.ok(None, &["roster", "list", "--group", "g-31", "--json"], b"");
     let seat_names: Vec<&str> = roster_all["seats"]
         .as_array()
         .unwrap()
@@ -554,11 +522,11 @@ fn reinforce_attack_and_defend_replay_and_reject_overlap_provider_and_excess_pri
         if let Some(wt) = worktree {
             args.extend(["--worktree", wt]);
         }
-        home.refused_v2(Some("sess-colonel"), &args, b"", "overlapping_scope");
+        home.refused(Some("sess-colonel"), &args, b"", "overlapping_scope");
     }
 
     // Disjoint sibling prefix (`crates/ui2`) is accepted cleanly.
-    let ui2 = home.ok_v2(
+    let ui2 = home.ok(
         Some("sess-colonel"),
         &[
             "unit",
@@ -582,7 +550,7 @@ fn reinforce_attack_and_defend_replay_and_reject_overlap_provider_and_excess_pri
     assert_eq!(ui2["commander"], "orbit-sgt-3");
 
     // Wrong provider on squad or private is rejected without mutating roster.
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -606,7 +574,7 @@ fn reinforce_attack_and_defend_replay_and_reject_overlap_provider_and_excess_pri
         b"",
         "mixed_platoon_provider",
     );
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -632,7 +600,7 @@ fn reinforce_attack_and_defend_replay_and_reject_overlap_provider_and_excess_pri
     );
 
     // Excess privates (3 privates -> 4 squad members) are rejected without mutating roster.
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -661,7 +629,7 @@ fn reinforce_attack_and_defend_replay_and_reject_overlap_provider_and_excess_pri
         "squad_member_limit",
     );
 
-    let after_roster = home.ok_v2(None, &["roster", "list", "--group", "g-31", "--json"], b"");
+    let after_roster = home.ok(None, &["roster", "list", "--group", "g-31", "--json"], b"");
     assert_eq!(
         after_roster["seats"].as_array().unwrap().len(),
         seat_names.len() + 1,
@@ -677,7 +645,7 @@ fn company_superior_consolidation_via_chain_and_company_platoon_limit() {
     home.join("g-32", "0-colonel", "sess-colonel");
 
     // Platoon `scribe` reports to company `tools` (`tools-capt`): omitting --via refuses.
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -701,7 +669,7 @@ fn company_superior_consolidation_via_chain_and_company_platoon_limit() {
     );
 
     // Bypassing the company captain with --via 0-colonel refuses.
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -727,7 +695,7 @@ fn company_superior_consolidation_via_chain_and_company_platoon_limit() {
     );
 
     // Consolidating via current company superior (`tools-capt`) succeeds.
-    let fix = home.ok_v2(
+    let fix = home.ok(
         Some("sess-colonel"),
         &[
             "unit",
@@ -755,7 +723,7 @@ fn company_superior_consolidation_via_chain_and_company_platoon_limit() {
 
     // Company `tools` holds up to 5 platoons; adding a 6th is refused.
     for extra in ["p3", "p4", "p5"] {
-        home.ok_v2(
+        home.ok(
             Some("sess-colonel"),
             &[
                 "unit",
@@ -775,7 +743,7 @@ fn company_superior_consolidation_via_chain_and_company_platoon_limit() {
             b"",
         );
     }
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -805,7 +773,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
     home.join("g-33", "orbit-lt", "sess-orbit-lt");
 
     // Reinforce `orbit` (attack) with `dashboard` + 2 privates and `scribe` (defend) with `ci-fix`.
-    home.ok_v2(
+    home.ok(
         Some("sess-colonel"),
         &[
             "unit",
@@ -832,7 +800,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
         ],
         b"",
     );
-    home.ok_v2(
+    home.ok(
         Some("sess-colonel"),
         &[
             "unit",
@@ -855,7 +823,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
     );
 
     // Unconfirmed retirement refuses with confirmation_required.
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -871,7 +839,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
     );
 
     // Missing pickup fields refuses with pickup_required.
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -888,7 +856,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
     );
 
     // Abandonment on claims, worktree, evidence, or uncollected active helper results is refused.
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -911,7 +879,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
         b"",
         "retirement_abandonment",
     );
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -934,7 +902,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
         b"",
         "retirement_abandonment",
     );
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -957,7 +925,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
         b"",
         "retirement_abandonment",
     );
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -982,7 +950,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
     );
 
     // Bare `pending claims` wording is genuine abandonment and still refuses.
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1008,14 +976,14 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
 
     // An unrelated negated statement before a comma must not suppress an affirmative
     // abandonment statement on an otherwise eligible retirement, and state stays unchanged.
-    let before_mixed = home.ok_v2(
+    let before_mixed = home.ok(
         None,
         &["unit", "show", "dashboard", "--group", "g-33", "--json"],
         b"",
     );
     assert_eq!(before_mixed["active"], true);
     assert!(before_mixed["retired_at"].is_null());
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1038,7 +1006,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
         b"",
         "retirement_abandonment",
     );
-    let after_mixed = home.ok_v2(
+    let after_mixed = home.ok(
         None,
         &["unit", "show", "dashboard", "--group", "g-33", "--json"],
         b"",
@@ -1051,7 +1019,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
         "No conflicts, and pending cleanup.",
         "No conflicts, and skipped tests failed.",
     ] {
-        home.refused_v2(
+        home.refused(
             Some("sess-colonel"),
             &[
                 "unit",
@@ -1075,7 +1043,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
             "retirement_abandonment",
         );
     }
-    let after_and = home.ok_v2(
+    let after_and = home.ok(
         None,
         &["unit", "show", "dashboard", "--group", "g-33", "--json"],
         b"",
@@ -1084,7 +1052,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
 
     // Open request held by orbit-sgt-2 blocks retirement until settled.
     home.join("g-33", "orbit-sgt-2", "sess-sgt-2");
-    let opened_req = home.ok_v2(
+    let opened_req = home.ok(
         Some("sess-sgt-2"),
         &[
             "request",
@@ -1108,7 +1076,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
         b"",
     );
     let req_id = opened_req["id"].as_str().unwrap().to_owned();
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1133,7 +1101,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
     );
     // Negated pickup wording (`zero abandoned`, `none missing`, `no dirty`) passes the
     // abandonment check, so this attempt reaches the obligations check instead.
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1157,7 +1125,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
         "seat_obligations",
     );
     // Separately negated comma-separated clauses also pass the abandonment check.
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1182,7 +1150,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
     );
     // One negator over a comma-separated list stays negated, so this attempt
     // reaches the obligations check instead of retirement_abandonment.
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1206,7 +1174,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
         "seat_obligations",
     );
     // A negated two-item `, or` alternative stays negated as well.
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1237,7 +1205,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
         "No conflicts, unresolved claims, and pending work.",
         "No conflicts, clean worktree, or lost commits.",
     ] {
-        home.refused_v2(
+        home.refused(
             Some("sess-colonel"),
             &[
                 "unit",
@@ -1267,7 +1235,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
         "No conflicts, cleanup pending, or lost commits.",
         "Dirty files, pending cleanup, or lost commits.",
     ] {
-        home.refused_v2(
+        home.refused(
             Some("sess-colonel"),
             &[
                 "unit",
@@ -1291,7 +1259,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
             "retirement_abandonment",
         );
     }
-    home.ok_v2(
+    home.ok(
         Some("sess-orbit-lt"),
         &[
             "request", "settle", &req_id, "--option", "a", "--note", "approved", "--group", "g-33",
@@ -1302,7 +1270,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
 
     // Confirmed retirement accepts one negator over a comma-separated list
     // (`No pending cleanup, unresolved claims, or losses.`) and reconciles privates.
-    let retired = home.ok_v2(
+    let retired = home.ok(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1339,7 +1307,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
     assert_eq!(retired["history_preserved"], true);
 
     // Repeated request MUST NOT reactivate the retired squad ID or request ID.
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1363,7 +1331,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
         b"",
         "unit_retired",
     );
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1390,7 +1358,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
 
     // A new squad ID under `orbit` gets a fresh seat ID (`orbit-sgt-3`) and can reuse the
     // now-released write scope `crates/ui`.
-    let metrics = home.ok_v2(
+    let metrics = home.ok(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1414,7 +1382,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
     assert_eq!(metrics["commander"], "orbit-sgt-3");
 
     // Retire `metrics` first so `orbit` is back down to its single required attack squad.
-    home.ok_v2(
+    home.ok(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1438,7 +1406,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
     );
 
     // Removing the last required attack squad (`orbit-squad-1`) is refused.
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1463,7 +1431,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
     );
 
     // Retiring defend platoon `scribe` while its temporary squad `ci-fix` is active refuses.
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1488,7 +1456,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
     );
 
     // Retiring the sole temporary squad `ci-fix` of defend platoon `scribe` succeeds.
-    home.ok_v2(
+    home.ok(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1512,7 +1480,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
     );
 
     // Now retiring defend platoon `scribe` and attack platoon `orbit` both succeed leaf-first.
-    let retired_scribe = home.ok_v2(
+    let retired_scribe = home.ok(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1538,7 +1506,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
     assert_eq!(retired_scribe["retired_seats"], json!(["scribe-lt"]));
     assert_eq!(retired_scribe["pickup"]["owner"], "0-colonel");
 
-    let retired_orbit = home.ok_v2(
+    let retired_orbit = home.ok(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1571,7 +1539,7 @@ fn confirmed_retirement_pickup_abandonment_last_attack_squad_and_non_reactivatio
     assert_eq!(retired_orbit["pickup"]["owner"], "0-colonel");
 
     // Repeated platoon add cannot reactivate retired platoon `scribe`.
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1600,7 +1568,7 @@ fn reinforce_and_retire_preserve_artifact_original_author_and_touch_no_seat_fold
     home.join("g-34", "0-colonel", "sess-colonel");
 
     // Reinforce `orbit` with `dashboard`, join its sergeant, and verify no directories exist yet.
-    home.ok_v2(
+    home.ok(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1639,7 +1607,7 @@ fn reinforce_and_retire_preserve_artifact_original_author_and_touch_no_seat_fold
     let art_id = saved.as_str().to_owned();
 
     // Missing artifact ID in --evidence is refused.
-    home.refused_v2(
+    home.refused(
         Some("sess-colonel"),
         &[
             "unit",
@@ -1710,7 +1678,7 @@ fn reinforce_and_retire_preserve_artifact_original_author_and_touch_no_seat_fold
     );
 
     // `unit show dashboard` and `unit list --deployed` show retired unit metadata read-only.
-    let shown = home.ok_v2(
+    let shown = home.ok(
         None,
         &["unit", "show", "dashboard", "--group", "g-34", "--json"],
         b"",
@@ -1753,7 +1721,7 @@ fn reinforce_and_retire_preserve_artifact_original_author_and_touch_no_seat_fold
         "dashboard row: {dashboard_row}\n{listed_human}"
     );
 
-    let listed_json = home.ok_v2(
+    let listed_json = home.ok(
         None,
         &["unit", "list", "--deployed", "--group", "g-34", "--json"],
         b"",
@@ -1801,7 +1769,7 @@ fn human_unit_output_escapes_stored_text() {
     let update = [
         "unit", "update", "scribe", "--mode", "attack", "--group", "g-42",
     ];
-    let request = home.ok_v2(None, &[&update[..], &["--json"]].concat(), b"");
+    let request = home.ok(None, &[&update[..], &["--json"]].concat(), b"");
     let revision = request["revision"].to_string();
     let watch = "ready\u{2029}\u{9b}\u{2066}";
     let receipt = json!({
@@ -1822,7 +1790,7 @@ fn human_unit_output_escapes_stored_text() {
     let state: Value = serde_json::from_str(&shown).unwrap();
     assert_eq!(state["inventory"]["attention_watch"], watch);
 
-    home.ok_v2(
+    home.ok(
         None,
         &[
             "unit",
@@ -1885,7 +1853,7 @@ fn human_unit_output_escapes_stored_text() {
 fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
     let home = Home::new();
     home.open_plan("g-41", "mode-switch", PLAN);
-    home.ok_v2(
+    home.ok(
         None,
         &[
             "unit",
@@ -1915,7 +1883,7 @@ fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
         let args = [
             "unit", "update", "scribe", "--mode", mode, "--group", "g-41", "--json",
         ];
-        let request = home.ok_v2(None, &args, b"");
+        let request = home.ok(None, &args, b"");
         assert_eq!(request["effective"], old);
         let text = "evidence Bearer abcdefghijklmnopqrstuvwx";
         let mut receipt = json!({
@@ -1941,14 +1909,14 @@ fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
             let revision = state["revision"].to_string();
             let mut cmd = args.to_vec();
             cmd.extend(["--receipt", &revision]);
-            home.ok_v2(None, &cmd, &serde_json::to_vec(input).unwrap())
+            home.ok(None, &cmd, &serde_json::to_vec(input).unwrap())
         };
         let mut invalid = receipt.clone();
         invalid["tasks"][0]["owner"] = json!("invalid owner");
         let mut entry = args.to_vec();
         let expected_revision = request["revision"].to_string();
         entry.extend(["--receipt", &expected_revision]);
-        home.refused_v2(
+        home.refused(
             None,
             &entry,
             &serde_json::to_vec(&invalid).unwrap(),
@@ -1957,7 +1925,6 @@ fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
         let mut command = home.command(None);
         command
             .env("FIXTURE_TOKEN", "pending handoff evidence")
-            .args(["--cli-version", "2"])
             .args(&entry);
         let result = support::output_with_input(
             &mut command,
@@ -1966,7 +1933,7 @@ fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
         );
         assert!(result.status.success(), "{result:?}");
         let blocked: Value = serde_json::from_slice(&result.stdout).unwrap();
-        let stored = home.ok_v2(None, &args, b"");
+        let stored = home.ok(None, &args, b"");
         assert!(
             stored["blockers"]
                 .as_array()
@@ -1986,7 +1953,7 @@ fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
         let revision = blocked["revision"].to_string();
         let mut accept = args.to_vec();
         accept.extend(["--accept", &revision]);
-        home.refused_v2(Some(session), &accept, b"", "mode_handoff");
+        home.refused(Some(session), &accept, b"", "mode_handoff");
         receipt["attention_owner"] = json!("scribe-lt");
         receipt["drain_idle"] = json!(false);
         receipt["tasks"][0]["running"] = json!(false);
@@ -1997,7 +1964,7 @@ fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
         retry.extend(["--receipt", &revision]);
         let mut replacement = receipt.clone();
         replacement["tasks"][0]["candidate"]["head"] = json!("changed");
-        home.refused_v2(
+        home.refused(
             None,
             &retry,
             &serde_json::to_vec(&replacement).unwrap(),
@@ -2007,12 +1974,12 @@ fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
         let ready = submit(&blocked, &receipt);
         assert_eq!(ready["effective"], old);
         assert_eq!(ready["blockers"], json!([]));
-        home.refused_v2(Some(session), &accept, b"", "mode_handoff");
+        home.refused(Some(session), &accept, b"", "mode_handoff");
         let rev = ready["revision"].to_string();
         let mut current = args.to_vec();
         current.extend(["--accept", &rev]);
-        home.refused_v2(None, &current, b"", "mode_handoff");
-        let done = home.ok_v2(Some(session), &current, b"");
+        home.refused(None, &current, b"", "mode_handoff");
+        let done = home.ok(Some(session), &current, b"");
         assert_eq!(done["effective"], mode);
         assert_eq!(done["accepted_by"], receiver);
         assert_eq!(done["release_holds"], json!([format!("fence-{mode}")]));
@@ -2035,7 +2002,7 @@ fn mode_handoffs_resume_at_the_recorded_inventory_and_require_the_receiver() {
         assert_eq!(inventory["tasks"][0]["candidate"]["branch"], "fix");
         assert_eq!(inventory["tasks"][0]["candidate"]["head"], "abc");
         assert_eq!(inventory["tasks"][0]["holds"], receipt["tasks"][0]["holds"]);
-        assert_eq!(home.ok_v2(None, &args, b""), done);
+        assert_eq!(home.ok(None, &args, b""), done);
     }
 }
 
@@ -2063,16 +2030,16 @@ fn company_cutover_preserves_the_request_and_retries_offline_pickup() {
         "--json",
         "--authorize-expansion",
     ];
-    home.refused_v2(colonel, &create, b"", "receiver_required");
+    home.refused(colonel, &create, b"", "receiver_required");
     home.join("g-81", "tools-capt", "session-tools");
-    home.refused_v2(
+    home.refused(
         colonel,
         &create[..create.len() - 1],
         b"",
         "expansion_required",
     );
-    let result = home.ok_v2(colonel, &create, b"");
-    let company = home.ok_v2(
+    let result = home.ok(colonel, &create, b"");
+    let company = home.ok(
         colonel,
         &["unit", "show", "tools", "--group", "g-81", "--json"],
         b"",
@@ -2083,10 +2050,10 @@ fn company_cutover_preserves_the_request_and_retries_offline_pickup() {
     );
     assert_eq!(result["revision"], 2);
     assert_eq!(result["pending"], json!(["scribe-lt"]));
-    home.refused_v2(colonel, &create, b"", "stale_revision");
+    home.refused(colonel, &create, b"", "stale_revision");
     home.join("g-81", "scribe-lt", "session-scribe");
     for _ in 0..2 {
-        let retry = home.ok_v2(
+        let retry = home.ok(
             colonel,
             &[
                 "unit",
@@ -2102,7 +2069,7 @@ fn company_cutover_preserves_the_request_and_retries_offline_pickup() {
         );
         assert_eq!(retry["pending"], json!([]));
     }
-    let opened = home.ok_v2(
+    let opened = home.ok(
         Some("session-scribe"),
         &[
             "request",
@@ -2141,17 +2108,17 @@ fn company_cutover_preserves_the_request_and_retries_offline_pickup() {
         "g-81",
         "--json",
     ];
-    home.refused_v2(Some("session-tools"), &movement, b"", "colonel_required");
-    let moved = home.ok_v2(colonel, &movement, b"");
+    home.refused(Some("session-tools"), &movement, b"", "colonel_required");
+    let moved = home.ok(colonel, &movement, b"");
     assert_eq!(moved["revision"], 3);
-    let current = home.ok_v2(
+    let current = home.ok(
         Some("session-scribe"),
         &["request", "show", request, "--group", "g-81", "--json"],
         b"",
     );
     assert_eq!(current["holder"], "0-colonel");
     assert_eq!(current["id"], request);
-    home.refused_v2(
+    home.refused(
         Some("session-tools"),
         &movement,
         b"",
@@ -2198,12 +2165,12 @@ fn company_capacity_and_confirmed_dissolution() {
             "--json",
         ]);
         if index == 6 {
-            home.refused_v2(colonel, &args, b"", "company_platoon_limit");
+            home.refused(colonel, &args, b"", "company_platoon_limit");
         } else {
-            home.ok_v2(colonel, &args, b"");
+            home.ok(colonel, &args, b"");
         }
     }
-    let result = home.ok_v2(
+    let result = home.ok(
         colonel,
         &[
             "unit",
@@ -2226,34 +2193,26 @@ fn company_capacity_and_confirmed_dissolution() {
 
 #[test]
 fn home_group_targets_resolve_or_refuse_in_each_command_familys_words() {
-    // (command, path refusal, legacy room refusal)
-    let families: [(&[&str], &str, &str); 3] = [
+    // (command, path refusal)
+    let families: [(&[&str], &str); 3] = [
         (
             &["duty", "list", "--assigned"],
             "artifact commands require a group ID in formation.sqlite3, not a directory path",
-            "`old` is a legacy room; durable artifacts require a versioned group in \
-             formation.sqlite3",
         ),
         (
             &["roster", "update", "orbit-lt", "--title", "scheduler"],
-            "v2 roster commands require a group ID in formation.sqlite3, not a directory path",
-            "`old` is a legacy room; use v1 `formation roster` / `formation card` for legacy \
-             rooms",
+            "roster commands require a group ID in formation.sqlite3, not a directory path",
         ),
         (
             &["unit", "retire", "squad", "absent"],
-            "v2 unit commands require a group ID in formation.sqlite3, not a directory path",
-            "`old` is a legacy room; it stays on its existing v1 writer until it closes",
+            "unit commands require a group ID in formation.sqlite3, not a directory path",
         ),
     ];
     let home = Home::new();
     let refusal = |stderr: &[u8]| serde_json::from_slice::<Value>(stderr).unwrap();
     let on_terminal = |args: &[&str]| {
         let mut command = home.command(None);
-        command
-            .args(["--cli-version", "2"])
-            .args(args)
-            .arg("--json");
+        command.args(args).arg("--json");
         support::on_terminal(command)
     };
     let none_active =
@@ -2264,19 +2223,21 @@ fn home_group_targets_resolve_or_refuse_in_each_command_familys_words() {
     }
 
     home.open_plan("g-23", "open-first", PLAN);
-    let joined = home.run_raw(
-        Some("legacy"),
-        &["mail", "join", "lt", "--room", "old"],
-        b"",
-    );
-    assert!(joined.status.success(), "{joined:?}");
-    for (args, path, legacy) in families {
+    formation_store::Store::create(&home.path().join("rooms/old"))
+        .unwrap()
+        .write(|_| Ok(()))
+        .unwrap();
+    for (args, path) in families {
         for (target, code, message) in [
             ("./g-23", "invalid_group_id", path),
-            ("old", "legacy_writer", legacy),
+            (
+                "old",
+                "legacy_read_only",
+                "`old` is a legacy group and read-only",
+            ),
             ("absent", "group_not_found", "group `absent` not found"),
         ] {
-            let out = home.run_v2(None, &[args, &["--group", target, "--json"]].concat(), b"");
+            let out = home.run(None, &[args, &["--group", target, "--json"]].concat(), b"");
             assert_eq!(out.status.code(), Some(1), "{args:?} {target}: {out:?}");
             assert_eq!(
                 refusal(&out.stderr),

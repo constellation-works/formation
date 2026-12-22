@@ -42,15 +42,15 @@ const PRIVATE: &str = "private";
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum Failure {
-    #[error("pass --as <seat> or join this room from your session before changing a request")]
+    #[error("pass --as <seat> or join this group from your session before changing a request")]
     SeatRequired,
     #[error("unauthorized session: {0}")]
     UnauthorizedSession(String),
     #[error("private subagents hold no Formation seat, mailbox, grant or independent assignment")]
     PrivateNoSeat,
-    #[error("seat `{0}` has not joined this room; run `formation mail join` first")]
+    #[error("seat `{0}` has not joined this group; run `formation mail join` first")]
     UnjoinedSeat(String),
-    #[error("no request {0:?} in this room; use `formation request list` to see ids")]
+    #[error("no request {0:?} in this group; use `formation request list` to see ids")]
     UnknownRequest(String),
     #[error("request `{0}` is already settled")]
     Settled(String),
@@ -67,7 +67,7 @@ pub(super) enum Failure {
     #[error("workspace {0:?} is not in the applied roster; choose `all`{1}")]
     UnknownWorkspace(String, String),
     #[error(
-        "room-wide binding `all` cannot be settled by a seat; ask the {0} or open a request naming each bound workspace"
+        "group-wide binding `all` cannot be settled by a seat; ask the {0} or open a request naming each bound workspace"
     )]
     RoomWideBinding(&'static str),
     #[error(
@@ -84,7 +84,7 @@ pub(super) enum Failure {
     NoteRequiresRecommendation,
     #[error("invalid `--since` {0:?}; use an RFC 3339 timestamp with an offset")]
     InvalidSince(String),
-    #[error("a joined seat must pass --admiral to reopen a request")]
+    #[error("a joined seat must pass --general to reopen a request")]
     AdmiralRequired,
     #[error("`--source` is for a joined seat recording the {0}'s chat answer")]
     AdmiralSourceFromTerminal(&'static str),

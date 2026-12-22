@@ -1,4 +1,4 @@
-//! Output rendering for v2 individual seat management (`roster add/list/show/update/retire`).
+//! Output rendering for individual seat management (`roster add/list/show/update/retire`).
 
 use cw_cli::{Cell, Column, Sink, Table};
 use formation_core::app::roster::{

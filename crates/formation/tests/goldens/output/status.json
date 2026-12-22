@@ -1,1 +1,103 @@
-{"caller":"worker","inbox":[{"body":"hello\nsecond line","delivered":null,"id":"one","receipt":1,"sender":"chief","sent":"<timestamp>"}],"reader":{"active":null,"since":null,"standbys":[],"stopped":false},"recent":[{"body":"hello\nsecond line","delivered":null,"id":"one","receipt":1,"recipient":"worker","reply_to":null,"request_id":null,"sender":"chief","sent":"<timestamp>","state":"stored","terminal":false,"watch_added_by":null,"watch_name":null}],"requests":{},"roster":{"applied_at":null,"applied_by":null,"closed_at":null,"closed_by":null,"not_on_roster":[{"held":true,"name":"chief","seen":"<timestamp>","unacknowledged":0,"undelivered":0},{"held":false,"name":"other","seen":null,"unacknowledged":1,"undelivered":1},{"held":false,"name":"worker","seen":null,"unacknowledged":1,"undelivered":1}],"room":"status-room","roster_applied":false,"seats":[],"status":"active"},"watches_on":0}
+{
+  "caller": "0-colonel",
+  "changes": [],
+  "duty_digest": "sha256:85153d101c9a37e35766292b352933773765a46d442b8ed28fb10a6eba6ae92f",
+  "gaps": [],
+  "group": "g-23",
+  "inbox": [],
+  "lifecycle": "active",
+  "missed_follow_ups": [],
+  "next_after": 1,
+  "platoons": [
+    {
+      "commander": "canon-lt",
+      "id": "canon",
+      "mode": "defend",
+      "parent": "hq",
+      "reports_to": "0-colonel",
+      "requested_mode": null,
+      "retired": false,
+      "seats": [
+        {
+          "pickup": "pending",
+          "replacement_pending": false,
+          "reports": 0,
+          "seat": "canon-lt"
+        }
+      ]
+    },
+    {
+      "commander": "formation-lt",
+      "id": "formation",
+      "mode": "attack",
+      "parent": "hq",
+      "reports_to": "0-colonel",
+      "requested_mode": null,
+      "retired": false,
+      "seats": [
+        {
+          "pickup": "pending",
+          "replacement_pending": false,
+          "reports": 1,
+          "seat": "formation-lt"
+        },
+        {
+          "pickup": "pending",
+          "replacement_pending": false,
+          "reports": 0,
+          "seat": "formation-sgt-1"
+        }
+      ]
+    },
+    {
+      "commander": "orbit-lt",
+      "id": "orbit",
+      "mode": "attack",
+      "parent": "hq",
+      "reports_to": "0-colonel",
+      "requested_mode": null,
+      "retired": false,
+      "seats": [
+        {
+          "pickup": "pending",
+          "replacement_pending": false,
+          "reports": 1,
+          "seat": "orbit-lt"
+        },
+        {
+          "pickup": "pending",
+          "replacement_pending": false,
+          "reports": 0,
+          "seat": "orbit-sgt-1"
+        }
+      ]
+    },
+    {
+      "commander": "scribe-lt",
+      "id": "scribe",
+      "mode": "defend",
+      "parent": "hq",
+      "reports_to": "0-colonel",
+      "requested_mode": null,
+      "retired": false,
+      "seats": [
+        {
+          "pickup": "pending",
+          "replacement_pending": false,
+          "reports": 0,
+          "seat": "scribe-lt"
+        }
+      ]
+    }
+  ],
+  "reader": {
+    "active": null,
+    "since": null,
+    "standbys": [],
+    "stopped": false
+  },
+  "recent": [],
+  "requests": {},
+  "revision": 1,
+  "watches_on": 0
+}

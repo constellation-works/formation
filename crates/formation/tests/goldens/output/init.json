@@ -6,14 +6,6 @@
       "status": "unchanged"
     },
     {
-      "path": "<home>/.formation/rooms",
-      "status": "unchanged"
-    },
-    {
-      "path": "<home>/.formation/sessions",
-      "status": "created"
-    },
-    {
       "path": "<home>/.formation/duty.toml",
       "status": "created"
     },

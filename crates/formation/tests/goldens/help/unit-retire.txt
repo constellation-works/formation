@@ -1,4 +1,4 @@
-Dissolve a company or retire a platoon or squad (--cli-version 2)
+Dissolve a company or retire a platoon or squad
 
 Usage: formation unit retire [OPTIONS] <KIND> <ID>
 
@@ -16,16 +16,15 @@ Options:
       --pickup-by <SEAT>       Active seat accepting handoff pickup (defaults to the unit's direct superior)
       --reason <TEXT>          Optional reason recorded in group history
       --json                   Print a JSON document
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
       --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
   -h, --help                   Print help
 
-Requires --cli-version 2, --confirm and the colonel or general. Permanently retires a platoon or
+Requires --confirm and the colonel or general. Permanently retires a platoon or
 squad without touching seat folders or altering any artifact author. Requires pickup details for
 remaining claims, verified evidence, worktree and private helper results, and refuses abandonment
 or removal of the last required attack squad. Retired IDs cannot be reactivated.
 
 Examples:
-  formation --cli-version 2 unit retire squad dashboard --confirm \
+  formation unit retire squad dashboard --confirm \
     --claims "all claims closed" --evidence "PR #42 green" \
     --worktree "removed after verify" --helper-results "none" --group g-23

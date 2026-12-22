@@ -16,7 +16,6 @@ use std::io::{self, IsTerminal, Stdout};
 pub(crate) use error::contract_usage_error;
 pub(crate) use error::error;
 pub(crate) use error::failure;
-pub(crate) use error::warning;
 pub(crate) use logging::init_logging;
 pub(crate) use mode::Mode;
 pub(in crate::output) use stream::stdout_result;

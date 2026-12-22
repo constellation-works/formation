@@ -1,19 +1,17 @@
-Show a group or historical room without joining or writing events
+Show a group or closed legacy group without joining or writing events
 
 Usage: formation group show [OPTIONS] [GROUP]
 
 Arguments:
-  [GROUP]  Group ID, legacy room name or directory path
+  [GROUP]  Group ID, or the name or path of a closed legacy group
 
 Options:
-      --room <NAME|PATH>       Legacy alias for --group
-      --json                   Print the result as JSON
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --json               Print the result as JSON
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help
 
-Reads a group or historical room without joining, changing presence or writing events.
+Reads a group or closed legacy group without joining, changing presence or writing events.
 Original legacy ranks, IDs and closure state are retained verbatim.
 
 Example:
-  formation --cli-version 2 group show g-23 --json
+  formation group show g-23 --json

@@ -388,10 +388,7 @@ fn init_refreshes_an_earlier_hook_template_twice_without_duplicates_or_mode_chan
         }
         let text = document.to_string();
         assert_eq!(text.matches("formation hook").count(), 2, "{text}");
-        assert!(
-            !text.contains("--cli-version") && !text.contains("--group"),
-            "{text}"
-        );
+        assert!(!text.contains("--group"), "{text}");
     }
     assert_eq!(
         read_json(&settings)["hooks"]["Stop"][0],
@@ -402,7 +399,7 @@ fn init_refreshes_an_earlier_hook_template_twice_without_duplicates_or_mode_chan
     let formation = home.join(".formation");
     assert!(!formation.join("formation.sqlite3").exists());
     for dir in ["rooms", "sessions"] {
-        assert_eq!(std::fs::read_dir(formation.join(dir)).unwrap().count(), 0);
+        assert!(!formation.join(dir).exists(), "{dir}");
     }
 }
 

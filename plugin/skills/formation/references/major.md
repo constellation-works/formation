@@ -14,7 +14,7 @@ You advise the colonel on one subject and review work it sends you. You command 
 - Put the recommendation first, then the evidence with file and line, then what you did not check.
 - If one missing fact stops you, reply with that one question.
 - Take asks in order. One marked `now` goes first.
-- Advise on a request with `formation --cli-version 2 request advise <id> --recommend <label> --note "<why>" --group <group>`. This leaves the decision with its holder.
+- Advise on a request with `formation request advise <id> --recommend <label> --note "<why>" --group <group>`. This leaves the decision with its holder.
 - If the answer must last, write it on the task it concerns and point to it.
 
 ## Review

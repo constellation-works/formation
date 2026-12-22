@@ -9,18 +9,17 @@ mod rule;
 #[cfg(test)]
 mod tests;
 
-use cw_base::{Error, Kind};
+use cw_base::Error;
 use formation_store::contract::roster::Rank;
 use formation_store::contract::{
-    ADMIRAL, AuditInput, GENERAL, GrantOrigin as Origin, GrantRecord, GroupLifecycle, HouseClass,
-    NewGrant, RevokeStatus, rfc3339,
+    AuditInput, GENERAL, GrantOrigin as Origin, GrantRecord, GroupLifecycle, HouseClass, NewGrant,
+    RevokeStatus, rfc3339,
 };
-use formation_store::{
-    GroupId, GroupSnapshot, GroupTx, HomeStore, RosterSeat, Snapshot, Store, Tx,
-};
+use formation_store::{GroupId, GroupSnapshot, GroupTx, HomeStore, RosterSeat, Snapshot, Store};
 use std::collections::HashSet;
 
 use crate::Env;
+use crate::app::mail::read_only;
 use crate::app::roster::catalog::GroupVersion;
 use crate::app::roster::keeper;
 use crate::composition::Caller;
@@ -302,44 +301,8 @@ impl<'a> App for GrantApp<'a> {
             Target::Legacy(mail) => {
                 let store = &mail.store;
                 match cmd {
-                    Command::Set {
-                        effect,
-                        to,
-                        class,
-                        workspace,
-                        limit,
-                        lifetime,
-                        source,
-                        queue,
-                    } => {
-                        let (outcome, notified) = record_grant(
-                            store,
-                            &mail.caller,
-                            now_sec,
-                            now_ns,
-                            &MutationInput {
-                                effect,
-                                to: &to,
-                                class: &class,
-                                workspace: &workspace,
-                                limit: limit.as_deref(),
-                                lifetime: &lifetime,
-                                source: source.as_deref(),
-                            },
-                        )?;
-                        wake_notified(ctx, &notified, queue);
-                        Ok(outcome)
-                    }
-                    Command::Revoke { id, queue } => {
-                        let (outcome, notified) = revoke_grant(store, &mail.caller, now_sec, id)?;
-                        wake_notified(ctx, &notified, queue);
-                        Ok(outcome)
-                    }
-                    Command::Load { bytes, queue } => {
-                        let (outcome, notified) =
-                            load::load(store, &mail.caller, now_sec, now_ns, &bytes, "house load")?;
-                        wake_notified(ctx, &notified, queue);
-                        Ok(outcome)
+                    Command::Set { .. } | Command::Revoke { .. } | Command::Load { .. } => {
+                        Err(read_only())
                     }
                     Command::CheckHouse { .. } => unreachable!(),
                     Command::List { query } => list_grants(store, &mail.caller, query),
@@ -476,87 +439,6 @@ pub fn exec<R>(env: &Env, cmd: Command<'_>, finish: impl FnOnce(Result<Outcome, 
     runtime::exec::<GrantApp<'_>, R>(env, cmd, finish)
 }
 
-fn record_grant(
-    store: &Store,
-    caller: &Caller,
-    now_sec: i64,
-    now_ns: i64,
-    input: &MutationInput<'_>,
-) -> Result<(Outcome, Vec<String>), Error> {
-    store.write(|tx| {
-        require_open_tx(tx)?;
-        let version = GroupVersion::from_record(tx.group().get()?.as_ref());
-        let roster = require_roster_tx(tx)?;
-        let entered_by = require_joined_caller_tx(tx, caller, &roster)?;
-        let terminal = matches!(caller, Caller::Admiral);
-
-        let house = tx.grants().house_classes()?;
-        let classes = catalog::with_house(&house);
-        rule::validate_class_for_mutation_for(version, input.class, &classes)?;
-        let workspace = rule::validate_write_workspace(input.workspace, &roster)?;
-        let lifetime = rule::validate_lifetime(input.lifetime)?;
-        let source = rule::resolve_source_for(version, input.source, terminal)?;
-        let limit = rule::validate_limit(input.limit)?;
-        let (target_kind, target) = rule::resolve_holder_for(version, input.to, &roster)?;
-
-        let joined: HashSet<String> = tx.seats().all_names()?.into_iter().collect();
-        let before_grants = tx.grants().active()?;
-        let before_map =
-            snapshot_effective_for(version, &roster, &joined, &before_grants, &classes);
-
-        let inserted = tx.grants().insert(&NewGrant {
-            effect: input.effect,
-            target_kind,
-            target: &target,
-            class: input.class,
-            workspace,
-            limit,
-            lifetime,
-            origin: Origin::Room,
-            source,
-            entered_by: Some(entered_by.as_str()),
-            entered_at: now_sec,
-            entered_at_ns: now_ns,
-        })?;
-
-        let after_grants = tx.grants().active()?;
-        let self_entered = rule::is_self_entered(&inserted, &roster);
-        let action = match input.effect {
-            GrantEffect::Grant => "added",
-            GrantEffect::Withhold => "withheld",
-        };
-        let notified = notify_changed(
-            tx,
-            version,
-            &Audience {
-                roster: &roster,
-                joined: &joined,
-                classes: &classes,
-            },
-            &before_map,
-            &after_grants,
-            &Change::Grant {
-                grant: &inserted,
-                action,
-                self_entered,
-            },
-            Notifier {
-                seat: entered_by.as_str(),
-                terminal,
-            },
-            now_sec,
-        )?;
-
-        Ok((
-            Outcome::Recorded {
-                grant: grant_view(inserted, self_entered),
-                notified: notified.clone(),
-            },
-            notified,
-        ))
-    })
-}
-
 fn record_grant_group(
     home: &HomeStore,
     group: &GroupId,
@@ -631,90 +513,6 @@ fn record_grant_group(
         Ok((
             Outcome::Recorded {
                 grant: grant_view(inserted, self_entered),
-                notified: notified.clone(),
-            },
-            notified,
-        ))
-    })
-}
-
-fn revoke_grant(
-    store: &Store,
-    caller: &Caller,
-    now_sec: i64,
-    id: i64,
-) -> Result<(Outcome, Vec<String>), Error> {
-    store.write(|tx| {
-        require_open_tx(tx)?;
-        let version = GroupVersion::from_record(tx.group().get()?.as_ref());
-        let roster = require_roster_tx(tx)?;
-        let revoked_by = require_joined_caller_tx(tx, caller, &roster)?;
-        require_room_authority_tx(tx, caller, &revoked_by, "grant revoke")?;
-        let terminal = matches!(caller, Caller::Admiral);
-
-        let house = tx.grants().house_classes()?;
-        let classes = catalog::with_house(&house);
-        let joined: HashSet<String> = tx.seats().all_names()?.into_iter().collect();
-        let before_grants = tx.grants().active()?;
-        if before_grants
-            .iter()
-            .any(|grant| grant.id == id && grant.origin == Origin::HouseFile)
-        {
-            return Err(rule::refused(
-                "grant_standing",
-                format!(
-                    "grant `{id}` is a house-file entry; change the grants file and load it again"
-                ),
-            ));
-        }
-        let before_map =
-            snapshot_effective_for(version, &roster, &joined, &before_grants, &classes);
-
-        let revoked = match tx.grants().revoke(id, Some(revoked_by.as_str()), now_sec)? {
-            RevokeStatus::Revoked(record) => *record,
-            RevokeStatus::NotFound => {
-                return Err(rule::refused(
-                    "unknown_grant",
-                    format!("no grant `{id}` in this room; run `formation grant list` to see ids"),
-                ));
-            }
-            RevokeStatus::AlreadyRevoked => {
-                return Err(rule::refused(
-                    "grant_already_revoked",
-                    format!("grant `{id}` is already revoked"),
-                ));
-            }
-        };
-
-        let after_grants = tx.grants().active()?;
-        let self_entered = rule::is_self_entered(&revoked, &roster);
-        let notified = notify_changed(
-            tx,
-            version,
-            &Audience {
-                roster: &roster,
-                joined: &joined,
-                classes: &classes,
-            },
-            &before_map,
-            &after_grants,
-            &Change::Grant {
-                grant: &revoked,
-                action: "revoked",
-                self_entered,
-            },
-            Notifier {
-                seat: revoked_by.as_str(),
-                terminal,
-            },
-            now_sec,
-        )?;
-
-        Ok((
-            Outcome::Revoked {
-                id,
-                revoked_by: Some(revoked_by),
-                revoked_at: rfc3339(now_sec),
                 notified: notified.clone(),
             },
             notified,
@@ -1069,7 +867,7 @@ fn show_rule(store: &Store, caller: &Caller, id: &str) -> Result<Outcome, Error>
     let record = snapshot.rules().get(id)?.ok_or_else(|| {
         rule::refused(
             "unknown_rule",
-            format!("no rule `{id}` in this room; run `formation rule list` to see ids"),
+            format!("no rule `{id}` in this group; run `formation rule list` to see ids"),
         )
     })?;
     Ok(Outcome::RuleShown(binding::rule_view(record)))
@@ -1140,29 +938,6 @@ pub(super) fn validate_class(
     rule::validate_class_for_check(class, &classes, grants).map(|_| ())
 }
 
-/// Refuse a write to a closed room: a closed room is read-only.
-pub(super) fn require_open_tx(tx: &Tx<'_>) -> Result<(), Error> {
-    if tx.closure()?.is_some() {
-        return Err(closed_room());
-    }
-    Ok(())
-}
-
-/// Refuse a closed room before any other record is read, so a refusal reads nothing else.
-pub(super) fn require_open_snapshot(snapshot: &Snapshot) -> Result<(), Error> {
-    if snapshot.closure()?.is_some() {
-        return Err(closed_room());
-    }
-    Ok(())
-}
-
-fn closed_room() -> Error {
-    rule::refused(
-        "room_closed",
-        "room is closed; open a new room or inspect read-only with `show`/`list`",
-    )
-}
-
 /// The grants that still authorize: a day grant ends with its room, so a closed room keeps only
 /// its withholds, which only narrow authority.
 pub(super) fn authorizing(grants: Vec<GrantRecord>, closed: bool) -> Vec<GrantRecord> {
@@ -1175,36 +950,17 @@ pub(super) fn authorizing(grants: Vec<GrantRecord>, closed: bool) -> Vec<GrantRe
         .collect()
 }
 
-pub(super) fn require_roster_tx(tx: &Tx<'_>) -> Result<Vec<RosterSeat>, Error> {
-    let seats = tx.roster().seats()?;
-    if seats.is_empty() {
-        return Err(no_roster());
-    }
-    Ok(seats)
-}
-
 pub(super) fn require_roster_snapshot(snapshot: &Snapshot) -> Result<Vec<RosterSeat>, Error> {
     let seats = snapshot.roster().seats()?;
     if seats.is_empty() {
-        if snapshot.closure()?.is_some() {
-            return Err(rule::refused(
-                "no_roster",
-                "this closed group never had a roster",
-            ));
-        }
         return Err(no_roster());
     }
     Ok(seats)
 }
 
-/// The roster a list reads against. A room that closed without one lists nothing from it, where
-/// an open one still needs its roster applied.
+/// The roster a list reads against. A legacy room that never had one lists nothing from it.
 pub(super) fn listed_roster_snapshot(snapshot: &Snapshot) -> Result<Vec<RosterSeat>, Error> {
-    let seats = snapshot.roster().seats()?;
-    if seats.is_empty() && snapshot.closure()?.is_some() {
-        return Ok(seats);
-    }
-    require_roster_snapshot(snapshot)
+    snapshot.roster().seats()
 }
 
 pub(super) fn require_roster_group_tx(tx: &GroupTx<'_>) -> Result<Vec<RosterSeat>, Error> {
@@ -1226,10 +982,7 @@ pub(super) fn require_roster_group_snapshot(
 }
 
 fn no_roster() -> Error {
-    rule::refused(
-        "no_roster",
-        "no roster applied to this room; run `formation roster apply --room <room>` first",
-    )
+    rule::refused("no_roster", "this group never had a roster")
 }
 
 fn no_group_roster() -> Error {
@@ -1249,43 +1002,6 @@ pub(super) fn find_roster_seat<'a>(
             format!("seat `{name}` is not in the applied roster"),
         )
     })
-}
-
-/// Resolve the joined seat or terminal admiral entering a grant change.
-///
-/// A non-terminal call with no seat is a missing identity, not an admiral, and is refused.
-fn require_joined_caller_tx(
-    tx: &Tx<'_>,
-    caller: &Caller,
-    roster: &[RosterSeat],
-) -> Result<String, Error> {
-    match caller {
-        Caller::Admiral => Ok(ADMIRAL.to_owned()),
-        Caller::Explicit(name) => {
-            if tx.seats().seen(name)?.is_some() {
-                Ok(name.clone())
-            } else if roster.iter().any(|seat| seat.name == *name) {
-                Err(rule::refused(
-                    "seat_required",
-                    format!(
-                        "seat `{name}` has not joined this room; run `formation mail join` first"
-                    ),
-                ))
-            } else {
-                Err(rule::refused(
-                    "unknown_seat",
-                    format!("seat `{name}` is not in the applied roster or joined to this room"),
-                ))
-            }
-        }
-        Caller::Session(session) => tx.seats().by_session(session)?.ok_or_else(seat_required),
-        Caller::None => Err(seat_required()),
-        Caller::Join { .. } => Err(Error::new(
-            Kind::Internal,
-            "missing_context",
-            std::io::Error::other("grant caller context unavailable"),
-        )),
-    }
 }
 
 /// Resolve the active joined seat or terminal general entering a group grant change.
@@ -1338,23 +1054,7 @@ fn require_joined_caller_group_tx(
             Ok(bound)
         }
         Caller::None => Err(seat_required()),
-        Caller::Join { .. } => Err(Error::new(
-            Kind::Internal,
-            "missing_context",
-            std::io::Error::other("grant caller context unavailable"),
-        )),
     }
-}
-
-/// Refuse a room-wide change unless the resolved caller holds room authority.
-pub(super) fn require_room_authority_tx(
-    tx: &Tx<'_>,
-    caller: &Caller,
-    seat: &str,
-    action: &str,
-) -> Result<(), Error> {
-    let claimant = keeper::Claimant::of(caller, Some(seat));
-    keeper::require(tx, claimant, action, keeper::Disclose::Holder)
 }
 
 /// Refuse a group-wide change unless the resolved caller holds group authority.
@@ -1371,7 +1071,7 @@ pub(super) fn require_group_authority_tx(
 fn seat_required() -> Error {
     rule::refused(
         "seat_required",
-        "pass --as <seat> or join this room from your session before changing a grant",
+        "pass --as <seat> or join this group from your session before changing a grant",
     )
 }
 
@@ -1387,16 +1087,11 @@ fn validate_caller_snapshot(
             } else {
                 Err(rule::refused(
                     "unknown_seat",
-                    format!("seat `{name}` is not in the applied roster or joined to this room"),
+                    format!("seat `{name}` is not in the applied roster or joined to this group"),
                 ))
             }
         }
         Caller::Session(_) | Caller::None | Caller::Admiral => Ok(()),
-        Caller::Join { .. } => Err(Error::new(
-            Kind::Internal,
-            "missing_context",
-            std::io::Error::other("grant caller context unavailable"),
-        )),
     }
 }
 
@@ -1430,11 +1125,6 @@ fn validate_caller_group_snapshot(
             }
         }
         Caller::None | Caller::Admiral => Ok(()),
-        Caller::Join { .. } => Err(Error::new(
-            Kind::Internal,
-            "missing_context",
-            std::io::Error::other("grant caller context unavailable"),
-        )),
     }
 }
 
@@ -1455,67 +1145,6 @@ fn snapshot_effective_for(
             )
         })
         .collect()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn notify_changed(
-    tx: &Tx<'_>,
-    version: GroupVersion,
-    audience: &Audience<'_>,
-    before: &[(String, EffectiveSeat)],
-    after_grants: &[GrantRecord],
-    change: &Change<'_>,
-    notifier: Notifier<'_>,
-    now_sec: i64,
-) -> Result<Vec<String>, Error> {
-    let sender = notifier.seat;
-    let mut next_seq = tx.messages().next_receipt()?;
-    let mut notified = Vec::new();
-
-    for (seat_name, before_effective) in before {
-        if !audience.joined.contains(seat_name) {
-            continue;
-        }
-        let Some(roster_seat) = audience.roster.iter().find(|seat| seat.name == *seat_name) else {
-            continue;
-        };
-        let after_effective = rule::effective_for_seat_for(
-            version,
-            roster_seat,
-            audience.roster,
-            after_grants,
-            audience.classes,
-        );
-        if *before_effective == after_effective {
-            continue;
-        }
-
-        let (body, label) = match change {
-            Change::Grant {
-                grant,
-                action,
-                self_entered,
-            } => (
-                rule::format_change_mail(seat_name, action, grant, *self_entered, &after_effective),
-                format!("grant-{}-{action}", grant.id),
-            ),
-            Change::Load { entries, classes } => (
-                rule::format_load_mail(seat_name, *entries, *classes, &after_effective),
-                "grants-load".to_owned(),
-            ),
-        };
-        let message_id = runtime::reserve_envelope_id(tx, sender, &mut next_seq, &label)?;
-
-        let receipt = tx
-            .messages()
-            .insert(sender, seat_name, &message_id, &body, now_sec)?;
-        if notifier.terminal {
-            tx.messages().mark_terminal(receipt)?;
-        }
-        notified.push(seat_name.clone());
-    }
-
-    Ok(notified)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1565,7 +1194,7 @@ fn notify_changed_group(
                 "grants-load".to_owned(),
             ),
         };
-        let message_id = runtime::reserve_group_envelope_id(tx, sender, &mut next_seq, &label)?;
+        let message_id = runtime::reserve_envelope_id(tx, sender, &mut next_seq, &label)?;
 
         let receipt = tx
             .messages()

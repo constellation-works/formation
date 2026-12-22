@@ -1,1 +1,1 @@
-captain-starts-drains  Start your site drain yourself; tell the chief.  [drain]  (site)  house
+lieutenant-starts-drains  Start your site drain yourself; tell the colonel.  [drain]  (site)  house

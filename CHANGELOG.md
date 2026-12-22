@@ -2,35 +2,89 @@
 
 ## Unreleased
 
-### Added (opt-in `--cli-version 2`; defaults unchanged)
+Formation has one command line. A shift runs as a **group** in one database per home, and
+the commands that wrote the older per-room databases are gone. Pre-1.0, so the next minor
+version marks the breaking changes.
 
-- Opt-in `--cli-version 2` platoon-command transition surface (`group`, `unit`, `rank`, `duty`,
-  and v2 `roster add|list|show|update|retire`), keeping unversioned CLI invocations on contract
-  version `1` and legacy room behavior. `platoon-command` remains in design; defaults have not
-  switched and this entry does not mark the feature shipped.
-- Single per-home store (`formation.sqlite3`) with indexed session routing, pinned `duty.toml`
-  snapshots (`examples/duty.toml`), lazy artifact-only group directories (`groups/<id>/artifacts/`),
-  no `seat_dir` field or seat folder on v2 `mail join`, and quiescent legacy/singleton room imports
-  (`group import`) that preserve originals and never revive routes, grants, or scratch files.
-- Seats-and-handoff contract (`group handoff`, `group close`) with scoped unit exports, archive
-  freezing, unavailable-history reporting for legacy rooms, and verified artifact references without
-  inlining raw artifact bodies.
-- Shell completions now follow `--cli-version` (`--cli-version 2 completions <shell>` emits v2
-  `roster` verbs and flags and hides `card` and v1-only `roster` verbs, while default / v1
-  completions stay unchanged).
+### Before you upgrade
 
-### Compatibility window and rollback
+- **Finish and close open rooms with the version you have.** After the upgrade every room is
+  read-only, closed or not, and only a closed one can be the source of a new group.
+- **Upgrade between shifts.** A session that still works from the previous skill text can type
+  `--cli-version 2` or a removed command. It gets an ordinary usage error (exit 2) and nothing
+  is written. Open a new chat, or have the session reload the skill.
+- Hooks need no reinstall. Closed rooms stay where they are and stay readable. No file in
+  them is changed.
 
-- During the transition release, unversioned invocations keep `--cli-version 1` meanings, including
-  bare `roster list`, `roster show`, `card`, and `mail join` (`seat_dir`). Explicit
-  `--cli-version <1|2>` disambiguates `roster list`, `roster show`, and `completions`.
-- Under `--cli-version 2`, legacy `--room`, positional `ROOM`, and `FORMATION_ROOM` remain accepted
-  with deprecation warnings on stderr while leaving JSON stdout unchanged. Conflicting selectors
-  refuse before reading stdin or opening storage.
-- Rollback: stop opening new v2 groups, finish or hand off existing groups with a compatible
-  binary, and preserve `formation.sqlite3`, `groups/<id>/artifacts/`, `imports/`, and legacy
-  `rooms/*` backups. Never dual-write, delete legacy files automatically, or fall back to a legacy
-  writer on a home database error. See [Transition and compatibility](docs/usage.md#transition-and-compatibility).
+### Breaking
+
+A removed command, flag or argument fails like any unknown one: exit 2, and nothing is
+written. A removed name used as a value is an unknown name: `admiral` and `chief` are refused
+with exit 1 as a sender, recipient or grant holder, and `request list --waiting admiral` finds
+nothing. This table lists every removed form.
+
+| Removed | Use instead |
+| --- | --- |
+| `--cli-version 1`, `--cli-version 2` | Leave it out |
+| `--room <room>`, on every command | `--group <group>` |
+| A room name as the last argument (`[ROOM]`), on every command | `--group <group>` |
+| `card set <seat>` | `roster update <seat>` |
+| `card show <seat>` | `roster show <seat>` |
+| `roster check` | `group check` |
+| `roster apply` | `group add` to open a group, `group apply` to change one |
+| `roster close` | `group close` |
+| `roster list`, listing rooms | `group list`. `roster list` now lists seats |
+| `roster list --status <status>` | `group list --status <status>`; for seats, `roster list --active <true\|false>` |
+| `roster show [ROOM]`, showing a room | `group show <group>`. `roster show <seat>` now shows one seat |
+| `mail join`, creating a room | `group add`, then `mail join <seat> --group <group>` |
+| `seat_dir` and `Seat folder:` in the output of `mail join` | None. A seat has no folder; evidence is saved with `duty report --evidence-file` or `group handoff --evidence-file` |
+| `group import` (unreleased) | None needed. `group show` and the other readers read a closed room in place |
+| `request settle --admiral`, `request reopen --admiral` | `--general` |
+| `request list --waiting admiral` | `request list --waiting general` |
+| `request list --chief <seat>` | None. A group has one colonel |
+| `--as admiral` | Leave it out in your own terminal |
+| `mail send admiral`, `watch add --to admiral` | `mail send general`, `watch add --to general` |
+| `chief`, `advisor`, `aide`, `sentry`, `specialist` as a rank in `grant add --to`, `grant withhold --to` or a house file's `to` | `colonel`, `major`, `captain`, `lieutenant` or `sergeant`. An aide, sentry or specialist has no successor rank |
+| A roster file with `seats` (versions 1 to 3) | A plan file with `units`; see `examples/plan.json` |
+| `examples/roster.json` | `examples/plan.json` |
+
+Settings that would otherwise be ignored in silence say so:
+
+| Setting | What happens now |
+| --- | --- |
+| `FORMATION_ROOM` | Every command that uses a group refuses with `room_setting_removed` while it is set and no `--group` is given. Set `FORMATION_GROUP` |
+| `holder = "admiral"` in a house file | Loads as `general` and prints a warning. A later release refuses it, so change it now |
+
+Meanings that changed under the same name:
+
+- The operator is `general`, not `admiral`, in every group, output and JSON value. The other
+  ranks are `colonel` (was `chief`), `major` (was `advisor`), `captain`, `lieutenant`
+  (was the workspace captain) and `sergeant`.
+- By default `ship` and `land` belong to the lieutenant, and a captain settles only under a grant.
+- A session holds a seat in one group at a time.
+- `request carry` needs both groups named: `--from <source> --group <destination>`.
+- Writing to a closed group refuses with `group_state`, and to a room with `legacy_read_only`.
+- `formation init` no longer creates `rooms/` and `sessions/`, and nothing reads or writes
+  `sessions/`. You may delete that folder.
+
+### Added
+
+- Groups: `group add`, `apply`, `update`, `start`, `check`, `list`, `show`, `handoff` and
+  `close`, with companies, platoons and squads (`unit`), rank definitions (`rank`), seats and
+  their briefs (`roster add`, `list`, `show`, `update`, `retire`) and standing duties from
+  `duty.toml` (`duty`; see `examples/duty.toml`).
+- One database per home (`formation.sqlite3`) holds every group, so equal seat, request or
+  receipt IDs in two groups never mix. A group's folder holds only its saved evidence.
+- `group add --from <group>` and `request carry --from <group>` accept a closed room as their
+  source and leave it unchanged.
+- Closed rooms read through `group list`, `group show`, `status`, `roster list`,
+  `roster show <seat>` and the `mail`, `request`, `grant`, `rule` and `watch` readers, with their
+  original seat and rank names.
+
+### Rollback
+
+Reinstall 0.6.0. It reads and writes rooms as before and does not read groups, so finish or
+hand off open groups first. Keep `formation.sqlite3` and `groups/`; never delete them to go back.
 
 ## 0.6.0 - 2026-12-17
 

@@ -14,7 +14,8 @@
 #       Install the published package at exactly VERSION from the npm
 #       registry, run its postinstall download against the GitHub Release,
 #       and check the binary against the release's SHA-256 sidecar. VERSION is
-#       a plain MAJOR.MINOR.PATCH, with or without a leading v.
+#       a plain MAJOR.MINOR.PATCH, with or without a leading v. It must be a
+#       release in which `group check` needs no `--cli-version` flag.
 #
 # Pass: exit 0. Fail: non-zero with the relevant output. Supported: macOS and
 # Linux on arm64 or x86_64. State lives in a temporary HOME and npm cache.
@@ -22,8 +23,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PKG_JSON="$ROOT/npm/package.json"
-ROSTER="$ROOT/examples/roster.json"
-ROSTER_RESULT='{"version":1,"seats":4,"routes":5}'
+PLAN="$ROOT/examples/plan.json"
+PLAN_SEATS=8
 
 usage() {
   echo "usage: $0 --local-package-check | --local-binary-check PATH | --self-test | VERSION" >&2
@@ -50,6 +51,11 @@ assert_equal() {
 
 assert_semver() {
   [[ "$1" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail "not a MAJOR.MINOR.PATCH version: $1"
+}
+
+# The number of agent seats `formation group check` counts in the example plan.
+plan_seats() {
+  "$1" group check --json < "$PLAN" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).agent_seats'
 }
 
 self_test() {
@@ -117,7 +123,7 @@ export npm_config_userconfig="$SCRATCH/user-npmrc"
 export npm_config_globalconfig="$SCRATCH/global-npmrc"
 export npm_config_registry="https://registry.npmjs.org/"
 export npm_config_update_notifier=false
-unset FORMATION_ROOM FORMATION_HOME FORMATION_BINARY FORMATION_SKIP_DOWNLOAD
+unset FORMATION_ROOM FORMATION_GROUP FORMATION_HOME FORMATION_BINARY FORMATION_SKIP_DOWNLOAD
 
 # Install a tarball or registry spec into a fresh prefix; print the prefix.
 install_into_prefix() {
@@ -179,8 +185,7 @@ FIXTURE
     prefix="$(install_into_prefix binary --ignore-scripts "$TARBALL")"
     run_wrapper_checks "$prefix" "$LOCAL_BINARY" "$PKG_VERSION"
     export FORMATION_BINARY="$LOCAL_BINARY" FORMATION_HOME="$SCRATCH/formation-home"
-    assert_equal "roster check" "$ROSTER_RESULT" \
-      "$("$prefix/node_modules/.bin/formation" roster check --json < "$ROSTER")"
+    assert_equal "group check" "$PLAN_SEATS" "$(plan_seats "$prefix/node_modules/.bin/formation")"
     echo "PASS: local binary check ($LOCAL_BINARY through $NPM_PKG@$PKG_VERSION)"
     ;;
   published)
@@ -220,9 +225,9 @@ FIXTURE
     assert_equal "installed binary SHA-256 equals the release sidecar" "$(tr -d '\n' < "$sidecar")" \
       "$(digest_of "$package_dir/binaries/formation")"
 
-    echo "--- step 4: the command works in an isolated room ---"
+    echo "--- step 4: the command works in an isolated home ---"
     export FORMATION_HOME="$SCRATCH/formation-home"
-    assert_equal "roster check" "$ROSTER_RESULT" "$("$cli" roster check --json < "$ROSTER")"
+    assert_equal "group check" "$PLAN_SEATS" "$(plan_seats "$cli")"
     echo "PASS: published smoke ($NPM_PKG@$VERSION on $target)"
     ;;
 esac

@@ -38,14 +38,13 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | Module | Owns |
 | --- | --- |
 | `app/artifact/` | Durable shift evidence saved and checked by `duty report`, `duty handoff`, `duty verify`, `group handoff` and `group close`. `evidence.rs` publishes local bytes at a group revision under the verified seat's attribution; `rule.rs` holds the pure source-path and operation-id rules |
-| `app/card/` | **Seat-card** (per-seat summary) filing and reading, with pure parsing rules in `rule.rs` |
 | `app/duty/` | Offline reading and validation of the operator's duty file in the Formation home (`file.rs`: the global and rank tables, three phases, additive composition) and the exact text and SHA-256 digest a group pins. `assigned.rs` checks occupant generations, independent verification and stored evidence for phase events |
-| `app/grant/` | Authority grants, withholds, house catalogs (`house` commands) and room rules (`rule` commands), with pure rules in `rule.rs`. Reach collects the store's borrowed `RosterSeat` workspace view into sorted sets |
-| `app/hook.rs` | Mail delivery into client **hooks** (Claude Code, Codex and Antigravity callbacks), including generation-fenced Claude waiter leases across both indexed `formation.sqlite3` session routes and verified pre-cutover legacy rooms |
+| `app/grant/` | Authority grants, withholds, house catalogs (`house` commands) and group rules (`rule` commands), with pure rules in `rule.rs`. Reach collects the store's borrowed `RosterSeat` workspace view into sorted sets |
+| `app/hook.rs` | Mail delivery into client **hooks** (Claude Code, Codex and Antigravity callbacks), including generation-fenced Claude waiter leases across indexed `formation.sqlite3` session routes |
 | `app/init/` | Offline installation and reconciliation of the embedded skill, provider hooks and the init receipt |
-| `app/mail/` | **Room** (local mailbox) and v2 home-database group join for each **seat** (participant), **presence** (`who`), send, inbox polling, sent history, log, threads and acknowledgements |
+| `app/mail/` | Group join for each **seat** (participant), **presence** (`who`), send, inbox polling, sent history, log, threads and acknowledgements |
 | `app/request/` | Opening, advising, passing, settling, reopening, carrying and listing delegated-authority requests. Known workspaces and settlement membership read the store's borrowed `RosterSeat` workspace view; routing policy stays here |
-| `app/roster/` | Offline **roster** (planned seat list) validation (`check`), pure platoon-plan tree validation and expansion (`plan.rs`), the shared platoon-command rank and unit definition catalog (`catalog.rs`), applying rosters, room views, room listing and closing rooms, and **room authority** (`keeper.rs`: the admiral or the room's opening chief), which `app/grant/` and `app/request/` call for house loads, grant revocation and carry-over |
+| `app/roster/` | Pure platoon-plan tree validation and expansion (`plan.rs`), the shared platoon-command rank and unit definition catalog (`catalog.rs`), group opening, change, staffing and close, seats and briefs, the reader of closed legacy rooms (`legacy.rs`), the limits and parsing of the lines filed on a brief (`brief/`), and **group authority** (`keeper.rs`: the general or the group's opening colonel), which `app/grant/` and `app/request/` call for house loads, grant revocation and carry-over |
 | `app/status/` | Read-only single-snapshot overview combining roster, inbox, requests, watch state and recent mail |
 | `app/update/` | Release version selection, executable ownership checks, in-process SHA-256 verification and post-update `init` |
 | `app/watch/` | **Watch** (timed probe) set management (`set`), one-shot checks (`check`), leased reader (`reader`) and blocking wait |
@@ -53,7 +52,7 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 
 ### Composition
 
-`composition.rs` captures the process environment once in `Env::from_process` and resolves per-invocation rooms, v2 home-database groups, seats, provider session ids, indexed session routes vs verified legacy pointers (refusing ambiguous or conflicting routes), Formation home, provider directories and `PATH` lookups. It is the sole non-test core module allowed by `clippy.toml` to read process environment variables.
+`composition.rs` captures the process environment once in `Env::from_process` and resolves per-invocation groups, closed legacy rooms, seats, provider session ids, indexed session routes, Formation home, provider directories and `PATH` lookups. It is the sole non-test core module allowed by `clippy.toml` to read process environment variables.
 
 ### Shared runtime
 
@@ -93,7 +92,6 @@ Public `exec` entry points per subject app:
 
 | App | Public `exec` functions |
 | --- | --- |
-| `card` | `app::card::exec` |
 | `duty` | `app::duty::exec` |
 | `grant` | `app::grant::exec` |
 | `hook` | `app::hook::exec` |

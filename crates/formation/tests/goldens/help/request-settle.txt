@@ -1,19 +1,16 @@
-Record a decision under your authority, or as the admiral from a terminal, and mail each joined seat it reaches once. Unjoined askers, captains and chiefs are skipped
+Record a decision under your authority, or as the general from a terminal, and mail each joined seat it reaches once. Unjoined askers and superiors are skipped
 
-Usage: formation request settle [OPTIONS] --option <LABEL> <REQUEST> [ROOM]
+Usage: formation request settle [OPTIONS] --option <LABEL> <REQUEST>
 
 Arguments:
   <REQUEST>  Request identifier
-  [ROOM]     Room name or directory path
 
 Options:
-      --option <LABEL>         Label of the option you choose
-      --room <NAME|PATH>       Room name or directory path (default: $FORMATION_ROOM or session file)
-      --as <SEAT>              Joined seat to act as (default: session seat; terminal settle and reopen use admiral)
-      --note <TEXT>            Explain the decision
-      --admiral                Record the admiral's chat answer from a joined seat
-      --json                   Print machine-readable JSON
-      --source <TEXT>          Where the admiral gave the answer (required with --admiral)
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --as <SEAT>          Joined seat to act as (default: session seat; a terminal acts as the general)
+      --option <LABEL>     Label of the option you choose
+      --json               Print machine-readable JSON
+      --note <TEXT>        Explain the decision
+      --general            Record the general's chat answer from a joined seat
+      --source <TEXT>      Where the general gave the answer (required with --general)
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help

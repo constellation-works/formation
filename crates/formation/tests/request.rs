@@ -9,8 +9,6 @@
     reason = "a test runs the built binary; production code may not"
 )]
 
-#[path = "support/bare_group.rs"]
-mod bare_group;
 #[allow(dead_code, reason = "this crate needs only the terminal helper")]
 mod support;
 
@@ -19,17 +17,17 @@ use serde_json::{Value, json};
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
-const CHIEF: &str = "shift-chief";
+use support::{bare_group, staffed};
 
-const CAPTAIN: &str = "app-captain";
+const COLONEL: &str = "shift-colonel";
+
+const LIEUTENANT: &str = "app-lieutenant";
 
 const ADVISOR: &str = "shift-advisor";
 
 const WORKER: &str = "app-worker";
 
-const WEB_CAPTAIN: &str = "web-captain";
-
-const UPPER_CHIEF: &str = "upper-chief";
+const WEB_LIEUTENANT: &str = "web-ltain";
 
 const OPEN: &[&str] = &[
     "open",
@@ -54,53 +52,72 @@ const CONTROLS: &str = "a\u{1b}[31mred\u{1b}]0;title\u{7}b\rc\u{7f}d\u{9b}2Je";
 /// `CONTROLS` as a person reads it, every control written out.
 const CONTROLS_SHOWN: &str = "a\\u{1b}[31mred\\u{1b}]0;title\\u{7}b\\rc\\u{7f}d\\u{9b}2Je";
 
-struct Room(TempRoot);
+struct Group(TempRoot);
 
-impl Room {
+impl Group {
     fn new(joined: &[&str]) -> Self {
-        let room = Self(TempRoot::new("FORMATION").unwrap());
+        let group = Self(TempRoot::new("FORMATION").unwrap());
         for seat in joined {
-            room.join(seat);
+            group.join(seat);
         }
-        room
+        group
+    }
+
+    /// A session is bound to one group, so each group gives `seat` its own.
+    fn session(group: &str, seat: &str) -> String {
+        format!("session-{seat}-{group}")
+    }
+
+    fn home(&self) -> std::path::PathBuf {
+        self.0.path().join("formation-home")
     }
 
     fn command(&self) -> Command {
         let mut cmd = self.0.command(env!("CARGO_BIN_EXE_formation"));
-        cmd.env("FORMATION_HOME", self.0.path())
-            .env_remove("FORMATION_ROOM")
+        cmd.env("FORMATION_HOME", self.home())
+            .env_remove("FORMATION_GROUP")
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("CODEX_THREAD_ID")
             .env_remove("ANTIGRAVITY_CONVERSATION_ID");
         cmd
     }
 
-    fn store(&self, room: &str) -> formation_store::Store {
-        formation_store::Store::open(&self.0.path().join("rooms").join(room)).unwrap()
+    fn read<T>(
+        &self,
+        group: &str,
+        read: impl FnOnce(&formation_store::GroupSnapshot<'_>) -> Result<T, formation_core::Error>,
+    ) -> T {
+        let store = formation_store::HomeStore::open(&self.home()).unwrap();
+        let snapshot = store.read().unwrap();
+        let id = formation_store::GroupId::try_new(group).unwrap();
+        read(&snapshot.group(&id).unwrap()).unwrap()
     }
 
-    fn clear_roster(&self, room: &str) {
-        // Seed an empty applied roster while retaining existing request rows.
-        let roster = formation_store::decode(br#"{"version":2,"seats":[],"routes":[]}"#).unwrap();
-        self.store(room)
-            .write(|tx| tx.roster().replace(&roster))
-            .unwrap();
+    fn clear_roster(&self, group: &str) {
+        // An empty applied roster keeps the existing request rows.
+        staffed::write(&self.home(), group, |tx| tx.roster().replace_seats(&[]));
     }
 
-    fn request_debug(&self, room: &str, id: &str) -> String {
-        let snapshot = self.store(room).read().unwrap();
-        format!("{:#?}", snapshot.requests().get(id).unwrap().unwrap())
+    fn request_debug(&self, group: &str, id: &str) -> String {
+        self.read(group, |group| {
+            Ok(format!("{:#?}", group.requests().get(id)?.unwrap()))
+        })
+    }
+
+    fn request_count(&self, group: &str) -> usize {
+        self.read(group, |group| Ok(group.requests().list()?.len()))
     }
 
     fn join(&self, seat: &str) {
         self.join_in(seat, "trial");
     }
 
-    fn join_in(&self, seat: &str, room: &str) {
+    fn join_in(&self, seat: &str, group: &str) {
+        bare_group::open(&self.home(), group);
         let out = self
             .command()
-            .env("CLAUDE_CODE_SESSION_ID", format!("session-{seat}"))
-            .args(["mail", "join", seat, "--room", room])
+            .env("CLAUDE_CODE_SESSION_ID", Self::session(group, seat))
+            .args(["mail", "join", seat, "--group", group])
             .output()
             .unwrap();
         success(out);
@@ -114,26 +131,21 @@ impl Room {
         self.apply_in("trial", roster);
     }
 
-    /// Apply `roster` from the chief's session, which keeps every room it has joined.
-    fn apply_in(&self, room: &str, roster: &Value) {
-        let mut command = self.command();
-        command
-            .env("CLAUDE_CODE_SESSION_ID", format!("session-{CHIEF}"))
-            .args(["roster", "apply", "--room", room]);
-        success(run_with_input(&mut command, roster));
+    fn apply_in(&self, group: &str, roster: &Value) {
+        staffed::apply(&self.home(), group, roster);
     }
 
     fn default_roster(&self) -> Value {
         json!({
             "version": 2,
             "seats": [
-                {"name": CHIEF, "role": "chief", "host": "claude-desktop"},
-                {"name": CAPTAIN, "role": "captain", "host": "claude-desktop",
-                 "workspace": "app", "reports_to": CHIEF},
-                {"name": ADVISOR, "role": "advisor", "host": "claude-desktop",
-                 "reports_to": CHIEF},
-                {"name": WORKER, "role": "worker", "host": "headless",
-                 "workspace": "app", "reports_to": CAPTAIN}
+                {"name": COLONEL, "role": "colonel", "host": "claude-desktop"},
+                {"name": LIEUTENANT, "role": "lieutenant", "host": "claude-desktop",
+                 "workspace": "app", "reports_to": COLONEL},
+                {"name": ADVISOR, "role": "major", "host": "claude-desktop",
+                 "reports_to": COLONEL},
+                {"name": WORKER, "role": "sergeant", "host": "headless",
+                 "workspace": "app", "reports_to": LIEUTENANT}
             ],
             "routes": []
         })
@@ -143,35 +155,29 @@ impl Room {
         self.request_in("trial", seat, args)
     }
 
-    fn request_in(&self, room: &str, seat: Option<&str>, args: &[&str]) -> Output {
+    fn request_in(&self, group: &str, seat: Option<&str>, args: &[&str]) -> Output {
         let mut cmd = self.command();
         cmd.arg("request");
+        cmd.args(["--group", group]);
         if let Some(seat) = seat {
-            cmd.env("CLAUDE_CODE_SESSION_ID", format!("session-{seat}"));
-        } else {
-            cmd.args(["--room", room]);
+            cmd.env("CLAUDE_CODE_SESSION_ID", Self::session(group, seat));
         }
         cmd.args(args).output().unwrap()
     }
 
-    /// Carry `trial`'s open requests into `room` as the admiral, from a terminal.
-    fn carry_as_admiral(&self, room: &str) -> Value {
+    /// Carry `trial`'s open requests into `group` as the general, from a terminal.
+    fn carry_as_general(&self, group: &str) -> Value {
         let mut command = self.command();
         command.args([
-            "request", "carry", "--room", room, "--from", "trial", "--json",
+            "request", "carry", "--group", group, "--from", "trial", "--json",
         ]);
         let out = support::on_terminal(command);
         assert!(out.status.success(), "{}", out.stderr);
         serde_json::from_str(&out.stdout).unwrap()
     }
 
-    /// Close `room` from its opening chief's session, as the chief does at the end of a shift.
-    fn close_as_chief(&self, room: &str) {
-        let mut command = self.command();
-        command
-            .env("CLAUDE_CODE_SESSION_ID", format!("session-{CHIEF}"))
-            .args(["roster", "close", "--room", room, "--json"]);
-        success(support::SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(30)));
+    fn close(&self, group: &str) {
+        staffed::close(&self.home(), group, COLONEL);
     }
 
     fn json(&self, seat: Option<&str>, args: &[&str]) -> Value {
@@ -204,9 +210,9 @@ impl Room {
             .args([
                 "-c",
                 "import sqlite3 as s,sys,json; print(json.dumps([json.loads(r[0]) for r in \
-                 s.connect(sys.argv[1]).execute('SELECT event FROM audit ORDER BY seq')]))",
+                 s.connect(sys.argv[1]).execute('SELECT event FROM group_audit ORDER BY seq')]))",
             ])
-            .arg(self.0.path().join("rooms/trial/inbox.sqlite3"));
+            .arg(self.home().join("formation.sqlite3"));
         let out = support::SpawnedChild::spawn(&mut python).wait_within(Duration::from_secs(30));
         assert!(out.status.success(), "{out:?}");
         let events: Vec<Value> = serde_json::from_slice(&out.stdout).unwrap();
@@ -219,7 +225,7 @@ impl Room {
     fn inbox(&self, seat: &str) -> Vec<Value> {
         let out = self
             .command()
-            .args(["mail", "inbox", "--room", "trial", "--as", seat])
+            .args(["mail", "inbox", "--group", "trial", "--as", seat])
             .output()
             .unwrap();
         let mut payload = parse(out);
@@ -236,10 +242,10 @@ impl Room {
                 .args([
                     "grant",
                     action,
-                    "--room",
+                    "--group",
                     "trial",
                     "--as",
-                    CAPTAIN,
+                    LIEUTENANT,
                     "--to",
                     seat,
                     "--class",
@@ -268,14 +274,14 @@ impl Room {
     }
 }
 
-/// Seed a v2 platoon-command group in `HomeStore` with `seats`, joining each
-/// non-private seat via CLI v2 so sessions and active seat bindings are real.
-struct V2Group {
+/// Seed a group with a full chain of command in `HomeStore` with `seats`, joining each
+/// non-private seat through the CLI so sessions and active seat bindings are real.
+struct PlatoonGroup {
     root: TempRoot,
     home: std::path::PathBuf,
 }
 
-impl V2Group {
+impl PlatoonGroup {
     fn new() -> Self {
         let root = TempRoot::new("FORMATION").unwrap();
         let home = root.path().join("formation-home");
@@ -303,7 +309,6 @@ impl V2Group {
     fn command(&self) -> Command {
         let mut cmd = self.root.command(env!("CARGO_BIN_EXE_formation"));
         cmd.env("FORMATION_HOME", &self.home)
-            .env_remove("FORMATION_ROOM")
             .env_remove("FORMATION_GROUP")
             .env_remove("FORMATION_CLI_VERSION")
             .env_remove("CLAUDE_CODE_SESSION_ID")
@@ -319,15 +324,8 @@ impl V2Group {
     fn join(&self, group: &str, seat: &str, session: &str) {
         bare_group::open(&self.home, group);
         let mut cmd = self.command();
-        cmd.env("CODEX_THREAD_ID", session).args([
-            "--cli-version",
-            "2",
-            "mail",
-            "join",
-            seat,
-            "--group",
-            group,
-        ]);
+        cmd.env("CODEX_THREAD_ID", session)
+            .args(["mail", "join", seat, "--group", group]);
         let out = support::SpawnedChild::spawn(&mut cmd).wait_within(Duration::from_secs(30));
         success(out);
     }
@@ -379,21 +377,21 @@ impl V2Group {
 
 #[test]
 fn open_reports_the_parent_and_delivers_through_the_hook() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
-    let opened = room.json(Some(CAPTAIN), OPEN);
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
+    let opened = group.json(Some(LIEUTENANT), OPEN);
     let id = opened["id"].as_str().unwrap();
     assert!(id.starts_with("req-trial-"), "{id}");
-    assert_eq!(opened["holder"], CHIEF);
+    assert_eq!(opened["holder"], COLONEL);
     assert_eq!(opened["workspace"], "app");
     assert_eq!(opened["record"], "task-ref");
     assert_eq!(opened["blocking"], true);
 
-    let mut command = room.command();
+    let mut command = group.command();
     command.args(["hook", "--provider", "claude", "--event", "user-prompt"]);
     let hook = parse(run_with_input(
         &mut command,
-        &json!({"session_id": format!("session-{CHIEF}"), "prompt": "Check requests"}),
+        &json!({"session_id": Group::session("trial", COLONEL), "prompt": "Check requests"}),
     ));
     let context = hook["hookSpecificOutput"]["additionalContext"]
         .as_str()
@@ -403,19 +401,20 @@ fn open_reports_the_parent_and_delivers_through_the_hook() {
     let mut args = OPEN.to_vec();
     args[2] = "credentials";
     let opened_text = success(
-        room.command()
-            .args(["request", "--room", "trial", "--as", CAPTAIN])
+        group
+            .command()
+            .args(["request", "--group", "trial", "--as", LIEUTENANT])
             .args(args)
             .output()
             .unwrap(),
     );
     assert!(opened_text.contains("request   req-trial-"));
-    assert!(opened_text.contains(&format!("holder    {CHIEF}")));
+    assert!(opened_text.contains(&format!("holder    {COLONEL}")));
 }
 
 fn seat(name: &str, role: &str, reports_to: Option<&str>) -> Value {
     let mut seat = json!({"name": name, "role": role, "host": "claude-desktop"});
-    if role == "captain" {
+    if role == "lieutenant" {
         seat["workspace"] = json!("app");
     }
     if let Some(parent) = reports_to {
@@ -428,98 +427,46 @@ fn roster(seats: &[Value]) -> Value {
     json!({"version": 2, "seats": seats, "routes": []})
 }
 
-fn chief_mail(room: &Room, id: &str) -> usize {
-    room.inbox(CHIEF)
+fn colonel_mail(group: &Group, id: &str) -> usize {
+    group
+        .inbox(COLONEL)
         .iter()
         .filter(|message| message["body"].as_str().unwrap().contains(id))
         .count()
 }
 
 #[test]
-fn captain_advisor_and_aide_requests_are_held_by_the_chief() {
-    const AIDE: &str = "shift-aide";
-    for explicit in [true, false] {
-        let parent = explicit.then_some(CHIEF);
-        let room = Room::new(&[CHIEF, CAPTAIN, ADVISOR, AIDE]);
-        room.apply(&roster(&[
-            seat(CHIEF, "chief", None),
-            seat(CAPTAIN, "captain", parent),
-            seat(ADVISOR, "advisor", parent),
-            seat(AIDE, "aide", parent),
-        ]));
-        for asker in [CAPTAIN, ADVISOR, AIDE] {
-            let opened = room.json(Some(asker), OPEN);
-            let id = opened["id"].as_str().unwrap();
-            assert_eq!(opened["holder"], CHIEF, "{asker} explicit={explicit}");
-            assert_eq!(chief_mail(&room, id), 1, "{asker} explicit={explicit}");
-            room.assert_mail(CHIEF, asker, id);
-            let shown = room.json(None, &["show", id]);
-            assert_eq!(shown["holder"], CHIEF);
-        }
-        let waiting = room.json(None, &["list", "--waiting", CHIEF]);
-        assert_eq!(waiting.as_array().unwrap().len(), 3);
+fn lieutenant_and_major_requests_are_held_by_the_colonel() {
+    let group = Group::new(&[COLONEL, LIEUTENANT, ADVISOR]);
+    group.apply(&roster(&[
+        seat(COLONEL, "colonel", None),
+        seat(LIEUTENANT, "lieutenant", Some(COLONEL)),
+        seat(ADVISOR, "major", Some(COLONEL)),
+    ]));
+    for asker in [LIEUTENANT, ADVISOR] {
+        let opened = group.json(Some(asker), OPEN);
+        let id = opened["id"].as_str().unwrap();
+        assert_eq!(opened["holder"], COLONEL, "{asker}");
+        assert_eq!(colonel_mail(&group, id), 1, "{asker}");
+        group.assert_mail(COLONEL, asker, id);
+        let shown = group.json(None, &["show", id]);
+        assert_eq!(shown["holder"], COLONEL);
     }
+    let waiting = group.json(None, &["list", "--waiting", COLONEL]);
+    assert_eq!(waiting.as_array().unwrap().len(), 2);
 }
 
 #[test]
-fn a_chief_request_without_a_unique_chief_is_refused_and_changes_nothing() {
-    let cases = [
-        (
-            "no chief",
-            roster(&[seat(CAPTAIN, "captain", None)]),
-            "chief_required",
-        ),
-        (
-            "two chiefs",
-            roster(&[
-                seat(CHIEF, "chief", None),
-                seat("second-chief", "chief", None),
-                seat(CAPTAIN, "captain", None),
-            ]),
-            "chief_ambiguous",
-        ),
-        (
-            "parent is a captain",
-            roster(&[
-                seat(CHIEF, "chief", None),
-                seat(CAPTAIN, "captain", Some(CHIEF)),
-                seat(ADVISOR, "advisor", Some(CAPTAIN)),
-            ]),
-            "request_parent_not_chief",
-        ),
-    ];
-    for (label, roster, code) in cases {
-        let asker = if label == "parent is a captain" {
-            ADVISOR
-        } else {
-            CAPTAIN
-        };
-        let room = Room::new(&[CHIEF, CAPTAIN, ADVISOR, "second-chief"]);
-        room.apply(&roster);
-        let before = (room.inbox(CHIEF), room.inbox("second-chief"));
-        let error = room.refuse(Some(asker), OPEN, code);
-        assert!(error["error"].as_str().is_some(), "{label}: {error}");
-        assert_eq!(room.json(None, &["list"]), json!([]), "{label}");
-        assert_eq!(
-            before,
-            (room.inbox(CHIEF), room.inbox("second-chief")),
-            "{label}"
-        );
-        assert!(room.inbox(CAPTAIN).is_empty(), "{label}");
-    }
-}
+fn subordinates_keep_their_parent_and_a_colonel_request_escalates_to_the_general() {
+    let group = Group::new(&[COLONEL, LIEUTENANT, WORKER]);
+    group.apply_roster();
+    let opened = group.json(Some(WORKER), OPEN);
+    assert_eq!(opened["holder"], LIEUTENANT);
+    group.assert_mail(LIEUTENANT, WORKER, opened["id"].as_str().unwrap());
 
-#[test]
-fn subordinates_keep_their_parent_and_a_chief_request_escalates_to_the_admiral() {
-    let room = Room::new(&[CHIEF, CAPTAIN, WORKER]);
-    room.apply_roster();
-    let opened = room.json(Some(WORKER), OPEN);
-    assert_eq!(opened["holder"], CAPTAIN);
-    room.assert_mail(CAPTAIN, WORKER, opened["id"].as_str().unwrap());
-
-    let own = room.json(Some(CHIEF), OPEN);
-    assert_eq!(own["holder"], "admiral");
-    let waiting = room.json(None, &["list", "--waiting", "admiral"]);
+    let own = group.json(Some(COLONEL), OPEN);
+    assert_eq!(own["holder"], "general");
+    let waiting = group.json(None, &["list", "--waiting", "general"]);
     assert_eq!(waiting.as_array().unwrap().len(), 1);
 }
 
@@ -528,11 +475,11 @@ fn subordinates_keep_their_parent_and_a_chief_request_escalates_to_the_admiral()
 /// break in it is shown as `\n` and cannot start a row of its own.
 #[test]
 fn request_text_shows_control_characters_as_escapes_and_json_keeps_them() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
     let limit = format!("{CONTROLS}\nsecond line\tafter a tab");
-    room.grant_with_limit("add", CHIEF, "app", &limit);
-    let notice = room.inbox(CHIEF);
+    group.grant_with_limit("add", COLONEL, "app", &limit);
+    let notice = group.inbox(COLONEL);
     let body = notice.last().unwrap()["body"].as_str().unwrap();
     let limit_lines: Vec<&str> = body
         .lines()
@@ -543,11 +490,11 @@ fn request_text_shows_control_characters_as_escapes_and_json_keeps_them() {
         [r"Limit: a\u{1b}[31mred\u{1b}]0;title\u{7}b\rc\u{7f}d\u{9b}2Je\nsecond line\tafter a tab"],
         "{body:?}"
     );
-    let opened = room.json(Some(CAPTAIN), OPEN);
+    let opened = group.json(Some(LIEUTENANT), OPEN);
     let id = opened["id"].as_str().unwrap();
-    room.json(Some(CHIEF), &["settle", id, "--option", "a"]);
+    group.json(Some(COLONEL), &["settle", id, "--option", "a"]);
 
-    let shown = room.text(None, &["show", id]);
+    let shown = group.text(None, &["show", id]);
     assert!(
         shown.contains(&format!(
             "limit     {CONTROLS_SHOWN}\\nsecond line\\tafter a tab\n"
@@ -563,7 +510,7 @@ fn request_text_shows_control_characters_as_escapes_and_json_keeps_them() {
     assert!(shown.contains("  a  Keep it local\n"), "{shown:?}");
 
     // A piped row stays one line of tab-separated columns, with the same escapes.
-    let rows = room.text(None, &["list"]);
+    let rows = group.text(None, &["list"]);
     assert_eq!(rows.lines().count(), 1, "{rows:?}");
     assert!(
         rows.trim_end()
@@ -573,8 +520,8 @@ fn request_text_shows_control_characters_as_escapes_and_json_keeps_them() {
     assert!(!rows.contains(['\u{1b}', '\u{7}', '\r', '\u{7f}', '\u{9b}']));
 
     // A terminal's table shows the escapes too.
-    let mut command = room.command();
-    command.args(["request", "--room", "trial", "list"]);
+    let mut command = group.command();
+    command.args(["request", "--group", "trial", "list"]);
     let table = support::on_terminal_sized(command, 300);
     assert!(table.status.success(), "{}", table.stderr);
     assert!(table.stdout.contains("\\u{1b}"), "{}", table.stdout);
@@ -585,7 +532,7 @@ fn request_text_shows_control_characters_as_escapes_and_json_keeps_them() {
     );
 
     // JSON output and the stored record keep the characters.
-    let record = room.json(None, &["show", id]);
+    let record = group.json(None, &["show", id]);
     assert_eq!(record["settlement"]["limit"], limit.as_str());
 }
 
@@ -594,12 +541,12 @@ fn request_text_shows_control_characters_as_escapes_and_json_keeps_them() {
 /// piped and on a terminal; JSON keeps the stored text.
 #[test]
 fn request_list_shows_line_separators_and_bidi_marks_as_escapes() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
     let ask = "Which\u{2028}design\u{2029}fits\u{202e}?";
     let option = "a: Keep\u{2028}it\u{2029}local\u{202e}";
-    let opened = room.json(
-        Some(CAPTAIN),
+    let opened = group.json(
+        Some(LIEUTENANT),
         &[
             "open",
             "--class",
@@ -621,14 +568,14 @@ fn request_list_shows_line_separators_and_bidi_marks_as_escapes() {
     let shown_ask = r"Which\u{2028}design\u{2029}fits\u{202e}?";
     let shown_option = r"a: Keep\u{2028}it\u{2029}local\u{202e}";
 
-    let rows = room.text(None, &["list"]);
+    let rows = group.text(None, &["list"]);
     assert_eq!(rows.lines().count(), 1, "{rows:?}");
     assert!(rows.contains(shown_ask), "{rows:?}");
     assert!(rows.contains(shown_option), "{rows:?}");
     assert!(!rows.contains(['\u{2028}', '\u{2029}', '\u{202e}']));
 
-    let mut command = room.command();
-    command.args(["request", "--room", "trial", "list"]);
+    let mut command = group.command();
+    command.args(["request", "--group", "trial", "list"]);
     let table = support::on_terminal_sized(command, 300);
     assert!(table.status.success(), "{}", table.stderr);
     assert!(table.stdout.contains(shown_ask), "{}", table.stdout);
@@ -639,7 +586,7 @@ fn request_list_shows_line_separators_and_bidi_marks_as_escapes() {
         table.stdout
     );
 
-    let record = room.json(None, &["show", opened["id"].as_str().unwrap()]);
+    let record = group.json(None, &["show", opened["id"].as_str().unwrap()]);
     assert_eq!(record["ask"], ask);
     assert_eq!(
         record["options"][0]["text"],
@@ -649,31 +596,32 @@ fn request_list_shows_line_separators_and_bidi_marks_as_escapes() {
 
 #[test]
 fn advice_pass_and_settlement_track_authority_and_send_mail() {
-    let room = Room::new(&[CHIEF, CAPTAIN, ADVISOR, WORKER]);
-    room.apply_roster();
+    let group = Group::new(&[COLONEL, LIEUTENANT, ADVISOR, WORKER]);
+    group.apply_roster();
 
-    let first = room.json(Some(CAPTAIN), OPEN);
-    let second = room.json(Some(CAPTAIN), OPEN);
-    let third = room.json(Some(WORKER), OPEN);
+    let first = group.json(Some(LIEUTENANT), OPEN);
+    let second = group.json(Some(LIEUTENANT), OPEN);
+    let third = group.json(Some(WORKER), OPEN);
     let first_id = first["id"].as_str().unwrap();
     let second_id = second["id"].as_str().unwrap();
     let third_id = third["id"].as_str().unwrap();
 
-    room.grant("add", ADVISOR, "app");
-    let denied = room.refuse(
-        Some(CHIEF),
+    group.grant("add", ADVISOR, "app");
+    let denied = group.refuse(
+        Some(COLONEL),
         &["settle", first_id, "--option", "a"],
         "not_authorized",
     );
     assert!(denied["error"].as_str().unwrap().contains(ADVISOR));
-    assert_eq!(room.json(None, &["show", first_id]), first);
+    assert_eq!(group.json(None, &["show", first_id]), first);
     assert!(
-        room.inbox(CAPTAIN)
+        group
+            .inbox(LIEUTENANT)
             .iter()
             .all(|message| { !message["body"].as_str().unwrap().contains(first_id) })
     );
 
-    let advice = room.json(
+    let advice = group.json(
         Some(ADVISOR),
         &[
             "advise",
@@ -690,17 +638,17 @@ fn advice_pass_and_settlement_track_authority_and_send_mail() {
     let mut without_advice = advice.clone();
     without_advice["advice"] = json!([]);
     assert_eq!(without_advice, first);
-    assert_eq!(room.json(None, &["show", first_id]), advice);
-    room.assert_mail(CHIEF, ADVISOR, first_id);
-    let waiting = room.json(None, &["list", "--waiting", CHIEF]);
+    assert_eq!(group.json(None, &["show", first_id]), advice);
+    group.assert_mail(COLONEL, ADVISOR, first_id);
+    let waiting = group.json(None, &["list", "--waiting", COLONEL]);
     assert_eq!(waiting, json!([second, advice]));
 
-    room.refuse(Some(ADVISOR), &["pass", third_id], "request_not_holder");
-    let passed = room.json(Some(CAPTAIN), &["pass", third_id]);
-    assert_eq!(passed["holder"], CHIEF);
-    room.assert_mail(CHIEF, CAPTAIN, third_id);
-    let passed = room.json(
-        Some(CHIEF),
+    group.refuse(Some(ADVISOR), &["pass", third_id], "request_not_holder");
+    let passed = group.json(Some(LIEUTENANT), &["pass", third_id]);
+    assert_eq!(passed["holder"], COLONEL);
+    group.assert_mail(COLONEL, LIEUTENANT, third_id);
+    let passed = group.json(
+        Some(COLONEL),
         &[
             "pass",
             third_id,
@@ -710,21 +658,21 @@ fn advice_pass_and_settlement_track_authority_and_send_mail() {
             "Needs a decision",
         ],
     );
-    assert_eq!(passed["holder"], "admiral");
+    assert_eq!(passed["holder"], "general");
     assert_eq!(passed["advice"][0]["note"], "Needs a decision");
 
     // A grant write for a workspace no seat is staffed in is refused, so no
     // covering grant exists yet and the settlement still fails.
-    let mut rejected_cmd = room.command();
+    let mut rejected_cmd = group.command();
     rejected_cmd.args([
         "grant",
         "add",
-        "--room",
+        "--group",
         "trial",
         "--as",
-        CAPTAIN,
+        LIEUTENANT,
         "--to",
-        CHIEF,
+        COLONEL,
         "--class",
         "design",
         "--workspace",
@@ -739,14 +687,14 @@ fn advice_pass_and_settlement_track_authority_and_send_mail() {
     assert_eq!(rejected.status.code(), Some(1));
     let rejected: Value = serde_json::from_slice(&rejected.stderr).unwrap();
     assert_eq!(rejected["code"], "unknown_workspace");
-    room.refuse(
-        Some(CHIEF),
+    group.refuse(
+        Some(COLONEL),
         &["settle", first_id, "--option", "a"],
         "not_authorized",
     );
-    let grant = room.grant("add", CHIEF, "app");
-    let settlement = room.json(
-        Some(CHIEF),
+    let grant = group.grant("add", COLONEL, "app");
+    let settlement = group.json(
+        Some(COLONEL),
         &[
             "settle",
             first_id,
@@ -758,23 +706,23 @@ fn advice_pass_and_settlement_track_authority_and_send_mail() {
     );
     assert_eq!(settlement["state"], "settled");
     assert_eq!(settlement["settlement"]["option"], "a");
-    assert_eq!(settlement["settlement"]["seat"], CHIEF);
+    assert_eq!(settlement["settlement"]["seat"], COLONEL);
     assert_eq!(settlement["settlement"]["grant_id"], grant["id"]);
     assert_eq!(settlement["settlement"]["limit"], "reversible settings");
     assert_eq!(settlement["settlement"]["note"], "Keep the smaller scope");
-    room.refuse(
-        Some(CHIEF),
+    group.refuse(
+        Some(COLONEL),
         &["settle", first_id, "--option", "a"],
         "request_settled",
     );
-    room.assert_mail(CAPTAIN, CHIEF, first_id);
-    room.json(Some(CHIEF), &["settle", second_id, "--option", "b"]);
+    group.assert_mail(LIEUTENANT, COLONEL, first_id);
+    group.json(Some(COLONEL), &["settle", second_id, "--option", "b"]);
 
     assert_eq!(
-        room.json(None, &["list", "--waiting", "admiral"]),
+        group.json(None, &["list", "--waiting", "general"]),
         json!([passed])
     );
-    let settled_by = room.json(None, &["list", "--settled-by", CHIEF]);
+    let settled_by = group.json(None, &["list", "--settled-by", COLONEL]);
     assert_eq!(settled_by.as_array().unwrap().len(), 2);
     for record in settled_by.as_array().unwrap() {
         assert_eq!(record["settlement"]["grant_id"], grant["id"]);
@@ -782,65 +730,66 @@ fn advice_pass_and_settlement_track_authority_and_send_mail() {
     }
 
     let grant_id = grant["id"].to_string();
-    let revoked = room
+    let revoked = group
         .command()
         .args([
-            "grant", "revoke", &grant_id, "--room", "trial", "--as", CHIEF,
+            "grant", "revoke", &grant_id, "--group", "trial", "--as", COLONEL,
         ])
         .output()
         .unwrap();
     success(revoked);
-    assert_eq!(room.json(None, &["show", first_id]), settlement);
+    assert_eq!(group.json(None, &["show", first_id]), settlement);
 
     let since = settlement["settlement"]["at"].as_str().unwrap();
-    let since = room.json(None, &["list", "--settled-by", CHIEF, "--since", since]);
+    let since = group.json(None, &["list", "--settled-by", COLONEL, "--since", since]);
     assert_eq!(since, settled_by);
     assert_eq!(
-        room.json(None, &["list", "--since", "9999-01-01T00:00:00Z"]),
+        group.json(None, &["list", "--since", "9999-01-01T00:00:00Z"]),
         json!([])
     );
 }
 
 #[test]
 fn open_and_settle_checks_the_askers_own_effective_authority() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
     let mut args = OPEN.to_vec();
     args.extend(["--settle", "a"]);
-    room.grant("add", CHIEF, "app");
-    room.refuse(Some(CAPTAIN), &args, "not_authorized");
-    assert_eq!(room.json(None, &["list"]), json!([]));
+    group.grant("add", COLONEL, "app");
+    group.refuse(Some(LIEUTENANT), &args, "not_authorized");
+    assert_eq!(group.json(None, &["list"]), json!([]));
 
-    room.grant("add", CAPTAIN, "app");
-    room.grant("withhold", CAPTAIN, "app");
-    room.refuse(Some(CAPTAIN), &args, "not_authorized");
-    assert_eq!(room.json(None, &["list"]), json!([]));
+    group.grant("add", LIEUTENANT, "app");
+    group.grant("withhold", LIEUTENANT, "app");
+    group.refuse(Some(LIEUTENANT), &args, "not_authorized");
+    assert_eq!(group.json(None, &["list"]), json!([]));
 
-    let grant = room.grant("add", CAPTAIN, "app");
-    let with_grant = room.json(Some(CAPTAIN), &args);
+    let grant = group.grant("add", LIEUTENANT, "app");
+    let with_grant = group.json(Some(LIEUTENANT), &args);
     assert_eq!(with_grant["settlement"]["grant_id"], grant["id"]);
     assert_eq!(with_grant["settlement"]["limit"], "reversible settings");
 
     args[2] = "land";
     args[4] = "land-ref";
-    let opened = room.json(Some(CAPTAIN), &args);
+    let opened = group.json(Some(LIEUTENANT), &args);
     let id = opened["id"].as_str().unwrap();
     assert_eq!(opened["state"], "settled");
     assert_eq!(opened["holder"], Value::Null);
-    assert_eq!(opened["settlement"]["seat"], CAPTAIN);
+    assert_eq!(opened["settlement"]["seat"], LIEUTENANT);
     assert_eq!(opened["settlement"]["option"], "a");
     assert_eq!(opened["settlement"]["grant_id"], Value::Null);
     assert!(
-        room.inbox(CHIEF)
+        group
+            .inbox(COLONEL)
             .iter()
             .all(|message| { !message["body"].as_str().unwrap().contains(id) })
     );
-    room.assert_mail(CAPTAIN, CAPTAIN, id);
+    group.assert_mail(LIEUTENANT, LIEUTENANT, id);
 }
 
 #[test]
 fn every_request_command_requires_an_applied_roster() {
-    let room = Room::new(&[CAPTAIN]);
+    let group = Group::new(&[LIEUTENANT]);
     for args in [
         OPEN,
         &["advise", "missing", "--recommend", "a", "--note", "why"],
@@ -849,26 +798,26 @@ fn every_request_command_requires_an_applied_roster() {
         &["list"],
         &["show", "missing"],
     ] {
-        room.refuse(Some(CAPTAIN), args, "no_roster");
+        group.refuse(Some(LIEUTENANT), args, "no_roster");
     }
-    room.refuse(None, &["list"], "no_roster");
+    group.refuse(None, &["list"], "no_roster");
 }
 
 #[test]
-fn admiral_settlement_and_reopen_require_a_roster_and_leave_requests_unchanged() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
+fn general_settlement_and_reopen_require_a_roster_and_leave_requests_unchanged() {
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
 
-    let reopened = room.json(Some(CAPTAIN), OPEN);
+    let reopened = group.json(Some(LIEUTENANT), OPEN);
     let reopened_id = reopened["id"].as_str().unwrap();
-    room.json(
-        Some(CHIEF),
+    group.json(
+        Some(COLONEL),
         &[
             "settle",
             reopened_id,
             "--option",
             "a",
-            "--admiral",
+            "--general",
             "--source",
             "operator chat",
         ],
@@ -876,63 +825,62 @@ fn admiral_settlement_and_reopen_require_a_roster_and_leave_requests_unchanged()
 
     let mut unsettled_args = OPEN.to_vec();
     unsettled_args[4] = "unsettled-ref";
-    let unsettled = room.json(Some(CAPTAIN), &unsettled_args);
+    let unsettled = group.json(Some(LIEUTENANT), &unsettled_args);
     let unsettled_id = unsettled["id"].as_str().unwrap();
-    let reopened_before = room.request_debug("trial", reopened_id);
-    let unsettled_before = room.request_debug("trial", unsettled_id);
+    let reopened_before = group.request_debug("trial", reopened_id);
+    let unsettled_before = group.request_debug("trial", unsettled_id);
 
-    room.clear_roster("trial");
-    room.refuse(
-        Some(CHIEF),
-        &["reopen", reopened_id, "--admiral"],
+    group.clear_roster("trial");
+    group.refuse(
+        Some(COLONEL),
+        &["reopen", reopened_id, "--general"],
         "no_roster",
     );
-    room.refuse(
-        Some(CHIEF),
+    group.refuse(
+        Some(COLONEL),
         &[
             "settle",
             unsettled_id,
             "--option",
             "b",
-            "--admiral",
+            "--general",
             "--source",
             "operator chat",
         ],
         "no_roster",
     );
 
-    assert_eq!(room.request_debug("trial", reopened_id), reopened_before);
-    assert_eq!(room.request_debug("trial", unsettled_id), unsettled_before);
+    assert_eq!(group.request_debug("trial", reopened_id), reopened_before);
+    assert_eq!(group.request_debug("trial", unsettled_id), unsettled_before);
 }
 
 #[test]
-fn carry_requires_a_destination_roster_and_leaves_both_rooms_unchanged() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
-    let source = room.json(Some(CAPTAIN), OPEN);
+fn carry_requires_a_destination_roster_and_leaves_both_groups_unchanged() {
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
+    let source = group.json(Some(LIEUTENANT), OPEN);
     let source_id = source["id"].as_str().unwrap();
-    let source_before = room.request_debug("trial", source_id);
+    let source_before = group.request_debug("trial", source_id);
 
-    let mut join = room.command();
+    bare_group::open(&group.home(), "tomorrow");
+    let mut join = group.command();
     join.env(
         "CLAUDE_CODE_SESSION_ID",
-        format!("session-{CAPTAIN}-tomorrow"),
+        format!("session-{LIEUTENANT}-tomorrow"),
     )
-    .args(["mail", "join", CAPTAIN, "--room", "tomorrow"]);
+    .args(["mail", "join", LIEUTENANT, "--group", "tomorrow"]);
     success(join.output().unwrap());
 
-    let destination = room.store("tomorrow");
-    let destination_before = destination.read().unwrap().requests().list().unwrap();
-    assert!(destination_before.is_empty());
+    assert_eq!(group.request_count("tomorrow"), 0);
 
-    let mut carry = room.command();
+    let mut carry = group.command();
     carry
         .env(
             "CLAUDE_CODE_SESSION_ID",
-            format!("session-{CAPTAIN}-tomorrow"),
+            format!("session-{LIEUTENANT}-tomorrow"),
         )
         .args([
-            "request", "carry", "--room", "tomorrow", "--from", "trial", "--json",
+            "request", "carry", "--group", "tomorrow", "--from", "trial", "--json",
         ]);
     let out = carry.output().unwrap();
     assert_eq!(out.status.code(), Some(1), "{out:?}");
@@ -940,131 +888,124 @@ fn carry_requires_a_destination_roster_and_leaves_both_rooms_unchanged() {
     let error: Value = serde_json::from_slice(&out.stderr).unwrap();
     assert_eq!(error["code"], "no_roster", "{error}");
 
-    assert!(
-        destination
-            .read()
-            .unwrap()
-            .requests()
-            .list()
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(room.request_debug("trial", source_id), source_before);
+    assert_eq!(group.request_count("tomorrow"), 0);
+    assert_eq!(group.request_debug("trial", source_id), source_before);
 }
 
 #[test]
-fn a_closed_room_refuses_every_request_write_and_still_reads() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
-    let pending = room.json(Some(CAPTAIN), OPEN);
+fn a_closed_group_refuses_every_request_write_and_still_reads() {
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
+    let pending = group.json(Some(LIEUTENANT), OPEN);
     let pending_id = pending["id"].as_str().unwrap();
-    let settled = room.json(Some(CAPTAIN), &open_on("settled-ref", &[]));
+    let settled = group.json(Some(LIEUTENANT), &open_on("settled-ref", &[]));
     let settled_id = settled["id"].as_str().unwrap();
-    admiral_settle(&room, settled_id, "a");
+    general_settle(&group, settled_id, "a");
 
-    let listed = room.json(None, &["list"]);
-    let shown_pending = room.json(None, &["show", pending_id]);
-    let shown_settled = room.json(None, &["show", settled_id]);
-    let pending_before = room.request_debug("trial", pending_id);
-    let settled_before = room.request_debug("trial", settled_id);
-    let mail_before = (room.inbox(CHIEF), room.inbox(CAPTAIN));
-    room.close_as_chief("trial");
+    let listed = group.json(None, &["list"]);
+    let shown_pending = group.json(None, &["show", pending_id]);
+    let shown_settled = group.json(None, &["show", settled_id]);
+    let pending_before = group.request_debug("trial", pending_id);
+    let settled_before = group.request_debug("trial", settled_id);
+    let mail = || {
+        [COLONEL, LIEUTENANT].map(|seat| {
+            let unread = group.read("trial", |group| group.messages().unread(seat));
+            unread
+                .into_iter()
+                .map(|message| message.receipt)
+                .collect::<Vec<_>>()
+        })
+    };
+    let mail_before = mail();
+    group.close("trial");
 
     // Each write refuses before it stores, settles or mails anything.
     let refusals: Vec<(Option<&str>, Vec<&str>)> = vec![
-        (Some(CAPTAIN), OPEN.to_vec()),
+        (Some(LIEUTENANT), OPEN.to_vec()),
         (
-            Some(CHIEF),
+            Some(COLONEL),
             vec!["advise", pending_id, "--recommend", "b", "--note", "why"],
         ),
-        // A delegated settlement: the closed-room check runs before any authority check.
-        (Some(CHIEF), vec!["settle", pending_id, "--option", "a"]),
+        // A delegated settlement: the closed-group check runs before any authority check.
+        (Some(COLONEL), vec!["settle", pending_id, "--option", "a"]),
         (
-            Some(CHIEF),
+            Some(COLONEL),
             vec![
                 "settle",
                 pending_id,
                 "--option",
                 "a",
-                "--admiral",
+                "--general",
                 "--source",
                 "operator chat",
             ],
         ),
-        (Some(CHIEF), vec!["pass", pending_id]),
-        (Some(CHIEF), vec!["reopen", settled_id, "--admiral"]),
+        (Some(COLONEL), vec!["pass", pending_id]),
+        (Some(COLONEL), vec!["reopen", settled_id, "--general"]),
     ];
     for (seat, args) in &refusals {
-        room.refuse(*seat, args, "room_closed");
+        group.refuse(*seat, args, "group_state");
     }
     refuse_on_terminal(
-        &room,
+        &group,
         &["settle", pending_id, "--option", "a", "--json"],
-        "room_closed",
+        "group_state",
     );
-    refuse_on_terminal(&room, &["reopen", settled_id, "--json"], "room_closed");
+    refuse_on_terminal(&group, &["reopen", settled_id, "--json"], "group_state");
 
-    // The readable verbs keep working on the closed room's record, unchanged.
-    assert_eq!(room.json(None, &["list"]), listed);
-    assert_eq!(room.json(None, &["show", pending_id]), shown_pending);
-    assert_eq!(room.json(None, &["show", settled_id]), shown_settled);
-    assert_eq!(room.request_debug("trial", pending_id), pending_before);
-    assert_eq!(room.request_debug("trial", settled_id), settled_before);
-    assert_eq!((room.inbox(CHIEF), room.inbox(CAPTAIN)), mail_before);
+    // The readable verbs keep working on the closed group's record, unchanged.
+    assert_eq!(group.json(None, &["list"]), listed);
+    assert_eq!(group.json(None, &["show", pending_id]), shown_pending);
+    assert_eq!(group.json(None, &["show", settled_id]), shown_settled);
+    assert_eq!(group.request_debug("trial", pending_id), pending_before);
+    assert_eq!(group.request_debug("trial", settled_id), settled_before);
+    assert_eq!(mail(), mail_before);
 }
 
 #[test]
-fn carry_takes_a_closed_rooms_open_requests_and_refuses_a_closed_destination() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
-    let pending = room.json(Some(CAPTAIN), OPEN);
+fn carry_takes_a_closed_groups_open_requests_and_refuses_a_closed_destination() {
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
+    let pending = group.json(Some(LIEUTENANT), OPEN);
     let pending_id = pending["id"].as_str().unwrap();
-    room.close_as_chief("trial");
-    let source_before = room.request_debug("trial", pending_id);
+    group.close("trial");
+    let source_before = group.request_debug("trial", pending_id);
 
     // A closed source carries its open request into an open destination, and stays unchanged.
-    room.join_in(CHIEF, "tomorrow");
-    room.apply_in("tomorrow", &room.default_roster());
-    let carried = room.carry_as_admiral("tomorrow");
+    group.join_in(COLONEL, "tomorrow");
+    group.apply_in("tomorrow", &group.default_roster());
+    let carried = group.carry_as_general("tomorrow");
     assert_eq!(carried.as_array().unwrap().len(), 1, "{carried}");
     assert_eq!(carried[0]["id"], pending_id);
-    assert_eq!(room.request_debug("trial", pending_id), source_before);
+    assert_eq!(group.request_debug("trial", pending_id), source_before);
 
     // A closed destination refuses the carry, even with an open source, and stores nothing.
-    room.join_in(CHIEF, "later");
-    room.apply_in("later", &room.default_roster());
-    room.close_as_chief("later");
-    let mut carry = room.command();
+    group.join_in(COLONEL, "later");
+    group.apply_in("later", &group.default_roster());
+    group.close("later");
+    let mut carry = group.command();
     carry.args([
-        "request", "carry", "--room", "later", "--from", "trial", "--json",
+        "request", "carry", "--group", "later", "--from", "trial", "--json",
     ]);
     let out = support::on_terminal(carry);
     assert_eq!(out.status.code(), Some(1), "{}", out.stderr);
     assert!(out.stdout.is_empty(), "{}", out.stdout);
     let error: Value = serde_json::from_str(&out.stderr).unwrap();
-    assert_eq!(error["code"], "room_closed", "{error}");
-    assert!(
-        room.store("later")
-            .read()
-            .unwrap()
-            .requests()
-            .list()
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(room.request_debug("trial", pending_id), source_before);
+    assert_eq!(error["code"], "group_state", "{error}");
+    assert_eq!(group.request_count("later"), 0);
+    assert_eq!(group.request_debug("trial", pending_id), source_before);
 }
 
 #[test]
-fn unauthorized_settlement_names_the_default_admiral_holder() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
-    let opened = room.json(Some(CAPTAIN), OPEN);
+fn unauthorized_settlement_names_the_default_general_holder() {
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
+    let opened = group.json(Some(LIEUTENANT), OPEN);
     let id = opened["id"].as_str().unwrap();
-    let before = room.json(None, &["show", id]);
+    let before = group.json(None, &["show", id]);
 
-    let refusal = room.refuse(
-        Some(CAPTAIN),
+    let refusal = group.refuse(
+        Some(LIEUTENANT),
         &["settle", id, "--option", "a"],
         "not_authorized",
     );
@@ -1072,104 +1013,113 @@ fn unauthorized_settlement_names_the_default_admiral_holder() {
         refusal["error"]
             .as_str()
             .unwrap()
-            .contains("default holder: admiral"),
+            .contains("default holder: general"),
         "{refusal}"
     );
-    assert_eq!(room.json(None, &["show", id]), before);
+    assert_eq!(group.json(None, &["show", id]), before);
 }
 
 #[test]
 fn a_failed_notification_rolls_back_the_request() {
-    let room = Room::new(&[CAPTAIN]);
-    room.apply_roster();
-    room.refuse(Some(CAPTAIN), OPEN, "unknown_recipient");
-    assert_eq!(room.json(None, &["list"]), json!([]));
+    let group = Group::new(&[LIEUTENANT]);
+    group.apply_roster();
+    group.refuse(Some(LIEUTENANT), OPEN, "unknown_recipient");
+    assert_eq!(group.json(None, &["list"]), json!([]));
 
-    room.join(CHIEF);
-    let opened = room.json(Some(CAPTAIN), OPEN);
-    room.assert_mail(CHIEF, CAPTAIN, opened["id"].as_str().unwrap());
+    group.join(COLONEL);
+    let opened = group.json(Some(LIEUTENANT), OPEN);
+    group.assert_mail(COLONEL, LIEUTENANT, opened["id"].as_str().unwrap());
 }
 
 #[test]
-fn admiral_answers_and_overturns_delegated_settlements() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
-    let first = room.json(Some(CAPTAIN), OPEN);
+fn general_answers_and_overturns_delegated_settlements() {
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
+    let first = group.json(Some(LIEUTENANT), OPEN);
     let id = first["id"].as_str().unwrap();
-    let missing = room.request(Some(CAPTAIN), &["settle", id, "--option", "a", "--admiral"]);
+    let missing = group.request(
+        Some(LIEUTENANT),
+        &["settle", id, "--option", "a", "--general"],
+    );
     assert_eq!(missing.status.code(), Some(2));
-    let answer = room.json(
-        Some(CAPTAIN),
+    let answer = group.json(
+        Some(LIEUTENANT),
         &[
             "settle",
             id,
             "--option",
             "b",
-            "--admiral",
+            "--general",
             "--source",
-            "captain chat",
+            "lieutenant chat",
         ],
     );
-    assert_eq!(answer["settlement"]["seat"], "admiral");
-    assert_eq!(answer["settlement"]["source"], "captain chat");
-    assert_eq!(answer["settlement"]["entered_by"], CAPTAIN);
-    room.refuse(Some(CHIEF), &["reopen", id], "admiral_required");
-    let reopened = room.json(Some(CHIEF), &["reopen", id, "--admiral"]);
-    assert_eq!(reopened["holder"], "admiral");
-    assert_eq!(reopened["overturned"][0]["source"], "captain chat");
-    let second = room.json(Some(CAPTAIN), OPEN);
+    assert_eq!(answer["settlement"]["seat"], "general");
+    assert_eq!(answer["settlement"]["source"], "lieutenant chat");
+    assert_eq!(answer["settlement"]["entered_by"], LIEUTENANT);
+    group.refuse(Some(COLONEL), &["reopen", id], "admiral_required");
+    let reopened = group.json(Some(COLONEL), &["reopen", id, "--general"]);
+    assert_eq!(reopened["holder"], "general");
+    assert_eq!(reopened["overturned"][0]["source"], "lieutenant chat");
+    let second = group.json(Some(LIEUTENANT), OPEN);
     let id2 = second["id"].as_str().unwrap();
-    room.grant("add", CHIEF, "app");
-    room.json(Some(CHIEF), &["settle", id2, "--option", "a"]);
-    let reopened = room.json(Some(CHIEF), &["reopen", id2, "--admiral"]);
-    assert_eq!(reopened["overturned"][0]["seat"], CHIEF);
-    let listed = room.json(None, &["list", "--settled-by", CHIEF]);
+    group.grant("add", COLONEL, "app");
+    group.json(Some(COLONEL), &["settle", id2, "--option", "a"]);
+    let reopened = group.json(Some(COLONEL), &["reopen", id2, "--general"]);
+    assert_eq!(reopened["overturned"][0]["seat"], COLONEL);
+    let listed = group.json(None, &["list", "--settled-by", COLONEL]);
     assert_eq!(listed.as_array().unwrap().len(), 1);
-    assert_eq!(listed[0]["overturned"][0]["seat"], CHIEF);
-    room.assert_mail(CHIEF, "admiral", id2);
-    room.assert_mail(CAPTAIN, "admiral", id2);
+    assert_eq!(listed[0]["overturned"][0]["seat"], COLONEL);
+    group.assert_mail(COLONEL, "general", id2);
+    group.assert_mail(LIEUTENANT, "general", id2);
     let boundary = reopened["overturned"][0]["at"].as_str().unwrap();
-    let at_boundary = room.json(None, &["list", "--settled-by", CHIEF, "--since", boundary]);
+    let at_boundary = group.json(
+        None,
+        &["list", "--settled-by", COLONEL, "--since", boundary],
+    );
     assert_eq!(at_boundary.as_array().unwrap().len(), 1);
     assert_eq!(at_boundary[0]["id"], id2);
     assert_eq!(
-        room.json(
+        group.json(
             None,
-            &["list", "--settled-by", CAPTAIN, "--since", boundary]
+            &["list", "--settled-by", LIEUTENANT, "--since", boundary]
         ),
         json!([])
     );
     assert_eq!(
-        room.json(
+        group.json(
             None,
             &[
                 "list",
                 "--settled-by",
-                CHIEF,
+                COLONEL,
                 "--since",
                 "9999-01-01T00:00:00Z"
             ]
         ),
         json!([])
     );
-    let settled_again = room.json(
-        Some(CHIEF),
+    let settled_again = group.json(
+        Some(COLONEL),
         &[
             "settle",
             id2,
             "--option",
             "b",
-            "--admiral",
+            "--general",
             "--source",
             "operator chat",
         ],
     );
-    let prior = room.json(None, &["list", "--settled-by", CHIEF, "--since", boundary]);
+    let prior = group.json(
+        None,
+        &["list", "--settled-by", COLONEL, "--since", boundary],
+    );
     assert_eq!(prior.as_array().unwrap().len(), 1);
     assert_eq!(prior[0]["id"], id2);
-    for seat in [CHIEF, "admiral"] {
+    for seat in [COLONEL, "general"] {
         assert_eq!(
-            room.json(
+            group.json(
                 None,
                 &[
                     "list",
@@ -1183,9 +1133,9 @@ fn admiral_answers_and_overturns_delegated_settlements() {
         );
     }
     let current = settled_again["settlement"]["at"].as_str().unwrap();
-    let current_list = room.json(
+    let current_list = group.json(
         None,
-        &["list", "--settled-by", "admiral", "--since", current],
+        &["list", "--settled-by", "general", "--since", current],
     );
     assert!(
         current_list
@@ -1195,115 +1145,112 @@ fn admiral_answers_and_overturns_delegated_settlements() {
             .any(|row| row["id"] == id2)
     );
     assert_eq!(
-        room.json(
+        group.json(
             None,
-            &["list", "--waiting", "admiral", "--settled-by", CHIEF]
+            &["list", "--waiting", "general", "--settled-by", COLONEL]
         ),
         json!([])
     );
 }
 
 #[test]
-fn admiral_changes_refuse_a_caller_without_a_joined_seat_and_change_nothing() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
-    let open = room.json(Some(CAPTAIN), OPEN);
+fn general_changes_refuse_a_caller_without_a_joined_seat_and_change_nothing() {
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
+    let open = group.json(Some(LIEUTENANT), OPEN);
     let id = open["id"].as_str().unwrap();
-    let settled = room.json(Some(CAPTAIN), OPEN);
+    let settled = group.json(Some(LIEUTENANT), OPEN);
     let settled_id = settled["id"].as_str().unwrap();
-    let answer = room.json(
-        Some(CAPTAIN),
+    let answer = group.json(
+        Some(LIEUTENANT),
         &[
             "settle",
             settled_id,
             "--option",
             "a",
-            "--admiral",
+            "--general",
             "--source",
-            "captain chat",
+            "lieutenant chat",
         ],
     );
-    assert_eq!(answer["settlement"]["entered_by"], CAPTAIN);
-    let before = room.json(None, &["list"]);
-    let mail = (room.inbox(CHIEF).len(), room.inbox(CAPTAIN).len());
+    assert_eq!(answer["settlement"]["entered_by"], LIEUTENANT);
+    let before = group.json(None, &["list"]);
+    let mail = (group.inbox(COLONEL).len(), group.inbox(LIEUTENANT).len());
 
     let settle = [
         "settle",
         id,
         "--option",
         "a",
-        "--admiral",
+        "--general",
         "--source",
         "chat",
     ];
-    let reopen = ["reopen", settled_id, "--admiral"];
+    let reopen = ["reopen", settled_id, "--general"];
     for args in [&settle[..], &reopen[..]] {
         let mut absent = args.to_vec();
         absent.push("--json");
-        let out = room.request(None, &absent);
+        let out = group.request(None, &absent);
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         let error: Value = serde_json::from_slice(&out.stderr).unwrap();
         assert_eq!(error["code"], "seat_required");
 
-        let mut ghost = room.command();
+        let mut ghost = group.command();
         ghost
             .env("CLAUDE_CODE_SESSION_ID", "session-ghost")
-            .args(["request", "--room", "trial"])
+            .args(["request", "--group", "trial"])
             .args(&absent);
         let out = ghost.output().unwrap();
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         let error: Value = serde_json::from_slice(&out.stderr).unwrap();
-        assert_eq!(error["code"], "seat_required");
+        assert_eq!(error["code"], "unauthorized_session");
     }
 
-    assert_eq!(room.json(None, &["list"]), before);
-    assert_eq!(room.json(None, &["show", settled_id]), answer);
-    assert_eq!(mail, (room.inbox(CHIEF).len(), room.inbox(CAPTAIN).len()));
+    assert_eq!(group.json(None, &["list"]), before);
+    assert_eq!(group.json(None, &["show", settled_id]), answer);
+    assert_eq!(
+        mail,
+        (group.inbox(COLONEL).len(), group.inbox(LIEUTENANT).len())
+    );
 }
 
 #[test]
 fn carry_preserves_open_history_and_maps_missing_holders() {
-    let room = Room::new(&[CHIEF, CAPTAIN, WORKER]);
-    room.apply_roster();
-    let opened = room.json(Some(WORKER), OPEN);
+    let group = Group::new(&[COLONEL, LIEUTENANT, WORKER]);
+    group.apply_roster();
+    let opened = group.json(Some(WORKER), OPEN);
     let id = opened["id"].as_str().unwrap();
-    room.json(
-        Some(CAPTAIN),
+    group.json(
+        Some(LIEUTENANT),
         &["advise", id, "--recommend", "b", "--note", "context"],
     );
-    let closed = room.json(Some(CAPTAIN), OPEN);
+    let closed = group.json(Some(LIEUTENANT), OPEN);
     let closed_id = closed["id"].as_str().unwrap();
-    room.json(
-        Some(CAPTAIN),
+    group.json(
+        Some(LIEUTENANT),
         &[
             "settle",
             closed_id,
             "--option",
             "a",
-            "--admiral",
+            "--general",
             "--source",
             "chat",
         ],
     );
-    success(
-        room.command()
-            .args(["mail", "join", CHIEF, "--room", "tomorrow"])
-            .output()
-            .unwrap(),
-    );
+    group.join_in(COLONEL, "tomorrow");
     let roster = json!({
         "version": 2,
-        "seats": [{"name": CHIEF, "role": "chief", "host": "claude-desktop"}],
+        "seats": [{"name": COLONEL, "role": "colonel", "host": "claude-desktop"}],
         "routes": []
     });
-    let mut command = room.command();
-    command.args(["roster", "apply", "--room", "tomorrow"]);
-    success(run_with_input(&mut command, &roster));
+    group.apply_in("tomorrow", &roster);
     let carry = || {
         parse(
-            room.command()
+            group
+                .command()
                 .args([
-                    "request", "carry", "--room", "tomorrow", "--from", "trial", "--as", CHIEF,
+                    "request", "carry", "--group", "tomorrow", "--from", "trial", "--as", COLONEL,
                     "--json",
                 ])
                 .output()
@@ -1313,19 +1260,16 @@ fn carry_preserves_open_history_and_maps_missing_holders() {
     let carried = carry();
     assert_eq!(carried.as_array().unwrap().len(), 1);
     assert_eq!(carried[0]["id"], id);
-    assert_eq!(carried[0]["holder"], "admiral");
-    assert_eq!(carried[0]["holder_kind"], "admiral");
+    assert_eq!(carried[0]["holder"], "general");
+    assert_eq!(carried[0]["holder_kind"], "general");
     assert_eq!(carried[0]["advice"][0]["note"], "context");
-    assert_eq!(admiral_mail(&room, "tomorrow", id).len(), 1);
+    assert_eq!(general_mail(&group, "tomorrow", id).len(), 1);
     assert_eq!(carry(), json!([]));
 }
 
-fn admiral_mail(room: &Room, name: &str, id: &str) -> Vec<String> {
-    let snapshot = room.store(name).read().unwrap();
-    snapshot
-        .messages()
-        .unread("admiral")
-        .unwrap()
+fn general_mail(group: &Group, name: &str, id: &str) -> Vec<String> {
+    group
+        .read(name, |group| group.messages().unread("general"))
         .into_iter()
         .filter(|message| message.body.contains(id))
         .map(|message| message.body)
@@ -1333,34 +1277,27 @@ fn admiral_mail(room: &Room, name: &str, id: &str) -> Vec<String> {
 }
 
 #[test]
-fn carry_restores_the_admiral_inbox_entry_and_settling_clears_only_the_destination() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
-    let opened = room.json(Some(CHIEF), OPEN);
+fn carry_restores_the_general_inbox_entry_and_settling_clears_only_the_destination() {
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
+    let opened = group.json(Some(COLONEL), OPEN);
     let id = opened["id"].as_str().unwrap();
-    assert_eq!(opened["holder"], "admiral");
-    assert_eq!(admiral_mail(&room, "trial", id).len(), 1);
+    assert_eq!(opened["holder"], "general");
+    assert_eq!(general_mail(&group, "trial", id).len(), 1);
 
-    success(
-        room.command()
-            .env("CLAUDE_CODE_SESSION_ID", "session-tomorrow-chief")
-            .args(["mail", "join", CHIEF, "--room", "tomorrow"])
-            .output()
-            .unwrap(),
-    );
+    group.join_in(COLONEL, "tomorrow");
     let roster = json!({
         "version": 2,
-        "seats": [{"name": CHIEF, "role": "chief", "host": "claude-desktop"}],
+        "seats": [{"name": COLONEL, "role": "colonel", "host": "claude-desktop"}],
         "routes": []
     });
-    let mut command = room.command();
-    command.args(["roster", "apply", "--room", "tomorrow"]);
-    success(run_with_input(&mut command, &roster));
+    group.apply_in("tomorrow", &roster);
     let carry = || {
         parse(
-            room.command()
+            group
+                .command()
                 .args([
-                    "request", "carry", "--room", "tomorrow", "--from", "trial", "--as", CHIEF,
+                    "request", "carry", "--group", "tomorrow", "--from", "trial", "--as", COLONEL,
                     "--json",
                 ])
                 .output()
@@ -1371,51 +1308,56 @@ fn carry_restores_the_admiral_inbox_entry_and_settling_clears_only_the_destinati
     assert_eq!(carry(), json!([]));
 
     let waiting = parse(
-        room.command()
+        group
+            .command()
             .args([
                 "request",
                 "list",
-                "--room",
+                "--group",
                 "tomorrow",
                 "--waiting",
-                "admiral",
+                "general",
                 "--json",
             ])
             .output()
             .unwrap(),
     );
     assert_eq!(waiting[0]["id"], id);
-    let destination = admiral_mail(&room, "tomorrow", id);
+    let destination = general_mail(&group, "tomorrow", id);
     assert_eq!(destination.len(), 1, "{destination:?}");
-    assert_carried_sender(&room, id);
+    assert_carried_sender(&group, id);
 
     success(
-        room.command()
-            .env("CLAUDE_CODE_SESSION_ID", "session-tomorrow-chief")
+        group
+            .command()
+            .env(
+                "CLAUDE_CODE_SESSION_ID",
+                Group::session("tomorrow", COLONEL),
+            )
             .args([
                 "request",
                 "settle",
                 id,
-                "--room",
+                "--group",
                 "tomorrow",
                 "--option",
                 "a",
-                "--admiral",
+                "--general",
                 "--source",
                 "chat",
             ])
             .output()
             .unwrap(),
     );
-    assert!(admiral_mail(&room, "tomorrow", id).is_empty());
-    assert_eq!(admiral_mail(&room, "trial", id).len(), 1);
+    assert!(general_mail(&group, "tomorrow", id).is_empty());
+    assert_eq!(general_mail(&group, "trial", id).len(), 1);
 }
 
-/// The carried envelope names the operator's seat, never the roster's chief who took no part.
-fn assert_carried_sender(room: &Room, id: &str) {
+/// The carried envelope names the operator's seat, never the roster's colonel who took no part.
+fn assert_carried_sender(group: &Group, id: &str) {
     let mail = |args: &[&str]| {
-        let mut command = room.command();
-        command.args(["mail", "--room", "tomorrow"]).args(args);
+        let mut command = group.command();
+        command.args(["mail", "--group", "tomorrow"]).args(args);
         support::on_terminal(command)
     };
     let senders = |args: &[&str]| {
@@ -1430,12 +1372,12 @@ fn assert_carried_sender(room: &Room, id: &str) {
             .map(|message| message["sender"].as_str().unwrap().to_owned())
             .collect::<Vec<_>>()
     };
-    assert_eq!(senders(&["log", "--json"]), ["admiral"]);
-    assert_eq!(senders(&["inbox", "--json"]), ["admiral"]);
+    assert_eq!(senders(&["log", "--json"]), ["general"]);
+    assert_eq!(senders(&["inbox", "--json"]), ["general"]);
     let text = mail(&["inbox"]);
     assert!(text.status.success(), "{}", text.stderr);
     assert!(
-        text.stdout.contains(id) && !text.stdout.contains(CHIEF),
+        text.stdout.contains(id) && !text.stdout.contains(COLONEL),
         "{}",
         text.stdout
     );
@@ -1465,13 +1407,13 @@ fn two_workspace_roster() -> Value {
     json!({
         "version": 2,
         "seats": [
-            {"name": CHIEF, "role": "chief", "host": "claude-desktop"},
-            {"name": CAPTAIN, "role": "captain", "host": "claude-desktop",
-             "workspace": "app", "reports_to": CHIEF},
-            {"name": WEB_CAPTAIN, "role": "captain", "host": "claude-desktop",
-             "workspace": "web", "reports_to": CHIEF},
-            {"name": ADVISOR, "role": "advisor", "host": "claude-desktop",
-             "reports_to": CHIEF}
+            {"name": COLONEL, "role": "colonel", "host": "claude-desktop"},
+            {"name": LIEUTENANT, "role": "lieutenant", "host": "claude-desktop",
+             "workspace": "app", "reports_to": COLONEL},
+            {"name": WEB_LIEUTENANT, "role": "lieutenant", "host": "claude-desktop",
+             "workspace": "web", "reports_to": COLONEL},
+            {"name": ADVISOR, "role": "major", "host": "claude-desktop",
+             "reports_to": COLONEL}
         ],
         "routes": []
     })
@@ -1486,83 +1428,83 @@ fn with_workspace<'a>(workspace: &'a str, extra: &[&'a str]) -> Vec<&'a str> {
 
 #[test]
 fn open_names_a_roster_workspace_and_a_matching_grant_covers_it() {
-    let room = Room::new(&[CHIEF, CAPTAIN, WEB_CAPTAIN, ADVISOR]);
-    room.apply(&two_workspace_roster());
+    let group = Group::new(&[COLONEL, LIEUTENANT, WEB_LIEUTENANT, ADVISOR]);
+    group.apply(&two_workspace_roster());
 
     // An advisor with no workspace can name one; the default stays `all`.
-    let named = room.json(Some(ADVISOR), &with_workspace("web", &[]));
+    let named = group.json(Some(ADVISOR), &with_workspace("web", &[]));
     assert_eq!(named["workspace"], "web");
-    assert_eq!(named["holder"], CHIEF);
-    let shown = room.json(None, &["show", named["id"].as_str().unwrap()]);
+    assert_eq!(named["holder"], COLONEL);
+    let shown = group.json(None, &["show", named["id"].as_str().unwrap()]);
     assert_eq!(shown["workspace"], "web");
-    let text = success(room.request(None, &["show", named["id"].as_str().unwrap()]));
+    let text = success(group.request(None, &["show", named["id"].as_str().unwrap()]));
     assert!(text.contains("(web)"), "{text}");
-    assert_eq!(room.json(Some(ADVISOR), OPEN)["workspace"], "all");
+    assert_eq!(group.json(Some(ADVISOR), OPEN)["workspace"], "all");
 
     // The asker's own workspace is the default; an explicit value overrides it.
-    assert_eq!(room.json(Some(CAPTAIN), OPEN)["workspace"], "app");
+    assert_eq!(group.json(Some(LIEUTENANT), OPEN)["workspace"], "app");
     assert_eq!(
-        room.json(Some(CAPTAIN), &with_workspace("web", &[]))["workspace"],
+        group.json(Some(LIEUTENANT), &with_workspace("web", &[]))["workspace"],
         "web"
     );
     assert_eq!(
-        room.json(Some(CAPTAIN), &with_workspace("all", &[]))["workspace"],
+        group.json(Some(LIEUTENANT), &with_workspace("all", &[]))["workspace"],
         "all"
     );
 
     // Grants are evaluated against the named workspace, not the asker's own.
     let settle = ["--settle", "a"];
-    room.grant("add", ADVISOR, "app");
-    room.refuse(
+    group.grant("add", ADVISOR, "app");
+    group.refuse(
         Some(ADVISOR),
         &with_workspace("web", &settle),
         "not_authorized",
     );
-    let covered = room.json(Some(ADVISOR), &with_workspace("app", &settle));
+    let covered = group.json(Some(ADVISOR), &with_workspace("app", &settle));
     assert_eq!(covered["workspace"], "app");
     assert_eq!(covered["state"], "settled");
     assert_eq!(covered["settlement"]["seat"], ADVISOR);
 }
 
 #[test]
-fn a_chief_grant_for_all_settles_a_request_from_any_workspace() {
-    let room = Room::new(&[CHIEF, CAPTAIN, WEB_CAPTAIN]);
-    // The chief sits in a workspace of its own, as a chief staffed from a home workspace does.
-    room.apply(&json!({
+fn a_colonel_grant_for_all_settles_a_request_from_any_workspace() {
+    let group = Group::new(&[COLONEL, LIEUTENANT, WEB_LIEUTENANT]);
+    // The colonel sits in a workspace of its own, as a colonel staffed from a home workspace does.
+    group.apply(&json!({
         "version": 2,
         "seats": [
-            {"name": CHIEF, "role": "chief", "host": "claude-desktop", "workspace": "hq"},
-            {"name": CAPTAIN, "role": "captain", "host": "claude-desktop",
-             "workspace": "app", "reports_to": CHIEF},
-            {"name": WEB_CAPTAIN, "role": "captain", "host": "claude-desktop",
-             "workspace": "web", "reports_to": CHIEF}
+            {"name": COLONEL, "role": "colonel", "host": "claude-desktop", "workspace": "hq"},
+            {"name": LIEUTENANT, "role": "lieutenant", "host": "claude-desktop",
+             "workspace": "app", "reports_to": COLONEL},
+            {"name": WEB_LIEUTENANT, "role": "lieutenant", "host": "claude-desktop",
+             "workspace": "web", "reports_to": COLONEL}
         ],
         "routes": []
     }));
-    room.grant("add", CHIEF, "all");
+    group.grant("add", COLONEL, "all");
 
-    let opened = room.json(Some(WEB_CAPTAIN), OPEN);
+    let opened = group.json(Some(WEB_LIEUTENANT), OPEN);
     assert_eq!(opened["workspace"], "web");
-    assert_eq!(opened["holder"], CHIEF);
+    assert_eq!(opened["holder"], COLONEL);
     let id = opened["id"].as_str().unwrap();
 
-    let settled = room.json(Some(CHIEF), &["settle", id, "--option", "a"]);
+    let settled = group.json(Some(COLONEL), &["settle", id, "--option", "a"]);
     assert_eq!(settled["state"], "settled");
-    assert_eq!(settled["settlement"]["seat"], CHIEF);
+    assert_eq!(settled["settlement"]["seat"], COLONEL);
 }
 
-/// A captain with `workspace` and `workspaces`, and one with `workspaces` alone.
+/// A lieutenant with `workspace` and `workspaces`, and one with `workspaces` alone.
 fn multi_workspace_roster() -> Value {
     json!({
         "version": 3,
         "seats": [
-            {"name": CHIEF, "role": "chief", "host": "claude-desktop"},
-            {"name": CAPTAIN, "role": "captain", "host": "claude-desktop",
-             "workspace": "app", "workspaces": ["docs"], "reports_to": CHIEF},
-            {"name": WEB_CAPTAIN, "role": "captain", "host": "claude-desktop",
-             "workspaces": ["web", "site"], "reports_to": CHIEF},
-            {"name": ADVISOR, "role": "advisor", "host": "claude-desktop",
-             "reports_to": CHIEF}
+            {"name": COLONEL, "role": "colonel", "host": "claude-desktop"},
+            {"name": LIEUTENANT, "role": "lieutenant", "host": "claude-desktop",
+             "workspace": "app", "workspaces": ["docs"], "reports_to": COLONEL},
+            {"name": WEB_LIEUTENANT, "role": "lieutenant", "host": "claude-desktop",
+             "workspaces": ["web", "site"], "reports_to": COLONEL},
+            {"name": ADVISOR, "role": "major", "host": "claude-desktop",
+             "reports_to": COLONEL}
         ],
         "routes": []
     })
@@ -1570,34 +1512,35 @@ fn multi_workspace_roster() -> Value {
 
 #[test]
 fn open_and_settle_resolve_every_assigned_workspace_of_a_multi_workspace_seat() {
-    let room = Room::new(&[CHIEF, CAPTAIN, WEB_CAPTAIN, ADVISOR]);
-    room.apply(&multi_workspace_roster());
+    let group = Group::new(&[COLONEL, LIEUTENANT, WEB_LIEUTENANT, ADVISOR]);
+    group.apply(&multi_workspace_roster());
 
     // A secondary and a `workspaces`-only workspace are known; a stranger still is not.
-    room.refuse(
+    group.refuse(
         Some(ADVISOR),
         &with_workspace("missing", &[]),
         "unknown_workspace",
     );
     // The default workspace of an asker with only `workspaces` is its first one.
-    assert_eq!(room.json(Some(WEB_CAPTAIN), OPEN)["workspace"], "web");
+    assert_eq!(group.json(Some(WEB_LIEUTENANT), OPEN)["workspace"], "web");
 
-    let secondary = room.json(Some(ADVISOR), &with_workspace("docs", &[]));
+    let secondary = group.json(Some(ADVISOR), &with_workspace("docs", &[]));
     assert_eq!(secondary["workspace"], "docs");
-    let only = room.json(Some(ADVISOR), &with_workspace("site", &[]));
+    let only = group.json(Some(ADVISOR), &with_workspace("site", &[]));
     assert_eq!(only["workspace"], "site");
     let secondary_id = secondary["id"].as_str().unwrap();
     let only_id = only["id"].as_str().unwrap();
 
-    // Settling mails the captain assigned the workspace, whichever field assigns it.
-    room.grant("add", CHIEF, "docs");
-    room.json(Some(CHIEF), &["settle", secondary_id, "--option", "a"]);
-    room.assert_mail(CAPTAIN, CHIEF, secondary_id);
-    room.grant("add", CHIEF, "site");
-    room.json(Some(CHIEF), &["settle", only_id, "--option", "a"]);
-    room.assert_mail(WEB_CAPTAIN, CHIEF, only_id);
+    // Settling mails the lieutenant assigned the workspace, whichever field assigns it.
+    group.grant("add", COLONEL, "docs");
+    group.json(Some(COLONEL), &["settle", secondary_id, "--option", "a"]);
+    group.assert_mail(LIEUTENANT, COLONEL, secondary_id);
+    group.grant("add", COLONEL, "site");
+    group.json(Some(COLONEL), &["settle", only_id, "--option", "a"]);
+    group.assert_mail(WEB_LIEUTENANT, COLONEL, only_id);
     assert!(
-        room.inbox(CAPTAIN)
+        group
+            .inbox(LIEUTENANT)
             .iter()
             .all(|message| !message["body"].as_str().unwrap().contains(only_id))
     );
@@ -1605,179 +1548,79 @@ fn open_and_settle_resolve_every_assigned_workspace_of_a_multi_workspace_seat() 
 
 #[test]
 fn open_refuses_an_unknown_workspace_and_changes_nothing() {
-    let room = Room::new(&[CHIEF, CAPTAIN, ADVISOR]);
-    room.apply(&two_workspace_roster());
-    let before = room.inbox(CHIEF).len();
+    let group = Group::new(&[COLONEL, LIEUTENANT, ADVISOR]);
+    group.apply(&two_workspace_roster());
+    let before = group.inbox(COLONEL).len();
     for workspace in ["missing", "App", ""] {
-        let error = room.refuse(
+        let error = group.refuse(
             Some(ADVISOR),
             &with_workspace(workspace, &[]),
             "unknown_workspace",
         );
         assert!(error["error"].as_str().unwrap().contains("`app`"));
     }
-    room.refuse(
+    group.refuse(
         Some(ADVISOR),
         &with_workspace("missing", &["--settle", "a"]),
         "unknown_workspace",
     );
-    assert_eq!(room.json(None, &["list"]), json!([]));
-    assert_eq!(room.inbox(CHIEF).len(), before);
-}
-
-#[test]
-fn chief_passes_to_its_reports_to_parent_when_set() {
-    let room = Room::new(&[CHIEF, CAPTAIN, UPPER_CHIEF]);
-    room.apply(&roster(&[
-        seat(CHIEF, "chief", Some(UPPER_CHIEF)),
-        seat(CAPTAIN, "captain", Some(CHIEF)),
-        seat(UPPER_CHIEF, "chief", None),
-    ]));
-
-    let opened = room.json(Some(CAPTAIN), OPEN);
-    let id = opened["id"].as_str().unwrap();
-    assert_eq!(opened["holder"], CHIEF);
-
-    let passed = room.json(Some(CHIEF), &["pass", id]);
-    assert_eq!(passed["holder"], UPPER_CHIEF);
-    room.assert_mail(UPPER_CHIEF, CHIEF, id);
-    assert_eq!(
-        room.json(None, &["list", "--waiting", "admiral"]),
-        json!([])
-    );
+    assert_eq!(group.json(None, &["list"]), json!([]));
+    assert_eq!(group.inbox(COLONEL).len(), before);
 }
 
 #[test]
 fn parentless_pass_is_refused_and_retries_once_a_parent_is_set() {
-    let room = Room::new(&[CHIEF, CAPTAIN, WORKER]);
-    room.apply(&roster(&[
-        seat(CHIEF, "chief", None),
-        seat(CAPTAIN, "captain", None),
-        seat(WORKER, "worker", Some(CAPTAIN)),
+    let group = Group::new(&[COLONEL, LIEUTENANT, WORKER]);
+    group.apply(&roster(&[
+        seat(COLONEL, "colonel", None),
+        seat(LIEUTENANT, "lieutenant", None),
+        seat(WORKER, "sergeant", Some(LIEUTENANT)),
     ]));
-    let opened = room.json(Some(WORKER), OPEN);
+    let opened = group.json(Some(WORKER), OPEN);
     let id = opened["id"].as_str().unwrap().to_owned();
-    assert_eq!(opened["holder"], CAPTAIN);
-    let before = room.json(None, &["show", &id]);
+    assert_eq!(opened["holder"], LIEUTENANT);
+    let before = group.json(None, &["show", &id]);
     assert_eq!(before["advice"], json!([]));
-    let mail_before = (room.inbox(CAPTAIN).len(), room.inbox(CHIEF).len());
-    assert_eq!(admiral_mail(&room, "trial", &id).len(), 0);
+    let mail_before = (group.inbox(LIEUTENANT).len(), group.inbox(COLONEL).len());
+    assert_eq!(general_mail(&group, "trial", &id).len(), 0);
 
-    let error = room.refuse(Some(CAPTAIN), &["pass", &id], "request_parent_required");
+    let error = group.refuse(Some(LIEUTENANT), &["pass", &id], "request_parent_required");
     assert!(
         error["error"].as_str().unwrap().contains("reports_to"),
         "{error}"
     );
-    room.refuse(
-        Some(CAPTAIN),
+    group.refuse(
+        Some(LIEUTENANT),
         &["pass", &id, "--recommend", "b", "--note", "context"],
         "request_parent_required",
     );
-    assert_eq!(room.json(None, &["show", &id]), before);
-    assert_eq!(room.json(None, &["list"]), json!([before]));
+    assert_eq!(group.json(None, &["show", &id]), before);
+    assert_eq!(group.json(None, &["list"]), json!([before]));
     assert_eq!(
-        (room.inbox(CAPTAIN).len(), room.inbox(CHIEF).len()),
+        (group.inbox(LIEUTENANT).len(), group.inbox(COLONEL).len()),
         mail_before
     );
-    assert_eq!(admiral_mail(&room, "trial", &id).len(), 0);
+    assert_eq!(general_mail(&group, "trial", &id).len(), 0);
 
-    room.apply(&roster(&[
-        seat(CHIEF, "chief", None),
-        seat(CAPTAIN, "captain", Some(CHIEF)),
-        seat(WORKER, "worker", Some(CAPTAIN)),
+    group.apply(&roster(&[
+        seat(COLONEL, "colonel", None),
+        seat(LIEUTENANT, "lieutenant", Some(COLONEL)),
+        seat(WORKER, "sergeant", Some(LIEUTENANT)),
     ]));
-    let passed = room.json(Some(CAPTAIN), &["pass", &id]);
-    assert_eq!(passed["holder"], CHIEF);
-    room.assert_mail(CHIEF, CAPTAIN, &id);
+    let passed = group.json(Some(LIEUTENANT), &["pass", &id]);
+    assert_eq!(passed["holder"], COLONEL);
+    group.assert_mail(COLONEL, LIEUTENANT, &id);
 
-    let escalated = room.json(Some(CHIEF), &["pass", &id]);
-    assert_eq!(escalated["holder"], "admiral");
-    assert_eq!(admiral_mail(&room, "trial", &id).len(), 1);
-    let waiting = room.json(None, &["list", "--waiting", "admiral"]);
+    let escalated = group.json(Some(COLONEL), &["pass", &id]);
+    assert_eq!(escalated["holder"], "general");
+    assert_eq!(general_mail(&group, "trial", &id).len(), 1);
+    let waiting = group.json(None, &["list", "--waiting", "general"]);
     assert_eq!(waiting.as_array().unwrap().len(), 1);
     assert_eq!(waiting[0]["id"], id);
-
-    room.store("trial")
-        .write(|tx| {
-            let mut request = tx.requests().get(&id)?.unwrap();
-            request.state = formation_store::contract::RequestState::Open { holder: None };
-            tx.requests().update(&request)?;
-            Ok(())
-        })
-        .unwrap();
-    let legacy = room.json(None, &["show", &id]);
-    assert_eq!(legacy["holder"], "admiral");
-    let waiting = room.json(None, &["list", "--waiting", "admiral"]);
-    assert!(
-        waiting
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|record| record["id"] == id)
-    );
 }
 
-/// The holder a request command reports, or the code that refused it.
-fn holder_or_refusal(room: &Room, asker: &str, args: &[&str]) -> Result<String, String> {
-    let mut args = args.to_vec();
-    args.push("--json");
-    let out = room.request(Some(asker), &args);
-    if out.status.success() {
-        let opened: Value = serde_json::from_slice(&out.stdout).unwrap();
-        return Ok(opened["holder"].as_str().unwrap().to_owned());
-    }
-    assert_eq!(out.status.code(), Some(1), "{out:?}");
-    let error: Value = serde_json::from_slice(&out.stderr).unwrap();
-    Err(error["code"].as_str().unwrap().to_owned())
-}
-
-/// One routing row: open as the seat, then pass a request the seat holds.
-///
-/// A subordinate that reports to the seat opens the request the seat then
-/// holds, so each row shows both the open and the pass for that seat alone.
-fn routing_row(role: &str, parent: Option<&str>) -> String {
-    const CHIEF_SEAT: &str = "chief";
-    const UPPER_SEAT: &str = "upper-chief";
-    const SUBJECT: &str = "subject";
-    const SEEDER: &str = "seeder";
-    let mut seats = vec![];
-    let (subject, seeder) = if role == "chief" {
-        seats.push(seat(SUBJECT, "chief", parent));
-        if parent.is_some() {
-            seats.push(seat(UPPER_SEAT, "chief", None));
-        }
-        (SUBJECT, seat(SEEDER, "captain", Some(SUBJECT)))
-    } else {
-        seats.push(seat(CHIEF_SEAT, "chief", None));
-        seats.push(seat(SUBJECT, role, parent));
-        (SUBJECT, seat(SEEDER, "worker", Some(SUBJECT)))
-    };
-    seats.push(seeder);
-    let names: Vec<&str> = seats
-        .iter()
-        .map(|seat| seat["name"].as_str().unwrap())
-        .collect();
-    let room = Room::new(&names);
-    room.apply(&roster(&seats));
-    let opened = holder_or_refusal(&room, subject, OPEN);
-    let seeded = room.json(Some(SEEDER), OPEN);
-    assert_eq!(seeded["holder"], subject, "{role} parent={parent:?}");
-    let id = seeded["id"].as_str().unwrap();
-    let passed = holder_or_refusal(&room, subject, &["pass", id]);
-    let parent = parent.map_or_else(|| "none".to_owned(), |name| format!("`{name}`"));
-    let label = |outcome: Result<String, String>| match outcome {
-        Ok(holder) => format!("`{holder}`"),
-        Err(code) => format!("refused `{code}`"),
-    };
-    format!(
-        "| {role} | {parent} | {} | {} |\n",
-        label(opened),
-        label(passed)
-    )
-}
-
-fn holder_or_refusal_v2(
-    env: &V2Group,
+fn holder_or_refusal(
+    env: &PlatoonGroup,
     session: Option<&str>,
     group: Option<&str>,
     args: &[&str],
@@ -1795,35 +1638,50 @@ fn holder_or_refusal_v2(
     Err(error["code"].as_str().unwrap().to_owned())
 }
 
-/// One platoon-command (v2) routing row: open as the seat, then pass a request it holds.
-fn routing_row_v2(role: &str, parent: Option<&str>) -> String {
+/// One routing row: open as the seat, then pass a request it holds.
+fn routing_row(role: &str, parent: Option<&str>) -> String {
     use formation_store::contract::{Request, RequestOption, RequestState};
     use time::OffsetDateTime;
 
     const GROUP: &str = "g-route";
     const SUBJECT: &str = "subject";
 
-    let env = V2Group::new();
+    let env = PlatoonGroup::new();
     let mut seats = Vec::new();
     if role == "colonel" {
-        seats.push(V2Group::seat(SUBJECT, "colonel", None, parent));
-        seats.push(V2Group::seat("captain", "captain", None, Some(SUBJECT)));
-        seats.push(V2Group::seat(
+        seats.push(PlatoonGroup::seat(SUBJECT, "colonel", None, parent));
+        seats.push(PlatoonGroup::seat(
+            "captain",
+            "captain",
+            None,
+            Some(SUBJECT),
+        ));
+        seats.push(PlatoonGroup::seat(
             "lieutenant",
             "lieutenant",
             Some("app"),
             Some("captain"),
         ));
     } else {
-        seats.push(V2Group::seat("colonel", "colonel", None, Some("general")));
-        seats.push(V2Group::seat("captain", "captain", None, Some("colonel")));
-        seats.push(V2Group::seat(
+        seats.push(PlatoonGroup::seat(
+            "colonel",
+            "colonel",
+            None,
+            Some("general"),
+        ));
+        seats.push(PlatoonGroup::seat(
+            "captain",
+            "captain",
+            None,
+            Some("colonel"),
+        ));
+        seats.push(PlatoonGroup::seat(
             "lieutenant",
             "lieutenant",
             Some("app"),
             Some("captain"),
         ));
-        seats.push(V2Group::seat(
+        seats.push(PlatoonGroup::seat(
             "sergeant",
             "sergeant",
             Some("app"),
@@ -1831,7 +1689,7 @@ fn routing_row_v2(role: &str, parent: Option<&str>) -> String {
         ));
         if role != "private" {
             let ws = matches!(role, "lieutenant" | "sergeant").then_some("app");
-            seats.push(V2Group::seat(SUBJECT, role, ws, parent));
+            seats.push(PlatoonGroup::seat(SUBJECT, role, ws, parent));
         }
     }
 
@@ -1848,13 +1706,13 @@ fn routing_row_v2(role: &str, parent: Option<&str>) -> String {
     let (opened, passed) = if role == "private" {
         let mut open_args = vec!["--as", "private"];
         open_args.extend_from_slice(OPEN);
-        let opened = holder_or_refusal_v2(&env, None, Some(GROUP), &open_args);
+        let opened = holder_or_refusal(&env, None, Some(GROUP), &open_args);
         let passed =
-            holder_or_refusal_v2(&env, None, Some(GROUP), &["--as", "private", "pass", "r-1"]);
+            holder_or_refusal(&env, None, Some(GROUP), &["--as", "private", "pass", "r-1"]);
         (opened, passed)
     } else {
         let sess = format!("sess-{SUBJECT}");
-        let opened = holder_or_refusal_v2(&env, Some(&sess), Some(GROUP), OPEN);
+        let opened = holder_or_refusal(&env, Some(&sess), Some(GROUP), OPEN);
 
         // Seed an open request held by `subject` (with `subject` as asker so `pass` exercises
         // the seat's own pass routing even for ranks without subordinate askers).
@@ -1892,7 +1750,7 @@ fn routing_row_v2(role: &str, parent: Option<&str>) -> String {
                 })
             })
             .unwrap();
-        let passed = holder_or_refusal_v2(
+        let passed = holder_or_refusal(
             &env,
             Some(&sess),
             Some(GROUP),
@@ -1907,7 +1765,7 @@ fn routing_row_v2(role: &str, parent: Option<&str>) -> String {
         Err(code) => format!("refused `{code}`"),
     };
     format!(
-        "| {role} (v2) | {parent} | {} | {} |\n",
+        "| {role} | {parent} | {} | {} |\n",
         label(opened),
         label(passed)
     )
@@ -1924,28 +1782,6 @@ fn request_routing_golden() {
          | --- | --- | --- | --- |\n",
     );
     for (role, parent) in [
-        ("chief", None),
-        ("chief", Some("upper-chief")),
-        ("captain", None),
-        ("captain", Some("chief")),
-        ("advisor", None),
-        ("advisor", Some("chief")),
-        ("aide", None),
-        ("aide", Some("chief")),
-        ("lieutenant", None),
-        ("lieutenant", Some("chief")),
-        ("worker", None),
-        ("worker", Some("chief")),
-        ("sergeant", None),
-        ("sergeant", Some("chief")),
-        ("sentry", None),
-        ("sentry", Some("chief")),
-        ("specialist", None),
-        ("specialist", Some("chief")),
-    ] {
-        table.push_str(&routing_row(role, parent));
-    }
-    for (role, parent) in [
         ("colonel", None),
         ("colonel", Some("general")),
         ("major", None),
@@ -1960,20 +1796,20 @@ fn request_routing_golden() {
         ("sergeant", Some("colonel")),
         ("private", Some("sergeant")),
     ] {
-        table.push_str(&routing_row_v2(role, parent));
+        table.push_str(&routing_row(role, parent));
     }
     Goldens::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/goldens"))
         .check("output/request-routing.txt", &table)
         .unwrap();
 }
 
-fn piped_request(room: &Room, seat: Option<&str>, format: Option<&str>, args: &[&str]) -> Output {
-    let mut cmd = room.command();
+fn piped_request(group: &Group, seat: Option<&str>, format: Option<&str>, args: &[&str]) -> Output {
+    let mut cmd = group.command();
     cmd.arg("request");
     if let Some(seat) = seat {
-        cmd.env("CLAUDE_CODE_SESSION_ID", format!("session-{seat}"));
+        cmd.env("CLAUDE_CODE_SESSION_ID", Group::session("trial", seat));
     } else {
-        cmd.args(["--room", "trial"]);
+        cmd.args(["--group", "trial"]);
     }
     cmd.args(args);
     if let Some(format) = format {
@@ -1983,17 +1819,17 @@ fn piped_request(room: &Room, seat: Option<&str>, format: Option<&str>, args: &[
 }
 
 fn terminal_request(
-    room: &Room,
+    group: &Group,
     seat: Option<&str>,
     format: Option<&str>,
     args: &[&str],
 ) -> support::OnTerminal {
-    let mut cmd = room.command();
+    let mut cmd = group.command();
     cmd.arg("request");
     if let Some(seat) = seat {
-        cmd.env("CLAUDE_CODE_SESSION_ID", format!("session-{seat}"));
+        cmd.env("CLAUDE_CODE_SESSION_ID", Group::session("trial", seat));
     } else {
-        cmd.args(["--room", "trial"]);
+        cmd.args(["--group", "trial"]);
     }
     cmd.args(args);
     if let Some(format) = format {
@@ -2003,8 +1839,8 @@ fn terminal_request(
 }
 
 /// Refuse a terminal call with `code`: exit 1, nothing on stdout, the error as JSON on stderr.
-fn refuse_on_terminal(room: &Room, args: &[&str], code: &str) {
-    let out = terminal_request(room, None, None, args);
+fn refuse_on_terminal(group: &Group, args: &[&str], code: &str) {
+    let out = terminal_request(group, None, None, args);
     assert_eq!(out.status.code(), Some(1), "{}", out.stderr);
     assert!(out.stdout.is_empty(), "{}", out.stdout);
     let error: Value = serde_json::from_str(&out.stderr).unwrap();
@@ -2013,13 +1849,13 @@ fn refuse_on_terminal(room: &Room, args: &[&str], code: &str) {
 
 #[test]
 fn piped_format_json_selects_the_json_document_and_refusal() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
-    let opened = room.json(Some(CAPTAIN), OPEN);
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
+    let opened = group.json(Some(LIEUTENANT), OPEN);
     let id = opened["id"].as_str().unwrap().to_owned();
-    let expected = room.json(None, &["list"]);
+    let expected = group.json(None, &["list"]);
 
-    let out = piped_request(&room, None, Some("json"), &["list"]);
+    let out = piped_request(&group, None, Some("json"), &["list"]);
     assert!(out.status.success(), "{out:?}");
     assert!(out.stderr.is_empty(), "{out:?}");
     let listed: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -2027,8 +1863,8 @@ fn piped_format_json_selects_the_json_document_and_refusal() {
     assert_eq!(listed[0]["id"], id);
 
     let out = piped_request(
-        &room,
-        Some(CAPTAIN),
+        &group,
+        Some(LIEUTENANT),
         Some("json"),
         &["settle", &id, "--option", "a"],
     );
@@ -2041,22 +1877,22 @@ fn piped_format_json_selects_the_json_document_and_refusal() {
 
 #[test]
 fn explicit_json_overrides_a_human_preference() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
-    room.json(Some(CAPTAIN), OPEN);
-    let expected = room.json(None, &["list"]);
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
+    group.json(Some(LIEUTENANT), OPEN);
+    let expected = group.json(None, &["list"]);
 
-    let out = piped_request(&room, None, Some("human"), &["list", "--json"]);
+    let out = piped_request(&group, None, Some("human"), &["list", "--json"]);
     assert!(out.status.success(), "{out:?}");
     let listed: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(listed, expected);
 
-    let terminal = terminal_request(&room, None, Some("human"), &["list", "--json"]);
+    let terminal = terminal_request(&group, None, Some("human"), &["list", "--json"]);
     assert!(terminal.status.success(), "{}", terminal.stderr);
     let listed: Value = serde_json::from_str(&terminal.stdout).unwrap();
     assert_eq!(listed, expected);
 
-    let human = piped_request(&room, None, Some("human"), &["list"]);
+    let human = piped_request(&group, None, Some("human"), &["list"]);
     assert!(human.status.success(), "{human:?}");
     assert!(serde_json::from_slice::<Value>(&human.stdout).is_err());
     assert!(String::from_utf8(human.stdout).unwrap().contains('\t'));
@@ -2064,13 +1900,13 @@ fn explicit_json_overrides_a_human_preference() {
 
 #[test]
 fn automatic_list_stays_a_table_on_a_terminal_and_rows_in_a_pipe() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
-    let opened = room.json(Some(CAPTAIN), OPEN);
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
+    let opened = group.json(Some(LIEUTENANT), OPEN);
     let id = opened["id"].as_str().unwrap().to_owned();
 
     for format in [None, Some("auto"), Some("pretty"), Some("")] {
-        let out = piped_request(&room, None, format, &["list"]);
+        let out = piped_request(&group, None, format, &["list"]);
         assert!(out.status.success(), "{format:?} {out:?}");
         assert!(out.stderr.is_empty(), "{format:?} {out:?}");
         let text = String::from_utf8(out.stdout).unwrap();
@@ -2079,7 +1915,7 @@ fn automatic_list_stays_a_table_on_a_terminal_and_rows_in_a_pipe() {
         assert_eq!(row.split('\t').count(), 11, "{format:?} {row}");
         assert!(row.contains(&id), "{format:?} {row}");
 
-        let terminal = terminal_request(&room, None, format, &["list"]);
+        let terminal = terminal_request(&group, None, format, &["list"]);
         assert!(terminal.status.success(), "{format:?} {}", terminal.stderr);
         assert!(terminal.stdout.contains("ID"), "{format:?}");
         assert!(terminal.stdout.contains(&id), "{format:?}");
@@ -2087,235 +1923,45 @@ fn automatic_list_stays_a_table_on_a_terminal_and_rows_in_a_pipe() {
     }
 }
 
-fn two_chief_roster() -> Value {
-    json!({
-        "version": 2,
-        "seats": [
-            {"name": CHIEF, "role": "chief", "host": "claude-desktop"},
-            {"name": UPPER_CHIEF, "role": "chief", "host": "claude-desktop"},
-            {"name": CAPTAIN, "role": "captain", "host": "claude-desktop",
-             "workspace": "app", "reports_to": CHIEF},
-            {"name": WEB_CAPTAIN, "role": "captain", "host": "claude-desktop",
-             "workspace": "web", "reports_to": UPPER_CHIEF}
-        ],
-        "routes": []
-    })
-}
-
-fn ids(listed: &Value) -> Vec<&str> {
-    listed
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|request| request["id"].as_str().unwrap())
-        .collect()
-}
-
-#[test]
-fn list_shows_each_askers_chief_filters_by_it_and_puts_blocking_first() {
-    let room = Room::new(&[CHIEF, UPPER_CHIEF, CAPTAIN, WEB_CAPTAIN]);
-    room.apply(&two_chief_roster());
-    let calm: Vec<&str> = OPEN
-        .iter()
-        .copied()
-        .filter(|arg| *arg != "--blocking")
-        .collect();
-    let calm_app = room.json(Some(CAPTAIN), &calm)["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let calm_web = room.json(Some(WEB_CAPTAIN), &calm)["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let blocking_app = room.json(Some(CAPTAIN), OPEN)["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    // A chief is its own division's chief.
-    let blocking_chief = room.json(Some(UPPER_CHIEF), OPEN)["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-
-    let listed = room.json(None, &["list"]);
-    let blocking: Vec<bool> = listed
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|request| request["blocking"].as_bool().unwrap())
-        .collect();
-    assert_eq!(blocking, [true, true, false, false], "{listed}");
-    let chief_of = |id: &str| {
-        let row = listed
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["id"] == id);
-        row.unwrap()["chief"].as_str().unwrap().to_owned()
-    };
-    assert_eq!(chief_of(&calm_app), CHIEF);
-    assert_eq!(chief_of(&blocking_app), CHIEF);
-    assert_eq!(chief_of(&calm_web), UPPER_CHIEF);
-    assert_eq!(chief_of(&blocking_chief), UPPER_CHIEF);
-
-    // Rows from a pipe carry the chief after the holder.
-    let rows = success(room.request(None, &["list"]));
-    for line in rows.lines() {
-        let cells: Vec<&str> = line.split('\t').collect();
-        assert_eq!(cells.len(), 12, "{line}");
-        let expected = if cells[0] == calm_app || cells[0] == blocking_app {
-            CHIEF
-        } else {
-            UPPER_CHIEF
-        };
-        assert_eq!(cells[3], expected, "{line}");
-    }
-
-    // `--chief` keeps one division, blocking first, and combines with the other filters.
-    let mine = room.json(None, &["list", "--chief", CHIEF]);
-    assert_eq!(ids(&mine), [blocking_app.as_str(), calm_app.as_str()]);
-    let theirs = room.json(None, &["list", "--chief", UPPER_CHIEF]);
-    assert_eq!(ids(&theirs), [blocking_chief.as_str(), calm_web.as_str()]);
-    assert_eq!(room.json(None, &["list", "--chief", CAPTAIN]), json!([]));
-    let waiting = room.json(
-        None,
-        &["list", "--chief", UPPER_CHIEF, "--waiting", "admiral"],
-    );
-    assert_eq!(ids(&waiting), [blocking_chief.as_str()]);
-    let waiting = room.json(None, &["list", "--chief", CHIEF, "--waiting", "admiral"]);
-    assert_eq!(waiting, json!([]));
-    let since = room.json(
-        None,
-        &["list", "--chief", CHIEF, "--since", "2999-01-01T00:00:00Z"],
-    );
-    assert_eq!(since, json!([]));
-    let since = room.json(
-        None,
-        &["list", "--chief", CHIEF, "--since", "2000-01-01T00:00:00Z"],
-    );
-    assert_eq!(ids(&since).len(), 2);
-    room.json(
-        Some(UPPER_CHIEF),
-        &[
-            "settle",
-            &calm_web,
-            "--option",
-            "a",
-            "--admiral",
-            "--source",
-            "operator chat",
-        ],
-    );
-    let settled = room.json(
-        None,
-        &["list", "--chief", UPPER_CHIEF, "--settled-by", "admiral"],
-    );
-    assert_eq!(ids(&settled), [calm_web.as_str()]);
-    let none = room.json(None, &["list", "--chief", CHIEF, "--settled-by", "admiral"]);
-    assert_eq!(none, json!([]));
-
-    // An asker the roster no longer places under any chief has none, shown as `-`.
-    let mut thinner = two_chief_roster();
-    thinner["seats"].as_array_mut().unwrap().pop();
-    room.apply(&thinner);
-    let orphaned = room.json(None, &["list", "--chief", UPPER_CHIEF]);
-    assert_eq!(ids(&orphaned), [blocking_chief.as_str()]);
-    let rows = success(room.request(None, &["list"]));
-    let row = rows
-        .lines()
-        .find(|line| line.starts_with(&calm_web))
-        .unwrap();
-    assert_eq!(row.split('\t').nth(3), Some("-"), "{row}");
-
-    // The table names the column on a terminal.
-    let terminal = terminal_request(&room, None, Some("human"), &["list"]);
-    assert!(terminal.status.success(), "{}", terminal.stderr);
-    let header = terminal.stdout.lines().next().unwrap();
-    assert!(
-        header.contains("HOLDER") && header.contains("CHIEF"),
-        "{header}"
-    );
-    assert!(header.find("HOLDER") < header.find("CHIEF"), "{header}");
-}
-
-#[test]
-fn list_with_one_chief_has_no_chief_column_and_still_filters() {
-    let room = Room::new(&[CHIEF, CAPTAIN, ADVISOR]);
-    room.apply_roster();
-    let app = room.json(Some(CAPTAIN), OPEN)["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let advisor = room.json(Some(ADVISOR), OPEN)["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-
-    let listed = room.json(None, &["list"]);
-    assert!(
-        listed
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|row| row.get("chief").is_none())
-    );
-    let terminal = terminal_request(&room, None, Some("human"), &["list"]);
-    assert!(terminal.status.success(), "{}", terminal.stderr);
-    assert!(!terminal.stdout.contains("CHIEF"), "{}", terminal.stdout);
-
-    // The room's only chief commands every seat.
-    let mine = room.json(None, &["list", "--chief", CHIEF]);
-    let mut got = ids(&mine);
-    got.sort_unstable();
-    let mut want = [app.as_str(), advisor.as_str()];
-    want.sort_unstable();
-    assert_eq!(got, want);
-    assert_eq!(
-        room.json(None, &["list", "--chief", UPPER_CHIEF]),
-        json!([])
-    );
-}
-
 #[test]
 fn open_records_bound_workspaces_defaults_to_askers_and_refuses_unknown() {
-    let room = Room::new(&[CHIEF, CAPTAIN, WEB_CAPTAIN, ADVISOR]);
-    room.apply(&two_workspace_roster());
+    let group = Group::new(&[COLONEL, LIEUTENANT, WEB_LIEUTENANT, ADVISOR]);
+    group.apply(&two_workspace_roster());
 
     // Without `--binds`, the request binds its own target workspace and text output omits `binds`.
-    let single = room.json(Some(CAPTAIN), OPEN);
+    let single = group.json(Some(LIEUTENANT), OPEN);
     let single_id = single["id"].as_str().unwrap();
     assert_eq!(single["workspace"], "app");
     assert_eq!(single["binds"], json!(["app"]));
-    let single_text = success(room.request(None, &["show", single_id]));
+    let single_text = success(group.request(None, &["show", single_id]));
     assert!(!single_text.contains("binds     "), "{single_text}");
     assert_eq!(
-        room.json(None, &["show", single_id])["binds"],
+        group.json(None, &["show", single_id])["binds"],
         json!(["app"])
     );
 
     // Without `--binds` and with `--workspace`, the request binds that target workspace.
-    let targeted = room.json(Some(ADVISOR), &with_workspace("web", &[]));
+    let targeted = group.json(Some(ADVISOR), &with_workspace("web", &[]));
     let targeted_id = targeted["id"].as_str().unwrap();
     assert_eq!(targeted["workspace"], "web");
     assert_eq!(targeted["binds"], json!(["web"]));
-    let targeted_text = success(room.request(None, &["show", targeted_id]));
+    let targeted_text = success(group.request(None, &["show", targeted_id]));
     assert!(!targeted_text.contains("binds     "), "{targeted_text}");
 
     // Repeatable `--binds` stores each workspace once in order; text and JSON both print them.
     let mut multi_args = OPEN.to_vec();
     multi_args.extend(["--binds", "app", "--binds", "web", "--binds", "app"]);
-    let multi = room.json(Some(CAPTAIN), &multi_args);
+    let multi = group.json(Some(LIEUTENANT), &multi_args);
     let multi_id = multi["id"].as_str().unwrap();
     assert_eq!(multi["workspace"], "app");
     assert_eq!(multi["binds"], json!(["app", "web"]));
-    let multi_text = success(room.request(None, &["show", multi_id]));
+    let multi_text = success(group.request(None, &["show", multi_id]));
     assert!(multi_text.contains("binds     app, web\n"), "{multi_text}");
     assert_eq!(
-        room.json(None, &["show", multi_id])["binds"],
+        group.json(None, &["show", multi_id])["binds"],
         json!(["app", "web"])
     );
-    let listed = room.json(None, &["list"]);
+    let listed = group.json(None, &["list"]);
     let listed_multi = listed
         .as_array()
         .unwrap()
@@ -2327,38 +1973,36 @@ fn open_records_bound_workspaces_defaults_to_askers_and_refuses_unknown() {
     // A single bound workspace different from the request's own workspace still shows in text.
     let mut other_args = OPEN.to_vec();
     other_args.extend(["--binds", "web"]);
-    let other = room.json(Some(CAPTAIN), &other_args);
+    let other = group.json(Some(LIEUTENANT), &other_args);
     let other_id = other["id"].as_str().unwrap();
     assert_eq!(other["workspace"], "app");
     assert_eq!(other["binds"], json!(["web"]));
-    let other_text = success(room.request(None, &["show", other_id]));
+    let other_text = success(group.request(None, &["show", other_id]));
     assert!(other_text.contains("binds     web\n"), "{other_text}");
 
-    // Unknown bound workspace is refused without storing a request or mailing the chief.
-    let before_count = room.json(None, &["list"]).as_array().unwrap().len();
-    let before_mail = room.inbox(CHIEF).len();
+    // Unknown bound workspace is refused without storing a request or mailing the colonel.
+    let before_count = group.json(None, &["list"]).as_array().unwrap().len();
+    let before_mail = group.inbox(COLONEL).len();
     let mut bad_args = OPEN.to_vec();
     bad_args.extend(["--binds", "app", "--binds", "missing"]);
-    let error = room.refuse(Some(CAPTAIN), &bad_args, "unknown_workspace");
+    let error = group.refuse(Some(LIEUTENANT), &bad_args, "unknown_workspace");
     assert!(
         error["error"].as_str().unwrap().contains("`app`"),
         "{error}"
     );
     assert_eq!(
-        room.json(None, &["list"]).as_array().unwrap().len(),
+        group.json(None, &["list"]).as_array().unwrap().len(),
         before_count
     );
-    assert_eq!(room.inbox(CHIEF).len(), before_mail);
+    assert_eq!(group.inbox(COLONEL).len(), before_mail);
 
-    // `request carry` preserves `binds` into the next room.
-    room.join_in(CHIEF, "next");
-    let mut apply_next = room.command();
-    apply_next.args(["roster", "apply", "--room", "next"]);
-    success(run_with_input(&mut apply_next, &two_workspace_roster()));
-    let carried = parse(room.request_in(
+    // `request carry` preserves `binds` into the next group.
+    group.join_in(COLONEL, "next");
+    group.apply_in("next", &two_workspace_roster());
+    let carried = parse(group.request_in(
         "next",
         None,
-        &["carry", "--from", "trial", "--as", CHIEF, "--json"],
+        &["carry", "--from", "trial", "--as", COLONEL, "--json"],
     ));
     let carried_multi = carried
         .as_array()
@@ -2370,87 +2014,87 @@ fn open_records_bound_workspaces_defaults_to_askers_and_refuses_unknown() {
 }
 
 #[test]
-fn room_wide_bindings_require_the_admiral_even_with_a_room_grant() {
-    let room = Room::new(&[CHIEF, CAPTAIN, WEB_CAPTAIN, ADVISOR]);
-    room.apply(&two_workspace_roster());
-    room.grant("add", CHIEF, "all");
-    room.grant("withhold", CHIEF, "web");
+fn group_wide_bindings_require_the_general_even_with_a_group_grant() {
+    let group = Group::new(&[COLONEL, LIEUTENANT, WEB_LIEUTENANT, ADVISOR]);
+    group.apply(&two_workspace_roster());
+    group.grant("add", COLONEL, "all");
+    group.grant("withhold", COLONEL, "web");
 
     let mut args = OPEN.to_vec();
     args.extend(["--binds", "app", "--binds", "all"]);
-    let opened = room.json(Some(CAPTAIN), &args);
+    let opened = group.json(Some(LIEUTENANT), &args);
     let id = opened["id"].as_str().unwrap();
-    let before = room.json(None, &["show", id]);
-    room.refuse(
-        Some(CHIEF),
+    let before = group.json(None, &["show", id]);
+    group.refuse(
+        Some(COLONEL),
         &["settle", id, "--option", "a"],
         "room_wide_binding",
     );
-    assert_eq!(room.json(None, &["show", id]), before);
+    assert_eq!(group.json(None, &["show", id]), before);
 
     let mut self_settle = args.clone();
     self_settle.extend(["--settle", "a"]);
-    room.refuse(Some(CAPTAIN), &self_settle, "room_wide_binding");
+    group.refuse(Some(LIEUTENANT), &self_settle, "room_wide_binding");
 
-    // A record predating binding lists falls back to its room-wide target.
-    let legacy = room.json(Some(ADVISOR), OPEN);
+    // A record predating binding lists falls back to its group-wide target.
+    let legacy = group.json(Some(ADVISOR), OPEN);
     let legacy_id = legacy["id"].as_str().unwrap();
     // The store never writes `binds` on update, so the pre-binding row is
     // written directly and read back raw.
-    let mut python = room.0.command("python3");
+    let mut python = group.0.command("python3");
     python
         .args([
             "-c",
             "import sqlite3 as s,sys,json; c=s.connect(sys.argv[1]); \
-             c.execute(\"UPDATE room_request SET binds='[]' WHERE id=?\",(sys.argv[2],)); \
+             c.execute(\"UPDATE group_request SET binds='[]' WHERE id=?\",(sys.argv[2],)); \
              c.commit(); print(json.dumps(c.execute(\
-             'SELECT workspace, binds FROM room_request WHERE id=?',(sys.argv[2],)).fetchone()))",
+             'SELECT workspace, binds FROM group_request WHERE id=?',(sys.argv[2],)).fetchone()))",
         ])
-        .arg(room.0.path().join("rooms/trial/inbox.sqlite3"))
+        .arg(group.home().join("formation.sqlite3"))
         .arg(legacy_id);
     let out = support::SpawnedChild::spawn(&mut python).wait_within(Duration::from_secs(30));
     assert!(out.status.success(), "{out:?}");
     let raw: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(raw, json!(["all", "[]"]));
-    room.refuse(
-        Some(CHIEF),
+    group.refuse(
+        Some(COLONEL),
         &["settle", legacy_id, "--option", "a"],
         "room_wide_binding",
     );
-    let settled = room.json(
-        Some(CHIEF),
+    let settled = group.json(
+        Some(COLONEL),
         &[
             "settle",
             legacy_id,
             "--option",
             "a",
-            "--admiral",
+            "--general",
             "--source",
             "chat",
         ],
     );
-    assert_eq!(settled["settlement"]["seat"], "admiral");
-    let settled = room.json(
-        Some(CHIEF),
+    assert_eq!(settled["settlement"]["seat"], "general");
+    let settled = group.json(
+        Some(COLONEL),
         &[
             "settle",
             id,
             "--option",
             "a",
-            "--admiral",
+            "--general",
             "--source",
             "chat",
         ],
     );
-    assert_eq!(settled["settlement"]["seat"], "admiral");
+    assert_eq!(settled["settlement"]["seat"], "general");
 }
 
 #[test]
 fn settle_requires_covering_grant_in_every_bound_workspace() {
-    let room = Room::new(&[CHIEF, CAPTAIN, WEB_CAPTAIN, ADVISOR]);
-    room.apply(&two_workspace_roster());
+    let group = Group::new(&[COLONEL, LIEUTENANT, WEB_LIEUTENANT, ADVISOR]);
+    group.apply(&two_workspace_roster());
 
-    // Captain's catalog default for `land` covers `app` only, not `web`.
+    // Lieutenant's catalog default for `land` covers `app` only, not `web`.
     let open_land = [
         "open",
         "--class",
@@ -2472,22 +2116,22 @@ fn settle_requires_covering_grant_in_every_bound_workspace() {
         "--settle",
         "a",
     ];
-    let error = room.refuse(Some(CAPTAIN), &open_land, "not_authorized");
+    let error = group.refuse(Some(LIEUTENANT), &open_land, "not_authorized");
     assert!(
         error["error"].as_str().unwrap().contains("`web`"),
         "{error}"
     );
-    assert_eq!(room.json(None, &["list"]), json!([]));
+    assert_eq!(group.json(None, &["list"]), json!([]));
 
-    // Chief granted `design` in `app` only cannot settle a request binding `app` and `web`.
-    room.grant("add", CHIEF, "app");
+    // Colonel granted `design` in `app` only cannot settle a request binding `app` and `web`.
+    group.grant("add", COLONEL, "app");
     let mut multi_args = OPEN.to_vec();
     multi_args.extend(["--binds", "app", "--binds", "web"]);
-    let opened = room.json(Some(CAPTAIN), &multi_args);
+    let opened = group.json(Some(LIEUTENANT), &multi_args);
     let id = opened["id"].as_str().unwrap();
 
-    let error = room.refuse(
-        Some(CHIEF),
+    let error = group.refuse(
+        Some(COLONEL),
         &["settle", id, "--option", "a"],
         "not_authorized",
     );
@@ -2495,14 +2139,14 @@ fn settle_requires_covering_grant_in_every_bound_workspace() {
         error["error"].as_str().unwrap().contains("`web`"),
         "{error}"
     );
-    assert_eq!(room.json(None, &["show", id])["state"], "open");
+    assert_eq!(group.json(None, &["show", id])["state"], "open");
 
-    // Once covered in `web` too, the chief settles it and both limits are recorded. A limit is
+    // Once covered in `web` too, the colonel settles it and both limits are recorded. A limit is
     // one field: a line break or tab in it cannot start a row of its own.
-    room.grant_with_limit("add", CHIEF, "web", "web limit\nsecond line\tend");
-    let settled = room.json(Some(CHIEF), &["settle", id, "--option", "a"]);
+    group.grant_with_limit("add", COLONEL, "web", "web limit\nsecond line\tend");
+    let settled = group.json(Some(COLONEL), &["settle", id, "--option", "a"]);
     assert_eq!(settled["state"], "settled");
-    assert_eq!(settled["settlement"]["seat"], CHIEF);
+    assert_eq!(settled["settlement"]["seat"], COLONEL);
     assert_eq!(
         settled["settlement"]["limit"],
         "reversible settings; web limit\nsecond line\tend"
@@ -2517,7 +2161,7 @@ fn settle_requires_covering_grant_in_every_bound_workspace() {
     assert_eq!(workspaces[1]["limit"], "web limit\nsecond line\tend");
     assert_eq!(settled["settlement"]["grant_id"], 1);
 
-    let shown = room.text(None, &["show", id]);
+    let shown = group.text(None, &["show", id]);
     assert!(shown.contains("grant app=1, web=2"), "{shown}");
     assert!(
         shown.contains("authority app: grant 1, limit reversible settings"),
@@ -2531,10 +2175,10 @@ fn settle_requires_covering_grant_in_every_bound_workspace() {
 
 #[test]
 fn settlement_keeps_each_workspace_authority_whatever_order_they_were_bound() {
-    let room = Room::new(&[CHIEF, CAPTAIN, WEB_CAPTAIN, ADVISOR]);
-    room.apply(&two_workspace_roster());
-    room.grant_with_limit("add", CHIEF, "app", "app limit");
-    room.grant_with_limit("add", CHIEF, "web", "web limit");
+    let group = Group::new(&[COLONEL, LIEUTENANT, WEB_LIEUTENANT, ADVISOR]);
+    group.apply(&two_workspace_roster());
+    group.grant_with_limit("add", COLONEL, "app", "app limit");
+    group.grant_with_limit("add", COLONEL, "web", "web limit");
 
     let mut settled = Vec::new();
     for (record, binds) in [
@@ -2544,9 +2188,9 @@ fn settlement_keeps_each_workspace_authority_whatever_order_they_were_bound() {
         let mut args = OPEN.to_vec();
         args[4] = record;
         args.extend(["--binds", binds[0], "--binds", binds[1]]);
-        let opened = room.json(Some(CAPTAIN), &args);
+        let opened = group.json(Some(LIEUTENANT), &args);
         let id = opened["id"].as_str().unwrap();
-        let done = room.json(Some(CHIEF), &["settle", id, "--option", "a"]);
+        let done = group.json(Some(COLONEL), &["settle", id, "--option", "a"]);
         settled.push(done["settlement"].clone());
     }
     assert_eq!(settled[0]["workspaces"], settled[1]["workspaces"]);
@@ -2561,94 +2205,9 @@ fn settlement_keeps_each_workspace_authority_whatever_order_they_were_bound() {
     );
 }
 
-#[test]
-fn cross_division_request_refuses_chief_settle_takes_other_chief_advice_and_passes_to_admiral() {
-    let room = Room::new(&[CHIEF, UPPER_CHIEF, CAPTAIN, WEB_CAPTAIN]);
-    room.apply(&two_chief_roster());
-    // Rank grant to `chief` for `all` covers each chief inside its own division only.
-    room.grant("add", "chief", "all");
-
-    // Single-division request is still settled by its own chief.
-    let single = room.json(Some(CAPTAIN), OPEN);
-    let single_id = single["id"].as_str().unwrap();
-    let settled_single = room.json(Some(CHIEF), &["settle", single_id, "--option", "a"]);
-    assert_eq!(settled_single["state"], "settled");
-    assert_eq!(settled_single["settlement"]["seat"], CHIEF);
-
-    // Request binding both divisions is held by the asker's chief (`CHIEF`).
-    let mut multi_args = OPEN.to_vec();
-    multi_args[4] = "multi-ref";
-    multi_args.extend(["--binds", "app", "--binds", "web"]);
-    let opened = room.json(Some(CAPTAIN), &multi_args);
-    let id = opened["id"].as_str().unwrap();
-    assert_eq!(opened["holder"], CHIEF);
-    assert_eq!(opened["binds"], json!(["app", "web"]));
-
-    // Neither chief's reach covers both divisions, so both are refused with `not_authorized`.
-    let chief_err = room.refuse(
-        Some(CHIEF),
-        &["settle", id, "--option", "a"],
-        "not_authorized",
-    );
-    assert!(
-        chief_err["error"].as_str().unwrap().contains("`web`"),
-        "{chief_err}"
-    );
-    let other_err = room.refuse(
-        Some(UPPER_CHIEF),
-        &["settle", id, "--option", "b"],
-        "not_authorized",
-    );
-    assert!(
-        other_err["error"].as_str().unwrap().contains("`app`"),
-        "{other_err}"
-    );
-
-    // The other bound chief advises on it; holder stays `CHIEF` and `CHIEF` is mailed.
-    let advised = room.json(
-        Some(UPPER_CHIEF),
-        &[
-            "advise",
-            id,
-            "--recommend",
-            "b",
-            "--note",
-            "Web needs the shared service",
-        ],
-    );
-    assert_eq!(advised["holder"], CHIEF);
-    assert_eq!(advised["advice"].as_array().unwrap().len(), 1);
-    assert_eq!(advised["advice"][0]["seat"], UPPER_CHIEF);
-    room.assert_mail(CHIEF, UPPER_CHIEF, id);
-
-    // The holding chief passes it to the admiral with its own recommendation.
-    let passed = room.json(
-        Some(CHIEF),
-        &[
-            "pass",
-            id,
-            "--recommend",
-            "a",
-            "--note",
-            "App prefers keeping it local",
-        ],
-    );
-    assert_eq!(passed["holder"], "admiral");
-    assert_eq!(passed["advice"].as_array().unwrap().len(), 2);
-    assert_eq!(passed["advice"][0]["seat"], UPPER_CHIEF);
-    assert_eq!(passed["advice"][1]["seat"], CHIEF);
-
-    // The admiral settles the cross-division request from the terminal.
-    let terminal = terminal_request(&room, None, Some("json"), &["settle", id, "--option", "a"]);
-    assert!(terminal.status.success(), "{}", terminal.stderr);
-    let settled: Value = serde_json::from_str(&terminal.stdout).unwrap();
-    assert_eq!(settled["state"], "settled");
-    assert_eq!(settled["settlement"]["seat"], "admiral");
-    assert_eq!(settled["binds"], json!(["app", "web"]));
-}
-
-fn settlement_envelopes(room: &Room, seat: &str, sender: &str, id: &str) -> Vec<Value> {
-    room.inbox(seat)
+fn settlement_envelopes(group: &Group, seat: &str, sender: &str, id: &str) -> Vec<Value> {
+    group
+        .inbox(seat)
         .into_iter()
         .filter(|message| {
             message["sender"] == sender
@@ -2661,176 +2220,148 @@ fn settlement_envelopes(room: &Room, seat: &str, sender: &str, id: &str) -> Vec<
 }
 
 #[test]
-fn settle_two_workspaces_mails_asker_bound_captains_and_bound_chiefs_once_each() {
-    let room = Room::new(&[CHIEF, UPPER_CHIEF, CAPTAIN, WEB_CAPTAIN, ADVISOR]);
-    let mut divided = two_chief_roster();
-    divided["seats"].as_array_mut().unwrap().push(json!({
-        "name": ADVISOR,
-        "role": "advisor",
-        "host": "claude-desktop",
-        "reports_to": CHIEF
-    }));
-    room.apply(&divided);
+fn settle_two_workspaces_mails_asker_bound_lieutenants_and_colonel_once_each() {
+    let group = Group::new(&[COLONEL, LIEUTENANT, WEB_LIEUTENANT, ADVISOR]);
+    group.apply(&two_workspace_roster());
 
     let mut multi_args = OPEN.to_vec();
     multi_args.extend(["--binds", "app", "--binds", "web"]);
 
-    // Distinct asker (advisor): asker, both bound captains, and both bound division chiefs each
+    // Distinct asker (advisor): asker, both bound lieutenants and the colonel each
     // receive one envelope carrying the request id.
     multi_args[4] = "advisor-ref";
-    let from_advisor = room.json(Some(ADVISOR), &multi_args);
+    let from_advisor = group.json(Some(ADVISOR), &multi_args);
     let advisor_id = from_advisor["id"].as_str().unwrap();
     let terminal = terminal_request(
-        &room,
+        &group,
         None,
         Some("json"),
         &["settle", advisor_id, "--option", "a"],
     );
     assert!(terminal.status.success(), "{}", terminal.stderr);
-    for seat in [ADVISOR, CAPTAIN, WEB_CAPTAIN, CHIEF, UPPER_CHIEF] {
-        let envelopes = settlement_envelopes(&room, seat, "admiral", advisor_id);
+    for seat in [ADVISOR, LIEUTENANT, WEB_LIEUTENANT, COLONEL] {
+        let envelopes = settlement_envelopes(&group, seat, "general", advisor_id);
         assert_eq!(envelopes.len(), 1, "{seat}: {envelopes:?}");
     }
 
-    // Captain who is also the asker gets one envelope, not two; unbound advisor gets none.
-    multi_args[4] = "captain-ref";
-    let from_captain = room.json(Some(CAPTAIN), &multi_args);
-    let captain_id = from_captain["id"].as_str().unwrap();
-    room.json(
-        Some(CHIEF),
+    // Lieutenant who is also the asker gets one envelope, not two; unbound advisor gets none.
+    multi_args[4] = "lieutenant-ref";
+    let from_lieutenant = group.json(Some(LIEUTENANT), &multi_args);
+    let lieutenant_id = from_lieutenant["id"].as_str().unwrap();
+    group.json(
+        Some(COLONEL),
         &[
             "settle",
-            captain_id,
+            lieutenant_id,
             "--option",
             "b",
-            "--admiral",
+            "--general",
             "--source",
-            "chief chat",
+            "colonel chat",
         ],
     );
-    for seat in [CAPTAIN, WEB_CAPTAIN, CHIEF, UPPER_CHIEF] {
-        let envelopes = settlement_envelopes(&room, seat, "admiral", captain_id);
+    for seat in [LIEUTENANT, WEB_LIEUTENANT, COLONEL] {
+        let envelopes = settlement_envelopes(&group, seat, "general", lieutenant_id);
         assert_eq!(envelopes.len(), 1, "{seat}: {envelopes:?}");
     }
-    assert!(settlement_envelopes(&room, ADVISOR, "admiral", captain_id).is_empty());
+    assert!(settlement_envelopes(&group, ADVISOR, "general", lieutenant_id).is_empty());
 
-    // Chief who is also the asker gets one envelope, not two.
-    multi_args[4] = "chief-ref";
-    let from_chief = room.json(Some(CHIEF), &multi_args);
-    let chief_id = from_chief["id"].as_str().unwrap();
+    // Colonel who is also the asker gets one envelope, not two.
+    multi_args[4] = "colonel-ref";
+    let from_colonel = group.json(Some(COLONEL), &multi_args);
+    let colonel_id = from_colonel["id"].as_str().unwrap();
     let terminal = terminal_request(
-        &room,
+        &group,
         None,
         Some("json"),
-        &["settle", chief_id, "--option", "a"],
+        &["settle", colonel_id, "--option", "a"],
     );
     assert!(terminal.status.success(), "{}", terminal.stderr);
-    for seat in [CHIEF, CAPTAIN, WEB_CAPTAIN, UPPER_CHIEF] {
-        let envelopes = settlement_envelopes(&room, seat, "admiral", chief_id);
+    for seat in [COLONEL, LIEUTENANT, WEB_LIEUTENANT] {
+        let envelopes = settlement_envelopes(&group, seat, "general", colonel_id);
         assert_eq!(envelopes.len(), 1, "{seat}: {envelopes:?}");
     }
-    assert!(settlement_envelopes(&room, ADVISOR, "admiral", chief_id).is_empty());
+    assert!(settlement_envelopes(&group, ADVISOR, "general", colonel_id).is_empty());
 }
 
 #[test]
 fn delegated_settle_mails_bound_workspaces_once_per_seat_and_skips_unjoined() {
-    let room = Room::new(&[CHIEF, CAPTAIN, WEB_CAPTAIN, ADVISOR]);
-    room.apply(&two_workspace_roster());
-    room.grant("add", CHIEF, "all");
+    let group = Group::new(&[COLONEL, LIEUTENANT, WEB_LIEUTENANT, ADVISOR]);
+    group.apply(&two_workspace_roster());
+    group.grant("add", COLONEL, "all");
 
-    // Two workspaces in one division: asker/captain, other bound captain, and their shared chief
-    // each get one envelope from the settling chief.
+    // Two workspaces: asker/lieutenant, other bound lieutenant, and their shared colonel
+    // each get one envelope from the settling colonel.
     let mut multi_args = OPEN.to_vec();
     multi_args.extend(["--binds", "app", "--binds", "web"]);
-    let opened = room.json(Some(CAPTAIN), &multi_args);
+    let opened = group.json(Some(LIEUTENANT), &multi_args);
     let id = opened["id"].as_str().unwrap();
-    room.json(Some(CHIEF), &["settle", id, "--option", "a"]);
+    group.json(Some(COLONEL), &["settle", id, "--option", "a"]);
 
-    for seat in [CAPTAIN, WEB_CAPTAIN, CHIEF] {
-        let envelopes = settlement_envelopes(&room, seat, CHIEF, id);
+    for seat in [LIEUTENANT, WEB_LIEUTENANT, COLONEL] {
+        let envelopes = settlement_envelopes(&group, seat, COLONEL, id);
         assert_eq!(envelopes.len(), 1, "{seat}: {envelopes:?}");
     }
-    assert!(settlement_envelopes(&room, ADVISOR, CHIEF, id).is_empty());
+    assert!(settlement_envelopes(&group, ADVISOR, COLONEL, id).is_empty());
 
-    // An admiral settlement binding `all` reaches every captain and chief once each.
+    // A general settlement binding `all` reaches every lieutenant and colonel once each.
     let mut all_args = OPEN.to_vec();
     all_args[4] = "all-ref";
-    let all_opened = room.json(Some(ADVISOR), &all_args);
+    let all_opened = group.json(Some(ADVISOR), &all_args);
     let all_id = all_opened["id"].as_str().unwrap();
-    room.json(
-        Some(CHIEF),
+    group.json(
+        Some(COLONEL),
         &[
             "settle",
             all_id,
             "--option",
             "b",
-            "--admiral",
+            "--general",
             "--source",
             "chat",
         ],
     );
-    for seat in [ADVISOR, CAPTAIN, WEB_CAPTAIN, CHIEF] {
-        let envelopes = settlement_envelopes(&room, seat, "admiral", all_id);
+    for seat in [ADVISOR, LIEUTENANT, WEB_LIEUTENANT, COLONEL] {
+        let envelopes = settlement_envelopes(&group, seat, "general", all_id);
         assert_eq!(envelopes.len(), 1, "{seat}: {envelopes:?}");
     }
 
-    // An unjoined bound captain on the roster does not fail settlement.
-    let partial = Room::new(&[CHIEF, CAPTAIN]);
+    // An unjoined bound lieutenant on the roster does not fail settlement.
+    let partial = Group::new(&[COLONEL, LIEUTENANT]);
     partial.apply(&two_workspace_roster());
-    partial.grant("add", CHIEF, "all");
-    let partial_opened = partial.json(Some(CAPTAIN), &multi_args);
+    partial.grant("add", COLONEL, "all");
+    let partial_opened = partial.json(Some(LIEUTENANT), &multi_args);
     let partial_id = partial_opened["id"].as_str().unwrap();
-    let settled = partial.json(Some(CHIEF), &["settle", partial_id, "--option", "a"]);
+    let settled = partial.json(Some(COLONEL), &["settle", partial_id, "--option", "a"]);
     assert_eq!(settled["state"], "settled");
-    for seat in [CAPTAIN, CHIEF] {
-        let envelopes = settlement_envelopes(&partial, seat, CHIEF, partial_id);
+    for seat in [LIEUTENANT, COLONEL] {
+        let envelopes = settlement_envelopes(&partial, seat, COLONEL, partial_id);
         assert_eq!(envelopes.len(), 1, "{seat}: {envelopes:?}");
     }
 }
 
 #[test]
-fn settle_one_workspace_mails_asker_captain_and_captains_chief() {
-    let room = Room::new(&[CHIEF, UPPER_CHIEF, CAPTAIN, WEB_CAPTAIN, WORKER]);
-    let mut divided = two_chief_roster();
-    // Peer chiefs carry roster workspaces of their own: `CHIEF` sits in the
-    // shared `hq` checkout while `UPPER_CHIEF` was started from the other
-    // division's `app` checkout, yet commands only `web`. Neither workspace
-    // places a chief in its own division.
-    for seat in divided["seats"].as_array_mut().unwrap() {
-        if seat["name"] == CHIEF {
-            seat["workspace"] = json!("hq");
-        } else if seat["name"] == UPPER_CHIEF {
-            seat["workspace"] = json!("app");
-        }
-    }
-    divided["seats"].as_array_mut().unwrap().push(json!({
-        "name": WORKER,
-        "role": "worker",
-        "host": "headless",
-        "workspace": "app",
-        "reports_to": CAPTAIN
+fn settle_one_workspace_mails_asker_lieutenant_and_colonel() {
+    let group = Group::new(&[COLONEL, LIEUTENANT, WEB_LIEUTENANT, WORKER]);
+    let mut roster = two_workspace_roster();
+    roster["seats"].as_array_mut().unwrap().push(json!({
+        "name": WORKER, "role": "sergeant", "workspace": "app", "reports_to": LIEUTENANT
     }));
-    room.apply(&divided);
-    room.grant("add", CHIEF, "app");
+    group.apply(&roster);
+    group.grant("add", COLONEL, "app");
 
-    // Worker opens in `app`; captain passes to chief; chief settles under grant.
-    // Asker (`WORKER`), `app`'s captain (`CAPTAIN`), and that captain's chief (`CHIEF`) each
-    // receive one envelope carrying the request id; the other division receives nothing.
-    let opened = room.json(Some(WORKER), OPEN);
+    // The asker, its workspace's lieutenant and the colonel each get one envelope; the other
+    // workspace's lieutenant gets none.
+    let opened = group.json(Some(WORKER), OPEN);
     let id = opened["id"].as_str().unwrap();
-    room.json(Some(CAPTAIN), &["pass", id]);
-    room.json(Some(CHIEF), &["settle", id, "--option", "a"]);
+    group.json(Some(LIEUTENANT), &["pass", id]);
+    group.json(Some(COLONEL), &["settle", id, "--option", "a"]);
 
-    for seat in [WORKER, CAPTAIN, CHIEF] {
-        let envelopes = settlement_envelopes(&room, seat, CHIEF, id);
+    for seat in [WORKER, LIEUTENANT, COLONEL] {
+        let envelopes = settlement_envelopes(&group, seat, COLONEL, id);
         assert_eq!(envelopes.len(), 1, "{seat}: {envelopes:?}");
     }
-    for seat in [WEB_CAPTAIN, UPPER_CHIEF] {
-        assert!(
-            settlement_envelopes(&room, seat, CHIEF, id).is_empty(),
-            "{seat} should not receive mail for unbound workspace"
-        );
-    }
+    assert!(settlement_envelopes(&group, WEB_LIEUTENANT, COLONEL, id).is_empty());
 }
 
 fn open_on<'a>(record: &'a str, extra: &[&'a str]) -> Vec<&'a str> {
@@ -2840,15 +2371,15 @@ fn open_on<'a>(record: &'a str, extra: &[&'a str]) -> Vec<&'a str> {
     args
 }
 
-fn admiral_settle(room: &Room, id: &str, option: &str) {
-    room.json(
-        Some(CHIEF),
+fn general_settle(group: &Group, id: &str, option: &str) {
+    group.json(
+        Some(COLONEL),
         &[
             "settle",
             id,
             "--option",
             option,
-            "--admiral",
+            "--general",
             "--source",
             "operator chat",
         ],
@@ -2857,39 +2388,39 @@ fn admiral_settle(room: &Room, id: &str, option: &str) {
 
 #[test]
 fn open_on_a_record_with_a_standing_ruling_is_refused_and_prints_it() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
-    let ruled = room.json(Some(CAPTAIN), OPEN);
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
+    let ruled = group.json(Some(LIEUTENANT), OPEN);
     let ruled_id = ruled["id"].as_str().unwrap();
-    admiral_settle(&room, ruled_id, "a");
-    let inbox = room.inbox(CHIEF).len();
-    let before = room.json(None, &["list"]);
+    general_settle(&group, ruled_id, "a");
+    let inbox = group.inbox(COLONEL).len();
+    let before = group.json(None, &["list"]);
 
-    let error = room.refuse(Some(CAPTAIN), OPEN, "ruling_exists");
+    let error = group.refuse(Some(LIEUTENANT), OPEN, "ruling_exists");
     let message = error["error"].as_str().unwrap();
     for shown in [
         ruled_id,
         "Keep it local",
-        "settled by `admiral` with option `a`",
+        "settled by `general` with option `a`",
         &format!("--after {ruled_id}"),
     ] {
         assert!(message.contains(shown), "{shown}: {message}");
     }
     // An open that settles at once does not get past the check either.
-    room.grant("add", CAPTAIN, "app");
-    room.refuse(
-        Some(CAPTAIN),
+    group.grant("add", LIEUTENANT, "app");
+    group.refuse(
+        Some(LIEUTENANT),
         &open_on("task-ref", &["--settle", "a"]),
         "ruling_exists",
     );
-    assert_eq!(room.json(None, &["list"]), before);
-    assert_eq!(room.inbox(CHIEF).len(), inbox);
+    assert_eq!(group.json(None, &["list"]), before);
+    assert_eq!(group.inbox(COLONEL).len(), inbox);
 
     // Only the same record is checked.
-    let other = room.json(Some(CAPTAIN), &open_on("other-ref", &[]));
+    let other = group.json(Some(LIEUTENANT), &open_on("other-ref", &[]));
     assert_eq!(other["state"], "open");
 
-    let events = room.audit("request open");
+    let events = group.audit("request open");
     let refused = &events[events.len() - 3];
     assert_eq!(refused["status"], "failure");
     assert_eq!(refused["error_code"], "ruling_exists");
@@ -2899,22 +2430,22 @@ fn open_on_a_record_with_a_standing_ruling_is_refused_and_prints_it() {
 
 #[test]
 fn after_opens_a_follow_up_only_by_naming_the_newest_standing_ruling() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
     // Two requests on one record are open together, so no ruling stands when each opens.
-    let first = room.json(Some(CAPTAIN), OPEN);
-    let second = room.json(Some(CAPTAIN), OPEN);
+    let first = group.json(Some(LIEUTENANT), OPEN);
+    let second = group.json(Some(LIEUTENANT), OPEN);
     let (first_id, second_id) = (
         first["id"].as_str().unwrap(),
         second["id"].as_str().unwrap(),
     );
     // The later settlement is the newest, whatever the order they opened in.
-    admiral_settle(&room, second_id, "b");
-    admiral_settle(&room, first_id, "a");
+    general_settle(&group, second_id, "b");
+    general_settle(&group, first_id, "a");
 
     for wrong in [second_id, "req-trial-missing"] {
-        let error = room.refuse(
-            Some(CAPTAIN),
+        let error = group.refuse(
+            Some(LIEUTENANT),
             &open_on("task-ref", &["--after", wrong]),
             "ruling_exists",
         );
@@ -2924,17 +2455,20 @@ fn after_opens_a_follow_up_only_by_naming_the_newest_standing_ruling() {
             "{message}"
         );
     }
-    let count = room.json(None, &["list"]).as_array().unwrap().len();
+    let count = group.json(None, &["list"]).as_array().unwrap().len();
     assert_eq!(count, 2);
 
-    let follow_up = room.json(Some(CAPTAIN), &open_on("task-ref", &["--after", first_id]));
+    let follow_up = group.json(
+        Some(LIEUTENANT),
+        &open_on("task-ref", &["--after", first_id]),
+    );
     assert_eq!(follow_up["state"], "open");
-    assert_eq!(follow_up["holder"], CHIEF);
+    assert_eq!(follow_up["holder"], COLONEL);
     assert_eq!(follow_up["record"], "task-ref");
     assert!(follow_up.get("after").is_none(), "{follow_up}");
-    room.assert_mail(CHIEF, CAPTAIN, follow_up["id"].as_str().unwrap());
+    group.assert_mail(COLONEL, LIEUTENANT, follow_up["id"].as_str().unwrap());
 
-    let events = room.audit("request open");
+    let events = group.audit("request open");
     let succeeded = events.last().unwrap();
     assert_eq!(succeeded["status"], "success");
     assert_eq!(succeeded["inputs"]["after"], json!({"request": first_id}));
@@ -2946,15 +2480,15 @@ fn after_opens_a_follow_up_only_by_naming_the_newest_standing_ruling() {
 
 #[test]
 fn after_with_settle_follows_the_ruling_and_settles_at_once() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
-    room.grant("add", CAPTAIN, "app");
-    let ruled = room.json(Some(CAPTAIN), OPEN);
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
+    group.grant("add", LIEUTENANT, "app");
+    let ruled = group.json(Some(LIEUTENANT), OPEN);
     let ruled_id = ruled["id"].as_str().unwrap();
-    admiral_settle(&room, ruled_id, "a");
+    general_settle(&group, ruled_id, "a");
 
-    let settled = room.json(
-        Some(CAPTAIN),
+    let settled = group.json(
+        Some(LIEUTENANT),
         &open_on("task-ref", &["--settle", "b", "--after", ruled_id]),
     );
     assert_eq!(settled["state"], "settled");
@@ -2963,221 +2497,43 @@ fn after_with_settle_follows_the_ruling_and_settles_at_once() {
 
 #[test]
 fn a_withdrawn_ruling_does_not_block_and_after_needs_a_standing_one() {
-    let room = Room::new(&[CHIEF, CAPTAIN]);
-    room.apply_roster();
-    let ruled = room.json(Some(CAPTAIN), OPEN);
+    let group = Group::new(&[COLONEL, LIEUTENANT]);
+    group.apply_roster();
+    let ruled = group.json(Some(LIEUTENANT), OPEN);
     let ruled_id = ruled["id"].as_str().unwrap();
-    admiral_settle(&room, ruled_id, "a");
-    room.json(Some(CHIEF), &["reopen", ruled_id, "--admiral"]);
+    general_settle(&group, ruled_id, "a");
+    group.json(Some(COLONEL), &["reopen", ruled_id, "--general"]);
 
     // The reopened request holds no ruling, so the record opens as it did before.
-    let reopened = room.json(Some(CAPTAIN), OPEN);
+    let reopened = group.json(Some(LIEUTENANT), OPEN);
     assert_eq!(reopened["state"], "open");
     // Nothing stands to follow, so `--after` is invalid input, not `ruling_exists`.
-    room.refuse(
-        Some(CAPTAIN),
+    group.refuse(
+        Some(LIEUTENANT),
         &open_on("task-ref", &["--after", ruled_id]),
         "invalid_after",
     );
-    room.grant("add", CAPTAIN, "app");
-    room.refuse(
-        Some(CAPTAIN),
+    group.grant("add", LIEUTENANT, "app");
+    group.refuse(
+        Some(LIEUTENANT),
         &open_on(
             "fresh-ref",
             &["--settle", "a", "--after", "req-trial-missing"],
         ),
         "invalid_after",
     );
-    assert_eq!(room.json(None, &["list"]).as_array().unwrap().len(), 2);
+    assert_eq!(group.json(None, &["list"]).as_array().unwrap().len(), 2);
 
-    let events = room.audit("request open");
+    let events = group.audit("request open");
     let refused = events.last().unwrap();
     assert_eq!(refused["error_code"], "invalid_after");
     assert_eq!(refused["inputs"]["after"], "redacted");
     assert!(!refused.to_string().contains("req-trial-missing"));
 }
 
-#[test]
-fn carry_gives_orphaned_requests_to_the_askers_division_chief_or_admiral() {
-    let old_chief = "old-chief";
-    let old_sergeant = "old-sergeant";
-    let web_worker = "web-worker";
-    let gone_captain = "gone-captain";
-    let room = Room::new(&[
-        old_chief,
-        old_sergeant,
-        CAPTAIN,
-        WEB_CAPTAIN,
-        WORKER,
-        web_worker,
-        gone_captain,
-        ADVISOR,
-    ]);
-    room.apply(&json!({
-        "version": 2,
-        "seats": [
-            {"name": old_chief, "role": "chief", "host": "claude-desktop"},
-            {"name": CAPTAIN, "role": "captain", "host": "claude-desktop",
-             "workspace": "app", "reports_to": old_chief},
-            {"name": WEB_CAPTAIN, "role": "captain", "host": "claude-desktop",
-             "workspace": "web", "reports_to": old_chief},
-            {"name": old_sergeant, "role": "sergeant", "host": "claude-desktop",
-             "workspace": "web", "reports_to": WEB_CAPTAIN},
-            {"name": WORKER, "role": "worker", "host": "headless",
-             "workspace": "app", "reports_to": CAPTAIN},
-            {"name": web_worker, "role": "worker", "host": "headless",
-             "workspace": "web", "reports_to": old_sergeant},
-            {"name": gone_captain, "role": "captain", "host": "claude-desktop",
-             "workspace": "gone", "reports_to": old_chief},
-            {"name": ADVISOR, "role": "advisor", "host": "claude-desktop",
-             "reports_to": old_chief}
-        ],
-        "routes": []
-    }));
-
-    let open_as = |seat: &str, record: &str| {
-        room.json(Some(seat), &open_on(record, &[]))["id"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let app_capt_id = open_as(CAPTAIN, "rec-app-capt");
-    let web_capt_id = open_as(WEB_CAPTAIN, "rec-web-capt");
-    let web_worker_id = open_as(web_worker, "rec-web-worker");
-    let gone_capt_id = open_as(gone_captain, "rec-gone-capt");
-    let unattached_id = open_as(ADVISOR, "rec-advisor");
-    let kept_holder_id = open_as(WORKER, "rec-kept-holder");
-
-    // Destination room with two divisions: CHIEF is listed first, UPPER_CHIEF second.
-    // old_chief, old_sergeant and gone_captain all left; ADVISOR stays with no reports_to.
-    room.join_in(CHIEF, "divided");
-    room.apply_in(
-        "divided",
-        &json!({
-            "version": 2,
-            "seats": [
-                {"name": CHIEF, "role": "chief", "host": "claude-desktop"},
-                {"name": UPPER_CHIEF, "role": "chief", "host": "claude-desktop"},
-                {"name": CAPTAIN, "role": "captain", "host": "claude-desktop",
-                 "workspace": "app", "reports_to": CHIEF},
-                {"name": WORKER, "role": "worker", "host": "headless",
-                 "workspace": "app", "reports_to": CAPTAIN},
-                {"name": WEB_CAPTAIN, "role": "captain", "host": "claude-desktop",
-                 "workspace": "web", "reports_to": UPPER_CHIEF},
-                {"name": web_worker, "role": "worker", "host": "headless",
-                 "workspace": "web", "reports_to": WEB_CAPTAIN},
-                {"name": ADVISOR, "role": "advisor", "host": "claude-desktop"}
-            ],
-            "routes": []
-        }),
-    );
-
-    let carried = room.carry_as_admiral("divided");
-    let holder_of = |id: &str| -> String {
-        carried
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["id"] == id)
-            .unwrap()["holder"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    assert_eq!(holder_of(&app_capt_id), CHIEF);
-    assert_eq!(holder_of(&web_capt_id), UPPER_CHIEF);
-    assert_eq!(holder_of(&web_worker_id), UPPER_CHIEF);
-    assert_eq!(holder_of(&gone_capt_id), "admiral");
-    assert_eq!(holder_of(&unattached_id), "admiral");
-    assert_eq!(holder_of(&kept_holder_id), CAPTAIN);
-
-    // Orphaned requests that went to the admiral appear in its queue and inbox.
-    let waiting =
-        parse(room.request_in("divided", None, &["list", "--waiting", "admiral", "--json"]));
-    let mut waiting_ids = ids(&waiting);
-    waiting_ids.sort_unstable();
-    let mut expected_admiral = [gone_capt_id.as_str(), unattached_id.as_str()];
-    expected_admiral.sort_unstable();
-    assert_eq!(waiting_ids, expected_admiral);
-    assert_eq!(admiral_mail(&room, "divided", &gone_capt_id).len(), 1);
-    assert_eq!(admiral_mail(&room, "divided", &unattached_id).len(), 1);
-    assert!(admiral_mail(&room, "divided", &web_capt_id).is_empty());
-
-    // Carrying again is a no-op and duplicates no mail.
-    assert_eq!(room.carry_as_admiral("divided"), json!([]));
-    assert_eq!(admiral_mail(&room, "divided", &gone_capt_id).len(), 1);
-
-    // In a single-chief room, an asker still on the roster (even without `reports_to`) goes to
-    // the sole chief, while a gone asker goes to the admiral.
-    room.join_in(CHIEF, "single");
-    room.apply_in(
-        "single",
-        &json!({
-            "version": 2,
-            "seats": [
-                {"name": CHIEF, "role": "chief", "host": "claude-desktop"},
-                {"name": WEB_CAPTAIN, "role": "captain", "host": "claude-desktop",
-                 "workspace": "web"}
-            ],
-            "routes": []
-        }),
-    );
-    let single = room.carry_as_admiral("single");
-    let single_holder = |id: &str| -> String {
-        single
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["id"] == id)
-            .unwrap()["holder"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    assert_eq!(single_holder(&web_capt_id), CHIEF);
-    assert_eq!(single_holder(&gone_capt_id), "admiral");
-    assert_eq!(admiral_mail(&room, "single", &gone_capt_id).len(), 1);
-    assert!(admiral_mail(&room, "single", &web_capt_id).is_empty());
-
-    // A captain promoted to chief, whose old holder left, is its own division chief: no chief
-    // sits above it, yet the request stays with it and does not go to the admiral.
-    room.join_in(CHIEF, "promoted");
-    room.apply_in(
-        "promoted",
-        &json!({
-            "version": 2,
-            "seats": [
-                {"name": CHIEF, "role": "chief", "host": "claude-desktop"},
-                {"name": CAPTAIN, "role": "chief", "host": "claude-desktop"},
-                {"name": WORKER, "role": "worker", "host": "headless",
-                 "workspace": "app", "reports_to": CAPTAIN}
-            ],
-            "routes": []
-        }),
-    );
-    let promoted = room.carry_as_admiral("promoted");
-    let promoted_holder = |id: &str| -> String {
-        promoted
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["id"] == id)
-            .unwrap()["holder"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    assert_eq!(promoted_holder(&app_capt_id), CAPTAIN);
-    assert!(admiral_mail(&room, "promoted", &app_capt_id).is_empty());
-}
-
-fn request_mail(room: &Room, room_name: &str, seat: &str, id: &str, verb: &str) -> usize {
-    room.store(room_name)
-        .read()
-        .unwrap()
-        .messages()
-        .unread(seat)
-        .unwrap()
+fn request_mail(group: &Group, group_name: &str, seat: &str, id: &str, verb: &str) -> usize {
+    group
+        .read(group_name, |group| group.messages().unread(seat))
         .iter()
         .filter(|message| message.request_id.as_deref() == Some(id) && message.body.contains(verb))
         .count()
@@ -3187,43 +2543,43 @@ fn request_mail(room: &Room, room_name: &str, seat: &str, id: &str, verb: &str) 
 fn carried_requests_skip_unjoined_asker_and_prior_settler() {
     use formation_store::contract::RequestState;
 
-    let room = Room::new(&[CHIEF, CAPTAIN, WORKER]);
-    let mut roster = room.default_roster();
+    let group = Group::new(&[COLONEL, LIEUTENANT, WORKER]);
+    let mut roster = group.default_roster();
     roster["seats"].as_array_mut().unwrap().push(json!({
-        "name": WEB_CAPTAIN, "role": "captain", "host": "claude-desktop",
-        "workspace": "web", "reports_to": CHIEF
+        "name": WEB_LIEUTENANT, "role": "lieutenant", "host": "claude-desktop",
+        "workspace": "web", "reports_to": COLONEL
     }));
-    room.apply(&roster);
-    let delegated = room.json(
+    group.apply(&roster);
+    let delegated = group.json(
         Some(WORKER),
         &open_on("delegated", &["--binds", "app", "--binds", "web"]),
     );
-    let admiral = room.json(
+    let general = group.json(
         Some(WORKER),
-        &open_on("admiral", &["--binds", "app", "--binds", "web"]),
+        &open_on("general", &["--binds", "app", "--binds", "web"]),
     );
     let delegated_id = delegated["id"].as_str().unwrap();
-    let admiral_id = admiral["id"].as_str().unwrap();
+    let general_id = general["id"].as_str().unwrap();
 
-    for seat in [CHIEF, CAPTAIN, WEB_CAPTAIN] {
-        room.join_in(seat, "tomorrow");
+    for seat in [COLONEL, LIEUTENANT, WEB_LIEUTENANT] {
+        group.join_in(seat, "tomorrow");
     }
-    room.apply_in("tomorrow", &two_workspace_roster());
-    parse(room.request_in(
+    group.apply_in("tomorrow", &two_workspace_roster());
+    parse(group.request_in(
         "tomorrow",
         None,
-        &["carry", "--from", "trial", "--as", CHIEF, "--json"],
+        &["carry", "--from", "trial", "--as", COLONEL, "--json"],
     ));
-    let mut grant = room.command();
+    let mut grant = group.command();
     grant.args([
         "grant",
         "add",
-        "--room",
+        "--group",
         "tomorrow",
         "--as",
-        CAPTAIN,
+        LIEUTENANT,
         "--to",
-        CHIEF,
+        COLONEL,
         "--class",
         "design",
         "--workspace",
@@ -3235,106 +2591,104 @@ fn carried_requests_skip_unjoined_asker_and_prior_settler() {
     ]);
     parse(support::SpawnedChild::spawn(&mut grant).wait_within(Duration::from_secs(30)));
 
-    let settled = parse(room.request_in(
+    let settled = parse(group.request_in(
         "tomorrow",
-        Some(CHIEF),
+        Some(COLONEL),
         &["settle", delegated_id, "--option", "a", "--json"],
     ));
     assert_eq!(settled["state"], "settled");
-    for seat in [CHIEF, CAPTAIN, WEB_CAPTAIN] {
+    for seat in [COLONEL, LIEUTENANT, WEB_LIEUTENANT] {
         assert_eq!(
-            request_mail(&room, "tomorrow", seat, delegated_id, "settled"),
+            request_mail(&group, "tomorrow", seat, delegated_id, "settled"),
             1
         );
     }
     assert_eq!(
-        request_mail(&room, "tomorrow", WORKER, delegated_id, "settled"),
+        request_mail(&group, "tomorrow", WORKER, delegated_id, "settled"),
         0
     );
 
-    let settled = parse(room.request_in(
+    let settled = parse(group.request_in(
         "tomorrow",
-        Some(CHIEF),
+        Some(COLONEL),
         &[
             "settle",
-            admiral_id,
+            general_id,
             "--option",
             "a",
-            "--admiral",
+            "--general",
             "--source",
             "chat",
             "--json",
         ],
     ));
     assert_eq!(settled["state"], "settled");
-    for seat in [CHIEF, CAPTAIN, WEB_CAPTAIN] {
+    for seat in [COLONEL, LIEUTENANT, WEB_LIEUTENANT] {
         assert_eq!(
-            request_mail(&room, "tomorrow", seat, admiral_id, "settled"),
+            request_mail(&group, "tomorrow", seat, general_id, "settled"),
             1
         );
     }
     assert_eq!(
-        request_mail(&room, "tomorrow", WORKER, admiral_id, "settled"),
+        request_mail(&group, "tomorrow", WORKER, general_id, "settled"),
         0
     );
 
-    // Model a historical settlement by a seat absent from this room.
-    room.store("tomorrow")
-        .write(|tx| {
-            let mut request = tx.requests().get(admiral_id)?.unwrap();
-            if let RequestState::Settled(settlement) = &mut request.state {
-                settlement.seat = ADVISOR.to_owned();
-            } else {
-                panic!("expected settlement");
-            }
-            tx.requests().update(&request)
-        })
-        .unwrap();
-    let reopened = parse(room.request_in(
+    // Model a historical settlement by a seat absent from this group.
+    staffed::write(&group.home(), "tomorrow", |tx| {
+        let mut request = tx.requests().get(general_id)?.unwrap();
+        if let RequestState::Settled(settlement) = &mut request.state {
+            settlement.seat = ADVISOR.to_owned();
+        } else {
+            panic!("expected settlement");
+        }
+        tx.requests().update(&request)
+    });
+    let reopened = parse(group.request_in(
         "tomorrow",
-        Some(CHIEF),
-        &["reopen", admiral_id, "--admiral", "--json"],
+        Some(COLONEL),
+        &["reopen", general_id, "--general", "--json"],
     ));
     assert_eq!(reopened["state"], "open");
     for seat in [WORKER, ADVISOR] {
         assert_eq!(
-            request_mail(&room, "tomorrow", seat, admiral_id, "reopened"),
+            request_mail(&group, "tomorrow", seat, general_id, "reopened"),
             0
         );
     }
     assert_eq!(
-        request_mail(&room, "tomorrow", "admiral", admiral_id, "reopened"),
+        request_mail(&group, "tomorrow", "general", general_id, "reopened"),
         1
     );
 
     // Joined asker and prior settler still receive their reopen envelopes.
-    room.join_in(WORKER, "tomorrow");
-    let reopened = parse(room.request_in(
+    group.join_in(WORKER, "tomorrow");
+    let reopened = parse(group.request_in(
         "tomorrow",
-        Some(CHIEF),
-        &["reopen", delegated_id, "--admiral", "--json"],
+        Some(COLONEL),
+        &["reopen", delegated_id, "--general", "--json"],
     ));
     assert_eq!(reopened["state"], "open");
-    for seat in [WORKER, CHIEF, "admiral"] {
+    for seat in [WORKER, COLONEL, "general"] {
         assert_eq!(
-            request_mail(&room, "tomorrow", seat, delegated_id, "reopened"),
+            request_mail(&group, "tomorrow", seat, delegated_id, "reopened"),
             1
         );
     }
 }
 
 #[test]
-fn v2_platoon_escalation_chain_advice_and_direct_answers() {
-    let env = V2Group::new();
+fn platoon_escalation_chain_advice_and_direct_answers() {
+    let env = PlatoonGroup::new();
     let group = "g-23";
     let seats = [
-        V2Group::seat("0-colonel", "colonel", None, Some("general")),
-        V2Group::seat("arch-major", "major", None, Some("0-colonel")),
-        V2Group::seat("tools-capt", "captain", None, Some("0-colonel")),
-        V2Group::seat("orbit-lt", "lieutenant", Some("orbit"), Some("tools-capt")),
-        V2Group::seat("orbit-sgt", "sergeant", Some("orbit"), Some("orbit-lt")),
-        V2Group::seat("canon-lt", "lieutenant", Some("canon"), Some("0-colonel")),
-        V2Group::seat("canon-sgt", "sergeant", Some("canon"), Some("canon-lt")),
+        PlatoonGroup::seat("0-colonel", "colonel", None, Some("general")),
+        PlatoonGroup::seat("arch-major", "major", None, Some("0-colonel")),
+        PlatoonGroup::seat("tools-capt", "captain", None, Some("0-colonel")),
+        PlatoonGroup::seat("orbit-lt", "lieutenant", Some("orbit"), Some("tools-capt")),
+        PlatoonGroup::seat("orbit-sgt", "sergeant", Some("orbit"), Some("orbit-lt")),
+        PlatoonGroup::seat("canon-lt", "lieutenant", Some("canon"), Some("0-colonel")),
+        PlatoonGroup::seat("canon-sgt", "sergeant", Some("canon"), Some("canon-lt")),
     ];
     for entry in &seats {
         env.join(group, &entry.name, &format!("sess-{}", entry.name));
@@ -3475,7 +2829,7 @@ fn v2_platoon_escalation_chain_advice_and_direct_answers() {
             "general_via_colonel",
         );
     }
-    // `admiral` is reserved and not a recipient in a v2 group.
+    // `admiral` is reserved and not a recipient in a group.
     env.refuse(
         Some("sess-0-colonel"),
         Some(group),
@@ -3632,15 +2986,15 @@ fn v2_platoon_escalation_chain_advice_and_direct_answers() {
 }
 
 #[test]
-fn v2_scoped_settlements_refuse_private_ungranted_captain_former_parent_and_bad_session() {
-    let env = V2Group::new();
+fn scoped_settlements_refuse_private_ungranted_captain_former_parent_and_bad_session() {
+    let env = PlatoonGroup::new();
     let group = "g-24";
     let seats = [
-        V2Group::seat("0-colonel", "colonel", None, Some("general")),
-        V2Group::seat("tools-capt", "captain", None, Some("0-colonel")),
-        V2Group::seat("orbit-lt", "lieutenant", Some("orbit"), Some("tools-capt")),
-        V2Group::seat("orbit-sgt", "sergeant", Some("orbit"), Some("orbit-lt")),
-        V2Group::seat(
+        PlatoonGroup::seat("0-colonel", "colonel", None, Some("general")),
+        PlatoonGroup::seat("tools-capt", "captain", None, Some("0-colonel")),
+        PlatoonGroup::seat("orbit-lt", "lieutenant", Some("orbit"), Some("tools-capt")),
+        PlatoonGroup::seat("orbit-sgt", "sergeant", Some("orbit"), Some("orbit-lt")),
+        PlatoonGroup::seat(
             "scribe-lt",
             "lieutenant",
             Some("scribe"),
@@ -3876,11 +3230,11 @@ fn v2_scoped_settlements_refuse_private_ungranted_captain_former_parent_and_bad_
     // 5. Move orbit-lt to 0-colonel:
     // tools-capt becomes a former parent and loses authority over orbit.
     let moved_seats = [
-        V2Group::seat("0-colonel", "colonel", None, Some("general")),
-        V2Group::seat("tools-capt", "captain", None, Some("0-colonel")),
-        V2Group::seat("orbit-lt", "lieutenant", Some("orbit"), Some("0-colonel")),
-        V2Group::seat("orbit-sgt", "sergeant", Some("orbit"), Some("orbit-lt")),
-        V2Group::seat(
+        PlatoonGroup::seat("0-colonel", "colonel", None, Some("general")),
+        PlatoonGroup::seat("tools-capt", "captain", None, Some("0-colonel")),
+        PlatoonGroup::seat("orbit-lt", "lieutenant", Some("orbit"), Some("0-colonel")),
+        PlatoonGroup::seat("orbit-sgt", "sergeant", Some("orbit"), Some("orbit-lt")),
+        PlatoonGroup::seat(
             "scribe-lt",
             "lieutenant",
             Some("scribe"),
@@ -3954,7 +3308,7 @@ fn v2_scoped_settlements_refuse_private_ungranted_captain_former_parent_and_bad_
     env.refuse(
         Some("sess-private"),
         Some(group),
-        &["--cli-version", "2", "mail", "join", "private"],
+        &["mail", "join", "private"],
         "private_no_seat",
     );
     env.refuse(
@@ -4080,15 +3434,15 @@ fn v2_scoped_settlements_refuse_private_ungranted_captain_former_parent_and_bad_
 }
 
 #[test]
-fn v2_cross_group_carry_requires_named_endpoints_and_recomputes_holders() {
-    let env = V2Group::new();
+fn cross_group_carry_requires_named_endpoints_and_recomputes_holders() {
+    let env = PlatoonGroup::new();
     let src = "g-src";
     let dst = "g-dst";
 
     let src_seats = [
-        V2Group::seat("0-colonel", "colonel", None, Some("general")),
-        V2Group::seat("tools-capt", "captain", None, Some("0-colonel")),
-        V2Group::seat("orbit-lt", "lieutenant", Some("orbit"), Some("tools-capt")),
+        PlatoonGroup::seat("0-colonel", "colonel", None, Some("general")),
+        PlatoonGroup::seat("tools-capt", "captain", None, Some("0-colonel")),
+        PlatoonGroup::seat("orbit-lt", "lieutenant", Some("orbit"), Some("tools-capt")),
     ];
     for entry in &src_seats {
         env.join(src, &entry.name, &format!("sess-src-{}", entry.name));
@@ -4130,8 +3484,8 @@ fn v2_cross_group_carry_requires_named_endpoints_and_recomputes_holders() {
 
     // Destination group drops tools-capt; orbit-lt reports directly to 0-colonel.
     let dst_seats = [
-        V2Group::seat("0-colonel", "colonel", None, Some("general")),
-        V2Group::seat("orbit-lt", "lieutenant", Some("orbit"), Some("0-colonel")),
+        PlatoonGroup::seat("0-colonel", "colonel", None, Some("general")),
+        PlatoonGroup::seat("orbit-lt", "lieutenant", Some("orbit"), Some("0-colonel")),
     ];
     for entry in &dst_seats {
         env.join(dst, &entry.name, &format!("sess-dst-{}", entry.name));
@@ -4174,15 +3528,15 @@ fn v2_cross_group_carry_requires_named_endpoints_and_recomputes_holders() {
 }
 
 #[test]
-fn v2_closed_group_carry_refuses_a_former_colonel_session() {
+fn closed_group_carry_refuses_a_former_colonel_session() {
     use formation_store::contract::{CloseGroup, GroupCloseKind};
 
-    let env = V2Group::new();
+    let env = PlatoonGroup::new();
     let src = "g-src-closed";
     let dst = "g-dst-closed";
     let seats = [
-        V2Group::seat("0-colonel", "colonel", None, Some("general")),
-        V2Group::seat("orbit-lt", "lieutenant", Some("orbit"), Some("0-colonel")),
+        PlatoonGroup::seat("0-colonel", "colonel", None, Some("general")),
+        PlatoonGroup::seat("orbit-lt", "lieutenant", Some("orbit"), Some("0-colonel")),
     ];
     env.join(src, "0-colonel", "sess-old-colonel");
     env.join(src, "orbit-lt", "sess-src-orbit-lt");
@@ -4247,17 +3601,17 @@ fn v2_closed_group_carry_refuses_a_former_colonel_session() {
 }
 
 #[test]
-fn v2_identical_ids_in_different_groups_cannot_leak_state() {
+fn identical_ids_in_different_groups_cannot_leak_state() {
     use formation_store::contract::{Request, RequestOption, RequestState};
     use time::OffsetDateTime;
 
-    let env = V2Group::new();
+    let env = PlatoonGroup::new();
     let alpha = "g-alpha";
     let beta = "g-beta";
     let seats = [
-        V2Group::seat("0-colonel", "colonel", None, Some("general")),
-        V2Group::seat("orbit-lt", "lieutenant", Some("orbit"), Some("0-colonel")),
-        V2Group::seat("orbit-sgt", "sergeant", Some("orbit"), Some("orbit-lt")),
+        PlatoonGroup::seat("0-colonel", "colonel", None, Some("general")),
+        PlatoonGroup::seat("orbit-lt", "lieutenant", Some("orbit"), Some("0-colonel")),
+        PlatoonGroup::seat("orbit-sgt", "sergeant", Some("orbit"), Some("orbit-lt")),
     ];
 
     for group in [alpha, beta] {

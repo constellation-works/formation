@@ -15,14 +15,11 @@ use clap::{Args, Subcommand};
 use formation_core::Env;
 use std::process::ExitCode;
 
-use crate::command::common::contract::{self, GlobalOptions, TargetInput};
+use crate::command::common::contract::{self, GlobalOptions};
 use crate::output;
 
 #[derive(Args)]
 pub(crate) struct Watch {
-    /// Room name or directory path (default: $FORMATION_ROOM or session file).
-    #[arg(long, global = true, value_name = "NAME|PATH")]
-    room: Option<String>,
     /// Seat name for this command (default: seat recorded for this session).
     #[arg(long = "as", global = true, value_name = "SEAT")]
     seat: Option<String>,
@@ -49,32 +46,9 @@ pub(crate) fn run(
     args: Watch,
     queue: &dyn Fn(&str) -> bool,
 ) -> ExitCode {
-    let positional_room = match &args.action {
-        Action::Add(value) => value.room_pos.clone(),
-        Action::Remove(value) => value.room_pos.clone(),
-        Action::Pause(value) => value.room_pos.clone(),
-        Action::Resume(value) => value.room_pos.clone(),
-        Action::List(value) => value.room_pos.clone(),
-        Action::Run(value) => value.room_pos.clone(),
-        Action::Stop(value) => value.room_pos.clone(),
-        Action::Check(value) => value.room_pos.clone(),
-        Action::Wait(value) => value.room_pos.clone(),
-    };
     let json = matches!(&args.action, Action::List(value) if value.json);
     let mode = output::resolve_mode(json);
-    let target = match contract::resolve_target(
-        &env,
-        global,
-        TargetInput {
-            room_flag: args.room,
-            room_pos: positional_room,
-            require_explicit: false,
-            command_name: "watch",
-            legacy_mail_conflict: false,
-            uses_env_default: true,
-            mode,
-        },
-    ) {
+    let target = match contract::resolve_target(&env, global, mode) {
         Ok(target) => target,
         Err(code) => return code,
     };

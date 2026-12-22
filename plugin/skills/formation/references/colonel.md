@@ -13,9 +13,9 @@ You run the group for the general. You give direction, settle what your grants c
 
 ## Each wake
 
-1. `formation --cli-version 2 status --group <group>` shows pickup gaps, late follow-ups and open requests.
-2. `formation --cli-version 2 request list --waiting <your seat> --group <group>`: settle, ask a major, or pass up.
-3. `formation --cli-version 2 request list --waiting general --group <group>`: bring these to the general.
+1. `formation status --group <group>` shows pickup gaps, late follow-ups and open requests.
+2. `formation request list --waiting <your seat> --group <group>`: settle, ask a major, or pass up.
+3. `formation request list --waiting general --group <group>`: bring these to the general.
 4. Look at pull requests merged since your last wake. Send a defect to the lieutenant who owns the repository.
 5. After the first staffing and before closing, run [record-check.sh](../scripts/record-check.sh) with the coordination selector and `<task>=<rank>:<crew>` for each record. Fix or report each mismatch.
 
@@ -34,14 +34,14 @@ While work is running, wake about every two hours. Tell a lieutenant at once whe
 A lieutenant asks for help with a reason, a scope and an exit condition. Under `staffing` you can add one squad per repository. More than that is the general's decision.
 
 ```sh
-formation --cli-version 2 unit add squad <id> --parent <repo> --reason "<why>" --scope <path> --exit-condition "<when it ends>" --worktree <name> --group <group>
-formation --cli-version 2 group start <group> --seat <new sergeant>
+formation unit add squad <id> --parent <repo> --reason "<why>" --scope <path> --exit-condition "<when it ends>" --worktree <name> --group <group>
+formation group start <group> --seat <new sergeant>
 ```
 
 Add `--via <captain>` when the platoon is in a company. Scopes must not overlap (`overlapping_scope`). Repeating the same request returns the same seat. When the work is accepted, retire the squad:
 
 ```sh
-formation --cli-version 2 unit retire squad <id> --confirm --claims "<state>" --evidence <artifact> --worktree "<state>" --helper-results "<state>" --group <group>
+formation unit retire squad <id> --confirm --claims "<state>" --evidence <artifact> --worktree "<state>" --helper-results "<state>" --group <group>
 ```
 
 To add a repository to the group: `unit add platoon <repo> --provider <family> --mode <attack|defend> --repo <repo>`.
@@ -50,7 +50,7 @@ To add a repository to the group: `unit add platoon <repo> --provider <family> -
 
 The old owner stays in charge until the new one accepts.
 
-1. Request it: `formation --cli-version 2 unit update <repo> --mode <attack|defend> --group <group> --json`. Repeat the command to see where it stands.
+1. Request it: `formation unit update <repo> --mode <attack|defend> --group <group> --json`. Repeat the command to see where it stands.
 2. Stop new pickups in that repository through whoever owns the drain. Reconcile every claim, candidate, worktree and hold.
 3. For attack, reserve the chosen tasks and add the receiving squad. For defend, finish or hand back each manual claim.
 4. Send the inventory with `--receipt <revision>` on standard input. The [usage guide](https://github.com/constellation-works/formation/blob/agent-main/docs/usage.md#switching-platoon-modes) shows its fields.
@@ -62,12 +62,12 @@ For defend, record `drain_idle` as it really is. `true` blocks acceptance, becau
 
 Review the reporting load at the sixth platoon, or sooner if requests wait or you relay the same thing between repositories. Six quiet platoons can stay with you. Three busy ones may need a captain. A company holds one to five platoons that share work.
 
-1. Open the captain's chat with the general's agreement. Its first message is `Run formation --cli-version 2 mail join <company>-capt --group <group>, then wait.` Do not use `roster add` for it: the next step creates the seat, and refuses with `duplicate_id` if it is there already.
+1. Open the captain's chat with the general's agreement. Its first message is `Run formation mail join <company>-capt --group <group>, then wait.` Do not use `roster add` for it: the next step creates the seat, and refuses with `duplicate_id` if it is there already.
 2. Create the company with its first platoon, from your own joined seat. Then move the others. The join printed the captain's generation, and `group show --json` gives the group revision, which goes up with each change:
 
    ```sh
-   formation --cli-version 2 unit add company <company> --platoon <repo> --seat <company>-capt --generation <n> --authorize-expansion --revision <n> --reason "<shared work>" --group <group>
-   formation --cli-version 2 unit move <repo> --parent <company> --generation <n> --authorize-expansion --revision <n> --reason "<why>" --group <group>
+   formation unit add company <company> --platoon <repo> --seat <company>-capt --generation <n> --authorize-expansion --revision <n> --reason "<shared work>" --group <group>
+   formation unit move <repo> --parent <company> --generation <n> --authorize-expansion --revision <n> --reason "<why>" --group <group>
    ```
 
 3. Send the captain its first message, `formation seat <company>-capt <group>`, and set its record with `roster update`.
@@ -102,9 +102,9 @@ A standing seat or a resident that owns a repository's attention keeps it until 
 Only you or the general's own terminal can add or retire a seat. Join your seat first. A session that has not joined, or whose seat was retired, is refused with `unauthorized_session`. If your own seat is the problem, ask the general to run the command from a terminal.
 
 ```sh
-formation --cli-version 2 roster add <seat> --rank <rank> --reports-to <seat> --workspace <repo> --model <model> --effort <effort> --record <task> --group <group>
-formation --cli-version 2 roster update <seat> --brief-line "order: <what to do>" --group <group>
-formation --cli-version 2 roster retire <seat> --confirm --reason "<why>" --group <group>
+formation roster add <seat> --rank <rank> --reports-to <seat> --workspace <repo> --model <model> --effort <effort> --record <task> --group <group>
+formation roster update <seat> --brief-line "order: <what to do>" --group <group>
+formation roster retire <seat> --confirm --reason "<why>" --group <group>
 ```
 
 - A lieutenant reports to you or a captain, never to a major.

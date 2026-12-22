@@ -1,4 +1,4 @@
-//! Integration tests for `formation house load`: the house grants file in a room.
+//! Integration tests for `formation house load`: the house grants file in a group.
 #![allow(
     clippy::unwrap_used,
     reason = "integration tests panic on unexpected setup errors"
@@ -18,8 +18,14 @@ use std::fs::File;
 use std::io::Write;
 use std::process::{Output, Stdio};
 
-/// The session the opening chief `0-chief` joins and applies the roster from.
-const CHIEF_SESSION: (&str, &str) = ("CLAUDE_CODE_SESSION_ID", "sess-0-chief");
+use support::staffed;
+
+/// The session the opening colonel `0-colonel` joins and applies the roster from.
+const COLONEL_SESSION: (&str, &str) = ("CLAUDE_CODE_SESSION_ID", "sess-0-colonel");
+
+fn home(root: &TempRoot) -> std::path::PathBuf {
+    root.path().join("formation-home")
+}
 
 fn run(root: &TempRoot, args: &[&str], stdin: Option<&[u8]>) -> Output {
     run_env(root, args, stdin, &[])
@@ -27,6 +33,7 @@ fn run(root: &TempRoot, args: &[&str], stdin: Option<&[u8]>) -> Output {
 
 fn run_env(root: &TempRoot, args: &[&str], stdin: Option<&[u8]>, env: &[(&str, &str)]) -> Output {
     let mut command = root.command(env!("CARGO_BIN_EXE_formation"));
+    command.env("FORMATION_HOME", home(root));
     for (key, value) in env {
         command.env(key, value);
     }
@@ -42,6 +49,21 @@ fn run_env(root: &TempRoot, args: &[&str], stdin: Option<&[u8]>, env: &[(&str, &
         pipe.write_all(bytes).unwrap();
     }
     drop(pipe);
+    child.wait_with_output().unwrap()
+}
+
+fn run_with_format(root: &TempRoot, args: &[&str], stdin: &[u8], format: &str) -> Output {
+    let mut child = root
+        .command(env!("CARGO_BIN_EXE_formation"))
+        .env("FORMATION_HOME", home(root))
+        .args(args)
+        .env("FORMATION_FORMAT", format)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
     child.wait_with_output().unwrap()
 }
 
@@ -72,61 +94,48 @@ fn roster() -> Value {
     json!({
         "version": 2,
         "seats": [
-            {"name": "0-chief", "role": "chief", "host": "claude-desktop"},
+            {"name": "0-colonel", "role": "colonel", "host": "claude-desktop"},
             {
-                "name": "orbit-capt",
-                "role": "captain",
+                "name": "orbit-lt",
+                "role": "lieutenant",
                 "workspace": "orbit",
                 "host": "codex-desktop",
-                "reports_to": "0-chief"
+                "reports_to": "0-colonel"
             },
             {
-                "name": "site-capt",
-                "role": "captain",
+                "name": "site-lt",
+                "role": "lieutenant",
                 "workspace": "site",
                 "host": "codex-desktop",
-                "reports_to": "0-chief"
+                "reports_to": "0-colonel"
             }
         ],
         "routes": []
     })
 }
 
-fn setup_room() -> (TempRoot, String) {
+fn setup_group() -> (TempRoot, String) {
     let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().join("room").to_str().unwrap().to_owned();
-    let joined = run_env(
-        &root,
-        &["mail", "join", "0-chief", "--room", &room],
-        None,
-        &[CHIEF_SESSION],
-    );
-    assert!(joined.status.success());
-    for seat in ["orbit-capt", "site-capt"] {
-        ok_json(&root, &["mail", "join", seat, "--room", &room]);
+    let group = "g-1".to_owned();
+    staffed::join(&home(&root), &group, "0-colonel", Some(COLONEL_SESSION.1));
+    for seat in ["orbit-lt", "site-lt"] {
+        staffed::join(&home(&root), &group, seat, None);
     }
-    let bytes = serde_json::to_vec(&roster()).unwrap();
-    let out = run_env(
-        &root,
-        &["roster", "apply", "--room", &room],
-        Some(&bytes),
-        &[CHIEF_SESSION],
-    );
-    assert!(out.status.success());
-    (root, room)
+    staffed::apply(&home(&root), &group, &roster());
+    (root, group)
 }
 
-fn load_args(room: &str) -> Vec<&str> {
-    vec!["house", "load", "--room", room, "--as", "0-chief"]
+fn load_args(group: &str) -> Vec<&str> {
+    vec!["house", "load", "--group", group, "--as", "0-colonel"]
 }
 
-fn load(root: &TempRoot, room: &str, file: &Value) -> Output {
+fn load(root: &TempRoot, group: &str, file: &Value) -> Output {
     let bytes = serde_json::to_vec(file).unwrap();
-    run(root, &load_args(room), Some(&bytes))
+    run(root, &load_args(group), Some(&bytes))
 }
 
-fn load_ok(root: &TempRoot, room: &str, file: &Value) -> Value {
-    let out = load(root, room, file);
+fn load_ok(root: &TempRoot, group: &str, file: &Value) -> Value {
+    let out = load(root, group, file);
     assert!(
         out.status.success(),
         "load failed: {}",
@@ -135,22 +144,22 @@ fn load_ok(root: &TempRoot, room: &str, file: &Value) -> Value {
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
-fn load_code(root: &TempRoot, room: &str, file: &Value) -> String {
-    let out = load(root, room, file);
+fn load_code(root: &TempRoot, group: &str, file: &Value) -> String {
+    let out = load(root, group, file);
     assert_eq!(out.status.code(), Some(1), "load should be refused");
     let doc: Value = serde_json::from_slice(&out.stderr).unwrap();
     doc["code"].as_str().unwrap().to_owned()
 }
 
-fn grants(root: &TempRoot, room: &str) -> Vec<Value> {
-    let doc = ok_json(root, &["grant", "list", "--room", room, "--json"]);
+fn grants(root: &TempRoot, group: &str) -> Vec<Value> {
+    let doc = ok_json(root, &["grant", "list", "--group", group, "--json"]);
     doc["grants"].as_array().unwrap().clone()
 }
 
-fn seat_entry(root: &TempRoot, room: &str, seat: &str, class: &str, key: &str) -> Option<Value> {
+fn seat_entry(root: &TempRoot, group: &str, seat: &str, class: &str, key: &str) -> Option<Value> {
     let doc = ok_json(
         root,
-        &["grant", "list", "--room", room, "--seat", seat, "--json"],
+        &["grant", "list", "--group", group, "--seat", seat, "--json"],
     );
     doc[key]
         .as_array()
@@ -166,7 +175,7 @@ fn file() -> Value {
         "grants": [
             {
                 "effect": "withhold",
-                "to": "chief",
+                "to": "colonel",
                 "class": "direction",
                 "workspace": "all",
                 "limit": "a setting a later change can undo",
@@ -174,10 +183,10 @@ fn file() -> Value {
             },
             {
                 "effect": "withhold",
-                "to": "captain",
+                "to": "lieutenant",
                 "class": "land",
                 "workspace": "site",
-                "source": "chief chat 2026-11-27"
+                "source": "colonel chat 2026-11-27"
             }
         ]
     })
@@ -185,38 +194,38 @@ fn file() -> Value {
 
 #[test]
 fn load_stores_house_entries_listed_below_a_day_entry_and_above_the_catalog() {
-    let (root, room) = setup_room();
-    let loaded = load_ok(&root, &room, &file());
+    let (root, group) = setup_group();
+    let loaded = load_ok(&root, &group, &file());
     assert_eq!(loaded["loaded"], true);
     assert_eq!(loaded["grants"], 2);
     assert_eq!(loaded["unchanged"], false);
 
-    let listed = grants(&root, &room);
+    let listed = grants(&root, &group);
     assert_eq!(listed.len(), 2);
     for entry in &listed {
         assert_eq!(entry["origin"], "house_file");
         assert_eq!(entry["for"], "standing");
-        assert_eq!(entry["entered_by"], "0-chief");
+        assert_eq!(entry["entered_by"], "0-colonel");
         assert_eq!(entry["self_entered"], false);
     }
     assert_eq!(listed[0]["source"], "advisor chat 2026-11-27");
-    let text = ok_text(&root, &["grant", "list", "--room", &room]);
+    let text = ok_text(&root, &["grant", "list", "--group", &group]);
     assert!(text.contains("house file"), "{text}");
     assert!(text.contains("standing"), "{text}");
 
     // The house entry beats the catalog default for the same seat, class and workspace.
-    let withheld = seat_entry(&root, &room, "site-capt", "land", "withheld").unwrap();
+    let withheld = seat_entry(&root, &group, "site-lt", "land", "withheld").unwrap();
     assert_eq!(withheld["origin"], "house_file");
     assert_eq!(withheld["from"], "withhold");
-    assert!(seat_entry(&root, &room, "site-capt", "land", "settles").is_none());
+    assert!(seat_entry(&root, &group, "site-lt", "land", "settles").is_none());
     assert!(
         ok_text(
             &root,
-            &["grant", "list", "--room", &room, "--seat", "site-capt"]
+            &["grant", "list", "--group", &group, "--seat", "site-lt"]
         )
         .contains("house withhold")
     );
-    let direction = seat_entry(&root, &room, "0-chief", "direction", "withheld").unwrap();
+    let direction = seat_entry(&root, &group, "0-colonel", "direction", "withheld").unwrap();
     assert_eq!(direction["origin"], "house_file");
     assert_eq!(direction["limit"], "a setting a later change can undo");
 
@@ -225,8 +234,8 @@ fn load_stores_house_entries_listed_below_a_day_entry_and_above_the_catalog() {
         let mut invalid = file();
         invalid["version"] = json!(version);
         invalid["grants"][1]["effect"] = json!("grant");
-        assert_eq!(load_code(&root, &room, &invalid), "standing_grant_removed");
-        assert_eq!(grants(&root, &room), listed);
+        assert_eq!(load_code(&root, &group, &invalid), "standing_grant_removed");
+        assert_eq!(grants(&root, &group), listed);
     }
 
     // A day entry for the same seat, class and workspace beats the house entry.
@@ -235,12 +244,12 @@ fn load_stores_house_entries_listed_below_a_day_entry_and_above_the_catalog() {
         &[
             "grant",
             "add",
-            "--room",
-            &room,
+            "--group",
+            &group,
             "--as",
-            "0-chief",
+            "0-colonel",
             "--to",
-            "captain",
+            "lieutenant",
             "--class",
             "land",
             "--workspace",
@@ -249,25 +258,25 @@ fn load_stores_house_entries_listed_below_a_day_entry_and_above_the_catalog() {
             "chat 2",
         ],
     );
-    let day = seat_entry(&root, &room, "site-capt", "land", "settles").unwrap();
+    let day = seat_entry(&root, &group, "site-lt", "land", "settles").unwrap();
     assert_eq!(day["origin"], "room");
-    assert!(seat_entry(&root, &room, "site-capt", "land", "withheld").is_none());
+    assert!(seat_entry(&root, &group, "site-lt", "land", "withheld").is_none());
 }
 
 #[test]
 fn loading_the_same_file_twice_leaves_one_copy_and_a_changed_file_replaces_house_entries() {
-    let (root, room) = setup_room();
+    let (root, group) = setup_group();
     let day = ok_json(
         &root,
         &[
             "grant",
             "add",
-            "--room",
-            &room,
+            "--group",
+            &group,
             "--as",
-            "0-chief",
+            "0-colonel",
             "--to",
-            "orbit-capt",
+            "orbit-lt",
             "--class",
             "operator",
             "--workspace",
@@ -278,33 +287,33 @@ fn loading_the_same_file_twice_leaves_one_copy_and_a_changed_file_replaces_house
     );
     let day_id = day["id"].as_i64().unwrap();
 
-    load_ok(&root, &room, &file());
-    let first = grants(&root, &room);
-    let again = load_ok(&root, &room, &file());
+    load_ok(&root, &group, &file());
+    let first = grants(&root, &group);
+    let again = load_ok(&root, &group, &file());
     assert_eq!(again["unchanged"], true);
     assert_eq!(again["replaced"], 0);
-    assert_eq!(grants(&root, &room), first);
+    assert_eq!(grants(&root, &group), first);
 
     // A file that repeats an entry still stores one copy of it.
     let mut doubled = file();
     let entry = doubled["grants"][0].clone();
     doubled["grants"].as_array_mut().unwrap().push(entry);
-    assert_eq!(load_ok(&root, &room, &doubled)["unchanged"], true);
+    assert_eq!(load_ok(&root, &group, &doubled)["unchanged"], true);
 
     let changed = json!({
         "version": 1,
         "grants": [{
             "effect": "withhold",
-            "to": "chief",
+            "to": "colonel",
             "class": "staffing",
             "workspace": "all",
             "source": "advisor chat 2026-11-28"
         }]
     });
-    let replaced = load_ok(&root, &room, &changed);
+    let replaced = load_ok(&root, &group, &changed);
     assert_eq!(replaced["replaced"], 2);
     assert_eq!(replaced["unchanged"], false);
-    let listed = grants(&root, &room);
+    let listed = grants(&root, &group);
     let house: Vec<_> = listed
         .iter()
         .filter(|entry| entry["origin"] == "house_file")
@@ -320,22 +329,22 @@ fn loading_the_same_file_twice_leaves_one_copy_and_a_changed_file_replaces_house
     assert_eq!(kept[0]["source"], "chat 1");
 
     // An empty file takes every house entry away and still leaves the day grant.
-    load_ok(&root, &room, &json!({"version": 1}));
-    let listed = grants(&root, &room);
+    load_ok(&root, &group, &json!({"version": 1}));
+    let listed = grants(&root, &group);
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0]["id"], day_id);
 }
 
 #[test]
 fn a_file_the_rules_refuse_changes_nothing() {
-    let (root, room) = setup_room();
-    load_ok(&root, &room, &file());
-    let before = grants(&root, &room);
+    let (root, group) = setup_group();
+    load_ok(&root, &group, &file());
+    let before = grants(&root, &group);
 
     let entry = |class: &str| {
         json!({
             "version": 1,
-            "grants": [{"effect": "withhold", "to": "chief", "class": class, "source": "chat"}]
+            "grants": [{"effect": "withhold", "to": "colonel", "class": class, "source": "chat"}]
         })
     };
     let refused = [
@@ -379,39 +388,59 @@ fn a_file_the_rules_refuse_changes_nothing() {
         ),
         (
             json!({"version": 1, "grants": [
-                {"effect": "withhold", "to": "chief", "class": "ship"}
+                {"effect": "withhold", "to": "colonel", "class": "ship"}
             ]}),
             "invalid_grants_file",
         ),
         (json!({"version": 1, "extra": true}), "invalid_grants_file"),
     ];
     for (document, code) in refused {
-        assert_eq!(load_code(&root, &room, &document), code, "{document}");
-        assert_eq!(grants(&root, &room), before, "{document}");
+        assert_eq!(load_code(&root, &group, &document), code, "{document}");
+        assert_eq!(grants(&root, &group), before, "{document}");
     }
 
-    let out = run(&root, &load_args(&room), Some(b"not json"));
+    let out = run(&root, &load_args(&group), Some(b"not json"));
     assert_eq!(out.status.code(), Some(1));
     let doc: Value = serde_json::from_slice(&out.stderr).unwrap();
     assert_eq!(doc["code"], "invalid_grants_file");
-    assert_eq!(grants(&root, &room), before);
+    assert_eq!(grants(&root, &group), before);
 
     // A house entry is changed through the file only.
     let id = before[0]["id"].as_i64().unwrap().to_string();
     assert_eq!(
         err_code(
             &root,
-            &["grant", "revoke", &id, "--room", &room, "--as", "0-chief"]
+            &[
+                "grant",
+                "revoke",
+                &id,
+                "--group",
+                &group,
+                "--as",
+                "0-colonel"
+            ]
         ),
         "grant_standing"
     );
-    assert_eq!(grants(&root, &room), before);
+    assert_eq!(grants(&root, &group), before);
     assert_eq!(
         err_code(
             &root,
             &[
-                "grant", "add", "--room", &room, "--as", "0-chief", "--to", "chief", "--class",
-                "ship", "--for", "standing", "--source", "chat"
+                "grant",
+                "add",
+                "--group",
+                &group,
+                "--as",
+                "0-colonel",
+                "--to",
+                "colonel",
+                "--class",
+                "ship",
+                "--for",
+                "standing",
+                "--source",
+                "chat"
             ]
         ),
         "invalid_lifetime"
@@ -420,18 +449,28 @@ fn a_file_the_rules_refuse_changes_nothing() {
 
 #[test]
 fn the_two_fixed_classes_stay_ungrantable_with_the_file_loaded_or_not() {
-    let (root, room) = setup_room();
+    let (root, group) = setup_group();
     for loaded in [false, true] {
         if loaded {
-            load_ok(&root, &room, &file());
+            load_ok(&root, &group, &file());
         }
         for class in ["grant", "credentials"] {
             assert_eq!(
                 err_code(
                     &root,
                     &[
-                        "grant", "add", "--room", &room, "--as", "0-chief", "--to", "chief",
-                        "--class", class, "--source", "chat"
+                        "grant",
+                        "add",
+                        "--group",
+                        &group,
+                        "--as",
+                        "0-colonel",
+                        "--to",
+                        "colonel",
+                        "--class",
+                        class,
+                        "--source",
+                        "chat"
                     ]
                 ),
                 "class_not_grantable"
@@ -442,17 +481,17 @@ fn the_two_fixed_classes_stay_ungrantable_with_the_file_loaded_or_not() {
 
 #[test]
 fn a_class_the_file_adds_is_granted_checked_listed_and_settled_like_a_catalog_class() {
-    let (root, room) = setup_room();
+    let (root, group) = setup_group();
     let check = |seat: &str| {
         run(
             &root,
             &[
-                "grant", "check", "--room", &room, "--seat", seat, "--class", "wording",
+                "grant", "check", "--group", &group, "--seat", seat, "--class", "wording",
             ],
             None,
         )
     };
-    assert_eq!(check("0-chief").status.code(), Some(1));
+    assert_eq!(check("0-colonel").status.code(), Some(1));
 
     let classes = json!({
         "version": 1,
@@ -464,20 +503,20 @@ fn a_class_the_file_adds_is_granted_checked_listed_and_settled_like_a_catalog_cl
         }],
         "grants": [{
             "effect": "withhold",
-            "to": "captain",
+            "to": "lieutenant",
             "class": "wording",
             "workspace": "orbit",
             "source": "chat 2026-11-27"
         }]
     });
-    let loaded = load_ok(&root, &room, &classes);
+    let loaded = load_ok(&root, &group, &classes);
     assert_eq!(loaded["classes"], 1);
 
     // The catalog cannot delegate the new class to any seat.
-    for name in ["0-chief", "orbit-capt", "site-capt"] {
+    for name in ["0-colonel", "orbit-lt", "site-lt"] {
         assert_eq!(check(name).status.code(), Some(1));
     }
-    assert!(seat_entry(&root, &room, "0-chief", "wording", "settles").is_none());
+    assert!(seat_entry(&root, &group, "0-colonel", "wording", "settles").is_none());
 
     // A day grant for the class works, then a request in the class is opened and settled.
     ok_json(
@@ -485,12 +524,12 @@ fn a_class_the_file_adds_is_granted_checked_listed_and_settled_like_a_catalog_cl
         &[
             "grant",
             "add",
-            "--room",
-            &room,
+            "--group",
+            &group,
             "--as",
-            "0-chief",
+            "0-colonel",
             "--to",
-            "site-capt",
+            "site-lt",
             "--class",
             "wording",
             "--workspace",
@@ -499,18 +538,18 @@ fn a_class_the_file_adds_is_granted_checked_listed_and_settled_like_a_catalog_cl
             "chat 3",
         ],
     );
-    assert!(check("site-capt").status.success());
+    assert!(check("site-lt").status.success());
     ok_json(
         &root,
         &[
             "grant",
             "add",
-            "--room",
-            &room,
+            "--group",
+            &group,
             "--as",
-            "0-chief",
+            "0-colonel",
             "--to",
-            "chief",
+            "colonel",
             "--class",
             "wording",
             "--source",
@@ -522,10 +561,10 @@ fn a_class_the_file_adds_is_granted_checked_listed_and_settled_like_a_catalog_cl
         &[
             "request",
             "open",
-            "--room",
-            &room,
+            "--group",
+            &group,
             "--as",
-            "orbit-capt",
+            "orbit-lt",
             "--class",
             "wording",
             "--record",
@@ -545,25 +584,34 @@ fn a_class_the_file_adds_is_granted_checked_listed_and_settled_like_a_catalog_cl
     let settled = ok_json(
         &root,
         &[
-            "request", "settle", id, "--room", &room, "--as", "0-chief", "--option", "a", "--json",
+            "request",
+            "settle",
+            id,
+            "--group",
+            &group,
+            "--as",
+            "0-colonel",
+            "--option",
+            "a",
+            "--json",
         ],
     );
-    assert_eq!(settled["settlement"]["seat"], "0-chief");
+    assert_eq!(settled["settlement"]["seat"], "0-colonel");
 
     // Withdrawing the class from the file takes it from the catalog; the day grant stays.
-    load_ok(&root, &room, &json!({"version": 1}));
-    assert!(check("0-chief").status.success());
-    assert!(check("site-capt").status.success());
+    load_ok(&root, &group, &json!({"version": 1}));
+    assert!(check("0-colonel").status.success());
+    assert!(check("site-lt").status.success());
 }
 
 #[test]
 fn reloading_a_house_class_replaces_its_definition_and_omitting_it_withdraws_it() {
-    let (root, room) = setup_room();
+    let (root, group) = setup_group();
     let check = |seat: &str| {
         run(
             &root,
             &[
-                "grant", "check", "--room", &room, "--seat", seat, "--class", "wording",
+                "grant", "check", "--group", &group, "--seat", seat, "--class", "wording",
             ],
             None,
         )
@@ -580,26 +628,36 @@ fn reloading_a_house_class_replaces_its_definition_and_omitting_it_withdraws_it(
     };
 
     assert_eq!(
-        load_code(&root, &room, &with_holder("chief")),
+        load_code(&root, &group, &with_holder("colonel")),
         "standing_grant_removed"
     );
-    load_ok(&root, &room, &with_holder("admiral"));
-    assert_eq!(check("0-chief").status.code(), Some(1));
+    load_ok(&root, &group, &with_holder("general"));
+    assert_eq!(check("0-colonel").status.code(), Some(1));
 
     // Listing the class again replaces its definition: nobody holds it now.
-    let redefined = load_ok(&root, &room, &with_holder("nobody"));
+    let redefined = load_ok(&root, &group, &with_holder("nobody"));
     assert_eq!(redefined["classes"], 1);
     assert_eq!(redefined["unchanged"], false);
-    assert_eq!(check("0-chief").status.code(), Some(1));
+    assert_eq!(check("0-colonel").status.code(), Some(1));
 
     // Omitting the class withdraws it, so it is unknown again.
-    load_ok(&root, &room, &json!({"version": 1}));
+    load_ok(&root, &group, &json!({"version": 1}));
     assert_eq!(
         err_code(
             &root,
             &[
-                "grant", "add", "--room", &room, "--as", "0-chief", "--to", "chief", "--class",
-                "wording", "--source", "chat"
+                "grant",
+                "add",
+                "--group",
+                &group,
+                "--as",
+                "0-colonel",
+                "--to",
+                "colonel",
+                "--class",
+                "wording",
+                "--source",
+                "chat"
             ]
         ),
         "unknown_class"
@@ -608,12 +666,12 @@ fn reloading_a_house_class_replaces_its_definition_and_omitting_it_withdraws_it(
 
 #[test]
 fn an_explicit_removal_naming_a_house_class_is_refused_and_changes_nothing() {
-    let (root, room) = setup_room();
+    let (root, group) = setup_group();
     let check = |seat: &str| {
         run(
             &root,
             &[
-                "grant", "check", "--room", &room, "--seat", seat, "--class", "wording",
+                "grant", "check", "--group", &group, "--seat", seat, "--class", "wording",
             ],
             None,
         )
@@ -621,12 +679,12 @@ fn an_explicit_removal_naming_a_house_class_is_refused_and_changes_nothing() {
     let seat_list = |seat: &str| {
         ok_json(
             &root,
-            &["grant", "list", "--room", &room, "--seat", seat, "--json"],
+            &["grant", "list", "--group", &group, "--seat", seat, "--json"],
         )
     };
     load_ok(
         &root,
-        &room,
+        &group,
         &json!({
             "version": 1,
             "classes": [{
@@ -636,7 +694,7 @@ fn an_explicit_removal_naming_a_house_class_is_refused_and_changes_nothing() {
             }],
             "grants": [{
                 "effect": "withhold",
-                "to": "captain",
+                "to": "lieutenant",
                 "class": "wording",
                 "workspace": "orbit",
                 "source": "chat 2026-11-27"
@@ -648,12 +706,12 @@ fn an_explicit_removal_naming_a_house_class_is_refused_and_changes_nothing() {
         &[
             "grant",
             "add",
-            "--room",
-            &room,
+            "--group",
+            &group,
             "--as",
-            "0-chief",
+            "0-colonel",
             "--to",
-            "site-capt",
+            "site-lt",
             "--class",
             "wording",
             "--workspace",
@@ -662,58 +720,58 @@ fn an_explicit_removal_naming_a_house_class_is_refused_and_changes_nothing() {
             "chat 3",
         ],
     );
-    let grants_before = grants(&root, &room);
-    let chief_before = seat_list("0-chief");
-    let captain_before = seat_list("site-capt");
+    let grants_before = grants(&root, &group);
+    let colonel_before = seat_list("0-colonel");
+    let lieutenant_before = seat_list("site-lt");
 
     // A nonempty `remove_classes` list is refused whole, even when it names a house class the
-    // room already holds. The class, its holder and the day grant all stay as they were.
+    // group already holds. The class, its holder and the day grant all stay as they were.
     let removal = json!({"version": 1, "remove_classes": ["wording"]});
-    assert_eq!(load_code(&root, &room, &removal), "class_not_removable");
-    assert_eq!(grants(&root, &room), grants_before);
-    assert_eq!(seat_list("0-chief"), chief_before);
-    assert_eq!(seat_list("site-capt"), captain_before);
-    assert_eq!(check("0-chief").status.code(), Some(1));
-    assert!(check("site-capt").status.success());
+    assert_eq!(load_code(&root, &group, &removal), "class_not_removable");
+    assert_eq!(grants(&root, &group), grants_before);
+    assert_eq!(seat_list("0-colonel"), colonel_before);
+    assert_eq!(seat_list("site-lt"), lieutenant_before);
+    assert_eq!(check("0-colonel").status.code(), Some(1));
+    assert!(check("site-lt").status.success());
 }
 
 #[test]
-fn load_refuses_a_room_with_no_roster_and_a_caller_with_no_seat() {
+fn load_refuses_a_group_with_no_roster_and_a_caller_with_no_seat() {
     let root = TempRoot::new("FORMATION").unwrap();
-    let room = root.path().join("room").to_str().unwrap().to_owned();
-    ok_json(&root, &["mail", "join", "0-chief", "--room", &room]);
-    assert_eq!(load_code(&root, &room, &file()), "no_roster");
+    let group = "g-1".to_owned();
+    staffed::join(&home(&root), &group, "0-colonel", None);
+    assert_eq!(load_code(&root, &group, &file()), "no_roster");
 
-    let (root, room) = setup_room();
+    let (root, group) = setup_group();
     let bytes = serde_json::to_vec(&file()).unwrap();
-    let out = run(&root, &["house", "load", "--room", &room], Some(&bytes));
+    let out = run(&root, &["house", "load", "--group", &group], Some(&bytes));
     assert_eq!(out.status.code(), Some(1));
-    assert!(grants(&root, &room).is_empty());
+    assert!(grants(&root, &group).is_empty());
 }
 
 #[test]
 fn load_mails_each_joined_seat_whose_reach_changed_once() {
-    let (root, room) = setup_room();
+    let (root, group) = setup_group();
     let inbox_count = |seat: &str| -> usize {
-        let doc = ok_json(&root, &["mail", "inbox", "--room", &room, "--as", seat]);
+        let doc = ok_json(&root, &["mail", "inbox", "--group", &group, "--as", seat]);
         doc["messages"].as_array().unwrap().len()
     };
-    let loaded = load_ok(&root, &room, &file());
-    assert_eq!(loaded["notified"], json!(["0-chief", "site-capt"]));
-    assert_eq!(inbox_count("0-chief"), 1);
-    assert_eq!(inbox_count("site-capt"), 1);
-    assert_eq!(inbox_count("orbit-capt"), 0);
+    let loaded = load_ok(&root, &group, &file());
+    assert_eq!(loaded["notified"], json!(["0-colonel", "site-lt"]));
+    assert_eq!(inbox_count("0-colonel"), 1);
+    assert_eq!(inbox_count("site-lt"), 1);
+    assert_eq!(inbox_count("orbit-lt"), 0);
 
     // The same file again changes nothing and mails no one.
-    let again = load_ok(&root, &room, &file());
+    let again = load_ok(&root, &group, &file());
     assert_eq!(again["notified"], json!([]));
-    assert_eq!(inbox_count("0-chief"), 1);
+    assert_eq!(inbox_count("0-colonel"), 1);
 }
 
 #[test]
 fn invalid_holder_controls_are_safe_in_human_and_preserved_in_json() {
-    let (root, room) = setup_room();
-    let args = load_args(&room);
+    let (root, group) = setup_group();
+    let args = load_args(&group);
     let holder = "bad\u{7}\t\u{1b}\u{7f}\u{85}\u{2028}name";
     let bytes = serde_json::to_vec(&json!({
         "version": 1,
@@ -728,7 +786,7 @@ fn invalid_holder_controls_are_safe_in_human_and_preserved_in_json() {
         human.stderr,
         concat!(
             "error: class `wording` names holder `bad\\u{7}\\t\\u{1b}\\u{7f}  name`; ",
-            "use `admiral` or `nobody`\n"
+            "use `general` or `nobody`\n"
         )
         .as_bytes()
     );
@@ -743,8 +801,8 @@ fn invalid_holder_controls_are_safe_in_human_and_preserved_in_json() {
 
 #[test]
 fn grants_file_read_refusals_follow_output_mode() {
-    let (root, room) = setup_room();
-    let args = load_args(&room);
+    let (root, group) = setup_group();
+    let args = load_args(&group);
     let oversized = vec![b' '; 256 * 1024 + 1];
 
     // Piped stdout is the machine form: one JSON object with a stable code.
@@ -782,57 +840,49 @@ fn grants_file_read_refusals_follow_output_mode() {
 }
 
 #[test]
-fn grant_and_roster_accept_documents_at_the_stdin_limit() {
-    let (root, room) = setup_room();
-    let mut roster_bytes = serde_json::to_vec(&roster()).unwrap();
-    roster_bytes.resize(256 * 1024, b' ');
-    for args in [
-        vec!["roster", "check"],
-        vec!["roster", "apply", "--room", &room],
-    ] {
-        let out = support::output_with_input(
-            root.command(env!("CARGO_BIN_EXE_formation"))
-                .env(CHIEF_SESSION.0, CHIEF_SESSION.1)
-                .args(&args),
-            root.path(),
-            &roster_bytes,
-        );
+fn a_class_held_by_admiral_loads_as_general_with_a_warning() {
+    let (root, group) = setup_group();
+    let catalog = |holder: &str| {
+        json!({"version": 3, "classes": [
+            {"name": "wording", "covers": "Shared wording fixes", "holder": holder}
+        ]})
+    };
+    let former = serde_json::to_vec(&catalog("admiral")).unwrap();
+    for args in [vec!["house", "check", "--json"], load_args(&group)] {
+        let out = run(&root, &args, Some(&former));
         assert!(out.status.success(), "{args:?}: {out:?}");
-        let mut oversized = roster_bytes.clone();
-        oversized.push(b' ');
-        let out = support::output_with_input(
-            root.command(env!("CARGO_BIN_EXE_formation"))
-                .env(CHIEF_SESSION.0, CHIEF_SESSION.1)
-                .args(&args),
-            root.path(),
-            &oversized,
-        );
-        assert_eq!(out.status.code(), Some(1));
-        let error: Value = serde_json::from_slice(&out.stderr).unwrap();
-        assert_eq!(error["code"], "roster_input");
-        assert_eq!(error["error"], "roster exceeds 256 KiB");
+        let warning = String::from_utf8(out.stderr).unwrap();
+        assert!(warning.starts_with("warning: class wording"), "{warning}");
+        assert_eq!(warning.lines().count(), 1, "{warning}");
     }
-    let mut grants = br#"{"version":1,"grants":[],"classes":[]}"#.to_vec();
-    grants.resize(256 * 1024, b' ');
-    let out = support::output_with_input(
-        root.command(env!("CARGO_BIN_EXE_formation"))
-            .args(load_args(&room)),
-        root.path(),
-        &grants,
+
+    let view = ok_json(
+        &root,
+        &[
+            "grant", "list", "--group", &group, "--by", "class", "--json",
+        ],
     );
-    assert!(out.status.success(), "{out:?}");
+    let class = view["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|section| section["key"] == "wording")
+        .unwrap();
+    assert_eq!(class["default_holder"], "general");
+    // The current word is the same catalog, and it loads in silence.
+    let out = load(&root, &group, &catalog("general"));
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    let loaded: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(loaded["unchanged"], true, "{loaded}");
 }
 
-fn run_with_format(root: &TempRoot, args: &[&str], stdin: &[u8], format: &str) -> Output {
-    let mut child = root
-        .command(env!("CARGO_BIN_EXE_formation"))
-        .args(args)
-        .env("FORMATION_FORMAT", format)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(stdin).unwrap();
-    child.wait_with_output().unwrap()
+#[test]
+fn house_commands_accept_a_catalog_at_the_stdin_limit() {
+    let (root, group) = setup_group();
+    let mut catalog = serde_json::to_vec(&file()).unwrap();
+    catalog.resize(256 * 1024, b' ');
+    for args in [vec!["house", "check"], load_args(&group)] {
+        let out = run(&root, &args, Some(&catalog));
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
 }

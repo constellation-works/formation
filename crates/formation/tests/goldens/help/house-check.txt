@@ -3,12 +3,11 @@ Validate a version 1, 2 or 3 house catalog on stdin offline (maximum 256 KiB)
 Usage: formation house check [OPTIONS]
 
 Options:
-      --json                   Print the result as JSON
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --json               Print the result as JSON
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help
 
-Reads TOML or JSON. Validates catalog structure offline without opening a room or roster.
+Reads TOML or JSON. Validates catalog structure offline without opening a group or roster.
 Loading also checks that named seats exist in the applied roster.
 
 Example:

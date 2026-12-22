@@ -6,13 +6,12 @@ Arguments:
   [GROUP]  Group ID
 
 Options:
-      --seat <SEAT>            Start only this seat; repeat for more. Defaults to all non-retired planned seats. After admission, selecting a retired planned seat returns seat_retired
-      --replace                Replace the seat's current occupant; requires one --seat and --generation
-      --generation <N>         Occupant generation the replacement expects to find
-      --json                   Print the result as JSON
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --seat <SEAT>        Start only this seat; repeat for more. Defaults to all non-retired planned seats. After admission, selecting a retired planned seat returns seat_retired
+      --replace            Replace the seat's current occupant; requires one --seat and --generation
+      --generation <N>     Occupant generation the replacement expects to find
+      --json               Print the result as JSON
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help
 
 Exactly one GROUP or --group is required. For each selected planned seat, in hierarchy order,
 Formation records a fresh start token and the expected occupant generation before launching it
@@ -31,6 +30,6 @@ own session, the colonel or the general may hand it off. The seat, its history a
 stay; the replaced session can no longer write, deliver hooks or join the seat again.
 
 Examples:
-  formation --cli-version 2 group start g-23 --json
-  formation --cli-version 2 group start g-23 --seat scribe-lt
-  formation --cli-version 2 group start g-23 --seat 0-colonel --replace --generation 1
+  formation group start g-23 --json
+  formation group start g-23 --seat scribe-lt
+  formation group start g-23 --seat 0-colonel --replace --generation 1

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::output;
 
-/// Add a watch to the room's set, or replace the one with the same name and recipient.
+/// Add a watch to the group's set, or replace the one with the same name and recipient.
 #[derive(Args)]
 #[command(after_help = "\
 A replaced watch keeps its remembered fingerprints. One word after `--` is shell text, as
@@ -32,9 +32,6 @@ pub(super) struct Add {
         value_parser = clap::value_parser!(u64).range(watch::MIN_EVERY_SECONDS..),
     )]
     every: u64,
-    /// Room name or directory path.
-    #[arg(value_name = "ROOM", conflicts_with = "room")]
-    pub(super) room_pos: Option<String>,
     /// Command to run through `sh -c` from the current directory.
     #[arg(last = true, required = true, value_name = "COMMAND")]
     command: Vec<String>,

@@ -1,16 +1,11 @@
 Block until a caller-supplied probe returns new items or a read failure
 
-Usage: formation watch wait [OPTIONS] --probe <NAME=COMMAND> [ROOM]
-
-Arguments:
-  [ROOM]  Room name or directory path
+Usage: formation watch wait [OPTIONS] --probe <NAME=COMMAND>
 
 Options:
-      --probe <NAME=COMMAND>   Probe to run as <name>=<command>; repeat for multiple probes
-      --room <NAME|PATH>       Room name or directory path (default: $FORMATION_ROOM or session file)
-      --as <SEAT>              Seat name for this command (default: seat recorded for this session)
-      --every <SECONDS>        Seconds between polls (minimum 10) [default: 120]
-      --timeout <SECONDS>      Seconds to wait (zero runs a single pass) [default: 300]
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --as <SEAT>             Seat name for this command (default: seat recorded for this session)
+      --probe <NAME=COMMAND>  Probe to run as <name>=<command>; repeat for multiple probes
+      --every <SECONDS>       Seconds between polls (minimum 10) [default: 120]
+      --timeout <SECONDS>     Seconds to wait (zero runs a single pass) [default: 300]
+      --group <NAME|PATH>     Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help                  Print help

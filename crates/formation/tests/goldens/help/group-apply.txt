@@ -6,12 +6,11 @@ Arguments:
   [GROUP]  Group ID
 
 Options:
-      --revision <N>           Revision the plan was prepared against
-      --confirm                Apply the previewed change
-      --json                   Print the result as JSON
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --revision <N>       Revision the plan was prepared against
+      --confirm            Apply the previewed change
+      --json               Print the result as JSON
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help
 
 Exactly one GROUP or --group is required. Reads one JSON platoon plan on stdin (maximum 256 KiB)
 and previews the seats it adds, changes and removes at --revision; nothing is written until
@@ -20,5 +19,5 @@ a seat a session has held. A suspended or closed group takes no new assignments.
 duty.toml snapshot pinned when the group opened.
 
 Examples:
-  formation --cli-version 2 group apply g-23 --revision 1 < plan.json
-  formation --cli-version 2 group apply g-23 --revision 1 --confirm --json < plan.json
+  formation group apply g-23 --revision 1 < plan.json
+  formation group apply g-23 --revision 1 --confirm --json < plan.json

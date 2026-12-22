@@ -5,7 +5,7 @@ An Antigravity conversation can hold a seat. It cannot be woken when idle, so it
 ## Start a seat
 
 - No host adapter has been qualified for Antigravity, so `group start` leaves a pending manual start. Open the conversation and send `formation seat <seat> <group>` as its first message.
-- If the skill is not loaded there, send `Run formation --cli-version 2 mail join <seat> --group <group>, then roster show <seat>, and take that seat.`
+- If the skill is not loaded there, send `Run formation mail join <seat> --group <group>, then roster show <seat>, and take that seat.`
 - Formation reads the conversation ID from `ANTIGRAVITY_CONVERSATION_ID`. Always name the seat and group when you join: finding them through Scribe has not been tested here.
 
 ## Session title

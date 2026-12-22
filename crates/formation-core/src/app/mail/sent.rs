@@ -1,17 +1,16 @@
 use formation_store::contract::GENERAL;
-use formation_store::{GroupId, HomeStore};
+use formation_store::{GroupId, HomeStore, Snapshot};
 
-use super::{Error, Outcome, SeatRef, Store, read_seat, refused};
+use super::{Error, Outcome, SeatRef, read_seat, refused};
 
-pub(super) fn run(store: &Store, caller: SeatRef<'_>, limit: i64) -> Result<Outcome, Error> {
+pub(super) fn run(snapshot: &Snapshot, caller: SeatRef<'_>, limit: i64) -> Result<Outcome, Error> {
     if limit < 1 {
         return Err(refused(
             "invalid_limit",
             "--limit must be a positive integer",
         ));
     }
-    let snapshot = store.read_compat()?;
-    let seat = read_seat(&snapshot, caller)?;
+    let seat = read_seat(snapshot, caller)?;
     let (total, messages) = snapshot.messages().sent(&seat, limit)?;
     Ok(Outcome::SentHistory { messages, total })
 }

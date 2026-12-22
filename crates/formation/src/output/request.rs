@@ -173,7 +173,7 @@ pub(crate) fn write(result: Result<Outcome, Error>, format: Format) -> ExitCode 
 
 fn write_list(payloads: &[Payload<'_>], by_chief: bool, json: bool) -> ExitCode {
     if payloads.is_empty() {
-        let _ = writeln!(io::stderr().lock(), "No requests match in this room.");
+        let _ = writeln!(io::stderr().lock(), "No requests match in this group.");
     }
     if json {
         return write_json(&payloads);

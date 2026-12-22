@@ -7,7 +7,6 @@ mod runtime;
 #[cfg(test)]
 mod tests;
 
-pub use app::roster::Summary;
 pub use composition::Env;
 pub use cw_base::Error;
 pub use cw_base::Kind;

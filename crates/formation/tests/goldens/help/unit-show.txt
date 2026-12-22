@@ -1,18 +1,17 @@
-Explain a unit kind definition, or show a deployed unit instance under --cli-version 2
+Explain a unit kind definition, or show a deployed unit instance
 
 Usage: formation unit show [OPTIONS] <UNIT>
 
 Arguments:
-  <UNIT>  Reserved unit kind name, or deployed unit instance ID under --cli-version 2
+  <UNIT>  Reserved unit kind name, or deployed unit instance ID
 
 Options:
-      --json                   Print a JSON document
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --json               Print a JSON document
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help
 
 Use a reserved unit kind name (army-group, battalion, company, platoon, squad) to explain a
-definition, or a deployed unit ID (under --cli-version 2) to inspect an instance in a group.
+definition, or a deployed unit ID to inspect an instance in a group.
 
 Example:
   formation unit show platoon --json

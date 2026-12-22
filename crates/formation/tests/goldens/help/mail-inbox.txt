@@ -1,15 +1,10 @@
 Read unacknowledged messages or wait for up to 900 seconds
 
-Usage: formation mail inbox [OPTIONS] [ROOM]
-
-Arguments:
-  [ROOM]  Room name or directory path
+Usage: formation mail inbox [OPTIONS]
 
 Options:
-      --room <NAME|PATH>       Room name or directory path (default: $FORMATION_ROOM or session file)
-      --wait <WAIT>            Seconds to wait for the first unacknowledged message [default: 0]
-      --as <SEAT>              Seat name for this command (default: seat recorded for this session, or admiral at a terminal)
-      --json                   Print JSON, overriding $FORMATION_FORMAT (auto, human or json)
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --as <SEAT>          Seat name for this command (default: seat recorded for this session, or the general at a terminal)
+      --wait <WAIT>        Seconds to wait for the first unacknowledged message [default: 0]
+      --json               Print JSON, overriding $FORMATION_FORMAT (auto, human or json)
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help

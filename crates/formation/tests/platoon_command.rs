@@ -1,4 +1,4 @@
-//! End-to-end v2 transition matrix against archived and active legacy rooms, interim singleton
+//! End-to-end matrix against archived and active legacy rooms, interim singleton
 //! stores, `duty.toml`, backups, session routing and artifact-only group layout.
 #![cfg(unix)]
 #![allow(
@@ -19,19 +19,13 @@ mod support;
 use cw_testkit::TempRoot;
 use formation_store::GroupId;
 use formation_store::HomeStore;
-use formation_store::OpeningAttempt;
 use formation_store::SessionId;
-use formation_store::Store;
 use formation_store::contract::ArtifactAuthorRequest;
 use formation_store::contract::ArtifactOperationId;
 use formation_store::contract::ArtifactSource;
 use formation_store::contract::ArtifactVisibility;
 use formation_store::contract::CloseGroup;
-use formation_store::contract::GROUP_FORMAT_VERSION;
 use formation_store::contract::GroupCloseKind;
-use formation_store::contract::GroupIdentityRequest;
-use formation_store::contract::GroupLifecycle;
-use formation_store::contract::OpenGroup;
 use formation_store::contract::SaveArtifact;
 use serde_json::Value;
 use std::fs;
@@ -130,23 +124,6 @@ impl Home {
         let out = support::output_with_input(&mut command, self.root.path(), b"");
         assert!(out.status.success(), "{script}: {out:?}");
     }
-
-    fn sql_scalar(&self, db: &Path, query: &str) -> String {
-        let mut command = self.root.command("python3");
-        command.args([
-            "-c",
-            "import sqlite3, sys\n\
-             conn = sqlite3.connect(sys.argv[1])\n\
-             row = conn.execute(sys.argv[2]).fetchone()\n\
-             conn.close()\n\
-             print('' if row is None or row[0] is None else row[0], end='')",
-            db.to_str().unwrap(),
-            query,
-        ]);
-        let out = support::output_with_input(&mut command, self.root.path(), b"");
-        assert!(out.status.success(), "{query}: {out:?}");
-        String::from_utf8(out.stdout).unwrap()
-    }
 }
 
 fn private_dir(path: &Path) {
@@ -168,79 +145,17 @@ fn entries(path: &Path) -> Vec<String> {
     names
 }
 
-fn seed_closed_legacy_room(home: &Home, room: &str) -> PathBuf {
-    let dir = home.path().join("rooms").join(room);
-    private_dir(&dir);
-    let store = Store::create(&dir).unwrap();
-    store
-        .write(|tx| {
-            let session = SessionId::try_new("legacy-old-session").unwrap();
-            tx.seats().bind("old-sgt", Some(&session))?;
-            tx.messages()
-                .insert("chief", "old-sgt", "pre-wal", "Preserved before WAL", 10)?;
-            tx.close_room(20, "chief")
-        })
-        .unwrap();
-    let seats_dir = dir.join("seats");
-    private_dir(&seats_dir);
-    let seat_dir = seats_dir.join("old-sgt");
-    private_dir(&seat_dir);
-    private_file(&seat_dir.join("brief.md"), b"legacy scratch brief");
-    private_file(&seat_dir.join("mute"), b"legacy mute marker");
-    private_file(&seat_dir.join("review.log"), b"verified review evidence\n");
-    dir
-}
-
-/// Criterion 4: only legacy v1 join returns `seat_dir` and creates a seat directory. V2 join and
-/// rebind create no group/seat/session folder, the first artifact creates only
-/// `groups/<id>/artifacts/`, and imported scratch files never become live state.
+/// A join and a rebind create no group, seat or session folder; the first artifact creates only
+/// `groups/<id>/artifacts/`.
 #[test]
 fn join_output_and_artifact_only_layout() {
     let home = Home::new();
     home.write_duty(DUTY);
 
-    let legacy_json = home.ok_json(
-        Some("legacy-join-sess"),
-        &[
-            "--cli-version",
-            "1",
-            "mail",
-            "join",
-            "chief",
-            "--room",
-            "legacy-room",
-            "--json",
-        ],
-        b"",
-    );
-    let expected_dir = home.path().join("rooms/legacy-room/seats/chief");
-    assert_eq!(legacy_json["seat_dir"], expected_dir.to_str().unwrap());
-    assert!(expected_dir.is_dir());
-
-    let legacy_human = home.run(
-        Some("legacy-join-sess"),
-        &[
-            "--cli-version",
-            "1",
-            "mail",
-            "join",
-            "chief",
-            "--room",
-            "legacy-room",
-        ],
-        &[("FORMATION_FORMAT", "human")],
-        b"",
-    );
-    assert!(legacy_human.status.success(), "{legacy_human:?}");
-    let legacy_text = String::from_utf8(legacy_human.stdout).unwrap();
-    assert!(legacy_text.contains("Seat folder:"), "{legacy_text}");
-
     // `mail join` refuses an unknown group and never opens one (#897), so open `g-layout` first.
     home.ok_json(
         None,
         &[
-            "--cli-version",
-            "2",
             "group",
             "add",
             "--attempt",
@@ -254,16 +169,7 @@ fn join_output_and_artifact_only_layout() {
 
     let v2_first = home.ok_json(
         Some("v2-join-sess-1"),
-        &[
-            "--cli-version",
-            "2",
-            "mail",
-            "join",
-            "orbit-lt",
-            "--group",
-            "g-layout",
-            "--json",
-        ],
+        &["mail", "join", "orbit-lt", "--group", "g-layout", "--json"],
         b"",
     );
     assert!(v2_first.get("seat_dir").is_none(), "{v2_first}");
@@ -273,16 +179,7 @@ fn join_output_and_artifact_only_layout() {
     // Rebind the same seat to a new session: still no `seat_dir`, no group/seat/session folder.
     let v2_rebind = home.ok_json(
         Some("v2-join-sess-2"),
-        &[
-            "--cli-version",
-            "2",
-            "mail",
-            "join",
-            "orbit-lt",
-            "--group",
-            "g-layout",
-            "--json",
-        ],
+        &["mail", "join", "orbit-lt", "--group", "g-layout", "--json"],
         b"",
     );
     assert!(v2_rebind.get("seat_dir").is_none(), "{v2_rebind}");
@@ -290,15 +187,7 @@ fn join_output_and_artifact_only_layout() {
 
     let v2_human = home.run(
         Some("v2-join-sess-2"),
-        &[
-            "--cli-version",
-            "2",
-            "mail",
-            "join",
-            "orbit-lt",
-            "--group",
-            "g-layout",
-        ],
+        &["mail", "join", "orbit-lt", "--group", "g-layout"],
         &[("FORMATION_FORMAT", "human")],
         b"",
     );
@@ -335,339 +224,17 @@ fn join_output_and_artifact_only_layout() {
         })
         .unwrap();
     assert_eq!(entries(&home.path().join("groups/g-layout")), ["artifacts"]);
-
-    // Import a closed legacy room carrying a brief, a mute file, and one selected review log.
-    let source = seed_closed_legacy_room(&home, "closed-scratch");
-    let preview = home.ok_json(
-        None,
-        &[
-            "--cli-version",
-            "2",
-            "group",
-            "import",
-            "closed-scratch",
-            "--json",
-        ],
-        b"",
-    );
-    let fingerprint = preview["fingerprint"].as_str().unwrap();
-    let imported = home.ok_json(
-        None,
-        &[
-            "--cli-version",
-            "2",
-            "group",
-            "import",
-            "closed-scratch",
-            "--confirm",
-            "--fingerprint",
-            fingerprint,
-            "--evidence",
-            "seats/old-sgt/review.log",
-            "--json",
-        ],
-        b"",
-    );
-    assert_eq!(imported["artifacts"].as_object().unwrap().len(), 1);
-    assert!(
-        imported["artifacts"]
-            .get("seats/old-sgt/review.log")
-            .is_some()
-    );
-    assert_eq!(
-        entries(&home.path().join("groups/closed-scratch")),
-        ["artifacts"]
-    );
-    assert!(source.join("seats/old-sgt/brief.md").is_file());
-    assert!(source.join("seats/old-sgt/mute").is_file());
-    assert!(source.join("seats/old-sgt/review.log").is_file());
-    assert!(!home.path().join("groups/closed-scratch/seats").exists());
 }
 
-/// Criteria 1 & 3 + seats/handoff comment: inject a crash during import of a closed room with
-/// committed WAL rows. Retry restores one complete history with zero loss, zero duplicate routes,
-/// zero revived authority, idempotent replay, and unavailable legacy handoff history.
+/// A full-home backup restores its artifacts, and an unsupported future schema version is refused.
 #[test]
-fn import_crash_with_wal_rows_preserves_history_without_revived_authority() {
+fn a_home_backup_restores_artifacts_and_a_future_schema_is_refused() {
     let home = Home::new();
     home.write_duty(DUTY);
-    let source = seed_closed_legacy_room(&home, "wal-room");
-    let source_db = source.join("inbox.sqlite3");
-
-    // Seed `formation.sqlite3` so we can attach an abort trigger on `group_import`.
+    // Full-home backup/restore round-trip keeps a durable artifact.
     home.ok_json(
         None,
         &[
-            "--cli-version",
-            "2",
-            "group",
-            "add",
-            "--attempt",
-            "seed",
-            "--scribe-id",
-            "g-seed",
-            "--json",
-        ],
-        PLAN,
-    );
-    home.sql(
-        &home.path().join("formation.sqlite3"),
-        "CREATE TRIGGER fail_import_publish BEFORE INSERT ON group_import
-         BEGIN SELECT RAISE(ABORT, 'injected import crash'); END;",
-    );
-
-    // Hold a reader open while committing one message so it lives in WAL when preview/import run.
-    let mut script = home.root.command("python3");
-    script.args([
-        "-c",
-        concat!(
-            "import json, os, sqlite3, subprocess, sys\n",
-            "db_path, bin_path, cwd, home_dir = sys.argv[1:]\n",
-            "env = dict(os.environ)\n",
-            "env['FORMATION_HOME'] = home_dir\n",
-            "reader = sqlite3.connect(db_path)\n",
-            "reader.execute('BEGIN')\n",
-            "reader.execute('SELECT count(*) FROM messages').fetchone()\n",
-            "writer = sqlite3.connect(db_path)\n",
-            "writer.execute(\n",
-            "    \"INSERT INTO messages(sender, recipient, id, body, sent, ack) \"\n",
-            "    \"VALUES ('chief', 'old-sgt', 'wal-msg', 'Only in WAL', 11, 1)\"\n",
-            ")\n",
-            "writer.commit()\n",
-            "writer.close()\n",
-            "def run(args):\n",
-            "    return subprocess.run([bin_path, '--cli-version', '2', *args], cwd=cwd, env=env,\n",
-            "                          capture_output=True, text=True)\n",
-            "prev = run(['group', 'import', 'wal-room', '--json'])\n",
-            "assert prev.returncode == 0, prev.stderr\n",
-            "preview = json.loads(prev.stdout)\n",
-            "assert preview['counts']['messages'] == 2, preview\n",
-            "crash = run(['group', 'import', 'wal-room', '--confirm',\n",
-            "             '--fingerprint', preview['fingerprint'],\n",
-            "             '--evidence', 'seats/old-sgt/review.log', '--json'])\n",
-            "assert crash.returncode != 0, crash.stdout\n",
-            "reader.rollback()\n",
-            "reader.close()\n",
-            "print(preview['fingerprint'], end='')",
-        ),
-        source_db.to_str().unwrap(),
-        BIN,
-        home.root.path().to_str().unwrap(),
-        home.path().to_str().unwrap(),
-    ]);
-    let phase1 = support::output_with_input(&mut script, home.root.path(), b"");
-    assert!(phase1.status.success(), "{phase1:?}");
-    let fingerprint = String::from_utf8(phase1.stdout).unwrap();
-
-    // Verify crash left no partial published group or manifest and kept the source intact.
-    let db_path = home.path().join("formation.sqlite3");
-    assert_eq!(
-        home.sql_scalar(
-            &db_path,
-            "SELECT count(*) FROM group_import WHERE group_id = 'wal-room'"
-        ),
-        "0"
-    );
-    assert_eq!(
-        home.sql_scalar(
-            &db_path,
-            "SELECT count(*) FROM group_record WHERE group_id = 'wal-room'"
-        ),
-        "0"
-    );
-    assert!(source.join("seats/old-sgt/review.log").is_file());
-
-    // Clear the injected failure and retry with the same fingerprint.
-    home.sql(&db_path, "DROP TRIGGER fail_import_publish;");
-    let imported = home.ok_json(
-        None,
-        &[
-            "--cli-version",
-            "2",
-            "group",
-            "import",
-            "wal-room",
-            "--confirm",
-            "--fingerprint",
-            &fingerprint,
-            "--evidence",
-            "seats/old-sgt/review.log",
-            "--json",
-        ],
-        b"",
-    );
-    let replay = home.ok_json(
-        None,
-        &[
-            "--cli-version",
-            "2",
-            "group",
-            "import",
-            "wal-room",
-            "--confirm",
-            "--fingerprint",
-            &fingerprint,
-            "--evidence",
-            "seats/old-sgt/review.log",
-            "--json",
-        ],
-        b"",
-    );
-    assert_eq!(replay, imported);
-    assert_eq!(
-        home.sql_scalar(
-            &db_path,
-            "SELECT count(*) FROM group_import WHERE group_id = 'wal-room'"
-        ),
-        "1"
-    );
-
-    let store = HomeStore::open(&home.path()).unwrap();
-    let group_id = GroupId::try_new("wal-room").unwrap();
-    let view = store.read().unwrap();
-    let group = view.group(&group_id).unwrap();
-    assert!(matches!(
-        group.record().lifecycle,
-        GroupLifecycle::Closed(_)
-    ));
-    assert!(group.grants().active().unwrap().is_empty());
-    assert!(
-        view.session_route(&SessionId::try_new("legacy-old-session").unwrap())
-            .unwrap()
-            .is_none()
-    );
-    drop(view);
-
-    // Restoring the archived snapshot keeps the committed WAL row verbatim.
-    let restored = home.root.path().join("restored-wal-room");
-    store.restore_imported_room(&group_id, &restored).unwrap();
-    assert_eq!(
-        home.sql_scalar(
-            &restored.join("inbox.sqlite3"),
-            "SELECT ack FROM messages WHERE id = 'wal-msg'"
-        ),
-        "1"
-    );
-    assert_eq!(
-        home.sql_scalar(
-            &restored.join("inbox.sqlite3"),
-            "SELECT count(*) FROM messages"
-        ),
-        "2"
-    );
-
-    // Legacy room has no seats-and-handoff document: report unavailable, never synthesize one.
-    let handoff = home.ok_terminal_json(
-        &[
-            "--cli-version",
-            "2",
-            "group",
-            "handoff",
-            "wal-room",
-            "--json",
-        ],
-        b"",
-    );
-    assert_eq!(handoff["gaps"][0]["id"], "handoff-unavailable");
-}
-
-/// Interim singleton group store import, legacy-write fence, full-home backup/restore round-trip,
-/// and fail-closed refusal on an unsupported future home schema version.
-#[test]
-fn interim_singleton_store_backup_restore_and_future_schema_guard() {
-    let home = Home::new();
-    home.write_duty(DUTY);
-    let rooms = home.path().join("rooms");
-    let attempts = home.path().join("attempts");
-    let id = GroupId::try_new("singleton-1").unwrap();
-    let attempt = OpeningAttempt::try_new("singleton-open").unwrap();
-    let (singleton, _) = Store::open_group(
-        &rooms,
-        &attempts,
-        &OpenGroup {
-            format_version: GROUP_FORMAT_VERSION,
-            opening_attempt: &attempt,
-            identity: GroupIdentityRequest::Local(Some(&id)),
-            title: Some("Interim singleton"),
-            actor: Some("old-colonel"),
-            reason: "fixture open",
-            at: 10,
-            affected_ids: &[],
-            evidence_refs: &[],
-        },
-    )
-    .unwrap();
-    let legacy_err = singleton
-        .write(|tx| tx.close_room(15, "old-chief"))
-        .unwrap_err();
-    assert_eq!(legacy_err.code(), "legacy_write_fenced");
-    singleton
-        .write_group(|tx| {
-            tx.group().close(&CloseGroup {
-                expected_revision: 1,
-                kind: GroupCloseKind::Verified,
-                actor: Some("old-colonel"),
-                reason: "fixture close",
-                successors: &[],
-                at: 20,
-                affected_ids: &[],
-                evidence_refs: &[],
-            })
-        })
-        .unwrap();
-    drop(singleton);
-
-    let preview = home.ok_json(
-        None,
-        &[
-            "--cli-version",
-            "2",
-            "group",
-            "import",
-            "singleton-1",
-            "--json",
-        ],
-        b"",
-    );
-    assert_eq!(preview["outcome"], "preview");
-    let fp = preview["fingerprint"].as_str().unwrap();
-    home.ok_json(
-        None,
-        &[
-            "--cli-version",
-            "2",
-            "group",
-            "import",
-            "singleton-1",
-            "--confirm",
-            "--fingerprint",
-            fp,
-            "--json",
-        ],
-        b"",
-    );
-    let shown = home.ok_json(
-        None,
-        &[
-            "--cli-version",
-            "2",
-            "group",
-            "show",
-            "singleton-1",
-            "--json",
-        ],
-        b"",
-    );
-    assert_eq!(shown["source"], "singleton_group");
-    assert_eq!(shown["status"], "closed");
-    assert_eq!(shown["title"], "Interim singleton");
-
-    // Full-home backup/restore round-trip keeps the imported archive and a durable v2 artifact.
-    home.ok_json(
-        None,
-        &[
-            "--cli-version",
-            "2",
             "group",
             "add",
             "--attempt",
@@ -680,16 +247,7 @@ fn interim_singleton_store_backup_restore_and_future_schema_guard() {
     );
     home.ok_json(
         Some("backup-orbit-sess"),
-        &[
-            "--cli-version",
-            "2",
-            "mail",
-            "join",
-            "orbit-lt",
-            "--group",
-            "g-backup",
-            "--json",
-        ],
+        &["mail", "join", "orbit-lt", "--group", "g-backup", "--json"],
         b"",
     );
     let proof = home.root.path().join("backup-proof.log");
@@ -728,273 +286,13 @@ fn interim_singleton_store_backup_restore_and_future_schema_guard() {
         fs::read(&restored_file).unwrap(),
         b"round-trip artifact payload\n"
     );
-    assert!(
-        restored_store
-            .read()
-            .unwrap()
-            .import_manifest(&id)
-            .unwrap()
-            .is_some()
-    );
-
     // Bumping SQLite user_version to an unsupported future schema fails closed without fallback.
     home.sql(
         &home.path().join("formation.sqlite3"),
         "PRAGMA user_version = 999;",
     );
-    let err_out = home.run(
-        None,
-        &[
-            "--cli-version",
-            "2",
-            "group",
-            "show",
-            "singleton-1",
-            "--json",
-        ],
-        &[],
-        b"",
-    );
+    let err_out = home.run(None, &["group", "show", "g-backup", "--json"], &[], b"");
     assert!(!err_out.status.success(), "{err_out:?}");
-}
-
-/// Criterion 2: unversioned default stays v1, explicit `--cli-version 1|2` disambiguates
-/// `roster list`/`show` and `completions`, v2 warns on stderr for legacy selectors while leaving
-/// stdout JSON clean, and selector conflicts refuse before stdin/store access.
-#[test]
-fn versioned_cli_matrix_warnings_completions_and_selector_conflicts() {
-    let home = Home::new();
-    home.write_duty(DUTY);
-    home.ok_json(
-        None,
-        &[
-            "--cli-version",
-            "2",
-            "group",
-            "add",
-            "--attempt",
-            "cli-matrix",
-            "--scribe-id",
-            "g-cli",
-            "--json",
-        ],
-        PLAN,
-    );
-    home.ok_json(
-        Some("cli-legacy-sess"),
-        &[
-            "--cli-version",
-            "1",
-            "mail",
-            "join",
-            "chief",
-            "--room",
-            "cli-legacy",
-            "--json",
-        ],
-        b"",
-    );
-
-    let default_list = home.ok_json(None, &["roster", "list", "--json"], b"");
-    let v1_list = home.ok_json(
-        None,
-        &["--cli-version", "1", "roster", "list", "--json"],
-        b"",
-    );
-    assert_eq!(default_list, v1_list);
-    assert!(default_list.is_array());
-
-    let v2_list = home.ok_json(
-        None,
-        &[
-            "--cli-version",
-            "2",
-            "roster",
-            "list",
-            "--group",
-            "g-cli",
-            "--json",
-        ],
-        b"",
-    );
-    assert!(v2_list["seats"].is_array());
-
-    // Repeatable rank name is refused in v2 `roster show`, while exact seat ID succeeds.
-    home.refused(
-        None,
-        &[
-            "--cli-version",
-            "2",
-            "roster",
-            "show",
-            "lieutenant",
-            "--group",
-            "g-cli",
-            "--json",
-        ],
-        b"",
-        "ambiguous_rank_lookup",
-    );
-    let shown_seat = home.ok_json(
-        None,
-        &[
-            "--cli-version",
-            "2",
-            "roster",
-            "show",
-            "orbit-lt",
-            "--group",
-            "g-cli",
-            "--json",
-        ],
-        b"",
-    );
-    assert_eq!(shown_seat["seat"], "orbit-lt");
-
-    // V1-only actions refuse under v2; v2-only actions refuse under v1.
-    for args in [
-        vec!["--cli-version", "2", "card", "show", "chief", "--json"],
-        vec!["--cli-version", "2", "roster", "check", "--json"],
-        vec![
-            "--cli-version",
-            "2",
-            "roster",
-            "apply",
-            "--group",
-            "g-cli",
-            "--json",
-        ],
-        vec![
-            "--cli-version",
-            "2",
-            "roster",
-            "close",
-            "--group",
-            "g-cli",
-            "--json",
-        ],
-        vec![
-            "--cli-version",
-            "2",
-            "roster",
-            "list",
-            "--status",
-            "active",
-            "--json",
-        ],
-    ] {
-        home.refused(None, &args, b"", "unsupported_cli_version_action");
-    }
-    for args in [
-        vec![
-            "--cli-version",
-            "1",
-            "roster",
-            "list",
-            "--rank",
-            "colonel",
-            "--json",
-        ],
-        vec![
-            "--cli-version",
-            "1",
-            "roster",
-            "list",
-            "--all-groups",
-            "--json",
-        ],
-        vec!["--cli-version", "1", "roster", "add", "extra", "--json"],
-    ] {
-        let out = home.run(None, &args, &[], b"");
-        assert!(!out.status.success(), "{args:?} unexpectedly succeeded");
-    }
-
-    // Legacy selectors warn on stderr under v2 while stdout JSON matches `--group`.
-    let canon = home.ok_json(
-        None,
-        &[
-            "--cli-version",
-            "2",
-            "status",
-            "--group",
-            "cli-legacy",
-            "--as",
-            "chief",
-            "--json",
-        ],
-        b"",
-    );
-    for (args, env, needle) in [
-        (
-            vec![
-                "--cli-version",
-                "2",
-                "status",
-                "--room",
-                "cli-legacy",
-                "--as",
-                "chief",
-                "--json",
-            ],
-            vec![],
-            "--room",
-        ),
-        (
-            vec![
-                "--cli-version",
-                "2",
-                "status",
-                "cli-legacy",
-                "--as",
-                "chief",
-                "--json",
-            ],
-            vec![],
-            "ROOM",
-        ),
-        (
-            vec!["--cli-version", "2", "status", "--as", "chief", "--json"],
-            vec![("FORMATION_ROOM", "cli-legacy")],
-            "FORMATION_ROOM",
-        ),
-    ] {
-        let out = home.run(None, &args, &env, b"");
-        assert!(out.status.success(), "{args:?}: {out:?}");
-        let stderr = String::from_utf8(out.stderr).unwrap();
-        assert!(stderr.contains("warning:"), "{args:?}: {stderr}");
-        assert!(stderr.contains(needle), "{args:?}: {stderr}");
-        let parsed: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(parsed, canon, "{args:?}");
-    }
-
-    // Conflicting selectors refuse before reading stdin or opening storage.
-    home.refused(
-        None,
-        &[
-            "--cli-version",
-            "2",
-            "status",
-            "--group",
-            "g-cli",
-            "--room",
-            "cli-legacy",
-            "--json",
-        ],
-        b"",
-        "group_selector_conflict",
-    );
-    let env_conflict = home.run(
-        None,
-        &["--cli-version", "2", "status", "--json"],
-        &[
-            ("FORMATION_GROUP", "g-cli"),
-            ("FORMATION_ROOM", "cli-legacy"),
-        ],
-        b"",
-    );
-    assert!(!env_conflict.status.success());
-    let conflict_body: Value = serde_json::from_slice(&env_conflict.stderr).unwrap();
-    assert_eq!(conflict_body["code"], "group_selector_conflict");
 }
 
 /// Criterion 1 & 3 + seats/handoff comment: replay yields no duplicate staffing, `duty.toml` edits
@@ -1008,8 +306,6 @@ fn two_group_isolation_duty_pinning_replay_and_scoped_handoff_exports() {
     let first = home.ok_json(
         None,
         &[
-            "--cli-version",
-            "2",
             "group",
             "add",
             "--attempt",
@@ -1023,8 +319,6 @@ fn two_group_isolation_duty_pinning_replay_and_scoped_handoff_exports() {
     let replay = home.ok_json(
         None,
         &[
-            "--cli-version",
-            "2",
             "group",
             "add",
             "--attempt",
@@ -1036,19 +330,7 @@ fn two_group_isolation_duty_pinning_replay_and_scoped_handoff_exports() {
         PLAN,
     );
     assert_eq!(first["group"]["id"], replay["group"]["id"]);
-    let seats_a = home.ok_json(
-        None,
-        &[
-            "--cli-version",
-            "2",
-            "roster",
-            "list",
-            "--group",
-            "g-a",
-            "--json",
-        ],
-        b"",
-    );
+    let seats_a = home.ok_json(None, &["roster", "list", "--group", "g-a", "--json"], b"");
     assert_eq!(seats_a["seats"].as_array().unwrap().len(), 8);
 
     // Edit duty.toml after opening `g-a`; `g-a` keeps its pinned digest, `g-b` gets the new one.
@@ -1060,8 +342,6 @@ fn two_group_isolation_duty_pinning_replay_and_scoped_handoff_exports() {
     home.ok_json(
         None,
         &[
-            "--cli-version",
-            "2",
             "group",
             "add",
             "--attempt",
@@ -1075,8 +355,6 @@ fn two_group_isolation_duty_pinning_replay_and_scoped_handoff_exports() {
     let duty_a = home.ok_json(
         None,
         &[
-            "--cli-version",
-            "2",
             "duty",
             "show",
             "orbit-lt",
@@ -1090,8 +368,6 @@ fn two_group_isolation_duty_pinning_replay_and_scoped_handoff_exports() {
     let duty_b = home.ok_json(
         None,
         &[
-            "--cli-version",
-            "2",
             "duty",
             "show",
             "orbit-lt",
@@ -1107,51 +383,22 @@ fn two_group_isolation_duty_pinning_replay_and_scoped_handoff_exports() {
     // Identical seat IDs in `g-a` and `g-b` stay isolated across joins, mail, and grants.
     home.ok_json(
         Some("ga-colonel"),
-        &[
-            "--cli-version",
-            "2",
-            "mail",
-            "join",
-            "0-colonel",
-            "--group",
-            "g-a",
-            "--json",
-        ],
+        &["mail", "join", "0-colonel", "--group", "g-a", "--json"],
         b"",
     );
     home.ok_json(
         Some("ga-orbit"),
-        &[
-            "--cli-version",
-            "2",
-            "mail",
-            "join",
-            "orbit-lt",
-            "--group",
-            "g-a",
-            "--json",
-        ],
+        &["mail", "join", "orbit-lt", "--group", "g-a", "--json"],
         b"",
     );
     home.ok_json(
         Some("gb-orbit"),
-        &[
-            "--cli-version",
-            "2",
-            "mail",
-            "join",
-            "orbit-lt",
-            "--group",
-            "g-b",
-            "--json",
-        ],
+        &["mail", "join", "orbit-lt", "--group", "g-b", "--json"],
         b"",
     );
     home.ok_json(
         Some("ga-colonel"),
         &[
-            "--cli-version",
-            "2",
             "mail",
             "send",
             "orbit-lt",
@@ -1167,28 +414,12 @@ fn two_group_isolation_duty_pinning_replay_and_scoped_handoff_exports() {
     );
     let inbox_a = home.ok_json(
         Some("ga-orbit"),
-        &[
-            "--cli-version",
-            "2",
-            "mail",
-            "inbox",
-            "--group",
-            "g-a",
-            "--json",
-        ],
+        &["mail", "inbox", "--group", "g-a", "--json"],
         b"",
     );
     let inbox_b = home.ok_json(
         Some("gb-orbit"),
-        &[
-            "--cli-version",
-            "2",
-            "mail",
-            "inbox",
-            "--group",
-            "g-b",
-            "--json",
-        ],
+        &["mail", "inbox", "--group", "g-b", "--json"],
         b"",
     );
     assert_eq!(inbox_a["messages"].as_array().unwrap().len(), 1);
@@ -1209,8 +440,6 @@ fn two_group_isolation_duty_pinning_replay_and_scoped_handoff_exports() {
     home.ok_json(
         Some("ga-orbit"),
         &[
-            "--cli-version",
-            "2",
             "group",
             "handoff",
             "g-a",
@@ -1249,8 +478,6 @@ fn two_group_isolation_duty_pinning_replay_and_scoped_handoff_exports() {
     // replay.
     home.ok_terminal_json(
         &[
-            "--cli-version",
-            "2",
             "group",
             "add",
             "--attempt",
@@ -1265,59 +492,23 @@ fn two_group_isolation_duty_pinning_replay_and_scoped_handoff_exports() {
     );
     home.ok_json(
         Some("gc-orbit"),
-        &[
-            "--cli-version",
-            "2",
-            "mail",
-            "join",
-            "orbit-lt",
-            "--group",
-            "g-c",
-            "--json",
-        ],
+        &["mail", "join", "orbit-lt", "--group", "g-c", "--json"],
         b"",
     );
     home.ok_json(
         Some("gc-scribe"),
-        &[
-            "--cli-version",
-            "2",
-            "mail",
-            "join",
-            "scribe-lt",
-            "--group",
-            "g-c",
-            "--json",
-        ],
+        &["mail", "join", "scribe-lt", "--group", "g-c", "--json"],
         b"",
     );
     let scoped = home.ok_json(
         Some("gc-orbit"),
-        &[
-            "--cli-version",
-            "2",
-            "group",
-            "handoff",
-            "g-a",
-            "--unit",
-            "orbit",
-            "--json",
-        ],
+        &["group", "handoff", "g-a", "--unit", "orbit", "--json"],
         b"",
     );
     assert_eq!(scoped["drafts"].as_array().unwrap().len(), 1);
     let markdown = home.run(
         Some("gc-orbit"),
-        &[
-            "--cli-version",
-            "2",
-            "group",
-            "handoff",
-            "g-a",
-            "--unit",
-            "orbit",
-            "--markdown",
-        ],
+        &["group", "handoff", "g-a", "--unit", "orbit", "--markdown"],
         &[],
         b"",
     );
@@ -1328,16 +519,7 @@ fn two_group_isolation_duty_pinning_replay_and_scoped_handoff_exports() {
 
     home.refused(
         Some("gc-scribe"),
-        &[
-            "--cli-version",
-            "2",
-            "group",
-            "handoff",
-            "g-a",
-            "--unit",
-            "orbit",
-            "--json",
-        ],
+        &["group", "handoff", "g-a", "--unit", "orbit", "--json"],
         b"",
         "group_handoff_refused",
     );
@@ -1351,4 +533,52 @@ fn two_group_isolation_duty_pinning_replay_and_scoped_handoff_exports() {
         .active()
         .unwrap();
     assert!(gc_grants.is_empty());
+}
+
+/// Every removed command, option and setting is an ordinary usage error, and nothing is written.
+#[test]
+fn removed_forms_are_usage_errors_and_write_nothing() {
+    let home = Home::new();
+    let before = entries(&home.path());
+    for args in [
+        &["--cli-version", "1", "group", "list"][..],
+        &["--cli-version", "2", "group", "list"],
+        &["card", "show", "chief"],
+        &["card", "set", "chief"],
+        &["roster", "check"],
+        &["roster", "apply"],
+        &["roster", "close"],
+        &["roster", "list", "--status", "active"],
+        &["group", "import", "old"],
+        &["mail", "who", "--room", "old"],
+        &["mail", "who", "old"],
+        &["status", "old"],
+        &["watch", "list", "old"],
+        &["grant", "list", "old"],
+        &["rule", "list", "--room", "old"],
+        &["house", "load", "old"],
+        &["request", "list", "old"],
+        &["request", "list", "--chief", "0-chief"],
+        &["request", "reopen", "req-1", "--admiral"],
+        &[
+            "request",
+            "settle",
+            "req-1",
+            "--option",
+            "a",
+            "--admiral",
+            "--source",
+            "chat",
+        ],
+    ] {
+        let out = home.run(None, args, &[], b"");
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        assert!(out.stdout.is_empty(), "{args:?}: {out:?}");
+    }
+    let setting = home.run(None, &["mail", "who"], &[("FORMATION_ROOM", "old")], b"");
+    assert_eq!(setting.status.code(), Some(2), "{setting:?}");
+    let error: Value = serde_json::from_slice(&setting.stderr).unwrap();
+    assert_eq!(error["code"], "room_setting_removed");
+    assert!(error["error"].as_str().unwrap().contains("FORMATION_GROUP"));
+    assert_eq!(entries(&home.path()), before);
 }

@@ -32,7 +32,7 @@ async function run(binary, args, env = {}) {
 
 test('arguments are forwarded unchanged, in order, to the native binary', async (t) => {
   const { binary } = fixtureBinary(t, 'for arg in "$@"; do printf "[%s]\\n" "$arg"; done');
-  const args = ['roster', 'check', '--json', '', 'two words', '--room=x y', '-v'];
+  const args = ['group', 'check', '--json', '', 'two words', '--group=x y', '-v'];
   const out = await run(binary, args);
   assert.equal(out.code, 0);
   assert.equal(out.stdout, args.map((arg) => `[${arg}]\n`).join(''));

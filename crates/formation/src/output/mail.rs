@@ -60,27 +60,9 @@ pub(crate) fn failure(error: &formation_core::Error, mode: Mode) -> ExitCode {
     }
 }
 
-/// Render a room-selector conflict found after mail's output mode was resolved.
-pub(crate) fn room_conflict() -> ExitCode {
-    super::common::error::write_usage_error(&json!({
-        "code": "room_selector_conflict",
-        "error": "ROOM cannot be used with --room; choose one room selector",
-    }))
-}
-
 fn payload(out: &Outcome) -> Value {
     match out {
         Outcome::Joined {
-            seat,
-            replaced_session,
-            seat_dir,
-        } => json!({
-            "seat": seat,
-            "rebound": replaced_session.is_some(),
-            "replaced_session": replaced_session,
-            "seat_dir": seat_dir,
-        }),
-        Outcome::JoinedGroup {
             group,
             seat,
             generation,
@@ -124,17 +106,6 @@ fn human(out: &Outcome) -> ExitCode {
 fn write_human(out: &mut impl Write, outcome: &Outcome) -> io::Result<()> {
     match outcome {
         Outcome::Joined {
-            seat,
-            replaced_session,
-            seat_dir,
-        } => {
-            match replaced_session {
-                Some(session) => writeln!(out, "Rebound seat {seat} (replaced session {session})")?,
-                None => writeln!(out, "Joined as {seat}")?,
-            }
-            writeln!(out, "Seat folder: {}", seat_dir.display())
-        }
-        Outcome::JoinedGroup {
             group,
             seat,
             replaced_session,
@@ -190,7 +161,7 @@ fn thread_history(threads: &[Thread], total: usize, full: bool, mode: Mode) -> E
     if views.is_empty() {
         let _ = writeln!(
             io::stderr().lock(),
-            "No matching mail threads in this room."
+            "No matching mail threads in this group."
         );
         if mode == Mode::Piped {
             return ExitCode::SUCCESS;

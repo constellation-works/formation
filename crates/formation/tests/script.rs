@@ -1412,10 +1412,16 @@ else:
     }
 
     // End-to-end: truncated/degraded responses must not mark unlisted items cleared.
-    let join = temp
-        .command(env!("CARGO_BIN_EXE_formation"))
-        .args(["mail", "join", "sentry", "--room"])
-        .arg(temp.path())
+    support::bare_group::open(&temp.home().join(".formation"), "trial");
+    let formation = || {
+        let mut command = temp.command(env!("CARGO_BIN_EXE_formation"));
+        command
+            .env("PATH", &path_env)
+            .env("CLAUDE_CODE_SESSION_ID", "sess-sentry");
+        command
+    };
+    let join = formation()
+        .args(["mail", "join", "sentry", "--group", "trial"])
         .output()
         .unwrap();
     assert!(join.status.success());
@@ -1434,12 +1440,9 @@ else:
     assert!(lines.next().unwrap().starts_with("fp_item_26\tblocked | "));
     assert_eq!(lines.next(), None);
 
-    let mut check = temp.command(env!("CARGO_BIN_EXE_formation"));
+    let mut check = formation();
     check
-        .env("PATH", &path_env)
-        .args(["watch", "--room"])
-        .arg(temp.path())
-        .args(["--as", "sentry", "check", "--"])
+        .args(["watch", "check", "--"])
         .arg(&script)
         .arg("hm_host/ws_demo");
     let checked = support::output_with_input(&mut check, temp.path(), b"");
@@ -1453,20 +1456,8 @@ else:
 
     let probe = format!("attention={} hm_host/ws_demo", script.display());
     let wait_once = || -> serde_json::Value {
-        let out = temp
-            .command(env!("CARGO_BIN_EXE_formation"))
-            .env("PATH", &path_env)
-            .args(["watch", "--room"])
-            .arg(temp.path())
-            .args([
-                "--as",
-                "sentry",
-                "wait",
-                "--probe",
-                &probe,
-                "--timeout",
-                "0",
-            ])
+        let out = formation()
+            .args(["watch", "wait", "--probe", &probe, "--timeout", "0"])
             .output()
             .unwrap();
         assert!(

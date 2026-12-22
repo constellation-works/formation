@@ -1,0 +1,4 @@
+ID  EFFECT    TO          CLASS      WORKSPACE  FOR       FROM        ENTERED BY  FLAGS         LIMIT
+ 1  grant     colonel     direction  all        day       room        0-colonel   self-entered  reversible workspace settings
+ 2  grant     lieutenant  operator   site       day       room        0-colonel   -             answering a tracker decision that a later change can undo
+ 3  withhold  lieutenant  land       site       standing  house file  0-colonel   -             -

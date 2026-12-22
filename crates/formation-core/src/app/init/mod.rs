@@ -219,9 +219,6 @@ fn install(roots: &InitRoots, cmd: &Command<'_>) -> Result<Report, Error> {
     }
     let mut home = Vec::new();
     home.push(directory(&roots.formation, &roots.formation)?);
-    for name in ["rooms", "sessions"] {
-        home.push(directory(&roots.formation, &roots.formation.join(name))?);
-    }
     let _lock = scaffold::lock(&roots.formation.join("init.lock"))?;
     home.push(duty_example(
         &roots.formation.join(composition::DUTY_FILE),

@@ -501,15 +501,6 @@ impl GroupVersion {
         }
     }
 
-    /// Classify an optional versioned group record inside a write transaction.
-    #[must_use]
-    pub(crate) fn from_record(record: Option<&formation_store::contract::GroupRecord>) -> Self {
-        match record {
-            Some(record) => Self::from_format(record.format_version),
-            None => Self::Legacy,
-        }
-    }
-
     /// Operator identity wire name for this group version (`admiral` in v1, `general` in v2).
     #[must_use]
     pub(crate) const fn operator(self) -> &'static str {

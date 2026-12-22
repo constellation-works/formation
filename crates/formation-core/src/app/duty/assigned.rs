@@ -74,7 +74,7 @@ fn active(state: Option<GroupSeatState>) -> Result<Occupant, Error> {
 }
 
 pub(super) fn read(ctx: &Ctx<'_>, seat: Option<&str>) -> Result<Vec<Assignment>, Error> {
-    let (store, id) = composition::resolve_home_group(ctx.env, &artifact::HOME_GROUP)?;
+    let (store, id) = composition::resolve_home_group(ctx.env, artifact::HOME_GROUP)?;
     let snapshot = store.read_compat()?;
     let group = snapshot.group(&id)?;
     if let Some(session) = composition::known_session(ctx.env)?
@@ -142,7 +142,7 @@ fn assignments(
 pub(super) fn record(ctx: &Ctx<'_>, change: Change) -> Result<Event, Error> {
     let session = composition::known_session(ctx.env)?
         .ok_or_else(|| refused("a bound session is required"))?;
-    let (store, id) = composition::resolve_home_group(ctx.env, &artifact::HOME_GROUP)?;
+    let (store, id) = composition::resolve_home_group(ctx.env, artifact::HOME_GROUP)?;
     let snapshot = store.read_compat()?;
     let group = snapshot.group(&id)?;
     let seat = snapshot

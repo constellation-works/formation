@@ -5,7 +5,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use super::thread::Threads;
-use super::{ADMIRAL, Error, LogOptions, Outcome, SeatRef, Store, refused};
+use super::{ADMIRAL, Error, LogOptions, Outcome, SeatRef, refused};
 
 pub(in crate::app) fn caller(
     snapshot: &Snapshot,
@@ -15,10 +15,7 @@ pub(in crate::app) fn caller(
         SeatRef::Admiral => Ok(None),
         SeatRef::Name(name) if name == ADMIRAL => Ok(None),
         SeatRef::Name(name) if snapshot.seats().contains(name)? => Ok(Some(name.to_owned())),
-        SeatRef::Name(_) => Err(refused(
-            "unknown_seat",
-            "seat has not joined this room; run `formation mail join` first",
-        )),
+        SeatRef::Name(_) => Err(refused("unknown_seat", "seat never joined this group")),
         SeatRef::Session(session) => {
             snapshot
                 .seats()
@@ -27,7 +24,7 @@ pub(in crate::app) fn caller(
                 .ok_or_else(|| {
                     refused(
                         "seat_required",
-                        "seat required: pass --as <seat> or join this room from your session",
+                        "seat required: pass --as <seat> or join this group from your session",
                     )
                 })
         }
@@ -61,7 +58,11 @@ pub(in crate::app) fn group_caller(
     }
 }
 
-pub(super) fn run(store: &Store, seat: SeatRef<'_>, options: LogOptions) -> Result<Outcome, Error> {
+pub(super) fn run(
+    snapshot: &Snapshot,
+    seat: SeatRef<'_>,
+    options: LogOptions,
+) -> Result<Outcome, Error> {
     if options.limit < 1 {
         return Err(refused(
             "invalid_limit",
@@ -69,8 +70,7 @@ pub(super) fn run(store: &Store, seat: SeatRef<'_>, options: LogOptions) -> Resu
         ));
     }
     let since = parse_since(options.since.as_deref())?;
-    let snapshot = store.read_strict()?;
-    let caller = caller(&snapshot, seat)?;
+    let caller = caller(snapshot, seat)?;
     let query = LogQuery {
         caller: caller.as_deref(),
         seat: options.seat.as_deref(),
@@ -101,7 +101,7 @@ pub(super) fn run(store: &Store, seat: SeatRef<'_>, options: LogOptions) -> Resu
         });
     }
     Ok(Outcome::Log {
-        messages: read_snapshot(&snapshot, &query)?,
+        messages: read_snapshot(snapshot, &query)?,
         full: options.full,
     })
 }
@@ -156,9 +156,8 @@ pub(super) fn run_group(
     })
 }
 
-pub(super) fn show(store: &Store, seat: SeatRef<'_>, receipt: i64) -> Result<Outcome, Error> {
-    let snapshot = store.read_strict()?;
-    let caller = caller(&snapshot, seat)?;
+pub(super) fn show(snapshot: &Snapshot, seat: SeatRef<'_>, receipt: i64) -> Result<Outcome, Error> {
+    let caller = caller(snapshot, seat)?;
     let history = snapshot.messages();
     let mut query = LogQuery {
         caller: None,

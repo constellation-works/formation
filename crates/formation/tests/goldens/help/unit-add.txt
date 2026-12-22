@@ -1,4 +1,4 @@
-Add a company, platoon or feature squad (--cli-version 2)
+Add a company, platoon or feature squad
 
 Usage: formation unit add [OPTIONS] <KIND> <ID>
 
@@ -26,11 +26,10 @@ Options:
       --request-id <KEY>         Optional idempotency key for replaying a reinforcement request
       --private <ID[:PROVIDER]>  Temporary same-family private helper as ID or ID:PROVIDER (max 2; squad only)
       --json                     Print a JSON document
-      --cli-version <VERSION>    CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
       --group <NAME|PATH>        Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
   -h, --help                     Print help
 
-Requires --cli-version 2 and runs as the colonel or the general. Adding a platoon in attack mode
+Runs as the colonel or the general. Adding a platoon in attack mode
 creates its lieutenant and one initial sergeant; defend mode starts with the lieutenant alone and
 permits temporary squad help. Adding a squad requires --parent, --reason, disjoint --scope and
 --exit-condition (and --via <captain> when the platoon reports to a company). Up to two same-family
@@ -38,6 +37,6 @@ permits temporary squad help. Adding a squad requires --parent, --reason, disjoi
 identical active assignment returns its existing seat without adding another.
 
 Examples:
-  formation --cli-version 2 unit add platoon orbit --provider codex --mode attack --group g-23
-  formation --cli-version 2 unit add squad dashboard --parent orbit --reason "UI backlog" \
+  formation unit add platoon orbit --provider codex --mode attack --group g-23
+  formation unit add squad dashboard --parent orbit --reason "UI backlog" \
     --scope crates/ui --exit-condition "dashboard PR merged" --group g-23

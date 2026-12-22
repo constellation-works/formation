@@ -83,12 +83,6 @@ pub(crate) fn contract_usage_error(code: &str, message: &str, mode: Mode) -> Exi
     }
 }
 
-/// Print `warning: <message>` on one stderr line so stdout payloads stay intact.
-pub(crate) fn warning(message: &dyn Display) {
-    let single = single_line(&message.to_string());
-    let _ = writeln!(io::stderr().lock(), "warning: {}", cw_cli::escape(&single));
-}
-
 /// Collapse line separators to spaces so a human diagnostic stays on one stderr line.
 fn single_line(message: &str) -> String {
     message.replace(

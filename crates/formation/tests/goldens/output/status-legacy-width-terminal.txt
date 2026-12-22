@@ -1,0 +1,6 @@
+group width-room (legacy), active
+seats     2 joined: chief, worker
+inbox     2 waiting on worker
+watches   reader not live, 0 on
+recent    2023-11-14  chief  → worker  Long bodies keep…  #2
+          2023-11-14  chief  → worker  hello  #1

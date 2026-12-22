@@ -121,21 +121,6 @@ impl DefaultHolder {
         }
     }
 
-    /// Parse a house file's holder token under `version` (also accepting `general` as operator
-    /// in platoon command and distinguishing rank tokens for `standing_grant_removed`).
-    pub(crate) fn from_wire_for(value: &str, version: GroupVersion) -> Option<Self> {
-        match version {
-            GroupVersion::Legacy => Self::from_wire(value),
-            GroupVersion::Platoon => match value {
-                "general" | "admiral" => Some(Self::Admiral),
-                "nobody" => Some(Self::Nobody),
-                _ => Rank::from_wire(value)
-                    .map(|_| Self::Role(Role::Chief))
-                    .or_else(|| Role::from_wire(value).map(Self::Role)),
-            },
-        }
-    }
-
     /// Human-readable description of the default holder for diagnostics.
     pub fn label(&self) -> &'static str {
         self.label_for(GroupVersion::Legacy)

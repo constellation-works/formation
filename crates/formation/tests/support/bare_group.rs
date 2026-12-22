@@ -1,6 +1,6 @@
-//! A version 2 group with no plan, for tests that need only a joined seat.
+//! A group with no plan, for tests that need only a joined seat.
 
-/// Open the bare active version 2 group `id` under the Formation home `home`; repeating it keeps
+/// Open the bare active group `id` under the Formation home `home`; repeating it keeps
 /// the same group.
 ///
 /// `mail join` never creates a group; a test that needs only a joined seat opens one here instead

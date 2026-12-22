@@ -12,7 +12,7 @@ pub(crate) enum Failure {
     Database(#[from] cw_sqlite::Error),
     #[error("mail store: {0}")]
     Query(#[from] cw_sqlite::rusqlite::Error),
-    #[error("room not found: {}; run `formation mail join` first", .0.display())]
+    #[error("group not found: {}; run `formation group list` to see groups", .0.display())]
     RoomNotFound(PathBuf),
     #[error("formation home store not found: {}", .0.display())]
     HomeNotFound(PathBuf),

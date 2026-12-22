@@ -1,4 +1,4 @@
-//! Read-only room history arguments.
+//! Read-only group history arguments.
 
 use clap::Args;
 use formation_core::Env;
@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use crate::output::{self, Mode};
 
-/// List room mail, newest first.
+/// List group mail, newest first.
 #[derive(Args)]
 pub(super) struct Log {
     /// Include envelopes sent or received by this seat.
@@ -31,9 +31,6 @@ pub(super) struct Log {
     /// Group envelopes linked by a reply or a request.
     #[arg(long)]
     threads: bool,
-    /// Room name or directory path.
-    #[arg(value_name = "ROOM", conflicts_with = "room")]
-    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(env: &Env, args: Log, mode: Mode) -> ExitCode {

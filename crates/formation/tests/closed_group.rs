@@ -7,11 +7,14 @@
     reason = "a test sets up fixture files and runs the built binary; production code may not"
 )]
 
+#[path = "support/legacy_room.rs"]
+mod legacy_room;
 #[allow(dead_code, reason = "shared test support helpers")]
 mod support;
 
 use cw_testkit::TempRoot;
 use formation_store::Store;
+use formation_store::contract::CardLine;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fs;
@@ -38,6 +41,10 @@ db.commit()
 ";
 
 const WRITERS: &[&[&str]] = &[
+    &["watch", "run"],
+    &["grant", "revoke", "1"],
+    &["request", "pass", "req-1"],
+    &["request", "carry", "--from", "old"],
     &["mail", "send", "0-chief", "--id", "new", "--body", "x"],
     &["mail", "ack", "1"],
     &["mail", "ack", "999"],
@@ -50,58 +57,33 @@ type Files = BTreeMap<PathBuf, (u32, Vec<u8>)>;
 struct Home(TempRoot);
 
 impl Home {
-    /// Two joined seats, one message each way, loose seat-file modes and, with `roster`, a filed
-    /// card. The room closes as `old` with its last writes still in the write-ahead log.
+    /// The fixture room with loose seat-file modes and, with `roster`, a filed card. It closes as
+    /// `old` with its last writes still in the write-ahead log.
     fn closed(roster: bool) -> Self {
         let home = Self(TempRoot::new("FORMATION").unwrap());
+        let live = home.room("live");
+        let store = legacy_room::create(&live, roster);
         for seat in ["0-chief", "demo-capt"] {
-            home.ok(&["mail", "join", seat, "--room", "live"], b"");
+            store.seat_dir(seat).unwrap();
         }
         if roster {
-            let roster = json!({
-                "version": 3,
-                "skill": "/skill",
-                "house_rules": "/house",
-                "workspaces": {"demo": {"repo": "example/demo"}},
-                "seats": [
-                    {"name": "0-chief", "role": "chief", "host": "claude-desktop"},
-                    {"name": "demo-capt", "role": "captain", "workspace": "demo",
-                     "host": "claude-desktop", "reports_to": "0-chief", "crew": "opus"},
-                    {"name": "demo-sgt", "role": "sergeant", "workspace": "demo",
-                     "host": "claude-desktop", "reports_to": "demo-capt"}
-                ],
-                "routes": []
-            });
-            home.ok(
-                &["roster", "apply", "--room", "live"],
-                &serde_json::to_vec(&roster).unwrap(),
-            );
-            let set = [
-                "card",
-                "set",
-                "demo-capt",
-                "--room",
-                "live",
-                "--as",
-                "0-chief",
-            ];
-            home.ok(&set, "handoff: see\u{202e} log\n".as_bytes());
+            let line = CardLine {
+                position: 1,
+                label: "handoff".to_owned(),
+                text: "see\u{202e} log".to_owned(),
+            };
+            store
+                .write(|tx| {
+                    tx.cards().stamp("demo-capt", 1_699_999_200, "0-chief")?;
+                    tx.cards().set("demo-capt", &line)
+                })
+                .unwrap();
         }
-        for (from, to) in [("0-chief", "demo-capt"), ("demo-capt", "0-chief")] {
-            let send = [
-                "mail", "send", to, "--room", "live", "--as", from, "--id", from, "--body", "note",
-            ];
-            home.ok(&send, b"");
+        for path in ["seats", "seats/0-chief"] {
+            fs::set_permissions(live.join(path), fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let live = home.room("live");
-        for (path, mode) in [("seats", 0o755), ("seats/0-chief", 0o755)] {
-            fs::set_permissions(live.join(path), fs::Permissions::from_mode(mode)).unwrap();
-        }
-        let store = Store::open(&live).unwrap();
         let pinned = store.read().unwrap();
-        store
-            .write_closing(|tx| tx.close_room(1_700_000_000, "0-chief"))
-            .unwrap();
+        legacy_room::close(&store);
         copy_room(&live, &home.room("old"));
         drop(pinned);
         fs::remove_dir_all(live).unwrap();
@@ -124,12 +106,9 @@ impl Home {
         serde_json::from_slice(&out.stdout).unwrap()
     }
 
-    /// Read closed group `old` as version 2.
+    /// Read closed group `old`.
     fn read(&self, args: &[&str]) -> Value {
-        self.ok(
-            &[&["--cli-version", "2"], args, &["--group", "old"]].concat(),
-            b"",
-        )
+        self.ok(&[args, &["--group", "old"]].concat(), b"")
     }
 }
 
@@ -172,11 +151,6 @@ fn a_closed_group_with_a_roster_reads_the_same_and_changes_no_file() {
     let home = Home::closed(true);
     let old = home.room("old");
     let before = files(&old);
-    let card = home.ok(
-        &["card", "show", "demo-capt", "--room", "old", "--json"],
-        b"",
-    );
-
     let listing = home.read(&["roster", "list"]);
     let seats: Vec<_> = listing["seats"]
         .as_array()
@@ -203,25 +177,39 @@ fn a_closed_group_with_a_roster_reads_the_same_and_changes_no_file() {
 
     let shown = home.read(&["roster", "show", "demo-capt"]);
     assert_eq!(shown["group_status"], "closed");
-    let line = |value: &Value| (value["label"].clone(), value["text"].clone());
-    let lines = |value: &Value| {
-        value
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(line)
-            .collect::<Vec<_>>()
+    let lines: Vec<_> = shown["brief"]["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| {
+            let field = |name: &str| line[name].as_str().unwrap().to_owned();
+            (field("label"), field("source"), field("text"))
+        })
+        .collect();
+    let line = |label: &str, source: &str, text: &str| {
+        (label.to_owned(), source.to_owned(), text.to_owned())
     };
-    assert_eq!(lines(&shown["brief"]["lines"]), lines(&card["lines"]));
-    let args = [
-        "--cli-version",
-        "2",
-        "roster",
-        "show",
-        "demo-capt",
-        "--group",
-        "old",
-    ];
+    assert_eq!(
+        lines,
+        [
+            line("skill", "group", "/skill"),
+            line("house rules", "group", "/house"),
+            line("group / room", "group", "old"),
+            line("crew", "group", "opus"),
+            line("workspace", "group", "demo"),
+            line("repo", "group", "example/demo"),
+            line("reports to", "group", "0-chief"),
+            line("may message", "group", "none"),
+            line("settles", "group", "ship (demo); land (demo)"),
+            line(
+                "rules",
+                "group",
+                "`formation rule list --seat demo-capt` (0 rules)"
+            ),
+            line("handoff", "filed", "see\u{202e} log"),
+        ]
+    );
+    let args = ["roster", "show", "demo-capt", "--group", "old"];
     let text = String::from_utf8(home.run("human", &args, b"").stdout).unwrap();
     assert!(
         text.contains("handoff:      see\\u{202e} log [filed]\n"),
@@ -230,10 +218,9 @@ fn a_closed_group_with_a_roster_reads_the_same_and_changes_no_file() {
     assert!(text.contains("crew:         opus\n"), "{text}");
 
     let inbox = ["mail", "inbox", "--as", "demo-capt", "--wait", "60"];
-    // Setting the card mailed the seat a notice first.
-    assert_eq!(home.read(&inbox)["messages"][1]["body"], "note");
+    assert_eq!(home.read(&inbox)["messages"][0]["body"], "note");
     let who = home.read(&["mail", "who", "--as", "demo-capt"]);
-    assert_eq!(who["seats"][2]["unacknowledged"], 2, "{who}");
+    assert_eq!(who["seats"][2]["unacknowledged"], 1, "{who}");
     assert_eq!(who["seats"][2]["held"], false, "{who}");
     for args in [
         &["mail", "log", "--as", "demo-capt"][..],
@@ -243,7 +230,7 @@ fn a_closed_group_with_a_roster_reads_the_same_and_changes_no_file() {
         &["grant", "list"],
         &["rule", "list"],
     ] {
-        let command = [&["--cli-version", "2"], args, &["--group", "old"]].concat();
+        let command = [args, &["--group", "old"]].concat();
         let out = home.run("json", &command, b"");
         assert!(out.status.success(), "{args:?}: {out:?}");
         assert!(files(&old) == before, "{args:?} changed the closed group");
@@ -292,26 +279,16 @@ fn refuse_writers(home: &Home, before: &Files) {
         let out = home.run("json", args, input);
         assert_eq!(out.status.code(), Some(1), "{args:?}: {out:?}");
         let error: Value = serde_json::from_slice(&out.stderr).unwrap();
-        assert_eq!(error["code"], "room_closed", "{args:?}: {error}");
+        assert_eq!(error["code"], "legacy_read_only", "{args:?}: {error}");
         assert!(files(&old) == *before, "{args:?} changed the closed group");
     };
     for writer in WRITERS {
         let (verb, rest) = writer.split_at(2);
         let target = ["--group", "old", "--as", "demo-capt"];
-        refuse(
-            &[&["--cli-version", "2"], verb, &target, rest].concat(),
-            b"",
-        );
+        refuse(&[verb, &target, rest].concat(), b"");
     }
-    refuse(&["mail", "join", "late", "--room", "old"], b"");
-    let card = [
-        "card",
-        "set",
-        "demo-capt",
-        "--room",
-        "old",
-        "--as",
-        "0-chief",
-    ];
-    refuse(&card, b"order: x\n");
+    let join = ["mail", "join", "late", "--group", "old"];
+    let out = home.run("json", &join, b"");
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(files(&old) == *before, "a join changed the closed group");
 }

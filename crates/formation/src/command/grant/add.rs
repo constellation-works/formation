@@ -10,22 +10,22 @@ use crate::output;
 /// Grant an authority class to a rank or seat for the day.
 #[derive(Args)]
 #[command(after_help = "\
-Classes `grant` and `credentials` stay with the admiral and are never granted.
+Classes `grant` and `credentials` stay with the general and are never granted.
 Every joined seat whose effective authority changes receives one mail envelope.
 
 Examples:
-  formation grant add --to chief --class direction --workspace all \\
-    --limit \"reversible workspace settings\" --for day --source \"advisor chat 12:00\"
-  formation grant add --to orbit-captain --class operator --workspace orbit \\
-    --for day --source \"chief chat 13:15\"")]
+  formation grant add --to colonel --class direction --workspace all \\
+    --limit \"reversible workspace settings\" --for day --source \"general chat 12:00\"
+  formation grant add --to orbit-lt --class operator --workspace orbit \\
+    --for day --source \"colonel chat 13:15\"")]
 pub(super) struct Add {
-    /// Rank (e.g. chief, captain) or seat name in the applied roster.
+    /// Rank (e.g. colonel, captain) or seat name in the applied roster.
     #[arg(long, required = true, value_name = "RANK|SEAT")]
     to: String,
     /// Authority class from the catalog.
     #[arg(long, required = true, value_name = "CLASS")]
     class: String,
-    /// Workspace identifier, or `all` for every workspace in the room.
+    /// Workspace identifier, or `all` for every workspace in the group.
     #[arg(long, default_value = grant::ALL_WORKSPACES, value_name = "WORKSPACE|all")]
     workspace: String,
     /// Optional condition in words narrowing this grant.
@@ -34,15 +34,12 @@ pub(super) struct Add {
     /// Lifetime of the grant (`day` only).
     #[arg(long = "for", default_value = "day", value_name = "LIFETIME")]
     lifetime: String,
-    /// Where the admiral gave this direction (required from a seat; optional from a terminal).
+    /// Where the general gave this direction (required from a seat; optional from a terminal).
     #[arg(long, value_name = "TEXT")]
     source: Option<String>,
     /// Print a JSON document, overriding $FORMATION_FORMAT (auto, human or json).
     #[arg(long)]
     pub(super) json: bool,
-    /// Room name or directory path.
-    #[arg(value_name = "ROOM", conflicts_with = "room")]
-    pub(super) room_pos: Option<String>,
 }
 
 pub(super) fn run(env: &Env, args: Add, queue: &dyn Fn(&str) -> bool) -> ExitCode {

@@ -1,16 +1,15 @@
-List groups in the Formation home and unimported legacy rooms, newest first
+List groups in the Formation home and closed legacy groups, newest first
 
 Usage: formation group list [OPTIONS]
 
 Options:
-      --status <STATUS>        Keep groups of this status. Defaults to all statuses [possible values: active, suspended, closed]
-      --json                   Print the result as JSON
-      --cli-version <VERSION>  CLI contract version (independent of stored format) [default: 1] [possible values: 1, 2]
-      --group <NAME|PATH>      Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
-  -h, --help                   Print help
+      --status <STATUS>    Keep groups of this status. Defaults to all statuses [possible values: active, suspended, closed]
+      --json               Print the result as JSON
+      --group <NAME|PATH>  Group name or directory path (default: $FORMATION_GROUP, joined session or sole terminal group)
+  -h, --help               Print help
 
-Reads the shared Formation home index (formation.sqlite3) and unimported legacy rooms
-read-only without scanning new group folders or converting legacy shifts.
+Reads the shared Formation home index (formation.sqlite3) and closed legacy groups
+read-only without scanning group folders.
 
 Example:
-  formation --cli-version 2 group list --json
+  formation group list --json
