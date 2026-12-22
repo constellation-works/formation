@@ -1,5 +1,7 @@
 //! House catalog and rule command output: wire shapes, one-line lists and detail views.
 
+mod page;
+
 use formation_core::app::grant::{
     ALL_WORKSPACES, CheckedHouse, Loaded, MAX_SEAT_BYTES, MAX_SEAT_RULES, RuleView, SeatRuleList,
     format_rule_line, format_seat_list,
@@ -12,6 +14,9 @@ use std::process::ExitCode;
 use super::common::Mode;
 use super::common::text::display_line;
 use super::common::time::{short_time, today};
+use page::Page;
+
+pub(crate) use page::Filter;
 
 /// Render a house catalog input failure in the resolved output mode.
 pub(crate) fn house_input_failure(error: &dyn Display, mode: Mode) -> ExitCode {
@@ -73,7 +78,13 @@ fn warn_renamed_holders(classes: &[String]) {
 }
 
 /// Render `formation rule list` without `--seat`.
-pub(crate) fn group_list(rules: &[RuleView], retired: bool, mode: Mode) -> ExitCode {
+pub(crate) fn group_list(
+    group: &str,
+    rules: &[RuleView],
+    retired: bool,
+    filter: Filter<'_>,
+    mode: Mode,
+) -> ExitCode {
     if rules.is_empty() {
         let state = if retired { "retired" } else { "active" };
         let _ = writeln!(io::stderr().lock(), "No {state} rules in this group.");
@@ -84,6 +95,9 @@ pub(crate) fn group_list(rules: &[RuleView], retired: bool, mode: Mode) -> ExitC
     if rules.is_empty() {
         return ExitCode::SUCCESS;
     }
+    if is_page(mode) {
+        return Page::of_group(group, rules, retired, filter).print();
+    }
     let mut out = io::stdout().lock();
     let result = rules
         .iter()
@@ -92,7 +106,7 @@ pub(crate) fn group_list(rules: &[RuleView], retired: bool, mode: Mode) -> ExitC
 }
 
 /// Render `formation rule list --seat <seat>`.
-pub(crate) fn seat_list(list: &SeatRuleList, mode: Mode) -> ExitCode {
+pub(crate) fn seat_list(group: &str, list: &SeatRuleList, mode: Mode) -> ExitCode {
     if list.is_empty() {
         let state = if list.retired { "retired" } else { "active" };
         let _ = writeln!(io::stderr().lock(), "No {state} rules for {}.", list.seat);
@@ -102,6 +116,9 @@ pub(crate) fn seat_list(list: &SeatRuleList, mode: Mode) -> ExitCode {
     }
     if list.is_empty() {
         return ExitCode::SUCCESS;
+    }
+    if is_page(mode) {
+        return Page::of_seat(group, list).print();
     }
     let text = format_seat_list(list);
     super::common::stdout_result(io::stdout().lock().write_all(text.as_bytes()))
@@ -113,6 +130,12 @@ pub(crate) fn show(rule: &RuleView, mode: Mode) -> ExitCode {
         return super::common::json::write_json(&rule_payload(rule));
     }
     super::common::stdout_result(write_detail(&mut io::stdout().lock(), rule))
+}
+
+/// Whether a person reads this list on a terminal. A pipe gets one line per rule in every human
+/// mode.
+fn is_page(mode: Mode) -> bool {
+    mode == Mode::Human && super::common::stdout().1
 }
 
 pub(super) fn checked_house_payload(checked: &CheckedHouse) -> Value {

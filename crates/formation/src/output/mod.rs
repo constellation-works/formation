@@ -48,8 +48,8 @@ pub(crate) use request::{Format as RequestFormat, write as request};
 pub(crate) use roster::input_failure as roster_input_failure;
 pub(crate) use roster::result as roster_result;
 pub(crate) use rule::{
-    group_list as rule_group_list, house_check, house_input_failure, seat_list as rule_seat_list,
-    show as rule_show,
+    Filter as RuleFilter, group_list as rule_group_list, house_check, house_input_failure,
+    seat_list as rule_seat_list, show as rule_show,
 };
 pub(crate) use status::write as status;
 pub(crate) use update::write as update;

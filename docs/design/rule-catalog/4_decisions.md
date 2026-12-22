@@ -2,7 +2,7 @@
 title: Formation — Rule catalog decisions
 owner: claude
 created_date: 2026-12-07
-updated_date: 2026-12-19
+updated_date: 2026-12-21
 last_validated: 2026-12-07
 status: Accepted
 feature: rule-catalog
@@ -92,6 +92,31 @@ A rule records a direction the admiral gave, entered by him or by the seat that 
 
 - Every rule on a seat's list has the same standing, and its source can be checked.
 - Cost: a practice every seat already follows stays outside the catalog until the admiral says it, and Formation cannot verify that he did.
+
+## Rules on a terminal are a page, not a table
+
+**Recorded:** 2026-12 · after the operator found the list hard to read
+
+### Context
+
+`rule list` printed one line of about 300 characters for each rule. On a terminal each line wrapped at the left edge, and every row repeated the same audience and origin. STD-01 §R14 and §R37 describe human tables: one line per record, cut to fit. A rule cut to fit is not the rule.
+
+### Decision
+
+On a terminal, `rule list` prints sections of text: the rules under the subject they are about, each in full. STD-01 §R14 and §R37 do not apply, because this is not a table. The piped list and JSON do not change, and the size warning of `house load` still measures the piped list, which is what a seat reads.
+
+The other lists stay tables:
+
+| List | Why it stays |
+| --- | --- |
+| `grant list` | A reader compares seats, classes and workspaces down the columns. Only `LIMIT` is long, and a grant's first question is who holds what |
+| `request list` | It answers which requests are open and who holds them. `request show` prints the whole ask and its options |
+| `watch list` | It has no long text |
+
+### Consequences
+
+- `rule list` has two human forms. A test pins both.
+- Cost: `grant list` still cuts a long limit on a terminal, and no `grant show` prints it whole. The piped list and JSON do.
 
 ## Task References
 
