@@ -8,5 +8,5 @@ Options:
       --recent <RECENT>     Number of recent messages to show [default: 5]
       --after-revision <N>  Show changes after this group revision
       --json                Print JSON, overriding $FORMATION_FORMAT
-      --group <NAME|PATH>   Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>   Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help                Print help

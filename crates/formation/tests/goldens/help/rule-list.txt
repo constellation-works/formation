@@ -9,7 +9,7 @@ Options:
       --about <SUBJECT>        Filter to rules about one declared subject
       --retired                Show retired rules instead of active rules
       --json                   Print a JSON document
-      --group <NAME|PATH>      Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>      Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help                   Print help
 
 Without `--seat`, lists every active rule in the group (or retired rules with `--retired`).

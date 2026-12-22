@@ -5,13 +5,13 @@ Usage: formation grant list [OPTIONS]
 Options:
       --as <SEAT>              Seat to act as [default: your session's; general in a terminal]
       --seat <SEAT>            Show effective authority for one seat in the applied roster
-      --by <AXIS>              Axis: class (default with a filter), workspace, seat, rank or origin
+      --by <AXIS>              Group by [possible values: class, workspace, seat, rank, origin]
       --class <CLASS>          Only this authority class
       --workspace <WORKSPACE>  Only the winners `grant check` selects for this workspace
       --rank <RANK>            Only seats of this rank
       --origin <ORIGIN>        Only this layer [possible values: catalog, room, house_file]
       --json                   Print JSON, whatever $FORMATION_FORMAT says
-      --group <NAME|PATH>      Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>      Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help                   Print help
 
 Without a view option, lists every active grant and withhold recorded in the group.
@@ -24,7 +24,7 @@ A line's WORKSPACE is the workspace its grant was entered for, so a grant for `a
 winner per seat and class, the line `grant check` selects for that workspace: seat before rank,
 then workspace before `all`, then room, house file, catalog. A seat's `all` grant still beats a
 rank withhold entered for the workspace, and keeps `all` as its WORKSPACE. `--origin` filters
-the winners. Grouping by class also lists classes nobody settles, with their default holder,
+the winners. A filter without `--by` groups by class. Grouping by class also lists classes nobody settles, with their default holder,
 unless another filter narrows the view.
 
 Examples:

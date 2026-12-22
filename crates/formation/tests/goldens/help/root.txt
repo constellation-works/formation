@@ -28,7 +28,7 @@ Authority:
   request      File, route and decide requests under delegated authority
 
 Options:
-      --group <NAME|PATH>  Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help
   -V, --version            Print version
 

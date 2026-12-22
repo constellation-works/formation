@@ -20,7 +20,7 @@ A line's WORKSPACE is the workspace its grant was entered for, so a grant for `a
 winner per seat and class, the line `grant check` selects for that workspace: seat before rank,
 then workspace before `all`, then room, house file, catalog. A seat's `all` grant still beats a
 rank withhold entered for the workspace, and keeps `all` as its WORKSPACE. `--origin` filters
-the winners. Grouping by class also lists classes nobody settles, with their default holder,
+the winners. A filter without `--by` groups by class. Grouping by class also lists classes nobody settles, with their default holder,
 unless another filter narrows the view.
 
 Examples:
@@ -34,8 +34,8 @@ pub(super) struct List {
     /// Show effective authority for one seat in the applied roster.
     #[arg(long, value_name = "SEAT")]
     seat: Option<String>,
-    /// Axis: class (default with a filter), workspace, seat, rank or origin.
-    #[arg(long, value_enum, value_name = "AXIS", hide_possible_values = true)]
+    /// Group by.
+    #[arg(long, value_enum, value_name = "AXIS")]
     by: Option<By>,
     /// Only this authority class.
     #[arg(long, value_name = "CLASS")]

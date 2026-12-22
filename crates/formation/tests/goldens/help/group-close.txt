@@ -12,7 +12,7 @@ Options:
       --confirm                Confirm final closure
       --incomplete <REASON>    Record an incomplete closure with the specified reason
       --json                   Print the result as JSON
-      --group <NAME|PATH>      Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>      Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help                   Print help
 
 Stop new assignments and reconcile outstanding work before closing. Save the external

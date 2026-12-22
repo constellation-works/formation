@@ -10,5 +10,5 @@ Options:
       --recommend <LABEL>  Label of the option you recommend
       --json               Print machine-readable JSON
       --note <TEXT>        Explain the recommendation supplied with --recommend
-      --group <NAME|PATH>  Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help

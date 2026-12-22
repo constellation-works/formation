@@ -7,7 +7,7 @@ Arguments:
 
 Options:
       --as <SEAT>          Seat to act as [default: your session's]
-      --group <NAME|PATH>  Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help
 
 Runs the command once through `sh -c` from the current directory, under the reader's 60-second

@@ -16,9 +16,9 @@ Options:
       --crew <CREW>               Optional task crew label
       --title <TEXT>              Initial brief title (normalized to one `[<group>]` prefix)
       --brief-line <LABEL: TEXT>  Initial brief line in `<label>: <text>` form (repeatable)
-      --brief-stdin               Read the first `<label>: <text>` brief lines from stdin
+      --brief-stdin               Read the initial `<label>: <text>` brief lines from stdin
       --json                      Print the result as JSON
-      --group <NAME|PATH>         Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>         Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help                      Print help
 
 Adds one seat to a group in formation.sqlite3 without creating a directory or file

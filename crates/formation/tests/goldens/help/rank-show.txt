@@ -7,7 +7,7 @@ Arguments:
 
 Options:
       --json               Print a JSON document
-      --group <NAME|PATH>  Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help
 
 Use full rank names in commands (general, colonel, major, captain, lieutenant, sergeant, private).

@@ -10,7 +10,7 @@ Options:
       --replace            Replace the seat's current occupant; requires one --seat and --generation
       --generation <N>     Occupant generation the replacement expects to find
       --json               Print the result as JSON
-      --group <NAME|PATH>  Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help
 
 Exactly one GROUP or --group is required. For each selected planned seat, in hierarchy order,

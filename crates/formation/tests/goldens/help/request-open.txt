@@ -14,6 +14,6 @@ Options:
       --workspace <WORKSPACE>  Workspace it concerns, or `all` [default: your own]
       --binds <WORKSPACE>      Workspace the decision binds, repeatable [default: --workspace]
       --settle <LABEL>         Open and settle with this option under your own authority
-      --after <REQUEST>        Follow up on this settled request of the same record
-      --group <NAME|PATH>      Group to use [default: $FORMATION_GROUP, else your session's]
+      --after <REQUEST>        Follow up on the ruling the refusal names
+      --group <NAME|PATH>      Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help                   Print help

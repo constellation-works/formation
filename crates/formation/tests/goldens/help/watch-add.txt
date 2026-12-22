@@ -10,7 +10,7 @@ Options:
       --as <SEAT>          Seat to act as [default: your session's]
       --to <SEAT>          Joined seat to mail new items to [default: the calling seat]
       --every <SECONDS>    Seconds between reads (minimum 10) [default: 120]
-      --group <NAME|PATH>  Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help
 
 A replaced watch keeps its remembered fingerprints. One word after `--` is shell text, as

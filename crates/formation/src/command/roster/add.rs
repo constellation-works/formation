@@ -57,7 +57,7 @@ pub(super) struct Add {
     /// Initial brief line in `<label>: <text>` form (repeatable).
     #[arg(long = "brief-line", value_name = "LABEL: TEXT")]
     brief_lines: Vec<String>,
-    /// Read the first `<label>: <text>` brief lines from stdin.
+    /// Read the initial `<label>: <text>` brief lines from stdin.
     #[arg(long)]
     brief_stdin: bool,
     /// Print the result as JSON.

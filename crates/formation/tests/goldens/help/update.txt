@@ -6,7 +6,7 @@ Options:
       --version <X.Y.Z>    Install this exact release (for example X.Y.Z) instead of the newest
       --check              Report what would change and leave the installation unchanged
       --json               Print the result as JSON
-      --group <NAME|PATH>  Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help
 
 Without --version it installs the newest published release; it never moves a newer build back. An executable is replaced only when it matches its version's signed SHA-256, and only with a download that matches the target's; openssl verifies the release checksum signature first, and a local build is reported, not replaced. For the @orbit-tools/formation npm package that is the binary inside the package: npm is not run, and the package's other files stay as installed. Afterwards it runs `formation init` with the new binary for the providers an earlier init installed. Rerunning finishes a partial run.

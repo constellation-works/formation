@@ -8,7 +8,7 @@ Options:
       --class <CLASS>              Authority class from the catalog
       --workspace <WORKSPACE|all>  Workspace to check [default: the seat's, or `all`]
       --json                       Print JSON, whatever $FORMATION_FORMAT says
-      --group <NAME|PATH>          Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>          Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help                       Print help
 
 Exits 0 with the covering entry when authorized, or exits 1 with a refusal on stderr.

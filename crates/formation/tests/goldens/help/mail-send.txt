@@ -11,5 +11,5 @@ Options:
       --body <BODY>        Message text (up to 8192 bytes)
       --json               Print JSON, whatever $FORMATION_FORMAT says
       --re <RECEIPT>       Reply to a receipt from your mail log
-      --group <NAME|PATH>  Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help

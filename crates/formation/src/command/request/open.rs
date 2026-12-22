@@ -37,7 +37,7 @@ pub(super) struct Open {
     /// Open and settle with this option under your own authority.
     #[arg(long, value_name = "LABEL")]
     settle: Option<String>,
-    /// Follow up on this settled request of the same record.
+    /// Follow up on the ruling the refusal names.
     #[arg(long, value_name = "REQUEST")]
     after: Option<String>,
 }

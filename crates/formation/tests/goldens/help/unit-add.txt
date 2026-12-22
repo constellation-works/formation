@@ -15,7 +15,7 @@ Options:
       --repo <REPO>              Repository a platoon owns [default: its ID]
       --provider <PROVIDER>      Provider family; a platoon needs one, a squad keeps its platoon's
       --mode <MODE>              A platoon's mode [possible values: attack, defend]
-      --seat <SEAT>              Commander's seat ID [default: <id>-lt or <platoon>-sgt-<n>]
+      --seat <SEAT>              Commander seat [default: <id>-capt, <id>-lt or <platoon>-sgt-<n>]
       --model <MODEL>            Optional external model policy name for the commander seat
       --effort <EFFORT>          Optional external effort policy string for the commander seat
       --scope <SCOPE>            Write scope only this squad owns, repeatable; a squad needs one
@@ -26,7 +26,7 @@ Options:
       --request-id <KEY>         Optional idempotency key for replaying a reinforcement request
       --private <ID[:PROVIDER]>  Temporary helper of a squad, of its provider family; at most 2
       --json                     Print a JSON document
-      --group <NAME|PATH>        Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>        Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help                     Print help
 
 Runs as the colonel or the general. Adding a platoon in attack mode

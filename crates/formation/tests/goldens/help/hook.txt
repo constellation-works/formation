@@ -6,7 +6,7 @@ Options:
       --provider <PROVIDER>  Host that runs the hook [possible values: claude, codex, antigravity]
       --event <EVENT>        Event that ran the hook [possible values: user-prompt, stop]
       --hold <SECONDS>       Seconds a Stop hook may wait for mail (nonnegative) [default: 0]
-      --group <NAME|PATH>    Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>    Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help                 Print help
 
 Reads the host's JSON from stdin (maximum 1 MiB). A Claude Stop delivery exits 2 with the mail on stderr. Errors exit 1.

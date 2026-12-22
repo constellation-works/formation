@@ -24,7 +24,7 @@ Options:
       --brief-line <LABEL: TEXT>  Set one brief line, or remove it with no text; repeatable
       --brief-stdin               Read `<label>: <text>` brief edits from stdin
       --json                      Print the result as JSON
-      --group <NAME|PATH>         Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>         Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help                      Print help
 
 Applies a partial update to one active seat in formation.sqlite3: omitted fields and brief lines

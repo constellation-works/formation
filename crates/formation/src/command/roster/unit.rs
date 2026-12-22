@@ -127,7 +127,7 @@ struct Add {
     /// A platoon's mode.
     #[arg(long, value_name = "MODE", value_enum)]
     mode: Option<ModeArg>,
-    /// Commander's seat ID [default: <id>-lt or <platoon>-sgt-<n>].
+    /// Commander seat [default: <id>-capt, <id>-lt or <platoon>-sgt-<n>].
     #[arg(long, value_name = "SEAT")]
     seat: Option<String>,
     /// Optional external model policy name for the commander seat.

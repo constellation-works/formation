@@ -149,7 +149,7 @@ pub(crate) const NOUNS: &[(&str, &[Group<'_>])] = &[
     after_help = "Guide: https://github.com/constellation-works/formation/blob/main/docs/usage.md"
 )]
 pub(crate) struct Cli {
-    /// Group to use [default: $FORMATION_GROUP, else your session's].
+    /// Group [default: $FORMATION_GROUP, session's, or the only active].
     #[arg(long, global = true, value_name = "NAME|PATH", display_order = 901)]
     pub(crate) group: Option<String>,
     #[command(subcommand)]

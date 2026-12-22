@@ -8,7 +8,7 @@ Arguments:
 Options:
       --as <SEAT>          Seat to act as [default: your session's; general in a terminal]
       --json               Print a JSON document
-      --group <NAME|PATH>  Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help
 
 Prints the full record for one active or retired rule in the group.

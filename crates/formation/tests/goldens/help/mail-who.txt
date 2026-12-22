@@ -5,5 +5,5 @@ Usage: formation mail who [OPTIONS]
 Options:
       --as <SEAT>          Seat to act as [default: your session's; general in a terminal]
       --json               Print JSON, whatever $FORMATION_FORMAT says
-      --group <NAME|PATH>  Group to use [default: $FORMATION_GROUP, else your session's]
+      --group <NAME|PATH>  Group [default: $FORMATION_GROUP, session's, or the only active]
   -h, --help               Print help

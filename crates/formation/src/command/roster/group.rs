@@ -89,7 +89,7 @@ read-only without scanning group folders.
 Example:
   formation group list --json")]
 struct List {
-    /// By status [default: all].
+    /// Only in state [default: all].
     #[arg(long, value_enum)]
     status: Option<StatusArg>,
     /// Print the result as JSON.
