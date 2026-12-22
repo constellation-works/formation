@@ -6,7 +6,7 @@ Inspect:
   list    List every watch in the group and whether anything reads the set
   check   Run a watch command once and print its items without changing the group
 
-Set up:
+Manage:
   add     Add a watch to the group's set, or replace the one with the same name and recipient
   pause   Keep a watch but stop reading it
   resume  Read a paused watch again

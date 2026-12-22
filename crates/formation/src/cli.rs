@@ -102,7 +102,7 @@ pub(crate) const NOUNS: &[(&str, &[Group<'_>])] = &[
                 commands: &["list", "check"],
             },
             Group {
-                heading: "Set up",
+                heading: "Manage",
                 commands: &["add", "pause", "resume", "remove"],
             },
             Group {
@@ -131,7 +131,7 @@ pub(crate) const NOUNS: &[(&str, &[Group<'_>])] = &[
                 commands: &["settle", "reopen"],
             },
             Group {
-                heading: "Between groups",
+                heading: "Transfer",
                 commands: &["carry"],
             },
             Group {
