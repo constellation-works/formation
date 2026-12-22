@@ -228,7 +228,7 @@ impl HookProcess {
             std::thread::sleep(Duration::from_millis(10));
         }
         self.signal(libc::SIGSTOP);
-        await_stop(self.pid(), PAUSE_DEADLINE);
+        await_stop(self.0.as_mut().unwrap(), PAUSE_DEADLINE);
     }
 
     fn is_alive(&mut self) -> bool {
@@ -306,8 +306,8 @@ impl Reader {
                       conn.close()";
         let mut cmd = group.0.command("python3");
         cmd.args(["-c", script]).arg(group.db());
-        let child = SpawnedChild::spawn(&mut cmd);
-        await_stop(child.pid(), PAUSE_DEADLINE);
+        let mut child = SpawnedChild::spawn(&mut cmd);
+        await_stop(child.child_mut(), PAUSE_DEADLINE);
         Self(child)
     }
 
@@ -1423,24 +1423,39 @@ fn body_lines_stay_quoted_and_controls_escaped_for_both_hooks() {
     }
 }
 
-/// Return once the unreaped child `pid` has stopped, failing after `timeout`: `kill`
-/// returns before the stop takes effect.
+/// The `CLD_*` code of a stop or exit the child `pid` has to report, if any. The child
+/// stays waitable, so only the handle that owns it reaps it.
 #[cfg(unix)]
-fn await_stop(pid: u32, timeout: Duration) {
-    let pid = libc::pid_t::try_from(pid).unwrap();
+fn pending_change(pid: u32) -> Option<libc::c_int> {
+    // SAFETY: all zeroes is a valid `siginfo_t`, and its `si_code` matches no `CLD_*`.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let options = libc::WEXITED | libc::WSTOPPED | libc::WNOHANG | libc::WNOWAIT;
+    // SAFETY: `info` outlives the call.
+    let waited = unsafe { libc::waitid(libc::P_PID, pid, &raw mut info, options) };
+    assert_eq!(
+        waited,
+        0,
+        "wait for child {pid}: {}",
+        std::io::Error::last_os_error()
+    );
+    (info.si_code != 0).then_some(info.si_code)
+}
+
+/// Return once `child` has stopped, failing after `timeout`: `kill` returns before the
+/// stop takes effect. A child that exited instead is reaped through `child`, which keeps
+/// its status and so never signals the freed PID.
+#[cfg(unix)]
+fn await_stop(child: &mut Child, timeout: Duration) {
+    let pid = child.id();
     let deadline = Instant::now() + timeout;
-    let mut status = 0;
     loop {
-        // SAFETY: `status` outlives the call, and the pid is this fixture's child.
-        let waited = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG | libc::WUNTRACED) };
-        if waited != 0 {
-            assert_eq!(
-                waited,
-                pid,
-                "wait for child {pid}: {}",
-                std::io::Error::last_os_error()
-            );
-            break;
+        match pending_change(pid) {
+            Some(libc::CLD_STOPPED) => return,
+            Some(_) => {
+                let status = child.wait().unwrap();
+                panic!("child {pid} exited before it stopped: {status}");
+            }
+            None => {}
         }
         assert!(
             Instant::now() < deadline,
@@ -1448,7 +1463,6 @@ fn await_stop(pid: u32, timeout: Duration) {
         );
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(libc::WIFSTOPPED(status), "child exited: {status}");
 }
 
 /// Run `fcntl` `command` for a write lock over all of `file`, which conflicts with any
@@ -1951,16 +1965,7 @@ fn freezing_a_waiter_does_not_count_an_independent_readers_lock_as_the_waiters()
     let reader = Reader::hold(&group);
     let mut contended = false;
     waiter.freeze_after(&db, PAUSE_DEADLINE, || {
-        let mut status = 0;
-        // SAFETY: `status` outlives the call, and the pid is this fixture's child.
-        let changed = unsafe {
-            libc::waitpid(
-                libc::pid_t::try_from(pid).unwrap(),
-                &mut status,
-                libc::WNOHANG | libc::WUNTRACED,
-            )
-        };
-        assert_eq!(changed, 0, "the waiter stopped or exited: {status}");
+        assert_eq!(pending_change(pid), None, "the waiter stopped or exited");
         reader.release();
         contended = true;
     });
@@ -1991,6 +1996,36 @@ fn a_pause_that_cannot_complete_fails_at_its_deadline() {
         *payload.downcast::<String>().unwrap()
     }
 
+    fn assert_reaped(pid: libc::pid_t) {
+        let mut status = 0;
+        // SAFETY: `status` outlives the call.
+        assert_eq!(
+            unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) },
+            -1
+        );
+        assert_eq!(
+            std::io::Error::last_os_error().raw_os_error(),
+            Some(libc::ECHILD)
+        );
+    }
+
+    // A reader that exits before it stops reports how: this database has no table to read.
+    let empty = Group(TempRoot::new("FORMATION").unwrap());
+    let text = failure(|| drop(Reader::hold(&empty)));
+    assert!(
+        text.contains("exited before it stopped: exit status: 1"),
+        "{text}"
+    );
+
+    // The owner reaps that exit and keeps the status, so it has no PID left to signal.
+    let mut cmd = empty.0.command("sh");
+    cmd.args(["-c", "exit 7"]);
+    let mut exited = SpawnedChild::spawn(&mut cmd);
+    let text = failure(|| await_stop(exited.child_mut(), PAUSE_DEADLINE));
+    assert!(text.contains("exit status: 7"), "{text}");
+    let status = exited.child_mut().try_wait().unwrap().unwrap();
+    assert_eq!(status.code(), Some(7));
+
     let group = Group::new();
     let db = group.db();
     let reader = Reader::hold(&group);
@@ -2001,7 +2036,8 @@ fn a_pause_that_cannot_complete_fails_at_its_deadline() {
     let pid = libc::pid_t::try_from(paused.pid()).unwrap();
 
     // Nothing signals the child, so no stop is acknowledged.
-    let text = failure(|| await_stop(paused.pid(), Duration::from_millis(100)));
+    let child = paused.0.as_mut().unwrap();
+    let text = failure(|| await_stop(child, Duration::from_millis(100)));
     assert!(text.contains("did not stop within"), "{text}");
     assert!(paused.is_alive());
 
@@ -2011,17 +2047,16 @@ fn a_pause_that_cannot_complete_fails_at_its_deadline() {
     assert!(text.contains(&holder), "{text}");
 
     // Unwinding killed and reaped the child.
-    let mut status = 0;
-    // SAFETY: `status` outlives the call.
-    assert_eq!(
-        unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) },
-        -1
-    );
-    assert_eq!(
-        std::io::Error::last_os_error().raw_os_error(),
-        Some(libc::ECHILD)
-    );
-    reader.release();
+    assert_reaped(pid);
+
+    // An assertion that fails while the reader is stopped cleans it up too.
+    let (pid, db) = (reader.pid(), group.db());
+    let text = failure(move || {
+        let _reader = reader;
+        assert_eq!(lock_owner(&db), None, "the stopped reader holds its lock");
+    });
+    assert!(text.contains("the stopped reader holds its lock"), "{text}");
+    assert_reaped(pid);
 }
 
 #[cfg(unix)]
