@@ -1198,6 +1198,58 @@ fn cross_group_list_shows_a_scoped_exception_in_human_and_json_modes() {
 }
 
 #[test]
+fn cross_group_list_joins_every_rule_a_workspace_replaces_on_one_line() {
+    let (root, group) = setup_group();
+    let doc = json!({
+        "version": 2,
+        "subjects": [{"name": "drain", "covers": "Drains"}],
+        "rules": [
+            {
+                "id": "wide-drains",
+                "to": ["colonel"],
+                "about": ["drain"],
+                "rule": "Start drains yourself.",
+                "source": "chat 2026-12-07"
+            },
+            {
+                "id": "wide-drains-too",
+                "to": ["colonel"],
+                "about": ["drain"],
+                "rule": "Check the drain log.",
+                "source": "chat 2026-12-07"
+            },
+            {
+                "id": "site-drains",
+                "to": ["colonel"],
+                "workspace": ["site"],
+                "about": ["drain"],
+                "rule": "Ask the site lieutenant to start drains.",
+                "source": "chat 2026-12-07",
+                "instead_of": ["wide-drains", "wide-drains-too"]
+            }
+        ]
+    });
+    assert!(house_load(&root, &group, &doc).status.success());
+
+    let text = ok_text(
+        &root,
+        &["rule", "list", "--group", &group, "--seat", "0-colonel"],
+    );
+    // Only the workspace with a rule of its own or a replaced rule gets a section.
+    let sections: Vec<&str> = text.lines().filter(|line| line.ends_with(':')).collect();
+    assert_eq!(sections, ["site:"], "{text}");
+    assert!(
+        text.contains("\nsite:\nsite-drains  Ask the site lieutenant"),
+        "{text}"
+    );
+    // Both replaced rules share one suppression line, joined by commas.
+    assert!(
+        text.contains("\n  not here: wide-drains, wide-drains-too\n"),
+        "{text}"
+    );
+}
+
+#[test]
 fn house_load_warns_past_32_rules_or_8_kb_and_permits_no_stage_2_surface() {
     let (root, group) = setup_group();
 
