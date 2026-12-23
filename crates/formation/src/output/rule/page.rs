@@ -355,14 +355,16 @@ fn audience_text(to: &[String]) -> String {
 /// Write `text` as one escaped paragraph, wrapped to `width` with every line indented.
 ///
 /// The indent is at most half the width, so on a narrow terminal the text keeps at least half the
-/// columns and every line still fits `width`.
+/// columns. The text also keeps two, so a double-width glyph fits. Every line still fits `width`.
 fn write_block(
     out: &mut impl Write,
     text: &str,
     indent: usize,
     width: Option<usize>,
 ) -> io::Result<()> {
-    let indent = width.map_or(indent, |width| indent.min(width / 2));
+    let indent = width.map_or(indent, |width| {
+        indent.min(width / 2).min(width.saturating_sub(2))
+    });
     let width = width.map(|width| width.saturating_sub(indent));
     for line in wrap(&display_line(text), width) {
         writeln!(out, "{:indent$}{line}", "")?;

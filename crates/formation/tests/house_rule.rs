@@ -13,6 +13,7 @@ use formation_store::contract::{NewRule, RuleLifetime, RuleOrigin};
 use serde_json::{Value, json};
 use std::process::Output;
 use std::time::Duration;
+use unicode_width::UnicodeWidthStr;
 
 use support::SpawnedChild;
 use support::staffed;
@@ -1839,7 +1840,7 @@ A rule's source and date: formation rule show <id>
         assert!(
             shown
                 .lines()
-                .all(|line| line.chars().count() <= columns.into()),
+                .all(|line| UnicodeWidthStr::width(line) <= columns.into()),
             "{shown}"
         );
         // A narrow page breaks words across lines, so the rule is compared without its spaces.
@@ -1849,6 +1850,24 @@ A rule's source and date: formation rule show <id>
             )),
             "{shown}"
         );
+    }
+
+    // A double-width glyph takes two columns, so on a two-column page it must still stand whole
+    // on a line of its own, with no indent left to push it past the edge.
+    let wide = page_group(&[PageRule {
+        id: "wide",
+        text: "界界界 界",
+        ..PAGE_RULE
+    }]);
+    for columns in [2, 3, 6] {
+        let shown = page(&wide, &[], columns).stdout;
+        assert!(
+            shown
+                .lines()
+                .all(|line| UnicodeWidthStr::width(line) <= columns.into()),
+            "{shown}"
+        );
+        assert!(unspaced(&shown).contains("界界界界"), "{shown}");
     }
 
     let retired = page(&root, &["--retired"], 80);
