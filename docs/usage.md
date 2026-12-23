@@ -4,7 +4,7 @@ summary: How an operator runs a shift in practice — what to say to the colonel
 reader: an operator who has never run a Formation shift
 question: how do I run a shift in practice?
 created_date: 2026-11-24
-updated_date: 2026-12-22
+updated_date: 2026-12-23
 last_validated: 2026-12-20
 ---
 
@@ -167,9 +167,28 @@ formation group close g-26
 formation group close g-26 --confirm
 ```
 
-It needs no suspension and no inventory. Unused means that no seat is held and nothing was recorded: no message, request, grant, rule, watch, begun seat start, named task, duty event, report, saved file, or link to another group. The plan, its units and its planned seats do not count, but a private, a filed brief, a mode change, and a unit that was added or retired by hand do. A record that Formation cannot read or does not know counts as use. Only you can close this way, from a terminal without an agent session, and only on a host without a fence checker (below). Formation checks again while it closes, so a seat that joins in between stops it. Passing `--revision <n>` alone, `--inventory <artifact>` alone, `--inventory-file <path>` alone or `--incomplete <reason>` alone refuses with `plain_close_required` and prints this command, because it needs none of them. That refusal applies only to a group nobody used, from a terminal without an agent session, on a host without a fence checker. A used group, any other caller or a host with a valid fence checker gets `full_close_required` for the same arguments. The complete pairs never get `plain_close_required`: `--revision <n> --inventory-file <path>` goes to evidence intake, which saves the inventory at the suspended revision and returns its artifact ID, and `--revision <n> --inventory <artifact>` without `--confirm` refuses with `close_confirmation_required` before any group lookup; with `--confirm` it takes the full close below.
+It needs no suspension and no inventory. Unused means that no seat is held and nothing was recorded: no message, request, grant, rule, watch, begun seat start, named task, duty event, report, saved file, or link to another group.
 
-Any other group needs the full close, which the rest of this section describes. `group close` then refuses with `full_close_required`, says what it found and prints the next command. On a host whose close fence checker is incomplete or not protected, a plain close of any open group, used or not, with or without one of the single arguments above, refuses with `group_close_refused` instead of `full_close_required` or `plain_close_required`, and prints no next command: an administrator must repair or remove the checker.
+The plan, its units and its planned seats do not count, but a private, a filed brief, a mode change, and a unit that was added or retired by hand do. A record that Formation cannot read or does not know counts as use.
+
+Only you can close this way, from a terminal without an agent session, and only on a host without a fence checker (below). Formation checks again while it closes, so a seat that joins in between stops it.
+
+Passing one of these arguments alone refuses with `plain_close_required` and prints this command, because the group needs none of them:
+
+| Argument passed alone | Refusal |
+| --- | --- |
+| `--revision <n>` | `plain_close_required` |
+| `--inventory <artifact>` | `plain_close_required` |
+| `--inventory-file <path>` | `plain_close_required` |
+| `--incomplete <reason>` | `plain_close_required` |
+
+That refusal applies only to a group nobody used, from a terminal without an agent session, on a host without a fence checker. A used group, any other caller or a host with a valid fence checker gets `full_close_required` for the same arguments.
+
+The complete pairs never get `plain_close_required`: `--revision <n> --inventory-file <path>` goes to evidence intake, which saves the inventory at the suspended revision and returns its artifact ID, and `--revision <n> --inventory <artifact>` without `--confirm` refuses with `close_confirmation_required` before any group lookup; with `--confirm` it takes the full close below.
+
+Any other group needs the full close, which the rest of this section describes. `group close` then refuses with `full_close_required`, says what it found and prints the next command.
+
+On a host whose close fence checker is incomplete or not protected, a plain close of any open group, used or not, with or without one of the single arguments above, refuses with `group_close_refused` instead of `full_close_required` or `plain_close_required`, and prints no next command: an administrator must repair or remove the checker.
 
 Finish duty reporting and verification before suspending the group. Reconcile seats from the
 leaves up, release reader and hook leases, and verify which claims, candidates and worktrees
