@@ -2,14 +2,14 @@
 type: architecture
 summary: Crate layering, the component dependency table and links to Formation's architecture pages.
 created_date: 2026-11-24
-updated_date: 2026-12-21
+updated_date: 2026-12-23
 ---
 
 # Formation architecture
 
 This page maps Formation's three crate layers, their dependency boundaries and the gates that enforce them.
 
-Formation follows the app layout in the [Constellation Rust CLI template](https://github.com/constellation-works/rust-cli-template/tree/e67dfde) and pins its shared kit crates (`cw-*`) to version 0.1.0 from crates.io in `Cargo.toml`. Read the [architecture overview](docs/architecture/README.md) for the end-to-end message flow, and the component pages below for each crate's module map (STD-09 §R21, §R23).
+Formation follows the app layout in the [Constellation Rust CLI template](https://github.com/constellation-works/rust-cli-template/tree/e67dfde) and pins its shared kit crates (`cw-*`) to exact crates.io versions, 0.1.0 or 0.1.1, in `Cargo.toml`. Read the [architecture overview](docs/architecture/README.md) for the end-to-end message flow, and the component pages below for each crate's module map (STD-09 §R21, §R23).
 
 [The dependency gate](scripts/check-dependency-direction.sh) checks the workspace and kit crate edges and selected internal module boundaries below. [The architecture-map gate](scripts/check-architecture-map.sh) verifies each component page's unit map and `//!` import sentences against the source (STD-02 §R43).
 
