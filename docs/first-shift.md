@@ -4,7 +4,7 @@ summary: How to run a first shift, from the setup it needs to the one line you t
 reader: someone who has installed Formation and has never run a shift
 question: how do I run my first shift?
 created_date: 2026-12-10
-updated_date: 2026-12-21
+updated_date: 2026-12-23
 ---
 
 # Your first shift
@@ -146,7 +146,7 @@ Only your own words count as approval. A message between seats never does. By de
 
 Say `formation-complete` in the colonel's chat. In a lieutenant's chat, the same words close only that repository's platoon.
 
-The sessions stop taking new work, stop their watches and write their handoffs. The colonel then checks that no drain still works for the group, records that it checked, and closes it. [Usage](usage.md#closing-a-version-2-group) has the details.
+The sessions stop taking new work, stop their watches and write their handoffs. The colonel then checks that no drain still works for the group, records that it checked, and closes it. [Usage](usage.md#closing-a-group) has the details.
 
 ## The house file
 

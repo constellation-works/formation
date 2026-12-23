@@ -4,7 +4,7 @@ summary: Application workflows, domain rules, composition and shared runtime in 
 reader: a contributor adding or changing a subject workflow, domain rule, environment lookup or runtime check
 question: what does formation-core own, how are its apps and runtime structured, and what are its public entry points?
 created_date: 2026-12-08
-updated_date: 2026-12-21
+updated_date: 2026-12-23
 ---
 
 # formation-core
@@ -85,7 +85,7 @@ Root exports and environment builders:
 | Item | Location | Purpose |
 | --- | --- | --- |
 | `Env::from_process` and builders (`with_terminal`, `with_mail_options`, `scribe_join`) | `composition.rs` (re-exported in `lib.rs`) | Captures process inputs and applies CLI flags or Scribe seat discovery |
-| `Error`, `Kind`, `Summary` | `lib.rs` | Re-exports `cw_base::Error`, `cw_base::Kind` and `app::roster::Summary` for the CLI |
+| `Error`, `Kind` | `lib.rs` | Re-exports `cw_base::Error` and `cw_base::Kind` for the CLI |
 | `app::init::installed_providers` | `app/init/mod.rs` | Reads previously installed providers from an init receipt |
 
 Public `exec` entry points per subject app:
