@@ -1,5 +1,7 @@
 # Changelog
 
+## Unreleased
+
 ## 0.7.0 - 2026-12-22
 
 Formation has one command line. A shift runs as a **group** in one database per home, and
