@@ -1149,3 +1149,249 @@ fn leaving_a_recently_active_seat_reports_away_and_preserves_history() {
     );
     assert_eq!(rejoined["generation"], 3);
 }
+
+#[test]
+fn rebinding_or_unbinding_a_recently_active_seat_resets_seen_and_preserves_same_session() {
+    use formation_store::contract::{HookProvider, SeatHistoryEvent};
+    use formation_store::{GroupId, HomeStore, SessionId};
+
+    let home = Home::new();
+    let home_dir = home.dir();
+    let gid = GroupId::try_new("trial").unwrap();
+    let run_as = |env_key: &str, session: &str, args: &[&str]| {
+        let mut command = home.command(None);
+        command
+            .env(env_key, session)
+            .args(args)
+            .env("FORMATION_FORMAT", "json");
+        support::SpawnedChild::spawn(&mut command).wait_within(Duration::from_secs(10))
+    };
+    let ok_as = |env_key: &str, session: &str, args: &[&str]| -> Value {
+        let out = run_as(env_key, session, args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let who_row = |seat: &str| -> Value {
+        home.ok(COLONEL, &["who"])["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == seat)
+            .cloned()
+            .unwrap()
+    };
+    let record_claude_prompt = |session: &str| {
+        let input = json!({
+            "session_id": session,
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Check the build.",
+            "cwd": "/project",
+        });
+        let mut hook = home.command(None);
+        hook.env("CLAUDE_CODE_SESSION_ID", session).args([
+            "hook",
+            "--provider",
+            "claude",
+            "--event",
+            "user-prompt",
+        ]);
+        let out = support::output_with_input(&mut hook, &home_dir, input.to_string().as_bytes());
+        assert!(out.status.success(), "{session}: {out:?}");
+    };
+    let seat_history = |seat: &str| {
+        HomeStore::open(&home_dir)
+            .unwrap()
+            .read()
+            .unwrap()
+            .group(&gid)
+            .unwrap()
+            .seats()
+            .history(seat)
+            .unwrap()
+    };
+
+    // Terminal unbind (`session = None`) and session replacement (`session = Some(new)`).
+    for (seat, first_session, replacement, expected_event) in [
+        (
+            "stray-unbind",
+            "sess-unbind-1",
+            None,
+            SeatHistoryEvent::Unbind,
+        ),
+        (
+            "stray-rebind",
+            "sess-rebind-1",
+            Some("sess-rebind-2"),
+            SeatHistoryEvent::Rebind,
+        ),
+    ] {
+        ok_as(
+            "CLAUDE_CODE_SESSION_ID",
+            first_session,
+            &["mail", "join", seat, "--group", "trial"],
+        );
+        record_claude_prompt(first_session);
+
+        let before = who_row(seat);
+        assert_eq!(before["held"], true, "{seat}: {before}");
+        assert_eq!(before["recipient_state"], "working", "{seat}: {before}");
+        assert!(before["seen"].is_string(), "{seat}: {before}");
+
+        let rebound = match replacement {
+            None => json_of(&home.terminal(None, &["join", seat])),
+            Some(next_session) => ok_as(
+                "CLAUDE_CODE_SESSION_ID",
+                next_session,
+                &["mail", "join", seat, "--group", "trial"],
+            ),
+        };
+        assert_eq!(rebound["generation"], 2, "{seat}: {rebound}");
+        assert_eq!(rebound["rebound"], true, "{seat}: {rebound}");
+        assert_eq!(
+            rebound["replaced_session"], first_session,
+            "{seat}: {rebound}"
+        );
+
+        let after_who = who_row(seat);
+        assert_eq!(after_who["held"], false, "{seat}: {after_who}");
+        assert_eq!(after_who["recipient_state"], "away", "{seat}: {after_who}");
+        assert_eq!(after_who["seen"], Value::Null, "{seat}: {after_who}");
+
+        let msg_id = format!("after-{seat}");
+        let after_send = home.ok(
+            COLONEL,
+            &["send", seat, "--id", &msg_id, "--body", "Anyone home?"],
+        );
+        assert_eq!(after_send["held"], false, "{seat}: {after_send}");
+        assert_eq!(
+            after_send["recipient_state"], "away",
+            "{seat}: {after_send}"
+        );
+        assert_eq!(
+            after_send["recipient_seen"],
+            Value::Null,
+            "{seat}: {after_send}"
+        );
+
+        let history = seat_history(seat);
+        assert_eq!(history.len(), 2, "{seat}: {history:?}");
+        assert_eq!(history[0].generation, 1);
+        assert_eq!(history[0].event, SeatHistoryEvent::Join);
+        assert_eq!(
+            history[0].session_id.as_ref().map(SessionId::as_str),
+            Some(first_session)
+        );
+        assert_eq!(history[1].generation, 2);
+        assert_eq!(history[1].event, expected_event);
+        assert_eq!(
+            history[1].session_id.as_ref().map(SessionId::as_str),
+            replacement
+        );
+        assert_eq!(
+            history[1]
+                .replaced_session_id
+                .as_ref()
+                .map(SessionId::as_str),
+            Some(first_session)
+        );
+        assert!(history[1].at > 0, "{seat}: {:?}", history[1]);
+    }
+
+    // A headless `--as` poll after terminal unbind restores listening presence.
+    let mut poll = home.command(None);
+    poll.args([
+        "mail",
+        "inbox",
+        "--group",
+        "trial",
+        "--as",
+        "stray-unbind",
+        "--wait",
+        "0",
+        "--json",
+    ]);
+    let polled = support::SpawnedChild::spawn(&mut poll).wait_within(Duration::from_secs(10));
+    assert!(polled.status.success(), "{polled:?}");
+    let polled_who = who_row("stray-unbind");
+    assert_eq!(polled_who["held"], true, "{polled_who}");
+    assert_eq!(polled_who["recipient_state"], "listening", "{polled_who}");
+    assert!(polled_who["seen"].is_string(), "{polled_who}");
+
+    // Idempotent same-session re-join preserves generation, hook state, waiter lease and `seen`.
+    let same_seat = "stray-same";
+    let same_session = "sess-same-1";
+    let same_sid = SessionId::try_new(same_session).unwrap();
+    ok_as(
+        "CLAUDE_CODE_SESSION_ID",
+        same_session,
+        &["mail", "join", same_seat, "--group", "trial"],
+    );
+    record_claude_prompt(same_session);
+    home.sql(&format!(
+        "INSERT INTO group_hook_waiter
+            (group_id, seat, token, generation, session_id, pid, heartbeat, expires_at)
+         VALUES
+            ('trial', '{same_seat}', 1, 1, '{same_session}', 1, unixepoch(), unixepoch() + 60);"
+    ));
+
+    let before_same = who_row(same_seat);
+    let before_state = HomeStore::open(&home_dir)
+        .unwrap()
+        .read()
+        .unwrap()
+        .group(&gid)
+        .unwrap()
+        .seats()
+        .get(same_seat)
+        .unwrap()
+        .unwrap();
+    assert_eq!(before_state.generation, 1);
+    assert_eq!(before_state.hook_provider, Some(HookProvider::Claude));
+    assert_eq!(before_state.hook_busy, Some(true));
+    assert!(before_state.seen > 0);
+    assert_eq!(before_same["held"], true, "{before_same}");
+    assert_eq!(before_same["recipient_state"], "listening", "{before_same}");
+
+    let rejoined = ok_as(
+        "CLAUDE_CODE_SESSION_ID",
+        same_session,
+        &["mail", "join", same_seat, "--group", "trial"],
+    );
+    assert_eq!(rejoined["generation"], 1, "{rejoined}");
+    assert_eq!(rejoined["rebound"], false, "{rejoined}");
+    assert_eq!(rejoined["replaced_session"], Value::Null, "{rejoined}");
+
+    let after_same = who_row(same_seat);
+    assert_eq!(after_same["held"], before_same["held"], "{after_same}");
+    assert_eq!(
+        after_same["recipient_state"], before_same["recipient_state"],
+        "{after_same}"
+    );
+    assert_eq!(after_same["seen"], before_same["seen"], "{after_same}");
+
+    let store = HomeStore::open(&home_dir).unwrap();
+    let reader = store.read().unwrap();
+    let group = reader.group(&gid).unwrap();
+    let after_state = group.seats().get(same_seat).unwrap().unwrap();
+    assert_eq!(after_state.generation, before_state.generation);
+    assert_eq!(after_state.session_id.as_ref(), Some(&same_sid));
+    assert_eq!(after_state.hook_provider, before_state.hook_provider);
+    assert_eq!(after_state.hook_busy, before_state.hook_busy);
+    assert_eq!(after_state.seen, before_state.seen);
+    let now = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs(),
+    )
+    .unwrap();
+    assert!(
+        group
+            .hook_waiter()
+            .holds_lease(same_seat, 1, &same_sid, now)
+            .unwrap()
+    );
+    let history = group.seats().history(same_seat).unwrap();
+    assert_eq!(history.len(), 1, "{history:?}");
+    assert_eq!(history[0].event, SeatHistoryEvent::Join);
+}
