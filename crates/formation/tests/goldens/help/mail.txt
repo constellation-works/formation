@@ -4,7 +4,7 @@ Usage: formation mail [OPTIONS] <COMMAND>
 
 Join:
   join   Register this seat, or rebind it to this session
-  who    List every joined seat, not only those seen lately: undelivered, unacknowledged, held, seen
+  who    List every joined seat: whether it will read mail now, when it was last active, unread counts
 
 Send:
   send   Send to a joined seat, present or not. Reuse the ID when retrying

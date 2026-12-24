@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use crate::output::{self, Mode};
 
-/// List every joined seat, not only those seen lately: undelivered, unacknowledged, held, seen.
+/// List every joined seat: whether it will read mail now, when it was last active, unread counts.
 #[derive(Args)]
 pub(super) struct Who {}
 

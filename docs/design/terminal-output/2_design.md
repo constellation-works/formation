@@ -2,7 +2,7 @@
 title: Formation — Terminal output design
 owner: claude
 created_date: 2026-11-28
-updated_date: 2026-12-21
+updated_date: 2026-12-24
 status: Accepted
 feature: terminal-output
 doc_role: design
@@ -116,11 +116,13 @@ general           0            0               -     -
 Proposed:
 
 ```
-SEAT       HELD  SEEN         UNDELIVERED  UNACKNOWLEDGED
-0-maj-ops  yes   03:31                  0               3
-0-maj-arc  no    11-28 21:50            1               1
-general    -     -                      0               0
+SEAT       STATE      SEEN         UNDELIVERED  UNACKNOWLEDGED
+0-maj-ops  listening  03:31                  0               3
+0-maj-arc  away       11-28 21:50            1               1
+general    -          -                      0               0
 ```
+
+`STATE` replaced `HELD` on 2026-12-24, because `yes` and `no` did not say whether a seat would read its mail. [Shift messaging](../shift-messaging/2_design.md#when-a-seat-will-read-its-mail) defines the three states.
 
 `mail sent` becomes `RECEIPT  TIME  TO  STATE  ID`, the log's order. It keeps `ID`, because a sender reads this list to find the key of a send it may retry.
 

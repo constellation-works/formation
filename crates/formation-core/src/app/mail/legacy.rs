@@ -2,15 +2,22 @@
 
 use formation_store::Snapshot;
 
-use super::{Error, Outcome, SeatRef, inbox, read_seat, who};
+use super::{Error, Outcome, Reach, SeatMailbox, SeatRef, inbox, read_seat, who};
 
 /// Every joined seat as the room last recorded it. Nobody waits on a legacy room's mailboxes.
 pub(super) fn who(snapshot: &Snapshot, caller: SeatRef<'_>, now: i64) -> Result<Outcome, Error> {
     let _ = read_seat(snapshot, caller)?;
-    let mut seats = who::statuses(snapshot.seats().mailboxes()?, now);
-    for seat in &mut seats {
-        seat.held = seat.held.map(|_| false);
-    }
+    let seats = who::statuses(snapshot.seats().mailboxes()?, now)
+        .into_iter()
+        .map(|mut status| {
+            status.held = status.held.map(|_| false);
+            let recipient_state = status.held.map(|_| Reach::Away);
+            SeatMailbox {
+                status,
+                recipient_state,
+            }
+        })
+        .collect();
     Ok(Outcome::Seats(seats))
 }
 

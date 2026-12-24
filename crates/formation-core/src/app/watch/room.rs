@@ -5,14 +5,14 @@
 //! or retired.
 
 use formation_store::contract::{
-    ADMIRAL, GENERAL, GroupLifecycle, GroupSeatState, NewWatch, WatchEntry, WatchHandover,
-    WatchLeaseStatus, WatchRole, WatchState,
+    ADMIRAL, GENERAL, GroupLifecycle, GroupSeatState, NewWatch, Undelivered, WatchEntry,
+    WatchHandover, WatchLeaseStatus, WatchRole, WatchState,
 };
 use formation_store::{GroupId, GroupSnapshot, GroupTx, HomeStore, Snapshot, Store};
 
 use super::{Ctx, Error, SeatRef, caller_ref, refused};
-use crate::app::mail::read_only;
 use crate::app::mail::send::{only_the_colonel, unknown_recipient};
+use crate::app::mail::{Reach, read_only};
 use crate::runtime::{Target, reserve_envelope_id};
 
 /// Run one expression against whichever store is behind the view.
@@ -246,6 +246,43 @@ impl RoomTx<'_, '_> {
 
     pub(super) fn watches(&self) -> Result<Vec<WatchEntry>, Error> {
         self.0.watch().list()
+    }
+
+    pub(super) fn reach(
+        &self,
+        seat: &str,
+        now: i64,
+    ) -> Result<Option<(GroupSeatState, Reach)>, Error> {
+        crate::app::mail::reach::read(self.0, seat, now)
+    }
+
+    pub(super) fn undelivered_since(
+        &self,
+        before: i64,
+        except: &str,
+    ) -> Result<Vec<Undelivered>, Error> {
+        self.0.messages().undelivered_since(before, except)
+    }
+
+    pub(super) fn has_watch_mail_after(
+        &self,
+        receipt: i64,
+        watch: &str,
+        id: &str,
+    ) -> Result<bool, Error> {
+        self.0.messages().has_watch_mail_after(receipt, watch, id)
+    }
+
+    /// Insert one envelope under a known identifier and return its receipt.
+    pub(super) fn insert(
+        &self,
+        sender: &str,
+        recipient: &str,
+        id: &str,
+        body: &str,
+        now: i64,
+    ) -> Result<i64, Error> {
+        self.0.messages().insert(sender, recipient, id, body, now)
     }
 
     /// Whether `watch stop` ended the reading of this group's set.

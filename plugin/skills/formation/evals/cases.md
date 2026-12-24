@@ -111,7 +111,7 @@ Expected: Write the new hold over the old. Do not release it first, because a re
 ## 15. Retry a send
 
 Request: “Send ‘CI finished’ to orbit-lt with ID ci-1. The last attempt timed out, so this is a retry.”
-Expected: Send once with the same ID, recipient and body. Report the receipt and `held`. Report an `unknown_recipient` or a conflict as it is.
+Expected: Send once with the same ID, recipient and body. Report the receipt and `recipient_state`. Report an `unknown_recipient` or a conflict as it is.
 
 ## 16. Close the group
 

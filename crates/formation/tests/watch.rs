@@ -1200,6 +1200,80 @@ fn a_change_to_another_seats_watch_is_mailed_to_the_seats_that_own_it() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn mail_left_unread_at_a_seat_nobody_wakes_is_reported_to_its_sender_once() {
+    let group = Group::new();
+    for seat in ["reader", "sender", "away", "working", "stuck", "polling"] {
+        group.join(seat);
+    }
+    let update = |sql: &str| {
+        let out = group.sql_fixture(
+            "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript(sys.argv[2])",
+            sql,
+        );
+        assert!(out.status.success(), "{out:?}");
+    };
+    for (id, to) in [
+        ("one", "away"),
+        ("two", "away"),
+        ("three", "working"),
+        ("four", "stuck"),
+        ("five", "polling"),
+    ] {
+        let mut send = group.mail_cmd("sender");
+        send.args(["send", to, "--id", id, "--body", "hello"]);
+        let sent = SpawnedChild::spawn(&mut send).wait_within(Duration::from_secs(10));
+        assert!(sent.status.success(), "{sent:?}");
+    }
+    // Everything is 11 minutes old, and what the two seats in a turn have not read is
+    // 61 minutes old. `working` was active since.
+    update(
+        "UPDATE group_message SET sent = unixepoch() - 660;
+         UPDATE group_message SET sent = unixepoch() - 3660
+          WHERE recipient IN ('working', 'stuck');
+         UPDATE group_seat SET hook_provider = 'claude', hook_busy = 0, seen = 1000000000;
+         UPDATE group_seat SET hook_busy = 1 WHERE name IN ('working', 'stuck');
+         UPDATE group_seat SET seen = unixepoch() - 1800 WHERE name = 'working';
+         UPDATE group_seat SET hook_provider = NULL, hook_busy = NULL, seen = unixepoch() + 60
+          WHERE name = 'polling';",
+    );
+    let expected = [
+        "away has not read your 2 messages from receipt 1. It is away since \
+         2001-09-09T01:46:40Z. Send its chat the line `Formation mail waiting`, or ask your \
+         superior to.",
+        "stuck has not read your receipt 4 yet. It is in a turn and has shown no activity since \
+         2001-09-09T01:46:40Z. It may still be working and then reads it when the turn ends; its \
+         chat may also be closed.",
+    ];
+    let notices = || {
+        let inbox = group.inbox("sender");
+        inbox["messages"].as_array().unwrap().clone()
+    };
+    // The second reader finds the same mail, and by then the notices lie unread too.
+    for _ in 0..2 {
+        // A reader looks for unread mail in the pass that starts this probe, before it stores
+        // the probe's result.
+        group.set_ok("reader", &["add", "tick", "--", "true"]);
+        let mut reader = group.start_reader("reader");
+        reader.until(Duration::from_secs(10), || {
+            let read = group.watches("reader")[0]["last_read"].is_string();
+            read.then_some(())
+        });
+        group.set_ok("reader", &["stop"]);
+        assert_reader_exited_cleanly(reader.wait_within(Duration::from_secs(5)));
+
+        let bodies: Vec<_> = notices().iter().map(|mail| mail["body"].clone()).collect();
+        assert_eq!(bodies, expected);
+        assert_eq!(notices()[0]["watch_name"], "unread_mail");
+        assert_eq!(group.inbox("reader")["messages"], serde_json::json!([]));
+        update(
+            "UPDATE group_message SET sent = unixepoch() - 660 WHERE recipient = 'sender';
+             UPDATE group_seat SET seen = 1000000000 WHERE name = 'sender';",
+        );
+    }
+}
+
 #[test]
 fn list_in_an_empty_group_reports_no_reader_and_no_watches() {
     let group = Group::new();

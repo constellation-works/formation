@@ -1,4 +1,4 @@
-SEAT     HELD  SEEN   UNDELIVERED  UNACKNOWLEDGED
-captain  no    -                1               1
-chief    yes   00:00            0               0
-general  -     -                0               0
+SEAT     STATE      SEEN   UNDELIVERED  UNACKNOWLEDGED
+captain  away       -                1               1
+chief    listening  00:00            0               0
+general  -          -                0               0

@@ -4,7 +4,9 @@ use cw_base::Error;
 use cw_sqlite::rusqlite::{Connection, OptionalExtension, params};
 
 use super::seat;
-use crate::contract::{GroupId, LogMessage, Mailbox, Message, SentMessage, ThreadLink};
+use crate::contract::{
+    GENERAL, GroupId, LogMessage, Mailbox, Message, SentMessage, ThreadLink, Undelivered,
+};
 use crate::error;
 use crate::error::Failure;
 use crate::repository::message::{
@@ -349,6 +351,53 @@ impl GroupMessagesMut<'_> {
             )
             .map_err(error::sql)?;
         Ok(receipt)
+    }
+
+    /// Undelivered mail stored up to `before`, oldest message first, one entry for each pair of
+    /// owner and recipient. The owner is the sender, or the seat that added the watch.
+    ///
+    /// Mail produced by the watch name `except` is left out, and so is mail to `general`.
+    pub fn undelivered_since(&self, before: i64, except: &str) -> Result<Vec<Undelivered>, Error> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT coalesce(watch_added_by, sender) AS owner, recipient,
+                        min(receipt), min(sent), count(*)
+                   FROM group_message
+                  WHERE group_id = ?1 AND ack = 0 AND delivered IS NULL
+                    AND sent <= ?2 AND recipient != ?4
+                    AND (watch_name IS NULL OR watch_name != ?3)
+                  GROUP BY owner, recipient
+                  ORDER BY min(receipt) ASC",
+            )
+            .map_err(error::sql)?;
+        stmt.query_map(
+            params![self.group_id.as_str(), before, except, GENERAL],
+            |row| {
+                Ok(Undelivered {
+                    owner: row.get(0)?,
+                    recipient: row.get(1)?,
+                    receipt: row.get(2)?,
+                    sent: row.get(3)?,
+                    count: row.get(4)?,
+                })
+            },
+        )
+        .map_err(error::sql)?
+        .collect::<Result<_, _>>()
+        .map_err(error::sql)
+    }
+
+    /// Whether the watch name `watch` produced an envelope `id` after `receipt`.
+    pub fn has_watch_mail_after(&self, receipt: i64, watch: &str, id: &str) -> Result<bool, Error> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM group_message
+                    WHERE group_id = ?1 AND receipt > ?2 AND watch_name = ?3 AND id = ?4)",
+                params![self.group_id.as_str(), receipt, watch, id],
+                |row| row.get(0),
+            )
+            .map_err(error::sql)
     }
 
     /// Attach trusted watch provenance to a newly inserted envelope in this group.

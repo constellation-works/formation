@@ -251,6 +251,20 @@ impl GroupHookWaiter<'_> {
         )
     }
 
+    /// Whether a live waiter holds this seat's mailbox at `now`.
+    pub fn is_waiting(&self, seat_name: &str, now: i64) -> Result<bool, Error> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM group_hook_waiter AS w
+                    JOIN group_seat AS s ON s.group_id = w.group_id AND s.name = w.seat
+                    WHERE w.group_id = ?1 AND w.seat = ?2 AND w.expires_at > ?3
+                      AND w.session_id = s.session_id AND w.generation = s.generation)",
+                params![self.group_id.as_str(), seat_name, now],
+                |row| row.get(0),
+            )
+            .map_err(error::sql)
+    }
+
     /// Release only the lease matching `(group_id, seat, token)`, keeping `token` monotonic.
     pub fn release(&self, seat_name: &str, token: i64) -> Result<bool, Error> {
         self.conn

@@ -202,6 +202,8 @@ fn mail_waits_for_an_absent_seat_and_reports_whether_it_is_held() {
         &["send", "captain", "--id", "m-1", "--body", "while away"],
     );
     assert_eq!(absent["held"], false);
+    assert_eq!(absent["recipient_state"], "away");
+    assert_eq!(absent["recipient_seen"], Value::Null);
     let inbox = group.ok("captain", &["inbox"]);
     assert_eq!(inbox["messages"][0]["body"], "while away");
     let sent = inbox["messages"][0]["sent"].as_str().unwrap();
@@ -224,6 +226,8 @@ fn mail_waits_for_an_absent_seat_and_reports_whether_it_is_held() {
         &["send", "captain", "--id", "m-2", "--body", "while waiting"],
     );
     assert_eq!(waiting["held"], true);
+    assert_eq!(waiting["recipient_state"], "listening");
+    assert!(is_rfc3339_utc(waiting["recipient_seen"].as_str().unwrap()));
     let read: Value = {
         let out = waiter.wait_with_output().unwrap();
         assert!(out.status.success());
@@ -247,18 +251,20 @@ fn assert_who_envelope(value: &Value) {
     let seats = value["seats"].as_array().unwrap();
     assert_eq!(seats.len(), 3);
     for seat in seats {
-        assert_eq!(seat.as_object().unwrap().len(), 5);
+        assert_eq!(seat.as_object().unwrap().len(), 6);
     }
     assert_general_row(&seats[2]);
     assert_eq!(seats[0]["name"], "captain");
     assert_eq!(seats[0]["undelivered"], 1);
     assert_eq!(seats[0]["unacknowledged"], 1);
     assert_eq!(seats[0]["held"], false);
+    assert_eq!(seats[0]["recipient_state"], "away");
     assert_eq!(seats[0]["seen"], Value::Null);
     assert_eq!(seats[1]["name"], "chief");
     assert_eq!(seats[1]["undelivered"], 0);
     assert_eq!(seats[1]["unacknowledged"], 0);
     assert_eq!(seats[1]["held"], true);
+    assert_eq!(seats[1]["recipient_state"], "listening");
     assert!(is_rfc3339_utc(seats[1]["seen"].as_str().unwrap()));
 }
 
@@ -268,6 +274,7 @@ fn assert_general_row(seat: &Value) {
     assert_eq!(seat["undelivered"], 0);
     assert_eq!(seat["unacknowledged"], 0);
     assert_eq!(seat["held"], Value::Null);
+    assert_eq!(seat["recipient_state"], Value::Null);
     assert_eq!(seat["seen"], Value::Null);
 }
 
@@ -320,11 +327,13 @@ fn who_lists_every_joined_seat_with_undelivered_unacknowledged_held_and_seen() {
     assert_eq!(seats[0]["unacknowledged"], 1);
     assert!(seats[0].get("unread").is_none());
     assert_eq!(seats[0]["held"], false);
+    assert_eq!(seats[0]["recipient_state"], "away");
     assert_eq!(seats[0]["seen"], Value::Null);
     assert_eq!(seats[1]["name"], "chief");
     assert_eq!(seats[1]["undelivered"], 0);
     assert_eq!(seats[1]["unacknowledged"], 0);
     assert_eq!(seats[1]["held"], true);
+    assert_eq!(seats[1]["recipient_state"], "listening");
     assert!(is_rfc3339_utc(seats[1]["seen"].as_str().unwrap()));
 }
 
@@ -1112,21 +1121,21 @@ fn a_terminal_gets_human_output_for_every_verb_and_json_overrides_a_human_prefer
     );
     assert_eq!(
         send.stdout,
-        "Sent t-1 as receipt 1; recipient is not present\n"
+        "Stored t-1 as receipt 1; the recipient is away and must be woken\n"
     );
 
     let who = on_terminal(&group, "chief", None, &["who"]);
     let lines: Vec<&str> = who.stdout.lines().collect();
     assert_eq!(
         lines[0].split_whitespace().collect::<Vec<_>>(),
-        ["SEAT", "HELD", "SEEN", "UNDELIVERED", "UNACKNOWLEDGED"]
+        ["SEAT", "STATE", "SEEN", "UNDELIVERED", "UNACKNOWLEDGED"]
     );
     assert_eq!(
         lines[1].split_whitespace().collect::<Vec<_>>(),
-        ["captain", "no", "-", "1", "1"]
+        ["captain", "away", "-", "1", "1"]
     );
     let chief = lines[2].split_whitespace().collect::<Vec<_>>();
-    assert_eq!(chief[..2], ["chief", "yes"]);
+    assert_eq!(chief[..2], ["chief", "listening"]);
     assert_eq!(chief[3..], ["0", "0"]);
     assert_eq!(
         lines[3].split_whitespace().collect::<Vec<_>>(),

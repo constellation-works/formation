@@ -5,6 +5,7 @@ pub(crate) mod inbox;
 mod join;
 mod legacy;
 pub(crate) mod log;
+pub(super) mod reach;
 mod rule;
 pub(super) mod send;
 mod sent;
@@ -22,6 +23,7 @@ use crate::runtime;
 use crate::runtime::{App, AuditAction, Ctx, RoomAccess, Target};
 
 pub use formation_store::contract::{LogMessage, Message, SentMessage};
+pub use reach::Reach;
 
 pub(super) const POLL_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -98,15 +100,19 @@ pub enum Outcome {
         replaced_session: Option<String>,
     },
     /// Every joined seat, ordered by name.
-    Seats(Vec<SeatStatus>),
+    Seats(Vec<SeatMailbox>),
     /// A stored envelope.
     Sent {
         /// Request identifier.
         id: String,
         /// Durable receipt.
         receipt: i64,
-        /// Whether a process was waiting on the recipient's mailbox when the send ran.
+        /// Whether the recipient was active within the presence window.
         held: bool,
+        /// When the recipient will read it, or `None` for `general`, who has no presence.
+        recipient: Option<Reach>,
+        /// When the recipient was last active, as RFC 3339 UTC, if it ever was.
+        seen: Option<String>,
     },
     /// Pending envelopes.
     Inbox {
@@ -151,6 +157,16 @@ pub enum Outcome {
 
 /// One joined seat as `mail who` lists it.
 #[derive(serde::Serialize)]
+pub struct SeatMailbox {
+    /// Its mailbox counts and presence.
+    #[serde(flatten)]
+    pub status: SeatStatus,
+    /// When the seat will read new mail, or `None` for `general`, who has no presence.
+    pub recipient_state: Option<Reach>,
+}
+
+/// One seat's mailbox and presence as the group views show it.
+#[derive(serde::Serialize)]
 pub struct SeatStatus {
     /// Seat name.
     pub name: String,
@@ -158,8 +174,8 @@ pub struct SeatStatus {
     pub undelivered: i64,
     /// Envelopes addressed to the seat that it has not acknowledged, delivered or not.
     pub unacknowledged: i64,
-    /// Whether a process was waiting on the seat's mailbox within the presence window, or `None`
-    /// for the admiral's seat, which has no presence.
+    /// Whether the seat was active within the presence window, or `None` for the operator, who has
+    /// no presence.
     pub held: Option<bool>,
     /// When the seat last renewed its presence, as RFC 3339 UTC, or `None` when it never has.
     pub seen: Option<String>,

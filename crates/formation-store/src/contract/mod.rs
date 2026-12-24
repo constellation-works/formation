@@ -50,7 +50,9 @@ pub use home::{
     TransferSession, UpdateGroupUnit, UpdateGroupUnitPrivate, WalCheckpointFrames,
     WalCheckpointMode, WalMaintenanceOutcome, WalMaintenanceReport,
 };
-pub use message::{DeliveryState, LogMessage, Mailbox, Message, SentMessage, ThreadLink, rfc3339};
+pub use message::{
+    DeliveryState, LogMessage, Mailbox, Message, SentMessage, ThreadLink, Undelivered, rfc3339,
+};
 pub use request::{
     Request, RequestAdvice, RequestOption, RequestSettlement, RequestState, WorkspaceAuthority,
 };

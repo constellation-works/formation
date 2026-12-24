@@ -18,7 +18,7 @@ Use your host's own messages between two seats on the same provider when that is
 | `mail show <receipt>` | Read one message and its thread |
 | `mail log` | Read recent mail. A seat sees only its own. Try `--threads`, `--with <seat>`, `--since <time>` or `--limit <n>` |
 | `mail sent` | Read what you sent |
-| `mail who` | See each seat's presence and unread counts |
+| `mail who` | See which seats will read mail now, and unread counts |
 
 Give each after `formation`. A joined session needs no `--group` or `--as`. Add `--json` if you read the output with a program.
 
@@ -33,7 +33,8 @@ In `mail who`, `undelivered` above 0 for long means the hook is not reaching tha
 ## Send safely
 
 - Use a new `--id` for each message. To retry, repeat the same ID, recipient and body.
-- A receipt proves the message is stored, not read. `held: false` means the recipient is not listening now.
+- A receipt proves the message is stored, not read. `recipient_state` says when it will be: `listening` now, `working` when the turn ends, `away` only after somebody [wakes the seat](#wake-a-seat).
+- Watch mail named `unread_mail` tells you that your message still lies unread at a seat that is away. Wake it.
 - `unknown_recipient` lists the seats that have joined. Do not guess another name.
 - Put the outcome first. `mail log` shows only the first line.
 - Send only what your brief or the general allows.
