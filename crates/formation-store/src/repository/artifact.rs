@@ -118,26 +118,6 @@ impl HomeArtifactRead<'_> {
         Ok(Some(record))
     }
 
-    /// List artifact records in `group_id` visible to `access`.
-    pub fn list_group(
-        &self,
-        group_id: &GroupId,
-        access: ArtifactAccess<'_>,
-    ) -> Result<Vec<ArtifactRecord>, Error> {
-        verify_read_scope(self.snapshot, group_id, access)?;
-        if !self.available {
-            return Ok(Vec::new());
-        }
-        let all = load_group_artifacts(&self.snapshot.reader, group_id, false)?;
-        let visible = all
-            .into_iter()
-            .filter(|record| {
-                enforce_visibility_for_access(group_id, record.visibility, access).is_ok()
-            })
-            .collect();
-        Ok(visible)
-    }
-
     /// List all ready artifacts across every group in the home, ordered by
     /// `(group_id, artifact_id)`.
     pub fn list_ready(&self) -> Result<Vec<ArtifactRecord>, Error> {

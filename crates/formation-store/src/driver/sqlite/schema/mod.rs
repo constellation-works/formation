@@ -28,11 +28,7 @@ pub(crate) const WATCH_SET_SCHEMA_VERSION: u32 = 8;
 
 pub(crate) const WATCH_READER_SCHEMA_VERSION: u32 = 9;
 
-pub(crate) const HOOK_STATE_SCHEMA_VERSION: u32 = 10;
-
 pub(crate) const WATCH_MAIL_SCHEMA_VERSION: u32 = 11;
-
-pub(crate) const HOOK_WAITER_SCHEMA_VERSION: u32 = 13;
 
 pub(crate) const GRANT_SCHEMA_VERSION: u32 = 15;
 

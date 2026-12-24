@@ -74,8 +74,8 @@ Each subject under `app/` keeps its command and outcome types beside its workflo
 | --- | --- |
 | Runtime direction | `runtime/` never imports `app/` |
 | Single chokepoint | Every app's `exec` forwards to `runtime::exec`; apps never start the runtime or `AuditGuard` directly |
-| Pure rules | `rule.rs` modules stay pure functions without `Store`, `Snapshot`, `Tx`, `runtime/` or `composition.rs` |
-| Store access | Core reaches storage through `Store`, `Snapshot`, `Tx` and `formation_store::scaffold`, never naming `formation_store::repository` |
+| Pure rules | `rule.rs` modules stay pure functions without `HomeStore`, `HomeSnapshot`, `HomeTx`, `GroupSnapshot`, `GroupTx`, `Store`, `Snapshot`, `runtime/` or `composition.rs` |
+| Store access | Core reaches storage through `HomeStore`, `HomeSnapshot`, `HomeTx`, `GroupSnapshot`, `GroupTx`, read-only legacy `Store` and `Snapshot`, and `formation_store::scaffold`, never naming `formation_store::repository` |
 | No grab-bag app | `app/` has no `common`, `shared` or `util` module; shared code moves to a lower app or `runtime/` |
 
 ## Entry points
