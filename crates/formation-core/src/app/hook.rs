@@ -389,6 +389,14 @@ fn claim_or_deliver(
         }
         if let Some(rendering) = deliver_in_tx(ctx, &scoped, hook, Provider::Claude, start)? {
             scoped.hook_waiter().release(&hook.seat, token)?;
+            // Immediate delivery returns before the lease heartbeat, so the turn end
+            // still has to count as activity.
+            let _ = scoped.seats().touch_session_for_generation(
+                &hook.seat,
+                hook.generation,
+                &hook.session,
+                now,
+            )?;
             return Ok(StartOutcome::Delivered(rendering));
         }
         let _ = scoped.seats().touch_session_for_generation(
@@ -532,7 +540,7 @@ fn wait_unleased(
 }
 
 fn mark_hook(
-    _ctx: &Ctx<'_>,
+    ctx: &Ctx<'_>,
     hook: &HomeHookContext,
     provider: Provider,
     busy: bool,
@@ -549,6 +557,16 @@ fn mark_hook(
             provider,
             busy,
         )?;
+        // An idle Antigravity Stop is not inbox polling. A fresh `seen` would make
+        // that seat look listening for 90 seconds.
+        if busy || provider != Provider::Antigravity {
+            let _ = scoped.seats().touch_session_for_generation(
+                &hook.seat,
+                hook.generation,
+                &hook.session,
+                (ctx.clock)().unix_timestamp(),
+            )?;
+        }
         Ok(true)
     })
 }
