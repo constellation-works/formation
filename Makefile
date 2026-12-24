@@ -51,7 +51,7 @@ help:
 	@echo "  make docs-index       Regenerate docs/INDEX.md from document summaries"
 	@echo "  make ci               Everything above; what CI runs"
 	@echo "  make update-plugins   Install Formation and refresh its Claude, Codex, and Antigravity plugins; reports Codex hook trust"
-	@echo "  make cleanup-branches  List every worktree and local branch except the primary and invoking checkouts, main, agent-main and their checked-out branches; CONFIRM=1 force-removes them; do not run on a host where an Orbit drain is in progress (DESTRUCTIVE)"
+	@echo "  make cleanup-branches  List every worktree and local branch except the primary and invoking checkouts, main, agent-main and their checked-out branches; CONFIRM=1 saves uncommitted and ignored files, build output excepted, and force-removes them; do not run on a host where an Orbit drain is in progress (DESTRUCTIVE)"
 	@echo "  make build | fmt | install | clean"
 
 build:

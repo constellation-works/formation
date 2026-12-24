@@ -3,7 +3,10 @@
 # a linked worktree's branch are removed; same-named tags and the protected
 # main and agent-main branches survive. The fixture then reruns itself under a
 # contaminated Git environment whose repository inputs name a decoy repository,
-# which must come through unchanged.
+# which must come through unchanged. Further cases cover ignored files (saved
+# and restored, with CACHEDIR.TAG build output left out), a worktree kept when
+# those files cannot be saved, an unmerged commit restored from the reported
+# backup ref, and a worktree kept when it changes after the listing.
 set -euo pipefail
 
 fail() {
@@ -123,7 +126,8 @@ run_cleanup_scenario() {
     fail "cleanup-branches.sh exited non-zero in the fixture"
   fi
 
-  patch_file=$(sed -n 's/^Dirty worktree patches saved in: //p' "$tmp/output")/001-topic_done.patch
+  patch_dir=$(sed -n 's/^Worktree backups saved in: //p' "$tmp/output")
+  patch_file="$patch_dir/001-topic_done.patch"
   [[ -f "$patch_file" ]] || fail "dirty worktree patch was not saved"
   grep -F -- '+untracked fixture content' "$patch_file" >/dev/null ||
     fail "dirty worktree patch does not contain the untracked content"
@@ -175,8 +179,259 @@ run_contaminated_fixture() {
     fail "decoy repository changed under the contaminated Git environment"
 }
 
+# Ignored user files are marked, archived and restored. A directory whose
+# CACHEDIR.TAG carries the cachedir signature is build output: named, not saved.
+ignored_files_are_saved_and_build_output_is_not() {
+  local repo="$tmp_real/ignored-repo"
+  local invoking="$tmp_real/ignored-invoking"
+  local clean="$tmp_real/ignored-clean"
+  local dirty="$tmp_real/ignored-dirty"
+  local out="$tmp/ignored-out"
+  local err="$tmp/ignored-err"
+  local restored="$tmp/ignored-restored"
+  local tag='Signature: 8a477f597d28d172789f06886806bc55'
+  local newline_name="deep file"$'\n'"name.local"
+  local line archive
+
+  git init -q -b main "$repo"
+  git -C "$repo" commit -q --allow-empty -m base
+  git -C "$repo" branch agent-main
+  git -C "$repo" branch merged-topic
+  git -C "$repo" branch dirty-topic
+  git -C "$repo" worktree add -q -b invoking-branch "$invoking" main
+  git -C "$repo" worktree add -q "$clean" merged-topic
+  git -C "$repo" worktree add -q "$dirty" dirty-topic
+  printf '%s\n' '*.local' '-odd' 'target/' 'built/' >"$repo/.git/info/exclude"
+
+  mkdir -p "$clean/target/debug"
+  printf '%s\n' "$tag" >"$clean/target/CACHEDIR.TAG"
+  printf 'rebuildable\n' >"$clean/target/debug/out"
+
+  if ! (cd "$invoking" && TMPDIR="$tmp" bash "$script") >"$out" 2>"$err"; then
+    cat "$err" >&2
+    fail "dry run with only build output failed"
+  fi
+  grep -F -- "$clean  branch=merged-topic  [clean]" "$out" >/dev/null ||
+    fail "build output alone was not marked clean: $(cat "$out")"
+
+  printf 'secret\n' >"$clean/.env.local"
+  mkdir -p "$clean/notes" "$clean/sub/target" "$clean/built"
+  printf 'nested\n' >"$clean/notes/$newline_name"
+  printf 'a name like an option\n' >"$clean/-odd"
+  printf 'no tag\n' >"$clean/sub/target/data"
+  printf 'Signature: another\n' >"$clean/built/CACHEDIR.TAG"
+  printf 'beside an edit\n' >"$dirty/beside.local"
+  printf 'tracked edit\n' >"$dirty/untracked.txt"
+
+  if ! (cd "$invoking" && TMPDIR="$tmp" bash "$script") >"$out" 2>"$err"; then
+    cat "$err" >&2
+    fail "dry run with ignored files failed"
+  fi
+  grep -F -- "$clean  branch=merged-topic  [IGNORED]" "$out" >/dev/null ||
+    fail "ignored worktree was not marked IGNORED: $(cat "$out")"
+  grep -F -- "$dirty  branch=dirty-topic  [DIRTY, IGNORED]" "$out" >/dev/null ||
+    fail "dirty ignored worktree marks differ: $(cat "$out")"
+
+  if ! (cd "$invoking" && TMPDIR="$tmp" bash "$script" --confirm) >"$out" 2>"$err"; then
+    cat "$err" >&2
+    cat "$out" >&2
+    fail "confirm with ignored files failed"
+  fi
+  [[ ! -e "$clean" && ! -e "$dirty" ]] ||
+    fail "worktrees with saved ignored files survived"
+  grep -F -- "Not saving build output: $clean/target" "$out" >/dev/null ||
+    fail "build output was not named and left out: $(cat "$out")"
+
+  mkdir -p "$restored"
+  while IFS= read -r line; do
+    [[ "$line" == "Saved ignored files: "* ]] || continue
+    archive=${line#Saved ignored files: }
+    archive=${archive%% (*}
+    tar -xf "$archive" -C "$restored"
+  done <"$out"
+  [[ "$(cat "$restored/.env.local")" == "secret" ]] ||
+    fail "ignored .env.local was not restored"
+  [[ "$(cat "$restored/notes/$newline_name")" == "nested" ]] ||
+    fail "ignored file with a newline in its name was not restored"
+  [[ "$(cat "$restored/-odd")" == "a name like an option" ]] ||
+    fail "ignored file named like an option was not restored"
+  [[ "$(cat "$restored/sub/target/data")" == "no tag" ]] ||
+    fail "ignored directory without a cachedir tag was not restored"
+  [[ "$(cat "$restored/built/CACHEDIR.TAG")" == "Signature: another" ]] ||
+    fail "invalid CACHEDIR.TAG was not restored"
+  [[ "$(cat "$restored/beside.local")" == "beside an edit" ]] ||
+    fail "ignored file beside an untracked edit was not restored"
+  [[ ! -e "$restored/target" ]] ||
+    fail "tagged build output was saved"
+}
+
+# A worktree stays when its ignored files exceed the size cap or cannot be read.
+ignored_files_that_cannot_be_saved_keep_the_worktree() {
+  local repo="$tmp_real/unsavable-repo"
+  local invoking="$tmp_real/unsavable-invoking"
+  local large_wt="$tmp_real/unsavable-large"
+  local unread_wt="$tmp_real/unsavable-unread"
+  local ok_wt="$tmp_real/unsavable-ok"
+  local out="$tmp/unsavable-out"
+  local err="$tmp/unsavable-err"
+  local rc=0
+
+  git init -q -b main "$repo"
+  git -C "$repo" commit -q --allow-empty -m base
+  git -C "$repo" branch agent-main
+  git -C "$repo" branch large-topic
+  git -C "$repo" branch unread-topic
+  git -C "$repo" branch ok-topic
+  git -C "$repo" worktree add -q -b invoking-branch "$invoking" main
+  git -C "$repo" worktree add -q "$large_wt" large-topic
+  git -C "$repo" worktree add -q "$unread_wt" unread-topic
+  git -C "$repo" worktree add -q "$ok_wt" ok-topic
+  printf '%s\n' '*.local' >"$repo/.git/info/exclude"
+  dd if=/dev/zero of="$large_wt/large.local" bs=20000 count=1 2>/dev/null
+  printf 'mine\n' >"$unread_wt/unreadable.local"
+  chmod 000 "$unread_wt/unreadable.local"
+
+  set +e
+  (cd "$invoking" && TMPDIR="$tmp" CLEANUP_BRANCHES_IGNORED_MAX_BYTES=15000 \
+    bash "$script" --confirm) >"$out" 2>"$err"
+  rc=$?
+  set -e
+  chmod u+r "$unread_wt/unreadable.local" 2>/dev/null || true
+
+  [[ "$rc" -eq 1 ]] || {
+    cat "$err" >&2
+    fail "unsavable confirm exited $rc"
+  }
+  grep -F 'ignored files hold over 15000 bytes' "$err" >/dev/null ||
+    fail "size limit was not reported: $(cat "$err")"
+  grep -F "failed to save ignored files; keeping worktree: $large_wt" "$err" >/dev/null ||
+    fail "oversized worktree was not kept: $(cat "$err")"
+  grep -F "failed to save ignored files; keeping worktree: $unread_wt" "$err" >/dev/null ||
+    fail "unreadable worktree was not kept: $(cat "$err")"
+  [[ -e "$large_wt/large.local" ]] || fail "oversized ignored file was deleted"
+  [[ -e "$unread_wt/unreadable.local" ]] || fail "unreadable ignored file was deleted"
+  [[ ! -e "$ok_wt" ]] || fail "a worktree whose files could be saved was kept"
+  if grep -F 'Saved ignored files' "$out" >/dev/null; then
+    fail "ignored files were reported saved: $(cat "$out")"
+  fi
+}
+
+# An unmerged branch tip is pinned under refs/cleanup-backups/ and can be
+# restored from the ref the script reports, after unreachable objects are gone.
+unmerged_commit_is_restored_from_the_reported_ref() {
+  local repo="$tmp_real/unmerged-repo"
+  local restored="$tmp_real/unmerged-restored"
+  local out="$tmp/unmerged-out"
+  local err="$tmp/unmerged-err"
+  local tip line rest pair ref sha
+
+  git init -q -b main "$repo"
+  git -C "$repo" commit -q --allow-empty -m base
+  git -C "$repo" branch agent-main
+  git -C "$repo" checkout -q -b unmerged-local
+  printf 'local\n' >"$repo/local.txt"
+  git -C "$repo" add local.txt
+  git -C "$repo" commit -q -m 'unmerged local'
+  tip=$(git -C "$repo" rev-parse HEAD)
+  git -C "$repo" checkout -q main
+
+  if ! (cd "$repo" && TMPDIR="$tmp" bash "$script" --confirm) >"$out" 2>"$err"; then
+    cat "$err" >&2
+    fail "unmerged confirm failed"
+  fi
+  if git -C "$repo" show-ref --verify --quiet refs/heads/unmerged-local; then
+    fail "unmerged-local branch was not deleted"
+  fi
+  line=$(grep -F 'Preserved unmerged tip:' "$out" | grep -F 'branch: unmerged-local' | head -n 1)
+  [[ -n "$line" ]] || fail "no preserved tip reported: $(cat "$out")"
+  rest=${line#Preserved unmerged tip: }
+  pair=${rest%% (*}
+  ref=${pair% *}
+  sha=${pair##* }
+  [[ "$ref" == refs/cleanup-backups/* ]] ||
+    fail "reported ref is not under refs/cleanup-backups: $ref"
+  [[ "$sha" == "$tip" ]] || fail "reported sha $sha does not match tip $tip"
+  grep -F 'Unmerged tips preserved under: refs/cleanup-backups/' "$out" >/dev/null ||
+    fail "backup namespace was not reported: $(cat "$out")"
+  git -C "$repo" reflog expire --expire=now --all
+  git -C "$repo" gc -q --prune=now
+  [[ "$(git -C "$repo" rev-parse "${ref}^{commit}")" == "$tip" ]] ||
+    fail "backup ref did not survive pruning unreachable objects"
+  [[ "$(git -C "$repo" log -1 --format=%s "$ref")" == "unmerged local" ]] ||
+    fail "backup ref does not point at the unmerged commit"
+  git -C "$repo" branch restored-local "$ref"
+  git -C "$repo" worktree add -q "$restored" restored-local
+  [[ "$(cat "$restored/local.txt")" == "local" ]] ||
+    fail "file restored from the reported ref differs"
+}
+
+# During confirm, Git's worktree prune is the first destructive step. A shim
+# changes the selected checkout there, after discovery and before removal.
+worktree_changed_after_listing_is_kept() {
+  local repo="$tmp_real/changed-repo"
+  local kept="$tmp_real/changed-kept"
+  local other="$tmp_real/changed-other"
+  local out="$tmp/changed-out"
+  local err="$tmp/changed-err"
+  local shim="$tmp_real/changed-shim"
+  local real_git rc=0
+  real_git=$(command -v git)
+
+  git init -q -b main "$repo"
+  git -C "$repo" commit -q --allow-empty -m base
+  git -C "$repo" branch agent-main
+  git -C "$repo" branch merged-topic
+  git -C "$repo" branch other-topic
+  git -C "$repo" worktree add -q "$kept" merged-topic
+  git -C "$repo" worktree add -q "$other" other-topic
+
+  mkdir -p "$shim"
+  cat >"$shim/git" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = worktree ] && [ "\$2" = prune ]; then
+  $(printf '%q' "$real_git") -C $(printf '%q' "$kept") checkout -q --detach >&2 || exit 99
+fi
+exec $(printf '%q' "$real_git") "\$@"
+EOF
+  chmod +x "$shim/git"
+
+  set +e
+  (cd "$repo" && TMPDIR="$tmp" PATH="$shim:$PATH" bash "$script" --confirm) >"$out" 2>"$err"
+  rc=$?
+  set -e
+  [[ "$rc" -eq 1 ]] || {
+    cat "$err" >&2
+    cat "$out" >&2
+    fail "changed-after-listing confirm exited $rc"
+  }
+  grep -F 'changed since discovery' "$err" >/dev/null ||
+    fail "a checkout changed after discovery was not reported: $(cat "$err")"
+  grep -F 'branch changed from merged-topic to detached' "$err" >/dev/null ||
+    fail "the branch change was not described: $(cat "$err")"
+  [[ -e "$kept" ]] || fail "worktree that changed after the listing was removed"
+  [[ "$(git -C "$kept" rev-parse --abbrev-ref HEAD)" == "HEAD" ]] ||
+    fail "kept worktree is no longer detached"
+  [[ ! -e "$other" ]] || fail "a worktree that did not change was kept"
+}
+
+help_says_ignored_files_are_saved() {
+  local help_out line
+  help_out=$(make -C "$root" help)
+  line=$(printf '%s\n' "$help_out" | grep -F 'make cleanup-branches' || true)
+  [[ -n "$line" ]] || fail "make help has no cleanup-branches line: $help_out"
+  printf '%s\n' "$line" | grep -F 'ignored files' >/dev/null ||
+    fail "make help does not say ignored files are saved: $line"
+  printf '%s\n' "$line" | grep -F 'build output' >/dev/null ||
+    fail "make help does not except build output: $line"
+}
+
 run_cleanup_scenario
 if [[ "$contaminated_child" -eq 0 ]]; then
   run_contaminated_fixture
+  ignored_files_are_saved_and_build_output_is_not
+  ignored_files_that_cannot_be_saved_keep_the_worktree
+  unmerged_commit_is_restored_from_the_reported_ref
+  worktree_changed_after_listing_is_kept
+  help_says_ignored_files_are_saved
   printf '%s\n' 'cleanup-branches fixture passed'
 fi
