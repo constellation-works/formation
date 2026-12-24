@@ -10,12 +10,43 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use crate::composition::{
     compose_hook, compose_join, compose_optional_member, open_group, test_env,
 };
 
 const LEGACY_ROOM_SQL: &str = include_str!("../../../formation-store/tests/legacy_room.sql");
+
+/// A `python3` fixture child reaped on drop, so a hung interpreter fails
+/// the test at the deadline instead of blocking the suite (STD-03 §R17,
+/// §R18, §R22).
+struct BoundedChild(Option<std::process::Child>);
+
+impl BoundedChild {
+    fn wait_within(mut self, timeout: Duration) -> std::process::Output {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if self.0.as_mut().unwrap().try_wait().unwrap().is_some() {
+                return self.0.take().unwrap().wait_with_output().unwrap();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "child did not exit within {timeout:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for BoundedChild {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
 
 fn create_private_dirs(path: &Path) {
     let mut missing = Vec::new();
@@ -41,13 +72,13 @@ fn seed_legacy_room(path: &Path, extra_sql: &str) {
                   conn.executescript(sys.argv[2])\n\
                   if sys.argv[3]: conn.executescript(sys.argv[3])\n\
                   conn.close()\n";
-    let out = Command::new("python3")
+    let mut command = Command::new("python3");
+    command
         .args(["-I", "-c", script])
         .arg(&db)
         .arg(LEGACY_ROOM_SQL)
-        .arg(extra_sql)
-        .output()
-        .unwrap();
+        .arg(extra_sql);
+    let out = BoundedChild(Some(command.spawn().unwrap())).wait_within(Duration::from_secs(10));
     assert!(out.status.success(), "{out:?}");
     std::fs::set_permissions(&db, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
