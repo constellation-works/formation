@@ -2995,10 +2995,34 @@ fn closing_a_group_while_a_probe_is_in_flight_ends_the_reader_cleanly() {
 }
 
 /// A turn the hook just started is activity, so mail left behind by the delivery budget does not
-/// raise `unread_mail` while that turn is under an hour old.
+/// raise `unread_mail` while that turn is under an hour old. A Codex prompt and an Antigravity
+/// `Stop` that delivers mail both start a turn this way.
 #[cfg(unix)]
 #[test]
 fn a_turn_the_hook_just_started_does_not_raise_unread_mail() {
+    turn_started_by_hook_leaves_no_unread_mail(
+        "codex",
+        "user-prompt",
+        &serde_json::json!({
+            "session_id": "receiver",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Check the build.",
+            "cwd": "/project",
+        }),
+    );
+    turn_started_by_hook_leaves_no_unread_mail(
+        "antigravity",
+        "stop",
+        &serde_json::json!({
+            "conversationId": "receiver",
+            "invocationNum": 0,
+            "workspacePaths": ["/project"],
+        }),
+    );
+}
+
+#[cfg(unix)]
+fn turn_started_by_hook_leaves_no_unread_mail(provider: &str, event: &str, input: &Value) {
     let group = Group::new();
     let run = |session: Option<&str>, args: &[&str], stdin: &[u8]| {
         let mut cmd = group.formation();
@@ -3023,7 +3047,7 @@ fn a_turn_the_hook_just_started_does_not_raise_unread_mail() {
     );
     assert!(joined.status.success(), "{joined:?}");
 
-    // Two bodies share no Codex delivery, so the newer one stays undelivered.
+    // Two bodies do not fit one delivery budget, so the newer one stays undelivered.
     let body = "x".repeat(5_000);
     for id in ["first", "second"] {
         let sent = run(
@@ -3036,36 +3060,21 @@ fn a_turn_the_hook_just_started_does_not_raise_unread_mail() {
         );
         assert!(sent.status.success(), "{id}: {sent:?}");
     }
+    // The seat's last activity is an hour old too, so only the hook's own refresh keeps the turn
+    // from raising the notice. Joining would otherwise have stamped it just now.
     let aged = group.sql_fixture(
         "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript(sys.argv[2])",
-        "UPDATE group_message SET sent = unixepoch() - 3660;",
+        "UPDATE group_message SET sent = unixepoch() - 3660;
+         UPDATE group_seat SET seen = unixepoch() - 3660;",
     );
     assert!(aged.status.success(), "{aged:?}");
 
-    let input = serde_json::to_vec(&serde_json::json!({
-        "session_id": "receiver",
-        "hook_event_name": "UserPromptSubmit",
-        "prompt": "Check the build.",
-        "cwd": "/project",
-    }))
-    .unwrap();
     let hooked = run(
         None,
-        &["hook", "--provider", "codex", "--event", "user-prompt"],
-        &input,
+        &["hook", "--provider", provider, "--event", event],
+        &serde_json::to_vec(input).unwrap(),
     );
     assert!(hooked.status.success(), "{hooked:?}");
-
-    let pending = group.inbox("working")["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|message| message["delivered"].is_null())
-        .count();
-    assert_eq!(
-        pending, 1,
-        "the over-budget envelope should still be waiting"
-    );
 
     let who = run(
         None,
@@ -3080,6 +3089,9 @@ fn a_turn_the_hook_just_started_does_not_raise_unread_mail() {
         .iter()
         .find(|seat| seat["name"] == "working")
         .unwrap();
+    // Count the waiting envelope from `who`: reading the seat's own inbox would refresh its `seen`
+    // and hide whether the hook did.
+    assert_eq!(working["undelivered"], 1, "{working}");
     assert_eq!(working["recipient_state"], "working", "{working}");
     let seen = working["seen"]
         .as_str()

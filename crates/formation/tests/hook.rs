@@ -3013,6 +3013,18 @@ fn claude_stop_immediate_delivery_refreshes_seat_activity() {
 }
 
 #[test]
+fn antigravity_stop_delivery_refreshes_seat_activity() {
+    let group = Group::new();
+    group.send("waiting", "Deliver on stop.");
+    let stop = group.hook("antigravity", "stop", &antigravity_input("receiver"));
+    assert!(
+        rendered("antigravity", "stop", &stop).contains("Deliver on stop."),
+        "{stop:?}"
+    );
+    assert_hook_activity(&group, "after-antigravity-stop", "working");
+}
+
+#[test]
 fn antigravity_idle_stop_stays_away_without_inbox_polling() {
     let group = Group::new();
     let idle = group.hook("antigravity", "stop", &antigravity_input("receiver"));
