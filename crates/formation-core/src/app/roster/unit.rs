@@ -17,7 +17,7 @@ use formation_store::contract::{
     ArtifactId, ArtifactStatus, AuditInput, GroupChangeKind, GroupLifecycle, GroupSeatState,
     GroupUnitPrivateRecord, GroupUnitRecord, GroupUpdate, NewGroupUnit, NewGroupUnitPrivate,
     NewSeatStart, PinnedDuty, PrivateStatus, RequestState, RetireGroupUnit, SeatStart,
-    SeatStartState, UpdateGroupUnit, UpdateGroupUnitPrivate, rfc3339,
+    UpdateGroupUnit, UpdateGroupUnitPrivate, rfc3339,
 };
 use formation_store::{GroupId, GroupSnapshot, GroupTx, HomeStore, RosterSeat};
 use serde::Serialize;
@@ -27,7 +27,7 @@ use std::time::Instant;
 use super::catalog;
 use super::plan::{self, ExpandedPlan, ExpandedPrivate, ExpandedUnit};
 use super::seat::guard_start_in_flight;
-use super::staffing::DutyPin;
+use super::staffing::{DutyPin, start_action, start_view};
 use super::{
     AssignableKind, authorize_structural, check_assignable, occupied_obligations, retired_set_tx,
     validate_optional_text, validate_seat_id, validate_unit_id,
@@ -1608,7 +1608,12 @@ fn add_platoon(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, E
         group
             .roster()
             .upsert_seat(&lt_roster, Some(&request.id), None)?;
-        let lt_action = start_action(&group_id, &requested_lt_seat, &provider);
+        let lt_action = start_action(
+            &group_id,
+            &requested_lt_seat,
+            Rank::Lieutenant,
+            Some(&provider),
+        );
         let mut starts = vec![NewSeatStart {
             seat: &requested_lt_seat,
             action: &lt_action,
@@ -1646,7 +1651,7 @@ fn add_platoon(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, E
             group
                 .roster()
                 .upsert_seat(&sgt_roster, Some(squad_id), None)?;
-            sgt_action = start_action(&group_id, sgt_seat, &provider);
+            sgt_action = start_action(&group_id, sgt_seat, Rank::Sergeant, Some(&provider));
             starts.push(NewSeatStart {
                 seat: sgt_seat,
                 action: &sgt_action,
@@ -2097,7 +2102,7 @@ fn add_squad(ctx: &Ctx<'_>, request: AddUnitRequest) -> Result<UnitAddition, Err
         group
             .roster()
             .upsert_seat(&sgt_roster, Some(&request.id), None)?;
-        let action = start_action(&group_id, &sgt_seat, platoon_provider);
+        let action = start_action(&group_id, &sgt_seat, Rank::Sergeant, Some(platoon_provider));
         group.plan_starts(
             &[NewSeatStart {
                 seat: &sgt_seat,
@@ -2288,28 +2293,12 @@ fn build_seat_summary(
     state: Option<&GroupSeatState>,
     start: Option<&SeatStart>,
 ) -> UnitSeatSummary {
-    let bound = state.filter(|entry| entry.retired_at.is_none() && entry.session_id.is_some());
-    let joined = bound.is_some();
-    let online = bound.zip(start).is_some_and(|(seat_state, start_row)| {
-        start_row.state == SeatStartState::Online
-            && start_row.session_id == seat_state.session_id
-            && start_row.generation == Some(seat_state.generation)
+    // Only a colonel's instruction differs, so an unknown role reads as any other rank.
+    let rank = Rank::from_wire(&seat.role).unwrap_or(Rank::Sergeant);
+    let host = Some(provider).filter(|provider| !provider.is_empty());
+    let (start_label, action) = start_view(start, state, || {
+        start_action(group_id, &seat.name, rank, host)
     });
-    let start_label = if online {
-        "online"
-    } else if joined {
-        "joined"
-    } else {
-        start.map_or("planned", |row| row.state.as_str())
-    };
-    let action = if joined {
-        None
-    } else {
-        Some(start.map_or_else(
-            || start_action(group_id, &seat.name, provider),
-            |row| row.action.clone(),
-        ))
-    };
     UnitSeatSummary {
         seat: seat.name.clone(),
         rank: seat.role.clone(),
@@ -3599,8 +3588,4 @@ fn is_empty_helper_pickup(text: &str) -> bool {
         lower.as_str(),
         "none" | "n/a" | "na" | "no" | "no helpers" | "nothing" | "-"
     )
-}
-
-fn start_action(group: &GroupId, seat: &str, provider: &str) -> String {
-    format!("join in a {provider} session: formation mail join {seat} --group {group}")
 }

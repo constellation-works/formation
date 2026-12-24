@@ -140,6 +140,21 @@ impl Home {
             .collect()
     }
 
+    /// Writes to the home database, for a stored state that no command produces.
+    fn seed(&self, sql: &str) {
+        let mut python = self.root.command("python3");
+        python
+            .args([
+                "-c",
+                "import sqlite3 as s,sys; c=s.connect(sys.argv[1]); c.executescript(sys.argv[2]); \
+                 c.commit()",
+            ])
+            .arg(self.path().join("formation.sqlite3"))
+            .arg(sql);
+        let out = support::output_with_input(&mut python, self.root.path(), b"");
+        assert!(out.status.success(), "{out:?}");
+    }
+
     fn assert_no_seat_folders(&self) {
         let dir = self.path();
         assert!(!dir.join("rooms").exists(), "legacy rooms/ must not exist");
@@ -2517,4 +2532,67 @@ fn seat_and_unit_changes_record_who_made_them() {
         assert!(event["error_code"].is_null(), "{event}");
         assert!(event["duration_ms"].is_u64(), "{event}");
     }
+}
+
+/// A replayed `unit add` words the instruction for a commander with no start row from that seat's
+/// rank and provider. Commands give a commander a lieutenant or sergeant rank and a provider, so
+/// the other two values are written to the store.
+#[test]
+fn replayed_unit_add_words_a_missing_start_from_the_seat_rank_and_provider() {
+    let home = Home::new();
+    home.open_plan("g-35", "att-open-35", PLAN);
+
+    let platoon = [
+        "unit",
+        "add",
+        "platoon",
+        "dashboard",
+        "--provider",
+        "codex",
+        "--mode",
+        "defend",
+        "--group",
+        "g-35",
+        "--json",
+    ];
+    home.ok(None, &platoon, b"");
+    home.seed(
+        "UPDATE group_roster_seat SET role = 'colonel' WHERE name = 'dashboard-lt';
+         DELETE FROM group_seat_start WHERE seat = 'dashboard-lt';",
+    );
+    let replay = home.ok(None, &platoon, b"");
+    assert_eq!(replay["outcome"], "replayed");
+    assert_eq!(
+        replay["seats"][0]["action"],
+        "join from the opening chat: formation mail join dashboard-lt --group g-35"
+    );
+
+    let squad = [
+        "unit",
+        "add",
+        "squad",
+        "ci-fix",
+        "--parent",
+        "scribe",
+        "--reason",
+        "red base CI",
+        "--scope",
+        "scripts/ci",
+        "--exit-condition",
+        "base CI green",
+        "--group",
+        "g-35",
+        "--json",
+    ];
+    home.ok(None, &squad, b"");
+    home.seed(
+        "UPDATE group_unit SET provider = '' WHERE unit_id IN ('scribe', 'ci-fix');
+         DELETE FROM group_seat_start WHERE seat = 'scribe-sgt-1';",
+    );
+    let replay = home.ok(None, &squad, b"");
+    assert_eq!(replay["outcome"], "replayed");
+    assert_eq!(
+        replay["seats"][0]["action"],
+        "join in an agent session: formation mail join scribe-sgt-1 --group g-35"
+    );
 }

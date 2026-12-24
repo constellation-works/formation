@@ -23,6 +23,7 @@ use super::catalog;
 use super::group::GroupStatus;
 use super::legacy;
 use super::plan::{self, ExpandedPlan};
+use super::staffing::start_action;
 use super::{
     AssignableKind, authorize_structural, check_assignable, occupied_obligations, retired_set_tx,
     validate_optional_text, validate_seat_id, validate_unit_id,
@@ -552,7 +553,7 @@ pub(super) fn add(ctx: &Ctx<'_>, request: AddSeatRequest) -> Result<SeatMutation
         if group.roster().application()?.is_none() {
             group.roster().stamp(at, Some(&actor))?;
         }
-        let action = start_action(&group_id, &request.seat, rank);
+        let action = start_action(&group_id, &request.seat, rank, None);
         let starts = [NewSeatStart {
             seat: &request.seat,
             action: &action,
@@ -2048,15 +2049,6 @@ fn history_view(entry: SeatHistoryEntry) -> SeatHistoryView {
         replaced_session_id: entry.replaced_session_id.map(|id| id.as_str().to_owned()),
         at: (entry.at > 0).then(|| rfc3339(entry.at)).flatten(),
     }
-}
-
-fn start_action(group: &GroupId, seat: &str, rank: Rank) -> String {
-    let opener = if rank == Rank::Colonel {
-        "from the opening chat"
-    } else {
-        "in an agent session"
-    };
-    format!("join {opener}: formation mail join {seat} --group {group}")
 }
 
 #[allow(clippy::too_many_arguments)]
