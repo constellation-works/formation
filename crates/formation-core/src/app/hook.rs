@@ -389,14 +389,6 @@ fn claim_or_deliver(
         }
         if let Some(rendering) = deliver_in_tx(ctx, &scoped, hook, Provider::Claude, start)? {
             scoped.hook_waiter().release(&hook.seat, token)?;
-            // Immediate delivery returns before the lease heartbeat, so the turn end
-            // still has to count as activity.
-            let _ = scoped.seats().touch_session_for_generation(
-                &hook.seat,
-                hook.generation,
-                &hook.session,
-                now,
-            )?;
             return Ok(StartOutcome::Delivered(rendering));
         }
         let _ = scoped.seats().touch_session_for_generation(
@@ -605,6 +597,7 @@ fn deliver_in_tx(
     let batch = render_batch(provider, notice, waiting, |visit| {
         group.messages().visit_undelivered(&hook.seat, visit)
     })?;
+    let now = (ctx.clock)();
     group.seats().mark_hook_for_generation(
         &hook.seat,
         hook.generation,
@@ -612,7 +605,14 @@ fn deliver_in_tx(
         provider,
         true,
     )?;
-    let now = (ctx.clock)();
+    // Every delivery starts a turn, so it is activity for each provider and each Stop path. The
+    // seat then reads as working with a fresh `seen`, not one left over from before the hook.
+    let _ = group.seats().touch_session_for_generation(
+        &hook.seat,
+        hook.generation,
+        &hook.session,
+        now.unix_timestamp(),
+    )?;
     for receipt in batch.receipts {
         messages.deliver(receipt, now.unix_timestamp())?;
         runtime::record_delivery(ctx, group, receipt, provider, now, start)?;
